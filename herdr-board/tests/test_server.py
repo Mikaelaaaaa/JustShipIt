@@ -749,6 +749,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["ok"], True)
 
+    def test_healthz_reports_server_pid(self):
+        status, _, body = self.req("/healthz")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["app"], "opsx-board")
+        self.assertEqual(data["pid"], self.proc.pid)
+
 
 class NoHerdrTest(unittest.TestCase):
     """server 不在 herdr pane 裡（HERDR_ENV 沒設）：最後輸出照樣叫 herdr（specs/board-log「server 不在 herdr pane 裡」）。"""

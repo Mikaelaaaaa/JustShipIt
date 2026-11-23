@@ -57,20 +57,28 @@ PY
 }
 
 # opsx stop --board：關看板 server（open-board.sh 起的，pid 在 board-<port>.pid，port 取 OPSX_BOARD_PORT，預設 8791）。
-# 舊版的單一 board.pid 也一併關掉清掉。design Risks「server 被留著跑」。
+# 只在本 port 的 healthz 回的 pid 等於 pid 檔時才 kill，pid 被別的程式重用時不殺。
+# 舊版的單一 board.pid 沒有 port 可驗，只刪檔。
 stop_board() {
-  local port="${OPSX_BOARD_PORT:-8791}" pidfile found=""
-  for pidfile in "$OPSX_STATE_DIR/board-${port}.pid" "$OPSX_STATE_DIR/board.pid"; do
-    [ -f "$pidfile" ] || continue
-    found=1; stop_board_pidfile "$pidfile"
-  done
-  [ -n "$found" ] || say "stop --board: 沒有 $OPSX_STATE_DIR/board-${port}.pid，server 沒在跑"
+  local port="${OPSX_BOARD_PORT:-8791}" pidfile legacy="$OPSX_STATE_DIR/board.pid" pid
+  pidfile="$OPSX_STATE_DIR/board-${port}.pid"
+  [ -f "$pidfile" ] || [ -f "$legacy" ] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
+  if [ -f "$pidfile" ]; then
+    pid="$(cat "$pidfile")"
+    if board_pid_is_ours "$port" "$pid"; then kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"
+    else say "stop --board: 沒有 kill pid ${pid:-?}（不是本 port 的看板 server），只清 ${pidfile##*/}"; fi
+    rm -f "$pidfile"
+  fi
+  if [ -f "$legacy" ]; then
+    say "stop --board: 沒驗證身分，沒有 kill pid $(cat "$legacy")，只清 board.pid"
+    rm -f "$legacy"
+  fi
 }
 
-stop_board_pidfile() {
-  local pidfile="$1" pid
-  pid="$(cat "$pidfile")"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"
-  else say "stop --board: pid ${pid:-?} 已經不在，只清 ${pidfile##*/}"; fi
-  rm -f "$pidfile"
+# board_pid_is_ours <port> <pid>：127.0.0.1:<port> 的 healthz 回 app=opsx-board 且 pid 相同
+board_pid_is_ours() {
+  local body
+  [[ "$2" =~ ^[0-9]+$ ]] || return 1
+  body="$(curl -sf --max-time 1 "http://127.0.0.1:$1/healthz" 2>/dev/null)" || return 1
+  grep -q '"app": *"opsx-board"' <<<"$body" && grep -Eq "\"pid\": *$2[,}]" <<<"$body"
 }

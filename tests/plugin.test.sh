@@ -173,6 +173,19 @@ out="$(bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?
 [ "$(cat "$pidf")" != "$pid1" ] || fail "token 不見了要重起 server"
 assert_file "$OPSX_STATE_DIR/board-token"
 pid2="$(cat "$pidf")"
+sleep 0.3; kill -0 "$pid1" 2>/dev/null && fail "token 不見了要把原本那支 server 殺掉（pid ${pid1}）"
+# --- pid 檔指向無關程式（重開機後 pid 被重用）：open-board 不殺它，照常起新 server ---
+port3=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+pidf3="$OPSX_STATE_DIR/board-$port3.pid"
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$pidf3"
+err="$(OPSX_BOARD_PORT="$port3" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; assert_eq "$?" 0 "open-board pid 檔指向無關程式: $err"
+kill -0 "$stray" 2>/dev/null || fail "open-board 殺了 pid 檔裡的無關程式（pid ${stray}）"
+case "$err" in *"pid $stray"*"沒有 kill"*) ;; *) fail "stderr 要說沒有 kill pid ${stray}：$err";; esac
+pidC="$(cat "$pidf3")"
+[ "$pidC" != "$stray" ] || fail "新 server 的 pid 要寫回 pid 檔"
+curl -sf "http://127.0.0.1:$port3/healthz" | grep -q "\"pid\": *$pidC" || fail "port3 的 healthz 要回新 server 的 pid ${pidC}"
+kill "$stray"
 # --- 另一個 port 再起一個：兩份 pid 紀錄並存，第一個沒被換掉也沒被殺 ---
 port2=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 pidf2="$OPSX_STATE_DIR/board-$port2.pid"
@@ -188,12 +201,28 @@ sleep 0.3; kill -0 "$pidB" 2>/dev/null && fail "stop --board 後該 port 的 ser
 assert_no_file "$pidf2"
 kill -0 "$pid2" || fail "stop --board 關到別的 port 的 server"
 assert_file "$pidf"
-# --- 舊版留下的單一 board.pid 也要被清掉 ---
+# --- stop --board：本 port 沒有看板 server，pid 檔指向無關程式 → 不殺，只刪 pid 檔 ---
+port4=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port4.pid"
+out="$(OPSX_BOARD_PORT="$port4" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 無關程式: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "stop --board 殺了 pid 檔裡的無關程式（pid ${stray}）"
+assert_no_file "$OPSX_STATE_DIR/board-$port4.pid"
+case "$out" in *"沒有 kill pid $stray"*) ;; *) fail "stop --board 要說沒有 kill pid ${stray}：$out";; esac
+# --- stop --board：本 port 的 server 在跑，但 pid 檔被改成別的程式 → 那支程式不殺 ---
+printf '%s\n' "$stray" > "$pidf3"
+out="$(OPSX_BOARD_PORT="$port3" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "pid 不符時 stop --board 殺了無關程式（pid ${stray}）"
+assert_no_file "$pidf3"
+kill "$stray" "$pidC"
+# --- 舊版留下的單一 board.pid：只刪檔，不殺它記的 pid ---
 legacy="$(sleep 60 >/dev/null 2>&1 & echo $!)"   # 在子 shell 起，行程不是本 shell 的子行程：被 kill 後不留 zombie，kill -0 才分得出死活
 printf '%s\n' "$legacy" > "$OPSX_STATE_DIR/board.pid"
 out="$(opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board: $out"
 sleep 0.3; kill -0 "$pid2" 2>/dev/null && fail "stop --board 後 server 還活著"
-kill -0 "$legacy" 2>/dev/null && fail "stop --board 沒關舊 board.pid 指的 server"
+kill -0 "$legacy" 2>/dev/null || fail "stop --board 殺了舊 board.pid 記的 pid ${legacy}"
+case "$out" in *"沒驗證身分，沒有 kill pid $legacy"*) ;; *) fail "舊 board.pid 要說沒驗證身分：$out";; esac
+kill "$legacy"
 assert_no_file "$pidf"
 assert_no_file "$OPSX_STATE_DIR/board.pid"
 out="$(opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 第二次要是 no-op: $out"

@@ -17,10 +17,15 @@ url="http://127.0.0.1:${port}/"
 mkdir -p "$state"
 pidfile="$state/board-${port}.pid"; logfile="$state/board.log"
 
-alive() { # server 活著且是我們的：pid 在、healthz 回的是 opsx-board、token 檔還在（token 被刪就重起，不然新 tab 永遠 401）
-  local pid; pid="$(cat "$pidfile" 2>/dev/null || true)"
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -s "$state/board-token" ] \
-    && curl -sf --max-time 1 "${url}healthz" 2>/dev/null | grep -q '"app": *"opsx-board"'
+ours() { # pid 檔的 pid 就是本 port 回 healthz 的看板 server；pid 被別的程式重用時不成立
+  local pid body; pid="$(cat "$pidfile" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  body="$(curl -sf --max-time 1 "${url}healthz" 2>/dev/null)" || return 1
+  grep -q '"app": *"opsx-board"' <<<"$body" && grep -Eq "\"pid\": *${pid}[,}]" <<<"$body"
+}
+
+alive() { # 是我們的 server，而且 token 檔還在（token 被刪就重起，不然新 tab 永遠 401）
+  ours && [ -s "$state/board-token" ]
 }
 
 # 兩個 workspace 同時按 open-board：只有一個能進啟動段（mkdir 是原子的）；另一個等它起好
@@ -28,7 +33,9 @@ lock="$state/board.lock"
 for _ in $(seq 1 100); do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
 trap 'rmdir "$lock" 2>/dev/null' EXIT
 if ! alive; then
-  pid="$(cat "$pidfile" 2>/dev/null || true)"; [ -n "$pid" ] && kill "$pid" 2>/dev/null || true   # token 不見或 healthz 不對：重起
+  pid="$(cat "$pidfile" 2>/dev/null || true)"
+  if ours; then kill "$pid" 2>/dev/null || true   # 自己的 server 但 token 不見：殺掉重起
+  elif [ -n "$pid" ]; then echo "opsx board: pid $pid 不是本 port 的看板 server，沒有 kill" >&2; fi
   rm -f "$pidfile"
   ( trap '' HUP; exec python3 -I "$root/herdr-board/server.py" --port "$port" --state "$state" ) </dev/null >>"$logfile" 2>&1 &
   printf '%s\n' "$!" > "$pidfile"
