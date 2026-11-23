@@ -172,7 +172,8 @@ assert_grep "DRY opsx dispatch x" "$FX/out"
 assert_eq "$(count '^opsx dispatch')" 0 "dry 不能真的派"
 assert_no_file "$MEMO"
 
-# --- 合併永遠由人按：全綠的卡在 已派出/不在線、已派出/在線、沒派/不在線 三種情況都不走任何合併路徑、不寫 authz.json（D3） ---
+# --- 合併永遠由人按：全綠的卡在 已派出/不在線、已派出/在線、沒派/不在線 三種情況都不走任何合併路徑、不寫 authz.json ---
+# gh/glab 的假程式記 log 不帶指令名，forge API 呼叫在 log 裡是 `api …`
 mkcard m
 for c in dispatched-offline dispatched-online undispatched-offline; do
   case $c in
@@ -181,11 +182,12 @@ for c in dispatched-offline dispatched-online undispatched-offline; do
     undispatched-offline) disp=null; up= ;;
   esac
   rm -f "$MEMO" "$OPSX_STATE_DIR-protected/authz.json"
-  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$disp"',"agent_status":"idle","mr":'"$READY"'},{"slug":"x"}]'
+  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$disp"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}},{"slug":"x"}]'
   OPSX_TEST_COORDINATOR_UP="$up" round || fail "$c rc: $(cat "$FX/out")"
   assert_eq "$(count '^opsx merge')" 0 "$c 不呼叫 opsx merge：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count 'pr merge|mr merge|babysit merge')" 0 "$c 不直接合、不送 babysit merge：$(cat "$OPSX_FAKE_LOG")"
-  assert_eq "$(count '^(gh|glab) api .*merge')" 0 "$c 不打 forge 合併 API：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^api .*merge')" 0 "$c 不打 forge 合併 API：$(cat "$OPSX_FAKE_LOG")"
+  grep -q '\[demo/m\] 可以合併' "$OPSX_FAKE_LOG" || fail "$c 要走到可以合併的分支：$(cat "$OPSX_FAKE_LOG")"
   [ ! -e "$OPSX_STATE_DIR-protected/authz.json" ] || fail "$c 不能寫 authz.json：$(cat "$OPSX_STATE_DIR-protected/authz.json")"
   grep -q '^opsx dispatch x ' "$OPSX_FAKE_LOG" || fail "$c 全綠的卡不擋 x 派出：$(cat "$OPSX_FAKE_LOG")"
 done
