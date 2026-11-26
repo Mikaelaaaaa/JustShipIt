@@ -56,20 +56,29 @@ assert_not_grep "push only when the full suite is green" "$FX/step5"
 
 # 推送前檢查看有沒有 CI：有 CI 相關測試加 typecheck／build、全套交 CI；沒 CI 跑全套
 assert_grep "the way \`../review/SKILL.md\` decides it" "$FX/step5"
-assert_grep "with CI, run the related tests" "$FX/step5"
-assert_grep "plus the repo's typecheck or build" "$FX/step5"
-assert_grep "skipped when the repo has none" "$FX/step5"
-assert_grep "leave the full suite to CI" "$FX/step5"
-assert_grep "without CI, run the full suite" "$FX/step5"
+# 有 CI 那一段要連成一句：typecheck 被搬到沒 CI 那段時這條要紅
+assert_grep "with CI, run the related tests[^;]*plus the repo's typecheck or build[^;]*skipped when the repo has none, and leave the full suite to CI; without CI, run the full suite" "$FX/step5"
+# 相關測試只算本分支動到的、解衝突與對齊時改的，加 tasks.md 列的；main 帶進來沒碰的不算（D11）
+assert_grep "the tests of the files this branch changes against \`<remote>/main\`, of the files whose conflicts you resolved and of the files you changed while aligning, plus the test files the card's tasks.md names, not the files main brought in that this branch never touched" "$FX/step5"
+assert_not_grep "the files the merge or fix touched" "$FX/step5"
+# typecheck 先找 script，再對動到的套件跑 tsc，最後才 build（D10）
+assert_grep "the repo's \`typecheck\` script, else \`tsc --noEmit\` on each package the branch touched (through the workspace filter in a monorepo), else the build" "$FX/step5"
+assert_not_grep "found the way apply finds its test command" "$FX/step5"
+# 空檢查照推、report 寫明（D8）
+assert_grep "When the checks come out empty (with CI, no typecheck or build and no related test), push and write \`沒有可跑的推送前檢查\` in report.md" "$FX/step5"
 # 跑不了就開 gate、不推
-assert_grep "When a pre-push check cannot run here (dontAsk denies it, the sandbox blocks it), do not push: write a gate" "$FX/step5"
-assert_grep "\`needs: run\` and \`by: coordinator\`" "$FX/step5"
-assert_grep "the worktree's absolute path" "$FX/step5"
+assert_grep "When a pre-push check cannot run here (dontAsk denies it, the sandbox blocks it), do not push: write a \`type: decision\` gate with \`needs: run\` and \`by: coordinator\`" "$FX/step5"
+assert_grep "the worktree's absolute path, keep the unpushed commits local, and stop" "$FX/step5"
+# 協調者代跑回 exit 0 就算綠，不重跑
+assert_grep "When that gate comes back answered with exit 0, the check is green: push without running it again" "$FX/step5"
+# 型別錯：編譯輸出就是紅的證據，直接在分支上修（D9）
+assert_grep "a typecheck or build error in a file the merge or this branch touched counts as caused by the merge, and its compiler output is the red evidence: fix it on the branch without running anything on \`<remote>/main\`" "$FX/step5"
 
-# 修 review 的推送指回 step 5 的檢查，不另訂
+# 修 review 的推送指回 step 5 的檢查，不另訂範圍
 grep '^8\. ' "$SKILL" > "$FX/step8"
 assert_grep "after step 5's pre-push checks are green" "$FX/step8"
-assert_not_grep "full suite" "$FX/step8"
+assert_not_grep "related tests" "$FX/step8"
+assert_not_grep "typecheck" "$FX/step8"
 
 # stale base 合 main
 assert_grep "git merge-base --is-ancestor" "$FX/step7"
