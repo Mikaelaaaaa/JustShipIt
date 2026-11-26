@@ -14,13 +14,33 @@ Invoke when the user says "reflect" or "/reflect". Skip when the conversation is
 
 ## 1. Locate the active transcript
 
-Before fanning out, find this conversation's transcript under `~/.claude/projects/<slug>/`, where the slug is the workspace path with each `/` and `.` changed to `-` (see the Paths table in the adapter). Do not glob across `~/.claude/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
+Before fanning out, find this conversation's transcript under `$CLAUDE_CONFIG_DIR/projects/<slug>/` (`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set), where the slug is the workspace path with each `/` and `.` changed to `-` (see the Paths table in the adapter). Do not glob across `projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
 
 ```bash
-ls -t ~/.claude/projects/<slug>/*.jsonl ~/.claude/projects/<slug>/*/subagents/*.jsonl 2>/dev/null | head -10
+ls -t ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/*.jsonl ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/*/subagents/*.jsonl 2>/dev/null | head -10
 ```
 
-That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. For each candidate, read the first JSONL line. Take the file whose `message.content[0].text` contains the conversation's opening user prompt. If none matches, pass a tight digest of the session instead.
+That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. For each candidate, read the first JSONL line. Take the file whose `message.content[0].text` contains the conversation's opening user prompt. When Read can open it, pass that file to the reviewers.
+
+When Read refuses the transcript because it is too large, extract its text mechanically first. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Write this gate in the card's `gates.md` (interactive, hand the user the same command as `! <command>`):
+
+```
+## reflect-extract
+type: decision
+status: open
+needs: run
+by: coordinator
+問題: transcript 太大，Read 讀不動，照建議抽出對話文字嗎？
+已確認: transcript 在 <path>，<size> bytes
+選項: 照建議跑抽取 (Recommended) | 不跑，改用被審 agent 自述摘要
+建議: jq -c 'select(.type=="user" or .type=="assistant") | {t: .type, c: (.message.content | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end)} | select(.c != "")' <path> > $TMPDIR/<session>-text.jsonl
+風險: 抽出的檔仍可能很大，要分段讀
+預設: 不抽，reflect 停在這裡
+```
+
+In autopilot (archive's long-card reflect), stop and wait for that gate's answer; do not run the reviewers on a summary first. Once it is answered, Read `$TMPDIR/<session>-text.jsonl` in parts with `offset` and `limit` and pass that file to the reviewers.
+
+Only when extraction cannot be done (the gate is answered 不跑, the command fails, or the extracted file is still too large to read in parts), have the reviewed agent write a tight digest of the session instead, and open both the reviewers' input and the reflect result with `摘要來源：被審 agent 自述，未對照 transcript`.
 
 ## 2. Spawn three reviewers in parallel
 
