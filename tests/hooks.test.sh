@@ -120,6 +120,21 @@ printf '{"Agentory-AI/eval-core":{"mode":"autopilot","grants":[],"once":["env"]}
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env\n+A=1\n*** Add File: .env.local\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 有 env 授權的 patch 放行"
 assert_eq "$(jq -c '."Agentory-AI/eval-core".once' "$OPSX_STATE_DIR/dispatch.json")" '[]' "grant: 一個 patch 只用掉一次 once"
 printf '{"Agentory-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "$OPSX_STATE_DIR/dispatch.json"
+# 標頭帶前後空白或 CRLF：去掉再比對；解析不出任何檔名就擋，不放行
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env \n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 檔名尾端空白的 .env"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\r\n*** Update File: .gitlab-ci.yml\r\n@@\r\n-a\r\n+b\r\n*** End Patch\r\n')")"; assert_eq "$(decision "$out")" deny "grant: CRLF 的 CI 檔"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n  *** Update File: .github/workflows/x.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 縮排標頭的 workflows"
+out="$(gg apply_patch "$(cmdj 'echo not a patch')")"; assert_eq "$(decision "$out")" deny "grant: 解析不出檔名要擋"
+reason "$out" | grep -q '讀不出' || fail "grant: 要說讀不出改哪些檔: $(reason "$out")"
+# worker 不能改自己的授權：state dir 的 dispatch.json / grants.toml 是第三級，不論 Edit / Write / apply_patch / shell；讀可以
+out="$(gg Write "{\"file_path\":\"$OPSX_STATE_DIR/grants.toml\",\"content\":\"x\"}")"; assert_eq "$(decision "$out")" deny "grant: Write grants.toml"
+reason "$out" | grep -q '第三級' || fail "grant: 改授權檔要說第三級: $(reason "$out")"
+out="$(gg Edit "{\"file_path\":\"$OPSX_STATE_DIR/dispatch.json\",\"old_string\":\"a\",\"new_string\":\"b\"}")"; assert_eq "$(decision "$out")" deny "grant: Edit dispatch.json"
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: apply_patch dispatch.json"
+out="$(gg Bash "$(cmdj "jq '.x=1' $OPSX_STATE_DIR/dispatch.json > t && mv t $OPSX_STATE_DIR/dispatch.json")")"; assert_eq "$(decision "$out")" deny "grant: shell 改寫 dispatch.json"
+out="$(gg Bash "$(cmdj "printf 'push = true' >> $OPSX_STATE_DIR/grants.toml")")"; assert_eq "$(decision "$out")" deny "grant: shell 附加 grants.toml"
+out="$(gg Bash "$(cmdj "jq . $OPSX_STATE_DIR/dispatch.json")")"; assert_eq "$out" "" "grant: 讀 dispatch.json 不擋"
+assert_eq "$(jq -c '."Agentory-AI/eval-core".grants' "$OPSX_STATE_DIR/dispatch.json")" '["migrate"]' "grant: 被擋的寫入沒動到 dispatch.json"
 # hooks.json 要把 apply_patch 送進 grant gate
 jq -e '[.hooks.PreToolUse[] | select(.matcher | split("|") | index("apply_patch")) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "hooks.json: apply_patch 要進 grant gate"
 

@@ -18,13 +18,14 @@ hook_tool() { jqr '.tool_name'; }
 hook_file() { jqr '.tool_input.file_path'; }
 hook_cwd()  { local c; c="$(jqr '.cwd')"; printf '%s' "${c:-$PWD}"; }
 # 這次呼叫要寫的檔，一行一個。codex 的 apply_patch 沒有 file_path，只給整段 patch（tool_input.command），
-# 檔名在 Add File / Update File / Delete File / Move to 那幾行，相對於 cwd
+# 檔名在 Add File / Update File / Delete File / Move to 那幾行，相對於 cwd。標頭前後的空白與 CR 先去掉，
+# 不然 `.env ` 這種寫法比對不到規則，閘門就被繞過
 hook_files() {
   [ "$(hook_tool)" = apply_patch ] || { hook_file; return; }
   local cwd f; cwd="$(hook_cwd)"
   while IFS= read -r f; do
     case "$f" in /*) printf '%s\n' "$f" ;; *) printf '%s\n' "$cwd/$f" ;; esac
-  done < <(hook_cmd | sed -nE 's/^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/\2/p')
+  done < <(hook_cmd | tr -d '\r' | sed -nE 's/^[[:space:]]*\*\*\*[[:space:]]*(Add File|Update File|Delete File|Move to):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p')
 }
 hook_prompt() { jqr '.prompt'; }
 hook_event() { jqr '.hook_event_name'; }

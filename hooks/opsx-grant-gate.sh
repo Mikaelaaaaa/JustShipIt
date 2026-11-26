@@ -76,6 +76,8 @@ if [ "$tool" = "Bash" ]; then
   printf '%s' "$c" | grep -qiE '(^|\s|/)deploy(\.sh)?(\s|$)' && level3 "deploy"
   printf '%s' "$c" | grep -qiE 'drop\s+(table|database|schema)|truncate\s+table|db:reset' && level3 "刪資料"
   printf '%s' "$c" | grep -qE 'sops\s+(-e|--encrypt|edit)|\.gitlab-ci\.yml|\.github/workflows' && level3 "改 CI / secrets"
+  # worker 自己改授權（dispatch.json 的 grants / once / merge_approved、grants.toml）；只讀不擋
+  printf '%s' "$c" | grep -qE '(dispatch\.json|grants\.toml)' && printf '%s' "$c" | grep -qE '>|\btee\b|\bmv\b|\bcp\b|sed\s+(-[a-zA-Z]*i|--in-place)' && level3 "改 opsx 的授權狀態"
   # 第二級
   printf '%s' "$c" | grep -qE '(^|\s|&&|;)git\s+push(\s|$)' && level2 push "git push"
   printf '%s' "$c" | grep -qE '(glab mr (create|update)|gh pr (create|edit))' && level2 mr "開 / 改 MR"
@@ -89,15 +91,21 @@ if [ "$tool" = "Bash" ]; then
 fi
 
 if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ] || [ "$tool" = "apply_patch" ]; then
-  # 一個 patch 可以改好幾個檔：先看完全部的第三級，要 env 授權的檔合起來只查（並用掉 once）一次
+  files="$(hook_files)"
+  if [ -z "$files" ]; then
+    [ "$tool" = apply_patch ] && deny "opsx 授權閘門：讀不出這個 apply_patch 改哪些檔（找不到 *** Add File / Update File / Delete File / Move to 標頭），先擋下。$GATE_MSG"
+    exit 0
+  fi
+  # 一個 patch 可以改好幾個檔：先看完全部的第三級，要 env 授權的檔合起來只查（並用掉 once）一次（design D5）
   env_files=""
   while IFS= read -r f; do
     case "$f" in
+      */dispatch.json|*/grants.toml) level3 "改 opsx 的授權狀態（${f}）" ;;
       *.gitlab-ci.yml|*/.github/workflows/*|*secrets*|*.sops.*|*/sops/*) level3 "改 CI / secrets（${f}）" ;;
       *.env.example) ;;
       *.env|*.env.*) env_files="$env_files $f" ;;
     esac
-  done < <(hook_files)
+  done <<< "$files"
   [ -n "$env_files" ] || exit 0
   level2 env "寫${env_files}"; allow
 fi
