@@ -106,6 +106,22 @@ out="$(gg Write '{"file_path":"/x/.env.local","content":"A=1"}')"; assert_eq "$(
 out="$(gg Write '{"file_path":"/x/.env.example","content":"A="}')"; assert_eq "$(decision "$out")" allow "grant: .env.example 可以"
 out="$(gg Edit '{"file_path":"/x/.gitlab-ci.yml","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" deny "grant: 改 CI 第三級"
 out="$(gg Edit '{"file_path":"/x/src/a.ts","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" allow "grant: 一般檔直接做"
+# codex 的 apply_patch：tool_input 只有 command（整段 patch），檔名是相對 cwd 的路徑；形狀照 codex-cli 0.170 實錄
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 新增 .env"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: .gitlab-ci.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 改 CI 第三級"
+reason "$out" | grep -q '第三級' || fail "grant: apply_patch 改 CI 要說第三級: $(reason "$out")"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: ci.yml\n*** Move to: .github/workflows/ci.yml\n@@\n a\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 改名進 workflows"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Delete File: config/secrets.yml\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 刪 secrets"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: src/a.ts\n+a\n*** Add File: .env\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 一個 patch 兩個檔，其中一個要擋"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: src/a.ts\n+a\n*** Update File: src/b.ts\n@@\n-x\n+y\n*** End Patch')")"; assert_eq "$out" "" "grant: apply_patch 一般檔不出聲"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.example\n+A=\n*** End Patch')")"; assert_eq "$out" "" "grant: apply_patch .env.example 可以"
+# 這張卡的 env「這次」授權：一個 patch 改兩個 .env 只用掉一次
+printf '{"Agentory-AI/eval-core":{"mode":"autopilot","grants":[],"once":["env"]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env\n+A=1\n*** Add File: .env.local\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 有 env 授權的 patch 放行"
+assert_eq "$(jq -c '."Agentory-AI/eval-core".once' "$OPSX_STATE_DIR/dispatch.json")" '[]' "grant: 一個 patch 只用掉一次 once"
+printf '{"Agentory-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "$OPSX_STATE_DIR/dispatch.json"
+# hooks.json 要把 apply_patch 送進 grant gate
+jq -e '[.hooks.PreToolUse[] | select(.matcher | split("|") | index("apply_patch")) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "hooks.json: apply_patch 要進 grant gate"
 
 # ---------- grant gate：合併的一次性核准（herdr-board D5 / 3.3）----------
 FAKES="$OPSX_ROOT/tests/fakes"; mkdir -p "$FX/fakebin"

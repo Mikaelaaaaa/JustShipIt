@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse(Bash / Edit / Write)：autopilot 模式下的授權閘門。要求檔 §3.6 授權三級、§8.5。
+# PreToolUse(Bash / Edit / Write / codex 的 apply_patch)：autopilot 模式下的授權閘門。要求檔 §3.6 授權三級、§8.5。
 #   第三級（永遠要人）一律 deny；第二級查 grants.toml（repo 永遠）與 dispatch.json（這張卡）；
 #   互動模式或不在卡上就不管。deny 訊息要 worker 寫 gates.md 然後做能做的。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
@@ -22,7 +22,7 @@ if [ -z "$OPSX_PY" ]; then
 fi
 PY_FAIL="opsx 授權閘門：python 執行失敗（${OPSX_PY}），讀不到授權，先擋下。跑 opsx init --global"
 
-tool="$(hook_tool)"; cmd="$(hook_cmd)"; file="$(hook_file)"
+tool="$(hook_tool)"; cmd="$(hook_cmd)"
 GATE_MSG="寫 gates.md（type、問題、建議、證據、風險、沒回答的預設），然後做能做的；人在板上回了會自動繼續"
 
 level3() { deny "opsx 授權閘門：「$1」是永遠要人的動作（第三級），任何授權蓋不掉。$GATE_MSG"; }
@@ -88,12 +88,17 @@ if [ "$tool" = "Bash" ]; then
   exit 0
 fi
 
-if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ]; then
-  [ -n "$file" ] || exit 0
-  case "$file" in
-    *.gitlab-ci.yml|*/.github/workflows/*|*secrets*|*.sops.*|*/sops/*) level3 "改 CI / secrets（${file}）" ;;
-    *.env.example) exit 0 ;;
-    *.env|*.env.*) level2 env "寫 $file"; allow ;;
-  esac
+if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ] || [ "$tool" = "apply_patch" ]; then
+  # 一個 patch 可以改好幾個檔：先看完全部的第三級，要 env 授權的檔合起來只查（並用掉 once）一次
+  env_files=""
+  while IFS= read -r f; do
+    case "$f" in
+      *.gitlab-ci.yml|*/.github/workflows/*|*secrets*|*.sops.*|*/sops/*) level3 "改 CI / secrets（${f}）" ;;
+      *.env.example) ;;
+      *.env|*.env.*) env_files="$env_files $f" ;;
+    esac
+  done < <(hook_files)
+  [ -n "$env_files" ] || exit 0
+  level2 env "寫${env_files}"; allow
 fi
 exit 0
