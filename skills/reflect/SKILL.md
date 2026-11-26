@@ -22,7 +22,9 @@ ls -t ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/*.jsonl ${CLAUDE_CONFI
 
 That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. For each candidate, read the first JSONL line. Take the file whose `message.content[0].text` contains the conversation's opening user prompt. When Read can open it, pass that file to the reviewers.
 
-When Read refuses the transcript because it is too large, extract its text mechanically first. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Write this gate in the card's `gates.md` (interactive, hand the user the same command as `! <command>`):
+When Read refuses the transcript because it is too large, extract it mechanically first: the command below keeps the text, each tool call's name and a trimmed input, and a trimmed head of each tool result, which the reviewers need to tell which skills the session used. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Replace `<absolute tmp dir>` with the absolute value of your own `$TMPDIR` (for example `/tmp/claude-502`): whoever runs the command may have a different `$TMPDIR`, and you read back exactly that path.
+
+When this pane works a card (the router line carries `autopilot：`), write this gate in the card's `gates.md`. Without a card, hand the user the same command as `! <command>`.
 
 ```
 ## reflect-extract
@@ -30,17 +32,17 @@ type: decision
 status: open
 needs: run
 by: coordinator
-問題: transcript 太大，Read 讀不動，照建議抽出對話文字嗎？
+問題: transcript 太大，Read 讀不動，照建議抽出對話內容嗎？
 已確認: transcript 在 <path>，<size> bytes
 選項: 照建議跑抽取 (Recommended) | 不跑，改用被審 agent 自述摘要
-建議: jq -c 'select(.type=="user" or .type=="assistant") | {t: .type, c: (.message.content | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end)} | select(.c != "")' <path> > $TMPDIR/<session>-text.jsonl
+建議: jq -c 'select(.type=="user" or .type=="assistant") | {t: .type, c: ((.message.content // "") | if type=="string" then . else ([.[] | if .type=="text" then .text elif .type=="tool_use" then "[tool] \(.name) \(.input | tostring | .[0:400])" elif .type=="tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | tostring | .[0:300])" else empty end] | join("\n")) end)} | select(.c != "")' <path> > <absolute tmp dir>/<session>-text.jsonl
 風險: 抽出的檔仍可能很大，要分段讀
-預設: 不抽，reflect 停在這裡
+預設: 不抽，改用被審 agent 自述摘要並標明來源
 ```
 
-In autopilot (archive's long-card reflect), stop and wait for that gate's answer; do not run the reviewers on a summary first. Once it is answered, Read `$TMPDIR/<session>-text.jsonl` in parts with `offset` and `limit` and pass that file to the reviewers.
+In autopilot (archive's long-card reflect), stop and wait for that gate's answer; do not run the reviewers on a summary first. Once it is answered, Read `<absolute tmp dir>/<session>-text.jsonl` in parts with `offset` and `limit` and pass that file to the reviewers.
 
-Only when extraction cannot be done (the gate is answered 不跑, the command fails, or the extracted file is still too large to read in parts), have the reviewed agent write a tight digest of the session instead, and open both the reviewers' input and the reflect result with `摘要來源：被審 agent 自述，未對照 transcript`.
+Only when the transcript cannot be used (no candidate matches the opening prompt, the gate is answered 不跑, the user does not run the command, the command fails, the extracted file is missing, or it is still too large to read in parts), have the reviewed agent write a tight digest of the session instead, and open both the reviewers' input and the reflect result with `摘要來源：被審 agent 自述，未對照 transcript`.
 
 ## 2. Spawn three reviewers in parallel
 
