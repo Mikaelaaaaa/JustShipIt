@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一個 gate 留給人、停 pane 或照建議答的純函式：十二條規則由上往下取第一個符合的，只有 opsx-workflow 的 decision 回 answer。
+# 一個 gate 留給人、停 pane 或照建議答的純函式：十一條規則由上往下取第一個符合的，只有 opsx-workflow 的 decision 與有建議的 split 回 answer。
 # 驗收：specs/gate-rule/spec.md（代不代答由一個純函式判斷）
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -44,7 +44,24 @@ assert_eq "$(decide '{"type": "等待授權", "action": "deploy", "question": "�
 assert_eq "$(decide '{"type": "等待授權", "action": null, "question": "要做嗎"}')" "('human', 'approval')" "沒寫 action"
 assert_eq "$(decide '{"type": "終端機等待輸入", "question": "y/n?"}')" "('human', 'terminal')" "終端機等待輸入"
 assert_eq "$(decide '{"type": "type 不明", "recommended": "用 A"}')" "('human', 'type')" "type 不明"
-assert_eq "$(decide '{"gate_id": "split", "recommended": "拆兩張"}')" "('human', 'split')" "拆法確認"
+assert_eq "$(decide '{"gate_id": "split", "recommended": "拆兩張"}')" "('answer', '拆兩張')" "拆法確認"
+# 任何 repo 的拆法確認照建議答（Scenario Outline，正例）
+SPLIT_OPTS='"options": ["照這個拆法", "改拆法", "不拆"]'
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "recommended": "照這個拆法", '"$SPLIT_OPTS"'}')" "('answer', '照這個拆法')" "Agentory 的 split 照建議答"
+assert_eq "$(decide_in opsx-workflow '{"gate_id": "split", "recommended": "照這個拆法", '"$SPLIT_OPTS"'}')" "('answer', '照這個拆法')" "opsx 的 split 照建議答"
+assert_eq "$(decide_in demo '{"gate_id": "split", "recommended": "一張主 change", '"$SPLIT_OPTS"'}')" "('answer', '一張主 change')" "demo 的 split 照建議答"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "recommended": "照這個拆法，forge session 等 grant-gate-levels 合併後再開", '"$SPLIT_OPTS"'}')" "('answer', '照這個拆法，forge session 等 grant-gate-levels 合併後再開')" "邊界：有合併字沒 MR 錨點"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "recommended": "照這個拆法，forge session 等 grant-gate-levels 進 main 再開", '"$SPLIT_OPTS"'}')" "('answer', '照這個拆法，forge session 等 grant-gate-levels 進 main 再開')" "邊界：不含合併字"
+assert_eq "$(decide_in opsx-workflow-fork '{"gate_id": "split", "recommended": "照這個拆法", '"$SPLIT_OPTS"'}')" "('answer', '照這個拆法')" "邊界：split 不看 repo 名"
+# 拆法確認仍留給人的情況（Scenario Outline，反例）
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", '"$SPLIT_OPTS"'}')" "('human', 'no-rec')" "Agentory 沒建議的 split"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "needs": "run", "by": "coordinator", "recommended": "chmod +x x.sh"}')" "('human', 'run')" "Agentory split 標了 by"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "waits_on": "card-x", "recommended": "照這個拆法"}')" "('park', 'card-x')" "Agentory split 有 waits-on"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "recommended": "照這個拆法，等 !12 合併後再建殼", '"$SPLIT_OPTS"'}')" "('human', 'merge')" "邊界：合併類排在 split 前"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split", "recommended": "使用者確認後再拆", '"$SPLIT_OPTS"'}')" "('human', 'hands')" "邊界：要人動手排在 split 前"
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "split"}')" "('human', 'no-pick')" "邊界：split 沒建議沒選項"
+# 拆卡留下的派工題不是 split（D3）
+assert_eq "$(decide_in Agentory-AI '{"gate_id": "dispatch-m1", "question": "派 m1？", "recommended": "從看板派 m1"}')" "('human', 'decision')" "邊界：dispatch-<main> 在其他 repo 留給人"
 assert_eq "$(decide '{"waits_on": "card-x", "recommended": "等 card-x 合併後繼續"}')" "('park', 'card-x')" "waits-on 排在合併類之前"
 assert_eq "$(decide '{"recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "MR 合併的決定題"
 assert_eq "$(decide '{"options": ["先合併 MR 再說"]}')" "('human', 'merge')" "沒建議時看第一個選項講不講 MR 合併"

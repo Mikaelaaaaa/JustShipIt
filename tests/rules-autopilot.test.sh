@@ -22,6 +22,8 @@ gone "$r" 'OPSX_ROOT='
 # opsx-workflow 的 decision 由協調者照建議答，其餘 gate 由使用者答；操作類題不開 gate（coordinate-answer-opsx-gates D3、me-20261112-1415 D4）
 has "$r" 'opsx-workflow 的 decision 由協調者照建議答'
 has "$r" '其餘 gate 由使用者答'
+# 有建議的拆法確認在任何 repo 都由協調者照建議答（specs/opsx-autonomy「規則寫明有建議的 split 在任何 repo 由協調者答」）
+has "$r" '有建議的 split（拆法）gate 在任何 repo 也由協調者照建議答'
 gone "$r" '協調者不代答'
 has "$r" '不開 gate'
 # 沙盒擋掉、跑一次就解掉的 needs: run 題標 by: coordinator；ring3、要人看、裝依賴的不標（coordinator-run-owned）

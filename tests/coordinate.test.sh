@@ -406,7 +406,16 @@ sweep g4 '"type":"等待決定","question":"這要真機跑一次嗎","recommend
 sweep g6 '"type":"等待決定","question":"可以 push 嗎","recommended":"用 A","options":["用 A"]'
 sweep g7 '"type":"等待決定","question":"選哪個","recommended":null,"options":["甲","乙"]'
 sweep orca-allow-scope '"type":"等待決定","question":"範圍要不要收窄？","recommended":"A。收窄","options":["A","B","C"]'
-sweep split '"type":"等待決定","question":"照這個拆法建殼、寫 workplan？","recommended":"照這個拆法","options":["照這個拆法"]'
+sweep split '"type":"等待決定","question":"照這個拆法建殼、寫 workplan？","recommended":null,"options":["照這個拆法","改拆法","不拆"]'
+rm -f "$MEMO"
+
+# --- 其他 repo 有建議的拆法確認照建議答，不通知（gate-rule：協調者照建議答其他 repo 的拆法確認） ---
+: > "$OPSX_FAKE_LOG"; : > "$LOG"
+cards '[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","gate_id":"split","question":"照這個拆法建殼、寫 workplan？","recommended":"照這個拆法","options":["照這個拆法","改拆法","不拆"]}}]'
+round || fail "demo split rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx answer')" 1 "demo 的 split 照建議答一次：$(cat "$OPSX_FAKE_LOG")"
+assert_grep "^opsx answer a1 --gate split --by coordinator --repo $R -- 照建議：照這個拆法（套用 ponytail 原則：最小改動、不加沒人要的東西）\$" "$OPSX_FAKE_LOG"
+assert_eq "$(count '^notification show \[demo/a1\] gate split')" 0 "照建議答的 split 不通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # --- 答 gate：合併的授權題不代答（合併永遠由人按，D3） ---
@@ -513,22 +522,29 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0; grep '??' "$LOG" | grep -q a1 || fail "終端機等輸入記 ??"
 rm -f "$MEMO"
 
-# --- 沒有 waits-on：建議寫了「合併後」也不當等別張卡，不停 pane、通知使用者（coordinate-split-park） ---
+# --- 沒有 waits-on：建議寫了「合併後」也不當等別張卡，不停 pane、不記 parked，照建議答（coordinate-split-park） ---
 mkcard p1
 : > "$OPSX_FAKE_LOG"; : > "$LOG"
 cards '[{"slug":"p1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"split","question":"照這個拆法建殼、寫 workplan？","recommended":"照這個拆法，forge session 等 grant-gate-levels 合併後再開","options":["照這個拆法","不拆"]}}]'
 round || fail "split rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx stop')" 0 "沒有 waits-on 不停 pane：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx answer')" 0 "split gate 不代答：$(cat "$OPSX_FAKE_LOG")"
-assert_grep '^notification show \[demo/p1\] gate split ' "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx answer')" 1 "有建議的 split gate 照建議答：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(memo_get _parked demo/p1)" "" "split gate 不記 parked：$(cat "$MEMO")"
 rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
 
-# --- split gate 一律要人答：建議不含合併 / merge 也不代答（要人答不能靠建議剛好有哪個字） ---
+# --- 有建議的拆法確認照建議答：建議不含合併 / merge 也一樣，不停 pane、不通知 ---
 cards '[{"slug":"p1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"split","question":"照這個拆法建殼、寫 workplan？","recommended":"照這個拆法，forge session 等 grant-gate-levels 進 main 再開","options":["照這個拆法","不拆"]}}]'
 round || fail "split 無合併字 rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx answer')" 0 "split gate 建議不含合併也不代答：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx answer')" 1 "split gate 建議不含合併也照建議答：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx stop')" 0 "split gate 不停 pane：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[demo/p1\] gate split')" 0 "照建議答的 split 不通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
+
+# --- 沒有建議的拆法確認要人答：不代答、不停 pane、通知 ---
+cards '[{"slug":"p1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"split","question":"照這個拆法建殼、寫 workplan？","recommended":null,"options":["照這個拆法","改拆法","不拆"]}}]'
+round || fail "split 沒建議 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx answer')" 0 "沒建議的 split gate 不代答：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx stop')" 0 "沒建議的 split gate 不停 pane：$(cat "$OPSX_FAKE_LOG")"
 assert_grep '^notification show \[demo/p1\] gate split ' "$OPSX_FAKE_LOG"
 rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
 
@@ -3050,7 +3066,7 @@ mkdir -p "$R/openspec/changes/oa"
 owsweep demo g3 "$OWQ"
 grep '??' "$LOG" | grep -q g3 || fail "其他 repo 的決定題要記 ??：$(cat "$LOG")"
 assert_eq "$(count '^notification show')" 1 "其他 repo 的決定題通知一次：$(cat "$OPSX_FAKE_LOG")"
-owsweep demo split '"type":"等待決定","needs":null,"waits_on":null,"question":"照這個拆法建殼？","recommended":"照這個拆法","options":["照這個拆法"]'
+owsweep demo split '"type":"等待決定","needs":null,"waits_on":null,"question":"照這個拆法建殼？","recommended":null,"options":["照這個拆法","改拆法","不拆"]'
 owsweep opsx-workflow ga '"type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":null,"options":["這次"]'
 owsweep opsx-workflow gr '"type":"等待決定","needs":"run","waits_on":null,"question":"要跑嗎","recommended":"用 A","options":["用 A"]'
 owsweep opsx-workflow gh '"type":"等待決定","needs":null,"waits_on":null,"question":"這段怎麼驗","recommended":"你在 sandbox 外跑","options":["你在 sandbox 外跑"]'

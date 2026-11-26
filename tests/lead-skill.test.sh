@@ -195,6 +195,10 @@ for k in 'opsx-workflow' 'decision' '照建議' 'ponytail' '④' 'Every other ga
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
 case "$D2" in *"Every gate is the user's"*) fail "職責 2 不該再寫每個 gate 都是使用者的" ;; esac
+# 有建議的 split 在任何 repo 由 coordinate 照建議答、列在 ④；沒建議的交使用者；lead 不手動答（specs/opsx-autonomy、design D4、D7）
+for k in 'A `split` gate with a recommendation' 'in every repo' 'without a recommendation' 'do not answer it yourself'; do
+  case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 split 例外 [$k]" ;; esac
+done
 # ④ 的資料來源是 decisions.tsv（D14）；另開卡題的範圍判斷只在其他 repo（D13）
 for k in 'decisions.tsv' 'whose who column is 協調者' 'sends you no event' 'In other repos, a gate that asks whether to open another card'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac

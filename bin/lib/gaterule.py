@@ -1,6 +1,6 @@
 """一個 gate 要通知人、停 pane 等別張卡、交協調者 session 代跑，還是由協調者照建議答；協調者與 collect 共用。
-只看 waiting 與 repo 名，不讀檔、不跑指令、不通知。只有 opsx-workflow repo 的 decision 由協調者照建議答；
-approval 與其他 repo 的 gate 都由使用者答。代跑是照建議跑一次指令、把結果貼回，不是替人做決定。
+只看 waiting 與 repo 名，不讀檔、不跑指令、不通知。opsx-workflow repo 的 decision 與任何 repo 有建議的拆法確認（split）
+由協調者照建議答；approval 與其他 repo 的其他 gate 都由使用者答。代跑是照建議跑一次指令、把結果貼回，不是替人做決定。
 
 decide(waiting, repo) 回傳四種處置之一：
   ("human", reason)        留給人；reason 是理由代碼，文字由呼叫端對照
@@ -32,7 +32,7 @@ MR_ANCHOR = re.compile(
     re.IGNORECASE)
 # explore 寫的拆法確認 gate 的 id
 SPLIT_GATE = "split"
-# 這個 repo 的 decision 由協調者照建議答
+# 這個 repo 的 decision 由協調者照建議答；split 不論 repo 都照建議答
 ANSWER_REPO = "opsx-workflow"
 # drive、Stop hook 卡住與協調者等背景工作太久時寫的 gate 標題（drive-<站>-<n>、卡在接 /<站> [#<n>]、stale-wait-<時間>）：
 # 建議欄是給人看的提示，不是答案
@@ -66,8 +66,6 @@ def decide(w, repo):
         return ("human", "terminal")
     if w["type"] == "type 不明":
         return ("human", "type")
-    if w["gate_id"] == SPLIT_GATE and repo != ANSWER_REPO:
-        return ("human", "split")
     q = w.get("question") or ""
     pick = w.get("recommended") or (w.get("options") or [None])[0]
     # gate 明寫 waits-on 才算等別張卡。要排在合併類規則前，不然會被它吃掉
@@ -80,6 +78,6 @@ def decide(w, repo):
     rec = w.get("recommended") or ""
     if any(k in rec for k in HUMAN_WORDS) or HUMAN_RECORD.search(rec) or any(k in q for k in HUMAN_QUESTION):
         return ("human", "hands")
-    if repo == ANSWER_REPO:
+    if repo == ANSWER_REPO or w["gate_id"] == SPLIT_GATE:
         return ("answer", pick) if w.get("recommended") else ("human", "no-rec")
     return ("human", "decision")

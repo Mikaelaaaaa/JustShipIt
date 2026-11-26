@@ -124,4 +124,7 @@ done
 has 'opsx-workflow repo' "$SPLIT"
 has 'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' "$SPLIT"
 ! grep -qF 'the coordinator never answers any gate' "$SK" || fail "explore SKILL.md 不該再寫協調者不答任何 gate"
+# 有建議的 split 在任何 repo 由協調者照建議答（specs/opsx-autonomy「規則寫明有建議的 split 在任何 repo 由協調者答」）
+has 'the coordinator answers with its recommendation in every repo' "$SPLIT"
+! grep -qF 'in other repos the user answers it' "$SPLIT" || fail "拆卡段不該再寫其他 repo 的 split 由使用者答"
 echo ok
