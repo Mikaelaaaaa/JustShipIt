@@ -122,4 +122,13 @@ done
 unset OPSX_CARD
 out="$(gg 'rm tests/zz-probe.test.sh')"; [ "$(explicit "$out")" != allow ] || fail "沒有 OPSX_CARD 不能放行 rm"
 out="$(gg 'rm tests/zz-probe.test.sh' "$UW")"; [ "$(explicit "$out")" != allow ] || fail "使用者自己的 subagent 沒有 OPSX_CARD 不能放行 rm"
+# opsx mr-update 是「開 / 改 MR」：沒有 mr 授權擋、要 gate 寫 action: mr；有授權放行（specs/grant-action「有／沒有 mr 授權…opsx mr-update」）
+printf '[repos."Acmecorp-AI"]\npush = false\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+card_grants '[]'
+out="$(gg 'opsx mr-update eval-core')"
+assert_eq "$(decision "$out")" deny "沒有 mr 授權不能 opsx mr-update: $(reason "$out")"
+reason "$out" | grep -qF 'action: mr' || fail "deny 要叫人 gate 寫 action: mr: $(reason "$out")"
+card_grants '["mr"]'
+out="$(gg 'opsx mr-update eval-core')"
+assert_eq "$(decision "$out")" allow "有 mr 授權要放行 opsx mr-update: $(reason "$out")"
 echo "grant-gate-segments ok"

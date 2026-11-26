@@ -99,7 +99,7 @@ CMD_START='(^|[[:space:];&|(`]|\$\()'   # 命令可以緊接在 ; & | ( ` $( 後
 # GIT_TOK、GIT_GOPT、GIT_PUSH 在 hooks/_git-re.sh；hooks/openspec-commit-gate.sh 沒 source 它，自己留一份
 source "$(dirname "${BASH_SOURCE[0]}")/_git-re.sh"
 RE_PUSH="${CMD_START}${GIT_PUSH}(\\s|;|&|\\||\$)"
-RE_MR='(glab mr (create|update)|gh pr (create|edit)|glab issue (note|comment)|gh issue comment)'
+RE_MR='(glab mr (create|update)|gh pr (create|edit)|glab issue (note|comment)|gh issue comment|opsx mr-update)'
 RE_MIGRATE='db:migrate|drizzle-kit (migrate|push)|alembic upgrade'
 RE_DELETE="${CMD_START}rm\\s+-(r|f|rf|fr)\\b"
 RE_INSTALL='(pnpm (add|install|i)\b|npm (install|i|ci)\b|uv (add|sync)|pip install|yarn add|brew install)'

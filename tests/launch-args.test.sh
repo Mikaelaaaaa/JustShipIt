@@ -103,6 +103,8 @@ forge_repo() { # <目錄> [<remote 名>=<url> …]：造一個帶 remote 的 git
 }
 sandbox_of() { python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])).get("sandbox","MISSING"),sort_keys=True))' "$1"; }
 GLAB_EXCLUDED='["glab mr *", "glab ci *", "glab issue *"]'
+# 有 mr 授權時 opsx mr-update 也在沙盒外：它在裡面跑 glab（specs/grant-action「有 mr 授權時排除在沙盒外」）
+MR_EXCLUDED='["glab mr *", "glab ci *", "glab issue *", "opsx mr-update *"]'
 
 # Scenario Outline：有授權且有 gitlab remote 時放行該主機（一般＋邊界）
 # 欄位：授權 | 卡名 | remotes（以 ; 分隔）| 放行主機
@@ -111,7 +113,8 @@ while IFS='|' read -r grant card remotes host; do
   IFS=';' read -r -a rs <<< "$remotes"
   forge_repo "$FX/forge-$card" "${rs[@]}"
   launch_args claude claude-sonnet-5-5 autopilot Forge "$card" "$FX/forge-$card"
-  assert_eq "$(sandbox_of "$SD/settings/Forge-$card-autopilot.json")" "{\"excludedCommands\": $GLAB_EXCLUDED, \"network\": {\"allowedDomains\": [\"$host\"]}}" "${card}：放行主機與 glab 沙盒外"
+  excluded="$GLAB_EXCLUDED"; case "$grant" in *"mr = true"*) excluded="$MR_EXCLUDED" ;; esac
+  assert_eq "$(sandbox_of "$SD/settings/Forge-$card-autopilot.json")" "{\"excludedCommands\": $excluded, \"network\": {\"allowedDomains\": [\"$host\"]}}" "${card}：放行主機與 glab 沙盒外"
 done <<'ROWS'
 push = true|g-push|gitlab=https://gitlab.example.com/acme/app.git;origin=https://github.com/acme/app.git|gitlab.example.com
 mr = true|g-mr|gitlab=https://gitlab.example.com/acme/app.git|gitlab.example.com
@@ -120,6 +123,10 @@ push = true|g-port|gitlab=https://gitlab.example.com:8443/acme/app.git|gitlab.ex
 mr = true|g-user|gitlab=https://user@gitlab.example.com/acme/app.git|gitlab.example.com
 ROWS
 rm -f "$SD/grants.toml"
+
+# Scenario：沒有授權時不排除（反例）：grants.toml 沒有這個 repo 就沒有 sandbox 區塊
+launch_args claude claude-sonnet-5-5 autopilot Forge g-none "$FX/forge-g-mr"
+assert_eq "$(sandbox_of "$SD/settings/Forge-g-none-autopilot.json")" '"MISSING"' "沒有授權不寫 sandbox，opsx mr-update 不在沙盒外"
 
 # Scenario：沒有 mr 授權不放行 MR 留言（反例）：g-push 那列只有 push 授權
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert not [x for x in a if "glab mr note" in x],a;assert not [x for x in a if "glab api" in x],a' "$SD/settings/Forge-g-push-autopilot.json" || fail "只有 push 授權不放行 glab mr note 與 glab api"

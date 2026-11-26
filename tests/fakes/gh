@@ -12,6 +12,11 @@ case "$1 $2" in
     IFS=, read -r -a arr <<< "$fields"
     for f in "${arr[@]}"; do case "$KNOWN" in *" $f "*) ;; *) echo "Unknown JSON field: \"$f\"" >&2; exit 1 ;; esac; done
     cat "${OPSX_TEST_GH_JSON:?}" ;;
+  # 寫入類：規則同假 glab（$OPSX_TEST_FORGE_FAIL 失敗、create 印 $OPSX_TEST_CREATE_URL）
+  "pr edit"|"pr create")
+    case " $* " in *" -R "*) ;; *) echo "fake gh: 沒帶 -R" >&2; exit 1 ;; esac
+    [ -z "${OPSX_TEST_FORGE_FAIL:-}" ] || { echo "gh: $OPSX_TEST_FORGE_FAIL" >&2; exit 1; }
+    [ "$2" = edit ] || printf '%s\n' "${OPSX_TEST_CREATE_URL:?}" ;;
   # issue：同 glab 的規則，檔名加 gh- 前綴（$OPSX_TEST_ISSUES/gh-<cwd 目錄名>.json、gh-view-<n>.json）。
   # 欄位對過真樣本 gh-samples/（cli/cli 公開 issue）：number/title/body/state OPEN|CLOSED/updatedAt/url/labels[{name}]。
   "issue list")

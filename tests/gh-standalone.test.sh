@@ -18,4 +18,6 @@ PY
 done
 # 掃描要真的掃到 gh issue 範例，不是空集合
 assert_grep "\`gh issue comment " "$OPSX_ROOT/skills/pr/SKILL.md"
-assert_grep "\`gh pr view " "$OPSX_ROOT/skills/pr/SKILL.md"
+# pr skill 開 MR 與更新描述都走 opsx mr-update，它的沙盒排除也要寫出來
+assert_grep "\`opsx mr-update <slug> --title " "$OPSX_ROOT/skills/pr/SKILL.md"
+assert_grep "opsx mr-update \*" "$OPSX_ROOT/skills/pr/SKILL.md"
