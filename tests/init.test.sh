@@ -92,6 +92,15 @@ case "$outg" in *"herdr plugin link"*) ;; *) fail "should say plugin linked: $ou
 case "$outg" in *'"linked"'*) fail "herdr JSON leaked into output: $outg" ;; esac
 assert_file "$OPSX_STATE_DIR/grants.toml"
 assert_file "$OPSX_STATE_DIR/workspaces.toml"
+# codex 在 PATH 上：印出把 opsx 裝進 codex、信任 hook 的步驟，但不動使用者的 codex 設定
+export CODEX_HOME="$FX/codex-home"; mkdir -p "$CODEX_HOME"; printf 'model = "x"\n' > "$CODEX_HOME/config.toml"
+use_fakes codex
+outc="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global with codex rc: $outc"
+case "$outc" in *"codex plugin marketplace add $OPSX_ROOT"*) ;; *) fail "要印 marketplace add：$outc" ;; esac
+case "$outc" in *"codex plugin add opsx-workflow@opsx-workflow"*) ;; *) fail "要印 plugin add：$outc" ;; esac
+case "$outc" in *"Trust all and continue"*) ;; *) fail "要說怎麼信任 hook：$outc" ;; esac
+assert_eq "$(cat "$CODEX_HOME/config.toml")" 'model = "x"' "init 不能改 codex 設定"
+unset CODEX_HOME
 [ -L "$OPSX_BIN_DIR/opsx" ] || fail "symlink missing"
 assert_eq "$(readlink "$OPSX_BIN_DIR/opsx")" "$OPSX_ROOT/bin/opsx"
 # 重跑：symlink 不報錯、檔案不清空

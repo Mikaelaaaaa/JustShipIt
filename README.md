@@ -15,6 +15,19 @@ Unified development workflow plugin for Claude Code. Covers the full cycle: thin
 `init --global` 會把 PATH 上 `python3` 背後真正的執行檔記在 `~/.local/state/opsx/python`，opsx 和 hooks 只用它（繞過 pyenv shim，每次省 250 ms 左右）。
 升級到有這個檔的版本後、或 pyenv 換了 python 版本後，要再跑一次 `opsx init --global`；沒跑的話 opsx 會報錯，卡的 branch 上的授權閘門會擋下 Bash 呼叫。
 
+### codex worker
+
+派給 codex 的卡要受同一組閘門管，opsx 也要裝成 codex plugin（codex 0.162 起會執行 Claude Code 格式的 plugin hook）：
+
+```
+codex plugin marketplace add ~/code/sandbox/opsx-workflow
+codex plugin add opsx-workflow@opsx-workflow
+```
+
+再開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue。codex 只跑信任過的 hook，信任綁 hook 設定的內容，`hooks/hooks.json` 改過就要重新信任。
+`opsx dispatch --agent codex --mode autopilot` 會先問 codex（`codex app-server` 的 `hooks/list`）opsx 的 hook 是否都已信任，沒有就拒派；interactive 不檢查，因為人在 pane 上看得到信任畫面。
+`opsx init --global` 在 PATH 上有 codex 時會印出這幾步，但不改 `~/.codex/config.toml`。
+
 ## 看板
 
 資料全是投影（`opsx collect`：`openspec/changes/*/`、`~/.local/state/opsx/`、`herdr agent list`、`glab mr view`），看板自己不存狀態。

@@ -2,7 +2,7 @@
 # opsx dispatch / stop：用假 herdr 驗呼叫順序和寫下的檔。要求檔 §3.6「派」、§3.1。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 FAKES="$OPSX_ROOT/tests/fakes"; mkdir -p "$FX/fakebin"
-for f in herdr glab; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
+for f in herdr glab codex; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
 export PATH="$FX/fakebin:$PATH"
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_USER=mikaela
@@ -133,8 +133,37 @@ unset OPSX_TEST_NOT_READY_ONCE OPSX_TEST_PANE_TEXT
 opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before redispatch"
 : > "$OPSX_FAKE_LOG"
 out="$(opsx dispatch retry-backoff --agent codex --mode interactive 2>&1)" || fail "redispatch: $out"
-assert_grep '^agent start retry-backoff --kind codex --pane w1:pE -- -a on-request -s workspace-write$' "$OPSX_FAKE_LOG"
+assert_grep "^agent start retry-backoff --kind codex --pane w1:pE -- -a on-request -s workspace-write --add-dir $R/openspec --add-dir $OPSX_STATE_DIR\$" "$OPSX_FAKE_LOG"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["Agentory-CS/retry-backoff"];assert d["agent"]=="codex" and d["model"]=="gpt-5" and d["mode"]=="interactive",d' "$OPSX_STATE_DIR/dispatch.json" || fail "redispatch must rewrite the entry"
+# 上面的 interactive 派成功時，假 codex 回的是空清單（沒裝 opsx plugin）：interactive 不檢查 hook 信任
+
+# --- codex autopilot：opsx hook 要已信任（codex app-server hooks/list 的 trustStatus），否則不開 worktree、不碰 herdr ---
+mkdir -p "$R/openspec/changes/codex-card"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/codex-card/.openspec.yaml"
+codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled>：寫一份 hooks/list 的 data，另帶一個別的 plugin 的未信任 hook（不該影響判斷）
+  printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","trustStatus":"trusted","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$1" "$2" > "$FX/codex-hooks.json"
+}
+export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
+refused() { # <label>：拒派要非 0、說要重新信任，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json
+  : > "$OPSX_FAKE_LOG"
+  out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)"; [ $? -ne 0 ] || fail "$1: 要拒派"
+  echo "$out" | grep -q '信任' || fail "$1: 訊息要說去 codex 信任 opsx hook: $out"
+  assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "$1: 拒派不碰 herdr"
+  [ ! -d "$R/.claude/worktrees/codex-card" ] || fail "$1: 拒派不開 worktree"
+  python3 -I -c 'import json,sys;assert "Agentory-CS/codex-card" not in json.load(open(sys.argv[1]))' "$OPSX_STATE_DIR/dispatch.json" || fail "$1: 拒派不寫 dispatch.json"
+}
+codex_hooks untrusted true; refused "沒信任"
+codex_hooks modified true; refused "hook 改版後信任失效"
+codex_hooks trusted false; refused "opsx hook 被停用"
+printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin"
+# 問不到 codex（PATH 上沒有）不能當成已信任
+out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R")"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
+codex_hooks trusted true; : > "$OPSX_FAKE_LOG"
+out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)" || fail "已信任要派得出去: $out"
+wait_drive Agentory-CS codex-card
+assert_grep "^agent start codex-card --kind codex --pane w1:pE -- -a never -s workspace-write --add-dir $R/openspec --add-dir $OPSX_STATE_DIR\$" "$OPSX_FAKE_LOG"
+assert_not_grep 'dangerously-bypass-hook-trust' "$OPSX_FAKE_LOG"
+opsx stop codex-card >/dev/null 2>&1 || fail "stop codex-card"
+unset OPSX_TEST_CODEX_HOOKS
 # interactive 的 claude 也要 --add-dir（互動模式一樣在沙盒裡）
 opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before redispatch"
 : > "$OPSX_FAKE_LOG"

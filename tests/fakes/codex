@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# 假 codex：只演 `codex app-server` 的 JSON-RPC（initialize → initialized → hooks/list）。測試用。
+# hooks/list 的 result.data 取自 $OPSX_TEST_CODEX_HOOKS 指的檔；沒設就回空清單（等於沒裝 opsx plugin）。
+# 欄位照 `codex app-server generate-json-schema` 的 v2/HooksListResponse（codex-cli 0.162.1）。
+[ "${1:-}" = app-server ] || { echo "fake codex: only app-server" >&2; exit 2; }
+data='[]'; [ -n "${OPSX_TEST_CODEX_HOOKS:-}" ] && data="$(cat "$OPSX_TEST_CODEX_HOOKS")"
+while IFS= read -r line; do
+  id="$(printf '%s' "$line" | jq -r '.id // empty')"; method="$(printf '%s' "$line" | jq -r '.method')"
+  case "$method" in
+    initialize) printf '{"id":%s,"result":{"userAgent":"fake"}}\n' "$id" ;;
+    hooks/list) printf '{"id":%s,"result":{"data":%s}}\n' "$id" "$(printf '%s' "$data" | jq -c .)" ;;
+  esac
+done

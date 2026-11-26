@@ -85,6 +85,13 @@ init_global() {
     say "init --global: 沒有 herdr，看板 plugin 略過（裝了 herdr 再跑一次）"
   fi
   install_sync_job "$state" "$bindir"
+  # codex：只印步驟不代做。信任 hook 本來就要人在 codex 畫面上按，config.toml 是使用者的設定
+  if command -v codex >/dev/null 2>&1; then
+    say "init --global: 要讓 opsx 的閘門在 codex worker 上也生效（dispatch 派 codex autopilot 要求這步），在 terminal 跑："
+    say "  codex plugin marketplace add $OPSX_ROOT"
+    say "  codex plugin add opsx-workflow@opsx-workflow"
+    say "  然後開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue。opsx 更新、hooks.json 改過後要重跑這三步"
+  fi
   say "init --global: 設定在 $state"
 }
 
