@@ -589,6 +589,27 @@ printf '{"split/m1":{"mode":"stopped","pane":"w5:pC"}}' > "$J"
 out="$(opsx chain --unclaimed c 2>&1)"
 assert_eq "$out" "$(printf 'm1\t\nm3\ta')" "有 tasks.md 的 m2 不列；停掉的 m1 要列"
 rm -f "$R6/openspec/changes/m2/tasks.md"
+
+# --unclaimed 也讀原卡的 split_off（原卡留作主 change，拆出去的新主卡記在這裡），解析規則同 split_into
+printf '{}' > "$J"
+printf -- '---\nsplit_off: m1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+cp "$J" "$FX/disp-split-off.before"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$?" 0 "split_off --unclaimed: $out"
+assert_eq "$out" "$(printf 'm1\t')" "split_off 的新主卡算沒人接"
+cmp -s "$J" "$FX/disp-split-off.before" || fail "split_off --unclaimed 只讀，dispatch.json 不該動"
+unclaimed_of() { printf -- '---\n%s\n---\n' "$1" > "$R6/openspec/changes/c/inbox.md"; opsx chain --unclaimed c 2>&1 | cut -f1 | paste -sd, -; }
+assert_eq "$(unclaimed_of 'split_off: m1, m2')" "m1,m2" "split_off: m1, m2"
+assert_eq "$(unclaimed_of 'split_off: [m1, "m2"]')" "m1,m2" "split_off 寫成 [m1, \"m2\"]"
+assert_eq "$(unclaimed_of 'split_off: m2  # 拆出')" "m2" "split_off 行尾註解要去掉"
+assert_eq "$(unclaimed_of 'split_off: []')" "" "split_off: [] 算沒拆出"
+assert_eq "$(unclaimed_of 'split_off: ~')" "" "split_off: ~ 算沒拆出"
+assert_eq "$(unclaimed_of 'split_off: # 沒填')" "" "split_off 只有註解算沒拆出"
+assert_eq "$(unclaimed_of "$(printf 'split_into: m1\nsplit_off: m1, m2')")" "m1,m2" "兩個欄位列同一張只印一次"
+: > "$R6/openspec/changes/m1/tasks.md"
+printf -- '---\nsplit_off: m1, mx\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$?" 0 "split_off 有 tasks.md／不在 workplan: $out"
+assert_eq "$out" "" "split_off 的卡已有 tasks.md 或不在 workplan 不列"
+rm -f "$R6/openspec/changes/m1/tasks.md"
 cd "$R"
 
 # --- 多 PR 根 feature 由 session 代管：單卡 m1 合併後，chain 不接 r2，照接單 PR 根 feature 的 s1 ---
