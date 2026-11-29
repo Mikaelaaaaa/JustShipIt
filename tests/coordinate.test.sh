@@ -740,6 +740,27 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 1 "過了十分鐘可以重派"
 rm -f "$MEMO"
 
+# --- 已交接的母卡不重派（coordinate-skip-handed-off-parent）：pane 不在也不 stop、不 dispatch、不報 pane 消失 ---
+mkcard hp hc1 hc2
+HP='{"mode":"autopilot","agent":"claude","pane":"w1:p7","drive_pid":null,"handed_to":["hc1","hc2"]}'
+cards '[{"slug":"hp","section":"進行中","dispatch":'"$HP"',"agent_status":"unknown"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (stop|dispatch) hp')" 0 "已交接的母卡不重派：$(cat "$OPSX_FAKE_LOG")"
+grep -q 'demo/hp.*agent 不在 herdr 裡' "$LOG" && fail "已交接的母卡不報 pane 消失：$(cat "$LOG")"
+grep -q -- '-- demo/hp 已交接給 hc1、hc2，不重派' "$LOG" || fail "已交接的母卡記一行：$(cat "$LOG")"
+assert_eq "$(count '^notification show')" 0 "子卡都還在做，不通知"
+# 子卡全歸檔時提示歸檔母卡（Scenario Outline）：只歸檔 hc1 不通知；hc1、hc2 都歸檔通知一次；已通知過不再通知
+mkdir -p "$R/openspec/changes/archive/2026-11-28-hc1"; rm -rf "$R/openspec/changes/hc1"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "只歸檔 hc1 不通知：$(cat "$OPSX_FAKE_LOG")"
+mkdir -p "$R/openspec/changes/archive/2026-11-28-hc2"; rm -rf "$R/openspec/changes/hc2"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 1 "子卡全歸檔通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -q '母卡可以歸檔' "$OPSX_FAKE_LOG" || fail "通知寫母卡可以歸檔：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "已通知過不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -rf "$MEMO" "$R/openspec/changes/archive/2026-11-28-hc1" "$R/openspec/changes/archive/2026-11-28-hc2" "$R/openspec/changes/hp"
+
 # --- drive pid 死了就重派 ---
 sleep 0 & dead=$!; wait "$dead"
 cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$dead"'},"agent_status":"idle"}]'

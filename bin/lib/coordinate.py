@@ -658,6 +658,14 @@ class Round:
             return
         self.notify_gate(target, w, "照建議答不了，要你回")
 
+    def handed_off(self, c, top):
+        """母卡已交接給子卡：pane 歸子卡，不重派、不看啟動參數。子卡全歸檔時通知一次母卡可以歸檔。"""
+        kids = c["dispatch"]["handed_to"]
+        self.log("-- %s 已交接給 %s，不重派" % (card_key(c), "、".join(kids)))
+        if all(chain.is_archived(top, k) for k in kids):
+            self.notify(c, "handed-off-done", "、".join(kids), "子卡全歸檔，母卡可以歸檔",
+                        "子卡 %s 都已歸檔：在母卡跑 /opsx-workflow:archive %s" % ("、".join(kids), c["slug"]))
+
     def notify_gate(self, c, w, why):
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""))
 
@@ -1899,6 +1907,9 @@ def one_round(state, dry):
         r.notify_sub_gates(data.get("sessions") or [], repo_paths)
     for c in live:
         if paused or not c["dispatch"] or card_key(c) in r.memo["_parked"]:
+            continue
+        if c["dispatch"].get("handed_to"):
+            r.handed_off(c, repo_paths[c["repo"]])
             continue
         try:
             dead = drive_dead(card_key(c), c["slug"], c["dispatch"])
