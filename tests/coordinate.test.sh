@@ -2323,10 +2323,11 @@ hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11)" 0 1 "CI 紅、交�
 hand '"working"' pipeline:failed "CI 紅" '{}' 0 0 "CI 紅、agent 在修：不動"
 hand '"idle"' draft draft '{}' 0 1 "draft：通知"
 hand '"idle"' state:closed "已關閉" '{}' 0 1 "已關閉：通知"
-# 剛交回的 10 分鐘內不再送也不通知，第 2 次交回後也一樣先等（D13）；原因換了重新數
+# 剛交回的 10 分鐘內不再送也不通知，第 2 次交回後也一樣先等（D13）；原因換了照樣合計（D46）
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 1 3)" 0 0 "交回 10 分鐘內：等 agent"
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 "第 2 次交回後 10 分鐘內：等 agent，不通知"
-hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 1 0 "原因換成衝突：衝突從 0 數"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 0 1 "原因換成衝突：整張卡合計已交回 2 次，通知人（D46）"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 11)" 1 0 "原因換成衝突：合計交回 1 次，還能再交回一次"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 "換成衝突但 CI 紅 10 分鐘內剛交回：先等 agent"
 # 用量上限暫停中不交回（R3.2）：pane 沒額度，送了也白送，也不記次數
 rm -f "$MEMO"; printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"; printf 'ok\n' > "$AR"
@@ -2371,14 +2372,12 @@ stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null def)" "$DN"; babysat >> "$FX
 stk '"idle"' "$(mrj pipeline:running null null ghi)" "$DN"
 stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null ghi)" "$DN"; babysat >> "$FX/hb-seq"; any_stuck >> "$FX/hb-seq"
 assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 0 1 " "一直推紅 commit：交回、交回、第三次通知人：$(cat "$MEMO")"
-# 衝突與 CI 紅交替（R3.5）：各自數，衝突 → CI 紅 → 衝突 → CI 紅都交回，第三次衝突通知人
+# 衝突與 CI 紅交替（D46）：整張卡合計數，衝突 → CI 紅都交回，第三次（衝突）通知人
 rm -f "$MEMO"; : > "$FX/hb-seq"
 stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
 stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
-stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
 stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; any_stuck >> "$FX/hb-seq"
-assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 1 1 0 1 " "衝突與 CI 紅交替：各交回 2 次，第三次衝突通知人：$(cat "$MEMO")"
+assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 0 1 " "衝突與 CI 紅交替：合計交回 2 次，第三次通知人：$(cat "$MEMO")"
 rm -f "$MEMO" "$DISP"
 
 # --- 十分鐘內第二次掛掉才通知 ---

@@ -186,6 +186,7 @@ assert_eq "$(q "$J7" last_sync)" '{"at": "2026-11-06T09:00:00+08:00", "created":
 mv "$OPSX_STATE_DIR/sync.log" "$FX/sync-done.log"
 # ---------- 協調者存活（D26）：coordinator.log 最後一次「== 結束」超過 3 個週期是 coordinator_stale ----------
 assert_eq "$(q "$J7" coordinator_stale)" null "沒有 coordinator.log 時是 null"
+assert_eq "$(q "$J7" coordinator_stale_minutes)" 30 "門檻分鐘數 = 3×REDISPATCH_MINUTES，給 banner 顯示"
 ago_log() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now()-datetime.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%d %H:%M:%S"))' "$1"; }
 printf '%s == 結束：3 張卡，收尾 0 張\n%s -- 某張卡照建議答\n' "$(ago_log 40)" "$(ago_log 35)" > "$OPSX_STATE_DIR/coordinator.log"
 assert_eq "$(q "$(opsx collect --root "$ROOT")" coordinator_stale)" true "最後結束在 40 分鐘前"
@@ -1023,6 +1024,9 @@ D=$(pc10 opsx-workflow ow-noat); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 D=$(pc10 opsx-workflow ow-free); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
+# ow-free-fresh：沒派出、可代答的題開了 5 分鐘：協調者這輪會答，不進待處理（D9，R13.1）
+D=$(pc10 opsx-workflow ow-free-fresh); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 5)" > "$D/gates.md"
 # ow-inter：互動模式派出、帶建議的決定題：協調者不代答，進待處理
 D=$(pc10 opsx-workflow ow-inter); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
@@ -1083,7 +1087,8 @@ assert_eq "$(q "$(card "$J" opsx-workflow ow-stop-a)" waiting.mode) $(q "$(card 
 assert_eq "$(q "$(card "$J" opsx-workflow ow-stop-old)" section)" "待處理" "模式不明的停掉卡，帶建議的 decision 交人"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-auto)" progress_class) $(q "$(card "$J" opsx-workflow ow-free)" progress_class)" "developing waiting_on_you"
 [ "$(q "$(card "$J" opsx-workflow ow-auto)" section)" != "待處理" ] || fail "autopilot 的帶建議 decision 不進待處理"
-assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒派出的卡照舊進待處理"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒派出的卡讀不出開了多久，當成已過寬限，進待處理"
+[ "$(q "$(card "$J" opsx-workflow ow-free-fresh)" section)" != "待處理" ] || fail "沒派出的卡、協調者這輪會答的題不進待處理（D9）"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "可代答的題開了 15 分鐘還沒答掉，回待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-fresh)" section)" != "待處理" ] || fail "可代答的題開了 5 分鐘，協調者還在週期內，不進待處理"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "可代答的題讀不出開了多久，回待處理"

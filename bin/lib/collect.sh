@@ -6,7 +6,7 @@
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
-#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期或沒有結束列時 true；沒有檔時 null）， unmatched_agents[], errors[{source,message}],
+#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期或沒有結束列時 true；沒有檔時 null）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch, status, agent_status, mr,
@@ -374,8 +374,8 @@ def waiting_of(card, gates, agent_status):
 
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # MR 可合併、沒有 open gate 的終端機等輸入，一律要人。
-# 代跑題與照建議答的題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑，照建議答的題要人在看板上看得到。
-# 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，照派出去算
+# 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
+# 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     if card["mr"] and card["mr"].get("state") == "ready": return True
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
@@ -384,11 +384,13 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     # 協調者每輪只答一題，同時開 n 題時最後一題要等 n 個週期
     grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v[0] == "answer")
     for g, verdict in verdicts:
-        if verdict[0] in ("coordinator", "answer"):
+        if verdict[0] == "coordinator":
             if not dispatched: return True
+            continue
+        if verdict[0] == "answer":
             at = opened[g["id"]]
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
-            if verdict[0] == "answer" and (not at or now_dt - datetime.datetime.fromisoformat(at) >= grace): return True
+            if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
             continue
         if verdict[0] != "park" or chain.merged_into_main(top, prs, verdict[1]): return True
     return False
@@ -630,12 +632,13 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
 # 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了（--dry 不寫結束列）。log 會一直長，只讀檔尾 64KB
 coord_log = os.path.join(state, "coordinator.log")
 coordinator_stale = None
+coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
 if os.path.isfile(coord_log):
     with open(coord_log, "rb") as f:
         f.seek(max(0, os.path.getsize(coord_log) - 65536))
         ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
     coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
-        >= 3 * datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
+        >= datetime.timedelta(minutes=coordinator_stale_minutes)
 
 # shortcut 快照：opsx sync --source debt 寫的 <state>/debt.json，{repo: [{file, line, limit, trigger, …}]}；
 # 看板只顯示各 repo 的數量與清單，不開卡。沒有檔是 {}；不是 {repo: [物件]} 的形狀記 errors 並當成 {}
@@ -716,7 +719,7 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
 reported = {e["source"] for e in errors}
 errors.extend({"source": p, "message": m} for p, m in unreadable.items() if p not in reported)
-print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
+print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
                   "progress": progress, "legacy": legacy, "worktrees_skipped": worktrees}, ensure_ascii=False))
 PY
 }

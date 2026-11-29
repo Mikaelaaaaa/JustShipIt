@@ -641,8 +641,8 @@ class Round:
 
     def hand_back(self, c, reason):
         """MR 卡在 agent 自己修得了的原因（HAND_BACK）、autopilot 卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:babysit 給這張卡的 pane。
-        次數每個原因各自數（_handed_back[卡][原因]），不綁 commit：agent 一直推紅 commit、或 CI 紅與衝突交替都數得到。
-        任一原因交回後都等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；之後這個原因已交回 REVIVE_LIMIT 次、或送不出去時回 False，由呼叫端通知人。
+        次數記在各原因底下（_handed_back[卡][原因]），上限看整張卡合計（D46），不綁 commit：agent 一直推紅 commit、或 CI 紅與衝突交替都數得到。
+        任一原因交回後都等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；之後整張卡已交回 REVIVE_LIMIT 次、或送不出去時回 False，由呼叫端通知人。
         有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡、互動模式的 pane 前有人，都不打斷。"""
         d = c["dispatch"]
         if (reason not in HAND_BACK or not d or d.get("mode") == "interactive" or session_scope(c)
@@ -653,9 +653,9 @@ class Round:
         last = max((r["at"] for r in recs.values()), default=None)
         if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
             return True
-        n = recs[reason]["n"] if reason in recs else 0
-        if n >= REVIVE_LIMIT:
+        if sum(r["n"] for r in recs.values()) >= REVIVE_LIMIT:
             return False
+        n = recs[reason]["n"] if reason in recs else 0
         text = "/opsx-workflow:babysit " + c["slug"]
         rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
         if rc != 0:

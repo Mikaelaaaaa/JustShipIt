@@ -59,8 +59,10 @@ const coordinatorStaleHtml = new Function(html.slice(s, e) + ';return coordinato
 const stale = coordinatorStaleHtml({coordinator_stale: true});
 assert.ok(stale.includes('協調者停了'), `stale 時要有 banner：${stale}`);
 assert.ok(!stale.includes('banner-close'), `協調者停了的 banner 不能關：${stale}`);
-// 門檻是 collect 的 3×REDISPATCH_MINUTES，banner 不寫死分鐘數，改常數時文字才不會錯
-assert.ok(!/[0-9]+ ?分鐘/.test(stale), `banner 不寫死分鐘數：${stale}`);
+// 門檻是 collect 的 3×REDISPATCH_MINUTES，banner 顯示 collect 給的分鐘數，不寫死（D26）
+const stale45 = coordinatorStaleHtml({coordinator_stale: true, coordinator_stale_minutes: 45});
+assert.ok(stale45.includes('超過 45 分鐘'), `banner 顯示 collect 給的分鐘數：${stale45}`);
+assert.ok(!stale45.includes('30'), `banner 不寫死 30：${stale45}`);
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: false}), '', '沒停不出 banner');
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒跑過協調者不出 banner');
 assert.ok(html.includes('${coordinatorStaleHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
