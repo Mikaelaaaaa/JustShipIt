@@ -876,6 +876,21 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(dispatched)" "card-a
 card-b" "P1 依 milestone 順序：$(cat "$OPSX_FAKE_LOG")"
 
+# 同優先度時近完成優先（Scenario Outline，cap-by-in-progress-card D6）：只剩 1 個名額，q2 在 collect 排前面，站越後面越先派
+printf '1\n' > "$OPSX_STATE_DIR/max-working"
+near() { cards '[{"slug":"q2","stage":"'"$1"'"},{"slug":"q1","stage":"'"$2"'"}]'; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(dispatched)" "$3" "q2 $1、q1 $2 派 $3：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
+near explore apply q1
+near grill propose q1
+near grill grill q2
+near apply explore q2
+rm -f "$OPSX_STATE_DIR/max-working"
+# 優先度先於站別（反例）：P1 的 q1 在 apply、P0 的 card-p0 在 explore，先派 card-p0
+cards '[{"slug":"q1","stage":"apply"},{"slug":"card-p0","stage":"explore"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(dispatched)" "card-p0
+q1" "P0 的 explore 先於 P1 的 apply：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+
 # P0 不受每輪上限擋：七張 P1 加一張 P0，派 P0 與六張 P1，第七張記派滿
 cards '[{"slug":"q1"},{"slug":"q2"},{"slug":"q3"},{"slug":"q4"},{"slug":"q5"},{"slug":"q6"},{"slug":"q7"},{"slug":"card-p0"}]'
 round || fail "rc: $(cat "$FX/out")"

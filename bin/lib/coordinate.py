@@ -42,6 +42,8 @@ DEFAULT_MAX_WORKING = 8
 DEFAULT_INBOX_FLOOR = 2
 # 只有工作中的 pane 佔派工名額；idle、blocked、done 的 pane 在等人或做完一段，不擋派工
 LIVE_AGENT = ("working",)
+# 同等級的待指派卡，站越後面越先派
+NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 REDISPATCH_MINUTES = 10
 # relaunch 失敗後同一個 pane 不再試的時間；跟重派同一個節流，不會每輪對壞掉的 pane 送 Esc、/exit
 RELAUNCH_MINUTES = REDISPATCH_MINUTES
@@ -209,13 +211,15 @@ class Round:
         return self.levels[top][slug]
 
     def rank(self, c, top):
-        """派工順序：(等級, 不在 workplan, milestone 位置, workplan 位置)；算不出等級的排最後，反正不派。"""
+        """派工順序：(等級, 站別, 不在 workplan, milestone 位置, workplan 位置)；算不出等級的排最後，反正不派。
+        站別越接近完成越前面，不在 NEAR_DONE 裡的站（split、done）排在所有站之後。"""
         got = self.level(top, c["slug"])
         lv = priority.LEVELS.index(got["level"]) if "level" in got else len(priority.LEVELS)
+        st = NEAR_DONE.index(c["stage"]) if c["stage"] in NEAR_DONE else len(NEAR_DONE)
         if top not in self.orders:
             self.orders[top] = plan_order(os.path.join(top, "openspec", "workplan.yaml"))
         pos = self.orders[top].get(c["slug"])
-        return (lv, 1, 0, 0) if pos is None else (lv, 0) + pos
+        return (lv, st, 1, 0, 0) if pos is None else (lv, st, 0) + pos
 
     def nobody_archiving(self, c):
         """已合併但 agent 還在：歸檔、標 workplan、叫 chain 都是它自己 /opsx-workflow:archive 的事，這裡不搶。
