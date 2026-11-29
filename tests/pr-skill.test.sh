@@ -90,3 +90,13 @@ for f in "$SK" "$BS"; do
   assert_fixed '## 邏輯表' "$f"
   assert_fixed 'openspec/changes/<slug>/logic-map.md' "$f"
 done
+
+# 開 MR 時附代決清單（board-column-owners D7）：步 3 的 Reviewer notes 列協調者代答的 gate，來源跟可以合併通知的代決行同一份
+S3="$FX/step3"
+awk '/^3\. /{on=1} /^4\. /{on=0} on' "$SK" > "$S3"
+[ -s "$S3" ] || fail "skills/pr/SKILL.md 沒有步 3"
+assert_fixed '代決 list' "$S3"
+assert_fixed '`<gate id> <題目> → <答案>`' "$S3"
+assert_fixed '自動採用：協調者代決，照建議：' "$S3"
+assert_fixed '`subs/<子>/decisions.tsv`' "$S3"
+assert_fixed '`代決：無`' "$S3"

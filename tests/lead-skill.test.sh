@@ -246,6 +246,8 @@ for k in 'every repo' '協調者代決' 'decision' '照建議' 'ponytail' '④' 
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
 case "$D2" in *"Every gate is the user's"*) fail "職責 2 不該再寫每個 gate 都是使用者的" ;; esac
+# 代答範圍跟卡的派工模式走：互動模式的 decision 進 ①，單主 change 的 split 除外（board-column-owners D7）
+case "$D2" in *'on an interactive card (dispatch mode `interactive`) every decision gate stays open and goes in block ①, except a split gate with one main change'*) ;; *) fail "職責 2 要寫互動模式的 decision 交人" ;; esac
 for k in 'In other repos, a gate that asks whether to open another card' 'every gate in other repos' '協調者判定：範圍內' 'In the opsx-workflow repo'; do
   case "$D2" in *"$k"*) fail "職責 2 不該再有 [$k]" ;; esac
 done

@@ -20,6 +20,10 @@ base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派",
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
+# 跟 collect 一樣，waiting 帶卡的派工模式
+for c in out:
+    if c["waiting"] is not None and "mode" not in c["waiting"]:
+        c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
 print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": errors}, ensure_ascii=False))
 PY
 }
@@ -1544,7 +1548,7 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "上限 1、沒有 pane 派"
 # 這輪協調者自己答掉 gate 叫醒的 pane 照佔名額：上限 2，兩個 pane 停在可代答的 opsx decision gate，答完不派 q1
 printf '2\n' > "$MW"
-OWW='{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}'
+OWW='{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}'
 # wk <slug> <agent_status>：opsx-workflow 的卡，pane w1:<slug>，停在可代答的 gate
 wk() { printf '{"repo":"opsx-workflow","slug":"%s","section":"待處理","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:%s","drive_pid":null},"agent_status":"%s","waiting":%s}' "$1" "$1" "$2" "$OWW"; }
 cards "[$(wk wa1 blocked),$(wk wa2 idle),{\"slug\":\"q1\"}]"
@@ -2664,7 +2668,7 @@ unset OPSX_TEST_REAL_GIT
 rm -f "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; printf '{}' > "$DISP"
 
 # --- 子 change 的 gate：卡的 waiting 只帶主 change 的，session 裡子 change 的 open gate 也要記 ?? 並通知一次，不代答 ---
-SUBW='{"type":"等待決定","needs":"run","gate_id":"eval-run-r1","question":"要在 sandbox 外跑 eval","recommended":"跑","options":["跑"]}'
+SUBW='{"type":"等待決定","mode":null,"needs":"run","gate_id":"eval-run-r1","question":"要在 sandbox 外跑 eval","recommended":"跑","options":["跑"]}'
 printf '%s' '{"repo_paths":{"demo":"'"$R"'"},"cards":[],"errors":[],"sessions":[{"repo":"demo","feature":"f","mains":[{"slug":"m1","subs":[{"slug":"s1","waiting":'"$SUBW"'},{"slug":"s2","waiting":null}]}]}]}' > "$OPSX_TEST_COLLECT_JSON"
 round || fail "子 change gate rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep -q 'demo/m1/s1 子 change 的 gate eval-run-r1' || fail "子 change 的 gate 要記 ??：$(cat "$LOG")"
@@ -3034,6 +3038,15 @@ base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "�
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "Agentory-AI": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]
+# 跟 collect 一樣，waiting 帶卡的派工模式
+for c in out:
+    if c["waiting"] is not None and "mode" not in c["waiting"]:
+        c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
+for s in sessions:
+    for m in s.get("mains") or []:
+        for sub in m.get("subs") or []:
+            if sub.get("waiting") and "mode" not in sub["waiting"]:
+                sub["waiting"]["mode"] = None
 print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "Agentory-AI": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
 PY
 }
@@ -3060,6 +3073,16 @@ round || fail "Agentory-AI 留給人 rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep -q 'gate g5' || fail "Agentory-AI 留給人的題記 ??：$(cat "$LOG")"
 assert_eq "$(count '^notification show')" 1 "Agentory-AI 留給人的題通知一次：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx answer')" 0 "Agentory-AI 沒有建議不代答：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+
+# 互動模式的 decision 交人（board-column-owners D7）：派出去的 interactive 卡，帶建議的決定題不代答，記 ?? 並通知，標題寫交人理由
+: > "$OPSX_FAKE_LOG"; : > "$LOG"
+owcards '[{"slug":"oi","dispatch":'"${D/autopilot/interactive}"',"agent_status":"idle","waiting":{"gate_id":"g6",'"$OWQ"'}}]'
+round || fail "互動模式 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx answer')" 0 "互動模式的決定題不代答：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'opsx-workflow/oi gate g6 是互動模式的卡的決定' || fail "互動模式的題記 ??：$(cat "$LOG")"
+assert_eq "$(count '^notification show')" 1 "互動模式的題通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -q '互動模式的決定' "$OPSX_FAKE_LOG" || fail "通知寫交人理由：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # 答不出去就通知人（反例）

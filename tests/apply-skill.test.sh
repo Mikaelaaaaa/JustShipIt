@@ -91,6 +91,8 @@ grep -qF 'in every repo' "$FX/apply5" || fail "apply 第 5 步要寫 in every re
 grep -qF 'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' "$FX/apply5" || fail "apply 第 5 步要寫哪些 decision 仍留給人"
 grep -qF 'deploys, changes CI, touches secrets, spends money or speaks outside the team' "$FX/apply5" || fail "apply 第 5 步要寫第三級、花錢、對外的題仍留給人（D2）"
 grep -qF '協調者代決' "$FX/apply5" || fail "apply 第 5 步要寫代答註「協調者代決」（D3）"
+# 代答範圍跟卡的派工模式走：互動模式的 decision 交人，單主 change 的 split 除外（board-column-owners D7）
+grep -qF 'on an interactive card (dispatch mode `interactive`) every decision gate waits for the user, except a split gate with one main change' "$FX/apply5" || fail "apply 第 5 步要寫互動模式的 decision 交人"
 ! grep -qF 'every gate in other repos' "$FX/apply5" || fail "apply 第 5 步不該再把其他 repo 的 gate 都交人"
 ! grep -qF 'In the opsx-workflow repo the coordinator answers' "$FX/apply5" || fail "apply 第 5 步不該再把代答限定在 opsx-workflow"
 ! grep -qF '協調者判定' "$FX/apply5" || fail "apply 第 5 步不該再有範圍判斷的答案文字（D5）"

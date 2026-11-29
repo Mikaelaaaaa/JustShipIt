@@ -7,7 +7,7 @@ decide() { # <waiting 的 JSON，缺的欄位補成決定題的空值> → decid
   OPSX_W="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" python3 -I -c '
 import json, os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import gaterule
-w = {"gate_id": "g1", "type": "等待決定", "action": None, "question": "", "recommended": None, "options": [], "waits_on": None}
+w = {"gate_id": "g1", "type": "等待決定", "action": None, "question": "", "recommended": None, "options": [], "waits_on": None, "mode": None}
 w.update(json.loads(os.environ["OPSX_W"]))
 print(gaterule.decide(w))'
 }
@@ -81,6 +81,24 @@ assert_eq "$(decide '{}')" "('human', 'no-pick')" "Agentory-AI 沒有建議也�
 assert_eq "$(decide '{"recommended": "你在 sandbox 外跑"}')" "('human', 'hands')" "Agentory-AI 你在 sandbox 外跑"
 assert_eq "$(decide '{"question": "選哪個", "options": ["B", "C"]}')" "('human', 'no-rec')" "opsx-workflow 選項 B、C 沒有建議"
 assert_eq "$(decide '{"type": "等待授權", "action": "push", "recommended": "准"}')" "('human', 'approval')" "opsx-workflow 授權 push 建議准"
+# 互動模式的 decision 交人（Scenario Outline，正例＋反例）：代答範圍跟卡的派工模式走，不看 repo（board-column-owners D7）
+assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "recommended": "用 A"}')" "('human', 'interactive')" "interactive q1 交人"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "用 A"}')" "('answer', '用 A')" "autopilot q1 照建議答"
+assert_eq "$(decide '{"gate_id": "q1", "mode": null, "recommended": "用 A"}')" "('answer', '用 A')" "沒派出的卡 q1 照建議答"
+assert_eq "$(decide '{"gate_id": "split", "mode": "interactive", "recommended": "照這個拆法", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('answer', '照這個拆法')" "interactive 單主 change 的 split 例外"
+assert_eq "$(decide '{"gate_id": "split", "mode": "interactive", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('human', 'no-rec')" "interactive 兩個主 change 的 split 沒有建議"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "autopilot 合併仍交人"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "interactive 合併照原理由"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "options": ["B", "C"]}')" "('human', 'no-rec')" "interactive 沒建議照原理由"
+# 沒給 mode 時不猜（反例）：缺 mode 鍵報錯，訊息帶欄位名
+NOMODE="$(OPSX_LIB="$OPSX_ROOT/bin/lib" python3 -I -c '
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import gaterule
+try:
+    gaterule.decide({"gate_id": "q1", "type": "等待決定", "action": None, "question": "", "recommended": "用 A", "options": [], "waits_on": None})
+except KeyError as e:
+    print("KeyError", e)' 2>&1)"
+case "$NOMODE" in "KeyError"*mode*) ;; *) fail "缺 mode 要 KeyError 並帶欄位名 mode：$NOMODE" ;; esac
 # 有第二張主 change 的 split gate 不寫建議、選項不標 Recommended（explore 拆卡段，me-20261122-1148 D9），協調者不代答
 assert_eq "$(decide '{"gate_id": "split", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('human', 'no-rec')" "兩張主 change 的 split gate 交人"
 # 要人動手看片語（Scenario Outline，正例）：建議取自真實 gate

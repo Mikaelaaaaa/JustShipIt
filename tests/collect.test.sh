@@ -604,7 +604,7 @@ gcard t-notype  '## g1\nstatus: open\n問題: 沒寫 type\n建議: 照做\n'
 gcard t-ish     '## g1\ntype: approval-ish\nstatus: open\n問題: 表外\n'
 gcard t-run     '## g1\ntype: decision\nneeds: run\nstatus: open\n問題: 跑一下\n建議: ls -la /tmp\n'
 gcard t-runby   '## g1\ntype: approval\naction: push\nneeds: run\nby: coordinator\nstatus: open\n問題: push？\n建議: git push gitlab feat/a/mikaela-lin\n'
-gcard t-runby2  '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: chmod +x x.sh\n\n## g2\ntype: decision\nstatus: open\n問題: 選\n建議: 用 A\n'
+gcard t-runby2  '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: chmod +x x.sh\n\n## g2\ntype: decision\nstatus: open\n問題: 選\n選項: B | C\n'
 gcard t-plain   '## g1\ntype: decision\nstatus: open\n問題: 選\n選項: A | B\n建議: A\n'
 gcard t-badneed '## g1\ntype: decision\nneeds: ssh\nstatus: open\n問題: 選\n'
 gcard t-waits   '## g1\ntype: decision\nwaits-on:  grant-gate-levels \nstatus: open\n問題: 等別張卡\n建議: 合併後再開\n'
@@ -903,7 +903,7 @@ printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n選項: 用 A (R
 # m-review：tasks 全勾、tests 綠
 D=$(pc10 r m-review); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
 printf '{"phase":"apply","tests":"green","at":"2026-11-11T10:00:00+08:00"}' > "$D/status.json"
-# m-apply：派出、apply 中；m-auto：派出、apply 中、有一般決定題的 gate：協調者不代答，算等你
+# m-apply：派出、apply 中；m-auto：派出（autopilot）、apply 中、有帶建議的決定題：協調者這輪照建議答，不算等你（board-column-owners D7）
 D=$(pc10 r m-apply); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 D=$(pc10 r m-auto); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
@@ -998,6 +998,9 @@ D=$(pc10 opsx-workflow ow-auto); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 D=$(pc10 opsx-workflow ow-free); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
+# ow-inter：互動模式派出、帶建議的決定題：協調者不代答，進待處理
+D=$(pc10 opsx-workflow ow-inter); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 cat > "$R10/nc/openspec/workplan.yaml" <<'EOF'
 milestones:
   - name: "1.0"
@@ -1009,13 +1012,13 @@ features:
       - name: nc-a
         status: pending
 EOF
-printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"}}' > "$S10/dispatch.json"
+printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"}}' > "$S10/dispatch.json"
 J="$(opsx collect --root "$R10" --state "$S10")"; assert_eq "$?" 0 "progress collect rc: $J"
 pclass() { q "$(card "$J" r "$1")" progress_class; }
 # 五類各一張
 assert_eq "$(pclass m-merge) $(pclass m-gate) $(pclass m-review) $(pclass m-apply) $(pclass m-idle)" "mergeable waiting_on_you testing developing not_dispatched"
 # 有 gate 的卡不論派沒派出都算等你；waits-on 的卡沒合就照原分類（停著算還沒派），已合就算等你
-assert_eq "$(pclass m-free) $(pclass m-auto) $(pclass m-park) $(pclass m-wake) $(pclass m-park-merged)" "waiting_on_you waiting_on_you not_dispatched waiting_on_you waiting_on_you"
+assert_eq "$(pclass m-free) $(pclass m-auto) $(pclass m-park) $(pclass m-wake) $(pclass m-park-merged)" "waiting_on_you developing not_dispatched waiting_on_you waiting_on_you"
 # MR ready 但有 open gate、agent working、邏輯表舊：都不是可合併；stage pr 的留給人 gate 排在測試中之前；終端機等待輸入算等你
 assert_eq "$(pclass m-ready-gate) $(pclass m-ready-working) $(pclass m-ready-stale)" "waiting_on_you testing testing"
 assert_eq "$(q "$(card "$J" r m-ready-working)" agent_status) $(q "$(card "$J" r m-ready-working)" mr.state)" "working ready" "fixture 真的是 MR ready、pane working"
@@ -1026,7 +1029,7 @@ assert_eq "$(pclass m-later) $(pclass loose) $(pclass m-split)" "null null null"
 assert_eq "$(card "$J" r a)" null "子殼不是卡"
 # 相加等於剩幾張；workplan 排了沒殼的項目（merged 與已歸檔的不算）
 P="$(q "$J" progress.r)"
-assert_eq "$(q "$P" mergeable) $(q "$P" waiting_on_you) $(q "$P" testing) $(q "$P" developing) $(q "$P" not_dispatched)" "1 8 3 1 3"
+assert_eq "$(q "$P" mergeable) $(q "$P" waiting_on_you) $(q "$P" testing) $(q "$P" developing) $(q "$P" not_dispatched)" "1 7 3 2 3"
 assert_eq "$(q "$P" not_dispatched_planned)" '["web-x"]'
 assert_eq "$(q "$P" remaining) $(q "$P" milestone) $(q "$P" goal)" "16 1.0 能開單出貨"
 # 沒設 current milestone：milestone、goal 為 null，兩張活卡都算（含不在 workplan 的）
@@ -1034,7 +1037,11 @@ assert_eq "$(q "$J" progress.nc.milestone) $(q "$J" progress.nc.goal) $(q "$J" p
 assert_eq "$(q "$P" at)" "$(q "$J" generated_at)"
 # 沒有 workplan 的 repo：milestone null、數全部活卡
 assert_eq "$(q "$J" progress.n.milestone) $(q "$J" progress.n.remaining) $(q "$J" progress.n.not_dispatched_planned) $(q "$(card "$J" n solo)" progress_class)" "null 1 [] not_dispatched"
-# opsx-workflow 的決定題（協調者會照建議答）：答掉之前派沒派出都算等你，分區仍是待處理
-assert_eq "$(q "$(card "$J" opsx-workflow ow-auto)" progress_class) $(q "$(card "$J" opsx-workflow ow-free)" progress_class)" "waiting_on_you waiting_on_you"
-assert_eq "$(q "$(card "$J" opsx-workflow ow-auto)" section) $(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理 待處理"
+# 互動模式的 decision 進待處理（正例）／autopilot 的帶建議 decision 不進待處理（反例）：派出去的 autopilot 卡由協調者這輪照建議答；
+# 沒派出的卡照舊算等你（board-column-owners D7）
+assert_eq "$(q "$(card "$J" opsx-workflow ow-inter)" section) $(q "$(card "$J" opsx-workflow ow-inter)" progress_class)" "待處理 waiting_on_you" "互動模式的 decision 進待處理"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-inter)" waiting.mode) $(q "$(card "$J" opsx-workflow ow-auto)" waiting.mode) $(q "$(card "$J" opsx-workflow ow-free)" waiting.mode)" "interactive autopilot null" "waiting 帶卡的派工模式"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-auto)" progress_class) $(q "$(card "$J" opsx-workflow ow-free)" progress_class)" "developing waiting_on_you"
+[ "$(q "$(card "$J" opsx-workflow ow-auto)" section)" != "待處理" ] || fail "autopilot 的帶建議 decision 不進待處理"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒派出的卡照舊進待處理"
 echo ok

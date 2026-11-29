@@ -1,5 +1,6 @@
 """一個 gate 要通知人、停 pane 等別張卡、交協調者 session 代跑，還是由協調者照建議答；協調者與 collect 共用。
-只看 waiting，不看 repo、不讀檔、不跑指令、不通知。每個 repo 有建議的 decision 都由協調者照建議答；
+只看 waiting，不看 repo、不讀檔、不跑指令、不通知。autopilot 與沒派出的卡，有建議的 decision 由協調者照建議答；
+互動模式的卡（waiting 的 mode 是 interactive）的 decision 交使用者，只有一個主 change 的 split 除外；
 approval、第三級、花錢、對外、合併與要人動手的題由使用者答。代跑是照建議跑一次指令、把結果貼回，不是替人做決定。
 
 decide(waiting) 回傳四種處置之一：
@@ -91,6 +92,8 @@ def item_choices(recommended, items):
 
 
 def decide(w):
+    if "mode" not in w:
+        raise KeyError("waiting 缺 mode 欄位（卡的派工模式，沒派出是 None）")
     if w["gate_id"] and STUCK_GATE.fullmatch(w["gate_id"]):
         return ("human", "stuck")
     failed = LOGIC_MAP_FAILED.fullmatch(w["gate_id"] or "")
@@ -131,4 +134,9 @@ def decide(w):
         return ("human", "no-pick")
     if any(k in rec for k in HUMAN_WORDS) or HUMAN_RECORD.search(rec) or any(k in q for k in HUMAN_QUESTION):
         return ("human", "hands")
-    return ("answer", pick) if w.get("recommended") else ("human", "no-rec")
+    if not w.get("recommended"):
+        return ("human", "no-rec")
+    # split 帶著建議就只有一個主 change：collect 在兩個以上時拿掉建議
+    if w["mode"] == "interactive" and w["gate_id"] != SPLIT_GATE:
+        return ("human", "interactive")
+    return ("answer", pick)
