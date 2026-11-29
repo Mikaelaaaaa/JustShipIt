@@ -111,6 +111,25 @@ cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"${D
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "drive 已拆卡收工的卡照常重開：$(cat "$OPSX_FAKE_LOG")"
 
+# 派出去還在 explore／grill／propose 的 autopilot 卡在待指派、hold 是 null，agent 閒著滿 10 分鐘照樣重開（R6.2）；agent 在工作不重開
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 1 "grill 站閒著滿 10 分鐘要重開：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(revived_n)" 1 "重開記 1，待指派不算離開：$(cat "$MEMO")"
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 0 "grill 站在工作不重開：$(cat "$OPSX_FAKE_LOG")"
+
+# 補 drive 也算這輪派數（R6.1，D5）：7 張沒 drive 的進行中卡同一輪只補 MAX_DISPATCH（6）張，剩下的下輪
+mkcard d1 d2 d3 d4 d5 d6 d7; rm -f "$MEMO"
+cards "$(jq -nc --argjson d "$D" '[range(1;8) | {slug: "d\(.)", section: "進行中", dispatch: ($d | .pane = "w1:q\(.)"), agent_status: "working"}]')"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive d[0-9] ')" 6 "一輪只補 6 個 drive：$(cat "$OPSX_FAKE_LOG")"
+grep -q '這輪派滿' "$LOG" || fail "超過的卡要記下輪補：$(cat "$LOG")"
+rm -rf "$R/openspec/changes/d1" "$R/openspec/changes/d2" "$R/openspec/changes/d3" "$R/openspec/changes/d4" "$R/openspec/changes/d5" "$R/openspec/changes/d6" "$R/openspec/changes/d7"
+
 # 有 open gate 的卡等協調者滿 15 分鐘也不重開：卡住的是 gate，重開 pane 解不了（D9）
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","open_gates":[{"id":"g1","opened_at":null}],"dispatch":'"$D"',"agent_status":"idle"}]'

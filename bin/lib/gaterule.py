@@ -57,6 +57,8 @@ LOGIC_MAP_FAILED = re.compile(r"logic-map-failed-([0-9]+)")
 LOGIC_MAP_FAILED_LIMIT = 3
 # explore 寫的拆法確認 gate 的 id
 SPLIT_GATE = "split"
+# 協調者一個週期的分鐘數：coordinate 每輪照建議答一題、等協調者滿這麼久重開；collect 用它算照建議答的題多久沒答算等人
+REDISPATCH_MINUTES = 10
 # drive、Stop hook 卡住與協調者等背景工作太久時寫的 gate 標題（drive-<站>-<n>、卡在接 /<站> [#<n>]、stale-wait-<時間>）：
 # 建議欄是給人看的提示，不是答案
 STUCK_GATE = re.compile(r"drive-[a-z]+-[0-9]+|卡在接 /[a-z]+( #[0-9]+)?|stale-wait-[0-9]+")

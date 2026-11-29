@@ -1506,8 +1506,9 @@ with open(agents_path, "w") as f:
     json.dump({"id": "cli:agent:list", "result": {"agents": list(agents.values()), "type": "agent_list"}}, f)
 PY
 }
-# held <slug> <agent_status> [pane]：派出去的卡，pane 預設 w1:<slug>
-held() { printf '{"slug":"%s","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"%s","drive_pid":null},"agent_status":"%s"}' "$1" "${3:-w1:$1}" "$2"; }
+# held <slug> <agent_status> [pane]：派出去的卡，pane 預設 w1:<slug>。drive 已收工（drive_ended），
+# 這輪不補 drive：補 drive 也算每輪派數，名額案例只數 pane
+held() { printf '{"slug":"%s","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"%s","drive_pid":null,"drive_ended":"已合併"},"agent_status":"%s"}' "$1" "${3:-w1:$1}" "$2"; }
 # held_n <n> <agent_status>：n 張 held 卡 h1…hn，各自一個 pane，結尾帶逗號
 held_n() { local i; for i in $(seq 1 "$1"); do printf '%s,' "$(held "h$i" "$2")"; done; }
 # full <名額> <上限>：log 記了這一輪數到的名額與上限
@@ -2315,6 +2316,11 @@ mrc '"working"' null '{}'
 assert_eq "$(count '^opsx drive')" 0 "agent 在修 MR 不補 drive：$(cat "$OPSX_FAKE_LOG")"
 mrc '"idle"' '"等協調者"' "$(hb 'CI 紅' 2 11)"
 assert_eq "$(any_stuck) $(count '^opsx (dispatch|drive)')" "1 0" "交回滿 2 次通知人、不補 drive 不重開：$(cat "$OPSX_FAKE_LOG")"
+# MR 卡在要人決定的原因（draft）也不重開、不補 drive，只通知人（D29）
+printf '%s' "$(jq -nc --arg t "$(ago 15)" '{_stuck: {"demo/m": $t}}')" > "$MEMO"
+cards '[{"slug":"m","section":"等待中","stage":"babysit","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle","mr":'"$(mrj draft '"draft"')"'}]'
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(any_stuck) $(count '^opsx (dispatch|stop|drive)')" "1 0" "MR 卡在 draft 只通知人、不重開不補 drive：$(cat "$OPSX_FAKE_LOG")"
 # 有 drive 在跑：babysit 是 drive 的事，照舊通知
 printf '{}' > "$MEMO"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":1}'
 assert_eq "$(babysat)" 0 "有 drive 不交回：$(cat "$OPSX_FAKE_LOG")"

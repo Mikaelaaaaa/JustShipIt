@@ -216,7 +216,8 @@ for s in 'No patrol of your own' 'You act on events and on the user'"'"'s messag
   'never push a pane yourself' 'lost its --settings' 'redispatches a dead one' \
   '`協調者跑不起來：這輪不跑：<原因>`' '`協調者已恢復`' \
   'list 跑不起來 in block ① with the reason and what the user has to do, until 已恢復 arrives' \
-  'An event you fully handled that the user does not need to know about gets no reply'; do
+  'An event you fully handled that the user does not need to know about gets no reply' \
+  'Before each report, read `coordinator_stale` from `opsx collect`' 'list 協調者停了 in block ①'; do
   case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
 done
 # 事件照舊處理：職責 1 收事件還在

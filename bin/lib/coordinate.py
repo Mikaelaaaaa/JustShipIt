@@ -44,7 +44,9 @@ DEFAULT_INBOX_FLOOR = 2
 LIVE_AGENT = ("working",)
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
-REDISPATCH_MINUTES = 10
+# collect 把派出去而站別在這些的卡分到待指派（collect.sh PRE_APPLY）
+PRE_APPLY = ("explore", "grill", "propose")
+REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
 # 等協調者的卡重派、MR 卡住交回 agent，幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
 # MR 卡住時 agent 自己修得了的原因（mr_json 的 stuck 值）；canceled、manual、draft、已關閉要人決定
@@ -141,6 +143,8 @@ class Round:
         # 這輪開始時工作中的 pane，與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
         self.opened = 0
+        # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
+        self.drives_started = 0
         self.worktrees = {}
         self.coordinator_up = None
         # 這輪畫面停在 Automatic continue stopped 的卡，一個 pane 一張（usage_limit_seen 讀畫面時收集）
@@ -1028,19 +1032,22 @@ class Round:
         d, key = c["dispatch"], card_key(c)
         if d.get("mode") not in ("autopilot", "drive") or d.get("via") or d.get("feature") or stops_at_propose(c):
             return
-        if c["mr"] and c["mr"].get("stuck") in HAND_BACK:
-            # MR 卡住歸 hand_back：交回 agent 或通知人。這裡再補 drive 或重開會跟它搶同一個 pane，drive 的 babysit 也沒有次數上限
+        if c["mr"] and c["mr"].get("stuck"):
+            # MR 卡住歸 MR 卡住那條路：交回 agent 或通知人。這裡再補 drive 或重開會跟它搶同一個 pane，drive 的 babysit 也沒有次數上限
             self.memo["_stuck"].pop(key, None)
             return
         self.restart_drive(c, top)
+        # 派出去還在 explore／grill／propose 的卡看板放在待指派、hold 是 null，閒著就算卡住
+        pre_apply = c["stage"] in PRE_APPLY and c["section"] == "待指派"
+        stuck = c["hold"] == "等協調者" or (pre_apply and c["agent_status"] in ("idle", "done"))
         rec = self.memo["_revived"].get(key)
-        if rec and (rec["stage"] != c["stage"] or c["section"] not in ("進行中", "等待中")):
+        if rec and (rec["stage"] != c["stage"] or not (pre_apply or c["section"] in ("進行中", "等待中"))):
             del self.memo["_revived"][key]
             for k in [k for k in self.memo["_notified"] if k.startswith("%s/stuck-revive/" % key)]:
                 del self.memo["_notified"][k]
             rec = None
         # drive 交回人的卡在等人，重開會把它推下去
-        if c["hold"] != "等協調者" or c["open_gates"] or d.get("drive_ended") == "交回人":
+        if not stuck or c["open_gates"] or d.get("drive_ended") == "交回人":
             self.memo["_stuck"].pop(key, None)
             return
         since = self.memo["_stuck"].setdefault(key, self.now.isoformat(timespec="seconds"))
@@ -1079,10 +1086,21 @@ class Round:
             self.log("?? %s %s 補的 drive 沒起來" % (key, drove))
             self.notify(c, "drive-down", drove, "補的 drive 沒起來", "pane %s；drive 的 log：%s" % (d.get("pane"), drive_log))
             return
+        # 補 drive 會叫醒 pane，跟派新卡共用每輪派數與進行中上限
+        idle = d.get("pane") not in self.busy_panes
+        if self.drives_started >= MAX_DISPATCH:
+            self.log("-- 這輪派滿 %d 張，%s 的 drive 下輪補" % (MAX_DISPATCH, key))
+            return
+        if idle and self.slots_used() >= self.max_working:
+            self.log("-- 同時在跑 %d 個 pane，達上限 %d，%s 的 drive 下輪補" % (self.slots_used(), self.max_working, key))
+            return
         self.log("-- %s 沒有 drive，補起 drive" % key)
         rc, out, err = self.act(["opsx", "drive", c["slug"], "--repo", top, "--bg"])
+        self.drives_started += 1
         if rc == 0:
             self.memo["_drove"][key] = self.now.isoformat(timespec="seconds")
+            if idle:
+                self.opened += 1
             return
         why = one_line(err or out)[:200]
         self.log("?? %s 補 drive 起不來：%s" % (key, why))
@@ -1230,7 +1248,7 @@ class Round:
                 jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(mark_pane_closed, key=key, at=at))
 
     def dispatch_new(self, cards, repo_paths):
-        n = 0
+        n = self.drives_started
         ranked = sorted((self.rank(c, repo_paths[c["repo"]]), i, c) for i, c in enumerate(cards))
         for _, _, c in ranked:
             key, top = card_key(c), repo_paths[c["repo"]]
