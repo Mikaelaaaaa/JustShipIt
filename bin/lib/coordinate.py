@@ -130,6 +130,7 @@ class Round:
         self.level_errors = {}
         self.orders = {}
         self.redispatched_now = set()
+        self.drove_now = set()
         # 這輪已經看過、或已經動過（叫醒、重派）的 pane 根條目：check_args 不再看
         self.args_checked = set()
         self.stages = {}
@@ -1091,7 +1092,10 @@ class Round:
             self.memo["_stuck"].pop(key, None)
             return
         since = self.memo["_stuck"].setdefault(key, self.now.isoformat(timespec="seconds"))
-        minutes = (self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
+        # 這輪剛補起 drive：補 drive 比重開輕（D2），先讓它推，下輪還卡住再重開；同一輪重開會把剛補的 drive 停掉（D50）
+        if key in self.drove_now:
+            return
+        minutes =(self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
         if minutes < REDISPATCH_MINUTES:
             return
         revived = rec["n"] if rec else 0
@@ -1164,6 +1168,7 @@ class Round:
         self.drives_started += 1
         if rc == 0:
             self.memo["_drove"][key] = self.now.isoformat(timespec="seconds")
+            self.drove_now.add(key)
             if idle:
                 self.opened += 1
             return
@@ -1470,9 +1475,12 @@ class Round:
                 continue
             # since 是 null 的卡排在同等級最後面：沒日期的卡不搶先
             picks.append(((priority.LEVELS.index(got["level"]), c["since"] is None, c["since"] or "", c["slug"]), i, c))
+        names = "、".join(sorted(unstamped))
+        # 只留這一組的已送紀錄：組合一變（包括變回先前送過的組合）就再送（D50）
+        for k in [k for k in self.memo["_notified"] if k.startswith("lead/inbox-unstamped/") and k != "lead/inbox-unstamped/" + names]:
+            del self.memo["_notified"][k]
         if unstamped:
             # 沒判過重複的卡不補；lead 沒有巡檢，靠這則去蓋章（lead 職責 6）。同一組卡只送一次
-            names = "、".join(sorted(unstamped))
             self.send_notification("lead/inbox-unstamped/" + names, "收件匣有 %d 張沒蓋章" % len(unstamped),
                                    "%s；判過重複後蓋章才會被補去做" % names)
         filled = 0
