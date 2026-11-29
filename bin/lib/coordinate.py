@@ -1034,6 +1034,8 @@ class Round:
         if busy:
             self.log("-- %s %s，但 %s 從 %s 起在 relaunch，不重派" % (card_key(c), why, busy[0], busy[1]))
             return
+        if self.slot_full(c, why):
+            return
         if c["dispatch"].get("feature"):
             self.redispatch_feature(c, top, why)
             return
@@ -1104,6 +1106,10 @@ class Round:
             self.notify(c, "stuck-revive", str(revived), "重開 %d 次仍卡住" % revived,
                         "等協調者 %d 分鐘，pane %s；看板上看它卡在哪" % (minutes, d.get("pane")))
             return
+        if self.slot_full(c, "等協調者 %d 分鐘" % minutes):
+            # 等名額的時間不算卡住：計時停在剛滿 REDISPATCH_MINUTES，名額一空就重開
+            self.memo["_stuck"][key] = (self.now - datetime.timedelta(minutes=REDISPATCH_MINUTES)).isoformat(timespec="seconds")
+            return
         if pre_apply:
             # explore／grill／propose 的 context 在 session 裡，relaunch 接回原 session；重派會開新 session 從頭讀卡
             last = self.memo["_relaunched"].get(key)
@@ -1120,6 +1126,7 @@ class Round:
                             "pane %s 留著沒關，到 pane 看" % d.get("pane"), scope=key)
                 return
             self.woke(d.get("pane"))
+            self.count_reopened(c)
         else:
             self.redispatch(c, top, "等協調者 %d 分鐘" % minutes)
             if key not in self.redispatched_now:
@@ -1192,6 +1199,14 @@ class Round:
             "選項: 看過 drive 的 log、手動起 drive（opsx drive %s --repo %s） | 停掉這張卡\n"
             "證據: %s\n風險: 沒有 drive 就沒人推這張卡往下一站\n預設: 不回答就一直停著，協調者不再補 drive\n"
         ) % (gate_id, self.now.isoformat(timespec="seconds"), drove, c["slug"], top, drive_log))
+
+    def slot_full(self, c, why):
+        """重派或 relaunch 要開或叫醒的 pane 佔進行中名額，滿了這輪不動、記 log 回 True。
+        卡自己的 pane 還在工作的，換掉不多佔，不擋。"""
+        if c["dispatch"].get("pane") in self.busy_panes or self.slots_used() < self.max_working:
+            return False
+        self.log("-- 同時在跑 %d 個 pane，達上限 %d，%s %s，等名額" % (self.slots_used(), self.max_working, card_key(c), why))
+        return True
 
     def count_reopened(self, c):
         """重派成功開了新 pane。舊 pane 在 busy_panes 裡（drive 死了、agent 還在工作）時 stop 關掉它再開一個，不多佔名額；

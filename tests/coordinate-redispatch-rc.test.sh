@@ -63,6 +63,22 @@ rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive u ') $(count '^opsx (dispatch|stop) u ')" "1 0" "剛補 drive 的那輪不重派：$(cat "$OPSX_FAKE_LOG")"
+# 進行中名額滿了：重派也要佔名額，不 stop 不 dispatch；等名額的時間不算卡住，計時停在剛滿 10 分鐘（D50）
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 40)" > "$MEMO"
+printf '1\n' > "$OPSX_STATE_DIR/max-working"
+mkdir -p "$FX/wt/busy"
+printf '{"demo/busy":{"mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null,"worktree":"%s"}}' "$FX/wt/busy" > "$DISP"
+printf '{"id":"cli:agent:list","result":{"agents":[{"pane_id":"w1:p9","agent_status":"working","cwd":"%s"}],"type":"agent_list"}}' "$FX/wt/busy" > "$FX/agents.json"
+export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$DE"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (dispatch|stop) u ')" 0 "名額滿了不重派：$(cat "$OPSX_FAKE_LOG")"
+grep -q '達上限 1，demo/u' "$LOG" || fail "要記等名額：$(cat "$LOG")"
+assert_eq "$(python3 -I -c 'import datetime,json,sys; s=json.load(open(sys.argv[1]))["_stuck"]["demo/u"]; print(round((datetime.datetime.now().astimezone()-datetime.datetime.fromisoformat(s)).total_seconds()/60))' "$MEMO")" 10 "等名額時計時停在 10 分鐘：$(cat "$MEMO")"
+# 名額空出來：下一輪就重派，不用再等 10 分鐘
+rm -f "$OPSX_STATE_DIR/max-working" "$DISP"; unset OPSX_TEST_HERDR_AGENTS
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 1 "名額空了就重派：$(cat "$OPSX_FAKE_LOG")"
 # 第一次看到等協調者：記下時間，不重開
 rm -f "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
