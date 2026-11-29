@@ -47,7 +47,7 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 - The card's `inbox.md`: the one line the user wrote, its `## 證據`, and its `## 派工指示` section when there is one. An instruction there that leaves a scope open is a branch.
 - explore.md's `## 已知`, `## 待決` and `## 不做`, all three.
 - `CONTEXT.md` (or `CONTEXT-MAP.md` and the context it points at), `docs/adr/`, `openspec/workplan.yaml`.
-- `openspec/rules.md`: the rules the user has already settled for this repo, one per line. A branch a rule answers is not asked: write it as a D that cites the rule, and log it with `opsx log` tagged 已決定 and the text 「依使用者既定規則：<規則>」. When the file does not exist, there are no settled rules; go on without it.
+- `openspec/rules.md`: the rules the user has already settled for this repo, one per line. A branch a rule answers is not asked: write it as a D that cites the rule, and log it with `opsx log` tagged 已決定 and the text 「依使用者既定規則：<規則>」. When the file does not exist, there are no settled rules; go on without it. On an interactive card (dispatch mode `interactive`) the rules do not apply: the user kept every choice on that card, so ask a branch a rule answers like any other, as lead does with its gates.
 - The parent card, when there is one. A card split out of a bigger one is listed in the parent's `inbox.md` frontmatter as `split_into:`; find it with `grep -l '<slug>' <main checkout>/openspec/changes/*/inbox.md` and keep only the hit where the slug is a whole item of the `split_into:` list (`kb-export` does not match `kb-export-csv`). A sub-change (`openspec/changes/<main>/subs/<sub>/`) names its main change as `parent:` in its own `inbox.md` frontmatter. Read the parent's `explore.md` and `grill.md`. A D the parent card already decided is not asked again; cite it by the parent's slug and D-id where it matters.
 - No parent card: do not look further and do not ask about it.
 - The card's own `grill.md` and `gates.md`, when grill ran on this card before (a gate answer came back, or the pane was relaunched). The Ds already written stay as they are: continue numbering after the last D, and handle only the branches still open in 待決 or waiting on a gate.
@@ -76,7 +76,7 @@ When the user's answer turns a 不做 into scope, or an 已知 into a change, it
 
 Every branch goes into exactly one bucket. Only the third bucket reaches the user. The user's attention is the scarce resource in this flow; spending it on something `grep` or a ten-line script could answer is the failure mode this skill exists to prevent.
 
-A branch `openspec/rules.md` answers goes in no bucket: it is decided already, as `## What to read` says.
+A branch `openspec/rules.md` answers goes in no bucket, except on an interactive card: it is decided already, as `## What to read` says.
 
 1. **The code answers it.** Current behavior, what calls what, which table holds it, whether a helper already exists. Go look. Write the answer into explore.md's `## 已知` with the file path, and remove the item from 待決.
 2. **Running it once answers it.** Timing, layout, actual output, how a library behaves on this input, whether approach A or B is faster. Build the smallest throwaway that observes the thing, in a scratch directory outside the source tree, following `skills/explore/references/prototype.md`. The observation is the answer. Record it in 已知 with what you ran and what you saw, and remove the item from 待決. Do not ask the user to guess something you can measure.

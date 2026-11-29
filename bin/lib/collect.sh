@@ -385,7 +385,8 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
         if verdict[0] in ("coordinator", "answer"):
             if not dispatched: return True
             at = opened[g["id"]]
-            if verdict[0] == "answer" and at and now_dt - datetime.datetime.fromisoformat(at) >= ANSWER_GRACE: return True
+            # 讀不出開了多久就當成已過一個週期，免得協調者沒答掉的題永遠不回到人手上
+            if verdict[0] == "answer" and (not at or now_dt - datetime.datetime.fromisoformat(at) >= ANSWER_GRACE): return True
             continue
         if verdict[0] != "park" or chain.merged_into_main(top, prs, verdict[1]): return True
     return False
@@ -404,6 +405,21 @@ def hold_of(card, waiting, agent_status, stopped):
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
     return "等協調者"
 
+def live_entry(key):
+    e = dispatch.get(key)
+    return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
+
+def mode_of(repo, slug):
+    """卡的派工模式（interactive | autopilot），沒派出或已停是 None；卡自己沒有條目時看它所屬 feature 的 session 條目 <repo>/@<feature>。gaterule 照它決定 decision 交不交人"""
+    e = live_entry("%s/%s" % (repo, slug))
+    if e: return e["mode"]
+    plan = plans.get(repo)
+    for f in (plan["features"] if plan else []):
+        if any(pr.get("name") == slug for pr in f.get("prs") or []):
+            s = live_entry("%s/@%s" % (repo, f["name"]))
+            return s["mode"] if s else None
+    return None
+
 cards, matched_panes, legacy = [], set(), {}
 for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
@@ -420,10 +436,8 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         errors.append({"source": "glab" if "glab" in c["mr"]["error"] else "gh", "message": "%s/%s：%s" % (repo_, slug_, c["mr"]["error"])})
     inbox = read(os.path.join(d, "inbox.md"))
     key = "%s/%s" % (c["repo"], c["slug"])
-    disp = dispatch.get(key)
-    if disp and (disp.get("mode") == "stopped" or disp.get("released_at")): disp = None
-    # 卡的派工模式（interactive | autopilot），沒派出或已停是 None；gaterule 照它決定 decision 交不交人
-    c["mode"] = disp["mode"] if disp else None
+    disp = live_entry(key)
+    c["mode"] = mode_of(repo_, slug_)
     agent_status = mergeready.agent_status_of(agents, disp.get("pane")) if disp else None
     if disp and agents is not None and any(str(a.get("pane_id")) == str(disp.get("pane")) for a in agents): matched_panes.add(str(disp.get("pane")))
     gates_path = os.path.join(d, "gates.md")
@@ -499,7 +513,7 @@ def main_node(repo, pr, by_key):
                 "dispatch": None, "agent_status": None, "open_gates": [], "waiting": None}
     main_dir = os.path.join(repo_paths[repo], "openspec", "changes", pr["name"])
     return {"slug": pr["name"], "pr_status": pr.get("status"), **vals,
-            "subs": [sub_node(main_dir, ch, vals["dispatch"]["mode"] if vals["dispatch"] else None) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
+            "subs": [sub_node(main_dir, ch, mode_of(repo, pr["name"])) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
 
 def session_of(repo, f, by_key):
     prs = wp_list(f, "prs", "feature %s" % f["name"])

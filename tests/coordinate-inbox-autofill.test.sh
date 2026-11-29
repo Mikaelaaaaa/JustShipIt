@@ -171,6 +171,12 @@ assert_eq "$(count '收件匣有')" 0 "同一組卡不再通知：$(cat "$OPSX_F
 cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ie P1 2026-11-21 null)]"
 round || fail "多一張 rc: $(cat "$FX/out")"
 assert_eq "$(count '收件匣有 3 張沒蓋章')" 1 "多一張沒蓋章再通知：$(cat "$OPSX_FAKE_LOG")"
+# 卡名不是合法 agent 名的卡蓋了章也補不了，不列進沒蓋章，只記 log（D18）
+reset
+cards "[$(inbox ia P1 2026-11-20 null),$(inbox Rbad P1 2026-11-20 null)]"
+round || fail "不合法卡名 rc: $(cat "$FX/out")"
+assert_eq "$(count '收件匣有 1 張沒蓋章')" 1 "不合法卡名不列進沒蓋章：$(cat "$OPSX_FAKE_LOG")"
+grep -q 'demo/Rbad 不是合法的 agent 名' "$LOG" || fail "不合法卡名要記 log：$(cat "$LOG")"
 reset
 cards "[$(inbox ia P2)]"
 round || fail "P2 rc: $(cat "$FX/out")"

@@ -586,6 +586,17 @@ printf '{"o/@g":{"pane":"w1:p7","mode":"autopilot","worktree":"%s/.claude/worktr
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-sess.json" opsx collect --root "$RPS")"; assert_eq "$?" 0 "session collect 3: $J"
 assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(json.dumps([[o["pane"],o["slug"],o["reason"]] for o in json.load(sys.stdin)["orphans"]]))')" \
   '[["w1:p7", "@g", "session-done"]]' "只剩 session 條目時原因是 session-done"
+# 主 change 只有 session 條目 o/@g：派工模式讀 @g 的 mode，互動 session 的決定題交使用者（D15）
+mkdir -p "$RPS/o/openspec/changes/m5/subs/s1"
+printf 'schema: opsx\nkind: dev\n' > "$RPS/o/openspec/changes/m5/.openspec.yaml"; printf '## 一句話\n\nm5\n' > "$RPS/o/openspec/changes/m5/inbox.md"
+printf '## g1\ntype: decision\nstatus: open\n問題: 選哪個\n建議: A\n選項: A (Recommended) | B\n' > "$RPS/o/openspec/changes/m5/gates.md"
+cp "$RPS/o/openspec/changes/m5/gates.md" "$RPS/o/openspec/changes/m5/subs/s1/gates.md"
+printf 'features:\n  - name: g\n    prs:\n      - name: m5\n        status: pending\n        changes:\n          - name: s1\n            status: pending\n' > "$RPS/o/openspec/workplan.yaml"
+printf '{"o/@g":{"pane":"w1:p7","mode":"interactive","worktree":"%s/.claude/worktrees/g"}}' "$OS" > "$OPSX_STATE_DIR/dispatch.json"
+J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-sess.json" opsx collect --root "$RPS")"; assert_eq "$?" 0 "session mode collect: $J"
+assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys;print([c["waiting"]["mode"] for c in json.load(sys.stdin)["cards"] if c["slug"]=="m5"][0])')" interactive "主 change 沒有自己的條目，mode 讀 @g：$J"
+assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys;print([s["waiting"]["mode"] for f in json.load(sys.stdin)["sessions"] for m in f["mains"] for s in m["subs"] if s["slug"]=="s1"][0])')" interactive "子 change 的 mode 也讀 @g：$J"
+rm -rf "$RPS/o/openspec/changes/m5" "$RPS/o/openspec/workplan.yaml"
 export HERDR_ENV=""
 
 # ---------- gate type 同義詞、type 不明、needs: run（gate-type-normalize） ----------
@@ -905,8 +916,9 @@ D=$(pc10 r m-review); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
 printf '{"phase":"apply","tests":"green","at":"2026-11-11T10:00:00+08:00"}' > "$D/status.json"
 # m-apply：派出、apply 中；m-auto：派出（autopilot）、apply 中、有帶建議的決定題：協調者這輪照建議答，不算等你（board-column-owners D7）
 D=$(pc10 r m-apply); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+ago_iso() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 D=$(pc10 r m-auto); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
-printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
+printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 1)" > "$D/gates.md"
 # m-park：dispatch stopped，waits-on 的 gate（建議含合併字，仍是 park）
 D=$(pc10 r m-park); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nwaits-on: m-apply\n問題: 等 m-apply\n建議: 等 m-apply 合併後繼續\n' > "$D/gates.md"
@@ -995,6 +1007,9 @@ mkdir -p "$R10/nc/.git"; pc10 nc nc-a >/dev/null; pc10 nc nc-loose >/dev/null
 # opsx-workflow：協調者照建議答的決定題在答掉之前仍開著，派沒派出都算等你、分區仍是待處理（gate-rule 的 answer 處置）
 mkdir -p "$R10/opsx-workflow/.git"
 D=$(pc10 opsx-workflow ow-auto); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 1)" > "$D/gates.md"
+# ow-noat：autopilot 派出、可代答的題沒有 opened_at：讀不出開了多久，當成已超過協調者的週期，回待處理（D16）
+D=$(pc10 opsx-workflow ow-noat); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 D=$(pc10 opsx-workflow ow-free); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
@@ -1002,7 +1017,6 @@ printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n'
 D=$(pc10 opsx-workflow ow-inter); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 # ow-stale／ow-fresh：autopilot 派出、可代答的題開了 15／5 分鐘：協調者一個週期（10 分鐘）沒答掉就回待處理（D9）
-ago_iso() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 D=$(pc10 opsx-workflow ow-stale); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 15)" > "$D/gates.md"
 D=$(pc10 opsx-workflow ow-fresh); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
@@ -1018,7 +1032,7 @@ features:
       - name: nc-a
         status: pending
 EOF
-printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"},"opsx-workflow/ow-stale":{"pane":"q15","mode":"autopilot"},"opsx-workflow/ow-fresh":{"pane":"q16","mode":"autopilot"}}' > "$S10/dispatch.json"
+printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"},"opsx-workflow/ow-stale":{"pane":"q15","mode":"autopilot"},"opsx-workflow/ow-fresh":{"pane":"q16","mode":"autopilot"},"opsx-workflow/ow-noat":{"pane":"q17","mode":"autopilot"}}' > "$S10/dispatch.json"
 J="$(opsx collect --root "$R10" --state "$S10")"; assert_eq "$?" 0 "progress collect rc: $J"
 pclass() { q "$(card "$J" r "$1")" progress_class; }
 # 五類各一張
@@ -1052,4 +1066,5 @@ assert_eq "$(q "$(card "$J" opsx-workflow ow-auto)" progress_class) $(q "$(card 
 assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒派出的卡照舊進待處理"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "可代答的題開了 15 分鐘還沒答掉，回待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-fresh)" section)" != "待處理" ] || fail "可代答的題開了 5 分鐘，協調者還在週期內，不進待處理"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "可代答的題讀不出開了多久，回待處理"
 echo ok

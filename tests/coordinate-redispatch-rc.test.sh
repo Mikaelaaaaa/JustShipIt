@@ -45,12 +45,6 @@ stuck() { # <分鐘> <已重開> <重派次數> <通知次數>
 }
 stuck 15 0 1 0
 assert_eq "$(revived_n)" 1 "重開一次記 1：$(cat "$MEMO")"
-# 升級前的 memo：_revived 是整數、_handed_back 綁 ident。對不上站別與原因，丟掉從零數，整輪照跑
-printf '{"_stuck":{"demo/u":"%s"},"_revived":{"demo/u":1},"_handed_back":{"demo/u":{"ident":"abc/CI 紅","n":1,"at":"%s"}}}' "$(ago 15)" "$(ago 15)" > "$MEMO"
-cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
-round || fail "舊形狀的 memo 整輪要跑完：$(cat "$FX/out")"
-assert_eq "$(revived_n)" 1 "舊的次數丟掉、這次重開記 1：$(cat "$MEMO")"
-assert_eq "$(jq -r '._handed_back["demo/u"] // "gone"' "$MEMO")" gone "舊的交回紀錄丟掉：$(cat "$MEMO")"
 stuck 15 1 1 0
 assert_eq "$(revived_n)" 2 "再重開記 2：$(cat "$MEMO")"
 stuck 5 0 0 0
@@ -96,6 +90,16 @@ jq --arg t "$(ago 15)" '._stuck["demo/u"] = $t | ._revived["demo/u"] = {"n":2,"s
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"review","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count "$STUCK_NOTIFY")" 1 "恢復後再卡住重開滿 2 次，再通知一次：$(cat "$OPSX_FAKE_LOG")"
+
+# 同一站恢復也算（R3.1）：重開滿 2 次、通知過的卡離開進行中／等待中一輪，再卡住 15 分鐘就重開
+printf '{"_revived":{"demo/u":{"n":2,"stage":"apply"}},"_notified":{"demo/u/stuck-revive/2":"%s"}}' "$(ago 30)" > "$MEMO"
+cards '[{"slug":"u","section":"待處理","hold":null,"stage":"apply","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(revived_n)" "" "離開進行中／等待中清掉重開次數：$(cat "$MEMO")"
+jq --arg t "$(ago 15)" '._stuck["demo/u"] = $t' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"apply","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 1 "同一站恢復後再卡住要重開：$(cat "$OPSX_FAKE_LOG")"
 
 # 有 open gate 的卡等協調者滿 15 分鐘也不重開：卡住的是 gate，重開 pane 解不了（D9）
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"

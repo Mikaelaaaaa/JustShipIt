@@ -116,6 +116,8 @@ assert_fixed '依使用者既定規則' "$FX/read"
 assert_fixed 'When the file does not exist, there are no settled rules' "$FX/read"
 section "Classify before you ask" "$GRILL" > "$FX/classify"
 assert_fixed 'A branch `openspec/rules.md` answers' "$FX/classify"
+# 互動模式派的卡不套規則，跟 lead 一致（D20）
+assert_fixed 'On an interactive card (dispatch mode `interactive`) the rules do not apply' "$FX/read"
 
 # --- 4.1 eval：待決空的 dev 卡照樣 grill ---
 EV="$OPSX_ROOT/skills/grill/evals/evals.json"

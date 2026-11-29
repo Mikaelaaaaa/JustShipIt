@@ -100,6 +100,8 @@ assert_fixed '`<gate id> <題目> → <答案>`' "$S3"
 assert_fixed '自動採用：協調者代決，照建議：' "$S3"
 assert_fixed '`subs/<子>/decisions.tsv`' "$S3"
 assert_fixed '`代決：無`' "$S3"
+# lead 依 rules.md 答掉的 gate 也列（D21）
+assert_fixed 'whose text starts with `依使用者既定規則：`' "$S3"
 
 # 推之前先合 main（drive-hand-back-ci-conflict）：步 1c 合主 remote 的 main、跑相關測試，紅就不推；不用 rebase、不 force push
 S1B="$FX/step1c"
