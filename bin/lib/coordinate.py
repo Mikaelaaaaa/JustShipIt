@@ -651,11 +651,11 @@ class Round:
         text = "/opsx-workflow:babysit " + c["slug"]
         rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
         if rc != 0:
-            self.log("?? %s MR 卡在%s，送 /babysit 失敗：%s" % (key, spaced(reason), one_line(err or out)[:200]))
+            self.log("?? %s MR 卡在%s，送 /opsx-workflow:babysit 失敗：%s" % (key, spaced(reason), one_line(err or out)[:200]))
             return False
         self.memo["_handed_back"][key] = {"ident": ident, "n": rec["n"] + 1, "at": self.now.isoformat(timespec="seconds")}
         self.woke(d.get("pane"))
-        self.log("ok   %s MR 卡在%s，交回 agent 送 /babysit（第 %d 次）" % (key, spaced(reason), rec["n"] + 1))
+        self.log("ok   %s MR 卡在%s，交回 agent 送 /opsx-workflow:babysit（第 %d 次）" % (key, spaced(reason), rec["n"] + 1))
         if not self.dry:
             self.confirm_sent(key, text)
         return True
