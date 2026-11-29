@@ -375,7 +375,7 @@ def waiting_of(card, gates, agent_status):
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # MR 可合併、沒有 open gate 的終端機等輸入，一律要人。
 # 代跑題與照建議答的題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑，照建議答的題要人在看板上看得到。
-# 照建議答的題開了 ANSWER_GRACE 還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，照派出去算
+# 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，照派出去算
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     if card["mr"] and card["mr"].get("state") == "ready": return True
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
@@ -621,13 +621,13 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
         break
 
 # 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
-# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了。--dry 的結束列是「== 結束（dry）：」，不算。log 會一直長，只讀檔尾 64KB
+# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了（--dry 不寫結束列）。log 會一直長，只讀檔尾 64KB
 coord_log = os.path.join(state, "coordinator.log")
 coordinator_stale = None
 if os.path.isfile(coord_log):
     with open(coord_log, "rb") as f:
         f.seek(max(0, os.path.getsize(coord_log) - 65536))
-        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束：")]
+        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
     coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
         >= 3 * datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 

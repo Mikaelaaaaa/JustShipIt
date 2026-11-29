@@ -20,6 +20,9 @@ print(list(inspect.signature(gaterule.decide).parameters), hasattr(gaterule, "AN
 
 assert_eq "$(decide '{"gate_id": "drive-apply-3", "recommended": "用 A"}')" "('human', 'stuck')" "卡住的 gate"
 assert_eq "$(decide '{"gate_id": "卡在接 /review #2", "recommended": "用 A"}')" "('human', 'stuck')" "Stop hook 卡住的 gate"
+# 協調者補的 drive 起不來、交接的子卡找不到時開的 gate 交人（D35、D36）
+assert_eq "$(decide '{"gate_id": "drive-down-20261129180000", "recommended": "用 A"}')" "('human', 'stuck')" "drive 起不來的 gate"
+assert_eq "$(decide '{"gate_id": "handed-missing", "recommended": "用 A"}')" "('human', 'stuck')" "交接子卡找不到的 gate"
 assert_eq "$(decide '{"needs": "run", "recommended": "用 A"}')" "('human', 'run')" "needs run"
 # 協調者代跑的題（Scenario Outline，正例）：by 排在 type、合併字與 hands 判斷前
 assert_eq "$(decide '{"needs": "run", "by": "coordinator", "recommended": "chmod +x hooks/reload.sh"}')" "('coordinator', 'run')" "代跑：決定題"

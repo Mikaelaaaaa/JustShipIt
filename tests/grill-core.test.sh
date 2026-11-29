@@ -118,6 +118,8 @@ section "Classify before you ask" "$GRILL" > "$FX/classify"
 assert_fixed 'A branch `openspec/rules.md` answers' "$FX/classify"
 # 互動模式派的卡不套規則，跟 lead 一致（D20）
 assert_fixed 'On an interactive card (dispatch mode `interactive`) the rules do not apply' "$FX/read"
+# 第三級與合併類的分支不經規則，一律問使用者（D38）
+assert_fixed 'Nor do the rules answer a branch that deploys, changes CI, touches secrets, spends money, speaks outside the team or merges' "$FX/read"
 
 # --- 4.1 eval：待決空的 dev 卡照樣 grill ---
 EV="$OPSX_ROOT/skills/grill/evals/evals.json"

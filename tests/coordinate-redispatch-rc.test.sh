@@ -112,11 +112,21 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "drive 已拆卡收工的卡照常重開：$(cat "$OPSX_FAKE_LOG")"
 
 # 派出去還在 explore／grill／propose 的 autopilot 卡在待指派、hold 是 null，agent 閒著滿 10 分鐘照樣重開（R6.2）；agent 在工作不重開
+# 重開走 relaunch 接回原 session，不開新 session 丟 context（D40）
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch u ')" 1 "grill 站閒著滿 10 分鐘要重開：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx relaunch u ') $(count '^opsx (dispatch|stop) u ')" "1 0" "grill 站閒著滿 10 分鐘要 relaunch、不重派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(revived_n)" 1 "重開記 1，待指派不算離開：$(cat "$MEMO")"
+# relaunch 失敗：記 ??、不算一次重開，通知人
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+OPSX_TEST_FAIL_relaunch="pane 不在" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(jq -r '._revived."demo/u" // "none"' "$MEMO")" none "relaunch 失敗不算重開：$(cat "$MEMO")"
+grep '??' "$LOG" | grep -q 'relaunch' || fail "relaunch 失敗要記 ??：$(cat "$LOG")"
+assert_eq "$(count '^notification show \[demo/u\] relaunch 失敗')" 1 "relaunch 失敗要通知：$(cat "$OPSX_FAKE_LOG")"
+# 一直失敗只通知一次（同一站）
+OPSX_TEST_FAIL_relaunch="pane 不在" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show .*relaunch 失敗')" 0 "relaunch 同一站失敗只通知一次：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"

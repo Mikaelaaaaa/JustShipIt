@@ -207,8 +207,8 @@ round --dry || fail "dry rc: $(cat "$FX/out")"
 assert_grep "DRY opsx dispatch x" "$FX/out"
 assert_eq "$(count '^opsx dispatch')" 0 "dry 不能真的派"
 assert_no_file "$MEMO"
-# dry 的結束列帶「（dry）」，collect 判協調者停了不算它（D34）
-tail -1 "$LOG" | grep -qF '== 結束（dry）：' || fail "dry 的結束列要帶（dry）：$(tail -1 "$LOG")"
+# dry 不寫「== 結束」，存活檢查只認真跑的一輪（D34）
+grep -qF '== 結束' "$LOG" && fail "dry 不寫結束列：$(cat "$LOG")"
 
 # --- 合併永遠由人按：五條件全綠的卡，coordinator 也不呼叫 opsx merge、不直接合、memo 不記核准（D3） ---
 mkcard m
@@ -794,6 +794,17 @@ assert_eq "$(count '^notification show')" 1 "子卡全歸檔通知一次：$(cat
 grep -q '母卡可以歸檔' "$OPSX_FAKE_LOG" || fail "通知寫母卡可以歸檔：$(cat "$OPSX_FAKE_LOG")"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show')" 0 "已通知過不再通知：$(cat "$OPSX_FAKE_LOG")"
+# 子卡在 changes/ 與 archive/ 都找不到（寫錯或被刪）：開 handed-missing gate 讓母卡進待處理、通知一次；下一輪不再開、不再通知（D36）
+rm -f "$MEMO"
+cards '[{"slug":"hp","section":"進行中","dispatch":'"${HP/\"hc2\"/\"gone\"}"',"agent_status":"unknown"}]'
+round || fail "rc: $(cat "$FX/out")"
+grep -q '^## handed-missing$' "$R/openspec/changes/hp/gates.md" || fail "要開 handed-missing gate：$(cat "$R/openspec/changes/hp/gates.md")"
+grep -q '^問題: .*gone' "$R/openspec/changes/hp/gates.md" || fail "gate 要點名找不到的子卡：$(cat "$R/openspec/changes/hp/gates.md")"
+assert_eq "$(count '^notification show \[demo/hp\] .*找不到')" 1 "子卡找不到通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "子卡找不到不重複通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## handed-missing$' "$R/openspec/changes/hp/gates.md")" 1 "handed-missing gate 只開一次"
+assert_eq "$(count '^opsx (stop|dispatch) hp')" 0 "子卡找不到也不重派母卡：$(cat "$OPSX_FAKE_LOG")"
 rm -rf "$MEMO" "$R/openspec/changes/archive/2026-11-28-hc1" "$R/openspec/changes/archive/2026-11-28-hc2" "$R/openspec/changes/hp"
 
 # --- drive pid 死了就重派 ---
@@ -861,7 +872,12 @@ assert_eq "$(count '^opsx drive')" 0 "10 分鐘內不再補：$(cat "$OPSX_FAKE_
 # 補過的下一輪仍沒有 drive_pid：記 ??、通知一次（D10）；再下一輪不重複通知
 grep '??' "$LOG" | grep -q '補的 drive 沒起來' || fail "補了仍沒 drive 要記 ??：$(cat "$LOG")"
 assert_eq "$(count '補的 drive 沒起來')" 1 "補了仍沒 drive 通知一次：$(cat "$OPSX_FAKE_LOG")"
+# 通知同時在卡的 gates.md 開 drive-down gate，卡進待處理、寫明 drive 起不來（D35）；通知用 gate 的鍵，下一輪 handle_gate 不再送
+grep -q '^## drive-down-[0-9]\{14\}$' "$R/openspec/changes/u/gates.md" || fail "要開 drive-down gate：$(cat "$R/openspec/changes/u/gates.md")"
+grep -q '^問題: .*drive 起不來' "$R/openspec/changes/u/gates.md" || fail "gate 要寫明 drive 起不來：$(cat "$R/openspec/changes/u/gates.md")"
+grep -q '"demo/u/gate/drive-down-' "$MEMO" || fail "通知要記成那個 gate 的鍵：$(cat "$MEMO")"
 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## drive-down-' "$R/openspec/changes/u/gates.md")" 1 "drive-down gate 只開一次"
 assert_eq "$(count '補的 drive 沒起來')" 0 "補了仍沒 drive 不重複通知：$(cat "$OPSX_FAKE_LOG")"
 # 補的時間過了 10 分鐘也不再補、不再換鍵通知（R3.4）：通知過就等人
 jq --arg t "$(ago 11)" '._drove["demo/u"] = $t' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"
