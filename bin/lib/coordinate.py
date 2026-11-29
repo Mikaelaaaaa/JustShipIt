@@ -1068,6 +1068,10 @@ class Round:
             self.memo["_stuck"].pop(key, None)
             return
         self.restart_drive(c, top)
+        # drive 活著（死的 drive 在呼叫端已重派）就由它推進，可能正睡著等下一次輪詢；重開會連 drive 一起停掉（D48）
+        if d.get("drive_pid") is not None:
+            self.memo["_stuck"].pop(key, None)
+            return
         # 派出去還在 explore／grill／propose 的卡看板放在待指派、hold 是 null，閒著就算卡住
         pre_apply = c["stage"] in PRE_APPLY and c["section"] == "待指派"
         stuck = c["hold"] == "等協調者" or (pre_apply and c["agent_status"] in ("idle", "done"))
@@ -2100,8 +2104,6 @@ def one_round(state, dry):
         if not os.path.exists(failing) and r.deliver("coordinate-failing", "協調者跑不起來", "這輪不跑：%s" % str(e)[:300]):
             safefile.write_atomic(failing, r.now.isoformat(timespec="seconds") + "\n")
         return 1
-    if os.path.exists(failing) and r.deliver("coordinate-recovered", "協調者已恢復", "這輪照常跑"):
-        os.remove(failing)
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
     r.remember_coordinator()
     r.flush_queue()
@@ -2187,9 +2189,13 @@ def one_round(state, dry):
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
     r.act(["opsx", "reap"])   # 失敗 act 已經記 log；孤兒的判斷與關閉條件都在 opsx reap
     r.save()
-    # collect 的存活檢查讀這一列：dry 不算真的跑過一輪，不寫
+    # collect 的存活檢查讀這一列：dry 不算真的跑過一輪，不寫。時間取跑完的這一刻，跑得久的一輪才不會被當成停了
     if not r.dry:
+        r.now = datetime.datetime.now().astimezone()
         r.log("== 結束：%d 張卡，收尾 %d 張" % (len(live), len(done)))
+        # 跑完一輪才算恢復：讀到資料後中途壞掉的一輪不送
+        if os.path.exists(failing) and r.deliver("coordinate-recovered", "協調者已恢復", "這輪照常跑"):
+            os.remove(failing)
     return 0
 
 

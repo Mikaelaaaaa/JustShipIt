@@ -87,6 +87,23 @@ rm -f "$FAILING"; printf '{' > "$MEMO"; cards '[{"slug":"a"}]'; round
 grep '協調者跑不起來' "$OPSX_FAKE_LOG" | grep -q 'coordinator memo' || fail "跑不起來的通知要帶原因：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$FAILING"; round --dry
 [ ! -e "$FAILING" ] || fail "dry 不寫失敗標記"
+# 讀到資料、這輪中途壞掉沒寫結束列：還不算恢復，不送已恢復、留著失敗標記（D48）
+rm -f "$MEMO"; date > "$FAILING"; printf '{"cards":[],"errors":[]}' > "$OPSX_TEST_COLLECT_JSON"; round
+assert_grep '== coordinator 開始' "$LOG"
+assert_eq "$(count '協調者已恢復')" 0 "沒跑完一輪不送已恢復：$(cat "$OPSX_FAKE_LOG")"
+[ -e "$FAILING" ] || fail "沒跑完一輪要留著失敗標記"
+rm -f "$FAILING" "$MEMO"
+# 結束列寫這輪跑完的時間（D48）：collect 睡 2 秒，結束列至少比開始列晚 2 秒，collect 才不會把跑得久的一輪當成停了
+printf 'sleep 2\n' > "$FX/slow.sh"; cards '[{"slug":"a"}]'
+OPSX_TEST_ON_COLLECT="$FX/slow.sh" round || fail "rc: $(cat "$FX/out")"
+python3 -I - "$LOG" <<'PY' || fail "結束列要晚於開始列 2 秒：$(cat "$LOG")"
+import datetime, sys
+def last_at(lines, key):
+    return datetime.datetime.strptime([l for l in lines if l[20:].startswith(key)][-1][:19], "%Y-%m-%d %H:%M:%S")
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+sys.exit(0 if (last_at(lines, "== 結束") - last_at(lines, "== coordinator 開始")).total_seconds() >= 2 else 1)
+PY
+rm -f "$MEMO"
 rm -f "$MEMO" "$FAILING"
 
 # --- 派卡：沒帶停在 propose 指示的收件匣不派、沒 tasks.md 不派、有 MR 不派 ---
@@ -838,6 +855,13 @@ reused "bash /x/bin/opsx drive u" 0 ""
 reused "/usr/bin/vim notes.md" 1 "drive pid $live 被別的程序用了（/usr/bin/vim notes.md）"
 reused "bash /x/bin/opsx drive u-2 --repo $R" 1 "被別的程序用了"
 reused "bash /x/bin/opsx drive uu --repo $R" 1 "被別的程序用了"
+# drive 還活著（在睡等下一次輪詢）、agent 閒著、等協調者滿 10 分鐘：進度歸 drive，不停 pane、不重派（D48）
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"進行中","hold":"等協調者","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (dispatch|stop) u ')" 0 "drive 活著不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$DISP"
 # 重開機後 pid 常被 root 程序拿走：signal 0 沒有權限（pid 1），一樣讀命令列、一樣重派
 export OPSX_TEST_PS_CMD="/sbin/launchd"
 cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":1},"agent_status":"idle"}]'
