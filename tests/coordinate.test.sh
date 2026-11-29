@@ -805,6 +805,13 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show')" 0 "子卡找不到不重複通知：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(grep -c '^## handed-missing$' "$R/openspec/changes/hp/gates.md")" 1 "handed-missing gate 只開一次"
 assert_eq "$(count '^opsx (stop|dispatch) hp')" 0 "子卡找不到也不重派母卡：$(cat "$OPSX_FAKE_LOG")"
+# 人答了 gate、子卡還是找不到：另開一題、再通知一次（D45，卡住類 gate 寧可多問）；新題開著時不再開
+perl -pi -e 's/^status: open$/status: answered/' "$R/openspec/changes/hp/gates.md"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^## handed-missing-[0-9]{14}$' "$R/openspec/changes/hp/gates.md")" 1 "答過仍找不到要另開一題：$(cat "$R/openspec/changes/hp/gates.md")"
+assert_eq "$(count '^notification show \[demo/hp\] .*找不到')" 1 "另開的題通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^## handed-missing' "$R/openspec/changes/hp/gates.md") $(count '^notification show')" "2 0" "新題開著不再開、不再通知：$(cat "$R/openspec/changes/hp/gates.md")"
 rm -rf "$MEMO" "$R/openspec/changes/archive/2026-11-28-hc1" "$R/openspec/changes/archive/2026-11-28-hc2" "$R/openspec/changes/hp"
 
 # --- drive pid 死了就重派 ---

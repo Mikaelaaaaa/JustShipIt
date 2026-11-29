@@ -1355,7 +1355,7 @@ function bannerItems(events,cards,lastSeen){
 }
 /* 協調者停了不能關：停著的時候沒有人答 gate、補派卡；看板走 HTTP，herdr 掛了也看得到 */
 function coordinatorStaleHtml(d){
-  return d.coordinator_stale?`<div class="banner stale" role="alert"><span class="t">協調者停了</span>coordinate 超過 30 分鐘沒跑完一輪：沒有人照建議答 gate、補派卡。看 coordinator.log 與 launchd 排程（opsx init --global 裝的）</div>`:'';
+  return d.coordinator_stale?`<div class="banner stale" role="alert"><span class="t">協調者停了</span>coordinate 已經三輪的時間沒跑完一輪：沒有人照建議答 gate、補派卡。看 coordinator.log 與 launchd 排程（opsx init --global 裝的）</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';

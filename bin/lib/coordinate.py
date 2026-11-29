@@ -130,8 +130,6 @@ class Round:
         self.level_errors = {}
         self.orders = {}
         self.redispatched_now = set()
-        # 這輪交回 agent 修 MR、或在等它修的卡 key：restart_drive 不再補 drive，免得同一個 pane 收兩次 babysit
-        self.handed_back_now = set()
         # 這輪已經看過、或已經動過（叫醒、重派）的 pane 根條目：check_args 不再看
         self.args_checked = set()
         self.stages = {}
@@ -654,7 +652,6 @@ class Round:
         recs = self.memo["_handed_back"].get(key, {})
         last = max((r["at"] for r in recs.values()), default=None)
         if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
-            self.handed_back_now.add(key)
             return True
         n = recs[reason]["n"] if reason in recs else 0
         if n >= REVIVE_LIMIT:
@@ -665,7 +662,6 @@ class Round:
             self.log("?? %s MR 卡在%s，送 /opsx-workflow:babysit 失敗：%s" % (key, spaced(reason), one_line(err or out)[:200]))
             return False
         self.memo["_handed_back"].setdefault(key, {})[reason] = {"n": n + 1, "at": self.now.isoformat(timespec="seconds")}
-        self.handed_back_now.add(key)
         self.woke(d.get("pane"))
         self.log("ok   %s MR 卡在%s，交回 agent 送 /opsx-workflow:babysit（第 %d 次）" % (key, spaced(reason), n + 1))
         if not self.dry:
@@ -731,25 +727,34 @@ class Round:
                         "子卡 %s 都已歸檔：在母卡跑 /opsx-workflow:archive %s" % ("、".join(kids), c["slug"]))
 
     def open_handed_missing_gate(self, c, top, missing):
-        """開過（不管答了沒）就不再開、不再通知：通知只在開 gate 那輪送，用 gate 的鍵，下一輪 handle_gate 當成已通知。"""
+        """還有一題開著就不再開、不再通知：通知只在開 gate 那輪送，用 gate 的鍵，下一輪 handle_gate 當成已通知。
+        題都答了而子卡仍找不到，另開 handed-missing-<時間> 再問一次（D45）。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
-        if self.dry or late.gate_status(gates_path, "handed-missing") is not None:
+        if self.dry:
             return
         if not os.path.isdir(card_dir):
             self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate handed-missing 沒開" % card_key(c))
             return
+        text = ""
+        if os.path.isfile(gates_path):
+            with open(gates_path, encoding="utf-8") as f:
+                text = f.read()
+        asked = re.findall(r"(?m)^## (handed-missing(?:-[0-9]{14})?)$", text)
+        if any(late.gate_status(gates_path, g) == "open" for g in asked):
+            return
+        gate_id = "handed-missing-" + self.now.strftime("%Y%m%d%H%M%S") if asked else "handed-missing"
         names = "、".join(missing)
         append_gate(gates_path, (
-            "## handed-missing\ntype: decision\nstatus: open\nopened_at: %s\n"
+            "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
             "問題: 母卡交接的子卡 %s 在 changes/ 與 archive/ 都找不到（名字寫錯或被刪），這張母卡要怎麼收？\n"
             "已確認: dispatch.json 的 handed_to 是 %s；協調者不重派母卡\n"
             "選項: 改正 dispatch.json 的 handed_to | 子卡不做了，母卡歸檔 | 重開子卡\n"
             "證據: %s\n風險: 不處理的話母卡一直停在交接狀態，沒人推也沒人收\n預設: 不回答就一直停著\n"
-        ) % (self.now.isoformat(timespec="seconds"), names, "、".join(c["dispatch"]["handed_to"]),
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), names, "、".join(c["dispatch"]["handed_to"]),
              os.path.join(self.state, "dispatch.json")))
-        self.log("?? %s 交接的子卡 %s 找不到，開 gate handed-missing" % (card_key(c), names))
-        self.notify(c, "gate", "handed-missing", "交接的子卡 %s 找不到" % names, "看板：母卡在待處理，gate handed-missing")
+        self.log("?? %s 交接的子卡 %s 找不到，開 gate %s" % (card_key(c), names, gate_id))
+        self.notify(c, "gate", gate_id, "交接的子卡 %s 找不到" % names, "看板：母卡在待處理，gate %s" % gate_id)
 
     def notify_gate(self, c, w, why):
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""))
@@ -1111,7 +1116,7 @@ class Round:
 
     def restart_drive(self, c, top):
         """該有 drive 卻沒有就補起來，不算重開；補過一次就等 drive_pid 出現，不再補。不補的：drive 還在、MR 可以合併、
-        drive 自己收工（dispatch.json 的 drive_ended：交回人、拆卡、已合併這類）、這輪剛交回 agent 修 MR（hand_back）。
+        drive 自己收工（dispatch.json 的 drive_ended：交回人、拆卡、已合併這類）。MR 卡住的卡 revive 不會叫到這裡，歸 hand_back。
         --bg 回 0 不代表 drive 活著：補過之後下一輪還是沒有 drive_pid，或補不起來，記 ?? 並通知 lead 一次。
         補的 drive 沒起來時在卡的 gates.md 開 drive-down gate，卡進待處理；開過就不再補，等人看。drive_pid 出現過才重新算。"""
         d, key = c["dispatch"], card_key(c)
@@ -1121,7 +1126,7 @@ class Round:
             for k in [k for k in self.memo["_notified"] if k.startswith(down)]:
                 del self.memo["_notified"][k]
             return
-        if (d.get("drive_ended") or key in self.handed_back_now or (c["mr"] and c["mr"]["state"] == "ready")
+        if (d.get("drive_ended") or (c["mr"] and c["mr"]["state"] == "ready")
                 or any(k.startswith(down) for k in self.memo["_notified"])):
             return
         drove = self.memo["_drove"].get(key)

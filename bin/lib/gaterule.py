@@ -60,8 +60,8 @@ SPLIT_GATE = "split"
 # 協調者一個週期的分鐘數：coordinate 每輪照建議答一題、等協調者滿這麼久重開；collect 用它算照建議答的題多久沒答算等人
 REDISPATCH_MINUTES = 10
 # drive、Stop hook 卡住，協調者等背景工作太久、補的 drive 起不來、交接的子卡找不到時寫的 gate 標題
-# （drive-<站>-<n>、卡在接 /<站> [#<n>]、stale-wait-<時間>、drive-down-<時間>、handed-missing）：建議欄是給人看的提示，不是答案
-STUCK_GATE = re.compile(r"drive-[a-z]+-[0-9]+|卡在接 /[a-z]+( #[0-9]+)?|stale-wait-[0-9]+|handed-missing")
+# （drive-<站>-<n>、卡在接 /<站> [#<n>]、stale-wait-<時間>、drive-down-<時間>、handed-missing[-<時間>]）：建議欄是給人看的提示，不是答案
+STUCK_GATE = re.compile(r"drive-[a-z]+-[0-9]+|卡在接 /[a-z]+( #[0-9]+)?|stale-wait-[0-9]+|handed-missing(-[0-9]+)?")
 
 
 def is_mr_merge(text):
