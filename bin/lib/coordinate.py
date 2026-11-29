@@ -45,8 +45,10 @@ LIVE_AGENT = ("working",)
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 REDISPATCH_MINUTES = 10
-# 等協調者的卡重派幾次仍卡住就改通知人
+# 等協調者的卡重派、MR 卡住交回 agent，幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
+# MR 卡住時 agent 自己修得了的原因（mr_json 的 stuck 值）；canceled、manual、draft、已關閉要人決定
+HAND_BACK = ("CI 紅", "衝突", "要求修改")
 # relaunch 失敗後同一個 pane 不再試的時間；跟重派同一個節流，不會每輪對壞掉的 pane 送 Esc、/exit
 RELAUNCH_MINUTES = REDISPATCH_MINUTES
 # relaunch.sh 寫的是當下時間，晚於現在超過這麼久的 relaunching_at 不可能是它寫的
@@ -177,7 +179,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove"):
+        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -619,6 +621,36 @@ class Round:
         kept = prefix + keep if keep else None
         for key in [k for k in self.memo["_notified"] if k.startswith(prefix) and k != kept]:
             del self.memo["_notified"][key]
+        if not keep:
+            self.memo["_handed_back"].pop(card_key(c), None)
+
+    def hand_back(self, c, reason, ident):
+        """MR 卡在 agent 自己修得了的原因（HAND_BACK）、卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:babysit 給這張卡的 pane。
+        同一個 ident 交回 REVIVE_LIMIT 次後、或送不出去時回 False，由呼叫端通知人；剛交回 REDISPATCH_MINUTES 內回 True，等 agent 修。
+        有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡，不打斷它。"""
+        d = c["dispatch"]
+        if (reason not in HAND_BACK or not d or session_scope(c) or d.get("drive_pid") is not None
+                or c["agent_status"] not in ("idle", "done")):
+            return False
+        key = card_key(c)
+        rec = self.memo["_handed_back"].get(key)
+        if not rec or rec["ident"] != ident:
+            rec = {"ident": ident, "n": 0, "at": None}
+        if rec["n"] >= REVIVE_LIMIT:
+            return False
+        if rec["at"] and self.now - datetime.datetime.fromisoformat(rec["at"]) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
+            return True
+        text = "/opsx-workflow:babysit " + c["slug"]
+        rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
+        if rc != 0:
+            self.log("?? %s MR 卡在%s，送 /babysit 失敗：%s" % (key, spaced(reason), one_line(err or out)[:200]))
+            return False
+        self.memo["_handed_back"][key] = {"ident": ident, "n": rec["n"] + 1, "at": self.now.isoformat(timespec="seconds")}
+        self.woke(d.get("pane"))
+        self.log("ok   %s MR 卡在%s，交回 agent 送 /babysit（第 %d 次）" % (key, spaced(reason), rec["n"] + 1))
+        if not self.dry:
+            self.confirm_sent(key, text)
+        return True
 
     def notify_sub_gates(self, sessions, repo_paths):
         """session 裡子 change 的 open gate（卡本身的 waiting 只帶主 change 的 gate）。gaterule 回 answer 的照建議答，
@@ -1943,7 +1975,7 @@ def one_round(state, dry):
                 ident = reason
             r.forget_mr_stuck(c, ident)
             # session 的 pane 共用 agent 狀態：pane 在做別張卡時，這張卡的 MR 沒人在修
-            if reason and (c["agent_status"] != "working" or session_scope(c)):
+            if reason and (c["agent_status"] != "working" or session_scope(c)) and not r.hand_back(c, reason, ident):
                 r.notify(c, "mr-stuck", ident, "MR 卡在" + spaced(reason), "看板／MR：" + c["mr"]["url"])
     if not paused:
         r.notify_sub_gates(data.get("sessions") or [], repo_paths)

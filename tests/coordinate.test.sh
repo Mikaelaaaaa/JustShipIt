@@ -2100,8 +2100,8 @@ mrj() { # <state> <stuck 的 JSON 值，absent 表示沒有這個欄位> [error 
   local s=',"stuck":'"$2"; [ "$2" = absent ] && s=""
   printf '{"url":"https://gitlab.example.com/a/b/-/merge_requests/9","state":"%s","head_sha":"%s","conditions":{"no_conflicts":true},"merged_at":null,"error":%s%s}' "$1" "${4:-abc}" "${3:-null}" "$s"
 }
-stk() { # <agent_status 的 JSON 值> <mr JSON> [dispatch JSON]：協調者在、輸入框空，跑一輪
-  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"${3:-$D}"',"agent_status":'"$1"',"mr":'"$2"'}]'
+stk() { # <agent_status 的 JSON 值> <mr JSON> [dispatch JSON，預設沒派出：派出去的卡先交回 agent，見下面「MR 卡住先交回」]：協調者在、輸入框空，跑一輪
+  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"${3:-null}"',"agent_status":'"$1"',"mr":'"$2"'}]'
   OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 }
 SESS_D='{"mode":"autopilot","agent":"claude","pane":"w1:p9","feature":"g","drive_pid":null}'
@@ -2202,6 +2202,33 @@ cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$SESS_D
 OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(stuck_n ' CI 紅')" 1 "session 的卡 pane 在做別張卡時照推：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
+
+# --- MR 卡住先交回卡的 agent（Scenario Outline，drive-hand-back-ci-conflict D2）：派出去、沒有 drive、agent 閒著，
+# CI 紅、衝突、要求修改先送 /babysit 給這張卡的 pane，交回滿 2 次才通知；draft、已關閉照舊通知 ---
+printf '{"demo/m":%s}' "$D" > "$DISP"
+babysat() { count '^agent prompt m /opsx-workflow:babysit m$'; }
+hand() { # <agent_status JSON> <state> <stuck> <memo JSON> <送 babysit 次數> <通知次數> <說明>
+  printf '%s' "$4" > "$MEMO"; stk "$1" "$(mrj "$2" "\"$3\"")" "$D"
+  assert_eq "$(babysat) $(any_stuck)" "$5 $6" "$7：$(cat "$OPSX_FAKE_LOG")"
+}
+hand '"idle"' pipeline:failed "CI 紅" '{}' 1 0 "CI 紅、idle、交回 0 次：送 /babysit"
+assert_eq "$(jq -r '._handed_back["demo/m"].n' "$MEMO")" 1 "交回一次記 1：$(cat "$MEMO")"
+hand '"done"' conflicts "衝突" '{"_handed_back":{"demo/m":{"ident":"衝突","n":1,"at":"'"$(ago 11)"'"}}}' 1 0 "衝突、done、交回 1 次：送 /babysit"
+hand '"idle"' threads:2 "要求修改" '{}' 1 0 "要求修改、idle、交回 0 次：送 /babysit"
+hand '"idle"' pipeline:failed "CI 紅" '{"_handed_back":{"demo/m":{"ident":"abc/CI 紅","n":2,"at":"'"$(ago 11)"'"}}}' 0 1 "CI 紅、交回滿 2 次：通知"
+hand '"working"' pipeline:failed "CI 紅" '{}' 0 0 "CI 紅、agent 在修：不動"
+hand '"idle"' draft draft '{}' 0 1 "draft：通知"
+hand '"idle"' state:closed "已關閉" '{}' 0 1 "已關閉：通知"
+# 剛交回的 10 分鐘內不再送也不通知；原因換了重新數
+hand '"idle"' pipeline:failed "CI 紅" '{"_handed_back":{"demo/m":{"ident":"abc/CI 紅","n":1,"at":"'"$(ago 3)"'"}}}' 0 0 "交回 10 分鐘內：等 agent"
+hand '"idle"' conflicts "衝突" '{"_handed_back":{"demo/m":{"ident":"abc/CI 紅","n":2,"at":"'"$(ago 11)"'"}}}' 1 0 "原因換成衝突：重新數"
+# 有 drive 在跑：babysit 是 drive 的事，照舊通知
+printf '{}' > "$MEMO"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":1}'
+assert_eq "$(babysat)" 0 "有 drive 不交回：$(cat "$OPSX_FAKE_LOG")"
+# MR 恢復：清掉交回紀錄
+printf '{"_handed_back":{"demo/m":{"ident":"abc/CI 紅","n":1,"at":"'"$(ago 3)"'"}}}' > "$MEMO"; stk '"idle"' "$(mrj pipeline:running null)" "$D"
+assert_eq "$(jq -r '._handed_back["demo/m"] // "gone"' "$MEMO")" gone "MR 恢復清掉交回紀錄：$(cat "$MEMO")"
+rm -f "$MEMO" "$DISP"
 
 # --- 十分鐘內第二次掛掉才通知 ---
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
