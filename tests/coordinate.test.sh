@@ -809,8 +809,13 @@ mkdir -p "$R/openspec/changes/archive/2026-11-28-hc2"; rm -rf "$R/openspec/chang
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show')" 1 "子卡全歸檔通知一次：$(cat "$OPSX_FAKE_LOG")"
 grep -q '母卡可以歸檔' "$OPSX_FAKE_LOG" || fail "通知寫母卡可以歸檔：$(cat "$OPSX_FAKE_LOG")"
+# 只通知會漏看：母卡開 handed-done gate 進待處理，題沒有建議、協調者不代答（D51）
+assert_eq "$(grep -c '^## handed-done$' "$R/openspec/changes/hp/gates.md")" 1 "子卡全歸檔要在母卡開 handed-done：$(cat "$R/openspec/changes/hp/gates.md")"
+grep -q '^建議' "$R/openspec/changes/hp/gates.md" && fail "handed-done 不寫建議，免得被代答：$(cat "$R/openspec/changes/hp/gates.md")"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show')" 0 "已通知過不再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## handed-done$' "$R/openspec/changes/hp/gates.md")" 1 "handed-done 只開一次：$(cat "$R/openspec/changes/hp/gates.md")"
+rm -f "$R/openspec/changes/hp/gates.md"
 # 子卡在 changes/ 與 archive/ 都找不到（寫錯或被刪）：開 handed-missing gate 讓母卡進待處理、通知一次；下一輪不再開、不再通知（D36）
 rm -f "$MEMO"
 cards '[{"slug":"hp","section":"進行中","dispatch":'"${HP/\"hc2\"/\"gone\"}"',"agent_status":"unknown"}]'
@@ -929,13 +934,16 @@ printf '{"_drove":{"demo/u":"%s"}}' "$(ago 30)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive') $(count '補的 drive 沒起來')" "0 1" "補過的 drive 隔多久都算沒起來：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
-# 補 drive 起不來：記 ?? 也通知一次（R1.9），下一輪同樣的錯不再通知
+# 補 drive 起不來（--bg 回非 0）：記 ??、開 drive-down gate 讓卡進待處理、通知一次；下一輪不再補、不再通知（R1.9、D51）
+rm -f "$R/openspec/changes/u/gates.md"
 cards '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working"}]'
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '補 drive 起不來')" 1 "補 drive 起不來通知一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$R/openspec/changes/u/gates.md")" 1 "--bg 失敗要開 drive-down gate：$(cat "$R/openspec/changes/u/gates.md")"
+grep -q 'opsx drive --bg 失敗：boom' "$R/openspec/changes/u/gates.md" || fail "gate 寫明 --bg 的錯：$(cat "$R/openspec/changes/u/gates.md")"
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '補 drive 起不來')" 0 "同樣的錯不再通知：$(cat "$OPSX_FAKE_LOG")"
-rm -f "$MEMO"
+assert_eq "$(count '^opsx drive') $(count '補 drive 起不來')" "0 0" "開過 gate 不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
 # 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
 # drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
 nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }

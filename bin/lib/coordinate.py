@@ -714,7 +714,7 @@ class Round:
         self.notify_gate(target, w, "照建議答不了，要你回")
 
     def handed_off(self, c, top):
-        """母卡已交接給子卡：pane 歸子卡，不重派、不看啟動參數。子卡全歸檔時通知一次母卡可以歸檔。
+        """母卡已交接給子卡：pane 歸子卡，不重派、不看啟動參數。子卡全歸檔時開 handed-done gate 問母卡要不要歸檔。
         子卡在 changes/ 與 archive/ 都找不到（寫錯或被刪）時開 handed-missing gate，母卡進待處理，通知一次。"""
         kids = c["dispatch"]["handed_to"]
         self.log("-- %s 已交接給 %s，不重派" % (card_key(c), "、".join(kids)))
@@ -724,8 +724,28 @@ class Round:
             self.open_handed_missing_gate(c, top, missing)
             return
         if all(chain.is_archived(top, k) for k in kids):
-            self.notify(c, "handed-off-done", "、".join(kids), "子卡全歸檔，母卡可以歸檔",
-                        "子卡 %s 都已歸檔：在母卡跑 /opsx-workflow:archive %s" % ("、".join(kids), c["slug"]))
+            self.open_handed_done_gate(c, top, kids)
+
+    def open_handed_done_gate(self, c, top, kids):
+        """子卡全歸檔：在母卡開 handed-done gate，母卡進待處理，開的那輪通知一次；開過就不再開。
+        只通知的話漏看一次，母卡就一直以已交接的狀態留在看板上（D51）。題沒有建議，協調者不代答。"""
+        card_dir = os.path.join(top, "openspec", "changes", c["slug"])
+        gates_path = os.path.join(card_dir, "gates.md")
+        if self.dry or late.gate_status(gates_path, "handed-done") is not None:
+            return
+        if not os.path.isdir(card_dir):
+            self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate handed-done 沒開" % card_key(c))
+            return
+        names = "、".join(kids)
+        append_gate(gates_path, (
+            "## handed-done\ntype: decision\nstatus: open\nopened_at: %s\n"
+            "問題: 母卡交接的子卡 %s 都已歸檔，母卡要歸檔嗎？\n"
+            "已確認: 子卡都在 openspec/changes/archive/；協調者不重派母卡\n"
+            "選項: 母卡歸檔（/opsx-workflow:archive %s） | 母卡還有事要做，留著\n"
+            "風險: 不處理的話母卡一直以已交接的狀態留在看板上\n預設: 不回答就一直停著\n"
+        ) % (self.now.isoformat(timespec="seconds"), names, c["slug"]))
+        self.log("-- %s 交接的子卡 %s 都已歸檔，開 gate handed-done" % (card_key(c), names))
+        self.notify(c, "gate", "handed-done", "子卡全歸檔，母卡可以歸檔", "看板：母卡在待處理，gate handed-done")
 
     def open_handed_missing_gate(self, c, top, missing):
         """還有一題開著就不再開、不再通知：通知只在開 gate 那輪送，用 gate 的鍵，下一輪 handle_gate 當成已通知。
@@ -1084,7 +1104,9 @@ class Round:
         pre_apply = c["stage"] in PRE_APPLY and c["section"] == "待指派"
         stuck = c["hold"] == "等協調者" or (pre_apply and c["agent_status"] in ("idle", "done"))
         rec = self.memo["_revived"].get(key)
-        if rec and (rec["stage"] != c["stage"] or not (pre_apply or c["section"] in ("進行中", "等待中"))):
+        # 往回退不歸零：review 重開 2 次後被退回 apply 又從 0 算，來回幾次就永遠不通知人（D51）。紀錄留著到過最遠的站
+        moved = rec and rec["stage"] != c["stage"] and not moved_back(rec["stage"], c["stage"])
+        if rec and (moved or not (pre_apply or c["section"] in ("進行中", "等待中"))):
             del self.memo["_revived"][key]
             for k in [k for k in self.memo["_notified"] if k.startswith("%s/stuck-revive/" % key)]:
                 del self.memo["_notified"][k]
@@ -1131,7 +1153,8 @@ class Round:
             self.redispatch(c, top, "等協調者 %d 分鐘" % minutes)
             if key not in self.redispatched_now:
                 return
-        self.memo["_revived"][key] = {"n": revived + 1, "stage": c["stage"]}
+        stage = rec["stage"] if rec and moved_back(rec["stage"], c["stage"]) else c["stage"]
+        self.memo["_revived"][key] = {"n": revived + 1, "stage": stage}
         self.memo["_stuck"][key] = self.now.isoformat(timespec="seconds")
 
     def restart_drive(self, c, top):
@@ -1153,14 +1176,8 @@ class Round:
         drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
         # _drove 在 drive_pid 出現時就清掉，還在就是補過的 drive 從沒起來，隔多久都一樣（機器睡著時下一輪可能隔很久）
         if drove:
-            gate_id = "drive-down-" + datetime.datetime.fromisoformat(drove).strftime("%Y%m%d%H%M%S")
-            self.log("?? %s %s 補的 drive 沒起來，開 gate %s" % (key, drove, gate_id))
-            self.open_drive_down_gate(c, top, gate_id, drove, drive_log)
-            self.notify(c, "drive-down", drove, "補的 drive 沒起來", "pane %s；drive 的 log：%s" % (d.get("pane"), drive_log))
-            # 下一輪 handle_gate 讀到這個 gate 時當成已通知，不再送一次
-            sent = self.memo["_notified"].get(down + drove)
-            if sent is not None:
-                self.memo["_notified"]["%s/gate/%s" % (key, gate_id)] = sent
+            self.drive_down(c, top, drove, "%s 補過 drive，下一輪仍沒有 drive_pid" % drove, "補的 drive 沒起來",
+                            "pane %s；drive 的 log：%s" % (d.get("pane"), drive_log))
             return
         # 補 drive 會叫醒 pane，跟派新卡共用每輪派數與進行中上限
         idle = d.get("pane") not in self.busy_panes
@@ -1180,11 +1197,24 @@ class Round:
                 self.opened += 1
             return
         why = one_line(err or out)[:200]
-        self.log("?? %s 補 drive 起不來：%s" % (key, why))
-        self.notify(c, "drive-failed", why, "補 drive 起不來", why)
+        self.drive_down(c, top, self.now.isoformat(timespec="seconds"), "opsx drive --bg 失敗：%s" % why, "補 drive 起不來", why)
 
-    def open_drive_down_gate(self, c, top, gate_id, drove, drive_log):
-        """補的 drive 沒起來：在卡的 gates.md 開一個交人的 gate（gaterule.STUCK_GATE），卡進待處理。"""
+    def drive_down(self, c, top, at, confirmed, title, body):
+        """drive 補不起來（--bg 失敗，或補過下一輪仍沒有 drive_pid）：開 drive-down gate、卡進待處理、通知一次。
+        通知鍵記在 drive-down/ 底下，restart_drive 看到就不再補，drive_pid 出現過才重新算。"""
+        key = card_key(c)
+        gate_id = "drive-down-" + datetime.datetime.fromisoformat(at).strftime("%Y%m%d%H%M%S")
+        drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
+        self.log("?? %s %s，開 gate %s" % (key, title, gate_id))
+        self.open_drive_down_gate(c, top, gate_id, confirmed, drive_log)
+        self.notify(c, "drive-down", at, title, body)
+        # 下一輪 handle_gate 讀到這個 gate 時當成已通知，不再送一次
+        sent = self.memo["_notified"].get("%s/drive-down/%s" % (key, at))
+        if sent is not None:
+            self.memo["_notified"]["%s/gate/%s" % (key, gate_id)] = sent
+
+    def open_drive_down_gate(self, c, top, gate_id, confirmed, drive_log):
+        """補的 drive 起不來：在卡的 gates.md 開一個交人的 gate（gaterule.STUCK_GATE），卡進待處理。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
         if self.dry or late.gate_status(gates_path, gate_id) is not None:
@@ -1194,11 +1224,11 @@ class Round:
             return
         append_gate(gates_path, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
-            "問題: 協調者補起的 drive 沒起來（drive 起不來），協調者不再補，這張卡要怎麼接？\n"
-            "已確認: %s 補過 drive，下一輪仍沒有 drive_pid\n"
+            "問題: 協調者補 drive 起不來，協調者不再補，這張卡要怎麼接？\n"
+            "已確認: %s\n"
             "選項: 看過 drive 的 log、手動起 drive（opsx drive %s --repo %s） | 停掉這張卡\n"
             "證據: %s\n風險: 沒有 drive 就沒人推這張卡往下一站\n預設: 不回答就一直停著，協調者不再補 drive\n"
-        ) % (gate_id, self.now.isoformat(timespec="seconds"), drove, c["slug"], top, drive_log))
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), confirmed, c["slug"], top, drive_log))
 
     def slot_full(self, c, why):
         """重派或 relaunch 要開或叫醒的 pane 佔進行中名額，滿了這輪不動、記 log 回 True。
@@ -1991,6 +2021,11 @@ def drive_dead(key, slug, disp):
 def is_merged(c):
     """forge 說合了才算；只看 workplan 的 merged 不算，那可能是卡自己 /opsx-workflow:archive 做到一半。"""
     return bool(c["mr"] and c["mr"]["merged_at"])
+
+
+def moved_back(old, new):
+    """站別往回退（review 被退回 apply 這類）：兩站都在 NEAR_DONE 裡、new 離完成更遠。"""
+    return old in NEAR_DONE and new in NEAR_DONE and NEAR_DONE.index(new) > NEAR_DONE.index(old)
 
 
 def stops_at_propose(c):

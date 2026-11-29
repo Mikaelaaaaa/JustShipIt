@@ -124,6 +124,17 @@ cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"apply",
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "同一站恢復後再卡住要重開：$(cat "$OPSX_FAKE_LOG")"
 
+# 站別往回退不歸零（D51）：review 重開 2 次後被退回 apply，再卡住不重開、通知人；紀錄留在 review
+printf '{"_stuck":{"demo/u":"%s"},"_revived":{"demo/u":{"n":2,"stage":"review"}}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"apply","dispatch":'"$DE"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ') $(count "$STUCK_NOTIFY")" "0 1" "退回 apply 不歸零、通知人：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(jq -r '._revived["demo/u"].stage' "$MEMO")" review "往回退紀錄留在 review：$(cat "$MEMO")"
+# 退回後重開 1 次，紀錄仍記到過最遠的 review
+printf '{"_stuck":{"demo/u":"%s"},"_revived":{"demo/u":{"n":1,"stage":"review"}}}' "$(ago 15)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ') $(revived_n) $(jq -r '._revived["demo/u"].stage' "$MEMO")" "1 2 review" "退回後重開接著算：$(cat "$MEMO")"
+
 # drive 以交回人收工的卡等協調者滿 15 分鐘也不重開，交回人就等人（D22）；已拆卡這類其他收工原因照常重開
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"${D/\}/,\"drive_ended\":\"交回人\"\}}"',"agent_status":"idle"}]'
