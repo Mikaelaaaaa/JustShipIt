@@ -257,6 +257,8 @@ for k in 'Before you put a gate in block ①, read that repo'"'"'s `openspec/rul
 done
 # 規則只答 decision gate：approval gate 與互動卡的 gate 照舊轉給使用者（D14）
 case "$D2" in *'The rules answer only a decision gate on a card that is not interactive; an approval gate, and every gate of an interactive card, still go to the user'*) ;; *) fail "職責 2 要寫規則只答非互動卡的 decision gate" ;; esac
+# 規則答的範圍跟協調者代答一樣：協調者不答的那幾類，規則也不答（D37）
+case "$D2" in *'Nor do the rules answer a gate `opsx coordinate` leaves open: one that needs your hands, a merge, deploys, changes CI, touches secrets, spends money or speaks outside the team'*) ;; *) fail "職責 2 要寫規則不答協調者也不答的題" ;; esac
 # 收件匣沒蓋章的通知觸發職責 6（R1.8）：lead 沒有巡檢，靠 coordinate 的事件去蓋章
 case "$D6" in *'When `收件匣有 N 張沒蓋章：<卡名…>` arrives from `opsx coordinate`, do this duty for those cards right away'*) ;; *) fail "職責 6 要寫收件匣沒蓋章的事件觸發：$D6" ;; esac
 

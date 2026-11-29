@@ -207,6 +207,8 @@ round --dry || fail "dry rc: $(cat "$FX/out")"
 assert_grep "DRY opsx dispatch x" "$FX/out"
 assert_eq "$(count '^opsx dispatch')" 0 "dry 不能真的派"
 assert_no_file "$MEMO"
+# dry 的結束列帶「（dry）」，collect 判協調者停了不算它（D34）
+tail -1 "$LOG" | grep -qF '== 結束（dry）：' || fail "dry 的結束列要帶（dry）：$(tail -1 "$LOG")"
 
 # --- 合併永遠由人按：五條件全綠的卡，coordinator 也不呼叫 opsx merge、不直接合、memo 不記核准（D3） ---
 mkcard m

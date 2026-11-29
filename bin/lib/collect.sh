@@ -621,13 +621,13 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
         break
 
 # 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
-# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了。log 會一直長，只讀檔尾 64KB
+# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了。--dry 的結束列是「== 結束（dry）：」，不算。log 會一直長，只讀檔尾 64KB
 coord_log = os.path.join(state, "coordinator.log")
 coordinator_stale = None
 if os.path.isfile(coord_log):
     with open(coord_log, "rb") as f:
         f.seek(max(0, os.path.getsize(coord_log) - 65536))
-        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
+        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束：")]
     coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
         >= 3 * datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 

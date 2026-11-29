@@ -2098,7 +2098,7 @@ def one_round(state, dry):
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
     r.act(["opsx", "reap"])   # 失敗 act 已經記 log；孤兒的判斷與關閉條件都在 opsx reap
     r.save()
-    r.log("== 結束：%d 張卡，收尾 %d 張" % (len(live), len(done)))
+    r.log("== 結束%s：%d 張卡，收尾 %d 張" % ("（dry）" if r.dry else "", len(live), len(done)))
     return 0
 
 
