@@ -110,11 +110,18 @@ wp merged merged; parked ',"waits_on":"x-pr","mode":"autopilot"'
 cards '[{"slug":"card-a","section":"待指派","dispatch":null}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^opsx dispatch card-a .*--mode autopilot ' "$OPSX_FAKE_LOG"
-# 互動卡停下時記下模式，人答了重派仍是互動（D39）；停下後 dispatch.json 是 stopped，模式只能從 parked 記錄拿
+# 互動卡的 pane 是使用者在用的：waits-on 的題不 opsx stop、不記 parked，pane 留著（D49）；等的卡合了照樣通知人回 gate
 wp pending pending; printf '{}' > "$DISP"; rm -f "$MEMO"
-cards '[{"slug":"card-a","section":"待處理","dispatch":'"${D/autopilot/interactive}"',"agent_status":"idle","waiting":{"type":"等待決定","waits_on":"x-pr","gate_id":"g9","question":"等 x-pr","recommended":null,"options":["等"],"mode":"interactive"}}]'
+IC='[{"slug":"card-a","section":"待處理","dispatch":'"${D/autopilot/interactive}"',"agent_status":"idle","waiting":{"type":"等待決定","waits_on":"x-pr","gate_id":"g9","question":"等 x-pr","recommended":null,"options":["等"],"mode":"interactive"}}]'
+cards "$IC"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(jq -r '._parked."demo/card-a".mode' "$MEMO")" interactive "parked 要記派工模式：$(cat "$MEMO")"
+assert_eq "$(count '^opsx stop card-a') $(jq -r '._parked."demo/card-a" // "none"' "$MEMO")" "0 none" "互動卡不停 pane、不記 parked：$(cat "$OPSX_FAKE_LOG")"
+wp merged merged; cards "$IC"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^notification show \[demo/card-a\] gate g9 ' "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx stop card-a')" 0 "等的卡合了也不停互動卡的 pane：$(cat "$OPSX_FAKE_LOG")"
+# 這支 PR 之前停下的互動卡（parked 記了 mode）：人答了重派仍是互動（D39）
+wp pending pending; rm -f "$MEMO"
 printf '{"demo/card-a":{"mode":"stopped","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
 wp merged merged; parked ',"waits_on":"x-pr","mode":"interactive"'
 cards '[{"slug":"card-a","section":"待指派","dispatch":null}]'

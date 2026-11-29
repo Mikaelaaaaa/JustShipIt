@@ -899,10 +899,15 @@ class Round:
             self.log("?? %s gate %s 等的 %s 已合進 main，不停 pane，要你回 gate：%s" % (key, w["gate_id"], verdict[1], q[:100]))
             self.notify_gate(c, w, "等的 %s 已合進 main，要你回" % verdict[1])
             return
+        if verdict[0] == "park" and c["dispatch"].get("mode") == "interactive":
+            # 互動卡的 pane 是使用者在用的：不停，題標成等那張卡，合進 main 那輪走上面的通知（D49）
+            self.log("⏳ %s gate %s 等 %s，互動卡 pane 留著：%s" % (key, w["gate_id"], verdict[1], q[:100]))
+            return
         if verdict[0] == "park":
             self.log("⏳ %s gate %s 等 %s，先停 pane，有卡合進 main 那輪再派：%s" % (key, w["gate_id"], verdict[1], q[:100]))
             rc, _, _ = self.act(["opsx", "stop", c["slug"], "--repo", top])
             if rc == 0:
+                # 互動卡不會停到這裡；記 mode 是讓這支 PR 之前停下的互動卡（舊紀錄）照 D39 重派回互動
                 self.memo["_parked"][key] = {"at": self.now.isoformat(timespec="seconds"), "gate": w["gate_id"],
                                              "merged": merged_prs(self.workplan(top)), "waits_on": verdict[1],
                                              "mode": keep_mode(c["dispatch"])}
