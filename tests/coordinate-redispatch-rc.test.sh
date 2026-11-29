@@ -79,6 +79,14 @@ assert_eq "$(python3 -I -c 'import datetime,json,sys; s=json.load(open(sys.argv[
 rm -f "$OPSX_STATE_DIR/max-working" "$DISP"; unset OPSX_TEST_HERDR_AGENTS
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "名額空了就重派：$(cat "$OPSX_FAKE_LOG")"
+# 補過的 drive 沒起來、這輪開 drive-down：collect 的 open_gates 還沒有這題，revive 這輪也不重派，不再起第二支 drive（D50）
+rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
+printf '{"_stuck":{"demo/u":"%s"},"_drove":{"demo/u":"%s"}}' "$(ago 15)" "$(ago 20)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$R/openspec/changes/u/gates.md")" 1 "這輪要開 drive-down：$(cat "$LOG")"
+assert_eq "$(count '^opsx (drive|dispatch|stop) u ')" 0 "開 drive-down 那輪不重派：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$R/openspec/changes/u/gates.md"
 # 第一次看到等協調者：記下時間，不重開
 rm -f "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'

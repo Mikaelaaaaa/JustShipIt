@@ -1116,7 +1116,8 @@ class Round:
             self.memo["_stuck"].pop(key, None)
             return
         since = self.memo["_stuck"].setdefault(key, self.now.isoformat(timespec="seconds"))
-        # 這輪剛補起 drive：補 drive 比重開輕（D2），先讓它推，下輪還卡住再重開；同一輪重開會把剛補的 drive 停掉（D50）
+        # 這輪剛補起 drive：補 drive 比重開輕（D2），先讓它推，下輪還卡住再重開；同一輪重開會把剛補的 drive 停掉（D50）。
+        # 這輪剛開 drive-down 的卡也一樣：題要人看，重派會再起一支 drive
         if key in self.drove_now:
             return
         minutes =(self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
@@ -1208,6 +1209,8 @@ class Round:
         self.log("?? %s %s，開 gate %s" % (key, title, gate_id))
         self.open_drive_down_gate(c, top, gate_id, confirmed, drive_log)
         self.notify(c, "drive-down", at, title, body)
+        # collect 的 open_gates 看不到這輪才開的題：記進 drove_now，revive 這輪就不重派，免得再起一支 drive（D50）
+        self.drove_now.add(key)
         # 下一輪 handle_gate 讀到這個 gate 時當成已通知，不再送一次
         sent = self.memo["_notified"].get("%s/drive-down/%s" % (key, at))
         if sent is not None:
