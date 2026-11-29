@@ -7,6 +7,8 @@ mkcard u
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
 # 通知送到協調者（agent prompt）或退回桌面通知（協調者不在時 agent get 就知道，不會先試 prompt）都算一次
 NOTIFY='^(agent prompt|notification show) '
+# 重開的斷言只數「仍卡住」：fixture 的 D 沒有 drive_pid，連跑幾輪時補 drive 的通知會混進來
+STUCK_NOTIFY='^(agent prompt|notification show) .*仍卡住'
 
 # dispatch 失敗：不記 _redispatched，通知一次
 OPSX_TEST_FAIL_dispatch='herdr tab create 失敗' round || fail "rc: $(cat "$FX/out")"
@@ -23,21 +25,34 @@ rm -f "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 [ -n "$(memo_get _redispatched demo/u)" ] || fail "成功要記 _redispatched：$(cat "$MEMO")"
 assert_eq "$(count "$NOTIFY")" 0 "成功不通知"
+# 重派沿用卡的派工模式（D7）：互動卡 pane 不在，重派後仍是 interactive，autopilot 卡仍是 autopilot
+assert_grep '^opsx dispatch u .*--mode autopilot' "$OPSX_FAKE_LOG"
+rm -f "$MEMO"
+cards '[{"slug":"u","section":"進行中","dispatch":'"${D/autopilot/interactive}"',"agent_status":"unknown"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^opsx dispatch u .*--mode interactive' "$OPSX_FAKE_LOG"
 
 # idle 太久重開（Scenario Outline，coordinate-revive-stuck-in-progress D2）：等協調者滿 10 分鐘重開，重開 2 次後只通知 lead 一次
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
+revived_n() { jq -r '._revived["demo/u"].n // ""' "$MEMO"; }
 stuck() { # <分鐘> <已重開> <重派次數> <通知次數>
   rm -f "$MEMO"
-  printf '{"_stuck":{"demo/u":"%s"},"_revived":{"demo/u":%s}}' "$(ago "$1")" "$2" > "$MEMO"
+  printf '{"_stuck":{"demo/u":"%s"},"_revived":{"demo/u":{"n":%s,"stage":"apply"}}}' "$(ago "$1")" "$2" > "$MEMO"
   cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
   round || fail "rc: $(cat "$FX/out")"
   assert_eq "$(count '^opsx dispatch u ')" "$3" "等協調者 $1 分鐘、重開過 $2 次的重派次數：$(cat "$OPSX_FAKE_LOG")"
-  assert_eq "$(count "$NOTIFY")" "$4" "等協調者 $1 分鐘、重開過 $2 次的通知次數：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count "$STUCK_NOTIFY")" "$4" "等協調者 $1 分鐘、重開過 $2 次的通知次數：$(cat "$OPSX_FAKE_LOG")"
 }
 stuck 15 0 1 0
-assert_eq "$(memo_get _revived demo/u)" 1 "重開一次記 1：$(cat "$MEMO")"
+assert_eq "$(revived_n)" 1 "重開一次記 1：$(cat "$MEMO")"
+# 升級前的 memo：_revived 是整數、_handed_back 綁 ident。對不上站別與原因，丟掉從零數，整輪照跑
+printf '{"_stuck":{"demo/u":"%s"},"_revived":{"demo/u":1},"_handed_back":{"demo/u":{"ident":"abc/CI 紅","n":1,"at":"%s"}}}' "$(ago 15)" "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "舊形狀的 memo 整輪要跑完：$(cat "$FX/out")"
+assert_eq "$(revived_n)" 1 "舊的次數丟掉、這次重開記 1：$(cat "$MEMO")"
+assert_eq "$(jq -r '._handed_back["demo/u"] // "gone"' "$MEMO")" gone "舊的交回紀錄丟掉：$(cat "$MEMO")"
 stuck 15 1 1 0
-assert_eq "$(memo_get _revived demo/u)" 2 "再重開記 2：$(cat "$MEMO")"
+assert_eq "$(revived_n)" 2 "再重開記 2：$(cat "$MEMO")"
 stuck 5 0 0 0
 stuck 10 0 1 0
 stuck 9 0 0 0
@@ -46,15 +61,46 @@ grep -q '重開 2 次仍卡住' "$OPSX_FAKE_LOG" || fail "通知寫重開 2 次�
 # 重開 2 次後只通知一次（反例）：上一輪已通知過，這輪不重開也不再通知
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "重開滿 2 次不再重開"
-assert_eq "$(count "$NOTIFY")" 0 "已通知過不再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count "$STUCK_NOTIFY")" 0 "已通知過不再通知：$(cat "$OPSX_FAKE_LOG")"
 # 第一次看到等協調者：記下時間，不重開
 rm -f "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "第一次看到不重開"
 [ -n "$(memo_get _stuck demo/u)" ] || fail "要記第一次看到的時間：$(cat "$MEMO")"
-# 不再等協調者（agent 又在工作）：清掉計時與次數
+# 不再等協調者、站別沒動（重派後新 pane 一時在工作）：只清計時，重開次數留著
 cards '[{"slug":"u","section":"進行中","hold":null,"dispatch":'"$D"',"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(memo_get _stuck demo/u)$(memo_get _revived demo/u)" "" "恢復後清掉：$(cat "$MEMO")"
+assert_eq "$(memo_get _stuck demo/u)" "" "不再等協調者清掉計時：$(cat "$MEMO")"
+
+# 照真實順序跑：卡住 → 重派 → working → 卡住 → 重派 → working → 卡住，第三次卡住只通知一次（R1.2）
+age_memo() { jq --arg t "$(ago "$2")" "$1 = \$t" "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"; }
+idle_round() { cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}]'; round || fail "rc: $(cat "$FX/out")"; }
+work_round() { cards '[{"slug":"u","section":"進行中","hold":null,"stage":"'"${1:-apply}"'","dispatch":'"$D"',"agent_status":"working"}]'; round || fail "rc: $(cat "$FX/out")"; }
+rm -f "$MEMO"; : > "$FX/seq"
+idle_round; age_memo '._stuck["demo/u"]' 15
+idle_round; count '^opsx dispatch u ' >> "$FX/seq"; age_memo '._redispatched["demo/u"]' 11
+work_round
+idle_round; age_memo '._stuck["demo/u"]' 15
+idle_round; count '^opsx dispatch u ' >> "$FX/seq"; age_memo '._redispatched["demo/u"]' 11
+work_round
+idle_round; age_memo '._stuck["demo/u"]' 15
+idle_round; count '^opsx dispatch u ' >> "$FX/seq"; count "$STUCK_NOTIFY" >> "$FX/seq"
+assert_eq "$(tr '\n' ' ' < "$FX/seq")" "1 1 0 1 " "真實循環：重派、重派、第三次卡住通知 lead：$(cat "$MEMO")"
+# 站別往前（apply 走到 review）才算恢復：清掉次數與「重開 2 次仍卡住」的通知鍵（R1.1）
+work_round review
+assert_eq "$(revived_n)" "" "站別往前清掉重開次數：$(cat "$MEMO")"
+assert_eq "$(jq -r '[._notified | keys[] | select(startswith("demo/u/stuck-revive/"))] | length' "$MEMO")" 0 "站別往前清掉 stuck-revive 通知鍵：$(cat "$MEMO")"
+# 恢復後又卡住、再重開滿 2 次：lead 收到第二次通知
+jq --arg t "$(ago 15)" '._stuck["demo/u"] = $t | ._revived["demo/u"] = {"n":2,"stage":"review"}' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"review","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count "$STUCK_NOTIFY")" 1 "恢復後再卡住重開滿 2 次，再通知一次：$(cat "$OPSX_FAKE_LOG")"
+
+# 有 open gate 的卡等協調者滿 15 分鐘也不重開：卡住的是 gate，重開 pane 解不了（D9）
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","open_gates":[{"id":"g1","opened_at":null}],"dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 0 "有 open gate 不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 echo "coordinate-redispatch-rc ok"

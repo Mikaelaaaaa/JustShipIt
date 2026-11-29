@@ -180,6 +180,7 @@ for a in "跳過這一步，在 decisions.tsv 寫下原因再往下走" "停在�
   assert_not_grep '^## drive-apply-2$' "$C/gates.md"
   assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 2 "答「${a}」要再 kick 一次: $(cat "$KL")"
   echo "$out" | grep -q "不是重做" || fail "要說為什麼結束: $out"
+  assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" 交回人 "交回人要記在 drive_ended，協調者才不補 drive: $(cat "$OPSX_STATE_DIR/dispatch.json")"
 done
 # 答「重做」之後 agent 動了（tasks 勾數變）：不寫 drive-apply-2，drive 往下走、再送階段指令
 cat > "$FX/answer_and_tick.sh" <<EOF
@@ -406,10 +407,13 @@ cp "$OPSX_STATE_DIR/dispatch.json" "$FX/snap.json"
 bash "$FX/on_prompt.sh" "\$1"
 EOF
 export OPSX_TEST_ON_PROMPT="$FX/snap.sh"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[],"drive_ended":"交回人"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive register: $out"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid | type' "$FX/snap.json")" number "跑的時候 drive_pid 要是數字"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".mode' "$FX/snap.json")" autopilot "drive 要正規化成 autopilot"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$FX/snap.json")" null "新的 drive 起來清掉上一支的 drive_ended"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid' "$OPSX_STATE_DIR/dispatch.json")" null "結束後清掉自己的 pid"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" 可以合併 "停在可以合併記 drive_ended"
 export OPSX_TEST_ON_PROMPT="$FX/on_prompt.sh"
 
 # --- 已經有一支活著的 drive → 拒絕，不碰 herdr ---

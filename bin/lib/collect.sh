@@ -230,6 +230,7 @@ def parse_gates(text):
     return gates
 
 OPENED_AT_SLACK = datetime.timedelta(seconds=60)   # 同一秒寫入與時鐘誤差
+ANSWER_GRACE = datetime.timedelta(minutes=10)   # coordinate.py 的 REDISPATCH_MINUTES：協調者一個週期內會答掉照建議答的題
 
 def opened_at_of(g, path, now_dt):
     """不合格的 opened_at 給 None 並記 errors：沒時區比不出先後，晚於現在會讓 banner 每次都列它。"""
@@ -373,16 +374,19 @@ def waiting_of(card, gates, agent_status):
 
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # MR 可合併、沒有 open gate 的終端機等輸入，一律要人。
-# 代跑題與照建議答的題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑，照建議答的題要人在看板上看得到
-def needs_human(card, gates, agent_status, top, prs, dispatched):
+# 代跑題與照建議答的題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑，照建議答的題要人在看板上看得到。
+# 照建議答的題開了 ANSWER_GRACE 還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，照派出去算
+def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     if card["mr"] and card["mr"].get("state") == "ready": return True
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
     for g in open_gates:
         verdict = gaterule.decide(waiting_of(card, [g], agent_status))
         if verdict[0] in ("coordinator", "answer"):
-            if dispatched: continue
-            return True
+            if not dispatched: return True
+            at = opened[g["id"]]
+            if verdict[0] == "answer" and at and now_dt - datetime.datetime.fromisoformat(at) >= ANSWER_GRACE: return True
+            continue
         if verdict[0] != "park" or chain.merged_into_main(top, prs, verdict[1]): return True
     return False
 
@@ -425,13 +429,14 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     gates_path = os.path.join(d, "gates.md")
     gates = parse_gates(read(gates_path)) if not c["archived"] else []
     in_force = gates_in_force(gates, d)
+    opened = {g["id"]: opened_at_of(g, gates_path, now_dt) for g in gates if g.get("status", "").strip() == "open"}
     waiting = None if c["archived"] else waiting_of(c, in_force, agent_status)
     plan = plans.get(repo_)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
     stopped = None if c["archived"] else stopped_of(os.path.join(state, "stop-said", "%s-%s" % (repo_, slug_)))
     hold = None
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"
-    elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None): section = "待處理"
+    elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
     elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "待指派"
     elif disp or waiting:
         hold = hold_of(c, waiting, agent_status, stopped)
@@ -442,7 +447,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         "repo": c["repo"], "slug": c["slug"], "title": one_liner(inbox) or c["slug"], "kind": kind_of(d),
         "stage": c["stage"], "section": section, "hold": hold, "archived": c["archived"],
         "since": frontmatter(inbox, "found") or (re.search(r"^created:\s*(\S+)", read(os.path.join(d, ".openspec.yaml")), re.M) or [None, None])[1],
-        "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened_at_of(g, gates_path, now_dt)} for g in gates if g.get("status") == "open"],
+        "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
         "dispatch": disp, "status": load_json(os.path.join(d, "status.json"), None),
         "agent_status": agent_status, "mr": c["mr"],
         "grants_repo": grants.get(c["repo"]), "path": d,

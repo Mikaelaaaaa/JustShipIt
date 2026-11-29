@@ -31,13 +31,15 @@ opsx_drive() {
   trap "drive_unregister $(printf '%q' "$repo/$slug")" EXIT   # 展開在設 trap 時：EXIT 跑時 local 已經沒了
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
   DRIVE_REPO="$repo"
+  # 刻意收工時設成原因，drive_unregister 寫進 dispatch.json 的 drive_ended，協調者看到就不補 drive；pane 沒了、跑滿這類沒寫的結束照補
+  DRIVE_ENDED=""
   # dispatch 與 relaunch 都在起 drive 之前送過當下這一站，所以第一次送出和其他同階段送出一樣受間隔下限
   last_stage="$(stage_name "$top" "$slug")"; last_at="$(date +%s)"
 
   while [ "$i" -lt "$max" ]; do
     i=$((i+1))
     dispatched "$repo" "$slug" || { say "drive: $repo/$slug 不在 dispatch.json（停了或被清掉），結束"; return 0; }
-    drive_not_own_agent "$repo" "$slug" && return 0
+    drive_not_own_agent "$repo" "$slug" && { DRIVE_ENDED="不是自己的 agent"; return 0; }
     # dispatch 送完第一句不等就起 drive；herdr 不分辨是哪一輪，agent 還在跑時送同一句會排在後面，之後每句都差一輪
     # wait 沒成功不算 settled：herdr_step 退避過了，下一輪重等。卡目錄不在時照常往下，讓下面的目錄檢查結束 drive
     if [ "$settled" = 0 ]; then
@@ -48,7 +50,7 @@ opsx_drive() {
     if [ ! -d "$d" ]; then
       if compgen -G "$top/openspec/changes/archive/????-??-??-$slug" >/dev/null; then say "drive: $slug 已歸檔，結束"
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
-      return 0
+      DRIVE_ENDED="卡目錄不在"; return 0
     fi
     if [ "$(st_open_gates "$d")" -gt 0 ]; then
       say "drive: $slug 有 $(st_open_gates "$d") 個 gate 等人，等板上回覆"
@@ -78,19 +80,19 @@ opsx_drive() {
           fi
           watch="" ;;
         *)
-          say "drive: $slug 的 gate $watch 答「${ans}」，不是重做，drive 結束交回人"; coordinate_kick "$slug"; return 0 ;;
+          say "drive: $slug 的 gate $watch 答「${ans}」，不是重做，drive 結束交回人"; DRIVE_ENDED="交回人"; coordinate_kick "$slug"; return 0 ;;
       esac
     fi
     local stage; stage="$(stage_name "$top" "$slug")"
     # archive 站有兩種：workplan 已 merged 就收工；沒有 MR 的卡還沒歸檔，跟其他站一樣送指令
-    if [ "$stage" = archive ] && ! st_no_mr_done "$top" "$slug"; then say "drive: $slug 已 merged，結束"; return 0; fi
+    if [ "$stage" = archive ] && ! st_no_mr_done "$top" "$slug"; then say "drive: $slug 已 merged，結束"; DRIVE_ENDED="已合併"; return 0; fi
     case "$stage" in
       split)
-        say "drive: $slug 已拆成別的卡，結束"; return 0 ;;
+        say "drive: $slug 已拆成別的卡，結束"; DRIVE_ENDED="已拆卡"; return 0 ;;
       babysit)
         local mr; mr="$(OPSX_MR_CACHE_TTL=0 mr_state "$d")"   # 剛 /babysit 過，要看新值，不吃看板的 60 秒快取
         case "$mr" in
-          ready) say "drive: $slug MR 五條件全綠，可以合併，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "可以合併"; coordinate_kick "$slug"; return 0 ;;
+          ready) say "drive: $slug MR 五條件全綠，可以合併，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "可以合併"; DRIVE_ENDED="可以合併"; coordinate_kick "$slug"; return 0 ;;
           none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; sleep "$poll"; settled=0 ;;
           *)     say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
@@ -297,20 +299,23 @@ def put(d):
     if other and other != me and drivepid.state(other, key.split("/", 1)[1])[0] in (drivepid.MINE, drivepid.UNKNOWN):
         sys.exit("drive: %s 已經有一支 drive 在跑（pid %d）。要換就先 kill %d 或 opsx stop" % (key, other, other))
     card["drive_pid"] = me
+    card.pop("drive_ended", None)
     if card.get("mode") == "drive":
         card["mode"] = "autopilot"
 jsonfile.update(sys.argv[1], put)
 PY
 }
-drive_unregister() { # <repo/slug>：只清自己的 pid，被 stop 或換人之後不動別人的
+drive_unregister() { # <repo/slug>：只清自己的 pid，被 stop 或換人之後不動別人的；刻意收工的原因寫進 drive_ended
   [ -f "$OPSX_STATE_DIR/dispatch.json" ] || return 0
-  OPSX_KEY="$1" OPSX_PID="$$" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+  OPSX_KEY="$1" OPSX_PID="$$" OPSX_ENDED="${DRIVE_ENDED:-}" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 def put(d):
     card = d.get(os.environ["OPSX_KEY"])
     if card is not None and card.get("drive_pid") == int(os.environ["OPSX_PID"]):
         card["drive_pid"] = None
+        if os.environ["OPSX_ENDED"]:
+            card["drive_ended"] = os.environ["OPSX_ENDED"]
 jsonfile.update(sys.argv[1], put)
 PY
 }

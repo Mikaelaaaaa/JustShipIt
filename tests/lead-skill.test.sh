@@ -254,6 +254,10 @@ for k in 'Before you put a gate in block ①, read that repo'"'"'s `openspec/rul
   'write it into that repo'"'"'s `openspec/rules.md` as one line `- <規則>（<日期>，<來源>）`'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
+# 規則只答 decision gate：approval gate 與互動卡的 gate 照舊轉給使用者（D14）
+case "$D2" in *'The rules answer only a decision gate on a card that is not interactive; an approval gate, and every gate of an interactive card, still go to the user'*) ;; *) fail "職責 2 要寫規則只答非互動卡的 decision gate" ;; esac
+# 收件匣沒蓋章的通知觸發職責 6（R1.8）：lead 沒有巡檢，靠 coordinate 的事件去蓋章
+case "$D6" in *'When `收件匣有 N 張沒蓋章：<卡名…>` arrives from `opsx coordinate`, do this duty for those cards right away'*) ;; *) fail "職責 6 要寫收件匣沒蓋章的事件觸發：$D6" ;; esac
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
