@@ -548,17 +548,27 @@ class Round:
             return
         if sent is not None and not self.coordinator_reachable():
             return
+        stamp = self.deliver(key, title, body, desktop=sent is None)
+        if stamp is None:
+            return
+        self.memo["_notified"][key] = stamp
+        # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
+        self.save()
+
+    def deliver(self, key, title, body, desktop=True):
+        """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
+        送出或排進佇列回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
         line = "%s：%s" % (title, body)
         if self.dry:
             self.act(runtime.prompt(line, "nowait", agent=COORDINATOR))
-            return
+            return None
         result, why = coordq.say(self.state, line, read=self.run, act=self.act)
         stamp = self.now.isoformat(timespec="seconds")
         if result == "queued":
             self.log("ok   協調者輸入框有字，%s 排進佇列" % key)
         if result == "unavailable":
-            if sent is not None:
-                return
+            if not desktop:
+                return None
             if coordq.lost(why):
                 self.log("?? 協調者 %s 對不到活著的 pane，%s 改發桌面錯誤：%s" % (COORDINATOR, key, why.replace("\n", " ")[:200]))
                 title = coordq.lost_title(title)
@@ -568,10 +578,8 @@ class Round:
             stamp = DESKTOP_ONLY + stamp
         if result == "error":
             self.log("?? 通知 %s 送不出去，下一輪再送：%s" % (key, why.replace("\n", " ")[:200]))
-            return
-        self.memo["_notified"][key] = stamp
-        # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
-        self.save()
+            return None
+        return stamp
 
     def flush_queue(self):
         """協調者輸入框有字時排隊的事件，輸入框空了就合成一則補送；還有字就留到下一輪。dry 不動佇列。
@@ -1912,11 +1920,17 @@ def main():
 
 def one_round(state, dry):
     r = Round(state, dry)
+    # 失敗要跨輪記住，但 load 失敗時 memo 可能讀不到，所以另用一個標記檔：有它就是上一則送出的是「跑不起來」
+    failing = os.path.join(state, "coordinate-failing")
     try:
         data = r.load()
     except CoordinateError as e:
         r.log("!! coordinator 這輪不跑：%s" % e)
+        if not os.path.exists(failing) and r.deliver("coordinate-failing", "協調者跑不起來", "這輪不跑：%s" % str(e)[:300]):
+            safefile.write_atomic(failing, r.now.isoformat(timespec="seconds") + "\n")
         return 1
+    if os.path.exists(failing) and r.deliver("coordinate-recovered", "協調者已恢復", "這輪照常跑"):
+        os.remove(failing)
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
     r.remember_coordinator()
     r.flush_queue()

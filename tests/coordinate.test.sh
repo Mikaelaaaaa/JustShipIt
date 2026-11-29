@@ -47,7 +47,10 @@ cards '[{"slug":"a"}]' '[{"source":"herdr","message":"不在 herdr 內（HERDR_E
 round; rc=$?
 [ $rc -ne 0 ] || fail "herdr 讀不到要非 0：$(cat "$FX/out")"
 assert_grep herdr "$LOG"
-assert_eq "$(grep -cv '^opsx collect' "$OPSX_FAKE_LOG")" 0 "herdr 讀不到不能做任何動作"
+# 只准讀 collect 與通知 lead 這輪跑不起來（找協調者、送給它或發桌面通知）
+assert_eq "$(grep -cvE '^opsx collect|^agent get opsx-coordinator$|協調者跑不起來' "$OPSX_FAKE_LOG")" 0 "herdr 讀不到不能做任何動作：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '協調者跑不起來')" 1 "herdr 讀不到要通知 lead 一次：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$OPSX_STATE_DIR/coordinate-failing"
 
 # --- 讀不到狀態就失敗：memo 壞掉 ---
 cards '[{"slug":"a"}]'
@@ -57,6 +60,32 @@ round; rc=$?
 assert_eq "$(cat "$MEMO")" "{" "memo 壞掉不能被改寫"
 assert_eq "$(count '^opsx dispatch')" 0
 rm -f "$MEMO"
+
+# --- 協調者跑不起來時通知 lead：連續失敗只送一次，恢復送一次，恢復後再失敗是新的一次（lead-exceptions-only D8）---
+FAILING="$OPSX_STATE_DIR/coordinate-failing"
+# alerts_after '<失敗 成功 …>'：從沒有失敗標記開始照序跑幾輪，印每輪送給 lead 的跑不起來／已恢復，以空白隔開
+alerts_after() {
+  local step out=""
+  rm -f "$FAILING" "$MEMO"
+  for step in $1; do
+    cards '[{"slug":"a"}]'
+    if [ "$step" = 失敗 ]; then printf '{' > "$MEMO"; round; rm -f "$MEMO"; else round; rm -f "$MEMO"; fi
+    grep -q '協調者跑不起來' "$OPSX_FAKE_LOG" && out="$out 跑不起來"
+    grep -q '協調者已恢復' "$OPSX_FAKE_LOG" && out="$out 已恢復"
+  done
+  printf '%s' "${out# }"
+}
+assert_eq "$(alerts_after '失敗')" "跑不起來" "失敗一輪送跑不起來"
+assert_eq "$(alerts_after '失敗 失敗 失敗')" "跑不起來" "連續失敗只送一次"
+assert_eq "$(alerts_after '失敗 成功')" "跑不起來 已恢復" "恢復時送已恢復"
+assert_eq "$(alerts_after '成功 成功')" "" "正常時不送"
+assert_eq "$(alerts_after '失敗 成功 失敗')" "跑不起來 已恢復 跑不起來" "恢復後再失敗是新的一次"
+# 通知帶這輪不跑的原因；dry 不送也不寫標記
+rm -f "$FAILING"; printf '{' > "$MEMO"; cards '[{"slug":"a"}]'; round
+grep '協調者跑不起來' "$OPSX_FAKE_LOG" | grep -q 'coordinator memo' || fail "跑不起來的通知要帶原因：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FAILING"; round --dry
+[ ! -e "$FAILING" ] || fail "dry 不寫失敗標記"
+rm -f "$MEMO" "$FAILING"
 
 # --- 派卡：沒帶停在 propose 指示的收件匣不派、沒 tasks.md 不派、有 MR 不派 ---
 mkdir -p "$R/openspec/changes/i" "$R/openspec/changes/nt"; mkcard hasmr
