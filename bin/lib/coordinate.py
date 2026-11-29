@@ -1088,9 +1088,15 @@ class Round:
             return
         if pre_apply:
             # explore／grill／propose 的 context 在 session 裡，relaunch 接回原 session；重派會開新 session 從頭讀卡
+            last = self.memo["_relaunched"].get(key)
+            if last and not last["ok"] and self.now - datetime.datetime.fromisoformat(last["at"]) < datetime.timedelta(minutes=RELAUNCH_MINUTES):
+                self.log("-- %s relaunch %s 失敗過，%d 分鐘內不再試" % (key, last["at"], RELAUNCH_MINUTES))
+                return
             self.log("-- %s 停在 %s、閒了 %d 分鐘，relaunch 接回原 session" % (key, c["stage"], minutes))
             rc, out, err = self.act(["opsx", "relaunch", c["slug"], "--repo", top])
             if rc != 0:
+                # 只記失敗，跟 check_args 共用節流；記成功會讓 check_args 把之後丟了 --settings 當成 relaunch 沒修好
+                self.memo["_relaunched"][key] = {"at": self.now.isoformat(timespec="seconds"), "ok": False}
                 self.log("?? %s relaunch 失敗：%s" % (key, one_line(err or out)[:200]))
                 self.notify(c, "relaunch", c["stage"], "relaunch 失敗",
                             "pane %s 留著沒關，到 pane 看" % d.get("pane"), scope=key)
@@ -1104,7 +1110,7 @@ class Round:
         self.memo["_stuck"][key] = self.now.isoformat(timespec="seconds")
 
     def restart_drive(self, c, top):
-        """該有 drive 卻沒有就補起來，不算重開，同一張卡 REDISPATCH_MINUTES 內只補一次。不補的：drive 還在、MR 可以合併、
+        """該有 drive 卻沒有就補起來，不算重開；補過一次就等 drive_pid 出現，不再補。不補的：drive 還在、MR 可以合併、
         drive 自己收工（dispatch.json 的 drive_ended：交回人、拆卡、已合併這類）、這輪剛交回 agent 修 MR（hand_back）。
         --bg 回 0 不代表 drive 活著：補過之後下一輪還是沒有 drive_pid，或補不起來，記 ?? 並通知 lead 一次。
         補的 drive 沒起來時在卡的 gates.md 開 drive-down gate，卡進待處理；開過就不再補，等人看。drive_pid 出現過才重新算。"""
@@ -1120,7 +1126,8 @@ class Round:
             return
         drove = self.memo["_drove"].get(key)
         drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
-        if drove and self.now - datetime.datetime.fromisoformat(drove) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
+        # _drove 在 drive_pid 出現時就清掉，還在就是補過的 drive 從沒起來，隔多久都一樣（機器睡著時下一輪可能隔很久）
+        if drove:
             gate_id = "drive-down-" + datetime.datetime.fromisoformat(drove).strftime("%Y%m%d%H%M%S")
             self.log("?? %s %s 補的 drive 沒起來，開 gate %s" % (key, drove, gate_id))
             self.open_drive_down_gate(c, top, gate_id, drove, drive_log)

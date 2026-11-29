@@ -893,6 +893,11 @@ cards '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"wor
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive')" 1 "drive 起來過又不見，照常補：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
+# 補過的 drive 一直沒出現 drive_pid，下一輪隔了 30 分鐘才跑（機器睡著）也算沒起來：不再直接補，開 gate、通知一次（D10）
+printf '{"_drove":{"demo/u":"%s"}}' "$(ago 30)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive') $(count '補的 drive 沒起來')" "0 1" "補過的 drive 隔多久都算沒起來：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 # 補 drive 起不來：記 ?? 也通知一次（R1.9），下一輪同樣的錯不再通知
 cards '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working"}]'
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"

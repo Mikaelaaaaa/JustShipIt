@@ -118,6 +118,7 @@ cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx relaunch u ') $(count '^opsx (dispatch|stop) u ')" "1 0" "grill 站閒著滿 10 分鐘要 relaunch、不重派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(revived_n)" 1 "重開記 1，待指派不算離開：$(cat "$MEMO")"
+assert_eq "$(jq -r '._relaunched."demo/u" // "none"' "$MEMO")" none "relaunch 成功不記 _relaunched，免得 check_args 當成沒修好：$(cat "$MEMO")"
 # relaunch 失敗：記 ??、不算一次重開，通知人
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 OPSX_TEST_FAIL_relaunch="pane 不在" round || fail "rc: $(cat "$FX/out")"
@@ -127,6 +128,8 @@ assert_eq "$(count '^notification show \[demo/u\] relaunch 失敗')" 1 "relaunch
 # 一直失敗只通知一次（同一站）
 OPSX_TEST_FAIL_relaunch="pane 不在" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show .*relaunch 失敗')" 0 "relaunch 同一站失敗只通知一次：$(cat "$OPSX_FAKE_LOG")"
+# 失敗後 RELAUNCH_MINUTES 內不再試（D2）
+assert_eq "$(count '^opsx relaunch u ')" 0 "relaunch 失敗後節流內不再試：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
