@@ -101,6 +101,16 @@ cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"apply",
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "同一站恢復後再卡住要重開：$(cat "$OPSX_FAKE_LOG")"
 
+# drive 以交回人收工的卡等協調者滿 15 分鐘也不重開，交回人就等人（D22）；已拆卡這類其他收工原因照常重開
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"${D/\}/,\"drive_ended\":\"交回人\"\}}"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 0 "drive 交回人的卡不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"${D/\}/,\"drive_ended\":\"已拆卡\"\}}"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch u ')" 1 "drive 已拆卡收工的卡照常重開：$(cat "$OPSX_FAKE_LOG")"
+
 # 有 open gate 的卡等協調者滿 15 分鐘也不重開：卡住的是 gate，重開 pane 解不了（D9）
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","open_gates":[{"id":"g1","opened_at":null}],"dispatch":'"$D"',"agent_status":"idle"}]'

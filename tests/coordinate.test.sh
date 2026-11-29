@@ -3408,6 +3408,11 @@ bash "$OPSX_ROOT/bin/opsx" answer a --gate g5 --repo "$AG" -- "依使用者既�
   || fail "opsx answer g5 rc: $(cat "$FX/answer-out")"
 ready_round '代決：g5 衝突先修還是先等？ → 依使用者既定規則：衝突先修'
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# grill 或 agent 用 opsx log 記的「依使用者既定規則：」列不是 gate，證據欄不是 gate id，不收（D25）
+bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者既定規則：衝突先修" "grill.md D3" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv"
 # 邊界場景：使用者自己答的、協調者的其他紀錄、沒有 decisions.tsv 都是無
 printf '%s\t你\t已決定\t用 A\tg1\n' "$TS" > "$AGD/decisions.tsv"
 ready_round '代決：無'

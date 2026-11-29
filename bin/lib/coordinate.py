@@ -1023,7 +1023,7 @@ class Round:
     def revive(self, c, top):
         """autopilot 單卡的進行中保底：補起 drive（restart_drive），看板上「等協調者」滿 REDISPATCH_MINUTES 就重派，
         重派 REVIVE_LIMIT 次仍卡住改通知一次。重開次數記著當時的站別，站別往前或卡離開進行中／等待中才歸零：重派後新 pane 一時在工作不算恢復。
-        有 open gate 的卡卡在 gate 上，重開 pane 解不了，不重開。
+        有 open gate 的卡卡在 gate 上，重開 pane 解不了，不重開；drive 以交回人收工的卡也不重開。
         session 成員、fan-out 子卡與互動模式本來就沒有 drive；停在 propose 的討論卡不往下推。"""
         d, key = c["dispatch"], card_key(c)
         if d.get("mode") not in ("autopilot", "drive") or d.get("via") or d.get("feature") or stops_at_propose(c):
@@ -1039,7 +1039,8 @@ class Round:
             for k in [k for k in self.memo["_notified"] if k.startswith("%s/stuck-revive/" % key)]:
                 del self.memo["_notified"][k]
             rec = None
-        if c["hold"] != "等協調者" or c["open_gates"]:
+        # drive 交回人的卡在等人，重開會把它推下去
+        if c["hold"] != "等協調者" or c["open_gates"] or d.get("drive_ended") == "交回人":
             self.memo["_stuck"].pop(key, None)
             return
         since = self.memo["_stuck"].setdefault(key, self.now.isoformat(timespec="seconds"))
@@ -1920,13 +1921,14 @@ def proxy_question(gates_path, gate_id):
     return m.group(1).strip()[:PROXY_QUESTION_CHARS]
 
 
-def proxy_answer(r):
-    """代決列的答案：協調者代答只留建議本身；lead 依 rules.md 答的保留 RULE_HEAD，讓人分得出是規則答的。不是代決列回 None。"""
+def proxy_answer(r, gates_path):
+    """代決列的答案：協調者代答只留建議本身；lead 依 rules.md 答的保留 RULE_HEAD，讓人分得出是規則答的。
+    RULE_HEAD 的列第 5 欄要是 gates_path 裡的 gate id：opsx log 也會記這個開頭，第 5 欄放的是證據。不是代決列回 None。"""
     if len(r) < 5:
         return None
     if r[1] == "協調者" and r[3].startswith(PROXY_PREFIX):
         return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEAD).removeprefix(PROXY_HEAD_OLD).removesuffix(PROXY_TAIL)
-    if r[3].startswith(RULE_HEAD) and r[4]:
+    if r[3].startswith(RULE_HEAD) and r[4] and late.gate_section(gates_path, r[4]) is not None:
         return r[3]
     return None
 
@@ -1941,8 +1943,8 @@ def proxy_rows(shell_dir, label):
         return []
     rows = [line.split("\t") for line in lines]
     gates_path = os.path.join(shell_dir, "gates.md")
-    return ["%s%s %s → %s" % (label, r[4], proxy_question(gates_path, r[4]), proxy_answer(r))
-            for r in rows if proxy_answer(r) is not None]
+    return ["%s%s %s → %s" % (label, r[4], proxy_question(gates_path, r[4]), proxy_answer(r, gates_path))
+            for r in rows if proxy_answer(r, gates_path) is not None]
 
 
 def proxy_line(card_dir):
