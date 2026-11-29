@@ -570,4 +570,17 @@ out="$(PATH="$FX/sleepbin:$PATH" OPSX_DRIVE_POLL=0 OPSX_DRIVE_MAX=3 opsx drive r
 echo "$out" | grep -q "交接" || fail "已交接要說明為什麼結束: $out"
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"; assert_not_grep '^agent wait' "$OPSX_FAKE_LOG"
 assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 0 "已交接不 kick coordinate: $(cat "$KL")"
+
+# --bg：在背景起 drive 就回傳（coordinate 補 drive 用），drive 的輸出附加寫進 drive-<repo>-<slug>.log
+mkdir -p "$R/openspec/changes/bg-card"
+BGLOG="$OPSX_STATE_DIR/drive-Acmecorp-CS-bg-card.log"; rm -f "$BGLOG"
+out="$(opsx drive bg-card --repo "$R" --bg 2>&1)"; assert_eq "$?" 0 "--bg rc: $out"
+echo "$out" | grep -q "在背景跑起來了" || fail "--bg 要說在背景跑起來了: $out"
+echo "$out" | grep -qF "$BGLOG" || fail "--bg 要印 log 路徑: $out"
+# bg-card 不在 dispatch.json，背景的 drive 第一輪就結束並寫進 log
+for _ in $(seq 1 50); do grep -q '不在 dispatch.json' "$BGLOG" 2>/dev/null && break; sleep 0.1; done
+assert_grep '不在 dispatch.json' "$BGLOG"
+# 沒有這張卡：前景就報錯，不起背景 drive
+out="$(opsx drive no-such-card --repo "$R" --bg 2>&1)"; [ $? -ne 0 ] || fail "沒有這張卡要失敗: $out"
+echo "$out" | grep -q "沒有這張卡" || fail "要說沒有這張卡: $out"
 echo ok

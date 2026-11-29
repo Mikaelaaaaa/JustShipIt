@@ -17,7 +17,7 @@ cards() {
 import json, sys
 top, given, errors = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
-        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
+        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
 # 跟 collect 一樣，waiting 帶卡的派工模式
@@ -717,11 +717,12 @@ assert_grep "^opsx dispatch p1 --agent claude " "$OPSX_FAKE_LOG"
 cp "$WP0" "$R/openspec/workplan.yaml"
 rm -f "$MEMO" "$DISP"
 
-# --- 不推節點：idle 的卡什麼都不送 ---
+# --- 不推節點：idle 的卡什麼都不送（沒有 drive 的卡補起 drive，推節點仍是 drive 的事）---
 mkcard u
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|agent read |agent list$|agent get opsx-coordinator$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap 與唯讀的 agent read、agent list、agent get：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 
 # --- agent 不見了就重派 ---
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
@@ -808,6 +809,30 @@ cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "讀不到命令列不重派"
 rm -f "$MEMO" "$DISP"
+
+# --- 沒有 drive 的卡補 drive（coordinate-revive-stuck-in-progress D2）：不算重開；drive 還活著的不補 ---
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive')" 0 "drive 還活著的卡不補：$(cat "$OPSX_FAKE_LOG")"
+unset OPSX_TEST_PS_CMD
+cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx drive u --repo $R --bg$" "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx (stop|dispatch)')" 0 "補 drive 不重派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _revived demo/u)" "" "補 drive 不算重開：$(cat "$MEMO")"
+# 剛補過的 10 分鐘內不再補（drive 起來就結束的卡不會每輪起一次）
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive')" 0 "10 分鐘內不再補：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+# 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併
+nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
+nodrive '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"working","notes":[{"text":"'"$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"'"}]}]' "停在 propose 的討論卡"
+nodrive '[{"slug":"u","section":"進行中","dispatch":'"${D/autopilot/interactive}"',"agent_status":"working"}]' "互動模式"
+nodrive '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"feature":"f","via":"@f"},"agent_status":"working"}]' "session 成員"
+nodrive '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"via":"par"},"agent_status":"working"}]' "fan-out 子卡"
+nodrive '[{"slug":"u","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"可以合併","gate_id":null},"mr":{"url":"https://github.com/o/r/pull/9","state":"ready","head_sha":"abc","merged_at":null}}]' "MR 可以合併"
+rm -f "$DISP"
 kill "$live"
 
 # --- 派工照等級（priority-dispatch）---
@@ -3071,7 +3096,7 @@ owcards() {
 import json, sys
 demo, ow, ag, given, sessions = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), json.loads(sys.argv[5])
 base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "archived": False,
-        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
+        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "Agentory-AI": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]
 # 跟 collect 一樣，waiting 帶卡的派工模式

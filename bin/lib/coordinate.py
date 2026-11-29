@@ -45,6 +45,8 @@ LIVE_AGENT = ("working",)
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 REDISPATCH_MINUTES = 10
+# 等協調者的卡重派幾次仍卡住就改通知人
+REVIVE_LIMIT = 2
 # relaunch 失敗後同一個 pane 不再試的時間；跟重派同一個節流，不會每輪對壞掉的 pane 送 Esc、/exit
 RELAUNCH_MINUTES = REDISPATCH_MINUTES
 # relaunch.sh 寫的是當下時間，晚於現在超過這麼久的 relaunching_at 不可能是它寫的
@@ -175,7 +177,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued"):
+        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -969,6 +971,42 @@ class Round:
         self.redispatched_now.add(key)
         self.args_checked.add(self.pane_chain(c)[-1])
         self.count_reopened(c)
+
+    def revive(self, c, top):
+        """autopilot 單卡的進行中保底：沒有 drive 就補起 drive（不算重開，同一張卡 REDISPATCH_MINUTES 內只補一次）；
+        看板上「等協調者」滿 REDISPATCH_MINUTES 就重派，重派 REVIVE_LIMIT 次仍卡住改通知一次。
+        session 成員、fan-out 子卡與互動模式本來就沒有 drive；停在 propose 的討論卡不往下推。"""
+        d, key = c["dispatch"], card_key(c)
+        if d.get("mode") not in ("autopilot", "drive") or d.get("via") or d.get("feature") or stops_at_propose(c):
+            return
+        ready = c["waiting"] and c["waiting"]["type"] == "可以合併"
+        drove = self.memo["_drove"].get(key)
+        if d.get("drive_pid") is None and not ready and (
+                not drove or self.now - datetime.datetime.fromisoformat(drove) >= datetime.timedelta(minutes=REDISPATCH_MINUTES)):
+            self.log("-- %s 沒有 drive，補起 drive" % key)
+            rc, _, err = self.act(["opsx", "drive", c["slug"], "--repo", top, "--bg"])
+            if rc == 0:
+                self.memo["_drove"][key] = self.now.isoformat(timespec="seconds")
+            else:
+                self.log("?? %s 補 drive 起不來：%s" % (key, one_line(err)[:200]))
+        if c["hold"] != "等協調者":
+            self.memo["_stuck"].pop(key, None)
+            self.memo["_revived"].pop(key, None)
+            return
+        since = self.memo["_stuck"].setdefault(key, self.now.isoformat(timespec="seconds"))
+        minutes = (self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
+        if minutes < REDISPATCH_MINUTES:
+            return
+        revived = self.memo["_revived"].get(key, 0)
+        if revived >= REVIVE_LIMIT:
+            self.log("?? %s 等協調者 %d 分鐘，重開 %d 次仍卡住，要人看" % (key, minutes, revived))
+            self.notify(c, "stuck-revive", str(revived), "重開 %d 次仍卡住" % revived,
+                        "等協調者 %d 分鐘，pane %s；看板上看它卡在哪" % (minutes, d.get("pane")))
+            return
+        self.redispatch(c, top, "等協調者 %d 分鐘" % minutes)
+        if key in self.redispatched_now:
+            self.memo["_revived"][key] = revived + 1
+            self.memo["_stuck"][key] = self.now.isoformat(timespec="seconds")
 
     def count_reopened(self, c):
         """重派成功開了新 pane。舊 pane 在 busy_panes 裡（drive 死了、agent 還在工作）時 stop 關掉它再開一個，不多佔名額；
@@ -1924,6 +1962,7 @@ def one_round(state, dry):
             else:
                 r.check_args(c, repo_paths[c["repo"]])
                 r.open_stale_wait_gate(c, repo_paths[c["repo"]])
+                r.revive(c, repo_paths[c["repo"]])
         except DispatchFieldError as e:
             r.bad_dispatch(c, e)
     if not paused:

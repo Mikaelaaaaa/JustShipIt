@@ -9,9 +9,9 @@
 source "$OPSX_ROOT/bin/lib/mr.sh"   # mr_state：五條件，collect / merge / grant-gate 共用
 
 opsx_drive() {
-  local slug="" top=""
+  local slug="" top="" bg=""
   while [ $# -gt 0 ]; do
-    case "$1" in --repo) top="$2"; shift 2 ;; *) [ -z "$slug" ] && slug="$1" || die "drive: 多餘的參數 $1"; shift ;; esac
+    case "$1" in --repo) top="$2"; shift 2 ;; --bg) bg=1; shift ;; *) [ -z "$slug" ] && slug="$1" || die "drive: 多餘的參數 $1"; shift ;; esac
   done
   [ -n "$slug" ] || die "drive: 要給 slug"
   [ -n "$top" ] || top="$(git_toplevel)"
@@ -19,6 +19,14 @@ opsx_drive() {
   top="$(cd "$top" && pwd -P)"
   local repo d; repo="$(basename "$top")"; d="$top/openspec/changes/$slug"
   [ -d "$d" ] || die "drive: 沒有這張卡：$d"
+  if [ -n "$bg" ]; then
+    # 跟 dispatch 起 drive 同一個寫法：log 附加寫、不跟 symlink，pid 由 drive 自己登記
+    local drivelog="$OPSX_STATE_DIR/drive-$repo-$slug.log"
+    : | opsx_append "$drivelog" 2>/dev/null || die "drive: refuse to write through symlink: ${drivelog}"
+    ( trap '' HUP; exec "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/safefile.py" exec-append "$drivelog" bash "$OPSX_ROOT/bin/opsx" drive "$slug" --repo "$top" ) < /dev/null > /dev/null 2>&1 &
+    say "drive: 在背景跑起來了（pid $!），log 在 $drivelog"
+    return 0
+  fi
   drive_register "$repo/$slug" || exit 2
   trap "drive_unregister $(printf '%q' "$repo/$slug")" EXIT   # 展開在設 trap 時：EXIT 跑時 local 已經沒了
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
