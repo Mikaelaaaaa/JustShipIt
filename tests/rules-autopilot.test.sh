@@ -38,6 +38,9 @@ has "$r" 'ring3'
 has "$r" '重開 pane'
 BY="$(printf '%s' "$r" | tr '；' '\n' | grep -F 'by: coordinator')"
 case "$BY" in *代答*) fail "寫 by: coordinator 的那句不該說代答：$BY" ;; esac
+# 開 gate 前先讀已定規則，規則推不出照舊開 gate（board-column-owners settled-rules-list）
+has "$r" '開 gate 前先讀主 checkout 的 openspec/rules.md'
+has "$r" '規則推不出答案照舊開 gate'
 # 段與段用 ' · ' 隔開，AGENTS.md 依它拆條列：「Bash 會被 dontAsk 拒的寫法」要是自己的一段
 has "$r" ' · Bash 會被 dontAsk 拒的寫法'
 gone "$r" ' ·Bash'

@@ -256,6 +256,14 @@ for k in 'decisions.tsv' 'whose who column is 協調者' 'sends you no event'; d
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
 case "$D2" in *"lists what it answered in block ④"*) fail "職責 2 不能寫成 opsx coordinate 自己列 ④" ;; esac
+# 轉 gate 前比對已定規則；規則答得出照規則回、推不出照舊轉；使用者講出規則就寫入（board-column-owners D1，settled-rules-list）
+for k in 'Before you put a gate in block ①, read that repo'"'"'s `openspec/rules.md` in the main checkout' \
+  'answer it with `opsx answer` as 「依使用者既定規則：<規則>」' \
+  'When the rules do not answer it, forward it to the user as usual' \
+  'a missing file means no rules' \
+  'write it into that repo'"'"'s `openspec/rules.md` as one line `- <規則>（<日期>，<來源>）`'; do
+  case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
+done
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
