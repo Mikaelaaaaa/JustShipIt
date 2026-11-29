@@ -104,6 +104,11 @@ cards '[{"slug":"card-a","section":"待指派","dispatch":null}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "人答過的 gate 不再答：$(cat "$OPSX_FAKE_LOG")"
 assert_grep '^opsx dispatch card-a ' "$OPSX_FAKE_LOG"
+# parked 記錄沒有 mode（這支 PR 上線前停下的）：模式不明當互動重派（D41）
+assert_grep '^opsx dispatch card-a .*--mode interactive ' "$OPSX_FAKE_LOG"
+wp merged merged; parked ',"waits_on":"x-pr","mode":"autopilot"'
+cards '[{"slug":"card-a","section":"待指派","dispatch":null}]'
+round || fail "rc: $(cat "$FX/out")"
 assert_grep '^opsx dispatch card-a .*--mode autopilot ' "$OPSX_FAKE_LOG"
 # 互動卡停下時記下模式，人答了重派仍是互動（D39）；停下後 dispatch.json 是 stopped，模式只能從 parked 記錄拿
 wp pending pending; printf '{}' > "$DISP"; rm -f "$MEMO"

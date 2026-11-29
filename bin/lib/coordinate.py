@@ -1393,8 +1393,13 @@ class Round:
                 self.log("-- 同時在跑 %d 個 pane，達上限 %d，%s 下輪" % (self.slots_used(), self.max_working, key))
                 continue
             agent = entry["agent"] if entry and "agent" in entry else "claude"
-            # parked 的卡停下後 dispatch.json 是 stopped，原本的模式記在 parked 裡；沒記模式的舊紀錄照改之前一樣重派成 autopilot
-            mode = parked["mode"] if parked and "mode" in parked else "autopilot"
+            # parked 的卡停下後 dispatch.json 是 stopped，原本的模式記在 parked 裡；沒記模式的舊紀錄模式不明，當互動
+            if not parked:
+                mode = "autopilot"
+            elif "mode" in parked:
+                mode = parked["mode"]
+            else:
+                mode = "interactive"
             rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", agent, "--mode", mode, "--kind", c["kind"], "--repo", top])
             if not p0:
                 n += 1
@@ -1749,6 +1754,8 @@ def continue_due(last, now):
 
 def mark_stopped(d, key, at):
     """jsonfile.update 的 mutate：條目標 stopped，不碰 pane。"""
+    if d[key]["mode"] != "stopped":
+        d[key]["stopped_mode"] = d[key]["mode"]
     d[key]["mode"] = "stopped"
     d[key]["stopped_at"] = at
 

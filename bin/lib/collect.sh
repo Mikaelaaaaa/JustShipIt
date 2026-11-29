@@ -411,15 +411,21 @@ def live_entry(key):
     e = dispatch.get(key)
     return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
 
+def entry_mode(key):
+    """條目的派工模式：opsx stop 停掉的取停之前記的 stopped_mode，舊條目沒記就是模式不明，當 interactive（D43）；沒條目或已放掉是 None"""
+    e = dispatch.get(key)
+    if not e or e.get("released_at"): return None
+    if e.get("mode") != "stopped": return e["mode"]
+    return e["stopped_mode"] if "stopped_mode" in e else "interactive"
+
 def mode_of(repo, slug):
-    """卡的派工模式（interactive | autopilot），沒派出或已停是 None；卡自己沒有條目時看它所屬 feature 的 session 條目 <repo>/@<feature>。gaterule 照它決定 decision 交不交人"""
-    e = live_entry("%s/%s" % (repo, slug))
-    if e: return e["mode"]
+    """卡的派工模式（interactive | autopilot），沒派出或已放掉是 None；卡自己沒有條目時看它所屬 feature 的 session 條目 <repo>/@<feature>。gaterule 照它決定 decision 交不交人"""
+    m = entry_mode("%s/%s" % (repo, slug))
+    if m: return m
     plan = plans.get(repo)
     for f in (plan["features"] if plan else []):
         if any(pr.get("name") == slug for pr in f.get("prs") or []):
-            s = live_entry("%s/@%s" % (repo, f["name"]))
-            return s["mode"] if s else None
+            return entry_mode("%s/@%s" % (repo, f["name"]))
     return None
 
 cards, matched_panes, legacy = [], set(), {}
