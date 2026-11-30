@@ -25,7 +25,7 @@
         來源含 \r、內文有 `## 附件`、沒有 `## 一句話` 或那段沒有非空行就退出 1（opsx merge-card，捨棄來源之前；這樣的段拆不回來）。
     $OPSX_PY -I inboxmerge.py drop <卡目錄> <理由> -- <歸檔指令…>
         卡鎖內重查併入段（有就退出 1）、寫 outcome: declined 與 ## 捨棄理由、跑歸檔指令，鎖到指令結束才放。
-        指令失敗或退出 0 卻沒搬走卡目錄時，.openspec.yaml、inbox.md、decisions.tsv 還原成開始前的內容，退出 3。
+        指令跑完卡目錄還在時，.openspec.yaml、inbox.md、decisions.tsv 還原成開始前的內容，退出 3；卡目錄不在就算已歸檔，退出 0。
 兩個 agent 可能同時併進同一張卡：鎖在卡目錄上（inbox.md 會被原子替換換掉 inode，鎖它本身擋不住），鎖內重讀再改。
 一段併入從標題到下一個 `## ` 或檔尾為止。specs/card-auto-merge「同檔案併入」「拆出來」。
 """
@@ -674,7 +674,7 @@ def restore(card_dir: str, kept: dict) -> None:
 
 def drop(card_dir: str, reason: str, argv: list) -> int:
     """在卡鎖內重查併入段、寫 outcome 與捨棄理由、跑 argv（歸檔），到 argv 結束才放鎖。
-    argv 失敗，或退出 0 卻沒把卡目錄搬走（openspec archive 驗證失敗時就是這樣），就把卡還原成開始前的樣子，回 3。"""
+    argv 跑完卡目錄還在，就把卡還原成開始前的樣子，回 3；卡目錄不在就是已歸檔，不論退出碼都回 0。"""
     inbox = os.path.join(card_dir, "inbox.md")
     with safefile.CardLock(card_dir):
         if os.path.exists(inbox):
@@ -690,11 +690,12 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
                 f.write("outcome: declined\n")
             with safefile.open_append(inbox) as f:
                 f.write("\n## 捨棄理由\n\n%s\n" % reason)
-            archived = subprocess.run(argv).returncode == 0 and not os.path.isdir(card_dir)
+            subprocess.run(argv)
         except OSError:
             restore(card_dir, kept)
             raise
-        if archived:
+        # 卡目錄還在就是沒歸檔（openspec 驗證失敗時 exit 0）；不在就是已歸檔，搬完才報錯的退出碼不算數
+        if not os.path.isdir(card_dir):
             return 0
         restore(card_dir, kept)
         return 3

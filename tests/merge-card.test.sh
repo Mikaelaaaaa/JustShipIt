@@ -368,6 +368,14 @@ attach_merged ad4
 mk_card ad5-s planned "" ""; mk_card ad5-d planned "" ""
 printf -- '---\ntype: bug\nsource: agent:t\nfound: 2026-11-10\nrelated:\n## 附件\n---\n\n## 一句話\n\nad5-s\n\n## 證據\n\n- 原有\n' > "$CH/ad5-s/inbox.md"
 attach_merged ad5
+# 附件目錄讀不了：find 失敗不能當成沒有附件
+mk_card ad6-s planned "" ""; mk_card ad6-d planned "" ""
+mkdir -p "$CH/ad6-s/attachments"; printf png > "$CH/ad6-s/attachments/shot.png"; chmod 000 "$CH/ad6-s/attachments"
+before="$(snap 2>/dev/null)"
+err="$(opsx merge-card ad6-s --into ad6-d --repo "$A" 2>&1)" && fail "ad6：附件目錄讀不了要退出非零：$err"
+case "$err" in *ad6-s*附件*|*附件*ad6-s*) ;; *) fail "ad6：訊息要含來源 slug 與附件：$err" ;; esac
+assert_eq "$(snap 2>/dev/null)" "$before" "ad6：兩張卡都不動"
+chmod 755 "$CH/ad6-s/attachments"
 
 # ========== 縮排段保存來源 frontmatter ==========
 mk_card fm-s incident prod_or_main "foo.py:3"; mk_card fm-d planned "" ""

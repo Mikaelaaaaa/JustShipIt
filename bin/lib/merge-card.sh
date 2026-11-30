@@ -51,7 +51,8 @@ opsx_merge-card() {
     || die "merge-card: 來源 $src 併進去拆不回來（上面是原因），兩張卡都沒動"
   # 標題被刪、目錄還在時附件一樣會隨來源歸檔；.DS_Store 是 Finder 寫的，跟 file.sh 一樣可以丟
   local att="$ch/$src/attachments" files=""
-  [ ! -d "$att" ] || files="$(find "$att" ! -type d ! -name .DS_Store)"
+  [ ! -d "$att" ] || files="$(find "$att" ! -type d ! -name .DS_Store)" \
+    || die "merge-card: 讀不了來源 $src 的 attachments/（上面是原因），不知道有沒有附件，兩張卡都沒動"
   [ -z "$files" ] || die "merge-card: 來源 $src 的 attachments/ 有附件，附件隨來源歸檔，併進去拆不回來，兩張卡都沒動：${files}"
 
   opsx_drop "$src" --repo "$top" -- "併入 $repo/$into"

@@ -257,6 +257,15 @@ keep "$V"
 drop_fails "$V" "驗證失敗" 'Validation failed'
 restored "$V" "驗證失敗"
 
+# --- 歸檔指令搬走卡目錄後才退出 1：卡已歸檔，算捨棄成功、不還原（design D7）---
+export OPSX_TEST_NOW="2026-11-06 17:17"
+mkdir -p "$FX/movefailbin"
+printf '#!/usr/bin/env bash\nmkdir -p openspec/changes/archive\nmv "openspec/changes/$2" "openspec/changes/archive/2026-11-11-$2"\necho "搬完才壞" >&2\nexit 1\n' > "$FX/movefailbin/openspec"; chmod +x "$FX/movefailbin/openspec"
+MV="$(opsx new --name moved-then-fail --repo "$A" -- 搬完才失敗)"
+out="$(PATH="$FX/movefailbin:$PATH" opsx drop "$MV" --repo "$A" -- 不要了 2>&1)"; assert_eq "$?" 0 "搬走卡目錄後退出 1 要算成功：$out"
+case "$out" in *已捨棄並歸檔*) ;; *) fail "要印已捨棄並歸檔：$out" ;; esac
+assert_no_file "$CH/$MV"; assert_grep '^outcome: declined$' "$CH/archive/2026-11-11-$MV/.openspec.yaml"
+
 # --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
 export OPSX_TEST_NOW="2026-11-06 17:15"
 S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
