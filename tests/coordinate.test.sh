@@ -232,9 +232,9 @@ grep -qF '== 結束' "$LOG" && fail "dry 不寫結束列：$(cat "$LOG")"
 mkcard m
 for c in dispatched-offline dispatched-online undispatched-offline; do
   case $c in
-    dispatched-offline) disp="$D"; up= ;;
-    dispatched-online) disp="$D"; up=1 ;;
-    undispatched-offline) disp=null; up= ;;
+    dispatched-offline) disp="$D"; up=; want='notification show'; other='agent prompt opsx-coordinator' ;;
+    dispatched-online) disp="$D"; up=1; want='agent prompt opsx-coordinator'; other='notification show' ;;
+    undispatched-offline) disp=null; up=; want='notification show'; other='agent prompt opsx-coordinator' ;;
   esac
   rm -f "$MEMO" "$OPSX_STATE_DIR-protected/authz.json"
   cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$disp"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}},{"slug":"x"}]'
@@ -242,7 +242,8 @@ for c in dispatched-offline dispatched-online undispatched-offline; do
   assert_eq "$(count '^opsx merge')" 0 "$c 不呼叫 opsx merge：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count 'pr merge|mr merge|babysit merge')" 0 "$c 不直接合、不送 babysit merge：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count '^api .*merge')" 0 "$c 不打 forge 合併 API：$(cat "$OPSX_FAKE_LOG")"
-  assert_eq "$(count '^(notification show|agent prompt opsx-coordinator) \[demo/m\] 可以合併')" 1 "$c 要走到可以合併的分支：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count "^$want \[demo/m\] 可以合併")" 1 "$c 要走到可以合併的分支、經 $want 通知：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count "^$other \[demo/m\] 可以合併")" 0 "$c 不能經 $other 通知：$(cat "$OPSX_FAKE_LOG")"
   [ ! -e "$OPSX_STATE_DIR-protected/authz.json" ] || fail "$c 不能寫 authz.json：$(cat "$OPSX_STATE_DIR-protected/authz.json")"
   grep -q '^opsx dispatch x ' "$OPSX_FAKE_LOG" || fail "$c 全綠的卡不擋 x 派出：$(cat "$OPSX_FAKE_LOG")"
 done
