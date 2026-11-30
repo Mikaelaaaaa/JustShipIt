@@ -52,7 +52,7 @@ opsx_drop() {
 
   # 歸檔指令複製後刪除中途失敗時會在 archive/ 留下副本；記下原有的，失敗時才分得出哪些是這次留下的
   local had="" left="" a
-  for a in "$top"/openspec/changes/archive/*-"$slug"; do [ ! -e "$a" ] || had="$had"$'\n'"$a"; done
+  for a in "$top"/openspec/changes/archive/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$slug"; do [ ! -e "$a" ] || had="$had"$'\n'"$a"; done
 
   # 預檢之後才併進來的段，只有卡鎖內的重查擋得住；鎖要到 archive 結束才放，等鎖的 opsx new 才會報併不進而不是跟著歸檔
   local rc=0
@@ -62,7 +62,7 @@ opsx_drop() {
   case "$rc" in
     0) ;;
     3)
-      for a in "$top"/openspec/changes/archive/*-"$slug"; do
+      for a in "$top"/openspec/changes/archive/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$slug"; do
         [ ! -e "$a" ] || [[ "$had"$'\n' == *$'\n'"$a"$'\n'* ]] || left="$left $a"
       done
       [ -n "$left" ] || die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗，或歸檔後卡還在（上面是原因）；$d 已還原成捨棄前的樣子"

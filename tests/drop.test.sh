@@ -277,6 +277,15 @@ assert_grep "archive/2026-11-12-$CP" "$FX/drop.err"; assert_grep '手動' "$FX/d
 assert_not_grep '已還原成捨棄前的樣子' "$FX/drop.err"
 restored "$CP" "複製後失敗"
 
+# --- 歸檔中別張卡 other-<slug> 剛好歸檔：那份不是這次留下的副本，不能叫人刪（design D14）---
+mkdir -p "$FX/otherbin"
+printf '#!/usr/bin/env bash\nmkdir -p "openspec/changes/archive/2026-11-12-other-$2"\necho "沒搬" >&2\nexit 1\n' > "$FX/otherbin/openspec"; chmod +x "$FX/otherbin/openspec"
+OT="$(opsx new --name tail-match --repo "$A" -- 尾巴相同)"
+keep "$OT"
+PATH="$FX/otherbin:$PATH" opsx drop "$OT" --repo "$A" -- 不要了 > "$FX/drop.out" 2> "$FX/drop.err" && fail "卡目錄還在要算失敗：$(cat "$FX/drop.out")"
+assert_not_grep "other-$OT" "$FX/drop.err"; assert_grep '已還原成捨棄前的樣子' "$FX/drop.err"
+restored "$OT" "尾巴相同"
+
 # --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
 export OPSX_TEST_NOW="2026-11-06 17:15"
 S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
