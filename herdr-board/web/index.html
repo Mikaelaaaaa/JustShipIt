@@ -311,6 +311,7 @@ main{min-width:0;padding:var(--sp-4) max(16px,env(safe-area-inset-right,0px)) 48
 .banner .link{color:var(--fg);text-align:left}
 .banner .now{font-size:11px;font-weight:600;color:var(--teal);background:var(--teal-bg);border-radius:4px;padding:0 5px;margin-right:6px}
 .banner>button{flex:none;margin-left:auto}
+.banner.stale{border-left-color:var(--warn)}.banner.stale .t{color:var(--warn)}
 
 /* 對話框、toast */
 .scrim{position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:40}
@@ -1092,7 +1093,7 @@ function pageBoard(){
   }).join('');
   const dc=ui.drawer&&byKey(ui.drawer);
   const [un,orph]=strayLists();
-  return `${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
+  return `${coordinatorStaleHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
 }
 /* 範圍選到單一 repo 時多一行長期授權（grants.toml） */
 function repoGrantsHtml(){
@@ -1351,6 +1352,10 @@ function bannerItems(events,cards,lastSeen){
     else if(c.dispatch&&c.agent_status==='unknown')items.push({key:k,now:true,text:`${c.slug} 的 agent 不在 herdr 裡（停了或掛了）`});
   }
   return items;
+}
+/* 協調者停了不能關：停著的時候沒有人答 gate、補派卡；看板走 HTTP，herdr 掛了也看得到 */
+function coordinatorStaleHtml(d){
+  return d.coordinator_stale?`<div class="banner stale" role="alert"><span class="t">協調者停了</span>coordinate 超過 ${d.coordinator_stale_minutes} 分鐘沒跑完一輪：沒有人照建議答 gate、補派卡。看 coordinator.log 與 launchd 排程（opsx init --global 裝的）</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';
