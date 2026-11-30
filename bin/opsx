@@ -45,6 +45,7 @@ opsx <command> [args]
   dedup --candidates --repo <path>     列出沒記號的 P0/P1 收件匣卡：<slug><TAB><提到同一個檔案的其他收件匣卡，逗號分隔>
   sync [--source gitlab|github|debt|obsidian]   撈 sources.toml 的 issue、shortcut: 註解與 obsidian 收件夾進收件匣，去重；每次在 <state>/sync.log 記一行
   mr <card dir> [--refresh]            印卡的 MR 狀態（mr_json）；--refresh 跳過快取重抓並寫快取（collect 的背景重抓用）
+  mr-update <slug> [--repo] [--title]  用卡的 mr.md 換掉 MR 描述並讀回比對；report.md 沒有 MR 網址時用 --title 從目前分支開一張到 main（不碰 auto-merge）
   merge <slug> [--repo]                核准合併：重驗五條件、dispatch.json 寫一次性核准、叫 agent /opsx-workflow:babysit merge（不自己 glab mr merge）
   priority <slug> [--set P0|P1|P2 --reason <理由>] [--repo]   印卡的等級與理由（依事實算）；--set 由使用者覆寫，記 decisions.tsv
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 已指派 已停止 已合併 同步 驗證）

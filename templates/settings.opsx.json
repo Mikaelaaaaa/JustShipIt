@@ -11,7 +11,7 @@
     "additionalDirectories": ["${OPSX_STATE_DIR}"]
   },
   "sandbox": {
-    "excludedCommands": ["gh pr *", "gh issue comment *", "orca status *", "orca repo list *", "orca repo add *", "orca repo set *", "orca worktree list *", "orca tab create *", "orca terminal read *", "pnpm docs:api", "pnpm docs:api *"],
+    "excludedCommands": ["gh pr *", "gh issue comment *", "orca status *", "orca repo list *", "orca repo add *", "orca repo set *", "orca worktree list *", "orca tab create *", "orca terminal read *", "pnpm docs:api", "pnpm docs:api *", "opsx mr-update *"],
     "filesystem": {
       "denyWrite": [
         "${OPSX_STATE_DIR}/grants.toml",
