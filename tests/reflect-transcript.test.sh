@@ -63,6 +63,9 @@ assert_grep 'does not run' "$FB"
 # 抽出檔有大小上限，退路實際會觸發（D10）
 assert_grep 'larger than 2 MB' "$FB"
 assert_grep 'no `EXTRACT_OK`' "$FB"
+# 有卡時 EXTRACT_OK 要從 gate 回答讀，gate 請跑的人貼回輸出（D21）
+assert_grep '跑完把指令輸出（含 EXTRACT_OK）貼進回答' "$S1"
+assert_grep "the gate's answer" "$FB"
 assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
 # 預設 只顯示在看板，沒有程式套用，所以寫 D2 實際會發生的事：停下等
