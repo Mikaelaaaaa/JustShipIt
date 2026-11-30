@@ -29,7 +29,8 @@ PY
 }
 mkcard() { local s; for s in "$@"; do mkdir -p "$R/openspec/changes/$s"; printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$s/tasks.md"; done; }
 round() { : > "$OPSX_FAKE_LOG"; : > "$LOG"; bash "$OPSX_ROOT/bin/opsx" coordinate "$@" > "$FX/out" 2>&1; }
-count() { grep -cE -- "$1" "$OPSX_FAKE_LOG" || true; }
+# 待處理變化的桌面通知只在 coordinate-todo-notify 驗：卡進出待處理的測試數事件通知時不算它
+count() { grep -vE '^notification show (待處理 [0-9]+ 張|待處理清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 # 預設的卡 drive 已自己收工：連跑幾輪的案例不會混進補 drive 的動作與通知。補 drive 的案例用 DN
@@ -2064,7 +2065,7 @@ HUMAN='[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"idl
 cards "$HUMAN"
 round || fail "rc: $(cat "$FX/out")"
 n1="$(notes)"; grep '^notification show' "$OPSX_FAKE_LOG" > "$FX/note1"
-grep -E '^(agent get opsx-coordinator|agent prompt|notification show)' "$OPSX_FAKE_LOG" | cut -d' ' -f1-3 > "$FX/sends1"
+grep -E '^(agent get opsx-coordinator|agent prompt|notification show \[)' "$OPSX_FAKE_LOG" | cut -d' ' -f1-3 > "$FX/sends1"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$((n1 + $(notes)))" 1 "兩輪只通知一次：$(cat "$FX/note1")"
 assert_grep '^notification show \[demo/a1\] ' "$FX/note1"
@@ -2247,7 +2248,7 @@ cards '[]'
 printf '[r/a] MR 卡在衝突：url\n[r/a] MR 卡在衝突：url\n' > "$CQ"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(notes)" 1 "排隊事件退回一則桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(grep '^notification show' "$OPSX_FAKE_LOG")" "notification show [opsx] 排隊的 1 則事件 · 協調者 opsx-coordinator 對不到活著的 pane（在它的 pane 重開 session，或跑 opsx lead） --body [r/a] MR 卡在衝突：url --sound request" "標題的則數是去重後的"
+assert_eq "$(grep '^notification show \[' "$OPSX_FAKE_LOG")" "notification show [opsx] 排隊的 1 則事件 · 協調者 opsx-coordinator 對不到活著的 pane（在它的 pane 重開 session，或跑 opsx lead） --body [r/a] MR 卡在衝突：url --sound request" "標題的則數是去重後的"
 assert_no_file "$CQ"
 rm -f "$MEMO"
 

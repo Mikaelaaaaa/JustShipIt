@@ -631,6 +631,28 @@ class Round:
         coordq.give_back(self.state, lines, files)
         self.log("?? 協調者不在，排隊的事件退回桌面通知也送不出去，留到下一輪：%s" % (err or out).replace("\n", " ")[:200])
 
+    def notify_todo(self, cards):
+        """待處理只歸使用者（D12）：集合跟上一輪記下的不同就發一則桌面通知。不走 send_notification，那會先送給協調者。
+        送失敗不更新 _todo，下一輪再送；dry 時 act 不真的送，save 也不寫。"""
+        now = sorted(card_key(c) for c in cards if c["section"] == "待處理")
+        # 沒有 _todo 是第一次跑，當作上一輪是空的
+        before = self.memo.get("_todo", [])
+        if now == before:
+            return
+        parts = []
+        added = [k for k in now if k not in before]
+        removed = [k for k in before if k not in now]
+        if added:
+            parts.append("新增：" + "、".join(added))
+        if removed:
+            parts.append("移除：" + "、".join(removed))
+        title = "待處理 %d 張" % len(now) if now else "待處理清空"
+        rc, out, err = self.act(runtime.notify(title, "；".join(parts), sound="request"))
+        if rc != 0:
+            self.log("?? 待處理變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
+            return
+        self.memo["_todo"] = now
+
     def forget_waiting(self, c, live):
         """卡沒在等人了：清掉它 gate 與 blocked 的通知紀錄，同一個 pane 之後再卡、或 gate id 被重用時才會再通知。
         session 的 blocked 鍵是整個 session 的：同 session 還有卡在等那個 pane 就留著，不然下一張還卡著的卡會再送一次。"""
@@ -2400,6 +2422,8 @@ def one_round(state, dry):
             r.bad_dispatch(c, e)
     if not paused:
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
+    # 用量上限暫停時照樣比對：通知不佔 pane
+    r.notify_todo(cards)
     r.act(["opsx", "reap"])   # 失敗 act 已經記 log；孤兒的判斷與關閉條件都在 opsx reap
     r.save()
     # collect 的存活檢查讀這一列：dry 不算真的跑過一輪，不寫。時間取跑完的這一刻，跑得久的一輪才不會被當成停了
