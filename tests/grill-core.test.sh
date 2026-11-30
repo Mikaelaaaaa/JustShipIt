@@ -138,6 +138,17 @@ assert_fixed 'waits on' "$FX/auto"
 assert_fixed 'While any gate is open, do not continue to /opsx-workflow:propose' "$FX/auto"
 assert_not_fixed 'Once 待決 is empty, propose comes next as usual' "$GRILL"
 
+# --- 已定規則（board-column-owners settled-rules-list）：What to read 列 rules.md，規則推得出的直接成 D，沒有檔當作沒規則 ---
+assert_fixed '`openspec/rules.md`' "$FX/read"
+assert_fixed '依使用者既定規則' "$FX/read"
+assert_fixed 'When the file does not exist, there are no settled rules' "$FX/read"
+section "Classify before you ask" "$GRILL" > "$FX/classify"
+assert_fixed 'A branch `openspec/rules.md` answers' "$FX/classify"
+# 互動模式派的卡不套規則，跟 lead 一致（D20）
+assert_fixed 'On an interactive card (dispatch mode `interactive`) the rules do not apply' "$FX/read"
+# 第三級與合併類的分支不經規則，一律問使用者（D38）
+assert_fixed 'Nor do the rules answer a branch that deploys, changes CI, touches secrets, spends money, speaks outside the team or merges' "$FX/read"
+
 # --- 4.1 eval：待決空的 dev 卡照樣 grill ---
 EV="$OPSX_ROOT/skills/grill/evals/evals.json"
 python3 -I - "$EV" <<'PY' || fail "grill eval 1 is not empty-pending-still-grills"

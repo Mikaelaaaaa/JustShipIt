@@ -1,6 +1,6 @@
 # 拆工：派工、session、主 change、子 change
 
-一張卡太大時，explore 把它拆成幾個主 change 與子 change，使用者確認一次，之後照 workplan 自動做。規則的出處是 subchange-fanout 的 grill.md（D1–D8，使用者 2026-11-10 定）；這份講怎麼用。
+一張卡太大時，explore 把它拆成幾個主 change 與子 change，拆法 gate 確認一次，之後照 workplan 自動做。規則的出處是 subchange-fanout 的 grill.md（D1–D8，使用者 2026-11-10 定）；這份講怎麼用。
 
 例子貫穿全文：subchange-fanout 拆成 session `fanout-flow`（主 change `split-plan`、`apply-fanout`）與 session `fanout-board`（主 change `board-tree`）。
 
@@ -68,7 +68,7 @@ explore 每次都把這三條的判斷寫進 explore.md。不以預估行數判�
 
 ## 確認一次
 
-拆法寫成 gates.md 的一個 decision gate：列出 session、主 change、子 change 和三層依賴。使用者點頭前不建殼、不寫 workplan；autopilot 也一樣。確認後 explore 依序：
+拆法寫成 gates.md 的一個 decision gate：列出 session、主 change、子 change 和三層依賴。gate 答掉前不建殼、不寫 workplan；autopilot 也一樣。有建議的拆法 gate（一張主 change）在任何 repo 都由協調者照建議答，有些仍交使用者，例如建議或問題裡提到要人動手、MR 合併、第三級動作、花錢、對外、needs: run。判斷以 `bin/lib/gaterule.py` 的 `decide()` 為準，拆卡的寫法見 `skills/explore/SKILL.md`「Splitting a big card」。沒有建議的（有第二張主 change）交使用者。答成改拆法或不拆時，照答覆改 explore.md，不建殼。答成照這個拆法後，explore 依序：
 
 1. 原卡就是主 change，不另建殼。原卡範圍裡的每個子 change 建 `openspec/changes/<原卡>/subs/<子>/`，含 inbox.md（frontmatter 寫 `parent: <原卡>`、`depends-on`）與 `.openspec.yaml`。
 2. 要獨立上線又要分開審的部分，每張用 `openspec new change` 建新主卡，子殼建在它底下，inbox.md 帶 `## 證據` 段，並寫好它那塊的 explore.md：只放它那塊的已知、不做與已定的決定，事實抄進新主卡自己的已知段，只註明出處，不指向母卡的段（第 4 步會從母卡移走）。`## 步驟` 九行寫齊：這次做過的步驟寫成 `已知「影響範圍」（取自母卡 <原卡> 的 explore）` 這樣指自己的段，沒做的照抄 `skip：<原因>（母卡 <原卡>）`。從母卡帶過來的不做標上「（依母卡 <原卡>）」。不能只放一條連到母卡的連結。新主卡從 grill 開始（kind 是 chore／bug-fix 時從 propose）。
@@ -85,5 +85,5 @@ explore 每次都把這三條的判斷寫進 explore.md。不以預估行數判�
 
 ## 跟 fan-out 的差別
 
-- 拆工（這份）：一張大卡在開工前拆成主 change 與子 change，依賴寫在 workplan，使用者確認一次。
+- 拆工（這份）：一張大卡在開工前拆成主 change 與子 change，依賴寫在 workplan，拆法 gate 確認一次。
 - fan-out（`references/fan-out.md`）：一張卡合併後，`opsx chain` 找出依賴它、已經 propose 好的卡，交給同一個 pane 代管、由 subagent 做。它處理的是合併之後的續接，不決定怎麼拆。

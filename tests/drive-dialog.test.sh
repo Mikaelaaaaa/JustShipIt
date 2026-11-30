@@ -108,8 +108,8 @@ assert_grep 'agent wait retry-backoff --until working' "$OPSX_FAKE_LOG"
 
 # gaterule：dialog-1 是要人跑的題，drive-apply-1 仍是卡住題
 got="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import gaterule
-w = {"gate_id": "dialog-1", "needs": "run", "type": "等待決定"}
-s = {"gate_id": "drive-apply-1", "needs": None, "type": "等待決定"}
+w = {"gate_id": "dialog-1", "needs": "run", "type": "等待決定", "mode": "autopilot"}
+s = {"gate_id": "drive-apply-1", "needs": None, "type": "等待決定", "mode": "autopilot"}
 print(gaterule.decide(w), gaterule.decide(s))' "$OPSX_ROOT/bin/lib")"
 assert_eq "$got" "('human', 'run') ('human', 'stuck')" "gaterule 判斷"
 echo "drive-dialog ok"

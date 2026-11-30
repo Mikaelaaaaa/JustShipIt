@@ -91,11 +91,45 @@ grep -qF 'in every repo' "$FX/apply5" || fail "apply 第 5 步要寫 in every re
 grep -qF 'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' "$FX/apply5" || fail "apply 第 5 步要寫哪些 decision 仍留給人"
 grep -qF 'deploys, changes CI, touches secrets, spends money or speaks outside the team' "$FX/apply5" || fail "apply 第 5 步要寫第三級、花錢、對外的題仍留給人（D2）"
 grep -qF '協調者代決' "$FX/apply5" || fail "apply 第 5 步要寫代答註「協調者代決」（D3）"
+# 代答範圍跟卡的派工模式走：互動模式的 decision 交人，單主 change 的 split 除外（board-column-owners D7）
+grep -qF 'on an interactive card (dispatch mode `interactive`) every decision gate waits for the user, except a split gate with one main change' "$FX/apply5" || fail "apply 第 5 步要寫互動模式的 decision 交人"
 ! grep -qF 'every gate in other repos' "$FX/apply5" || fail "apply 第 5 步不該再把其他 repo 的 gate 都交人"
 ! grep -qF 'In the opsx-workflow repo the coordinator answers' "$FX/apply5" || fail "apply 第 5 步不該再把代答限定在 opsx-workflow"
 ! grep -qF '協調者判定' "$FX/apply5" || fail "apply 第 5 步不該再有範圍判斷的答案文字（D5）"
 ! grep -qF 'The coordinator never answers any gate' "$SK" || fail "apply SKILL.md 不該再寫協調者不答任何 gate"
 
+# agent-20261126-1119-2：第 4 步不手改產生檔（specs/apply-generated-files）
+grep -E '^\| 4 \|' "$SK" > "$FX/apply4"
+# 每句連條件一起比：刪掉條件、對調分支或把 or 改成 and 都要紅
+# 改檔之前就找守門測試，找法只指到 Test agent 段落
+has 'Before you edit a file, decide whether a generator owns it, and look for its guard test as the Test agent section says before the edit, not after it.' "$FX/apply4"
+! grep -qF 'git grep -l -F' "$FX/apply4" || fail "第 4 步不該自己列守門測試的找法"
+# 認定產生檔的訊號（Examples 每一列）
+has 'A generator owns the file when the repo CLAUDE.md says so, when a guard test asserts it equals the generator output, or when its header says generated or do not edit.' "$FX/apply4"
+has 'A file with none of these signals is edited directly.' "$FX/apply4"
+has 'A file the repo CLAUDE.md tells you to hand-edit after generating follows CLAUDE.md, for example drizzle migration SQL.' "$FX/apply4"
+# 兩類產生器；從其他輸入產生的檔只在產生器跑不了時才改
+has 'When the generator builds the file from another input, edit that input and run the generator again, and do not edit the generated file unless the generator cannot run, as below.' "$FX/apply4"
+! grep -qF 'never edit the generated file' "$FX/apply4" || fail "第 4 步不能同時寫 never edit 與被擋時照格式改"
+has 'When the generator reads the file back and rewrites it in canonical form, such as `pnpm i18n:split` or a formatter, edit the file directly and run the generator, its `--check` mode or the guard test before the commit.' "$FX/apply4"
+# 產生器跑不了，有守門測試：輸入與產生檔都改
+has 'When a hook, dontAsk or the sandbox stops the generator from running, and a guard test asserts the file equals the generator output, edit the input if there is one, edit the generated file in the exact generator output format, run that test before the commit and commit only when it is green.' "$FX/apply4"
+# 產生器、--check 或守門測試紅，兩類都一樣處理
+has 'When the generator, its `--check` mode or the guard test stays red, do not commit, and after two failed rounds of fixes follow the Test agent On FAIL rule.' "$FX/apply4"
+# 產生器跑不了，沒有守門測試：兩類各自怎麼改
+has 'When the generator cannot run and no such guard test exists, write the step 5 gate with `type: decision`, `needs: run` and `by: coordinator` and the full generator command as its recommendation.' "$FX/apply4"
+has 'A file built from another input stays unedited until that run, and you edit only the input.' "$FX/apply4"
+has 'A file the generator reads back you edit directly, and you commit only after the run leaves it unchanged or you have taken in its rewrite.' "$FX/apply4"
+# 怎麼認出沙盒擋下；其他非 0 結束是產生器自己的錯
+has 'The sandbox stopped the generator when its output shows EPERM, `Operation not permitted` or a sandbox violations block.' "$FX/apply4"
+has 'Any other non-zero exit is the generator reporting its own error, which is a failure to fix, not a generator that cannot run.' "$FX/apply4"
+# 有守門測試時手改是第 5 步的例外（D9）
+has 'This edit is the one exception to the step 5 rule never to get around a block, because the guard test proves the file equals the generator output.' "$FX/apply4"
+# 守門測試自己被沙盒擋，當成沒有守門測試（D10）
+has 'A guard test whose own output shows these signs counts as no such guard test.' "$FX/apply4"
+# 產生器管的檔找不到產生器指令（D11、D12）
+has 'A file a generator owns but whose generator command you cannot find is not edited, and you write the step 5 gate with `type: decision` that asks how to change it.' "$FX/apply4"
+! grep -qF 'A file whose header says do not edit but whose generator command' "$FX/apply4" || fail "找不到產生器指令的規則不能只管 do not edit 檔頭（D12）"
 # 驗收：openspec/changes/apply-static-guards/specs/apply-static-guards/spec.md
 TA="$FX/test-agent"
 section "Test agent" > "$TA"
@@ -198,4 +232,29 @@ has 'When a red guard lists no failure to compare (it timed out, or only exited 
 has 'The number compared is the one in the same place in the message once line and column numbers are removed; when the places do not line up, compare by count.' "$TA"
 # D32：stash 之後任何一步失敗都先切回並 apply
 has 'When any step after the stash fails, check the branch out again and apply the stash first' "$TA"
+# --- agent-20261126-1119 specs/apply-related-checks：Test agent 的型別檢查與守門測試 ---
+# 觸發條件與指令找法（D3、D5、D8）
+for k in 'exported symbol' 'imported by a file outside the diff' '`.tsx`' '`.py`' 'mypy' 'Otherwise run no typecheck' 'no typecheck command' 'say so in the reply'; do
+  has "$k" "$TA"
+done
+has '`git diff --name-only <pre-merge sha> HEAD`' "$TA"
+has 'the pre-merge sha (`ORIG_HEAD` read right after the merge)' "$TA"
+has 'with no pre-merge sha given, no merge happened' "$TA"
+! grep -qF 'HEAD^1' "$TA" || fail "Test agent 不該再用 HEAD^1 判斷 merge 帶進的檔（D8）"
+# 被拒開 gate，不交 CI（D5）；回報帶型別檢查結果，由 session 開 gate（R1.2）
+for k in 'When a hook or dontAsk denies the typecheck, never hand it to CI' '`type: decision`' '`needs: run`' '`by: coordinator`' 'does not continue to review' '`TYPECHECK: PASS|FAIL|DENIED <command and deny message>|SKIPPED <reason>|NOT-TRIGGERED`' 'the session that spawned the Test agent (apply, or babysit after its merge) writes the gate, not the Test agent' 'whose recommendation is the full command' 'apply does not continue to review and babysit does not push' 'A `TYPECHECK: FAIL` from an error this change or this merge brought makes `STATUS` FAIL'; do
+  has "$k" "$TA"
+done
+! grep -qF 'the apply session writes the gate' "$TA" || fail "寫 gate 的不只 apply session（R3.2）"
+# 紅時先在 main 跑（D6）
+has 'An error that main also has is listed in the reply and not fixed here' "$TA"
+has 'only the errors this change or this merge brought are fixed' "$TA"
+has '`git worktree add --detach <scratch dir> <remote>/main`, never by switching or stashing this tree' "$TA"
+has 'remove it with `git worktree remove` afterwards' "$TA"
+has 'when that is denied or cannot run' "$TA"
+has 'same file and the same message, whatever the line' "$TA"
+# 守門測試三個來源，逐檔判斷（D4、D10、D11）
+for k in "the guard tests the repo's CLAUDE.md names" '`git grep -l -F' "the changed file's directory and the directory above it" 'do not guess' '`.yml`' 'whether or not the change also touches source'; do
+  has "$k" "$TA"
+done
 echo ok

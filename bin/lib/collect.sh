@@ -5,7 +5,8 @@
 #
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
-#       last_sync（sync.log 最後一行，沒有檔時 null）， unmatched_agents[], errors[{source,message}],
+#       last_sync（sync.log 最後一行，沒有檔時 null），
+#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期或沒有結束列時 true；沒有檔時 null）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch, status, agent_status, mr,
@@ -337,7 +338,7 @@ def waiting_of(card, gates, agent_status):
                 "risk": g.get("風險"), "default_if_unanswered": g.get("預設"), "confirmed": g.get("已確認"),
                 "needs": "run" if g.get("needs") == "run" else None,
                 "by": "coordinator" if g.get("by") == "coordinator" else None,
-                "waits_on": g.get("waits-on") or None}
+                "waits_on": g.get("waits-on") or None, "mode": card["mode"]}
         gtype = gatetype.normalize(g.get("type", ""))
         if gtype is None:
             return {"type": "type 不明", "action": None, "options": [], **base}
@@ -359,31 +360,38 @@ def waiting_of(card, gates, agent_status):
     blockers = merge_blockers(card, agent_status) if card["mr"] else None
     if blockers == []:
         return {"type": "可以合併", "action": "merge", "gate_id": None, "needs": None, "options": ["合併"], "question": "MR 五條件全綠", "recommended": "合併",
-                "evidence": card["mr"]["url"], "risk": None, "default_if_unanswered": "留在進行中", "confirmed": None}
+                "evidence": card["mr"]["url"], "risk": None, "default_if_unanswered": "留在進行中", "confirmed": None, "mode": card["mode"]}
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
     if blockers and {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP} & set(blockers) and set(blockers) <= REPORT_ONLY and agent_status in ("idle", "done"):
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
-                "default_if_unanswered": "MR 不合併", "confirmed": None}
+                "default_if_unanswered": "MR 不合併", "confirmed": None, "mode": card["mode"]}
     if agent_status == "blocked":
         return {"type": "終端機等待輸入", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane", "停止", "重新指派"],
                 "question": "agent 在終端機等輸入，板上沒有對應的 gate", "recommended": "開啟 pane", "evidence": None, "risk": "照規則不該發生：要授權的動作應寫 gate",
-                "default_if_unanswered": "agent 停在那裡", "confirmed": None}
+                "default_if_unanswered": "agent 停在那裡", "confirmed": None, "mode": card["mode"]}
     return None
 
-# 全部 open gate 都是「等別張卡合進 main」或交協調者代跑就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
+# 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # MR 可合併、沒有 open gate 的終端機等輸入，一律要人。
-# 代跑題只在卡派出去時跳過：coordinate 只對派出的卡呼叫 handle_gate，沒派出或已停的卡沒人會跑
-def needs_human(card, gates, agent_status, top, prs, dispatched):
+# 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
+# 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
+def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     if card["mr"] and card["mr"].get("state") == "ready": return True
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
-    for g in open_gates:
-        verdict = gaterule.decide(waiting_of(card, [g], agent_status))
+    verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
+    # 協調者每輪只答一題，同時開 n 題時最後一題要等 n 個週期
+    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v[0] == "answer")
+    for g, verdict in verdicts:
         if verdict[0] == "coordinator":
-            if dispatched: continue
-            return True
-        # 協調者照建議答的題在答掉之前仍開著，跟留給人的一樣算要人
+            if not dispatched: return True
+            continue
+        if verdict[0] == "answer":
+            at = opened[g["id"]]
+            # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
+            if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
+            continue
         if verdict[0] != "park" or chain.merged_into_main(top, prs, verdict[1]): return True
     return False
 
@@ -401,6 +409,27 @@ def hold_of(card, waiting, agent_status, stopped):
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
     return "等協調者"
 
+def live_entry(key):
+    e = dispatch.get(key)
+    return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
+
+def entry_mode(key):
+    """條目的派工模式：opsx stop 停掉的取停之前記的 stopped_mode，舊條目沒記就是模式不明，當 interactive（D43）；沒條目或已放掉是 None"""
+    e = dispatch.get(key)
+    if not e or e.get("released_at"): return None
+    if e.get("mode") != "stopped": return e["mode"]
+    return e["stopped_mode"] if "stopped_mode" in e else "interactive"
+
+def mode_of(repo, slug):
+    """卡的派工模式（interactive | autopilot），沒派出或已放掉是 None；卡自己沒有條目時看它所屬 feature 的 session 條目 <repo>/@<feature>。gaterule 照它決定 decision 交不交人"""
+    m = entry_mode("%s/%s" % (repo, slug))
+    if m: return m
+    plan = plans.get(repo)
+    for f in (plan["features"] if plan else []):
+        if any(pr.get("name") == slug for pr in f.get("prs") or []):
+            return entry_mode("%s/@%s" % (repo, f["name"]))
+    return None
+
 cards, matched_panes, legacy = [], set(), {}
 for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
@@ -417,20 +446,21 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         errors.append({"source": "glab" if "glab" in c["mr"]["error"] else "gh", "message": "%s/%s：%s" % (repo_, slug_, c["mr"]["error"])})
     inbox = read(os.path.join(d, "inbox.md"))
     key = "%s/%s" % (c["repo"], c["slug"])
-    disp = dispatch.get(key)
-    if disp and (disp.get("mode") == "stopped" or disp.get("released_at")): disp = None
+    disp = live_entry(key)
+    c["mode"] = mode_of(repo_, slug_)
     agent_status = mergeready.agent_status_of(agents, disp.get("pane")) if disp else None
     if disp and agents is not None and any(str(a.get("pane_id")) == str(disp.get("pane")) for a in agents): matched_panes.add(str(disp.get("pane")))
     gates_path = os.path.join(d, "gates.md")
     gates = parse_gates(read(gates_path)) if not c["archived"] else []
     in_force = gates_in_force(gates, d)
+    opened = {g["id"]: opened_at_of(g, gates_path, now_dt) for g in gates if g.get("status", "").strip() == "open"}
     waiting = None if c["archived"] else waiting_of(c, in_force, agent_status)
     plan = plans.get(repo_)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
     stopped = None if c["archived"] else stopped_of(os.path.join(state, "stop-said", "%s-%s" % (repo_, slug_)))
     hold = None
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"
-    elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None): section = "待處理"
+    elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
     elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "待指派"
     elif disp or waiting:
         hold = hold_of(c, waiting, agent_status, stopped)
@@ -441,7 +471,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         "repo": c["repo"], "slug": c["slug"], "title": one_liner(inbox) or c["slug"], "kind": kind_of(d),
         "stage": c["stage"], "section": section, "hold": hold, "archived": c["archived"],
         "since": frontmatter(inbox, "found") or (re.search(r"^created:\s*(\S+)", read(os.path.join(d, ".openspec.yaml")), re.M) or [None, None])[1],
-        "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened_at_of(g, gates_path, now_dt)} for g in gates if g.get("status") == "open"],
+        "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
         "dispatch": disp, "status": load_json(os.path.join(d, "status.json"), None),
         "agent_status": agent_status, "mr": c["mr"],
         "grants_repo": grants.get(c["repo"]), "path": d,
@@ -470,7 +500,7 @@ def sub_stage(d, status):
     if not os.path.exists(os.path.join(d, "tasks.md")): return "propose"
     return "apply" if re.search(r"^\s*- \[ \]", read(os.path.join(d, "tasks.md")), re.M) else "done"
 
-def sub_node(main_dir, ch):
+def sub_node(main_dir, ch, mode):
     d = os.path.join(main_dir, "subs", ch["name"])
     status_path = os.path.join(d, "status.json")
     status = load_json(status_path, None)
@@ -481,7 +511,7 @@ def sub_node(main_dir, ch):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened_at_of(g, gates_path, now_dt)} for g in gates if g.get("status") == "open"],
-            "waiting": waiting_of({"mr": None}, gates, None)}
+            "waiting": waiting_of({"mr": None, "mode": mode}, gates, None)}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))
@@ -493,7 +523,7 @@ def main_node(repo, pr, by_key):
                 "dispatch": None, "agent_status": None, "open_gates": [], "waiting": None}
     main_dir = os.path.join(repo_paths[repo], "openspec", "changes", pr["name"])
     return {"slug": pr["name"], "pr_status": pr.get("status"), **vals,
-            "subs": [sub_node(main_dir, ch) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
+            "subs": [sub_node(main_dir, ch, mode_of(repo, pr["name"])) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
 
 def session_of(repo, f, by_key):
     prs = wp_list(f, "prs", "feature %s" % f["name"])
@@ -544,7 +574,7 @@ def progress_class(c):
     w = c["waiting"]
     # 協調者推「可以合併」也照 waiting.type，計數器跟事件一致
     if w and w["type"] == "可以合併": return "mergeable"
-    # 跟分區同一條判斷（needs_human 看全部 open gate）：交協調者代跑的、停 pane 等的卡還沒合的不算等你
+    # 跟分區同一條判斷（needs_human 看全部 open gate）：派出去的卡交協調者代跑或照建議答的、停 pane 等的卡還沒合的不算等你
     if w and c["section"] == "待處理": return "waiting_on_you"
     # 不在「已完成」的 archive 卡只有沒 MR、只差歸檔的那種
     if c["stage"] in ("review", "pr", "babysit", "archive"): return "testing"
@@ -597,6 +627,18 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
     if m:
         last_sync = {"at": cols[0], "created": int(m[1]), "updated": int(m[2]), "unchanged": int(m[3]), "errors": int(m[4]), "first_error": m[5] or ""}
         break
+
+# 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
+# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了（--dry 不寫結束列）。log 會一直長，只讀檔尾 64KB
+coord_log = os.path.join(state, "coordinator.log")
+coordinator_stale = None
+coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
+if os.path.isfile(coord_log):
+    with open(coord_log, "rb") as f:
+        f.seek(max(0, os.path.getsize(coord_log) - 65536))
+        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
+    coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
+        >= datetime.timedelta(minutes=coordinator_stale_minutes)
 
 # shortcut 快照：opsx sync --source debt 寫的 <state>/debt.json，{repo: [{file, line, limit, trigger, …}]}；
 # 看板只顯示各 repo 的數量與清單，不開卡。沒有檔是 {}；不是 {repo: [物件]} 的形狀記 errors 並當成 {}
@@ -677,7 +719,7 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
 reported = {e["source"] for e in errors}
 errors.extend({"source": p, "message": m} for p, m in unreadable.items() if p not in reported)
-print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
+print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
                   "progress": progress, "legacy": legacy, "worktrees_skipped": worktrees}, ensure_ascii=False))
 PY
 }
