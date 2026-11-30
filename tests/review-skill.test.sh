@@ -123,6 +123,7 @@ for k in 'do not run the whole suite here' \
   'the rules for finding static guards in the Test agent section of `../apply/SKILL.md`' \
   'run only the static guards whose scan covers a file this change touched' \
   'untracked new files included' \
+  'when the local `<primary remote>/main` ref does not exist, `git fetch <primary remote> main` first' \
   'All guards green: start review.'; do
   assert_fixed "$k" "$FX/ci"
 done
@@ -135,14 +136,13 @@ grep -qF '## Test agent' "$AP" || fail "apply SKILL 沒有 Test agent 段"
 # 1.2／R1.1 紅的照 apply 的 base 比對（D6–D10），不自寫一套；這張卡造成的退回 apply、只列這幾支；base 也有的不擋、記 report 並開卡
 BASE='When a static guard is red, compare it with the base'
 grep -qF -- "$BASE" "$AP" || fail "apply SKILL 沒有 base 比對段：$BASE"
-for k in "A red guard is compared with the base exactly as the Test agent section of \`../apply/SKILL.md\` says from \`$BASE\`" \
-  'review runs no fix cycle' \
+for k in "A red guard is compared with the base exactly as the Test agent section of \`../apply/SKILL.md\` says from \`$BASE\`: the merge-base, failure by failure, and every case that section counts as this change's failure; review runs no fix cycle." \
   'A guard with a failure the base does not have is this change'"'"'s failure: do not review, list only those guards, each with its first error line, and send it back to `/opsx-workflow:apply <slug>`.' \
   'A guard whose every failure is also on the base does not block review: write it under `## 測試` in report.md as already red on main, and open a card to fix main with `opsx new`' \
   'one guard that is this change'"'"'s failure still blocks review, and the ones red on main too are still written down and carded.'; do
   assert_fixed "$k" "$FX/ci"
 done
-for k in 'git worktree add' 'git worktree remove' 'harness-claude-code.md' 'run the same guard on `<primary remote>/main`' 'green on main'; do
+for k in 'git worktree add' 'git worktree remove' 'harness-claude-code.md' 'run the same guard on `<primary remote>/main`' 'green on main' 'red against green'; do
   assert_not_fixed "$k" "$FX/ci"
 done
 # 1.3 找不到守門照常開審並留紀錄行；這行在 Step 0 只出現一次（找得到守門時不寫）
@@ -152,6 +152,9 @@ assert_fixed 'When none is found, start review and write `找不到靜態守門�
 ENV='A guard that cannot run for an environment reason (command not found, a dependency not installed) is neither red nor green: do not review, do not reinstall anything, and do not send it back to `/opsx-workflow:apply <slug>`; quote the first line of its stderr and write a `type: decision` gate with `needs: run` whose evidence holds that line and the results of the other guards, then stop.'
 FIRST='This comes first: it holds even when another guard is red only here.'
 assert_fixed "$ENV" "$FX/ci"; assert_fixed "$FIRST" "$FX/ci"
+# R3.1／R3.2 環境原因只指 repo 外；gate 回答後重跑整個 Step 0（design D11、D13）
+assert_fixed 'An environment reason is an error that points outside the repo (a command or package that is not installed); an error that points at a file in the repo, such as `Cannot find module` for a file this change deleted, is red, not an environment reason.' "$FX/ci"
+assert_fixed 'When that gate is answered, run the whole of Step 0 again, not only the guards that could not run.' "$FX/ci"
 awk -v a="$FIRST" -v b='A red guard is compared with the base' '{ i=index($0,a); j=index($0,b); exit !(i>0 && j>0 && i<j) }' "$FX/ci" || fail "環境跑不起來的優先句要寫在紅守門比對之前"
 
 # --- 產表步：Step 1 之後、Step 2 之前；每輪都產，確認 pass 不產；prompt 四行加 design:（specs/review-logic-map、pr-logic-map）---
