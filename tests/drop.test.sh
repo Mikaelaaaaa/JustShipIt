@@ -108,7 +108,7 @@ for head in '## 併入 ：2026-11-06T16:01:00+08:00 agent:foo' '## 併入 2026-1
   before="$(snap)"
   err="$(opsx drop "$M4" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
   [ $rc -ne 0 ] || fail "標題 $head 的併入段被當成不存在，卡被捨棄了"
-  case "$err" in *"$head"*) ;; *) fail "stderr 要含標題 $head：$err" ;; esac
+  case "$err" in *"$head"*) ;; *) fail "stderr 要含標題 ${head}：$err" ;; esac
   assert_eq "$(snap)" "$before"; assert_dir "$CH/$M4"
 done
 
