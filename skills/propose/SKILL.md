@@ -141,7 +141,7 @@ If no workplan exists, create it with this one feature / PR / change; the commit
 When this proposal produced more than one change, make them sub-changes of one main change by default, in one PR:
 
 1. The card you are proposing is the main shell (`<main>`); do not create another one, since 4d and step 5 already gave this card its PR.
-2. Each change goes under `openspec/changes/<main>/subs/<sub>/` with `inbox.md` (frontmatter `parent: <main>`, `depends-on: [<sibling>]`) and `.openspec.yaml` (`schema: opsx`, `kind:`, `parent: <main>`), the same as `../explore/SKILL.md` "Splitting a big card" steps 1–2.
+2. Each change goes under `openspec/changes/<main>/subs/<sub>/` with `inbox.md` (frontmatter `parent: <main>`, `depends-on: [<sibling>]`) and `.openspec.yaml` (`schema: opsx`, `kind:`, `parent: <main>`), the same as `../explore/SKILL.md` "Splitting a big card" step 1.
 3. In `openspec/workplan.yaml`, add the sub-changes to its existing PR's `changes[]` with their sibling `depends-on`, and remove only this card's own entry; other changes in that PR stay.
 4. Write the sub shells per 4c and rewrite `<main>`'s tasks.md in 4c's one-item-per-sub-change form, then run `opsx check <main>`.
 

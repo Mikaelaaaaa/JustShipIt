@@ -25,7 +25,7 @@ if [ -z "$desc" ] && printf '%s' "$cmd" | grep -qE "<<['\"]?[A-Z_]+['\"]?"; then
 fi
 
 if [ -z "$desc" ]; then
-  deny "opsx MR 閘門：沒看到 description。用 mr-note 格式寫一份（## Summary / ## Changes 表格 | 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 | / ## Test plan / ## Reviewer notes），用 -F <file> 或 --description 帶進來；不要 --fill。"
+  deny "opsx MR 閘門：沒看到 description。用 mr-note 格式寫一份（## Summary / ## Changes 表格 | 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 | / ## Test plan / ## Reviewer notes），寫進 openspec/changes/<slug>/mr.md，再跑 opsx mr-update <slug>（開新 MR 加 --title）；glab 沒有讀檔參數。不要 --fill。"
 fi
 printf '%s' "$desc" | grep -q '## Changes' || deny "opsx MR 閘門：description 缺 '## Changes' 段。mr-note 格式見 skills/pr/references/mr-note.md。"
 printf '%s' "$desc" | grep -qE '\|\s*編號\s*\|' || deny "opsx MR 閘門：'## Changes' 底下缺表格（表頭要有 | 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 |）。"

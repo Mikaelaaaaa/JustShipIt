@@ -237,10 +237,10 @@ def children(top: str, repo: str, parent: str, dispatch_path: str, feature: str 
     return _by_level(top, out)
 
 
-def split_into(top: str, card: str) -> list:
-    """卡 inbox.md frontmatter 的 split_into，照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
+def split_into(top: str, card: str, field: str = "split_into") -> list:
+    """卡 inbox.md frontmatter 的 split_into（或 field 指的 split_off），照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
     fm, _ = priority.frontmatter(priority.read_text(os.path.join(top, "openspec", "changes", card, "inbox.md")))
-    v = re.sub(r"\s+#.*$", "", fm.get("split_into") or "")
+    v = re.sub(r"(^|\s+)#.*$", "", fm.get(field) or "")
     if v in ("~", "null"):
         return []
     if v.startswith("[") and v.endswith("]"):
@@ -260,9 +260,9 @@ def feature_waits(features: list, prs: list) -> dict:
 
 
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
-    """被拆的原卡 split_into 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
+    """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
     每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。"""
-    split = split_into(top, card)
+    split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     if not split or not os.path.exists(wp_path):
         return []
