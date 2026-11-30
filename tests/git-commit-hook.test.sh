@@ -60,6 +60,21 @@ if ( cd / && env -C "$R" true ) 2>/dev/null; then
 else
   echo "skip: 這台的 env 不支援 -C，env -C 的五列不跑" >&2
 fi
+blocked "$N" "time -p cd $R && git commit -m x"
+blocked "$N" "time -p -- cd $R && git commit -m x"
+blocked "$N" "command -p cd $R && git commit -m x"
+blocked "$N" "time -p GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0='!git commit -m x' git -C $R ci"
+# 用 PATH 上的 git：macOS 的 /usr/bin/git（Apple Git 2.50）不跑 git 設定裡的 hook，那個缺口見卡 git-hook-old-git-bypass
+git_dir="$(dirname "$(command -v git)")"
+blocked "$N" "time -p $git_dir/g\\it -C $R commit -m x"
+blocked "$R" "cat > f 2>&1 <<'EOF'
+git commit -m '[no-change]'
+EOF
+git commit -m x"
+blocked "$R" "python3 - <<'EOF'
+git commit -m '[no-change]'
+EOF
+git commit -m x"
 
 # --- [no-change] 只看訊息 ---
 blocked "$R" "git commit -m x; echo '[no-change]'"
@@ -67,6 +82,18 @@ stage "$R"; h="$(head_of "$R")"
 agent "$R" "git commit -q -m 'wip: 停在 1.2 [no-change]'"
 [ "$(head_of "$R")" != "$h" ] || fail "訊息帶 [no-change] 要放行: $(cat "$FX/err")"
 assert_grep gitgateR "$OPSX_STATE_DIR/bypass.log"
+# 下一行或 heredoc 本體裡的 [no-change] 不是 commit 的訊息。前三列是 PreToolUse 漏掉的寫法；
+# 第四列（cat heredoc）PreToolUse 自 #282 起已擋，這裡鎖 git 端也擋。
+# A、A2 的第一行不能帶行內 -m：帶了的話 PreToolUse 本來就擋，git 端看不到這個形狀
+printf 'real\n' > "$FX/msg-real"
+for c in $'git commit --allow-empty -F '"$FX"$'/msg-real\necho -m \'[no-change] x\'' $': <<\'EOF\'\ngit commit -m \'[no-change] x\'\nEOF\ngit commit --allow-empty -m real' $'git commit --allow-empty -F '"$FX"$'/msg-real\n-m \'[no-change] x\'' $'cat > /dev/null <<\'EOF\'\ngit commit -m \'[no-change] x\'\nEOF\ngit commit --allow-empty -m real'; do
+  blocked "$R" "$c"
+  grep -q '還沒有任何勾' "$FX/err" || fail "stderr 要說 tasks 還沒有勾：${c}｜$(cat "$FX/err")"
+done
+h="$(head_of "$R")"; b="$(wc -l < "$OPSX_STATE_DIR/bypass.log")"
+agent "$R" "git commit -q --allow-empty -m '[no-change] x'"
+assert_eq "$(git -C "$R" rev-list --count "$h"..HEAD)" 1 "真訊息帶 [no-change] 要放行: $(cat "$FX/err")"
+assert_eq "$(($(wc -l < "$OPSX_STATE_DIR/bypass.log")))" "$((b + 1))" "放行要在 bypass.log 多一行"
 
 # --- branch 對不到卡 ---
 git -C "$R" checkout -q -b feat/nocard/u
@@ -150,6 +177,9 @@ agent "$W" 'git commit -q -m x'
 stage "$R"; h="$(head_of "$R")"
 t0="$EPOCHREALTIME"; agent "$R" 'git commit -q -m x'; t1="$EPOCHREALTIME"
 [ "$(head_of "$R")" != "$h" ] || fail "主殼有勾要放行: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"
+agent "$N" "time -p cd $R && git commit -q -m x"
+[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾時 time -p cd 要放行: $(cat "$FX/err")"
 echo "agent commit 耗時 $(( (${t1/./} - ${t0/./}) / 1000 )) ms" >&2
 
 # --- 讀不到主 checkout 就擋 ---
