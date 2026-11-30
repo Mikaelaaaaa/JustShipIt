@@ -149,3 +149,20 @@ check = text.index("Before that push")
 if not query < check:
     sys.exit("順序：query=%d check=%d" % (query, check))
 PY2
+
+# --- R3.1 D10：step 5、step 8 重產後跑整條 Logic map, undecided 規則，開 gate 就不 push ---
+assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP5"
+assert_fixed 'When that rule opens a gate, the merge commit stays local and unpushed' "$STEP5"
+assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
+assert_fixed 'When that rule opens a gate, stop there: push nothing and reply to no thread' "$STEP"
+
+# --- R3.2 D11：step 5 產表後、push 前再查一次 PR 狀態 ---
+python3 -I - "$STEP5" <<'PY3' || fail "步 5 產表後沒在 push 前再查 PR"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+regen = text.index("run sub-steps 1–4")
+again = text.index("query the PR state once more")
+push = text.index("Push with `git push`")
+if not regen < again < push:
+    sys.exit("順序：regen=%d again=%d push=%d" % (regen, again, push))
+PY3
