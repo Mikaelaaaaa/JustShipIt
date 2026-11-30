@@ -17,6 +17,7 @@ awk '/^## Audit the log against the transcript/{on=1;next} /^## /{on=0} on' "$OP
 # 驗收：pickup／show-me-your-work 的 transcript 目錄看 CLAUDE_CONFIG_DIR（正例）
 has '$CLAUDE_CONFIG_DIR/projects/<slug>/' "$P1"
 has '`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set or empty' "$P1"
+has 'ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl' "$P1"
 has '$CLAUDE_CONFIG_DIR/projects/<slug>/' "$AUD"
 has '`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set or empty' "$AUD"
 
