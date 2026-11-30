@@ -56,7 +56,8 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 Explore writes facts into 已知 and exclusions into 不做, but some of them were choices the user never saw. A plan that drops a role check because 已知 called it unused, or skips a channel because 不做 listed it, has made a product decision without asking. So:
 
 - **Every 不做 item is a branch.** Confirm it with the user, even when it looks obvious. Leaving something out is a choice.
-- **A 不做 item carried over from the parent card is not asked.** Explore marks such an item `（依母卡 <parent>）` when it splits a part off into a new main change. Write it straight into grill.md as a D and log it with `opsx log` tagged `已決定`, the text starting with `依母卡不做`. Ask it as an ordinary branch (a gate in autopilot) only when it has a logic problem, when it contradicts how the system works now, or when it conflicts with a rule the user set or an earlier decision. A 不做 item the card wrote itself, with no such mark, is still confirmed.
+- **A 不做 item carried over from the parent card is not asked.** Explore marks such an item `（依母卡 <parent>）` when it splits a part off into a new main change. The mark counts only when its `<parent>` is the parent card you found (`## What to read`); with no parent card, or a different slug, the item is confirmed like any other 不做. Write it straight into grill.md as a D and log it with `opsx log` tagged `已決定`, the text starting with `依母卡不做`. Ask it as an ordinary branch (a gate in autopilot) only when it has a logic problem, when it contradicts how the system works now, or when it conflicts with a rule the user set or an earlier decision. A 不做 item the card wrote itself, with no such mark, is still confirmed.
+- **A 不做 line `<part> 拆到 <new main change>` is not a branch.** Explore leaves it on the original card when it splits that part off; the part's choices belong to the new main change's grill.
 - **Every new behaviour has failure branches.** For each new path the card adds, list what happens when it does not succeed: the tool or call returns an error, a precondition is not met (the account is not connected, the record is gone, the user lost access), whether the failure is logged or audited, and what the user sees (including in another UI language). Each one the code cannot answer is a bucket-3 branch. Asked here, it becomes a D and a negative Scenario; left out, it surfaces only when the logic map reads the finished code, after review and CI.
 - **An 已知 entry that hides a choice is a branch.** It hides a choice when the state it describes could be kept or changed, and this card's scope touches it. "role_gate has no reader at runtime" hides a choice: the card has to decide whether to wire a reader or delete it.
 - **A pure fact in 已知 is not asked.** It says where code lives or how it works, and the card does not have to decide whether to change it.
@@ -72,6 +73,7 @@ Explore writes facts into 已知 and exclusions into 不做, but some of them we
 | 不做 | 不給舊見習卡留相容的按下路徑（依母卡 trust-level） | no: carried over from the parent card; written as a D, decisions.tsv 依母卡不做 |
 | 不做 | 不動 LINE 工具組（依母卡 trust-level） | yes, as a gate: the code already wires LINE in, so it contradicts how the system works now |
 | 不做 | 不寫 migration（依母卡 trust-level） | yes, as a gate: it conflicts with a D the user decided earlier |
+| 不做 | 不寫 eval 報表（依母卡 other-card） | yes: the mark names a card that is not this card's parent |
 
 When the user's answer turns a 不做 into scope, or an 已知 into a change, it becomes a D like any other answer.
 

@@ -222,7 +222,7 @@ def children(top: str, repo: str, parent: str, dispatch_path: str, feature: str 
 def split_into(top: str, card: str, field: str = "split_into") -> list:
     """卡 inbox.md frontmatter 的 split_into（或 field 指的 split_off），照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
     fm, _ = priority.frontmatter(priority.read_text(os.path.join(top, "openspec", "changes", card, "inbox.md")))
-    v = re.sub(r"\s+#.*$", "", fm.get(field) or "")
+    v = re.sub(r"(^|\s+)#.*$", "", fm.get(field) or "")
     if v in ("~", "null"):
         return []
     if v.startswith("[") and v.endswith("]"):

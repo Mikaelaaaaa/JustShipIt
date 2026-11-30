@@ -24,7 +24,7 @@ done
 
 # --- Scenario（me-20261122-1148 specs/work-split）：什麼時候拆 段寫明 D5 只決定要不要拆，預設一張主 change 加子 change ---
 WHEN="$FX/when"; awk '/^## 什麼時候拆/{f=1;next} /^## /{f=0} f' "$DOC" > "$WHEN"
-for k in '只決定要不要拆' '一張主 change 加子 change' '同時能獨立上線、又必須分開審' '不當子 change' '已經有 subs/ 或列在母卡 split_into 或 split_off 的主 change 不再拆' '建議 行也不寫'; do
+for k in '只決定要不要拆' '一張主 change 加子 change' '同時能獨立上線、又必須分開審' '不當子 change' '已經有 subs/、自己有非空的 split_into 或 split_off，或列在母卡 split_into 或 split_off 的主 change 不再拆' '建議 行也不寫'; do
   grep -qF -- "$k" "$WHEN" || fail "什麼時候拆 段沒有 $k"
 done
 ! grep -qF 'D5 改看每個子 change' "$WHEN" || fail "沒有步驟會對子 change 跑 D5"
@@ -36,6 +36,9 @@ for k in '原卡就是主 change' 'openspec/changes/<原卡>/subs/<子>/' '`spli
   grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 $k"
 done
 grep -qF -- '原卡就是主 change' "$SHELLS" || fail "殼的位置 段沒寫原卡就是主 change"
+for k in '原卡的 explore.md 移走拆到新主卡那塊' '不可以寫 skip' '搬進新主卡的 inbox.md'; do
+  grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 ${k}（R1.1／R1.5／D10）"
+done
 
 # --- Scenario：拆工文件不再叫原卡變 split（反例）：split_into 只留在舊卡的說明 ---
 ! grep -qF '原來的大卡 inbox frontmatter 加 `split_into' "$DOC" || fail "確認一次 段還叫原卡寫 split_into"

@@ -604,6 +604,11 @@ assert_eq "$(unclaimed_of 'split_off: m2  # 拆出')" "m2" "split_off 行尾註�
 assert_eq "$(unclaimed_of 'split_off: []')" "" "split_off: [] 算沒拆出"
 assert_eq "$(unclaimed_of 'split_off: ~')" "" "split_off: ~ 算沒拆出"
 assert_eq "$(unclaimed_of 'split_off: # 沒填')" "" "split_off 只有註解算沒拆出"
+# 上一行只看 --unclaimed 的輸出，workplan 沒有叫「# 沒填」的 PR 也會讓它空；這裡直接看解析結果，跟 stage.sh 把「#」開頭當空一致
+parsed_of() { printf -- '---\n%s\n---\n' "$1" > "$R6/openspec/changes/c/inbox.md"; python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain; print(chain.split_into(sys.argv[2], "c", sys.argv[3]))' "$OPSX_ROOT/bin/lib" "$R6" "$2"; }
+assert_eq "$(parsed_of 'split_off: # 沒填' split_off)" "[]" "split_off 只有註解解析成空"
+assert_eq "$(parsed_of 'split_into: # 沒填' split_into)" "[]" "split_into 只有註解解析成空"
+assert_eq "$(parsed_of 'split_off: m2  # 拆出' split_off)" "['m2']" "split_off 行尾註解去掉後留 m2"
 assert_eq "$(unclaimed_of "$(printf 'split_into: m1\nsplit_off: m1, m2')")" "m1,m2" "兩個欄位列同一張只印一次"
 : > "$R6/openspec/changes/m1/tasks.md"
 printf -- '---\nsplit_off: m1, mx\n---\n' > "$R6/openspec/changes/c/inbox.md"

@@ -90,6 +90,13 @@ while IFS= read -r row; do assert_fixed "$row" "$FX/reopen"; done <<'ROWS'
 ROWS
 assert_fixed 'except a 不做 item carried over from the parent card' "$FX/auto"
 
+# --- R2.3（D11）：依母卡標記的 slug 要等於找到的母卡才不問 ---
+assert_fixed 'only when its `<parent>` is the parent card you found' "$FX/reopen"
+assert_fixed '| 不做 | 不寫 eval 報表（依母卡 other-card） | yes: the mark names a card that is not this card'"'"'s parent |' "$FX/reopen"
+
+# --- R1.1：原卡 explore.md 裡「拆到新主卡」的不做不是分支 ---
+assert_fixed 'A 不做 line `<part> 拆到 <new main change>` is not a branch' "$FX/reopen"
+
 # --- R1.2 沒有要問的分支也一定寫 grill.md ---
 assert_fixed 'Always write grill.md' "$GRILL"
 assert_fixed '- 無：所有分支由 已知 解決' "$GRILL"

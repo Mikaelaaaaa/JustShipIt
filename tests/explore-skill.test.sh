@@ -11,7 +11,7 @@ section "Ending: explore.md" > "$ENDING"; section "Splitting a big card" > "$SPL
 for f in "$ENDING" "$SPLIT" "$ENGAGE"; do [ -s "$f" ] || fail "section missing: $f"; done
 
 # --- new-auto-merge：拆卡前先處理原卡的 ## 併入 段（拆出或帶進主 change），不留在 split 的卡上 ---
-has '## 併入' "$SPLIT"; has 'opsx split-out' "$SPLIT"
+has '## 併入' "$SPLIT"
 
 # --- held-branch-guard：opsx chain 沒續接時寫 gate 請人派。coordinate 只派有 tasks.md 的卡，剛拆的主 change 不會被它派到 ---
 ! grep -qF 'opsx chain <original>' "$SPLIT" || fail "原卡留在原 pane 往下做，拆卡段不再跑 opsx chain <original>（split-keep-original-main D7）"
@@ -107,6 +107,30 @@ has 'never only a link to the original card' "$SPLIT"
 has 'all nine `## 步驟` lines' "$SPLIT"
 has 'It starts at grill' "$SPLIT"
 has '（依母卡 <original>）' "$SPLIT"
+
+# --- R1.1：拆到新主卡那塊從原卡 explore.md 移走，只留一條不做，原卡 grill 不再問 ---
+has 'move that part out of the original card'"'"'s `explore.md`' "$SPLIT"
+has '`<part> 拆到 <pr2>`' "$SPLIT"
+
+# --- R1.2：自己有 split_into 或 split_off 的卡也不再拆（只拆出新主卡、沒有 subs/ 的原卡，與舊的已拆卡） ---
+has 'has a non-empty `split_into` or `split_off` of its own' "$PROSE"
+has 'has a non-empty `split_into` or `split_off` of its own' "$ENDING"
+
+# --- R1.4：propose 5b 只指子殼那一步，不指到開新主卡 ---
+PROPOSE="$OPSX_ROOT/skills/propose/SKILL.md"
+has '"Splitting a big card" step 1.' "$PROPOSE"
+! grep -qF '"Splitting a big card" steps 1–2' "$PROPOSE" || fail "propose 5b 不能指到開新主卡那一步"
+
+# --- R1.5：新主卡引用母卡做過的步驟寫來源，不寫 skip ---
+has '已知「來源」（母卡 <original> explore.md「<段落>」）' "$SPLIT"
+has 'never `skip`' "$SPLIT"
+
+# --- R2.1（D9）：dispatch gate 建議依 kind 寫 grill 或 propose ---
+has '它從 grill 接著做（kind 是 chore／bug-fix 時從 propose）' "$GATE"
+
+# --- R2.2（D10）：屬於新主卡的 ## 併入 段搬進新主卡 inbox.md，不再 split-out ---
+has 'move that section into the new main change'"'"'s `inbox.md`' "$SPLIT"
+! grep -qF 'opsx split-out <original> <id>' "$SPLIT" || fail "屬於新主卡的併入段要搬進新主卡，不再 split-out（D10）"
 
 # --- Scenario：explore skill 有步驟表（驗收：openspec/changes/node-steps-text/specs/node-step-text/spec.md「explore skill 有步驟表」） ---
 STEPS="$FX/steps"; section "Steps" > "$STEPS"
