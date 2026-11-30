@@ -217,4 +217,14 @@ grep -qE 'git rebase|--force' "$MM" && fail "merge main 那一步不能有 git r
 has 'prints nothing (the card has no depends-on): skip this step' "$MM"
 # 有 open 的依賴不 merge
 has 'Any line is `open`' "$MM"
+
+# --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：apply 開工第一步跑 opsx overlap ---
+OV="$FX/overlap"
+awk '/^### 2a\. /{on=1;print;next} on && /^#{2,3} /{on=0} on' "$SK" > "$OV"
+[ -s "$OV" ] || fail "section missing: ### 2a."
+for k in 'opsx overlap <name> --repo' 'type: decision' 'before writing any test or code'; do has "$k" "$OV"; done
+# 要在 2b 的 merge main 之前：merge 會把分支點移到 main 最新，之後就比不出來
+[ "$(grep -n '^### 2a\. ' "$SK" | cut -d: -f1)" -lt "$(grep -n '^### 2b\. ' "$SK" | cut -d: -f1)" ] || fail "overlap 那一步要在 2b 之前"
+# 反例：沒有輸出照常往下，不開 gate
+has 'prints nothing: carry on, no gate' "$OV"
 echo ok

@@ -180,9 +180,10 @@ case "$D9" in *'live pane count'*) fail "職責 9 要說工作中的 pane 數，
 D6="$(duty 6)"
 for s in 'Before each report, start from `opsx dedup --candidates --repo <top>`' \
   'fold the cards you judge 同一件事 with `opsx merge-card` as above' \
-  'stamp every remaining P0/P1 card you inspected with `opsx dedup <slug>… --repo <top>`' \
+  'stamp every remaining card you inspected with `opsx dedup <slug>… --repo <top>`' \
   '`opsx coordinate` fills only stamped cards' \
-  'Leave P2 cards unstamped'; do
+  'it prints each unstamped inbox card, P2 included' \
+  'Stamp P2 cards too'; do
   case "$D6" in *"$s"*) ;; *) fail "職責 6 缺：$s — $D6" ;; esac
 done
 for s in 'Inbox cards are filled by `opsx coordinate`' \

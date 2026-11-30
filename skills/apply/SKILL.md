@@ -41,6 +41,13 @@ Parse `$ARGUMENTS`: `--auto` → autopilot; a PR name → every pending change i
 - Per change: `openspec status --change <name> --json` and `openspec instructions apply --change <name> --json`; read every `contextFiles` entry. `blocked` → skip and report; `all_done` → mark `done` in the workplan and move on.
 - Read `kind` from `openspec/changes/<name>/.openspec.yaml` (set at dispatch, confirmed by propose). Missing → treat as `dev` and say so.
 
+### 2a. Check main for merged work on the same files
+
+Do this on the card's branch before writing any test or code for it, and before step 2b: its merge moves the branch point to the newest main, after which there is nothing left to compare. Run `git fetch <primary remote> main` (the remote the `pr` skill's step 1 picks; when the fetch is denied or fails, say so and go on with the local ref), then `opsx overlap <name> --repo <主 checkout absolute path>`. It prints one line `<sha>\t<subject>\t<shared files>` for every commit merged into main after the branch point that touches a file the card's tasks.md names or the branch already changed. Someone may have fixed the same thing in the meantime, and finding out at the merge conflict wastes the whole card.
+
+- It prints nothing: carry on, no gate.
+- It prints lines: write a `type: decision` gate in gates.md with the output pasted in, asking whether to carry on as planned or stop and narrow the scope. Recommend carrying on when the only shared file is one that many changes touch (a `SKILL.md`, say) and the commit subjects are about something else; recommend narrowing when a commit's subject describes this card's problem. Keep working on what does not depend on the answer.
+
 ### 2b. Merge main when every dependency is in
 
 Do this on the card's branch before writing any test or code for it. Run `opsx deps <name> --repo <主 checkout absolute path>`: it prints one line `<dependency>\t<merged|archived|open>` for each workplan dependency of the card (its PR's `depends-on` plus its feature's `depends-on`), with the same check `opsx coordinate` uses before it dispatches the card. The branch may have been cut when the card was proposed, before its dependencies merged, so without this step the card starts without their code.

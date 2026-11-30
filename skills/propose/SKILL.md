@@ -153,6 +153,11 @@ Give a change its own PR only when it both ships on its own and must be reviewed
 openspec status --change "<name>"
 ```
 
+Then check whether main already holds the same work: run `git fetch <primary remote> main` (the remote the `pr` skill's step 1 picks; when the fetch is denied or fails, say so and go on with the local ref), then `opsx overlap <name> --repo <主 checkout absolute path>`. It prints one line `<sha>\t<subject>\t<shared files>` for every commit merged into main since the card's branch point (or its `created` date when it has no branch yet) that touches a file the new tasks.md names.
+
+- It prints nothing: carry on, no gate.
+- It prints lines: write a `type: decision` gate in gates.md with the output pasted in, asking whether to carry on as planned or stop and narrow the scope. Recommend carrying on when the only shared file is one that many changes touch (a `SKILL.md`, say) and the commit subjects are about something else; recommend narrowing when a commit's subject describes this card's problem.
+
 ### 6b. Release the pane for a card that stops at propose
 
 Every card whose inbox.md `## 派工指示` has 「做到 propose 完成就停」 takes this step, whatever its priority, including a card the coordinator filled from the inbox; it replaces the Output section's hand-over. Such a card was dispatched only to get it proposed, and `opsx coordinate` dispatches its apply later in a fresh pane, ranked by priority and held by the same slot limits as every other 待指派 card. So once the artifacts are written and `opsx check <name>` prints nothing, run `opsx release <name>` and stop: 不接 apply, and open no gate asking whether to dispatch it. The release marks the dispatch entry so that the Stop hook lets this pane stop, `opsx reap` closes it once the agent is idle, and the board puts the card back in 待指派. Continuing to apply here would hold a pane the coordinator did not budget for; running `opsx stop` instead would mark the card as stopped by a human, and the coordinator never dispatches it again.

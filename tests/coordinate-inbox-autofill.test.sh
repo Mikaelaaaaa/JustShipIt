@@ -160,22 +160,24 @@ reset
 cards "[$(inbox ia P1 2026-11-20 '""')]"
 round || fail "記號空字串 rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "記號是空字串的卡不補：$(cat "$OPSX_FAKE_LOG")"
-# 沒蓋章的 P0/P1 收件匣卡通知 lead 去蓋（lead 職責 6）：P2 與蓋過的不算，同一組卡只通知一次，多一張再通知
+# 沒蓋章的收件匣卡通知 lead 去蓋（lead 職責 6）：P0、P1、P2 都算，蓋過的不算，同一組卡只通知一次，多一張再通知
+# （propose-done-to-queue/subs/dedup-merged-scope：去重候選含 P2，通知跟著涵蓋 P2）
 reset
 cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ic P2 2026-11-20 null),$(inbox id P1)]"
 round || fail "沒蓋章 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 2 張沒蓋章')" 1 "沒蓋章的 P0/P1 通知 lead 一次：$(cat "$OPSX_FAKE_LOG")"
-grep '收件匣有 2 張沒蓋章' "$OPSX_FAKE_LOG" | grep 'demo/ia' | grep -q 'demo/ib' || fail "通知要列出卡名：$(cat "$OPSX_FAKE_LOG")"
-grep '收件匣有' "$OPSX_FAKE_LOG" | grep -q 'demo/ic' && fail "P2 不列：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '收件匣有 3 張沒蓋章')" 1 "沒蓋章的 P0/P1/P2 通知 lead 一次：$(cat "$OPSX_FAKE_LOG")"
+grep '收件匣有 3 張沒蓋章' "$OPSX_FAKE_LOG" | grep 'demo/ia' | grep 'demo/ib' | grep -q 'demo/ic' || fail "通知要列出卡名，P2 也列：$(cat "$OPSX_FAKE_LOG")"
+grep '收件匣有' "$OPSX_FAKE_LOG" | grep -q 'demo/id' && fail "蓋過的不列：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ic ')" 0 "沒蓋章的 P2 只通知、不補：$(cat "$OPSX_FAKE_LOG")"
 round || fail "沒蓋章第二輪 rc: $(cat "$FX/out")"
 assert_eq "$(count '收件匣有')" 0 "同一組卡不再通知：$(cat "$OPSX_FAKE_LOG")"
-cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ie P1 2026-11-21 null)]"
+cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ic P2 2026-11-20 null),$(inbox ie P1 2026-11-21 null)]"
 round || fail "多一張 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 3 張沒蓋章')" 1 "多一張沒蓋章再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '收件匣有 4 張沒蓋章')" 1 "多一張沒蓋章再通知：$(cat "$OPSX_FAKE_LOG")"
 # 變回先前送過的那一組：組合又變了，再通知（D50）
 cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ic P2 2026-11-20 null),$(inbox id P1)]"
 round || fail "變回舊組合 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 2 張沒蓋章')" 1 "變回先前的組合也要再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '收件匣有 3 張沒蓋章')" 1 "變回先前的組合也要再通知：$(cat "$OPSX_FAKE_LOG")"
 # 卡名不是合法 agent 名的卡蓋了章也補不了，不列進沒蓋章，只記 log（D18）
 reset
 cards "[$(inbox ia P1 2026-11-20 null),$(inbox Rbad P1 2026-11-20 null)]"

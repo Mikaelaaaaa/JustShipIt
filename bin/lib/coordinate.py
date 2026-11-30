@@ -1638,13 +1638,16 @@ class Round:
             if c["section"] != "收件匣" or stops_at_propose(c) or key in self.dispatch_file:
                 continue
             got = self.level(top, c["slug"])
-            if "error" in got or got["level"] == "P2":
+            if "error" in got:
                 continue
             if not AGENT_NAME.match(c["slug"]):
                 self.log("-- %s 不是合法的 agent 名，不補" % key)
                 continue
+            # 去重候選含 P2（dedup.py candidates），沒蓋章的通知也要涵蓋 P2；補卡仍只補 P0/P1
             if not c["dedup_checked"]:
                 unstamped.append(key)
+                continue
+            if got["level"] == "P2":
                 continue
             # since 是 null 的卡排在同等級最後面：沒日期的卡不搶先
             picks.append(((priority.LEVELS.index(got["level"]), c["since"] is None, c["since"] or "", c["slug"]), i, c))

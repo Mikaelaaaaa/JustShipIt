@@ -103,4 +103,10 @@ hasnt 'dispatch-<name>' "$P"
 CONT="$OPSX_ROOT/references/continue.md"
 hasnt 'still opens its gate for a P2 card' "$CONT"
 grep -F '做到 propose 完成就停' "$CONT" | grep -F 'whatever its priority' | grep -qF 'opsx release' || fail "continue.md 要有一句說做到 propose 完成就停的卡不分等級 propose 完跑 opsx release 就停"
+
+# --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：propose 第 6 步跑 opsx overlap ---
+S6="$FX/s6"; sec "$P" "### 6. " > "$S6"; [ -s "$S6" ] || fail "propose 少第 6 步"
+for k in 'opsx overlap <name> --repo' 'type: decision'; do has "$k" "$S6"; done
+# 反例：沒有輸出照常往下，不開 gate
+has 'prints nothing: carry on, no gate' "$S6"
 echo ok
