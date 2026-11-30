@@ -12,7 +12,7 @@ opsx_chain() {
   [ -n "$top" ] || die "chain: 不在 git repo 裡，或給 --repo"
   top="$(cd "$top" && pwd -P)"
   local repo rows; repo="$(basename "$top")"
-  # --unclaimed：只讀，印被拆的原卡 split_into 裡沒人接的主 change（名字<TAB>還沒合的依賴），explore 照它寫 dispatch gate
+  # --unclaimed：只讀，印被拆的原卡 split_into 與 split_off 裡沒人接的主 change（名字<TAB>還沒合的依賴），explore 照它寫 dispatch gate
   if [ -n "$unclaimed" ]; then "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" unclaimed "$top" "$repo" "$slug" "$OPSX_STATE_DIR/dispatch.json"; return; fi
   rows="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" children "$top" "$repo" "$slug" "$OPSX_STATE_DIR/dispatch.json")" || exit 2
 
