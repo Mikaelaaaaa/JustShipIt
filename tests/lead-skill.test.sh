@@ -255,6 +255,9 @@ done
 # 看板沒在跑、回舊格式、逾時都改跑 opsx collect（specs/opsx-lead「看板沒在跑改用 opsx collect」「看板回舊格式」）
 case "$BOARD" in *'When the board is down, `/api/collect` does not answer 200, the curl times out, or the reply has no `coordinator_stale` key or a card without `section` (a board started from an older checkout), run `opsx collect`'*) ;;
   *) fail "讀看板與 CI 段缺 Board down 的觸發條件整句" ;; esac
+# 改跑 opsx collect 時回報要說資料不是來自看板（specs/opsx-lead「看板沒在跑改用 opsx collect」，D12）
+case "$BOARD" in *'When you used `opsx collect`, add the line 看板資料改用 opsx collect：<原因> to block ①'*) ;;
+  *) fail "讀看板與 CI 段缺改用 opsx collect 時的提示行" ;; esac
 # 看板讀不到（specs/opsx-lead「看板和 opsx collect 都失敗」「curl 被沙盒擋」）：兩半句都要在
 for s in 'A curl the sandbox refuses counts as the board being down; it is not a gate.' \
   'When `opsx collect` fails too, list 看板資料讀不到 in block ① with the last lines of its stderr and the time of the last `== 結束` line in `$OPSX_STATE_DIR/coordinator.log`' \
