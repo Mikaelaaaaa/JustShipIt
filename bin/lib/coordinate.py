@@ -1557,7 +1557,7 @@ class Round:
                 continue
             elif c["dispatch"]:
                 continue   # collect 認為已派出（條目沒停、沒放掉）：還在 explore／grill／propose 的卡也分到待指派，opsx dispatch 會拒
-            if not (discuss or requeued or os.path.isfile(os.path.join(c["path"], "tasks.md"))) or c["mr"]:
+            if never_dispatched(entry, parked, os.path.isfile(os.path.join(c["path"], "tasks.md")), discuss, c["mr"]):
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
             # 放掉後 worktree 還在的補卡也一樣，分支還 checkout 在那棵 worktree
@@ -2013,6 +2013,13 @@ def human_stopped(entry, parked):
 def coordinate_stopped(entry):
     """協調者停、等重派的條目：opsx stop --by coordinate 或 mark_stopped 停的，還沒放掉。"""
     return bool(entry) and entry.get("mode") == "stopped" and entry.get("stopped_by") == "coordinate" and not entry.get("released_at")
+
+
+def never_dispatched(entry, parked, has_tasks, discuss, has_mr):
+    """dispatch_new 不管站別都跳過的卡：人停、有 MR、沒有 tasks.md 又不是討論卡也不是協調者停等重派的（D27）。
+    opsx dispatch --queue 遇滿額用它決定退出 4 還是排進待指派。"""
+    requeued = not parked and coordinate_stopped(entry)
+    return human_stopped(entry, parked) or bool(has_mr) or not (discuss or requeued or has_tasks)
 
 
 def mark_pane_closed(d, key, at):
