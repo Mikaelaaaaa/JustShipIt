@@ -232,7 +232,7 @@ BOARD="$(awk '/^## 讀看板與 CI/{f=1;next} f&&/^## /{exit} f' "$F")"
 n_board="$(heading_of '## 讀看板與 CI')"
 [ -n "$n_board" ] && [ "$n_board" -gt "$n_duties" ] && [ "$n_board" -lt "$n_ask" ] \
   || fail "「## 讀看板與 CI」要在 ## Duties（${n_duties}）與 ## 怎麼問 gate（${n_ask}）之間，現在在 ${n_board:-沒有}"
-for s in 'GET http://127.0.0.1:<port>/api/collect' 'X-Opsx-Token' '$OPSX_STATE_DIR/board-token' \
+for s in 'GET http://127.0.0.1:<port>/api/collect' 'X-Opsx-Token' \
   '`section`' '`hold`' \
   'Never count a column from status.json' '絕不合併' '不代答'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
@@ -250,6 +250,8 @@ for s in 'first ask `http://127.0.0.1:8791/healthz` without the token and with `
   'When it does not, try the port in the name of each `$OPSX_STATE_DIR/board-<port>.pid` file the same way (the file holds the server'"'"'s pid, not the port)' \
   'When none answers as opsx-board, the board is down.' \
   'Try those ports from smallest to largest and use the first that answers as opsx-board.' \
+  'Write the header as `-H "X-Opsx-Token: $(cat ~/.local/state/opsx/board-token)"` exactly; never expand, print or paste the token'"'"'s value into a command, a gate or a file.' \
+  'When `/api/collect` answers 401, the token was refused: run `opsx collect` all the same, and the line in block ① reads 看板 token 被拒（401），改讀 opsx collect, never a silent fallback.' \
   'The numbers on block ③'"'"'s title line come from the board data'"'"'s `progress.<repo>` fields `remaining`, `mergeable`, `testing`, `developing`, `waiting_on_you` and `not_dispatched`, never from mapping `section` yourself.' \
   'with `--max-time 30`'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
