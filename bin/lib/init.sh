@@ -353,12 +353,12 @@ init_repo() {
 
   # git 端 commit 閘門：git 2.54 以下只跑 hooks 目錄裡的 hook 檔，所以裝檔案；
   # 位置已屬於別人（如 husky）時才改寫 git 設定 hook.opsx.*。git 用 shell 跑 command，路徑要包引號
+  # hook 檔含本機絕對路徑，只放進 .git 底下：放在工作區會被 commit 給別人，放在全域目錄會改到每個 repo
   local hook_cmd="bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'"
-  local hooks_dir; hooks_dir="$(git -C "$top" rev-parse --git-path hooks)"
-  case "$hooks_dir" in /*) ;; *) hooks_dir="$top/$hooks_dir" ;; esac
+  local hooks_dir; hooks_dir="$(git -C "$top" rev-parse --path-format=absolute --git-path hooks)"
   local slot="$hooks_dir/prepare-commit-msg"
   local content; content="$(printf '#!/bin/sh\n# opsx git-prepare-commit-msg\nexec %s "$@"' "$hook_cmd")"
-  if { [ -n "$(git -C "$top" config --get core.hooksPath)" ] && [ ! -d "$hooks_dir" ]; } \
+  if [ "${hooks_dir#"$common"/}" = "$hooks_dir" ] \
     || { [ -e "$slot" ] && ! grep -qxF '# opsx git-prepare-commit-msg' "$slot"; }; then
     if [ "$(git -C "$top" config --get hook.opsx.event)" = prepare-commit-msg ] && [ "$(git -C "$top" config --get hook.opsx.command)" = "$hook_cmd" ]; then
       say "init: hook.opsx 已有"
@@ -367,19 +367,29 @@ init_repo() {
       git -C "$top" config hook.opsx.command "$hook_cmd"
       say "init: git 端 commit 閘門寫進 git 設定（hook.opsx.event、hook.opsx.command）"
     fi
-    warn "init: $slot 已被別的 hook 佔住（或 core.hooksPath 指的目錄不存在），閘門改寫進 git 設定 hook.opsx.*；git 2.54 以下不會跑"
+    warn "init: $slot 已被別的 hook 佔住（或 hooks 目錄不在 $common 底下），閘門改寫進 git 設定 hook.opsx.*；git 2.54 以下不會跑"
   else
+    mkdir -p "$hooks_dir" 2>/dev/null || die "init: 建不了 git hooks 目錄 ${hooks_dir}"
     if [ -e "$slot" ] && [ "$(cat "$slot")" = "$content" ]; then
       say "init: git 端 commit 閘門已有（${slot}）"
+      if [ ! -x "$slot" ]; then
+        chmod +x "$slot" || die "init: 補不上 git 端 commit 閘門 hook 檔的執行權限 ${slot}"
+        say "init: 補上 $slot 的執行權限"
+      fi
     else
-      printf '%s\n' "$content" > "$slot" 2>/dev/null || die "init: 寫不進 git 端 commit 閘門 hook 檔 ${slot}（目錄不存在或沒有寫入權限）"
+      # 2>/dev/null 要放在 > 前面，重導向本身失敗時的 bash 錯誤才會被吞掉，只留 die 的訊息
+      printf '%s\n' "$content" 2>/dev/null > "$slot" || die "init: 寫不進 git 端 commit 閘門 hook 檔 ${slot}（沒有寫入權限）"
       chmod +x "$slot" || die "init: 寫不進 git 端 commit 閘門 hook 檔 ${slot}（chmod +x 失敗）"
       say "init: git 端 commit 閘門裝進 $slot"
     fi
-    if [ -n "$(git -C "$top" config --get-regexp '^hook\.opsx\.')" ]; then
-      git -C "$top" config --remove-section hook.opsx
-      say "init: 移除舊的 git 設定 hook.opsx.*（閘門改由 hook 檔負責）"
-    fi
+    # 只動 local 的這兩個 key：全域的 hook.opsx 不歸這個 repo 管，同一節裡使用者自己的 key 也留著
+    local key
+    for key in event command; do
+      if [ -n "$(git -C "$top" config --local --get "hook.opsx.$key")" ]; then
+        git -C "$top" config --local --unset "hook.opsx.$key"
+        say "init: 移除舊的 git 設定 hook.opsx.${key}（閘門改由 hook 檔負責）"
+      fi
+    done
   fi
 
   register_source "$top" "$name"

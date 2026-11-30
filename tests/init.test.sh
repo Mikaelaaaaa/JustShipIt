@@ -96,14 +96,55 @@ cat "$FX/hook-missing" > "$FR/.git/hooks/prepare-commit-msg"
 ( cd "$FR" && env -u OPSX_CARD -u CLAUDECODE git commit -q -m x ) >/dev/null 2>&1; rc=$?
 [ $rc -ne 0 ] || fail "hook 檔指的腳本不見時 commit 要失敗"
 assert_eq "$(git -C "$FR" rev-parse HEAD)" "$h" "hook 檔指的腳本不見時 HEAD 不變"
+# 帶標記但路徑過期的 hook 檔：重跑 init 改寫回目前的腳本路徑，不當成被佔
+out="$(cd "$FR" && opsx init 2>&1)" || fail "hookfile repo 重跑 init 失敗：$out"
+assert_grep "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh' \"\$@\"" "$FR/.git/hooks/prepare-commit-msg"
+assert_not_grep "$FX/no-such-hook.sh" "$FR/.git/hooks/prepare-commit-msg"
+case "$out" in *"git 2.54 以下不會跑"*) fail "帶 opsx 標記的檔不算被佔：$out" ;; esac
+assert_eq "$(git -C "$FR" config --get-regexp '^hook\.opsx\.')" "" "改寫標記檔時不寫 hook.opsx.*"
+# 內容相同但不可執行：重跑 init 補上執行權限
+chmod -x "$FR/.git/hooks/prepare-commit-msg"
+out="$(cd "$FR" && opsx init 2>&1)" || fail "hookfile repo 再跑 init 失敗：$out"
+[ -x "$FR/.git/hooks/prepare-commit-msg" ] || fail "內容相同但不可執行時重跑 init 要補上執行權限"
+
+# --- git 端閘門：.git/hooks 不存在（git init --template= 用了沒有 hooks/ 的模板）→ 先建目錄再寫 ---
+NH="$(mk_repo hooksgone)"; rm -r "$NH/.git/hooks"
+out="$(cd "$NH" && opsx init 2>&1)"; rc=$?
+assert_eq "$rc" 0 "沒有 .git/hooks 時 init 要成功：$out"
+[ -x "$NH/.git/hooks/prepare-commit-msg" ] || fail "沒有 .git/hooks 時要建目錄並裝 hook 檔"
+case "$out" in *"No such file or directory"*) fail "不能漏出 bash 的原始錯誤：$out" ;; esac
+
+# --- git 端閘門：hooks 目錄不在 .git 底下（工作區的 .githooks、全域設定的目錄）→ 不寫檔，寫 hook.opsx.* 並警告 ---
+GK="$(mk_repo githooks)"; mkdir -p "$GK/.githooks"; printf '#!/bin/sh\n' > "$GK/.githooks/pre-commit"
+git -C "$GK" config core.hooksPath .githooks
+out="$(cd "$GK" && opsx init 2>&1)" || fail "githooks repo init 失敗：$out"
+assert_no_file "$GK/.githooks/prepare-commit-msg"
+assert_eq "$(git -C "$GK" config --get hook.opsx.event)" prepare-commit-msg "工作區的 hooks 目錄要當被佔，寫 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail "工作區的 hooks 目錄要警告舊版 git 不跑：$out" ;; esac
+GG="$(mk_repo globalhooks)"; mkdir -p "$FX/global-hooks"
+printf '[core]\n\thooksPath = %s\n' "$FX/global-hooks" > "$FX/gitconfig-hooks"
+out="$(cd "$GG" && GIT_CONFIG_GLOBAL="$FX/gitconfig-hooks" opsx init 2>&1)" || fail "globalhooks repo init 失敗：$out"
+assert_no_file "$FX/global-hooks/prepare-commit-msg"
+assert_eq "$(git -C "$GG" config --local --get hook.opsx.event)" prepare-commit-msg "全域的 hooks 目錄要當被佔，寫 local 的 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail "全域的 hooks 目錄要警告舊版 git 不跑：$out" ;; esac
+
+# --- git 端閘門：hook.opsx.* 只在全域設定 → init 照常完成、登記 source，不動全域設定檔 ---
+GO="$(mk_repo globalopsx https://github.com/x/globalopsx.git)"
+printf '[hook "opsx"]\n\tevent = prepare-commit-msg\n\tcommand = bash x\n' > "$FX/gitconfig-opsx"
+gbefore="$(cat "$FX/gitconfig-opsx")"
+out="$(cd "$GO" && GIT_CONFIG_GLOBAL="$FX/gitconfig-opsx" opsx init 2>&1)"; assert_eq "$?" 0 "hook.opsx 只在全域時 init 要成功：$out"
+assert_grep 'repo = "globalopsx"' "$OPSX_STATE_DIR/sources.toml"
+assert_eq "$(cat "$FX/gitconfig-opsx")" "$gbefore" "init 不動全域設定檔"
 
 # --- git 端閘門：舊的 hook.opsx 設定遷移成 hook 檔 ---
 MG="$(mk_repo hookmigrate)"
 git -C "$MG" config hook.opsx.event prepare-commit-msg
 git -C "$MG" config hook.opsx.command "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'"
+git -C "$MG" config hook.opsx.foo bar
 ( cd "$MG" && opsx init >/dev/null 2>&1 ) || fail "hookmigrate repo init 失敗"
 assert_grep "# opsx git-prepare-commit-msg" "$MG/.git/hooks/prepare-commit-msg"
-assert_eq "$(git -C "$MG" config --get-regexp '^hook\.opsx\.')" "" "裝了 hook 檔要刪掉舊的 hook.opsx.*"
+assert_eq "$(git -C "$MG" config --get hook.opsx.event)$(git -C "$MG" config --get hook.opsx.command)" "" "裝了 hook 檔要刪掉舊的 hook.opsx.event 與 command"
+assert_eq "$(git -C "$MG" config --get hook.opsx.foo)" bar "同一節使用者自己的 key 要保留"
 
 # --- git 端閘門：core.hooksPath 指的目錄不存在 → 不建目錄，寫 hook.opsx.* 並警告 ---
 MD="$(mk_repo hookdirmissing)"
