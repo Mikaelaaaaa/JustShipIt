@@ -225,6 +225,7 @@ printf '%s\n' "$stray" > "$pidf3"
 out="$(OPSX_BOARD_PORT="$port3" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "pid 不符時 stop --board 殺了無關程式（pid ${stray}）"
 assert_no_file "$pidf3"
+case "$out" in *"port 上的看板 server 是 pid ${pidC}，不是 pid 檔的 ${stray}，沒有 kill"*) ;; *) fail "pid 不符時要說 port 上的看板是 pid ${pidC}（design D15）：$out";; esac
 kill "$stray" "$pidC"
 # --- stop --board：port 上有程式接連線但 healthz 逾時沒回 → 不殺、pid 檔留著（design D10）---
 port9=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
@@ -308,6 +309,44 @@ printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port13.pid"
 out="$(OPSX_BOARD_PORT="$port13" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board app 不符: $out"
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 的 app 不是 opsx-board 時不該 kill pid ${stray}"
 kill "$fake" "$stray"
+# --- open-board：前幾次 healthz 有回、到停 port 上 server 那步才不回 → 不跑 kill noanswer，報起不來（design D16）---
+# 假 server 回前 N 個連線（含下面等它起來的那一次），之後只接不回
+cat > "$FX/fading.py" <<'PY'
+import os, socket, sys
+port, answers = int(sys.argv[1]), int(sys.argv[2])
+body = ('{"ok": true, "app": "opsx-board", "pid": %d}' % os.getpid()).encode()
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", port)); s.listen(5)
+held, n = [], 0
+while True:
+    c, _ = s.accept()
+    n += 1
+    if n > answers:
+        held.append(c)
+        continue
+    try:
+        c.recv(4096)
+        c.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+    except OSError:
+        pass
+    c.close()
+PY
+assert_file "$OPSX_STATE_DIR/board-token"
+port14=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+# 1 次等它起來，open-board 再問 4 次（alive、舊版、沒回應、pid 比對），第 5 次是停 port 上 server 那步
+fading="$(python3 -I "$FX/fading.py" "$port14" 5 >/dev/null 2>&1 & echo $!)"
+echo "$fading" > "$FX/kill-fading.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port14") 2>/dev/null && break; sleep 0.1; done
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port14.pid"
+: > "$FX/open.log"
+err="$(OPSX_BOARD_PORT="$port14" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "停 server 那步沒回應時 open-board 要回 1: $err"
+case "$err" in *"pid noanswer"*) fail "不該把 noanswer 當 pid 去 kill：$err";; esac
+case "$err" in *"server 起不來"*) ;; *) fail "停 server 那步沒回應時要報起不來：$err";; esac
+kill -0 "$fading" 2>/dev/null || fail "不回應的程式不該被 open-board 停掉（pid ${fading}）"
+assert_eq "$(cat "$FX/open.log")" "" "停 server 那步沒回應時不開瀏覽器"
+kill "$fading" "$stray"; rm -f "$OPSX_STATE_DIR/board-$port14.pid"
 # --- 舊版留下的單一 board.pid：只刪檔，不殺它記的 pid ---
 legacy="$(sleep 60 >/dev/null 2>&1 & echo $!)"   # 在子 shell 起，行程不是本 shell 的子行程：被 kill 後不留 zombie，kill -0 才分得出死活
 printf '%s\n' "$legacy" > "$OPSX_STATE_DIR/board.pid"
@@ -383,6 +422,10 @@ case "$err" in *"舊版 opsx server"*"lsof -tiTCP:$port5 -sTCP:LISTEN"*) ;; *) f
 kill -0 "$legacy_srv" 2>/dev/null || fail "pidfile 指到的舊版 server 不該被 open-board 停掉（pid ${legacy_srv}）"
 assert_eq "$(cat "$OPSX_STATE_DIR/board-$port5.pid")" "$legacy_srv" "舊版占著時 pidfile 不動"
 assert_eq "$(cat "$FX/open.log")" "" "pidfile 指到舊版也不開瀏覽器"
+# stop --board 遇到舊版：不殺，給停掉它的指令（design D15）
+out="$(OPSX_BOARD_PORT="$port5" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 遇舊版: $out"
+case "$out" in *"舊版"*"lsof -tiTCP:$port5 -sTCP:LISTEN"*) ;; *) fail "stop --board 遇舊版要說是舊版並給停掉它的指令：$out";; esac
+kill -0 "$legacy_srv" 2>/dev/null || fail "stop --board 不該停掉舊版 server（pid ${legacy_srv}）"
 kill "$legacy_srv"
 # --- 停不掉、5 秒內沒停：回 1、印 board.log 尾巴、不開瀏覽器 ---
 # 假 opsx server：healthz 回 argv[2] 給的 pid（self 是自己的 pid），而且不理 SIGTERM

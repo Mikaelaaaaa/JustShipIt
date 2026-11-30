@@ -30,6 +30,11 @@ fail_log() { # fail_log <訊息>：起 server 這段的失敗都退出 1，附 b
   echo "opsx board: $1，看 ${logfile}" >&2; tail -n 20 "$logfile" >&2 || true; exit 1
 }
 
+noanswer_exit() { # 有人在聽卻不回 healthz：可能是卡住的自家 server，跟 opsx stop --board 一樣不 kill、pid 檔留著
+  [ -z "$pid" ] || echo "opsx board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著" >&2
+  fail_log "server 起不來（port ${port} 有程式在聽但 healthz 沒回應）"
+}
+
 alive() { # 回 healthz 的是 pidfile 那支、token 檔還在（token 被刪就重起，不然新 tab 永遠 401）
   local pid; pid="$(cat "$pidfile" 2>/dev/null || true)"
   [ -n "$pid" ] && [ -s "$state/board-token" ] && [ "$(health)" = "$pid" ]
@@ -46,16 +51,13 @@ if ! alive; then
   fi
   # pidfile 的 pid 只在 healthz 回的就是它時才是自己的 server（下面停 port 上的 opsx server 那步會停它）；不是就不 kill，pid 可能被別的程式重用
   pid="$(cat "$pidfile" 2>/dev/null || true)"
-  # 有人在聽卻不回 healthz：可能是卡住的自家 server，跟 opsx stop --board 一樣不 kill、pid 檔留著
-  if [ "$(health)" = noanswer ]; then
-    [ -z "$pid" ] || echo "opsx board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著" >&2
-    fail_log "server 起不來（port ${port} 有程式在聽但 healthz 沒回應）"
-  fi
+  [ "$(health)" != noanswer ] || noanswer_exit
   [ -z "$pid" ] || [ "$(health)" = "$pid" ] || echo "opsx board: pid $pid 不是本 port 的看板 server，沒有 kill" >&2
-  rm -f "$pidfile"
   # port 上還有別支 opsx server（pidfile 沒記到，或剛 kill 還沒退）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
   other="$(health)"
-  [ -z "$other" ] || kill "$other" || fail_log "停不掉 port ${port} 上的 opsx server（pid ${other}）"
+  [ "$other" != noanswer ] || noanswer_exit
+  rm -f "$pidfile"
+  if [[ "$other" =~ ^[0-9]+$ ]]; then kill "$other" || fail_log "停不掉 port ${port} 上的 opsx server（pid ${other}）"; fi
   for _ in $(seq 1 50); do [ -z "$(health)" ] && break; sleep 0.1; done
   [ -z "$(health)" ] || fail_log "port ${port} 上的 opsx server 5 秒內沒停"
   ( trap '' HUP; exec python3 -I "$root/herdr-board/server.py" --port "$port" --state "$state" ) </dev/null >>"$logfile" 2>&1 &

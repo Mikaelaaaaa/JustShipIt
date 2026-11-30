@@ -74,6 +74,10 @@ stop_board() {
     elif [ "$health" = noanswer ]; then
       # 可能是卡住的自家 server：pid 檔留著，之後還找得到它
       say "stop --board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著（${pidfile##*/}）"
+    elif [[ "$health" =~ ^[0-9]+$ ]]; then
+      say "stop --board: port 上的看板 server 是 pid ${health}，不是 pid 檔的 ${pid:-?}，沒有 kill，只清 ${pidfile##*/}"; rm -f "$pidfile"
+    elif [ "$health" = legacy ]; then
+      say "stop --board: port ${port} 上是不回 pid 的舊版 opsx server，沒有 kill，要停它：kill \$(lsof -tiTCP:${port} -sTCP:LISTEN)；只清 ${pidfile##*/}"; rm -f "$pidfile"
     else
       say "stop --board: 沒有 kill pid ${pid:-?}（不是本 port 的看板 server），只清 ${pidfile##*/}"; rm -f "$pidfile"
     fi
