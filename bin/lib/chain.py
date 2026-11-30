@@ -244,7 +244,8 @@ def feature_waits(features: list, prs: list) -> dict:
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
     """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
     每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。
-    不在 workplan（或沒有 workplan.yaml）的：已歸檔不列；沒有卡目錄算 split_into／split_off 寫錯、exit；其餘照列、依賴欄空、stderr 警告。"""
+    已歸檔（含被捨棄）的一律不列。名字是 PR 名或 PR 底下的 change 名都算在 workplan，依賴取那個 PR 的。
+    不在 workplan（或沒有 workplan.yaml）的：沒有卡目錄算 split_into／split_off 寫錯、exit；其餘照列、依賴欄空、stderr 警告。"""
     split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
     if not split:
         return []
@@ -256,10 +257,10 @@ def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
     waits = feature_waits(features, prs)
     out = []
     for name in split:
-        pr = next((p for p in prs if p.get("name") == name), None)
+        if is_archived(top, name):
+            continue
+        pr = find_pr(prs, name)
         if pr is None:
-            if is_archived(top, name):
-                continue
             if not os.path.isdir(os.path.join(top, "openspec", "changes", name)):
                 sys.exit("chain: split_into／split_off 的 %s 沒有卡目錄、也沒歸檔，先修 %s 的 split_into／split_off" % (name, card))
         elif pr.get("status") == "merged":
@@ -274,7 +275,7 @@ def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
             out.append((name, ""))
             continue
         deps = [d for d in pr.get("depends-on") or [] if status.get(d) != "merged"]
-        out.append((name, ",".join(deps + [d for d in waits.get(name, []) if d not in deps])))
+        out.append((name, ",".join(deps + [d for d in waits.get(pr.get("name"), []) if d not in deps])))
     return out
 
 

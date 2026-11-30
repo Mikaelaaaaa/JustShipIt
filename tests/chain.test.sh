@@ -640,6 +640,51 @@ grep -qF "workplan 沒有 x1，依賴不明" "$FX/err" || fail "stderr 要有 x1
 mv "$FX/wp-x1.moved" "$R6/openspec/workplan.yaml"
 rm -rf "$R6/openspec/changes/x1"
 
+# 在不在 workplan 也認 PR 底下的 change 名（D5）；在 workplan 裡但已歸檔的不印（D6）
+cp "$R6/openspec/workplan.yaml" "$FX/wp-d5.saved"
+cat > "$R6/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: f9
+    prs:
+      - name: m1
+        branch: fix/m1/mikaela
+        status: pending
+        depends-on: []
+        changes:
+          - name: m1
+            status: pending
+      - name: p9
+        branch: fix/p9/mikaela
+        status: pending
+        depends-on: [m1]
+        changes:
+          - name: y1
+            status: pending
+      - name: x2
+        branch: fix/x2/mikaela
+        status: pending
+        depends-on: []
+        changes:
+          - name: x2
+            status: pending
+EOF
+mkdir -p "$R6/openspec/changes/y1"; printf '## 一句話\n\ny1\n' > "$R6/openspec/changes/y1/inbox.md"
+printf -- '---\nsplit_off: y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "change 名 y1：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'y1\tm1')" "PR p9 底下的 change y1 算在 workplan，依賴取 p9 的 m1"
+if grep -qF "workplan 沒有 y1" "$FX/err"; then fail "y1 在 workplan 的 p9 底下，不該警告"; fi
+rm -rf "$R6/openspec/changes/y1"
+mkdir -p "$R6/openspec/changes/archive/2026-11-01-x2"
+printf 'schema: opsx\n' > "$R6/openspec/changes/archive/2026-11-01-x2/.openspec.yaml"
+printf -- '---\nsplit_off: x2\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "在 workplan 已歸檔 x2：$(cat "$FX/err")"
+assert_eq "$out" "" "在 workplan、status pending、已歸檔的 x2 不印"
+printf 'schema: opsx\noutcome: declined\n' > "$R6/openspec/changes/archive/2026-11-01-x2/.openspec.yaml"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "在 workplan 被捨棄 x2：$(cat "$FX/err")"
+assert_eq "$out" "" "在 workplan、status pending、被捨棄歸檔的 x2 不印"
+rm -rf "$R6/openspec/changes/archive/2026-11-01-x2"
+cp "$FX/wp-d5.saved" "$R6/openspec/workplan.yaml"
+
 # --unclaimed 也讀原卡的 split_off（原卡留作主 change，拆出去的新主卡記在這裡），解析規則同 split_into
 printf '{}' > "$J"
 printf -- '---\nsplit_off: m1\n---\n' > "$R6/openspec/changes/c/inbox.md"
