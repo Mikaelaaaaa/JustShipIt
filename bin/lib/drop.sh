@@ -66,7 +66,7 @@ opsx_drop() {
         [ ! -e "$a" ] || [[ "$had"$'\n' == *$'\n'"$a"$'\n'* ]] || left="$left $a"
       done
       [ -n "$left" ] || die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗，或歸檔後卡還在（上面是原因）；$d 已還原成捨棄前的樣子"
-      die "drop: openspec archive $slug 沒把卡搬走（上面是原因）；drop 寫的 .openspec.yaml、inbox.md、decisions.tsv 已還原，但歸檔區留有副本，要手動刪，不刪的話今天再捨棄會撞名：${left# }" ;;
+      die "drop: openspec archive $slug 沒把卡搬走（上面是原因）；drop 寫的 .openspec.yaml、inbox.md、decisions.tsv 已還原，但歸檔區留有副本；歸檔指令可能已刪掉卡目錄裡的其他檔，先把 $d 缺的檔從副本搬回來，再手動刪副本，不刪的話今天再捨棄會撞名：${left# }" ;;
     *) die "drop: 沒有捨棄 $repo/${slug}（上面是原因）" ;;
   esac
   say "drop: $repo/$slug 已捨棄並歸檔"
