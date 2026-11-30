@@ -239,6 +239,14 @@ while True:
 echo "$mute" > "$FX/kill-mute.pid"
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port9") 2>/dev/null && break; sleep 0.1; done
 printf '%s\n' "$mute" > "$OPSX_STATE_DIR/board-$port9.pid"
+# open-board 對同一支卡住的程式也不 kill、pid 檔留著，報起不來（design D12）
+: > "$FX/open.log"
+err="$(OPSX_BOARD_PORT="$port9" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "healthz 逾時時 open-board 要回 1: $err"
+case "$err" in *"healthz 沒回應，沒有 kill pid $mute"*"server 起不來"*) ;; *) fail "open-board 要說 healthz 沒回應、沒有 kill pid ${mute}，並報起不來：$err";; esac
+kill -0 "$mute" 2>/dev/null || fail "healthz 逾時時 open-board 不該 kill pid ${mute}"
+assert_eq "$(cat "$OPSX_STATE_DIR/board-$port9.pid")" "$mute" "healthz 逾時時 open-board 不動 pid 檔"
+assert_eq "$(cat "$FX/open.log")" "" "healthz 逾時時不開瀏覽器"
 out="$(OPSX_BOARD_PORT="$port9" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board healthz 逾時: $out"
 sleep 0.3; kill -0 "$mute" 2>/dev/null || fail "healthz 逾時時 stop --board 不該 kill pid ${mute}"
 assert_file "$OPSX_STATE_DIR/board-$port9.pid"

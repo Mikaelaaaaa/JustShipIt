@@ -22,12 +22,19 @@ url="http://127.0.0.1:${port}/"
 mkdir -p "$state"
 pidfile="$state/board-${port}.pid"; logfile="$state/board.log"
 
-health() { # healthz 回 app opsx-board 時印它的 pid，沒回 pid 的舊版印 legacy；沒回應或不是 opsx-board 什麼都不印
+health() { # healthz 回 app opsx-board 時印它的 pid，沒回 pid 的舊版印 legacy；有人在聽但 1 秒內沒回印 timeout；連不上或不是 opsx-board 什麼都不印
   python3 -I -c '
-import http.client, json, sys, urllib.request
+import http.client, json, sys, urllib.error, urllib.request
 try:
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(sys.argv[1], timeout=1) as r:
         d = json.load(r)
+except TimeoutError:
+    print("timeout")
+    sys.exit(0)
+except urllib.error.URLError as e:
+    if isinstance(e.reason, TimeoutError):
+        print("timeout")
+    sys.exit(0)
 except (OSError, ValueError, http.client.HTTPException):
     sys.exit(0)
 if isinstance(d, dict) and d.get("app") == "opsx-board":
@@ -55,6 +62,11 @@ if ! alive; then
   fi
   # pidfile 的 pid 只在 healthz 回的就是它時才是自己的 server（下面停 port 上的 opsx server 那步會停它）；不是就不 kill，pid 可能被別的程式重用
   pid="$(cat "$pidfile" 2>/dev/null || true)"
+  # 有人在聽卻不回 healthz：可能是卡住的自家 server，跟 opsx stop --board 一樣不 kill、pid 檔留著
+  if [ "$(health)" = timeout ]; then
+    [ -z "$pid" ] || echo "opsx board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著" >&2
+    fail_log "server 起不來（port ${port} 有程式在聽但 healthz 沒回應）"
+  fi
   [ -z "$pid" ] || [ "$(health)" = "$pid" ] || echo "opsx board: pid $pid 不是本 port 的看板 server，沒有 kill" >&2
   rm -f "$pidfile"
   # port 上還有別支 opsx server（pidfile 沒記到，或剛 kill 還沒退）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
