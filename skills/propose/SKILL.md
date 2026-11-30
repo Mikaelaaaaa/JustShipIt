@@ -157,6 +157,7 @@ Then check whether main already holds the same work: run `git fetch <primary rem
 
 - It prints nothing: carry on, no gate.
 - It prints lines: write a `type: decision` gate in gates.md with the output pasted in, asking whether to carry on as planned or stop and narrow the scope. Recommend carrying on when the only shared file is one that many changes touch (a `SKILL.md`, say) and the commit subjects are about something else; recommend narrowing when a commit's subject describes this card's problem.
+- It exits non-zero: stdout is empty then too, so this is not "nothing overlaps". Write a `type: decision` gate with its stderr pasted in, asking whether to carry on without the check or stop until it runs.
 
 ### 6b. Release the pane for a card that stops at propose
 

@@ -107,6 +107,8 @@ grep -F '做到 propose 完成就停' "$CONT" | grep -F 'whatever its priority' 
 # --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：propose 第 6 步跑 opsx overlap ---
 S6="$FX/s6"; sec "$P" "### 6. " > "$S6"; [ -s "$S6" ] || fail "propose 少第 6 步"
 for k in 'opsx overlap <name> --repo' 'type: decision'; do has "$k" "$S6"; done
+# D30：overlap 非 0 退出不是「沒輸出」，要開 gate、貼 stderr
+has 'exits non-zero' "$S6"; has 'stderr' "$S6"
 # 反例：沒有輸出照常往下，不開 gate
 has 'prints nothing: carry on, no gate' "$S6"
 echo ok

@@ -223,6 +223,8 @@ OV="$FX/overlap"
 awk '/^### 2a\. /{on=1;print;next} on && /^#{2,3} /{on=0} on' "$SK" > "$OV"
 [ -s "$OV" ] || fail "section missing: ### 2a."
 for k in 'opsx overlap <name> --repo' 'type: decision' 'before writing any test or code'; do has "$k" "$OV"; done
+# D30：overlap 非 0 退出不是「沒輸出」，要開 gate、貼 stderr
+has 'exits non-zero' "$OV"; has 'stderr' "$OV"
 # 要在 2b 的 merge main 之前：merge 會把分支點移到 main 最新，之後就比不出來
 [ "$(grep -n '^### 2a\. ' "$SK" | cut -d: -f1)" -lt "$(grep -n '^### 2b\. ' "$SK" | cut -d: -f1)" ] || fail "overlap 那一步要在 2b 之前"
 # 反例：沒有輸出照常往下，不開 gate
