@@ -5,7 +5,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 has() { grep -qF -- "$1" "$2" || fail "'$1' not in $2: $(cat "$2")"; }
 lacks() { ! grep -qF -- "$1" "$2" || fail "'$1' should not be in $2: $(cat "$2")"; }
-scan() { (cd "$1" && grep -rlF 'changed to `-`' skills references | sort); }
+scan() { (cd "$1" && grep -rlE '(changed|replaced|converted) (to|with|by) .-.' skills references | sort); }
 
 # 驗收：slug 規則只寫在 adapter（正例）
 assert_eq "$(scan "$OPSX_ROOT")" "references/harness-claude-code.md" "slug 規則抄本"
@@ -16,6 +16,9 @@ cp "$OPSX_ROOT/references/harness-claude-code.md" "$FX/copy/references/"
 echo 'the slug is the workspace path with each `/` and `.` changed to `-`' > "$FX/copy/skills/x/SKILL.md"
 [ "$(scan "$FX/copy")" != "references/harness-claude-code.md" ] || fail "fixture 的抄本沒被掃到"
 scan "$FX/copy" | grep -qxF 'skills/x/SKILL.md' || fail "掃描沒列出 skills/x/SKILL.md: $(scan "$FX/copy")"
+mkdir -p "$FX/copy/skills/y"
+echo 'the slug is the workspace path with each `/` and `.` replaced with `-`' > "$FX/copy/skills/y/SKILL.md"
+scan "$FX/copy" | grep -qxF 'skills/y/SKILL.md' || fail "換句話說的抄本沒被掃到: $(scan "$FX/copy")"
 
 # 驗收：找 transcript 的 skill 指向 adapter 的 Paths 表（正例）
 R1="$FX/reflect-step1"
