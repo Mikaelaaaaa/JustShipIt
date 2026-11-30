@@ -153,11 +153,9 @@ assert_not_fixed 'Every run that pushed regenerates' "$STEP"
 assert_fixed 'a hex sha of 7 or more characters that the MR head starts with' "$STEP"
 assert_not_fixed 'the first 7 characters of the MR head' "$STEP"
 assert_not_fixed 'did not push never regenerate' "$STEP"
-# 步 5 不另寫一次重產，免得同一輪產兩次
 STEP5="$FX/step5"
 awk '/^5\. /{on=1} /^6\. /{on=0} on' "$SK" > "$STEP5"
 [ -s "$STEP5" ] || fail "skills/babysit/SKILL.md 沒有步 5"
-assert_not_fixed 'regenerate the logic map' "$STEP5"
 
 # --- 步 5 push 之前表對上要推的 head（specs/pr-logic-map「push 之前表要對上要推的 head」）---
 python3 -I - "$STEP5" <<'PY' || fail "步 5 的比對不在 push 之前"
@@ -200,6 +198,23 @@ push = text.index("Push with `git push`")
 if not regen < again < push:
     sys.exit("順序：regen=%d again=%d push=%d" % (regen, again, push))
 PY3
+
+# --- R5.1 D13：第二次查 PR 在 undecided 規則之前；R5.3 D16：停止句都在 push 之前 ---
+python3 -I - "$STEP5" <<'PY5' || fail "步 5 第二次查 PR 要在 undecided 規則前，停止句要在 push 前"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+again = text.index("query the PR state once more")
+rule = text.index("run the whole **Logic map, undecided** rule")
+push = text.index("Push with `git push`")
+if not again < rule < push:
+    sys.exit("順序：again=%d rule=%d push=%d" % (again, rule, push))
+for k in ("When step 1b stops at a gate, the merge commit stays local and unpushed", "When that rule opens a gate, the merge commit stays local and unpushed", "After the gate is answered, run step 1b again first"):
+    if not text.index(k) < push:
+        sys.exit("順序：%s" % k)
+PY5
+! grep -qiE '(only|just) (when|if) (the MR has )?auto-merge' "$STEP5" || fail "步 5 不能只在 auto-merge 開著時產表"
+# R5.4 D17：步 1 的過時理由刪掉
+assert_not_fixed 'because its push moved the head' "$ENTRY"
 
 # --- agent-20261126-1119 D1：merge 後引用 apply Test agent 的型別檢查與守門測試規則，不另列觸發條件 ---
 assert_fixed 'run the full suite next, together with the typecheck and guard tests that the "Test agent" section of `../apply/SKILL.md` calls for' "$STEP5"

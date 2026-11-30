@@ -109,6 +109,18 @@ assert_fixed 'When step 1b stops at a gate, stop: do not push and do not open or
 # R3.1 D10：step 4 重產後跑整條 Logic map, undecided 規則，開 gate 就不 push
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP4"
 assert_fixed 'When that rule opens a gate, stop: do not push and do not open or update the MR' "$STEP4"
+# R5.2 D14：停在 1b gate 後，答完先重跑 step 1b
+assert_fixed 'After the gate is answered, run step 1b again first' "$STEP4"
+# R5.3 D16：兩個停止句與重跑句都在 git push 之前；「不看 auto-merge」沒有只在 auto-merge 開著時才做的寫法
+python3 -I - "$STEP4" <<'PY' || fail "步 4 的停止句要在 git push 之前"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+push = text.index("git push -u")
+for k in ("When step 1b stops at a gate, stop: do not push", "When that rule opens a gate, stop: do not push", "After the gate is answered, run step 1b again first"):
+    if not text.index(k) < push:
+        sys.exit("順序：%s" % k)
+PY
+! grep -qiE '(only|just) (when|if) (the MR has )?auto-merge' "$STEP4" || fail "步 4 不能只在 auto-merge 開著時產表"
 
 # --- pr 與 babysit 用同一個段名與輸出路徑（Scenario「段名與路徑一致」）---
 BS="$OPSX_ROOT/skills/babysit/SKILL.md"
