@@ -125,12 +125,25 @@ idle_memo 10; cards "[$(c1 ',"stage":"babysit"')]"
 expect_still "babysit 停在空提示"
 idle_memo 10; cards "[$(c1 ',"stage":"explore"')]"
 expect_still "explore 停在空提示"
-# 用量上限恢復那輪：暫停時顯示過上限，但這輪畫面正常、hold 是等 CI，是健康的 pane
+# 用量上限恢復那輪：暫停時顯示過上限，但這輪畫面正常、或 hold 在等外面，是健康的 pane（兩個條件各缺一個都不算死）
+limit_over() { printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 70)" "$(ago 10)" > "$MEMO"; }
 printf '⏺ x\n%s\n❯ 打到一半\n%s\n' "──────────" "──────────" > "$AR"
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 70)" "$(ago 10)" > "$MEMO"
-cards "[$(c1 ',"hold":"等 CI"')]"
-expect_still "用量上限已過、畫面正常、hold 等 CI"
+limit_over; cards "[$(c1)]"
+expect_still "用量上限已過、畫面正常、hold 等協調者"
+screen dead-empty-prompt.txt
+limit_over; cards "[$(c1 ',"hold":"等 CI"')]"
+expect_still "用量上限已過、停在空提示、hold 等 CI"
 cards "[$(c1)]"
+# 同一輪叫醒過（woken）的 pane 接著會工作：停在空提示滿 10 分鐘也不算死。這裡是補按 Enter 叫醒的
+sed 's/^❯$/❯ 跑完了/' "$SAMPLES/dead-empty-prompt.txt" > "$FX/once"
+export OPSX_TEST_AGENT_READ_ONCE="$FX/once"
+EW='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":null,"last_prompt":"跑完了","last_prompt_at":"'"$(ago 3)"'"}'
+printf '{"demo/c1":%s}' "$EW" > "$DISP"
+idle_memo 10; cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$EW,\"agent_status\":\"idle\"}]"
+expect_still "這輪補按 Enter 叫醒過的 pane"
+assert_eq "$(count '^pane send-keys w5:pAP enter$')" 1 "這輪要先補按 Enter 叫醒它：$(cat "$OPSX_FAKE_LOG")"
+unset OPSX_TEST_AGENT_READ_ONCE
+printf '{"demo/c1":%s}' "$E" > "$DISP"; cards "[$(c1)]"
 
 # --- 共用現有重派的限制：REVIVE_LIMIT、同時上限 ---
 screen dead-login-changed.txt

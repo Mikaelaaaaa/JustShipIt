@@ -47,14 +47,18 @@ rm -f "$MEMO"; cards "[$(w1 '等 CI' 5)]"
 expect_pushes 0 "等 CI 5 分鐘"
 rm -f "$MEMO"; cards "[$(w1 '等 agent 接手' 5)]"
 expect_pushes 0 "等 agent 接手 5 分鐘"
-# 三個時間都沒有：用 dispatch 的 started_at；連它都沒有就不推，記 ??
+# 三個時間都沒有：用 dispatch 的 started_at；連它都沒有就記 ?? 並推協調者一次（D29，去重鍵照舊）
 ES='{"mode":"interactive","agent":"claude","pane":"w5:pW","drive_pid":null,"started_at":"'"$(ago 40)"'"}'
 rm -f "$MEMO"; printf '{"demo/w1":%s}' "$ES" > "$DISP"; cards "[$(w1 等背景工作 null "$ES")]"
 expect_pushes 1 "沒有最後動靜、started_at 40 分鐘前"
 printf '{"demo/w1":%s}' "$E" > "$DISP"
 rm -f "$MEMO"; cards "[$(w1 等背景工作 null)]"
-expect_pushes 0 "沒有任何時間"
+expect_pushes 1 "沒有任何時間、畫面上有在跑的 agent"
+grep -F '[demo/w1] 等待中' "$OPSX_FAKE_LOG" | grep -qF '讀不出最後動靜' || fail "事件要說讀不出最後動靜：$(cat "$OPSX_FAKE_LOG")"
 grep 'demo/w1' "$LOG" | grep -qF '?? ' || fail "沒有任何時間要記 ??：$(cat "$LOG")"
+expect_pushes 0 "沒有任何時間，下一輪同一個 hold 不再推"
+rm -f "$MEMO"; cards "[$(w1 '等 CI' null)]"
+expect_pushes 1 "沒有任何時間、等 CI"
 # 卡離開等待中就清掉鍵，下次再進等待中重新算
 sent 等背景工作
 cards '[{"slug":"w1","stage":"apply","section":"進行中","hold":null,"last_moved_at":null,"dispatch":'"$E"',"agent_status":"working"}]'
@@ -77,6 +81,16 @@ expect_pushes 0 "畫面上有 1 個在跑的 agent、最後動靜 5 分鐘前"
 printf '⏺ 派了 Explore 去找呼叫端\n  Explore(找 dead_reason 的呼叫端) 2\n%s\n❯ \n%s\n' "$BOX" "$BOX" > "$AR"
 rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
 expect_pushes 0 "畫面上有 Explore 在跑、最後動靜 5 分鐘前"
+printf '⏺ Bash(pytest -q)\n  ⎿  Running in the background (↓ to manage)\n%s\n❯ \n%s\n' "$BOX" "$BOX" > "$AR"
+rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
+expect_pushes 0 "畫面上有 running in the background、最後動靜 5 分鐘前"
+# 一般 tool 輸出與回話不是在跑的 agent：只有 subagent 列（名字加 (說明) 再接數字）與 running 字樣才算（D23 收窄）
+for line in '  ⎿  Read 120 lines (ctrl+r to expand)' '⏺ Read 3 files (ctrl+o to expand)' '⏺ Wrote 42 lines to x' \
+            '  ⎿  Running…' '⏺ All 12 tests pass' '⏺ The pipeline is not running yet'; do
+  printf '%s\n%s\n❯ \n%s\n' "$line" "$BOX" "$BOX" > "$AR"
+  rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
+  expect_pushes 1 "畫面上只有「${line}」不算在跑"
+done
 cp "$FX/running.txt" "$AR"
 # 畫面讀不到時驗證不了，不推
 rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"

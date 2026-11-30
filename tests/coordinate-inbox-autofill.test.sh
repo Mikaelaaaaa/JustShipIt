@@ -112,6 +112,23 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch Rbad ')" 0 "slug 不合 agent 名的卡不派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(filled)" 2 "slug 不合 agent 名的卡不算存量，補 2 張：$(cat "$OPSX_FAKE_LOG")"
 
+# ========== 協調者停、等重派的待指派卡照 dispatch_new 的規則算存量；人停的不算（D26） ==========
+CS='{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:c1","drive_pid":null}'
+reset; stock rc1 rc2
+printf '{"demo/rc1":%s,"demo/rc2":%s}' "$CS" "$CS" > "$DISP"
+cards "[$(ready rc1 rc2),$(inboxes ia ib ic)]"
+round || fail "協調者停 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch rc[12] ')" 2 "協調者停的卡 dispatch_new 會派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(filled)" 0 "派不出去的協調者停的卡留在存量，不補：$(cat "$OPSX_FAKE_LOG")"
+unstock
+reset; stock rc1 rc2
+printf '{"demo/rc1":%s,"demo/rc2":%s}' "${CS/coordinate/human}" "${CS/coordinate/human}" > "$DISP"
+cards "[$(ready rc1 rc2),$(inboxes ia ib ic)]"
+round || fail "人停 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch rc[12] ')" 0 "人停的卡不派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(filled)" 2 "人停的卡不算存量，補 2 張：$(cat "$OPSX_FAKE_LOG")"
+unstock
+
 # ========== 補了還在 explore 的卡算存量 ==========
 reset
 cards "[$(inboxes ia ib ic id ie if ig ih ii ij)]"

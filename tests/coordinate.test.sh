@@ -230,9 +230,49 @@ printf '{"demo/h":{"mode":"stopped","stopped_by":"human","agent":"claude","pane"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "stopped_by human 的不派：$(cat "$OPSX_FAKE_LOG")"
 # 協調者重派先 opsx stop --by coordinate，名額滿排進待指派：下一輪照派，不然卡永遠停著（R1.4）
-printf '{"demo/h":{"mode":"stopped","stopped_by":"coordinate","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+printf '{"demo/h":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch h --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+# 協調者停的互動卡重派沿用停之前的模式（stopped_mode 經 keep_mode），不變成 autopilot（R3.4）
+printf '{"demo/h":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"interactive","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch h --agent claude --mode interactive --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+# parked 的卡被人停（stopped_by human）後，gate 答掉也不派：人停就是往後排（R3.3）
+printf '{"demo/h":{"mode":"stopped","stopped_by":"human","stopped_mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+printf '{"_parked":{"demo/h":{"at":"2026-11-10T10:00:00+08:00","gate":"g9","merged":[]}}}' > "$MEMO"
+cards '[{"slug":"h","section":"等待中","hold":"使用者往後排"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch h ')" 0 "parked、人停、gate 已答不派：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+# 協調者停的卡不管站別都重派（R3.9）：收件匣的 explore 站卡、沒有 tasks.md 的 grill 站卡都照派，agent 從所在站接著跑
+mkdir -p "$R/openspec/changes/he" "$R/openspec/changes/hg" "$R/openspec/changes/hn"
+CS='{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p8","drive_pid":null}'
+printf '{"demo/he":%s,"demo/hg":%s}' "$CS" "$CS" > "$DISP"
+cards '[{"slug":"he","section":"收件匣","stage":"explore"},{"slug":"hg","section":"待指派","stage":"grill"},{"slug":"hn","section":"收件匣","stage":"explore"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch he --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+assert_grep "^opsx dispatch hg --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx dispatch hn ')" 0 "從沒派過的收件匣卡不由 dispatch_new 派：$(cat "$OPSX_FAKE_LOG")"
+# 人停的收件匣卡不派
+printf '{"demo/he":%s}' "${CS/coordinate/human}" > "$DISP"
+cards '[{"slug":"he","section":"等待中","stage":"explore","hold":"使用者往後排"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch he ')" 0 "人停的 explore 站卡不派：$(cat "$OPSX_FAKE_LOG")"
+rm -rf "$R/openspec/changes/he" "$R/openspec/changes/hg" "$R/openspec/changes/hn"
+# redispatch 的 opsx dispatch 失敗後，那張協調者停的卡隔 10 分鐘才由 dispatch_new 再試，不每輪重試（R3.5）
+printf '{"demo/h":{"mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+cards '[{"slug":"h","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null},"agent_status":"unknown"}]'
+OPSX_TEST_FAIL_dispatch='herdr tab create 失敗' round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch h ')" 1 "redispatch 試一次：$(cat "$OPSX_FAKE_LOG")"
+printf '{"demo/h":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+cards '[{"slug":"h"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch h ')" 0 "重派失敗後下一輪不重試：$(cat "$OPSX_FAKE_LOG")"
+grep 'demo/h' "$LOG" | grep -qF '重派失敗' || fail "不重試要記 log：$(cat "$LOG")"
+jq --arg at "$(ago 11)" '._redispatch_failed["demo/h"] = $at' "$MEMO" > "$FX/memo.aged" && mv "$FX/memo.aged" "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch h --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+assert_eq "$(memo_get _redispatch_failed demo/h)" "" "派出去後清掉失敗時刻：$(cat "$MEMO")"
 rm -f "$DISP" "$MEMO"
 
 # --- --dry 只印 ---
