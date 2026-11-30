@@ -36,6 +36,9 @@ assert_grep 'stop and wait' "$S1"
 # 沒卡時交短的 ! sh，長指令貼上會折行（D18）
 assert_grep '! sh ~/.local/state/opsx/reflect-extract.sh' "$S1"
 assert_not_grep 'hand the user the same command as' "$S1"
+# 有卡、沒卡共用一句：所有 placeholder 都要填（D19）
+assert_grep 'Fill in every placeholder (`<path>`, `<session>`, `<size>` and `<absolute tmp dir>`)' "$S1"
+assert_not_grep 'placeholders filled in' "$S1"
 # 沒卡時也等使用者回覆，跑完同樣讀抽出的檔
 assert_grep 'wait for the user to say whether they ran the command' "$S1"
 assert_grep 'Once the gate is answered or the user has run the command' "$S1"
