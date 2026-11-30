@@ -233,7 +233,7 @@ n_board="$(heading_of '## 讀看板與 CI')"
 [ -n "$n_board" ] && [ "$n_board" -gt "$n_duties" ] && [ "$n_board" -lt "$n_ask" ] \
   || fail "「## 讀看板與 CI」要在 ## Duties（${n_duties}）與 ## 怎麼問 gate（${n_ask}）之間，現在在 ${n_board:-沒有}"
 for s in 'GET http://127.0.0.1:<port>/api/collect' 'X-Opsx-Token' '$OPSX_STATE_DIR/board-token' \
-  'run `opsx collect`, which prints the same JSON' '`section`' '`hold`' \
+  '`section`' '`hold`' \
   'Never count a column from status.json' '絕不合併' '不代答'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
 done
@@ -245,14 +245,19 @@ for s in '-X POST' 'unless' ' except '; do
   case "$BOARD" in *"$s"*) fail "讀看板與 CI 段不能有：$s" ;; esac
 done
 # 找 port（specs/opsx-lead「有多個 board pid 檔時找 port」）：先探 8791 的 /healthz，再逐個 pid 檔，都不通才 opsx collect
-for s in 'first ask `http://127.0.0.1:8791/healthz` without the token' '"app": "opsx-board"' \
-  'try the port of each `$OPSX_STATE_DIR/board-*.pid` file the same way' \
-  'When none answers as opsx-board, the board is down'; do
+# 條件子句一起比對，條件寫反時要紅；port 在 pid 檔名裡，檔案內容是 server pid
+for s in 'first ask `http://127.0.0.1:8791/healthz` without the token; a board answers `"app": "opsx-board"`.' \
+  'When it does not, try the port in the name of each `$OPSX_STATE_DIR/board-<port>.pid` file the same way (the file holds the server'"'"'s pid, not the port)' \
+  'When none answers as opsx-board, the board is down.' \
+  'with `--max-time 30`'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
 done
-# 看板讀不到（specs/opsx-lead「看板和 opsx collect 都失敗」「curl 被沙盒擋」）
-for s in 'A curl the sandbox refuses counts as the board being down' \
-  'When `opsx collect` fails too, list 看板資料讀不到 in block ① with the last lines of its stderr' \
+# 看板沒在跑、回舊格式、逾時都改跑 opsx collect（specs/opsx-lead「看板沒在跑改用 opsx collect」「看板回舊格式」）
+case "$BOARD" in *'When the board is down, `/api/collect` does not answer 200, the curl times out, or the reply has no `coordinator_stale` key or a card without `section` (a board started from an older checkout), run `opsx collect`'*) ;;
+  *) fail "讀看板與 CI 段缺 Board down 的觸發條件整句" ;; esac
+# 看板讀不到（specs/opsx-lead「看板和 opsx collect 都失敗」「curl 被沙盒擋」）：兩半句都要在
+for s in 'A curl the sandbox refuses counts as the board being down; it is not a gate.' \
+  'When `opsx collect` fails too, list 看板資料讀不到 in block ① with the last lines of its stderr and the time of the last `== 結束` line in `$OPSX_STATE_DIR/coordinator.log`' \
   'never fall back to counting status.json'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
 done
