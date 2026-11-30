@@ -60,6 +60,27 @@ if ( cd / && env -C "$R" true ) 2>/dev/null; then
 else
   echo "skip: 這台的 env 不支援 -C，env -C 的五列不跑" >&2
 fi
+blocked "$N" "time -p cd $R && git commit -m x"
+blocked "$N" "time -p -- cd $R && git commit -m x"
+blocked "$N" "command -p cd $R && git commit -m x"
+blocked "$N" "time -p GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0='!git commit -m x' git -C $R ci"
+P="$(mk_repo gitgateP)"; git -C "$P" config hook.p.event pre-commit; git -C "$P" config hook.p.command false
+echo p > "$P/p.txt"; git -C "$P" add p.txt
+if [ ! -x /usr/bin/git ]; then
+  echo "skip: 這台沒有 /usr/bin/git，跳脫的絕對路徑 git 那列不跑" >&2
+elif /usr/bin/git -C "$P" commit -q -m p 2>/dev/null; then
+  echo "skip: /usr/bin/git（$(/usr/bin/git --version)）不跑 git 設定裡的 hook，跳脫的絕對路徑 git 那列不跑；缺口見卡 git-hook-old-git-bypass" >&2
+else
+  blocked "$N" "time -p /usr/bin/g\\it -C $R commit -m x"
+fi
+blocked "$R" "cat > f 2>&1 <<'EOF'
+git commit -m '[no-change]'
+EOF
+git commit -m x"
+blocked "$R" "python3 - <<'EOF'
+git commit -m '[no-change]'
+EOF
+git commit -m x"
 
 # --- [no-change] 只看訊息 ---
 blocked "$R" "git commit -m x; echo '[no-change]'"
@@ -150,6 +171,9 @@ agent "$W" 'git commit -q -m x'
 stage "$R"; h="$(head_of "$R")"
 t0="$EPOCHREALTIME"; agent "$R" 'git commit -q -m x'; t1="$EPOCHREALTIME"
 [ "$(head_of "$R")" != "$h" ] || fail "主殼有勾要放行: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"
+agent "$N" "time -p cd $R && git commit -q -m x"
+[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾時 time -p cd 要放行: $(cat "$FX/err")"
 echo "agent commit 耗時 $(( (${t1/./} - ${t0/./}) / 1000 )) ms" >&2
 
 # --- 讀不到主 checkout 就擋 ---
