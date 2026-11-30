@@ -153,7 +153,8 @@ ENV='A guard that cannot run for an environment reason (command not found, a dep
 FIRST='This comes first: it holds even when another guard is red only here.'
 assert_fixed "$ENV" "$FX/ci"; assert_fixed "$FIRST" "$FX/ci"
 # R3.1／R3.2 環境原因只指 repo 外；gate 回答後重跑整個 Step 0（design D11、D13）
-assert_fixed 'An environment reason is an error that points outside the repo (a command or package that is not installed); an error that points at a file in the repo, such as `Cannot find module` for a file this change deleted, is red, not an environment reason.' "$FX/ci"
+assert_fixed 'A file or module that cannot be found is red only when it is one of the touched files, such as `Cannot find module` for a file this change deleted; any other command, file, package or module that cannot be found, the repo'"'"'s own package included, is an environment reason.' "$FX/ci"
+assert_not_fixed 'points outside the repo' "$FX/ci"
 assert_fixed 'When that gate is answered, run the whole of Step 0 again, not only the guards that could not run.' "$FX/ci"
 awk -v a="$FIRST" -v b='A red guard is compared with the base' '{ i=index($0,a); j=index($0,b); exit !(i>0 && j>0 && i<j) }' "$FX/ci" || fail "環境跑不起來的優先句要寫在紅守門比對之前"
 
