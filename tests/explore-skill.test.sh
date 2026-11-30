@@ -126,4 +126,21 @@ has 'not one that needs your hands, a merge, has no recommendation, is a stuck g
 ! grep -qF 'in other repos the user answers it' "$SK" || fail "explore SKILL.md 不該再寫其他 repo 的 split gate 交人"
 ! grep -qF 'in the opsx-workflow repo a split gate' "$SK" || fail "explore SKILL.md 不該再把 split gate 限定在 opsx-workflow"
 ! grep -qF 'the coordinator never answers any gate' "$SK" || fail "explore SKILL.md 不該再寫協調者不答任何 gate"
+
+# references/work-split.md「確認一次」段含這些句子，建殼四步接在答成照這個拆法之後（me-20261126-1031 D8、D9）
+WS="$OPSX_ROOT/references/work-split.md"
+assert_file "$WS"
+CONFIRM="$FX/work-split-confirm"; awk '/^## /{on=($0=="## 確認一次");next} on' "$WS" > "$CONFIRM"
+[ -s "$CONFIRM" ] || fail "work-split.md 缺「## 確認一次」段"
+has 'gate 答掉前不建殼' "$CONFIRM"
+has '沒有建議的（有第二張主 change）交使用者' "$CONFIRM"
+! grep -qF '使用者點頭前' "$WS" || fail "work-split.md 不該再寫使用者點頭前：有建議的拆法 gate 由協調者答"
+has 'gate 答掉前不建殼、不寫 workplan；autopilot 也一樣' "$CONFIRM"
+has '在任何 repo 都由協調者照建議答' "$CONFIRM"
+has '例如建議或問題裡提到要人動手、MR 合併、第三級動作、花錢、對外、needs: run' "$CONFIRM"
+has '判斷以 `bin/lib/gaterule.py` 的 `decide()` 為準' "$CONFIRM"
+! grep -qF '卡住的 gate 除外' "$WS" || fail "work-split.md 例外要寫成舉例、以 decide() 為準，不能再逐條列成完整清單"
+has 'Splitting a big card' "$CONFIRM"
+has '答成改拆法或不拆時，照答覆改 explore.md，不建殼' "$CONFIRM"
+awk '/答成照這個拆法後/{a=NR} /^1\. 每個主 change/{b=NR} END{exit !(a && b && a<b)}' "$CONFIRM" || fail "建殼四步要接在「答成照這個拆法後」之後"
 echo ok
