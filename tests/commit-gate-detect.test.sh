@@ -110,6 +110,8 @@ for c in "git commit -m a; git -C $R commit -m b" "git commit -m a; cd $R && git
   reason "$out" | grep -q '兩個 Bash 呼叫' || fail "deny 要請分成兩個 Bash 呼叫: $(reason "$out")"
 done
 out="$(cgin "$R" "git -C $FX/wt commit -m a; git commit -m b")"; assert_eq "$(decision "$out")" deny "兩個 commit 要擋（session 在 main）: $(reason "$out")"
+out="$(cgin "$R" "git commit -m '[no-change] a' && git commit -m b")"; assert_eq "$(decision "$out")" deny "第一個 commit 帶 [no-change]，第二個照擋: $(reason "$out")"
+reason "$out" | grep -q '兩個 Bash 呼叫' || fail "deny 要請分成兩個 Bash 呼叫: $(reason "$out")"
 for c in 'git add f && git commit -m x' 'git commit -m "fix git commit message"' 'git commit-tree x && git commit -m y'; do
   out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "一個 commit 照常判：${c}｜$(reason "$out")"
 done
