@@ -51,6 +51,7 @@ assert_grep "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh' \"\$@\"" "$GH"
 assert_eq "$(git -C "$R" config --get-regexp '^hook\.opsx\.')" "" "裝了 hook 檔就不寫 hook.opsx.*"
 assert_file "$OPSX_ROOT/hooks/git-prepare-commit-msg.sh"
 assert_eq "$(git -C "$R" config --get core.hooksPath)" "" "init 不改 core.hooksPath"
+case "$out" in *"git 2.54 以下不會跑"*|*"跑兩次"*) fail "裝 hook 檔時不該印被佔或跑兩次的警告：$out" ;; esac
 assert_file "$OPSX_STATE_DIR/sources.toml"
 assert_grep 'kind = "gitlab"' "$OPSX_STATE_DIR/sources.toml"
 assert_grep 'repo = "Acmecorp-CS"' "$OPSX_STATE_DIR/sources.toml"
@@ -135,13 +136,41 @@ gbefore="$(cat "$FX/gitconfig-opsx")"
 out="$(cd "$GO" && GIT_CONFIG_GLOBAL="$FX/gitconfig-opsx" opsx init 2>&1)"; assert_eq "$?" 0 "hook.opsx 只在全域時 init 要成功：$out"
 assert_grep 'repo = "globalopsx"' "$OPSX_STATE_DIR/sources.toml"
 assert_eq "$(cat "$FX/gitconfig-opsx")" "$gbefore" "init 不動全域設定檔"
+assert_grep "# opsx git-prepare-commit-msg" "$GO/.git/hooks/prepare-commit-msg"
+case "$out" in *"跑兩次"*"--show-origin"*) ;; *) fail "其他層級還有 hook.opsx 時要警告跑兩次並附查來源的指令：$out" ;; esac
+
+# --- git 端閘門：core.hooksPath 是相對路徑 → 當被佔；從 linked worktree 跑 init 也不中止 ---
+RL="$(mk_repo relhooks)"; git -C "$RL" config core.hooksPath .git/hooks
+out="$(cd "$RL" && opsx init 2>&1)" || fail "relhooks repo init 失敗：$out"
+assert_no_file "$RL/.git/hooks/prepare-commit-msg"
+assert_eq "$(git -C "$RL" config --get hook.opsx.event)" prepare-commit-msg "相對路徑的 hooksPath 要當被佔，寫 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail "相對路徑的 hooksPath 要警告舊版 git 不跑：$out" ;; esac
+git -C "$RL" worktree add -q "$FX/relhooks-wt" -b feat/rel/mikaela
+out="$(cd "$FX/relhooks-wt" && opsx init 2>&1)" || fail "相對路徑的 hooksPath 從 linked worktree 跑 init 失敗：$out"
+assert_eq "$(git -C "$RL" config --get hook.opsx.event)" prepare-commit-msg "從 linked worktree 重跑後 hook.opsx.event 還在"
+
+# --- git 端閘門：位置是 symlink（含懸空）→ 當被佔，不順著寫到目標 ---
+SL="$(mk_repo symhook)"; ln -s "$SL/tools/prepare-commit-msg" "$SL/.git/hooks/prepare-commit-msg"; mkdir -p "$SL/tools"
+out="$(cd "$SL" && opsx init 2>&1)" || fail "symhook repo init 失敗：$out"
+assert_no_file "$SL/tools/prepare-commit-msg"
+assert_eq "$(git -C "$SL" config --get hook.opsx.event)" prepare-commit-msg "symlink 位置要當被佔，寫 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail "symlink 位置要警告舊版 git 不跑：$out" ;; esac
+
+# --- git 端閘門：.git/hooks 裡不帶標記的 prepare-commit-msg → 不動它，寫 hook.opsx.* 並警告 ---
+FO="$(mk_repo foreignslot)"; printf '#!/bin/sh\necho mine\n' > "$FO/.git/hooks/prepare-commit-msg"
+fbefore="$(cat "$FO/.git/hooks/prepare-commit-msg")"
+out="$(cd "$FO" && opsx init 2>&1)" || fail "foreignslot repo init 失敗：$out"
+assert_eq "$(cat "$FO/.git/hooks/prepare-commit-msg")" "$fbefore" ".git/hooks 裡別人的 prepare-commit-msg 不能動"
+assert_eq "$(git -C "$FO" config --get hook.opsx.event)" prepare-commit-msg ".git/hooks 位置被佔時要寫 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail ".git/hooks 位置被佔時要警告舊版 git 不跑：$out" ;; esac
 
 # --- git 端閘門：舊的 hook.opsx 設定遷移成 hook 檔 ---
 MG="$(mk_repo hookmigrate)"
 git -C "$MG" config hook.opsx.event prepare-commit-msg
 git -C "$MG" config hook.opsx.command "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'"
+git -C "$MG" config --add hook.opsx.event pre-commit
 git -C "$MG" config hook.opsx.foo bar
-( cd "$MG" && opsx init >/dev/null 2>&1 ) || fail "hookmigrate repo init 失敗"
+out="$(cd "$MG" && opsx init 2>&1)" || fail "hookmigrate repo init 失敗（event 多值）：$out"
 assert_grep "# opsx git-prepare-commit-msg" "$MG/.git/hooks/prepare-commit-msg"
 assert_eq "$(git -C "$MG" config --get hook.opsx.event)$(git -C "$MG" config --get hook.opsx.command)" "" "裝了 hook 檔要刪掉舊的 hook.opsx.event 與 command"
 assert_eq "$(git -C "$MG" config --get hook.opsx.foo)" bar "同一節使用者自己的 key 要保留"
