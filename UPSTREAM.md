@@ -28,7 +28,7 @@
 | `skills/tdd/SKILL.md` | pstack `skills/tdd/SKILL.md` | 0.15.34 | description 改成 apply 3b 每種 kind 都讀；加「What a good test looks like」一段：蒸餾 `~/.claude/skills/tdd` 的 integration-style 與反 horizontal-slicing（2026-11-05 做了） |
 | `skills/technical-writing/SKILL.md` | pstack `skills/technical-writing/SKILL.md` | 0.15.34 | adapter 路徑 |
 | `skills/unslop/SKILL.md` | pstack `skills/unslop/SKILL.md` | 0.15.34 | 原樣 |
-| `skills/show-me-your-work/SKILL.md` | pstack `skills/show-me-your-work/SKILL.md` | 0.15.34 | adapter 路徑；transcript 路徑改 `$CLAUDE_CONFIG_DIR/projects/<slug>/`（沒設才用 `~/.claude/projects/<slug>/`）；刪整段「Cross-model review of the trail」（含 Attention 段） |
+| `skills/show-me-your-work/SKILL.md` | pstack `skills/show-me-your-work/SKILL.md` | 0.15.34 | adapter 路徑；transcript 路徑改 `$CLAUDE_CONFIG_DIR/projects/<slug>/`（沒設或是空字串才用 `~/.claude/projects/<slug>/`）；刪整段「Cross-model review of the trail」（含 Attention 段） |
 | `skills/show-me-your-work/references/decision-log-template.tsv` | pstack 同路徑 | 0.15.34 | 原樣 |
 | `skills/show-me-your-work/scripts/log.sh` | pstack `skills/show-me-your-work/scripts/log.sh` | 0.15.34 | 原樣（執行位元要自己 `chmod +x`，sandbox 設不了） |
 | `skills/ketchup/SKILL.md` | pstack `skills/ketchup/SKILL.md` | 0.15.34 | 原樣（`/visualize` 是 Cursor 內建，這裡沒有，照 adapter 印 skip） |

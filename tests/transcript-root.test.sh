@@ -39,5 +39,6 @@ U="$FX/upstream-show-me"
 grep -F '| `skills/show-me-your-work/SKILL.md` |' "$OPSX_ROOT/UPSTREAM.md" > "$U"
 [ -s "$U" ] || fail "UPSTREAM.md 沒有 show-me-your-work 那列"
 has 'CLAUDE_CONFIG_DIR' "$U"
+has '沒設或是空字串' "$U"
 
 echo ok
