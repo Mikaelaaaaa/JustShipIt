@@ -266,7 +266,7 @@ def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
                 sys.exit("chain: split_into／split_off 的 %s 沒有卡目錄、也沒歸檔，先修 %s 的 split_into／split_off" % (name, card))
         else:
             name = pr.get("name")
-            if pr.get("status") == "merged" or name in seen:
+            if pr.get("status") == "merged" or name in seen or is_archived(top, name):
                 continue
             seen.add(name)
         entry = dispatch.get("%s/%s" % (repo, name))
