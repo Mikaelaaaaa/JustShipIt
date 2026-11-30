@@ -46,6 +46,8 @@ LIVE_AGENT = ("working",)
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 # collect 把派出去而站別在這些的卡分到待指派（collect.sh PRE_APPLY）
 PRE_APPLY = ("explore", "grill", "propose")
+# 停在空提示算死掉的站別：PRE_APPLY 的閒置歸 revive 的 relaunch（接回原 session），babysit、archive 閒著是在等 MR 或合併
+EMPTY_PROMPT_STAGES = ("apply", "review", "pr")
 REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
 # 等協調者的卡重派、MR 卡住交回 agent，幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
@@ -61,6 +63,8 @@ PID_MAX = 2**31 - 1
 USAGE_LIMIT_LINE = re.compile(r"[\s⎿│]*Usage limit reached(?: again)?\s*·")
 # 換帳號或按 esc 之後 Claude Code 不再自己續跑，停在這行等人送話。跟上限訊息一樣只容許 Claude Code 畫的空白、⎿、│ 在前面
 AUTO_CONTINUE_LINE = re.compile(r"[\s⎿│]*Automatic continue stopped")
+# 停住訊息帶這段時是登入換了，要開新 session，送「繼續」接不回來
+LOGIN_CHANGED = "login changed"
 USAGE_LIMIT_STALE_MINUTES = 30
 USAGE_LIMIT_WARNING = "grace allowance"   # 「還有一小段寬限」是警告，agent 還在跑，不算停下
 USAGE_LIMIT_RESET = re.compile(r"(?:limit resets|continuing automatically at)\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.IGNORECASE)
@@ -148,6 +152,10 @@ class Round:
         self.coordinator_up = None
         # 這輪畫面停在 Automatic continue stopped 的卡，一個 pane 一張（usage_limit_seen 讀畫面時收集）
         self.auto_stopped = []
+        # 這輪讀過畫面的 pane 與它的分類（classify_screen）；working、unknown 的不讀，不在這裡
+        self.screens = {}
+        # 用量上限這輪剛恢復時，暫停期間顯示過上限的 pane
+        self.limit_over = set()
 
     def log(self, msg):
         line = "%s %s" % (self.now.strftime("%Y-%m-%d %H:%M:%S"), msg)
@@ -186,7 +194,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back"):
+        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -783,7 +791,7 @@ class Round:
     def usage_limit_seen(self, live):
         """派出去、沒在 working 也不是 unknown 的 agent，畫面最後 10 行有沒有用量上限訊息。
         working 的不讀：它在跑，代表已經續上。回 (顯示訊息的 pane 清單, 最晚的重置時刻或 None)。
-        同一次讀畫面也收集停在 Automatic continue stopped 的卡到 self.auto_stopped。"""
+        同一次讀畫面把每個 pane 的分類記到 self.screens，停在 Automatic continue stopped 的卡收集到 self.auto_stopped。"""
         hits, times, panes = [], [], set()
         for c in live:
             if not c["dispatch"] or c["agent_status"] in ("working", "unknown"):
@@ -801,11 +809,13 @@ class Round:
             if rc != 0:
                 self.log("?? %s 的畫面讀不到，用量上限看不了：%s" % (card_key(c), err[:200]))
                 continue
-            if auto_continue_stopped(out):
+            kind = classify_screen(out)
+            self.screens[pane] = kind
+            if kind == "auto_continue":
                 self.auto_stopped.append(c)
-            hit, resets_at = parse_usage_limit(out, self.now)
-            if hit:
+            if kind == "usage_limit":
                 hits.append(pane)
+                resets_at = parse_usage_limit(out, self.now)[1]
                 if resets_at:
                     times.append(resets_at)
         return hits, max(times) if times else None
@@ -826,6 +836,8 @@ class Round:
                 body = "讀不出重置時刻，畫面不再顯示上限訊息才恢復派卡"
             self.send_notification("usage-limit/paused/" + held["seen_at"], "[usage-limit] 用量上限，暫停派卡", body)
         if panes:
+            # 舊版寫的暫停紀錄沒有 panes，等於還沒記到任何 pane
+            held["panes"] = sorted(set(held.get("panes", [])) | set(panes))
             # 過了重置時刻還有 pane 顯示訊息（停在等人的 gate、parked、按過 esc 的 pane）：沒人會替它續跑，要人看
             stale_from = datetime.datetime.fromisoformat(held["resets_at"] or held["seen_at"])
             if self.now > stale_from + datetime.timedelta(minutes=USAGE_LIMIT_STALE_MINUTES):
@@ -838,16 +850,19 @@ class Round:
         if held:
             self.log("ok   用量已重置，恢復派卡與重派")
             self.send_notification("usage-limit/resumed/" + held["seen_at"], "[usage-limit] 用量已重置", "恢復派卡與重派")
+            self.limit_over = set(held.get("panes", []))
             del self.memo["_usage_limit"]
         return False
 
-    def send_continue(self, live):
+    def send_continue(self, live, paused):
         """停在 Automatic continue stopped 的 pane 送「繼續」，暫停中也送：這行只在換帳號或按 esc 後出現，等重置時刻不會自己續跑。
-        同一個 pane 不滿 REDISPATCH_MINUTES 不再送；_continued 只留還在 dispatch.json 裡的 pane。
+        同一個 pane 不滿 REDISPATCH_MINUTES 不再送；滿了畫面還停著、沒在暫停、卡能重派的，交給 dead_pane 重派，不再送。
+        _continued 只留還在 dispatch.json 裡、這輪仍停在那行的 pane：續上過的 pane 下次停住要重新從送「繼續」開始。
         pane 上任一張卡 parked、被 opsx stop 停掉、有 open gate，就是在等人，不替它續跑。"""
         continued = self.memo["_continued"]
         known = {e.get("pane") for e in self.dispatch_file.values()}
-        for pane in [p for p in continued if p not in known]:
+        working = {c["dispatch"].get("pane") for c in live if c["dispatch"] and c["agent_status"] == "working"}
+        for pane in [p for p in continued if p not in known or p in working or (p in self.screens and self.screens[p] != "auto_continue")]:
             del continued[pane]
         path = os.path.join(self.state, "dispatch.json")
         for c in self.auto_stopped:
@@ -858,6 +873,9 @@ class Round:
                 continue
             if not continue_due(continued.get(pane), self.now):
                 self.log("-- %s 的 pane %s 停在 Automatic continue stopped，%s 才送過「繼續」，不再送" % (key, pane, continued[pane]))
+                continue
+            if pane in continued and not paused and revivable(c["dispatch"]):
+                self.log("-- %s 的 pane %s 送「繼續」%s 後仍停住，不再送，交給重派" % (key, pane, continued[pane]))
                 continue
             rc, out, err = self.act(runtime.prompt("繼續", "nowait", card=key, dispatch=path))
             if rc != 0:
@@ -1157,6 +1175,53 @@ class Round:
         stage = rec["stage"] if rec and moved_back(rec["stage"], c["stage"]) else c["stage"]
         self.memo["_revived"][key] = {"n": revived + 1, "stage": stage}
         self.memo["_stuck"][key] = self.now.isoformat(timespec="seconds")
+
+    def dead_pane(self, c, top):
+        """畫面看得出 pane 死掉（dead_reason）就在原 worktree 重派。跟 revive 共用 redispatch 的節流與名額，
+        也共用 _revived 的重開次數：重開 REVIVE_LIMIT 次仍死掉改通知一次，不再重派。"""
+        key = card_key(c)
+        why = self.dead_reason(c)
+        if why is None:
+            return
+        rec = self.memo["_revived"].get(key)
+        revived = rec["n"] if rec else 0
+        if revived >= REVIVE_LIMIT:
+            self.log("?? %s %s，重開 %d 次仍卡住，要人看" % (key, why, revived))
+            self.notify(c, "stuck-revive", str(revived), "重開 %d 次仍卡住" % revived,
+                        "pane %s：%s；看板上看它卡在哪" % (c["dispatch"].get("pane"), why))
+            return
+        self.redispatch(c, top, why)
+        if key in self.redispatched_now:
+            self.memo["_empty_prompt"].pop(key, None)
+            stage = rec["stage"] if rec and moved_back(rec["stage"], c["stage"]) else c["stage"]
+            self.memo["_revived"][key] = {"n": revived + 1, "stage": stage}
+
+    def dead_reason(self, c):
+        """這輪畫面說 pane 死掉的原因，沒死或不該由這裡重派回 None；順便維護停在空提示的起算時刻 _empty_prompt。
+        只管 autopilot 單卡（revivable）；有 open gate、等背景工作、這輪剛叫醒（busy_panes）的不算。"""
+        d, key = c["dispatch"], card_key(c)
+        pane = d.get("pane")
+        kind = self.screens[pane] if pane in self.screens else None
+        eligible = (kind is not None and revivable(d) and not c["open_gates"] and c["hold"] != "等背景工作"
+                    and pane not in self.busy_panes)
+        # 等 CI、等別張卡合併的 hold 是在等外面，閒著不算死；只有沒在等任何東西（等協調者）的才算
+        empty = kind == "empty_prompt" and c["hold"] == "等協調者" and c["stage"] in EMPTY_PROMPT_STAGES
+        if not (eligible and empty):
+            self.memo["_empty_prompt"].pop(key, None)
+        if not eligible:
+            return None
+        if pane in self.limit_over:
+            return "用量上限已過"
+        if kind == "login_changed":
+            return "login changed"
+        last = self.memo["_continued"].get(pane)
+        if kind == "auto_continue" and last and continue_due(last, self.now):
+            return "繼續後仍停住（%s 送過）" % last
+        if not empty:
+            return None
+        since = self.memo["_empty_prompt"].setdefault(key, self.now.isoformat(timespec="seconds"))
+        minutes = (self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
+        return "停在空提示 %d 分鐘" % minutes if minutes >= REDISPATCH_MINUTES else None
 
     def restart_drive(self, c, top):
         """該有 drive 卻沒有就補起來，不算重開；補過一次就等 drive_pid 出現，不再補。不補的：drive 還在、MR 可以合併、
@@ -1785,9 +1850,7 @@ def parse_usage_limit(text, now):
     訊息只寫時刻（7pm），沒有日期：取 now 之後的下一個該時刻。多個時刻取最晚的。
     畫面停在 Automatic continue stopped（auto_continue_stopped）：那個 pane 已經不在等重置，不算。
     跟送「繼續」用同一個判斷，pane 不是暫停就是收到繼續。"""
-    if auto_continue_stopped(text):
-        return False, None
-    if not any(USAGE_LIMIT_LINE.match(line) and USAGE_LIMIT_WARNING not in line for line in text.splitlines()):
+    if auto_continue_stopped(text) or not usage_limit_shown(text):
         return False, None
     times = []
     for hour, minute, ampm in USAGE_LIMIT_RESET.findall(text):
@@ -1798,14 +1861,52 @@ def parse_usage_limit(text, now):
     return True, max(times) if times else None
 
 
-def auto_continue_stopped(text):
-    """畫面停在 Automatic continue stopped：那行是輸入框上面最後一行內容，之後只有空行、輸入框和狀態列。
-    之後還有內容（已送過繼續、agent 回了話）就是續上了。看不到輸入框時取整段畫面的最後一行內容。"""
+def usage_limit_shown(text):
+    return any(USAGE_LIMIT_LINE.match(line) and USAGE_LIMIT_WARNING not in line for line in text.splitlines())
+
+
+def last_above_box(text):
+    """輸入框上面最後一行內容；看不到輸入框時取整段畫面的最後一行內容，畫面沒有內容回空字串。"""
     lines = text.splitlines()
     span = coordq.box_span([coordq.bright_text(line) for line in lines])
     above = lines[:span[0]] if span else lines
     content = [line for line in above if line.strip()]
-    return bool(content) and AUTO_CONTINUE_LINE.match(content[-1]) is not None
+    return content[-1] if content else ""
+
+
+def auto_continue_stopped(text):
+    """畫面停在 Automatic continue stopped：那行是輸入框上面最後一行內容，之後只有空行、輸入框和狀態列。
+    之後還有內容（已送過繼續、agent 回了話）就是續上了。"""
+    return AUTO_CONTINUE_LINE.match(last_above_box(text)) is not None
+
+
+def login_changed(text):
+    """停住訊息帶 login changed（`Automatic continue stopped · your login changed`）：session 的登入換了，送「繼續」接不回來。"""
+    return auto_continue_stopped(text) and LOGIN_CHANGED in last_above_box(text)
+
+
+def prompt_empty(text):
+    return coordq.box_state(text) == "empty"
+
+
+# 依序比對，第一個成立的就是畫面的分類。login changed 也是一種停住訊息，排在停住前面；
+# 停住排在上限前面：上限之後換帳號停住的 pane 已經不在等重置
+SCREEN_KINDS = (
+    ("login_changed", login_changed),
+    ("auto_continue", auto_continue_stopped),
+    ("usage_limit", usage_limit_shown),
+    ("empty_prompt", prompt_empty),
+)
+
+
+def classify_screen(text):
+    """一次畫面讀取歸成 SCREEN_KINDS 的一類，都不是回 other。"""
+    return next((kind for kind, seen in SCREEN_KINDS if seen(text)), "other")
+
+
+def revivable(d):
+    """dispatch 條目是 coordinate 可以停掉重派的 autopilot 單卡：session 成員、fan-out 子卡、互動卡、人停的卡都不是。"""
+    return d.get("mode") in ("autopilot", "drive") and not d.get("via") and not d.get("feature")
 
 
 def prompt_fresh(at, now):
@@ -2184,7 +2285,7 @@ def one_round(state, dry):
     live = [c for c in cards if c not in merged]
     r.settle_parked(live)
     paused = r.usage_limit_paused(live)
-    r.send_continue(live)
+    r.send_continue(live, paused)
     if not paused:
         r.submit_sweep(live)
 
@@ -2239,7 +2340,9 @@ def one_round(state, dry):
             else:
                 r.check_args(c, repo_paths[c["repo"]])
                 r.open_stale_wait_gate(c, repo_paths[c["repo"]])
-                r.revive(c, repo_paths[c["repo"]])
+                r.dead_pane(c, repo_paths[c["repo"]])
+                if card_key(c) not in r.redispatched_now:
+                    r.revive(c, repo_paths[c["repo"]])
         except DispatchFieldError as e:
             r.bad_dispatch(c, e)
     if not paused:
