@@ -4,7 +4,11 @@
 # 送出前檢查格式，送出後讀回比對；任一步失敗都非 0 結束、說出哪一步，不重試。不碰 auto-merge：合併類動作是第三級。
 # 授權由 hooks/opsx-grant-gate.sh 把這條指令當第二級 mr 查。
 
+# shellcheck source=/dev/null
+source "$OPSX_ROOT/bin/lib/mr.sh"   # mr_forge：forge CLI 限時
+
 opsx_mr-update() {
+  : "${OPSX_MR_TIMEOUT:=60}"
   local slug="" top="" title=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -62,12 +66,20 @@ mr_update_remote_proj() { # <remote url>
   case "$p" in github.com/*) printf '%s' "${p#github.com/}" ;; *) printf '%s' "$p" ;; esac
 }
 
+# 逾時時 mr_forge 回 124 但 stderr 是空的，這裡補一行，呼叫端的失敗訊息才看得出是逾時
+mr_update_forge() { # <forge 指令…>
+  local rc=0
+  mr_forge "$@" || rc=$?
+  [ "$rc" -ne 124 ] || echo "逾時 ${OPSX_MR_TIMEOUT} 秒" >&2
+  return "$rc"
+}
+
 mr_update_edit() { # <url> <mr.md> <內文>
   local iid="${1##*/}" proj err
   proj="$(mr_update_proj "$1")"
   case "$1" in
-    *github.com/*) err="$(gh pr edit "$iid" -R "$proj" --body-file "$2" 2>&1 >/dev/null)" || die "mr-update: gh pr edit $iid -R $proj 失敗：$err" 1 ;;
-    *) err="$(glab mr update "$iid" -R "$proj" --description "$3" --yes 2>&1 >/dev/null)" || die "mr-update: glab mr update $iid -R $proj 失敗：$err" 1 ;;
+    *github.com/*) err="$(mr_update_forge gh pr edit "$iid" -R "$proj" --body-file "$2" 2>&1 >/dev/null)" || die "mr-update: gh pr edit $iid -R $proj 失敗：$err" 1 ;;
+    *) err="$(mr_update_forge glab mr update "$iid" -R "$proj" --description "$3" --yes 2>&1 >/dev/null)" || die "mr-update: glab mr update $iid -R $proj 失敗：$err" 1 ;;
   esac
 }
 
@@ -81,8 +93,8 @@ mr_update_create() { # <top> <mr.md> <內文> <標題>
   branch="$(git_branch)"
   case "$branch" in ""|HEAD|main|master) die "mr-update: 目前分支是「${branch}」，不能從它開 MR 到 main；到卡的分支上再跑" 1 ;; esac
   case "$rurl" in
-    *github.com*) out="$(gh pr create -R "$proj" --head "$branch" --base main --title "$4" --body-file "$2" 2>&1)" || die "mr-update: gh pr create -R $proj 失敗：$out" 1 ;;
-    *) out="$(glab mr create -R "$proj" --source-branch "$branch" --target-branch main --title "$4" --description "$3" --yes 2>&1)" || die "mr-update: glab mr create -R $proj 失敗：$out" 1 ;;
+    *github.com*) out="$(mr_update_forge gh pr create -R "$proj" --head "$branch" --base main --title "$4" --body-file "$2" 2>&1)" || die "mr-update: gh pr create -R $proj 失敗：$out" 1 ;;
+    *) out="$(mr_update_forge glab mr create -R "$proj" --source-branch "$branch" --target-branch main --title "$4" --description "$3" --yes 2>&1)" || die "mr-update: glab mr create -R $proj 失敗：$out" 1 ;;
   esac
   local url=""
   while IFS= read -r line; do [[ $line =~ $re ]] && url="${BASH_REMATCH[0]}"; done <<< "$out"
@@ -96,8 +108,8 @@ mr_update_verify() { # <url> <內文>
   # 只解析 stdout：glab／gh 有新版時在 stderr 印提示，結束碼仍是 0
   err="$(mktemp "${TMPDIR:-/tmp}/opsx-mr-update.XXXXXX")"
   case "$1" in
-    *github.com/*) field=body; raw="$(gh pr view "$iid" -R "$proj" --json body 2>"$err")" || die "mr-update: 讀回失敗，gh pr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
-    *) field=description; raw="$(glab mr view "$iid" -R "$proj" -F json 2>"$err")" || die "mr-update: 讀回失敗，glab mr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
+    *github.com/*) field=body; raw="$(mr_update_forge gh pr view "$iid" -R "$proj" --json body 2>"$err")" || die "mr-update: 讀回失敗，gh pr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
+    *) field=description; raw="$(mr_update_forge glab mr view "$iid" -R "$proj" -F json 2>"$err")" || die "mr-update: 讀回失敗，glab mr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
   esac
   rm -f "$err"
   got="$(printf '%s' "$raw" | "$OPSX_PY" -I -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$field")" || die "mr-update: 讀回的不是 JSON（$1）" 1

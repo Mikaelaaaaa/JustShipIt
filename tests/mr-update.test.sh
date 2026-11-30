@@ -40,6 +40,15 @@ printf '%s' "$out" | grep -q 'glab mr update 431' || fail "訊息要帶失敗的
 printf '%s' "$out" | grep -q '401 Unauthorized' || fail "訊息要帶 stderr：$out"
 assert_eq "$(sent)" 1 "不重試"
 
+# --- forge 指令逾時：非 0、說是哪條、不重試（R4.1）---
+t0="$(date +%s)"
+OPSX_TEST_GLAB_SLEEP=30 OPSX_MR_TIMEOUT=1 run x
+[ $(( $(date +%s) - t0 )) -lt 10 ] || fail "逾時要在上限後結束，不能等滿 30 秒"
+[ "$rc" -ne 0 ] || fail "glab 逾時要非 0"
+printf '%s' "$out" | grep -q 'glab mr update 431' || fail "訊息要帶逾時的指令：$out"
+printf '%s' "$out" | grep -q '逾時' || fail "訊息要說逾時：$out"
+assert_eq "$(sent)" 1 "逾時不重試"
+
 # --- GitHub PR 更新成功 ---
 printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > "$C/report.md"
 readback "$OPSX_TEST_GH_JSON" body "$GOOD"
