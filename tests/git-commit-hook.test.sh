@@ -64,15 +64,9 @@ blocked "$N" "time -p cd $R && git commit -m x"
 blocked "$N" "time -p -- cd $R && git commit -m x"
 blocked "$N" "command -p cd $R && git commit -m x"
 blocked "$N" "time -p GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0='!git commit -m x' git -C $R ci"
-P="$(mk_repo gitgateP)"; git -C "$P" config hook.p.event pre-commit; git -C "$P" config hook.p.command false
-echo p > "$P/p.txt"; git -C "$P" add p.txt
-if [ ! -x /usr/bin/git ]; then
-  echo "skip: 這台沒有 /usr/bin/git，跳脫的絕對路徑 git 那列不跑" >&2
-elif /usr/bin/git -C "$P" commit -q -m p 2>/dev/null; then
-  echo "skip: /usr/bin/git（$(/usr/bin/git --version)）不跑 git 設定裡的 hook，跳脫的絕對路徑 git 那列不跑；缺口見卡 git-hook-old-git-bypass" >&2
-else
-  blocked "$N" "time -p /usr/bin/g\\it -C $R commit -m x"
-fi
+# 用 PATH 上的 git：macOS 的 /usr/bin/git（Apple Git 2.50）不跑 git 設定裡的 hook，那個缺口見卡 git-hook-old-git-bypass
+git_dir="$(dirname "$(command -v git)")"
+blocked "$N" "time -p $git_dir/g\\it -C $R commit -m x"
 blocked "$R" "cat > f 2>&1 <<'EOF'
 git commit -m '[no-change]'
 EOF
