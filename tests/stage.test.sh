@@ -87,6 +87,9 @@ card split-noeol dev; printf -- '---\nsplit_into: [z]' > "$C/split-noeol/inbox.m
 card split-hash dev; printf -- '---\nsplit_into: a#b # c # d\n---\n' > "$C/split-hash/inbox.md"
 card split-onlyhash dev; printf -- '---\nsplit_into: # 沒填\n---\n' > "$C/split-onlyhash/inbox.md"
 card split-twice dev; printf -- '---\nsplit_into: []\nsplit_into: [b]\n---\n' > "$C/split-twice/inbox.md"
+# split_off 是原卡留作主 change 時記拆出去的新主卡：不算已拆，照一般規則；同時有 split_into 的舊卡照舊停在 split
+card split-off-only dev; nopending split-off-only; printf '# grill\n' > "$C/split-off-only/grill.md"; printf -- '---\nsplit_off: [a, b]\n---\n' > "$C/split-off-only/inbox.md"
+card split-off-both dev; printf -- '---\nsplit_into: [a]\nsplit_off: [b]\n---\n' > "$C/split-off-both/inbox.md"
 
 # 期望值：dc086e8 的 stage_of 輸出。stage_name 是第一個欄位
 n=0
@@ -148,6 +151,8 @@ split-noeol|split · split-noeol · dev · 已拆成 [z]，這張不再往下做
 split-hash|split · split-hash · dev · 已拆成 a#b，這張不再往下做
 split-onlyhash|explore · split-onlyhash · dev · skills/explore/SKILL.md
 split-twice|explore · split-twice · dev · skills/explore/SKILL.md
+split-off-only|propose · split-off-only · dev · skills/propose/SKILL.md
+split-off-both|split · split-off-both · dev · 已拆成 [a]，這張不再往下做
 TABLE
 # kind 欄位帶著 CRLF 的 \r，寫不進上面的表
 assert_eq "$(bash_fn stage_of "$R" kind-crlf)" "$(printf 'explore · kind-crlf · ops\r · skills/explore/SKILL.md')" "stage_of [kind-crlf]"

@@ -219,10 +219,10 @@ def children(top: str, repo: str, parent: str, dispatch_path: str, feature: str 
     return _by_level(top, out)
 
 
-def split_into(top: str, card: str) -> list:
-    """卡 inbox.md frontmatter 的 split_into，照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
+def split_into(top: str, card: str, field: str = "split_into") -> list:
+    """卡 inbox.md frontmatter 的 split_into（或 field 指的 split_off），照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
     fm, _ = priority.frontmatter(priority.read_text(os.path.join(top, "openspec", "changes", card, "inbox.md")))
-    v = re.sub(r"\s+#.*$", "", fm.get("split_into") or "")
+    v = re.sub(r"(^|\s+)#.*$", "", fm.get(field) or "")
     if v in ("~", "null"):
         return []
     if v.startswith("[") and v.endswith("]"):
@@ -242,9 +242,9 @@ def feature_waits(features: list, prs: list) -> dict:
 
 
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
-    """被拆的原卡 split_into 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
+    """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
     每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。"""
-    split = split_into(top, card)
+    split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     if not split or not os.path.exists(wp_path):
         return []
@@ -374,8 +374,20 @@ def session_members(top: str, repo: str, feature: str, dispatch: dict) -> list:
 
 
 def session_alive(entry: dict) -> bool:
-    """session 條目還代表一個活的 pane：沒停、pane 沒被 opsx stop 關掉、沒被 reap 收掉（reap 只記 reaped_at，不改 mode）。"""
-    return entry.get("mode") != "stopped" and not entry.get("pane_closed_at") and not entry.get("reaped_at")
+    """session 條目還代表一個活的 pane：沒停、pane 沒被 opsx stop 關掉、沒被 reap 收掉（reap 只記 reaped_at，不改 mode）、
+    沒被 opsx release 放掉（propose 完放掉的 pane 等 reap 收）。"""
+    return (entry.get("mode") != "stopped" and not entry.get("pane_closed_at") and not entry.get("reaped_at")
+            and not entry.get("released_at"))
+
+
+def released_waiting(entry: dict) -> bool:
+    """opsx release 放掉了、pane 還沒收（沒有 pane_closed_at 也沒有 reaped_at）：pane 還在同一棵 worktree 上，不能再派。"""
+    return bool(entry.get("released_at")) and not (entry.get("pane_closed_at") or entry.get("reaped_at"))
+
+
+def released_done(entry: dict) -> bool:
+    """opsx release 放掉了、pane 也收了：可以重派，也不再佔著分支。"""
+    return bool(entry.get("released_at")) and bool(entry.get("pane_closed_at") or entry.get("reaped_at"))
 
 
 def human_stopped(entry, feature: str) -> bool:

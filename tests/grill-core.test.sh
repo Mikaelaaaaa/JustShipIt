@@ -73,13 +73,41 @@ while IFS= read -r row; do assert_fixed "$row" "$FX/reopen"; done <<'ROWS'
 ROWS
 assert_not_fixed 'stage.sh 第 182 行' "$GRILL"
 
+# --- Scenario（split-keep-original-main specs/grill-core）：從 split_off 找母卡（沒有母卡不問由 3.2 釘） ---
+assert_fixed 'split_off:' "$FX/read"
+
+# --- Scenario：母卡帶過來的不做預設不問（Examples 兩表每列）；autopilot 也不開 gate ---
+assert_fixed '**A 不做 item carried over from the parent card is not asked.**' "$FX/reopen"
+assert_fixed '（依母卡 <parent>）' "$FX/reopen"
+assert_fixed '依母卡不做' "$FX/reopen"
+for k in 'it has a logic problem' 'it contradicts how the system works now' 'it conflicts with a rule the user set or an earlier decision'; do
+  assert_fixed "$k" "$FX/reopen"
+done
+while IFS= read -r row; do assert_fixed "$row" "$FX/reopen"; done <<'ROWS'
+| 不做 | 不給舊見習卡留相容的按下路徑（依母卡 trust-level） | no: carried over from the parent card; written as a D, decisions.tsv 依母卡不做 |
+| 不做 | 不動 LINE 工具組（依母卡 trust-level） | yes, as a gate: the code already wires LINE in, so it contradicts how the system works now |
+| 不做 | 不寫 migration（依母卡 trust-level） | yes, as a gate: it conflicts with a D the user decided earlier |
+ROWS
+assert_fixed 'except a 不做 item carried over from the parent card' "$FX/auto"
+
+# --- R2.3（D11）：依母卡標記的 slug 要等於找到的母卡才不問 ---
+assert_fixed 'only when its `<parent>` is the parent card you found' "$FX/reopen"
+assert_fixed '| 不做 | 不寫 eval 報表（依母卡 other-card） | yes: the mark names a card that is not this card'"'"'s parent |' "$FX/reopen"
+
+# --- R1.1：原卡 explore.md 裡「拆到新主卡」的不做不是分支 ---
+assert_fixed 'A 不做 line `<part> 拆到 <new main change>` is not a branch' "$FX/reopen"
+
+# --- R3.5：「拆到」行只在 <new main change> 是本卡 split_off 的整項時才不算分支 ---
+assert_fixed 'only when `<new main change>` is a whole item of this card'"'"'s own `split_off:`' "$FX/reopen"
+assert_fixed '| 不做 | 匯出格式 拆到 之後再說 | yes: 之後再說 is not in this card'"'"'s `split_off:` |' "$FX/reopen"
+
 # --- R1.2 沒有要問的分支也一定寫 grill.md ---
 assert_fixed 'Always write grill.md' "$GRILL"
 assert_fixed '- 無：所有分支由 已知 解決' "$GRILL"
 
 # --- R1.3 openspec/ 底下的檔從主 checkout 讀；母卡比對整項 ---
 assert_fixed 'from the main checkout' "$FX/read"
-assert_fixed 'a whole item of the `split_into:` list' "$FX/read"
+assert_fixed 'a whole item of the `split_into:` or `split_off:` list' "$FX/read"
 
 # --- R1.4 Step 1 先看 kind；autopilot 下不做與藏著選擇的已知一律是使用者題 ---
 grep -m1 -E '^1\. ' "$FX/steps" | grep -q '^1\. Kind chore or bug-fix: reply' || fail "Step 1 要先看 kind"
@@ -109,6 +137,17 @@ assert_fixed 'Open every bucket-3 gate that does not depend on another at once, 
 assert_fixed 'waits on' "$FX/auto"
 assert_fixed 'While any gate is open, do not continue to /opsx-workflow:propose' "$FX/auto"
 assert_not_fixed 'Once 待決 is empty, propose comes next as usual' "$GRILL"
+
+# --- 已定規則（board-column-owners settled-rules-list）：What to read 列 rules.md，規則推得出的直接成 D，沒有檔當作沒規則 ---
+assert_fixed '`openspec/rules.md`' "$FX/read"
+assert_fixed '依使用者既定規則' "$FX/read"
+assert_fixed 'When the file does not exist, there are no settled rules' "$FX/read"
+section "Classify before you ask" "$GRILL" > "$FX/classify"
+assert_fixed 'A branch `openspec/rules.md` answers' "$FX/classify"
+# 互動模式派的卡不套規則，跟 lead 一致（D20）
+assert_fixed 'On an interactive card (dispatch mode `interactive`) the rules do not apply' "$FX/read"
+# 第三級與合併類的分支不經規則，一律問使用者（D38）
+assert_fixed 'Nor do the rules answer a branch that deploys, changes CI, touches secrets, spends money, speaks outside the team or merges' "$FX/read"
 
 # --- 4.1 eval：待決空的 dev 卡照樣 grill ---
 EV="$OPSX_ROOT/skills/grill/evals/evals.json"

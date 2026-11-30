@@ -2,7 +2,7 @@
 # opsx drive：假 herdr 的 agent prompt 會推進 fixture，看迴圈走的順序和停的地方。要求檔 §3.6 自主程度表。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 FAKES="$OPSX_ROOT/tests/fakes"; mkdir -p "$FX/fakebin"
-for f in herdr glab; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
+for f in herdr glab ps; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
 export PATH="$FX/fakebin:$PATH"
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_DRIVE_POLL=0 OPSX_DRIVE_MAX=20
@@ -180,6 +180,7 @@ for a in "跳過這一步，在 decisions.tsv 寫下原因再往下走" "停在�
   assert_not_grep '^## drive-apply-2$' "$C/gates.md"
   assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 2 "答「${a}」要再 kick 一次: $(cat "$KL")"
   echo "$out" | grep -q "不是重做" || fail "要說為什麼結束: $out"
+  assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" 交回人 "交回人要記在 drive_ended，協調者才不補 drive: $(cat "$OPSX_STATE_DIR/dispatch.json")"
 done
 # 答「重做」之後 agent 動了（tasks 勾數變）：不寫 drive-apply-2，drive 往下走、再送階段指令
 cat > "$FX/answer_and_tick.sh" <<EOF
@@ -406,19 +407,53 @@ cp "$OPSX_STATE_DIR/dispatch.json" "$FX/snap.json"
 bash "$FX/on_prompt.sh" "\$1"
 EOF
 export OPSX_TEST_ON_PROMPT="$FX/snap.sh"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[],"drive_ended":"交回人"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive register: $out"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid | type' "$FX/snap.json")" number "跑的時候 drive_pid 要是數字"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".mode' "$FX/snap.json")" autopilot "drive 要正規化成 autopilot"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$FX/snap.json")" null "新的 drive 起來清掉上一支的 drive_ended"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid' "$OPSX_STATE_DIR/dispatch.json")" null "結束後清掉自己的 pid"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" 可以合併 "停在可以合併記 drive_ended"
 export OPSX_TEST_ON_PROMPT="$FX/on_prompt.sh"
 
 # --- 已經有一支活著的 drive → 拒絕，不碰 herdr ---
 reset_apply
 printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"drive_pid":%s}}' "$$" > "$OPSX_STATE_DIR/dispatch.json"
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive retry-backoff --repo $R"
 out="$(opsx drive retry-backoff 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] || fail "活著的 drive_pid 要拒絕: $out"
 echo "$out" | grep -q "$$" || fail "拒絕訊息要有那個 pid: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不該碰 herdr"
+
+# --- 讀不到舊 pid 的命令列 → 分不出來，照舊拒絕 ---
+reset_apply
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"drive_pid":%s}}' "$$" > "$OPSX_STATE_DIR/dispatch.json"
+unset OPSX_TEST_PS_CMD
+out="$(opsx drive retry-backoff 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] || fail "讀不到命令列要拒絕: $out"
+echo "$out" | grep -q "$$" || fail "拒絕訊息要有那個 pid: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不該碰 herdr"
+
+# --- 舊 pid 被別的程序用了 → 覆寫成自己，照常跑；那個程序不碰 ---
+reset_apply
+sleep 30 & other=$!
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"drive_pid":%s}}' "$other" > "$OPSX_STATE_DIR/dispatch.json"
+export OPSX_TEST_PS_CMD="/usr/bin/vim notes.md"
+out="$(opsx drive retry-backoff 2>&1)"
+echo "$out" | grep -q "已經有一支 drive" && fail "pid 被別的程序用了不該拒絕: $out"
+[ -s "$OPSX_FAKE_LOG" ] || fail "覆寫後 drive 要照常跑、碰 herdr: $out"
+kill -0 "$other" 2>/dev/null || fail "被重用的程序不能被殺"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid' "$OPSX_STATE_DIR/dispatch.json")" null "跑完清掉的是自己的 pid，不是那個程序的"
+kill "$other"; unset OPSX_TEST_PS_CMD
+
+# --- 舊 pid 被 root 程序拿走（signal 0 沒有權限）→ 一樣讀命令列、覆寫 ---
+reset_apply
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"drive_pid":1}}' > "$OPSX_STATE_DIR/dispatch.json"
+export OPSX_TEST_PS_CMD="/sbin/launchd"
+out="$(opsx drive retry-backoff 2>&1)"
+echo "$out" | grep -q "已經有一支 drive" && fail "pid 被 root 程序用了不該拒絕: $out"
+[ -s "$OPSX_FAKE_LOG" ] || fail "覆寫後 drive 要照常跑、碰 herdr: $out"
+unset OPSX_TEST_PS_CMD
 
 # --- 不在 dispatch.json（被 stop）→ 立刻結束，不碰 herdr ---
 : > "$OPSX_FAKE_LOG"; printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -539,4 +574,17 @@ out="$(PATH="$FX/sleepbin:$PATH" OPSX_DRIVE_POLL=0 OPSX_DRIVE_MAX=3 opsx drive r
 echo "$out" | grep -q "交接" || fail "已交接要說明為什麼結束: $out"
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"; assert_not_grep '^agent wait' "$OPSX_FAKE_LOG"
 assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 0 "已交接不 kick coordinate: $(cat "$KL")"
+
+# --bg：在背景起 drive 就回傳（coordinate 補 drive 用），drive 的輸出附加寫進 drive-<repo>-<slug>.log
+mkdir -p "$R/openspec/changes/bg-card"
+BGLOG="$OPSX_STATE_DIR/drive-Acmecorp-CS-bg-card.log"; rm -f "$BGLOG"
+out="$(opsx drive bg-card --repo "$R" --bg 2>&1)"; assert_eq "$?" 0 "--bg rc: $out"
+echo "$out" | grep -q "在背景跑起來了" || fail "--bg 要說在背景跑起來了: $out"
+echo "$out" | grep -qF "$BGLOG" || fail "--bg 要印 log 路徑: $out"
+# bg-card 不在 dispatch.json，背景的 drive 第一輪就結束並寫進 log
+for _ in $(seq 1 50); do grep -q '不在 dispatch.json' "$BGLOG" 2>/dev/null && break; sleep 0.1; done
+assert_grep '不在 dispatch.json' "$BGLOG"
+# 沒有這張卡：前景就報錯，不起背景 drive
+out="$(opsx drive no-such-card --repo "$R" --bg 2>&1)"; [ $? -ne 0 ] || fail "沒有這張卡要失敗: $out"
+echo "$out" | grep -q "沒有這張卡" || fail "要說沒有這張卡: $out"
 echo ok

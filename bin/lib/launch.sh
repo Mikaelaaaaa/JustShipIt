@@ -20,6 +20,8 @@ launch_args() { # <agent> <model> <mode> <repo> <herdr 名> <主 repo>
     if [ "$mode" = interactive ]; then LAUNCH_ARGS+=(-a on-request -s workspace-write); else LAUNCH_ARGS+=(-a never -s workspace-write); fi
     # 卡的檔在主 repo 的 openspec/，不在 worktree；沒有這兩個，規則叫它寫的 gates.md / status.json 寫不進
     LAUNCH_ARGS+=(--add-dir "$top/openspec" --add-dir "$OPSX_STATE_DIR")
+    # codex 沒有 --settings 的 env：OPSX_CARD 讓 opsx new 與 git 端 commit 閘門認出 dispatch 的 agent
+    LAUNCH_ARGS+=(-c "shell_environment_policy.set.OPSX_CARD=\"$name\"")
   fi
 }
 
@@ -82,7 +84,9 @@ settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirector
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；
 # glab 是 Go，沙盒內驗不過 TLS 憑證（gh 撞過 x509 -26276），放沙盒外跑，能不能跑仍由 allow 與 grant hook 決定
 host=remote_host(os.path.dirname(sys.argv[2])) if g.get("push") or g.get("mr") else None
-if host: settings["sandbox"]={"network":{"allowedDomains":[host]},"excludedCommands":["glab mr *","glab ci *","glab issue *"]}
+# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外；能不能跑由 grant hook 判（卡層 mr 授權也算）。
+# repo 在 grants.toml 沒有 push 也沒有 mr 時沒有 sandbox 區塊，只有卡層授權的卡兩者都留在沙盒內
+if host: settings["sandbox"]={"network":{"allowedDomains":[host]},"excludedCommands":["glab mr *","glab ci *","glab issue *","opsx mr-update *"]}
 safefile.write_atomic(sys.argv[1], json.dumps(settings,indent=2))
 PY
 }

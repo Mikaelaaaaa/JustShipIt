@@ -141,7 +141,7 @@ If no workplan exists, create it with this one feature / PR / change; the commit
 When this proposal produced more than one change, make them sub-changes of one main change by default, in one PR:
 
 1. The card you are proposing is the main shell (`<main>`); do not create another one, since 4d and step 5 already gave this card its PR.
-2. Each change goes under `openspec/changes/<main>/subs/<sub>/` with `inbox.md` (frontmatter `parent: <main>`, `depends-on: [<sibling>]`) and `.openspec.yaml` (`schema: opsx`, `kind:`, `parent: <main>`), the same as `../explore/SKILL.md` "Splitting a big card" steps 1–2.
+2. Each change goes under `openspec/changes/<main>/subs/<sub>/` with `inbox.md` (frontmatter `parent: <main>`, `depends-on: [<sibling>]`) and `.openspec.yaml` (`schema: opsx`, `kind:`, `parent: <main>`), the same as `../explore/SKILL.md` "Splitting a big card" step 1.
 3. In `openspec/workplan.yaml`, add the sub-changes to its existing PR's `changes[]` with their sibling `depends-on`, and remove only this card's own entry; other changes in that PR stay.
 4. Write the sub shells per 4c and rewrite `<main>`'s tasks.md in 4c's one-item-per-sub-change form, then run `opsx check <main>`.
 
@@ -158,6 +158,10 @@ openspec status --change "<name>"
 When the `## 派工指示` of the change's inbox.md has 「做到 propose 完成就停」 and `opsx priority <name>` prints P2, write a `type: decision` gate `## dispatch-<name>` in gates.md and use exactly this line as its 問題 line: 問題: <name> 已 propose 完，要派 apply 嗎？ When `opsx priority <name>` fails (exit 1, no level printed), treat the card as P2 and put its stderr in the gate's 證據. Write the gate only when gates.md has no `## dispatch-<name>` yet, so re-running /propose does not open a second one. Write it in grill's gate format (`../grill/SKILL.md`, "In autopilot") with `status: open`, because the Stop hook only counts a gate with `status: open`. Do not word the question as 要不要派: the Stop hook (`st_gates_file_blocking` in `bin/lib/stage.sh`) does not count such a gate as open. Give it the options 在這個 pane 接著 apply (Recommended) | 先不派：跑 opsx stop <name> 停 pane，卡留在待指派, and stop instead of continuing to apply. When the answer arrives, do what the chosen option says: continue to `/opsx-workflow:apply <name>` in this pane, or run `opsx stop <name>`.
 
 A P0 or P1 card with that note continues to apply as usual and opens no gate. A card without that note gets no such gate.
+
+### 6c. Release the pane for a card the coordinator filled
+
+Only a card whose `## 派工指示` contains 「協調者補卡」 takes this step; check for it before 6b, and when it is there, this step replaces 6b and the Output section's hand-over. `opsx coordinate` dispatched such a card from the inbox only to get it proposed, and it will dispatch apply later in a fresh pane under the normal P0/P1 rules. So once the artifacts are written and `opsx check <name>` prints nothing, run `opsx release <name>` and stop: open no `dispatch-<name>` gate and 不接 apply. The release marks the dispatch entry so that the Stop hook lets this pane stop, `opsx reap` closes it once the agent is idle, and the board puts the card back in 待指派. Continuing to apply here would hold a pane the coordinator did not budget for; running `opsx stop` instead would mark the card as stopped by a human, and the coordinator never dispatches it again.
 
 ## Output
 

@@ -71,4 +71,31 @@ C="$(card "$J" r ready-wait)"
 assert_eq "$(q "$C" mr.state)" ready "fixture 的 MR 要是 ready：$C"
 assert_eq "$(q "$C" section)" 待處理 "MR 可合併、gate 只等別張卡：仍是待處理"
 assert_eq "$(q "$(card "$J" r plain-ask)" section)" 待處理 "沒寫 waits-on 的 gate：待處理"
+
+# 等待中的卡都有原因（Scenario Outline，wait-reason-on-card D3）：原因由 hold_of 從 gate、MR、停住原因推，只有四種
+gcard w-wait "$WAIT"
+gcard w-ci ''; gcard w-ci-failed ''; gcard w-bg ''; gcard w-idle ''; gcard w-gone ''; gcard w-work ''
+printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/8\n' > "$ROOT/r/openspec/changes/w-ci/report.md"
+printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/9\n' > "$ROOT/r/openspec/changes/w-ci-failed/report.md"
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"bbb222","head_pipeline":{"status":"running"},"unresolved_discussions_count":0,"created_at":"2026-11-05T01:10:00.000Z","merged_at":null}' > "$FX/mr-8.json"
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"ccc333","head_pipeline":{"status":"failed"},"unresolved_discussions_count":0,"created_at":"2026-11-05T01:10:00.000Z","merged_at":null}' > "$FX/mr-9.json"
+mkdir -p "$OPSX_STATE_DIR/stop-said"; printf '等背景工作（apply 站）\n2026-11-10T10:05:00+08:00\n' > "$OPSX_STATE_DIR/stop-said/r-w-bg"
+printf '{"r/w-wait":{"pane":"p1","mode":"autopilot"},"r/w-ci":{"pane":"p2","mode":"autopilot"},"r/w-ci-failed":{"pane":"p3","mode":"autopilot"},"r/w-bg":{"pane":"p4","mode":"autopilot"},"r/w-idle":{"pane":"p5","mode":"autopilot"},"r/w-gone":{"pane":"p6","mode":"autopilot"},"r/w-work":{"pane":"p7","mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
+export OPSX_TEST_HERDR_AGENTS="$FX/agents-wait.json"
+printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"p1","agent_status":"idle"},{"agent":"claude","pane_id":"p2","agent_status":"idle"},{"agent":"claude","pane_id":"p3","agent_status":"idle"},{"agent":"claude","pane_id":"p4","agent_status":"idle"},{"agent":"claude","pane_id":"p5","agent_status":"idle"},{"agent":"claude","pane_id":"p7","agent_status":"working"}],"type":"agent_list"}}' > "$OPSX_TEST_HERDR_AGENTS"
+J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
+why() { printf '%s %s' "$(q "$(card "$J" r "$1")" section)" "$(q "$(card "$J" r "$1")" hold)"; }
+assert_eq "$(why w-wait)" "等待中 等 other 合併" "有 waits-on 的 gate、等的卡沒合"
+assert_eq "$(why w-ci)" "等待中 等 CI" "agent idle、MR pipeline running"
+assert_eq "$(why w-bg)" "等待中 等背景工作" "agent idle、停住原因是等背景工作"
+assert_eq "$(why w-idle)" "等待中 等協調者" "agent idle、沒有 gate"
+assert_eq "$(why w-gone)" "等待中 等協調者" "pane 不在 herdr 裡"
+assert_eq "$(why w-ci-failed)" "等待中 等協調者" "結束的 pipeline 不算等 CI"
+# working 的卡不在等待中（反例）
+assert_eq "$(why w-work)" "進行中 null" "working 的卡在進行中、沒有等待原因"
+# 等待中的每張卡，原因都是四種之一
+BAD="$(printf '%s' "$J" | python3 -I -c 'import json, re, sys
+ok = re.compile(r"等 \S+ 合併|等 CI|等背景工作|等協調者")
+print(" ".join(c["slug"] for c in json.load(sys.stdin)["cards"] if c["section"] == "等待中" and not (c["hold"] and ok.fullmatch(c["hold"]))))')"
+assert_eq "$BAD" "" "等待中的卡都帶四種原因之一"
 echo "collect-waits-on-section ok"

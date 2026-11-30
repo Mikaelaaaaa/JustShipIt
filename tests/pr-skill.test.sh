@@ -68,6 +68,17 @@ assert_fixed 'so does a line that starts with `skip：` (the user waived the map
 # D10 skip：mr: none 只在 workplan 還標 mr: none 時算已處理
 assert_fixed '`skip：mr: none` counts only while the card'"'"'s PR in `openspec/workplan.yaml` still has `mr: none`' "$STEP"
 
+# --- logic-map-undecided-gate D1：重產後跑 review Step 4 的 Logic map, undecided 全段；開了 gate 就停，不接 babysit ---
+assert_not_fixed 'in-scope items are not gated here' "$STEP"
+assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4' "$STEP"
+assert_fixed 'When that rule opens a gate, stop and repeat its question: do not continue to step 6.' "$STEP"
+python3 -I - "$STEP" <<'PY' || fail "5c 的 undecided 規則要在重產之後"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+if not text.index("run sub-steps 1–4") < text.index("**Logic map, undecided**"):
+    sys.exit("順序")
+PY
+
 # --- R1.3 router 在 gate 答完後送到 pr：pr 先認 logic-map-undecided，open 就停，答了沒寫回就先照 review 寫回 ---
 awk 'index($0,"## Where you are")==1{on=1;next} /^## /{on=0} on' "$SK" > "$FX/where"
 assert_fixed 'Look at the newest `logic-map-undecided-r*` gate in gates.md. If it is open, stop and repeat its question.' "$FX/where"
@@ -79,3 +90,26 @@ for f in "$SK" "$BS"; do
   assert_fixed '## 邏輯表' "$f"
   assert_fixed 'openspec/changes/<slug>/logic-map.md' "$f"
 done
+
+# 開 MR 時附代決清單（board-column-owners D7）：步 3 的 Reviewer notes 列協調者代答的 gate，來源跟可以合併通知的代決行同一份
+S3="$FX/step3"
+awk '/^3\. /{on=1} /^4\. /{on=0} on' "$SK" > "$S3"
+[ -s "$S3" ] || fail "skills/pr/SKILL.md 沒有步 3"
+assert_fixed '代決 list' "$S3"
+assert_fixed '`<gate id> <題目> → <答案>`' "$S3"
+assert_fixed '自動採用：協調者代決，照建議：' "$S3"
+assert_fixed '`subs/<子>/decisions.tsv`' "$S3"
+assert_fixed '`代決：無`' "$S3"
+# lead 依 rules.md 答掉的 gate 也列（D21）
+assert_fixed 'whose text starts with `依使用者既定規則：`' "$S3"
+
+# 推之前先合 main（drive-hand-back-ci-conflict）：步 1c 合主 remote 的 main、跑相關測試，紅就不推；不用 rebase、不 force push
+S1B="$FX/step1c"
+awk '/^1c\. /{on=1} /^2\. /{on=0} on' "$SK" > "$S1B"
+[ -s "$S1B" ] || fail "skills/pr/SKILL.md 沒有步 1c"
+assert_fixed 'git merge <primary remote>/main' "$S1B"
+assert_fixed 'git fetch <primary remote> main' "$S1B"
+assert_fixed "related tests" "$S1B"
+assert_fixed 'do not push' "$S1B"
+assert_fixed 'never rebase, never force push' "$S1B"
+! grep -qE 'git rebase|push --force|push -f' "$S1B" || fail "步 1c 不能有 rebase 或 force push 指令"
