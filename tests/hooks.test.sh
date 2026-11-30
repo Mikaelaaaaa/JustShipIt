@@ -755,6 +755,9 @@ printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "
 # ---------- mr format gate ----------
 mg() { run_hook mr-format-gate.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 out="$(mg 'glab mr create --fill')"; assert_eq "$(decision "$out")" deny "mr: --fill 沒 description"
+reason "$out" | grep -qF -- '-F <file>' && fail "mr: deny 不能叫人用 glab 沒有的 -F <file>: $(reason "$out")"
+out="$(mg 'glab mr update 431 --yes')"; assert_eq "$(decision "$out")" deny "mr: update 沒 description"
+reason "$out" | grep -qF 'opsx mr-update' || fail "mr: deny 要指向 opsx mr-update: $(reason "$out")"
 printf '# t\n\n## Summary\nx\n\n## Changes\n\n| 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 |\n|---|---|---|---|\n| 1 | a | b | c |\n' > "$R/desc.md"
 out="$(mg 'glab mr create -F desc.md --title "feat: x"')"; assert_eq "$(decision "$out")" allow "mr: 合格檔案"
 printf '# t\n\n## Summary\nx\n' > "$R/bad.md"

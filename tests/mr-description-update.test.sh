@@ -19,39 +19,25 @@ awk '/^5\. \*\*Order is conflicts/{on=1} /^6\. /{on=0} on' "$BS" > "$BS5"
 [ -s "$AM" ] || fail "skills/pr/SKILL.md 沒有步 4c"
 [ -s "$BS5" ] || fail "skills/babysit/SKILL.md 沒有步 5"
 
-# --- 描述更新照 forge 用一條能跑的指令（Scenario Outline 兩列）---
+# --- 描述更新兩個 forge 都跑 opsx mr-update（agent-20261126-1119-5 design D7 取代協調者代跑 glab api）---
 has 'step 4b' "$WHERE"
-has 'gh pr edit <n> --body-file openspec/changes/<slug>/mr.md' "$UPD"
-has 'needs: run' "$UPD"
-has 'by: coordinator' "$UPD"
-has 'glab api -X PUT projects/:fullpath/merge_requests/<iid> -F description=@<absolute path of mr.md>' "$UPD"
-# 反例：不叫 agent 用跑不動的 glab mr update 寫法
+has 'run `opsx mr-update <slug>` without `--title`, on GitLab and GitHub alike' "$UPD"
+# 反例：不再開協調者 gate、不再叫 agent 直接 gh pr edit 或跑不動的 glab mr update 寫法
+hasnt 'by: coordinator' "$UPD"
+hasnt 'description=@' "$PR"
+hasnt 'gh pr edit' "$PR"
 hasnt '$(cat' "$PR"
 hasnt 'glab mr update` /' "$WHERE"
-grep -F 'glab mr update' "$UPD" | grep -qF 'do not use' || fail "步 4b 要寫明 GitLab 不用 glab mr update 更新描述"
-
-# --- 更新後讀回確認；第二次仍不對改交使用者（D10）---
-has "When the answer comes back, run step 5's read-back." "$UPD"
-has 'for the first time, write the same gate again' "$UPD"
-has 'the second time, write it without the `by: coordinator` line' "$UPD"
-has 'Never try another way' "$UPD"
-# GitHub 讀回失敗：第一次重跑、第二次交使用者；交使用者後仍缺表就停（D14、D15）
-has 'run the same `gh pr edit` once more' "$UPD"
-has 'the second time, write a `needs: run` gate with that command for the user' "$UPD"
-has 'after the user ran it, write no more gates and put `描述更新失敗` on the `## MR` line' "$UPD"
-# 讀回要比到這次的內容；同一題 gate 還開著時不重開（D22、D23）
-has 'and its (編號, 對應測試) pairs match mr.md, compared as in step 4b' "$PR"
-has 'When gates.md already has an open description-update gate for this MR, write no second one' "$UPD"
-# 開了更新 gate 也不停
-has 'carry on without waiting for it' "$UPD"
 hasnt 'and stop.' "$UPD"
+
+# --- 讀回交給 opsx mr-update；失敗寫 gate、不換寫法 ---
+has '`opsx mr-update` in step 4 or 4b already read the description back' "$PR"
+has 'never try another way of writing the description' "$PR"
 
 # --- 描述沒變就不更新：只比 ## Changes 各列的（編號, 對應測試），散文欄不比 ---
 has 'compare the (編號, 對應測試) pairs of its `## Changes` rows with those of the MR' "$UPD"
 has 'ignoring trailing whitespace' "$UPD"
 has 'When the pairs are the same, there is no update and no gate' "$UPD"
-# GitHub 更新後也讀回
-has "--body-file openspec/changes/<slug>/mr.md\`, then step 5's read-back" "$UPD"
 
 # --- 更新步驟只寫在 pr：babysit 引用、不重寫 ---
 has '`../pr/SKILL.md`' "$BS5"
