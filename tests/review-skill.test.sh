@@ -139,10 +139,10 @@ grep -qF -- "$BASE" "$AP" || fail "apply SKILL 沒有 base 比對段：$BASE"
 for k in "A red guard is compared with the base exactly as the Test agent section of \`../apply/SKILL.md\` says from \`$BASE\`: the merge-base, failure by failure, and every case that section counts as this change's failure; review runs no fix cycle." \
   'A guard with a failure the base does not have is this change'"'"'s failure: do not review, list only those guards, each with its first error line, and send it back to `/opsx-workflow:apply <slug>`.' \
   'A guard whose every failure is also on the base does not block review: write it under `## 測試` in report.md as already red on main, and open a card to fix main with `opsx new`' \
-  'one guard that is this change'"'"'s failure still blocks review, and the ones red on main too are still written down and carded.'; do
+  'one guard that is this change'"'"'s failure still blocks review. The ones red on main too are still carded and named in the reply that sends the card back, but not written to report.md: review writes report.md only when it starts.'; do
   assert_fixed "$k" "$FX/ci"
 done
-for k in 'git worktree add' 'git worktree remove' 'harness-claude-code.md' 'run the same guard on `<primary remote>/main`' 'green on main' 'red against green'; do
+for k in 'git worktree add' 'git worktree remove' 'harness-claude-code.md' 'run the same guard on `<primary remote>/main`' 'green on main' 'red against green' 'still written down and carded'; do
   assert_not_fixed "$k" "$FX/ci"
 done
 # 1.3 找不到守門照常開審並留紀錄行；這行在 Step 0 只出現一次（找得到守門時不寫）
