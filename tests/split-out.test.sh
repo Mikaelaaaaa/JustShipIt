@@ -175,6 +175,14 @@ split x a1; assert_eq "$?" 0 "frontmatter 的附件字樣不擋拆卡：$(cat "$
 assert_eq "$(cat "$OUT")" a1 "stdout 是新 slug"
 assert_eq "$(dirs)" "a1 x "
 
+# --- 卡上有一段手打的半形 ## 併入: 段，拆另一段 merge-card 寫的縮排段照樣拆得出（design D8）---
+reset; card x; card src
+opsx merge-card src --into x --repo "$E" > /dev/null 2> "$ERR" || fail "merge-card 失敗：$(cat "$ERR")"
+printf '\n## 併入:2026-11-22T21:21:26+08:00 me\n\n- id: h1\n- kind_of_work: planned\n- type: bug\n\n手打的段\n' >> "$C/x/inbox.md"
+split x src; assert_eq "$?" 0 "半形段不擋拆另一段：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" src-2
+assert_grep '^## 併入:2026-11-22T21:21:26+08:00 me$' "$C/x/inbox.md"
+
 # --- merge-card 寫入再 split-out 讀回：新殼 frontmatter 之後的內容跟來源一模一樣 ---
 # src 已隨 merge-card 歸檔成 archive/<今天>-src，拆回來的殼是 src-2，之後捨棄才不會撞名（specs/slug-archive-unique）
 reset; card x; card src

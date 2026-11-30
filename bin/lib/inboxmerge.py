@@ -550,7 +550,8 @@ def remerged(text: str, slug: str, where: str, removed: dict) -> str:
     lines = [x.rstrip("\n") for x in LINE.findall(text)]
     heads = [i for i, x in enumerate(lines) if HEAD.match(x)] + [len(lines)]
     for a, b in zip(heads, heads[1:]):
-        if not MERGED.match(lines[a]):
+        # 標題不合格的段（手打的半形冒號）沒有 merge-card 寫的 - carried:，不參與補回；它只擋 drop，不擋拆別段
+        if not MERGED_HEAD.match(lines[a]):
             continue
         got = parse(lines[a:b])
         if "body" not in got or not got["body"].startswith("---") or "carried" not in got:

@@ -266,6 +266,17 @@ out="$(PATH="$FX/movefailbin:$PATH" opsx drop "$MV" --repo "$A" -- 不要了 2>&
 case "$out" in *已捨棄並歸檔*) ;; *) fail "要印已捨棄並歸檔：$out" ;; esac
 assert_no_file "$CH/$MV"; assert_grep '^outcome: declined$' "$CH/archive/2026-11-11-$MV/.openspec.yaml"
 
+# --- 歸檔指令複製到 archive/ 後退出 1、卡目錄還在：訊息要說三個檔已還原並指出要手動刪的歸檔副本（design D9）---
+export OPSX_TEST_NOW="2026-11-06 17:18"
+mkdir -p "$FX/copyfailbin"
+printf '#!/usr/bin/env bash\nmkdir -p openspec/changes/archive\ncp -R "openspec/changes/$2" "openspec/changes/archive/2026-11-12-$2"\necho "刪不掉" >&2\nexit 1\n' > "$FX/copyfailbin/openspec"; chmod +x "$FX/copyfailbin/openspec"
+CP="$(opsx new --name copied-then-fail --repo "$A" -- 複製後失敗)"
+keep "$CP"
+PATH="$FX/copyfailbin:$PATH" opsx drop "$CP" --repo "$A" -- 不要了 > "$FX/drop.out" 2> "$FX/drop.err" && fail "卡目錄還在要算失敗：$(cat "$FX/drop.out")"
+assert_grep "archive/2026-11-12-$CP" "$FX/drop.err"; assert_grep '手動' "$FX/drop.err"
+assert_not_grep '已還原成捨棄前的樣子' "$FX/drop.err"
+restored "$CP" "複製後失敗"
+
 # --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
 export OPSX_TEST_NOW="2026-11-06 17:15"
 S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
