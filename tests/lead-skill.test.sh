@@ -173,8 +173,18 @@ case "$D9" in *'Do not run `opsx dispatch` for a 待指派 card yourself, idle o
 for s in 'opsx dispatch <slug> --mode autopilot' 'When idle, dispatch' 'P2 cards wait for spare capacity' 'waits for you'; do
   case "$D9" in *"$s"*) fail "職責 9 不能有：$s — $D9" ;; esac
 done
-# 名額只算工作中的 pane（specs/dispatch-concurrency）：idle、blocked、done 不佔名額，留著 live pane 的說法會跟協調者數得不一樣
+# 名額的數法在 coordinate.py（specs/dispatch-concurrency），職責 9 不另寫一套
 case "$D9" in *'live pane count'*) fail "職責 9 要說工作中的 pane 數，不是 live pane count — $D9" ;; esac
+# 協調者派卡帶 --queue（specs/dispatch-concurrency）：叫協調者執行 opsx dispatch 的每一句（含重派）都帶 --queue；
+# 「Do not」開頭的禁止句不算。至少要找到職責 11、16、18 三句，免得句子被改寫後這條測試什麼都沒驗
+python3 -I - "$F" <<'PY' || fail "叫協調者執行 opsx dispatch 的句子要帶 --queue"
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+runs = [s for s in re.split(r"(?<=[.:;])\s+", text) if "`opsx dispatch" in s and not re.search(r"\bDo not\b|\bdo not\b", s)]
+missing = [s for s in runs if "--queue" not in s]
+if len(runs) < 3 or missing:
+    sys.exit("找到 %d 句，沒帶 --queue 的：%s" % (len(runs), missing))
+PY
 # 收件匣交給 coordinate 補卡，協調者只判重複、蓋記號（specs/opsx-lead「收件匣那條職責寫明交給 coordinate、只判重複」
 # 「協調者不自己派收件匣卡」「P2 收件匣卡不派」）
 D6="$(duty 6)"

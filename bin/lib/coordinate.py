@@ -40,8 +40,8 @@ MAX_DISPATCH = 6
 DEFAULT_MAX_WORKING = 8
 # 可派待指派的下限預設值，低於它才從收件匣補卡；<state>/inbox-floor 可改
 DEFAULT_INBOX_FLOOR = 2
-# 只有工作中的 pane 佔派工名額；idle、blocked、done 的 pane 在等人或做完一段，不擋派工
-LIVE_AGENT = ("working",)
+# herdr 回報這些狀態就是 pane 上有 agent，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）
+LIVE_AGENT = ("working", "idle", "blocked", "done")
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 # collect 把派出去而站別在這些的卡分到待指派（collect.sh PRE_APPLY）
@@ -148,7 +148,7 @@ class Round:
         self.inbox_floor = None
         # dispatch_new 這輪派成功的卡 key：補卡算可派存量時扣掉
         self.dispatched_now = set()
-        # 這輪開始時工作中的 pane，與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
+        # 這輪開始時佔名額的 pane（live_panes），與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
         self.opened = 0
         # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
@@ -1370,8 +1370,8 @@ class Round:
         return True
 
     def count_reopened(self, c):
-        """重派成功開了新 pane。舊 pane 在 busy_panes 裡（drive 死了、agent 還在工作）時 stop 關掉它再開一個，不多佔名額；
-        不在 busy_panes 裡的（agent 閒著或死了、舊條目沒記 worktree、pane id 被重用）新 pane 多佔一個名額。"""
+        """重派成功開了新 pane。舊 pane 在 busy_panes 裡（drive 死了、agent 還在）時 stop 關掉它再開一個，不多佔名額；
+        不在 busy_panes 裡的（agent 死了、卡在等外部、舊條目沒記 worktree、pane id 被重用）新 pane 多佔一個名額。"""
         if c["dispatch"].get("pane") not in self.busy_panes:
             self.opened += 1
 
@@ -1813,68 +1813,30 @@ def parse_agents(out):
     return agents
 
 
-def read_stopped(path):
-    """<state>/stop-said/<repo>-<slug> 的兩行（Stop hook 最後一次放行的原因與時間）：{reason, at}。
-    跟 collect 的 stopped_of 同一個讀法：沒有檔、不到兩行、時間讀不懂都當沒停住。時間沒有時區也當沒停住，hook 寫的都帶時區，
-    沒帶的跟現在相減會 TypeError。"""
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().split("\n")
-    except (OSError, UnicodeDecodeError):
-        return None
-    if len(lines) < 2 or not lines[0] or not lines[1]:
-        return None
-    try:
-        at = datetime.datetime.fromisoformat(lines[1])
-    except ValueError:
-        return None
-    if at.tzinfo is None:
-        return None
-    return {"reason": lines[0], "at": at}
+def waits_outside(card):
+    """collect 的這張卡在等外部：分在待處理，或 hold 是「等 <卡> 合併」、「等 CI」。"""
+    hold = card["hold"]
+    return card["section"] == "待處理" or hold == "等 CI" or (hold is not None and hold.startswith("等 ") and hold.endswith(" 合併"))
 
 
-def own_work_keys(entries, state, repo_paths, now):
-    """dispatch.json 條目裡 agent 在跑自己背景工作的 key：herdr 回 idle 或 done，但 Stop hook 最後記的停住原因是等背景工作或
-    等背景 subagent、在 STALE_WAIT_SECONDS 內，或停在等背景 subagent 而子 change 的 subagent 還在跑。這些 pane 在吃記憶體，照佔名額。
-    repo_paths 找不到的 repo 不看子 change。
-    幾筆條目共用一個 pane（feature session、fan-out 父卡）時只看停住時間最新的那筆：hook 只改 pane 現在那張卡的紀錄，
-    其他成員留著的是舊的。"""
-    newest = {}
-    for key, e in entries.items():
-        repo, slug = key.split("/", 1)
-        s = read_stopped(os.path.join(state, "stop-said", "%s-%s" % (repo, slug)))
-        pane = e.get("pane")
-        if s and pane and (pane not in newest or s["at"] > newest[pane][1]["at"]):
-            newest[pane] = (key, s)
-    keys = set()
-    for key, s in newest.values():
-        repo, slug = key.split("/", 1)
-        if not s["reason"].startswith(STALE_WAIT_REASONS):
-            continue
-        if 0 <= (now - s["at"]).total_seconds() <= STALE_WAIT_SECONDS:
-            keys.add(key)
-        elif (s["reason"].startswith("等背景 subagent") and repo in repo_paths
-              and subagent_running(os.path.join(repo_paths[repo], "openspec", "changes", slug), now)):
-            keys.add(key)
-    return keys
+def released_keys(cards):
+    """collect 的卡裡在等外部、讓出派工名額的 key。collect 沒有的卡（已歸檔、session 條目、沒掃到的 repo）不在裡面。"""
+    return {card_key(c) for c in cards if waits_outside(c)}
 
 
-def live_panes(entries, agents, own_work):
+def live_panes(entries, agents, released):
     """dispatch.json 的條目與 herdr agent list 裡佔派工名額的 pane 集合。協調者與 opsx dispatch 的警告共用這個數法。
-    一筆條目讓它的 pane 佔名額：條目沒停、沒被 opsx 關掉，記了 worktree，herdr 有這個 pane 的 agent 而且狀態在 LIVE_AGENT 裡（工作中），
-    或是 idle、done 而條目的 key 在 own_work 裡（own_work_keys：在跑自己的背景工作），
-    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下。比 cwd 是因為 herdr 會重用 pane id，只憑 id 會把別人的 pane 算進來。
-    卡有沒有歸檔、是卡還是 session 的條目、repo 有沒有被 collect 掃到都不看；同一個 pane 代管幾張卡都只算一次。"""
+    一筆條目讓它的 pane 佔名額：條目沒停、沒被 opsx 關掉，記了 worktree，herdr 有這個 pane 的 agent 而且狀態在 LIVE_AGENT 裡，
+    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，而且條目的 key 不在 released（released_keys：卡在等外部）裡。
+    比 cwd 是因為 herdr 會重用 pane id，只憑 id 會把別人的 pane 算進來。
+    同一個 pane 代管幾張卡都只算一次，要每張都在等外部才讓出。"""
     by_pane = {a.get("pane_id"): a for a in agents}
     busy = set()
     for key, e in entries.items():
         a = by_pane.get(e["pane"]) if e.get("pane") else None
-        if not a or not e.get("worktree") or not chain.session_alive(e):
+        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released:
             continue
-        status = a.get("agent_status")
-        if status not in LIVE_AGENT and not (status in ("idle", "done") and key in own_work):
-            continue
-        if in_worktree(a, e["worktree"]):
+        if a.get("agent_status") in LIVE_AGENT and in_worktree(a, e["worktree"]):
             busy.add(e["pane"])
     return busy
 
@@ -1892,7 +1854,7 @@ def in_worktree(agent, worktree):
 
 
 def read_max_working(path):
-    """同時工作中的 pane 數上限。launchd、--kick 與 opsx dispatch 的警告都讀這個檔；沒有檔是預設值，內容不合法就拒跑。"""
+    """同時佔名額的 pane 數上限。launchd、--kick 與 opsx dispatch 的警告都讀這個檔；沒有檔是預設值，內容不合法就拒跑。"""
     return read_positive(path, DEFAULT_MAX_WORKING)
 
 
@@ -2342,7 +2304,7 @@ def one_round(state, dry):
     r.flush_queue()
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
-    r.busy_panes = live_panes(r.dispatch_file, r.agents, own_work_keys(r.dispatch_file, r.state, repo_paths, r.now))
+    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]

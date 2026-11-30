@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# opsx dispatch <slug> --agent claude|codex --model <id> --mode interactive|autopilot --kind <kind> [--repo <path>]
+# opsx dispatch <slug> --agent claude|codex --model <id> --mode interactive|autopilot --kind <kind> [--repo <path>] [--queue]
+#   --queue：名額已滿時不派，印一行「排進待指派」、退出 0（協調者派卡用）
 # opsx dispatch --feature <feature> [--only <卡,…>] --agent … --mode …：一個 session 代管 workplan 一個 feature 現在能開工的主 change；
 #   --only 只交出列出的卡，第一句照列出的順序給第一張（coordinate 用它濾掉等級算不出來的卡、照等級排序）
 # 把一張卡派出去：開 worktree，在 repo 掛的 workspace 開 herdr tab，agent start，送第一句 prompt，記進 dispatch.json。
@@ -13,10 +14,11 @@ source "$OPSX_ROOT/bin/lib/agents-md.sh"
 source "$OPSX_ROOT/bin/lib/launch.sh"
 
 opsx_dispatch() {
-  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only=""
+  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --feature) feature="$2"; shift 2 ;;
+      --queue) queue=1; shift ;;
       --only) only="$2"; shift 2 ;;
       --note) has_note=1; note="$(note_oneline "$2")"; shift 2 ;;
       --agent) agent="$2"; shift 2 ;;
@@ -154,9 +156,15 @@ PY
   # worktree：一卡一棵
   local wt="$top/.claude/worktrees/$slug" fresh=""
   if [ ! -d "$wt" ]; then
-    fresh=1
     local used; used="$(git -C "$top" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0, 10)} $0 == b {print w}')"
     [ -z "$used" ] || die "dispatch: 分支 $branch 已經 checkout 在 ${used}$(held_by "$used")，不另開 worktree。那張卡在做就不用派；沒人在做就先收掉那棵 worktree"
+  fi
+  # 名額在開 worktree 之前數：帶 --queue 而名額已滿時不開 worktree 與 pane。上面會拒絕的派工不碰 herdr
+  local slots_rc=0
+  check_slots "$slug" "$queue" || slots_rc=$?
+  [ "$slots_rc" != 3 ] || return 0
+  if [ ! -d "$wt" ]; then
+    fresh=1
     ensure_dir "$top/.claude/worktrees"
     if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch"
     else
@@ -181,7 +189,6 @@ PY
   if [ -n "$fresh" ] && [ -f "$wt/pnpm-lock.yaml" ]; then install_deps "$wt" "$mark"; fi
   if [ -f "$mark" ]; then deps_fail="$(cat "$mark")"; fi
   warn_untrusted "$top"
-  warn_slots_full
   # codex 沒有 router hook：把同一批規則放進 worktree。worktree 已在也寫（重派可能換模式）
   if [ "$agent" = codex ]; then place_agents_md "$wt" "$mode" || die "dispatch: AGENTS.md 放不進 $wt"; fi
 
@@ -338,21 +345,14 @@ PY
   say "dispatch: $repo/$slug 交回 session ${feature}，送 [${slug}] /opsx-workflow:${first} ${slug}；不開 pane"
 }
 
-# 工作中的 pane 已達同時上限時印一行警告，照派：人按的派是明確決定，排隊只管協調者自動派（specs/dispatch-concurrency）。
-# 數法與上限跟協調者共用 coordinate.py
-warn_slots_full() {
-  # 這只是警告，不擋派工。數不成的原因也印 stdout：看板派工成功時只顯示 stdout
-  OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" "${OPSX_CODE_ROOT:-$HOME/code}" <<'PY' || true
-import datetime, os, pathlib, subprocess, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile, runtime, sync
+# 名額已達同時上限時印一行。沒帶 --queue 照派：人按的派是明確決定（specs/dispatch-concurrency）。
+# 帶 --queue（協調者派卡）時印「排進待指派」並回 3，呼叫端不開 worktree 與 pane。數法與上限跟協調者共用 coordinate.py
+check_slots() { # <slug> <queue：空或 1>
+  # 數不成的原因也印 stdout：看板派工成功時只顯示 stdout
+  OPSX_SLUG="$1" OPSX_QUEUE="$2" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
+import json, os, subprocess, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile, runtime
 state = sys.argv[1]
-# sources.toml 壞了跟 collect 一樣只看 root 底下的 repo，協調者也是這樣數的
-try:
-    sources = sync.source_paths(pathlib.Path(state))
-except ValueError as e:
-    print("dispatch: sources.toml 壞了，只看 %s 底下的 repo：%s" % (sys.argv[2], e))
-    sources = []
-repos, _, _, _ = sync.scan_repos(pathlib.Path(sys.argv[2]), sources)
 p = subprocess.run(runtime.list_agents(), capture_output=True, text=True)
 if p.returncode != 0:
     print("dispatch: 數不出名額：herdr agent list 失敗（rc %d）" % p.returncode)
@@ -364,8 +364,25 @@ except coordinate.CoordinateError as e:
     print("dispatch: 不數名額：%s" % e)
     sys.exit(0)
 entries = jsonfile.load(os.path.join(state, "dispatch.json"))
-own_work = coordinate.own_work_keys(entries, state, {name: str(path) for name, path in repos.items()}, datetime.datetime.now().astimezone())
-n = len(coordinate.live_panes(entries, agents, own_work))
+n = len(coordinate.live_panes(entries, agents, set()))
+# 讓出名額要看 collect 的分區與 hold；沒讓出時都數不到上限就不必跑 collect
+if n >= limit:
+    c = subprocess.run(["opsx", "collect"], capture_output=True, text=True)
+    why = "rc %d：%s" % (c.returncode, c.stderr.strip()[:200]) if c.returncode != 0 else None
+    if why is None:
+        try:
+            released = coordinate.released_keys(json.loads(c.stdout)["cards"])
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            why = "輸出讀不懂：%s" % e
+    if why is None:
+        n = len(coordinate.live_panes(entries, agents, released))
+    else:
+        # spec 明訂的退路：collect 不可得時照舊只算 working 的 pane
+        print("dispatch: collect 失敗（%s），名額只算 working 的 pane" % why, file=sys.stderr)
+        n = len(coordinate.live_panes(entries, [a for a in agents if a.get("agent_status") == "working"], set()))
+if n >= limit and os.environ["OPSX_QUEUE"]:
+    print("dispatch: 已有 %d/%d 個 pane，%s 排進待指派" % (n, limit, os.environ["OPSX_SLUG"]))
+    sys.exit(3)
 if n >= limit:
     print("dispatch: 已有 %d/%d 個 pane" % (n, limit))
 PY

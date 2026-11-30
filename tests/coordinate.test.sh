@@ -1630,6 +1630,10 @@ PY
 held() { printf '{"slug":"%s","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"%s","drive_pid":null,"drive_ended":"已合併"},"agent_status":"%s"}' "$1" "${3:-w1:$1}" "$2"; }
 # held_n <n> <agent_status>：n 張 held 卡 h1…hn，各自一個 pane，結尾帶逗號
 held_n() { local i; for i in $(seq 1 "$1"); do printf '%s,' "$(held "h$i" "$2")"; done; }
+# waitc <slug> <agent_status> <section> <hold JSON> [pane] [stopped JSON]：跟 held 一樣派出去的卡，另給 collect 的分區與 hold
+waitc() { printf '{"slug":"%s","section":"%s","hold":%s,"stopped":%s,"dispatch":{"mode":"autopilot","agent":"claude","pane":"%s","drive_pid":null,"drive_ended":"已合併"},"agent_status":"%s"}' "$1" "$3" "$4" "${6:-null}" "${5:-w1:$1}" "$2"; }
+# waitc_n <n> <agent_status> <section> <hold JSON> <slug 前綴>：n 張 waitc 卡 <前綴>1…<前綴>n，各自一個 pane，結尾帶逗號
+waitc_n() { local i; for i in $(seq 1 "$1"); do printf '%s,' "$(waitc "$5$i" "$2" "$3" "$4")"; done; }
 # full <名額> <上限>：log 記了這一輪數到的名額與上限
 full() { grep -qF "同時在跑 $1 個 pane，達上限 $2" "$LOG" || fail "要記同時在跑 $1 個 pane，達上限 $2：$(cat "$LOG")"; }
 # 名額怎麼數：一般場景
@@ -1637,24 +1641,29 @@ cards "[$(held_n 8 working){\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "8 個 working pane 佔滿：$(cat "$OPSX_FAKE_LOG")"
 full 8 8
-# 名額欄用上限驗數字：上限 1 時名額 0 只派得出 q1、q2 記達上限 1；混合列上限 5 時名額 4 只派得出 q1
+cards "[$(held_n 8 idle){\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "8 個 idle pane 照佔滿：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
+# 名額欄用上限驗數字：上限 1 時名額 0 只派得出 q1、q2 記達上限 1；等合併與等 CI 那列上限 5 時名額 4 只派得出 q1
 printf '1\n' > "$MW"
-cards "[$(held_n 8 idle){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
+cards "[$(waitc_n 8 idle 待處理 null w){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched)" "q1" "idle 的 pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(dispatched)" "q1" "卡都在待處理的 idle pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
 full 1 1
-cards "[$(held_n 8 done){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
+rm -f "$MW"
+cards "[$(held_n 3 working)$(waitc_n 5 idle 等待中 '"等背景工作"' b){\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched)" "q1" "done 的 pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
-full 1 1
-cards "[$(held_n 8 blocked){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
+assert_eq "$(count '^opsx dispatch')" 0 "等背景工作的 idle pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
+cards "[$(held_n 3 working)$(waitc_n 5 idle 等待中 '"等協調者"' c){\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched)" "q1" "blocked 的 pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
-full 1 1
+assert_eq "$(count '^opsx dispatch')" 0 "等協調者的 idle pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
 printf '5\n' > "$MW"
-cards "[$(held_n 4 working)$(held b1 idle),$(held b2 idle),$(held b3 blocked),$(held b4 done),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
+cards "[$(held_n 4 working)$(waitc_n 2 idle 等待中 '"等 b 合併"' m)$(waitc_n 2 idle 等待中 '"等 CI"' ci){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched)" "q1" "混合時只有 working 佔名額，名額是 4：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(dispatched)" "q1" "等合併與等 CI 讓出名額，名額是 4：$(cat "$OPSX_FAKE_LOG")"
 full 5 5
 rm -f "$MW"
 cards "[$(held_n 7 working){\"slug\":\"q1\"}]"; panes
@@ -1680,9 +1689,26 @@ cards "[$(held_n 7 working)${MR1/STATUS/working},{\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "等合併、agent working 的卡佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 8 8
-cards "[$(held_n 7 working)${MR1/STATUS/idle},{\"slug\":\"q1\"}]"; panes
+cards "[$(held_n 7 working)$(waitc wm working 等待中 '"等 b 合併"'),{\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch q1 ')" 1 "等合併、agent idle 的卡不佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "hold 是等 b 合併、agent working 的卡讓出名額：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 7 working)$(waitc wb blocked 待處理 null),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "blocked 在待處理的卡讓出名額：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 7 working)$(waitc wt idle 等待中 '"等 agent 接手"'),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "等 agent 接手的卡照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
+cards "[$(held_n 7 working)$(waitc wr idle 等待中 '"等協調者"' w1:wr "{\"reason\":\"等 reviewer 回覆\",\"at\":\"$(ago 5)\"}"),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "停住原因對不到讓出條件的卡照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
+# 停住超過上限協調者會在卡上開 stale-wait gate，卡目錄要在
+mkcard wg
+cards "[$(held_n 7 working)$(waitc wg done 等待中 '"等背景工作"' w1:wg "{\"reason\":\"等背景工作（bash tests/run.sh）\",\"at\":\"$(ago 180)\"}"),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "等背景工作停住 3 小時、agent done 照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
 # 條目停了、agent 還在工作：只靠 mode 判
 cards "[$(held_n 7 working){\"slug\":\"st1\",\"section\":\"待處理\",\"dispatch\":null,\"agent_status\":null},{\"slug\":\"q1\"}]"; panes '[{"key":"demo/st1","pane":"w1:st1","status":"working","entry":{"mode":"stopped"}}]'
 round || fail "rc: $(cat "$FX/out")"
@@ -1693,7 +1719,8 @@ assert_eq "$(count '^opsx dispatch')" 0 "歸檔、agent working 的卡照 agent 
 full 8 8
 cards "[$(held_n 7 working){\"slug\":\"ar2\",\"section\":\"進行中\",\"archived\":true,\"dispatch\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w1:ar2\",\"drive_pid\":null},\"agent_status\":\"blocked\"},{\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch q1 ')" 1 "歸檔、agent blocked 的卡不佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch')" 0 "歸檔、agent blocked 的卡照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
 cards "[$(held_n 7 working){\"slug\":\"sm1\",\"section\":\"待處理\"},{\"slug\":\"sm2\",\"section\":\"待處理\"},{\"slug\":\"q1\"}]"
 panes '[{"key":"demo/@sm","pane":"w1:sm","status":"working"},{"key":"demo/sm1","pane":"w1:sm","status":"working","entry":{"mode":"stopped","via":"@sm"}},{"key":"demo/sm2","pane":"w1:sm","status":"working","entry":{"mode":"stopped","via":"@sm"}}]'
 round || fail "rc: $(cat "$FX/out")"
@@ -1707,6 +1734,13 @@ cards "[$(held_n 7 working)$(held fo1 idle w1:h1),$(held fo2 working w1:fan),{\"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "9 張卡 8 個 pane，共用的只算一次：$(cat "$OPSX_FAKE_LOG")"
 full 8 8
+cards "[$(held_n 7 working)$(waitc sa idle 待處理 null w1:shared),$(waitc sb idle 等待中 '"等背景工作"' w1:shared),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "共用 pane 有一張不在等外部就照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
+cards "[$(held_n 7 working)$(waitc sa idle 待處理 null w1:shared),$(waitc sb idle 等待中 '"等 CI"' w1:shared),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "共用 pane 每張都在等外部才讓出：$(cat "$OPSX_FAKE_LOG")"
 # cwd 仍在 worktree 裡，只靠 reaped_at 判
 cards "[$(held_n 8 working){\"slug\":\"q1\"}]"; panes '[{"key":"demo/h8","pane":"w1:h8","status":"working","entry":{"reaped_at":"2026-11-17T09:00:00+08:00"}}]'
 round || fail "rc: $(cat "$FX/out")"
@@ -1727,7 +1761,7 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "沒記 worktree 的條目不佔名額：$(cat "$OPSX_FAKE_LOG")"
 cards "[$(held_n 8 working){\"slug\":\"q1\"}]"; panes '[{"key":"demo/h8","pane":"w1:h8","status":"unknown","listed":true}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch q1 ')" 1 "herdr 列出的 agent 狀態不是 working 時不佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "herdr 列出的 agent 狀態不是 working、idle、blocked、done 時不佔名額：$(cat "$OPSX_FAKE_LOG")"
 # 死掉的 pane 不佔名額：10 分鐘內重派過，這輪不再重派
 printf '{"_redispatched":{"demo/dead1":"%s"}}' "$(ago 3)" > "$MEMO"
 cards "[$(held_n 7 working)$(held dead1 unknown),{\"slug\":\"q1\"}]"; panes
@@ -1749,7 +1783,7 @@ cards "[$(held_n 6 working){\"slug\":\"u\",\"section\":\"進行中\",\"dispatch\
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "drive 死了重派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "pane 在工作的重派不多佔名額：$(cat "$OPSX_FAKE_LOG")"
-# drive 死、pane 閒著的卡重派：舊 pane 不在名額裡，新開的 pane 多佔一個，7 個加 u 滿了，q1 不派
+# drive 死、pane 閒著的卡重派：閒著的舊 pane 本來就佔名額，7 個加 u 滿了，q1 不派
 rm -f "$MEMO"
 cards "[$(held_n 7 working){\"slug\":\"u\",\"section\":\"進行中\",\"dispatch\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w1:u\",\"drive_pid\":$dead},\"agent_status\":\"idle\"},{\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
@@ -1821,7 +1855,7 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 2 "兩個 gate 照建議答：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx dispatch q1 ')" 0 "答掉 gate 叫醒的 pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
-# 在跑自己背景工作的閒著 pane 照佔名額（D9）：停住原因是等背景工作或等背景 subagent、2 小時內
+# 閒著的 pane 照佔名額，跟 Stop hook 記的停住原因與時間無關（D1）：等背景 subagent 5 分鐘前、等背景工作 30 分鐘前
 SAID="$OPSX_STATE_DIR/stop-said"; mkdir -p "$SAID" "$R/openspec/changes/bg1" "$R/openspec/changes/bg2"; rm -f "$MEMO"
 cards "[$(held bg1 idle),$(held bg2 done),{\"slug\":\"q1\"}]"; panes
 printf '等背景 subagent（reviewer 3 個）\n%s\n' "$(ago 5)" > "$SAID/demo-bg1"
@@ -1829,49 +1863,36 @@ printf '等背景工作（bash tests/run.sh）\n%s\n' "$(ago 30)" > "$SAID/demo-
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 0 "在跑背景工作的 idle、done pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
-# 只有窗外那個不佔名額：bg1 移到 130 分鐘前、bg2 留在 30 分鐘前，名額 1，派 q1 不派 q2
+# 停住超過 2 小時也照佔：bg1 移到 130 分鐘前，名額 2，q1、q2 都不派
 printf '等背景 subagent（reviewer 3 個）\n%s\n' "$(ago 130)" > "$SAID/demo-bg1"
 cards "[$(held bg1 idle),$(held bg2 idle),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes; rm -f "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched)" "q1" "超過 2 小時的不算、30 分鐘前的照算，名額 1：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch')" 0 "停住超過 2 小時的 idle pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
-# 在等人的不佔名額：名額 0，q1、q2 都派
-printf '等你回 gate g1\n%s\n' "$(ago 5)" > "$SAID/demo-bg2"; rm -f "$MEMO"
+# 卡在待處理的不佔名額：名額 0，q1、q2 都派
+cards "[$(waitc bg1 idle 待處理 null),$(waitc bg2 idle 待處理 null),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes; rm -f "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched | tr '\n' ' ')" "q1 q2 " "在等人的 pane 不佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(dispatched | tr '\n' ' ')" "q1 q2 " "卡在待處理的 pane 不佔名額：$(cat "$OPSX_FAKE_LOG")"
 assert_not_grep '達上限' "$LOG"
-# 停住時間在未來（時鐘錯）不佔名額
-printf '等背景工作（bash tests/run.sh）\n%s\n' "$(ago -10)" > "$SAID/demo-bg2"; rm -f "$MEMO"
-round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched | tr '\n' ' ')" "q1 q2 " "未來時間的停住紀錄不佔名額：$(cat "$OPSX_FAKE_LOG")"
-# 停住時間沒時區：當沒停住，整輪照跑
+# 停住時間在未來（時鐘錯）、沒時區：停住紀錄不影響名額，整輪照跑
+cards "[$(held bg1 idle),$(held bg2 idle),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
+printf '等背景工作（bash tests/run.sh）\n%s\n' "$(ago -10)" > "$SAID/demo-bg1"
 printf '等背景工作（bash tests/run.sh）\n2026-11-22T10:00:00\n' > "$SAID/demo-bg2"; rm -f "$MEMO"
-round || fail "沒時區的停住紀錄不能讓整輪失敗：$(cat "$FX/out")"
-assert_eq "$(dispatched | tr '\n' ' ')" "q1 q2 " "沒時區的停住紀錄不佔名額：$(cat "$OPSX_FAKE_LOG")"
+round || fail "怪的停住紀錄不能讓整輪失敗：$(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "停住紀錄怪的 idle pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 2 2
 assert_not_grep 'Traceback' "$FX/out"
-# 停住超過 2 小時、子 change 的 subagent 還在跑：照佔名額
-mkdir -p "$R/openspec/changes/bg1/subs/s1" "$R/openspec/changes/bg2/subs/s1"; rm -f "$MEMO"
-printf '{"worker":"subagent-s1","step":1,"total":3,"at":"%s"}' "$(ago 1)" > "$R/openspec/changes/bg1/subs/s1/status.json"
-printf '等背景 subagent（子 change s1）\n%s\n' "$(ago 130)" > "$SAID/demo-bg2"
-printf '{"worker":"subagent-s1","step":1,"total":3,"at":"%s"}' "$(ago 1)" > "$R/openspec/changes/bg2/subs/s1/status.json"
-round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch q1 ')" 0 "子 change 有 subagent 在跑的 pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
-full 2 2
 rm -rf "$SAID" "$R/openspec/changes/bg1" "$R/openspec/changes/bg2"; rm -f "$MEMO"
-# 共用一個 pane 的兩筆條目只看最新的停住紀錄：A 等背景工作 5 分鐘前、B 等人 1 分鐘前，名額 0
-mkdir -p "$SAID"
-cards "[$(held sa idle w1:sh),$(held sb idle w1:sh),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
-printf '等背景工作（bash tests/run.sh）\n%s\n' "$(ago 5)" > "$SAID/demo-sa"
-printf '等你回 gate g1\n%s\n' "$(ago 1)" > "$SAID/demo-sb"
+# 共用一個 pane 的兩張卡都在待處理才讓出：名額 0
+cards "[$(waitc sa idle 待處理 null w1:sh),$(waitc sb idle 待處理 null w1:sh),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched | tr '\n' ' ')" "q1 q2 " "共用 pane 最新一筆在等人，不佔名額：$(cat "$OPSX_FAKE_LOG")"
-# 反過來：最新一筆是等背景工作，名額 1
-printf '等背景工作（bash tests/run.sh）\n%s\n' "$(ago 1)" > "$SAID/demo-sa"
-printf '等你回 gate g1\n%s\n' "$(ago 5)" > "$SAID/demo-sb"; rm -f "$MEMO"
+assert_eq "$(dispatched | tr '\n' ' ')" "q1 q2 " "共用 pane 兩張都在待處理，不佔名額：$(cat "$OPSX_FAKE_LOG")"
+# 一張在待處理、一張等背景工作：名額 1
+cards "[$(waitc sa idle 待處理 null w1:sh),$(waitc sb idle 等待中 '"等背景工作"' w1:sh),{\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes; rm -f "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(dispatched)" "q1" "共用 pane 最新一筆在等背景工作，名額 1：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(dispatched)" "q1" "共用 pane 有一張等背景工作，名額 1：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
-rm -rf "$SAID"; rm -f "$MEMO"
+rm -f "$MEMO"
 # 照建議答掉子 change 的 gate，session pane 照佔名額：上限 2，1 個 working pane 加 1 個 session pane 停在可代答的子 change gate
 cards "[$(held sw working),{\"slug\":\"q1\"}]"
 jq --arg r "$R" --argjson w "$OWW" '.repo_paths["opsx-workflow"] = $r | .sessions = [{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":$w}]}]}]' "$OPSX_TEST_COLLECT_JSON" > "$FX/ow-collect.json"; mv "$FX/ow-collect.json" "$OPSX_TEST_COLLECT_JSON"

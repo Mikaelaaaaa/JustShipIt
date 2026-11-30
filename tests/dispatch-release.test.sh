@@ -151,7 +151,7 @@ python3 -I - "$C" $CARDS > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top = sys.argv[1]
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
-        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "since": None, "dedup_checked": None, "last_moved_at": None}
+        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 print(json.dumps({"repo_paths": {"demo": top}, "errors": [],
                   "cards": [dict(base, slug=s, path="%s/openspec/changes/%s" % (top, s)) for s in sys.argv[2:]]}))
 PY
@@ -233,7 +233,7 @@ python3 -I - "$C" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top = sys.argv[1]
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
-        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "since": None, "dedup_checked": None, "last_moved_at": None}
+        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "cards": [dict(base, slug="c-rel", path="%s/openspec/changes/c-rel" % top)]}))
 PY
 printf '{"demo/c-rel":{"mode":"autopilot","agent":"claude","pane":"w1:p5","worktree":"%s","released_at":"%s","reaped_at":"%s"}}' "$C/.claude/worktrees/c-rel" "$R_AT" "$R_AT" > "$DISP"
