@@ -28,7 +28,8 @@ E6="$FX/eval-step6"
 grep -F '6. **Verify the chain from transcripts, not self-report.**' "$OPSX_ROOT/skills/apply/references/playbooks/eval.md" > "$E6"
 [ -s "$E6" ] || fail "eval playbook 沒有步 6「Verify the chain from transcripts」"
 has 'Paths table' "$E6"
-has 'references/harness-claude-code.md' "$E6"
+has '../../../../references/harness-claude-code.md' "$E6"
+[ -f "$OPSX_ROOT/skills/apply/references/playbooks/../../../../references/harness-claude-code.md" ] || fail "eval.md 指向 adapter 的相對路徑解析不到"
 lacks 'changed to `-`' "$E6"
 
 # 驗收：reflect 段落刪抄本時保留其他句子（反例）
