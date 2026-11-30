@@ -66,6 +66,8 @@ assert_grep "where a test belongs to a file when tasks.md names it or its file n
 # typecheck 照 apply Test agent 的觸發與找法，script 名要正好是 typecheck；找不到時只在有 tsconfig.json 的 repo 對動到的套件與依賴它們的套件跑 tsc，再退 build（D16、D17、D21）
 assert_grep "the typecheck runs when its rules trigger it, with the command it finds (only a script named exactly \`typecheck\` counts, not a \`typecheck:\*\` script), else, only in a repo with a \`tsconfig.json\`, \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the build there" "$FX/step5"
 assert_not_grep "the typecheck command the repo's CLAUDE.md names" "$FX/step5"
+# 只有裝不到 tsc 才改跑 build；tsc 被擋是跑不了，不是改跑 build 的理由（D22）
+assert_grep "else the build there when \`node_modules/.bin/tsc\` does not exist (a tsc that dontAsk or the sandbox blocks is a check that cannot run, not a reason to build)" "$FX/step5"
 # 沒 CI 的全套也跑同一條 typecheck（D17）
 assert_grep "without CI, run the full suite and that typecheck" "$FX/step5"
 assert_not_grep "the repo's \`typecheck\` script, else" "$FX/step5"
@@ -88,6 +90,8 @@ assert_grep "When it comes back with the compiler's output instead, handle that 
 assert_grep "When it comes back with a failing test's output, handle it as a red test below" "$FX/step5"
 # 輸出不是編譯錯也不是測試失敗（command not found、EPERM）時照沒附輸出處理（D20）
 assert_grep "When it comes back with a non-zero exit and no output, or with an output that is neither a compiler error nor a failing test (\`command not found\` or EPERM, say), that check is not green: run it once more here to get the output, and when it still cannot run, write a new gate that asks for the output or names the error" "$FX/step5"
+# 同一項第二次開 gate 不再請協調者代跑（D23）
+assert_grep "The second gate for the same check carries no \`by: coordinator\` line, so the user runs it" "$FX/step5"
 # 型別錯一律照 apply Test agent 的規則逐個跟 main 比對，取代 D9、D13 的分檔判法（D17）
 assert_not_grep "without running anything on \`<remote>/main\`" "$FX/step5"
 assert_not_grep "neither side touched" "$FX/step5"
