@@ -73,6 +73,11 @@ ARCHIVE_GRACE_MINUTES = 30
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
 STALE_WAIT_SECONDS = 7200
 STALE_WAIT_REASONS = ("等背景工作", "等背景 subagent")
+# 等待中的卡最後動靜超過這麼久（不含）就推協調者
+WAITING_QUIET_MINUTES = 30
+# 輸入框上方還在跑的 subagent。下方狀態列的「← N agents」是殘留，不算
+# shortcut: 只認 drive.sh pane_state 見過的兩種畫面、沒在真 pane 上校正，漏認只會多推協調者一次；見到新樣式再補
+RUNNING_AGENT = re.compile(r"still running|general-purpose \d")
 # 協調者 session 在 herdr 裡的 agent 名；hooks 與 common.sh 的 COORDINATOR_AGENT 是同一個名字
 COORDINATOR = "opsx-coordinator"
 # _notified 的值帶這個前綴，表示只送到桌面、協調者還沒收到：協調者回來那輪要補送
@@ -154,6 +159,8 @@ class Round:
         self.auto_stopped = []
         # 這輪讀過畫面的 pane 與它的分類（classify_screen）；working、unknown 的不讀，不在這裡
         self.screens = {}
+        # 這輪畫面上輸入框上方有在跑的 agent 的 pane（同一次讀取）
+        self.agents_running = set()
         # 用量上限這輪剛恢復時，暫停期間顯示過上限的 pane
         self.limit_over = set()
 
@@ -811,6 +818,8 @@ class Round:
                 continue
             kind = classify_screen(out)
             self.screens[pane] = kind
+            if agents_running(out):
+                self.agents_running.add(pane)
             if kind == "auto_continue":
                 self.auto_stopped.append(c)
             if kind == "usage_limit":
@@ -1222,6 +1231,37 @@ class Round:
         since = self.memo["_empty_prompt"].setdefault(key, self.now.isoformat(timespec="seconds"))
         minutes = (self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
         return "停在空提示 %d 分鐘" % minutes if minutes >= REDISPATCH_MINUTES else None
+
+    def watch_waiting(self, c):
+        """等待中的卡驗證它的 hold，不成立或最後動靜超過 WAITING_QUIET_MINUTES 就推協調者。去重鍵 waiting/<卡>/<hold>：
+        同一張卡同一個 hold 只推一次，hold 變了或離開等待中就清掉舊鍵，下次再推。等合併與等 CI 的 MR 檢查在別處，這裡只管時限。"""
+        prefix = "waiting/%s/" % card_key(c)
+        hold = c["hold"] if c["section"] == "等待中" else None
+        for k in [k for k in self.memo["_notified"] if k.startswith(prefix) and k != prefix + str(hold)]:
+            del self.memo["_notified"][k]
+        if hold is None:
+            return
+        minutes = self.quiet_minutes(c)
+        pane = c["dispatch"].get("pane") if c["dispatch"] else None
+        if hold == "等協調者":
+            why = "沒有人在接"
+        elif hold == "等背景工作" and pane in self.screens and pane not in self.agents_running:
+            why = "輸入框上方沒有在跑的 agent"
+        elif minutes is not None and minutes > WAITING_QUIET_MINUTES:
+            why = "超過 %d 分鐘沒動" % WAITING_QUIET_MINUTES
+        else:
+            return
+        moved = "最後動靜 %d 分鐘前" % minutes if minutes is not None else "讀不出最後動靜"
+        self.send_notification(prefix + hold, "[%s] 等待中：%s" % (card_key(c), hold),
+                               "%s，%s；pane %s，看板上看它卡在哪" % (why, moved, pane))
+
+    def quiet_minutes(self, c):
+        """最後動靜離現在幾分鐘（取整）：collect 的 last_moved_at，沒有就用 dispatch 的 started_at；都沒有記 ?? 回 None。"""
+        at = c["last_moved_at"] or (c["dispatch"].get("started_at") if c["dispatch"] else None)
+        if not at:
+            self.log("?? %s 在等待中（%s），讀不出最後動靜，不照時限推" % (card_key(c), c["hold"]))
+            return None
+        return int((self.now - datetime.datetime.fromisoformat(at)).total_seconds() // 60)
 
     def restart_drive(self, c, top):
         """該有 drive 卻沒有就補起來，不算重開；補過一次就等 drive_pid 出現，不再補。不補的：drive 還在、MR 可以合併、
@@ -1865,13 +1905,21 @@ def usage_limit_shown(text):
     return any(USAGE_LIMIT_LINE.match(line) and USAGE_LIMIT_WARNING not in line for line in text.splitlines())
 
 
-def last_above_box(text):
-    """輸入框上面最後一行內容；看不到輸入框時取整段畫面的最後一行內容，畫面沒有內容回空字串。"""
+def above_box(text):
+    """輸入框上面的行；看不到輸入框時是整段畫面。"""
     lines = text.splitlines()
     span = coordq.box_span([coordq.bright_text(line) for line in lines])
-    above = lines[:span[0]] if span else lines
-    content = [line for line in above if line.strip()]
+    return lines[:span[0]] if span else lines
+
+
+def last_above_box(text):
+    """輸入框上面最後一行內容；看不到輸入框時取整段畫面的最後一行內容，畫面沒有內容回空字串。"""
+    content = [line for line in above_box(text) if line.strip()]
     return content[-1] if content else ""
+
+
+def agents_running(text):
+    return any(RUNNING_AGENT.search(line) for line in above_box(text))
 
 
 def auto_continue_stopped(text):
@@ -2323,6 +2371,9 @@ def one_round(state, dry):
             # 用量上限暫停時 pane 沒額度，不交回，照舊通知人
             if reason and (c["agent_status"] != "working" or session_scope(c)) and (paused or not r.hand_back(c, reason)):
                 r.notify(c, "mr-stuck", ident, "MR 卡在" + spaced(reason), "看板／MR：" + c["mr"]["url"])
+        # 用量上限暫停時 pane 沒額度，等待中一律會超時，推了也沒人能動
+        if not paused:
+            r.watch_waiting(c)
     if not paused:
         r.notify_sub_gates(data.get("sessions") or [], repo_paths)
     for c in live:

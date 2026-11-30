@@ -1094,4 +1094,48 @@ assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "可�
 assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "可代答的題讀不出開了多久，回待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-queue)" section)" != "待處理" ] || fail "同時 2 題排隊、開了 15 分鐘，協調者每輪答一題還在進度內，不進待處理"
 grep -q 'ANSWER_GRACE = datetime.timedelta(minutes=10)' "$OPSX_ROOT/bin/lib/collect.sh" && fail "ANSWER_GRACE 不手抄 10 分鐘，讀 gaterule.REDISPATCH_MINUTES"
+
+# ---------- 等 agent 接手與最後動靜（subs/waiting-hold-owner specs/board-wait-reason「等待中的卡都有原因」） ----------
+# 其他列（等 b 合併、等 CI、等背景工作、pane 不在、pipeline failed）由上面的 y2、collect-waits-on-section、collect-section-split 釘住
+RH="$FX/code-hold"; SH="$FX/state-hold"; mkdir -p "$RH/w/.git" "$SH/stop-said"; ROOT="$RH"
+hc() { # <slug> [gates.md 內容]：apply 中的卡
+  local d; d=$(mkcard w "$1"); printf '## 1\n\n- [ ] 1.1 a\n' > "$d/tasks.md"
+  [ -z "${2:-}" ] || printf '%s' "$2" > "$d/gates.md"
+  printf '%s' "$d"
+}
+stopsaid() { printf '等人答 gate（apply 站）\n%s\n' "$2" > "$SH/stop-said/w-$1"; }
+answered() { printf '## %s\ntype: decision\nstatus: answered\nanswer: A\nanswered_at: %s\n' "$1" "$2"; }
+# h-take：兩個答過的 gate，最晚的 3 分鐘前、比停住時間新 → 等 agent 接手；最後動靜取三者最新（3 分鐘前的回答）
+D=$(hc h-take "$(answered g1 "$(ago_iso 40)")
+$(answered g2 "$(ago_iso 3)")"); printf '{"phase":"apply","at":"%s"}' "$(ago_iso 30)" > "$D/status.json"; stopsaid h-take "$(ago_iso 20)"
+G2_AT="$(sed -n 's/^answered_at: //p' "$D/gates.md" | tail -1)"
+# h-late：答過 11 分鐘、比停住時間新 → 超過 10 分鐘沒接手，等協調者
+hc h-late "$(answered g1 "$(ago_iso 11)")" >/dev/null; stopsaid h-late "$(ago_iso 20)"
+# h-again：答過、但停住時間比它新 → agent 接手後又停了；最後動靜是停住時間
+hc h-again "$(answered g1 "$(ago_iso 15)")" >/dev/null; STOP_AT="$(ago_iso 5)"; stopsaid h-again "$STOP_AT"
+# h-none：沒有 gate、agent idle → 等協調者；最後動靜是 status.json 的 at
+D=$(hc h-none); ST_AT="$(ago_iso 7)"; printf '{"phase":"apply","at":"%s"}' "$ST_AT" > "$D/status.json"
+# h-work：agent working、沒有 gate → 進行中
+hc h-work >/dev/null
+# h-bare：三個時間都沒有 → last_moved_at null
+hc h-bare >/dev/null
+# h-bad：answered_at 壞掉 → 不算回答，記 errors
+hc h-bad "$(answered g1 not-a-time)" >/dev/null
+printf '{"w/h-take":{"pane":"h1","mode":"autopilot"},"w/h-late":{"pane":"h2","mode":"autopilot"},"w/h-again":{"pane":"h3","mode":"autopilot"},"w/h-none":{"pane":"h4","mode":"autopilot"},"w/h-work":{"pane":"h5","mode":"autopilot"},"w/h-bare":{"pane":"h6","mode":"autopilot"},"w/h-bad":{"pane":"h7","mode":"autopilot"}}' > "$SH/dispatch.json"
+printf '{"id":"cli:agent:list","result":{"agents":[%s,%s,%s,%s,%s,%s,%s],"type":"agent_list"}}' \
+  "$(agent6 h1 idle /x)" "$(agent6 h2 idle /x)" "$(agent6 h3 done /x)" "$(agent6 h4 idle /x)" "$(agent6 h5 working /x)" "$(agent6 h6 idle /x)" "$(agent6 h7 idle /x)" > "$FX/agents-hold.json"
+J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-hold.json" opsx collect --root "$RH" --state "$SH")"; assert_eq "$?" 0 "hold collect rc: $J"
+hold() { printf '%s %s' "$(q "$(card "$J" w "$1")" section)" "$(q "$(card "$J" w "$1")" hold)"; }
+assert_eq "$(hold h-take)" "等待中 等 agent 接手" "答過 3 分鐘、比停住新"
+assert_eq "$(hold h-late)" "等待中 等協調者" "答過 11 分鐘還沒接手"
+assert_eq "$(hold h-again)" "等待中 等協調者" "停住時間比回答新"
+assert_eq "$(hold h-none)" "等待中 等協調者" "沒有 gate"
+assert_eq "$(hold h-work)" "進行中 null" "working 的卡不在等待中"
+assert_eq "$(hold h-bad)" "等待中 等協調者" "answered_at 壞掉不算回答"
+assert_eq "$(q "$(card "$J" w h-take)" last_moved_at)" "$G2_AT" "最後動靜取最晚的回答"
+assert_eq "$(q "$(card "$J" w h-again)" last_moved_at)" "$STOP_AT" "最後動靜取停住時間"
+assert_eq "$(q "$(card "$J" w h-none)" last_moved_at)" "$ST_AT" "最後動靜取 status.json"
+assert_eq "$(q "$(card "$J" w h-bare)" last_moved_at)" null "三個時間都沒有"
+assert_eq "$(q "$(card "$J" w h-work)" last_moved_at)" null "進行中的卡也帶這個欄位"
+printf '%s' "$J" | grep -q 'answered_at 不合格' || fail "壞掉的 answered_at 要記 errors：$(q "$J" errors)"
 echo ok

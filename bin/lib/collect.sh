@@ -16,7 +16,8 @@
 #        merged[{id, when, source, text, kind_of_work, type 或 area, evidence?}]（inbox.md 的 ## 併入： 段，依檔案順序；已歸檔的卡是 []）,
 #        logic_map（卡目錄 logic-map.md 的全文，已歸檔的卡也讀；沒有檔時 null，讀不了時 null 並記一筆 errors）,
 #        stopped{reason, at}（<state>/stop-said/<repo>-<slug> 的兩行，Stop hook 最後一次放行的原因與時間；沒有、不到兩行、讀不了、已歸檔時 null）,
-#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等協調者；其他欄 null）,
+#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等協調者；其他欄 null）,
+#        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
@@ -203,7 +204,7 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
         agents = None
         errors.append({"source": "herdr", "message": "agent list 讀不懂（要 result.agents）：%s" % e})
 
-FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
+FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
 
 # explore 的 split gate 在 `拆法:` 底下每個 PR 寫一行 `- main change`；兩行以上要人看拆的理由
 SPLIT_MAIN = re.compile(r"^\s*- main change ")
@@ -246,6 +247,35 @@ def opened_at_of(g, path, now_dt):
         else: return raw
     errors.append({"source": path, "message": "gate %s 的 opened_at 不合格（%s）：%s" % (g["id"], why, raw)})
     return None
+
+def answered_at_of(gates, path):
+    """最晚一個合格的 answered_at（datetime），沒有回 None。沒時區或解析不了的記 errors、不算：比不出跟停住時間誰新。"""
+    times = []
+    for g in gates:
+        raw = g.get("answered_at")
+        if not raw: continue
+        try:
+            t = datetime.datetime.fromisoformat(raw)
+        except ValueError:
+            t = None
+        if t is None or t.tzinfo is None:
+            errors.append({"source": path, "message": "gate %s 的 answered_at 不合格：%s" % (g["id"], raw)})
+            continue
+        times.append(t)
+    return max(times) if times else None
+
+def status_at_of(status, path):
+    """status.json 的 at（datetime）；沒有 at 回 None，有但不合格記 errors 回 None。"""
+    raw = status.get("at") if isinstance(status, dict) else None
+    if raw is None: return None
+    try:
+        t = datetime.datetime.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        t = None
+    if t is None or t.tzinfo is None:
+        errors.append({"source": path, "message": "status.json 的 at 不合格：%r" % (raw,)})
+        return None
+    return t
 
 def one_liner(inbox):
     m = re.search(r"^## 一句話\s*\n+(.+?)$", inbox, re.M)
@@ -397,17 +427,32 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
 
 PRE_APPLY = ("explore", "grill", "propose")
 BACKGROUND_WAIT = ("等背景", "等 reviewer")
+# 答案送進 pane 後一個協調週期內還沒接手，就交回等協調者，revive 才會接著處理
+TAKEOVER = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 # mr.sh 也當卡住的 pipeline 狀態：不會自己往下走，不是在等 CI
 PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
-def hold_of(card, waiting, agent_status, stopped):
+def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
+    # 停住時間比回答新，是 agent 接手後又停了，答案不再是它在等的事
+    stopped_at = aware(stopped["at"]) if stopped else None
+    if answered and (stopped_at is None or answered > stopped_at) and now_dt - answered <= TAKEOVER: return "等 agent 接手"
     return "等協調者"
+
+def aware(raw):
+    """有時區的 ISO 時間轉成 datetime，沒時區回 None：跟有時區的時間比會 raise。"""
+    t = datetime.datetime.fromisoformat(raw)
+    return t if t.tzinfo is not None else None
+
+def last_moved_of(status_at, stopped, answered):
+    """status.json at、停住時間、最後一個回答三者最新的那個，印成 ISO；三個都沒有回 None。"""
+    times = [t for t in (status_at, aware(stopped["at"]) if stopped else None, answered) if t is not None]
+    return max(times).isoformat() if times else None
 
 def live_entry(key):
     e = dispatch.get(key)
@@ -458,12 +503,15 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     plan = plans.get(repo_)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
     stopped = None if c["archived"] else stopped_of(os.path.join(state, "stop-said", "%s-%s" % (repo_, slug_)))
+    status_path = os.path.join(d, "status.json")
+    status = load_json(status_path, None)
+    answered = answered_at_of(gates, gates_path)
     hold = None
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"
     elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
     elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "待指派"
     elif disp or waiting:
-        hold = hold_of(c, waiting, agent_status, stopped)
+        hold = hold_of(c, waiting, agent_status, stopped, answered)
         section = "等待中" if hold else "進行中"
     elif c["stage"] == "explore": section = "收件匣"
     else: section = "待指派"
@@ -472,7 +520,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         "stage": c["stage"], "section": section, "hold": hold, "archived": c["archived"],
         "since": frontmatter(inbox, "found") or (re.search(r"^created:\s*(\S+)", read(os.path.join(d, ".openspec.yaml")), re.M) or [None, None])[1],
         "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-        "dispatch": disp, "status": load_json(os.path.join(d, "status.json"), None),
+        "dispatch": disp, "status": status, "last_moved_at": last_moved_of(status_at_of(status, status_path), stopped, answered),
         "agent_status": agent_status, "mr": c["mr"],
         "grants_repo": grants.get(c["repo"]), "path": d,
         "source": frontmatter(inbox, "source"), "upstream": frontmatter(inbox, "upstream"), "stale": frontmatter(inbox, "stale") == "true",
