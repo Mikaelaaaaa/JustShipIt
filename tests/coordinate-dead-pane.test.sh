@@ -125,6 +125,19 @@ idle_memo 10; cards "[$(c1 ',"stage":"babysit"')]"
 expect_still "babysit 停在空提示"
 idle_memo 10; cards "[$(c1 ',"stage":"explore"')]"
 expect_still "explore 停在空提示"
+# drive 還活著：可能正睡著等下一次輪詢，停在空提示不算死（D35）；login changed 照舊重派
+use_fakes ps
+sleep 60 & live=$!
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive c1"
+ED='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":'"$live"'}'
+printf '{"demo/c1":%s}' "$ED" > "$DISP"
+idle_memo 10; cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$ED,\"agent_status\":\"idle\"}]"
+expect_still "drive 活著、停在空提示滿 10 分鐘"
+screen dead-login-changed.txt; rm -f "$MEMO"
+expect_redispatch "drive 活著、login changed" "login changed"
+kill "$live"; unset OPSX_TEST_PS_CMD
+rm -f "$MEMO"; screen dead-empty-prompt.txt
+printf '{"demo/c1":%s}' "$E" > "$DISP"; cards "[$(c1)]"
 # 用量上限恢復那輪：暫停時顯示過上限，但這輪畫面正常、或 hold 在等外面，是健康的 pane（兩個條件各缺一個都不算死）
 limit_over() { printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 70)" "$(ago 10)" > "$MEMO"; }
 printf '⏺ x\n%s\n❯ 打到一半\n%s\n' "──────────" "──────────" > "$AR"

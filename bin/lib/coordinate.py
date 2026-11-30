@@ -1241,8 +1241,10 @@ class Round:
         kind = self.screens[pane] if pane in self.screens else None
         eligible = (kind is not None and revivable(d) and not c["open_gates"] and c["hold"] != "等背景工作"
                     and pane not in self.woken)
-        # 等 CI、等別張卡合併的 hold 是在等外面，閒著不算死；只有沒在等任何東西（等協調者）的才算
-        empty = kind == "empty_prompt" and c["hold"] == "等協調者" and c["stage"] in EMPTY_PROMPT_STAGES
+        # 等 CI、等別張卡合併的 hold 是在等外面，閒著不算死；只有沒在等任何東西（等協調者）的才算。
+        # drive 活著時可能正睡著等下一次輪詢，重派會連它一起停掉，跟 revive 一樣交給 drive
+        empty = (kind == "empty_prompt" and c["hold"] == "等協調者" and c["stage"] in EMPTY_PROMPT_STAGES
+                 and d.get("drive_pid") is None)
         if not (eligible and empty):
             self.memo["_empty_prompt"].pop(key, None)
         if not eligible:
