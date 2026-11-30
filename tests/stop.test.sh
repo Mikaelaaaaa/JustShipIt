@@ -53,3 +53,11 @@ for cmd in "bash /x/bin/opsx drive retry --repo $R" "bash /x/bin/opsx drive retr
   alive "$PID" || fail "別張卡的 drive command 不能被當成這張的：$cmd"
 done
 kill "$PID" 2>/dev/null
+
+# --- 停之前的模式記在 stopped_mode（D43）；已經 stopped 的再停一次不蓋掉 ---
+mode_of() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]].get("stopped_mode","none"))' "$J" "$KEY"; }
+printf '{"%s":{"pane":"w1:pE","agent":"claude","model":"claude-sonnet-5-5","mode":"interactive","drive_pid":null}}' "$KEY" > "$J"
+out="$(opsx stop retry-backoff 2>&1)"; assert_eq "$?" 0 "stop: $out"
+assert_eq "$(mode_of)" interactive "互動卡停下要記 stopped_mode：$(cat "$J")"
+out="$(opsx stop retry-backoff 2>&1)"; assert_eq "$?" 0 "stop: $out"
+assert_eq "$(mode_of)" interactive "再停一次不能把 stopped_mode 蓋成 stopped：$(cat "$J")"

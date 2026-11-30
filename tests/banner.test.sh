@@ -54,6 +54,19 @@ check('已完成的卡不列現在',
 // collect 對 mode 是 stopped 的卡把 dispatch 設成 null
 check('沒有 dispatch 的 unknown 不算失聯', [], [card({agent_status: 'unknown'})], []);
 
+// 協調者停了（D26）：collect 標 coordinator_stale 才出 banner，沒有關閉鈕
+const coordinatorStaleHtml = new Function(html.slice(s, e) + ';return coordinatorStaleHtml;')();
+const stale = coordinatorStaleHtml({coordinator_stale: true});
+assert.ok(stale.includes('協調者停了'), `stale 時要有 banner：${stale}`);
+assert.ok(!stale.includes('banner-close'), `協調者停了的 banner 不能關：${stale}`);
+// 門檻是 collect 的 3×REDISPATCH_MINUTES，banner 顯示 collect 給的分鐘數，不寫死（D26）
+const stale45 = coordinatorStaleHtml({coordinator_stale: true, coordinator_stale_minutes: 45});
+assert.ok(stale45.includes('超過 45 分鐘'), `banner 顯示 collect 給的分鐘數：${stale45}`);
+assert.ok(!stale45.includes('30'), `banner 不寫死 30：${stale45}`);
+assert.strictEqual(coordinatorStaleHtml({coordinator_stale: false}), '', '沒停不出 banner');
+assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒跑過協調者不出 banner');
+assert.ok(html.includes('${coordinatorStaleHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
+
 // renderBanner 組 banner 時傳哪些卡：首頁範圍篩選不能把卡擋在 banner 外（last-seen 是全域的）
 const RSTART = 'function renderBanner', REND = 'async function closeBanner';
 const rs = html.indexOf(RSTART), re = html.indexOf(REND);
