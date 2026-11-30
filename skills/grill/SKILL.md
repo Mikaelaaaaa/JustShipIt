@@ -47,7 +47,7 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 - The card's `inbox.md`: the one line the user wrote, its `## 證據`, and its `## 派工指示` section when there is one. An instruction there that leaves a scope open is a branch.
 - explore.md's `## 已知`, `## 待決` and `## 不做`, all three.
 - `CONTEXT.md` (or `CONTEXT-MAP.md` and the context it points at), `docs/adr/`, `openspec/workplan.yaml`.
-- The parent card, when there is one. A card split out of a bigger one is listed in the parent's `inbox.md` frontmatter as `split_into:`; find it with `grep -l '<slug>' <main checkout>/openspec/changes/*/inbox.md` and keep only the hit where the slug is a whole item of the `split_into:` list (`kb-export` does not match `kb-export-csv`). A sub-change (`openspec/changes/<main>/subs/<sub>/`) names its main change as `parent:` in its own `inbox.md` frontmatter. Read the parent's `explore.md` and `grill.md`. A D the parent card already decided is not asked again; cite it by the parent's slug and D-id where it matters.
+- The parent card, when there is one. A card split out of a bigger one is listed in the parent's `inbox.md` frontmatter as `split_off:` (or `split_into:` on a card split before `split_off` existed); find it with `grep -l '<slug>' <main checkout>/openspec/changes/*/inbox.md` and keep only the hit where the slug is a whole item of the `split_into:` or `split_off:` list (`kb-export` does not match `kb-export-csv`). A sub-change (`openspec/changes/<main>/subs/<sub>/`) names its main change as `parent:` in its own `inbox.md` frontmatter. Read the parent's `explore.md` and `grill.md`. A D the parent card already decided is not asked again; cite it by the parent's slug and D-id where it matters.
 - No parent card: do not look further and do not ask about it.
 - The card's own `grill.md` and `gates.md`, when grill ran on this card before (a gate answer came back, or the pane was relaunched). The Ds already written stay as they are: continue numbering after the last D, and handle only the branches still open in 待決 or waiting on a gate.
 
@@ -56,6 +56,7 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 Explore writes facts into 已知 and exclusions into 不做, but some of them were choices the user never saw. A plan that drops a role check because 已知 called it unused, or skips a channel because 不做 listed it, has made a product decision without asking. So:
 
 - **Every 不做 item is a branch.** Confirm it with the user, even when it looks obvious. Leaving something out is a choice.
+- **A 不做 item carried over from the parent card is not asked.** Explore marks such an item `（依母卡 <parent>）` when it splits a part off into a new main change. Write it straight into grill.md as a D and log it with `opsx log` tagged `已決定`, the text starting with `依母卡不做`. Ask it as an ordinary branch (a gate in autopilot) only when it has a logic problem, when it contradicts how the system works now, or when it conflicts with a rule the user set or an earlier decision. A 不做 item the card wrote itself, with no such mark, is still confirmed.
 - **Every new behaviour has failure branches.** For each new path the card adds, list what happens when it does not succeed: the tool or call returns an error, a precondition is not met (the account is not connected, the record is gone, the user lost access), whether the failure is logged or audited, and what the user sees (including in another UI language). Each one the code cannot answer is a bucket-3 branch. Asked here, it becomes a D and a negative Scenario; left out, it surfaces only when the logic map reads the finished code, after review and CI.
 - **An 已知 entry that hides a choice is a branch.** It hides a choice when the state it describes could be kept or changed, and this card's scope touches it. "role_gate has no reader at runtime" hides a choice: the card has to decide whether to wire a reader or delete it.
 - **A pure fact in 已知 is not asked.** It says where code lives or how it works, and the card does not have to decide whether to change it.
@@ -68,6 +69,9 @@ Explore writes facts into 已知 and exclusions into 不做, but some of them we
 | 已知 | stage.sh 的 stage_of 依 kind 與 grill.md 決定下一站 | no: pure fact |
 | 已知 | 母卡 grill.md 已定 D3：不改 role_gate | no: the user answered it on the parent card |
 | 不做 | 不改 eval fixture 的 schema 複本 | yes: every 不做 is confirmed |
+| 不做 | 不給舊見習卡留相容的按下路徑（依母卡 trust-level） | no: carried over from the parent card; written as a D, decisions.tsv 依母卡不做 |
+| 不做 | 不動 LINE 工具組（依母卡 trust-level） | yes, as a gate: the code already wires LINE in, so it contradicts how the system works now |
+| 不做 | 不寫 migration（依母卡 trust-level） | yes, as a gate: it conflicts with a D the user decided earlier |
 
 When the user's answer turns a 不做 into scope, or an 已知 into a change, it becomes a D like any other answer.
 
@@ -94,7 +98,7 @@ A problem you find while grilling that is outside this card's scope (`../review/
 
 ## In autopilot
 
-When the router line carries `autopilot：`, nobody is watching the pane. AskUserQuestion there makes herdr mark the agent blocked, and the drive loop cannot send the next command. So in autopilot you never call it. Buckets 1 and 2 work the same as always. Every 不做 item and every 已知 entry that hides a choice is a product choice, so it is a gate below; the user's answer becomes a D whether it keeps the item as it is or changes it. Each bucket-3 branch goes one of two ways:
+When the router line carries `autopilot：`, nobody is watching the pane. AskUserQuestion there makes herdr mark the agent blocked, and the drive loop cannot send the next command. So in autopilot you never call it. Buckets 1 and 2 work the same as always. Every 不做 item and every 已知 entry that hides a choice is a product choice, so it is a gate below, except a 不做 item carried over from the parent card, which follows `## Reopen 已知 and 不做`; the user's answer becomes a D whether it keeps the item as it is or changes it. Each bucket-3 branch goes one of two ways:
 
 - **It is a product choice, or the decision is hard to undo** (a data shape that gets migrated, a public interface, anything the user would have to unpick after merge). Write it as a gate in `gates.md` and leave the item in explore.md's 待決 (add it there when it came from 已知 or 不做):
   ```

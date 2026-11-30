@@ -14,7 +14,7 @@ for f in "$ENDING" "$SPLIT" "$ENGAGE"; do [ -s "$f" ] || fail "section missing: 
 has '## 併入' "$SPLIT"; has 'opsx split-out' "$SPLIT"
 
 # --- held-branch-guard：opsx chain 沒續接時寫 gate 請人派。coordinate 只派有 tasks.md 的卡，剛拆的主 change 不會被它派到 ---
-has 'opsx chain <original>' "$SPLIT"
+! grep -qF 'opsx chain <original>' "$SPLIT" || fail "原卡留在原 pane 往下做，拆卡段不再跑 opsx chain <original>（split-keep-original-main D7）"
 ! grep -qF 'left for the coordinator to dispatch' "$SPLIT" || fail "不能寫交給 coordinator 派：剛拆的主 change 沒有 tasks.md"
 has 'opsx chain --unclaimed <original>' "$SPLIT"
 GATE="$FX/dispatch-gate"; awk '/^## dispatch-<main>/{on=1} on && /^```/{exit} on' "$SPLIT" > "$GATE"
@@ -76,8 +76,8 @@ has 'leave out the `建議:` line' "$PROSE"
 has 'has no recommendation, so it goes to the user' "$SPLIT"
 
 # --- R3.2：不再拆的條件三處一致（subs/ 或 split_into），不留做不到的「D5 改看子 change」 ---
-has 'or is listed in a parent card'"'"'s `split_into`' "$ENDING"
-has 'or is listed in a parent card'"'"'s `split_into`' "$PROSE"
+has 'or is listed in a parent card'"'"'s `split_into` or `split_off`' "$ENDING"
+has 'or is listed in a parent card'"'"'s `split_into` or `split_off`' "$PROSE"
 ! grep -qF 'Judge D5 per sub-change' "$SK" || fail "沒有步驟會對子 change 跑 D5"
 ! grep -qF 'judge each sub-change instead' "$SK" || fail "沒有步驟會對子 change 跑 D5"
 
@@ -88,12 +88,25 @@ grep -F 'main change <pr2>' "$SGATE" | grep -qF 'drop `(Recommended)` and the `�
 ! grep -qF 'written without the confirmation step' "$SK" || fail "autopilot 不確認的句子要移除"
 has 'Splitting a big card' "$ENGAGE"
 
-# --- Scenario：建殼步驟完整（四步，順序固定） ---
+# --- Scenario（split-keep-original-main specs/work-split）：建殼步驟完整，依序是原卡底下的子殼、新主卡、workplan、原卡的 split_off ---
 line() { grep -nF -- "$1" "$SPLIT" | head -1 | cut -d: -f1; }
-a="$(line 'openspec new change')"; b="$(line 'subs/<sub>/')"; c="$(line 'openspec/workplan.yaml')"; d="$(line 'split_into:')"
+a="$(line 'openspec/changes/<original>/subs/<sub>/')"; b="$(line 'openspec new change')"; c="$(line 'openspec/workplan.yaml')"; d="$(line 'split_off:')"
 for v in "$a" "$b" "$c" "$d"; do [ -n "$v" ] || fail "建殼四步缺一步: $a $b $c $d"; done
-[ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] || fail "四步順序：主殼 $a < 子殼 $b < workplan $c < split_into $d"
-has 'parent:' "$SPLIT"
+[ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] || fail "四步順序：原卡子殼 $a < 新主卡 $b < workplan $c < split_off $d"
+has 'parent: <original>' "$SPLIT"
+has 'The original card is the main change' "$SPLIT"
+
+# --- Scenario：原卡留作主 change（反例）：不寫 split_into、不變 split ---
+! grep -qF 'gets `split_into: <main1>, <main2>`' "$SK" || fail "原卡不再寫 split_into"
+! grep -qF 'Its stage becomes `split` and the flow stops there' "$SK" || fail "原卡不再停在 split"
+has 'Never write `split_into`' "$SPLIT"
+
+# --- Scenario：新主卡的 explore.md 有內容／不准只放連結 ---
+has 'write its `explore.md` now' "$SPLIT"
+has 'never only a link to the original card' "$SPLIT"
+has 'all nine `## 步驟` lines' "$SPLIT"
+has 'It starts at grill' "$SPLIT"
+has '（依母卡 <original>）' "$SPLIT"
 
 # --- Scenario：explore skill 有步驟表（驗收：openspec/changes/node-steps-text/specs/node-step-text/spec.md「explore skill 有步驟表」） ---
 STEPS="$FX/steps"; section "Steps" > "$STEPS"

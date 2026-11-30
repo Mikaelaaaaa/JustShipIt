@@ -17,6 +17,8 @@
 
 ## 殼的位置
 
+原卡就是主 change：拆卡不另建一張主殼來接原卡的範圍，原卡自己的殼就是主殼，子殼建在它底下。
+
 - 主殼：`openspec/changes/<主>/`。inbox / explore / grill / proposal / design 涵蓋整件事；tasks.md 一個子 change 一項，格式 ``- [ ] 1.1 `<子 change 名>`：<說明>``，子名一定要用反引號包住，`opsx stack` 靠它對項目；勾起來代表那個子 change 已經疊進 PR 分支；specs/ 是各子殼 spec 的合集（openspec archive 只併主殼的 specs）。
 - 子殼：`openspec/changes/<主>/subs/<子>/`。各自完整的 inbox / proposal / specs / design / tasks，`.openspec.yaml` 寫 `parent: <主>`，design 引用主殼的 D-id。
 - openspec CLI 只認 `changes/<name>/` 一層，`openspec validate` / `status` 只管主殼。子殼齊不齊由 `opsx check <主>` 檢查：四個檔、每個 Requirement 有 Scenario、每個 task 有 `驗收：` 與 `測試：`、D-id 對得到主殼、`parent` 對。
@@ -62,16 +64,18 @@ features:
 
 explore 每次都把這三條的判斷寫進 explore.md。不以預估行數判斷。
 
-這三條只決定要不要拆，不決定拆成幾張主 change。拆出的預設是一張主 change 加子 change：一支 PR，子 change 依序 stack，各自有 tasks 與 commit。風險不同的部分分成不同子 change，不另開 PR。只有同時能獨立上線、又必須分開審的部分才另開主 change，拆法 gate 裡那張主 change 那行寫上 `（不當子 change：<原因>）`，選項不標 Recommended、建議 行也不寫（板子先拿 建議 當推薦），gate 才會交使用者看理由。已經有 subs/ 或列在母卡 split_into 的主 change 不再拆：它承接的是 D5 已判過的那部分，子 change 在 propose 4c 切。
+這三條只決定要不要拆，不決定拆成幾張主 change。拆出的預設是一張主 change 加子 change：一支 PR，子 change 依序 stack，各自有 tasks 與 commit。風險不同的部分分成不同子 change，不另開 PR。只有同時能獨立上線、又必須分開審的部分才另開主 change，拆法 gate 裡那張主 change 那行寫上 `（不當子 change：<原因>）`，選項不標 Recommended、建議 行也不寫（板子先拿 建議 當推薦），gate 才會交使用者看理由。已經有 subs/ 或列在母卡 split_into 或 split_off 的主 change 不再拆：它承接的是 D5 已判過的那部分，子 change 在 propose 4c 切。
 
 ## 確認一次
 
 拆法寫成 gates.md 的一個 decision gate：列出 session、主 change、子 change 和三層依賴。使用者點頭前不建殼、不寫 workplan；autopilot 也一樣。確認後 explore 依序：
 
-1. 每個主 change 用 `openspec new change` 建主殼。
-2. 每個子 change 建 `subs/<子>/`，含 inbox.md（frontmatter 寫 `parent`、`depends-on`）與 `.openspec.yaml`。
+1. 原卡就是主 change，不另建殼。原卡範圍裡的每個子 change 建 `openspec/changes/<原卡>/subs/<子>/`，含 inbox.md（frontmatter 寫 `parent: <原卡>`、`depends-on`）與 `.openspec.yaml`。
+2. 要獨立上線又要分開審的部分，每張用 `openspec new change` 建新主卡，子殼建在它底下，並寫好它那塊的 explore.md：只放它那塊的已知、不做與已定的決定，`## 步驟` 九行寫齊，引用母卡寫母卡 slug 與段落名，從母卡帶過來的不做標上「（依母卡 <原卡>）」。不能只放一條連到母卡的連結。新主卡從 grill 開始。
 3. workplan 寫 feature / PR / change 與三層 `depends-on`。
-4. 原來的大卡 inbox frontmatter 加 `split_into: <主1>, <主2>`。這張卡的 stage 從此是 `split`：router 不再推下一站，drive 結束，看板歸已完成。
+4. 有新主卡時，原卡 inbox frontmatter 加 `split_off: <新主1>, <新主2>`，再跑 `opsx chain --unclaimed <原卡>`，沒人接的新主卡各寫一個 `dispatch-<main>` gate。原卡的 stage 不變，留在原 pane 與原 branch 接著 grill。
+
+舊卡的讀法：以前拆的卡在原卡寫 `split_into`，原卡 stage 變成 `split`、看板歸已完成，由 split_into 列的主 change 接手原卡範圍。這些舊卡照舊這樣認，不回頭搬；新拆的卡不寫 split_into。
 
 之後全自動，合併仍是使用者。
 
