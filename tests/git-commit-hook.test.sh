@@ -82,6 +82,18 @@ stage "$R"; h="$(head_of "$R")"
 agent "$R" "git commit -q -m 'wip: 停在 1.2 [no-change]'"
 [ "$(head_of "$R")" != "$h" ] || fail "訊息帶 [no-change] 要放行: $(cat "$FX/err")"
 assert_grep gitgateR "$OPSX_STATE_DIR/bypass.log"
+# 下一行或 heredoc 本體裡的 [no-change] 不是 commit 的訊息。前三列是 PreToolUse 漏掉的寫法；
+# 第四列（cat heredoc）PreToolUse 自 #282 起已擋，這裡鎖 git 端也擋。
+# A、A2 的第一行不能帶行內 -m：帶了的話 PreToolUse 本來就擋，git 端看不到這個形狀
+printf 'real\n' > "$FX/msg-real"
+for c in $'git commit --allow-empty -F '"$FX"$'/msg-real\necho -m \'[no-change] x\'' $': <<\'EOF\'\ngit commit -m \'[no-change] x\'\nEOF\ngit commit --allow-empty -m real' $'git commit --allow-empty -F '"$FX"$'/msg-real\n-m \'[no-change] x\'' $'cat > /dev/null <<\'EOF\'\ngit commit -m \'[no-change] x\'\nEOF\ngit commit --allow-empty -m real'; do
+  blocked "$R" "$c"
+  grep -q '還沒有任何勾' "$FX/err" || fail "stderr 要說 tasks 還沒有勾：${c}｜$(cat "$FX/err")"
+done
+h="$(head_of "$R")"; b="$(wc -l < "$OPSX_STATE_DIR/bypass.log")"
+agent "$R" "git commit -q --allow-empty -m '[no-change] x'"
+assert_eq "$(git -C "$R" rev-list --count "$h"..HEAD)" 1 "真訊息帶 [no-change] 要放行: $(cat "$FX/err")"
+assert_eq "$(($(wc -l < "$OPSX_STATE_DIR/bypass.log")))" "$((b + 1))" "放行要在 bypass.log 多一行"
 
 # --- branch 對不到卡 ---
 git -C "$R" checkout -q -b feat/nocard/u
