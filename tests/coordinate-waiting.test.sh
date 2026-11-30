@@ -73,6 +73,11 @@ expect_pushes 1 "等背景工作、輸入框上方沒有在跑的 agent（下方
 cp "$FX/running.txt" "$AR"
 rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
 expect_pushes 0 "畫面上有 1 個在跑的 agent、最後動靜 5 分鐘前"
+# 別種 subagent（Explore）也算在跑：任何「<名字> 加數字」
+printf '⏺ 派了 Explore 去找呼叫端\n  Explore(找 dead_reason 的呼叫端) 2\n%s\n❯ \n%s\n' "$BOX" "$BOX" > "$AR"
+rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
+expect_pushes 0 "畫面上有 Explore 在跑、最後動靜 5 分鐘前"
+cp "$FX/running.txt" "$AR"
 # 畫面讀不到時驗證不了，不推
 rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
 OPSX_TEST_AGENT_READ_FAIL=1 round || fail "畫面讀不到 rc: $(cat "$FX/out")"

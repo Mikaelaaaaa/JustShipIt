@@ -76,8 +76,9 @@ STALE_WAIT_REASONS = ("等背景工作", "等背景 subagent")
 # 等待中的卡最後動靜超過這麼久（不含）就推協調者
 WAITING_QUIET_MINUTES = 30
 # 輸入框上方還在跑的 subagent。下方狀態列的「← N agents」是殘留，不算
-# shortcut: 只認 drive.sh pane_state 見過的兩種畫面、沒在真 pane 上校正，漏認只會多推協調者一次；見到新樣式再補
-RUNNING_AGENT = re.compile(r"still running|general-purpose \d")
+# 認 running 字樣，或行首（略過縮排與 ⏺ 這類符號）是「<名字>[(說明)] 數字」：general-purpose 1、Explore(…) 2。
+# 行首錨定是為了不把「Worked for 2m」這種回話尾巴認成 agent
+RUNNING_AGENT = re.compile(r"running|^\W*[A-Za-z][\w-]*(?:\([^)]*\))? \d", re.IGNORECASE)
 # 協調者 session 在 herdr 裡的 agent 名；hooks 與 common.sh 的 COORDINATOR_AGENT 是同一個名字
 COORDINATOR = "opsx-coordinator"
 # _notified 的值帶這個前綴，表示只送到桌面、協調者還沒收到：協調者回來那輪要補送
@@ -150,6 +151,8 @@ class Round:
         self.dispatched_now = set()
         # 這輪開始時佔名額的 pane（live_panes），與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
+        # 這輪叫醒的 pane（woke）。busy_panes 也含所有活著的 idle pane，判「剛叫醒、別當死掉」只能看這個
+        self.woken = set()
         self.opened = 0
         # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
         self.drives_started = 0
@@ -1229,19 +1232,20 @@ class Round:
 
     def dead_reason(self, c):
         """這輪畫面說 pane 死掉的原因，沒死或不該由這裡重派回 None；順便維護停在空提示的起算時刻 _empty_prompt。
-        只管 autopilot 單卡（revivable）；有 open gate、等背景工作、這輪剛叫醒（busy_panes）的不算。"""
+        只管 autopilot 單卡（revivable）；有 open gate、等背景工作、這輪剛叫醒（woken）的不算。"""
         d, key = c["dispatch"], card_key(c)
         pane = d.get("pane")
         kind = self.screens[pane] if pane in self.screens else None
         eligible = (kind is not None and revivable(d) and not c["open_gates"] and c["hold"] != "等背景工作"
-                    and pane not in self.busy_panes)
+                    and pane not in self.woken)
         # 等 CI、等別張卡合併的 hold 是在等外面，閒著不算死；只有沒在等任何東西（等協調者）的才算
         empty = kind == "empty_prompt" and c["hold"] == "等協調者" and c["stage"] in EMPTY_PROMPT_STAGES
         if not (eligible and empty):
             self.memo["_empty_prompt"].pop(key, None)
         if not eligible:
             return None
-        if pane in self.limit_over:
+        # 暫停時顯示過上限，恢復後畫面正常或在等外面的 pane 已經自己續上了
+        if pane in self.limit_over and kind in ("usage_limit", "empty_prompt") and c["hold"] == "等協調者":
             return "用量上限已過"
         if kind == "login_changed":
             return "login changed"
@@ -1455,6 +1459,7 @@ class Round:
         """這輪叫醒了一個 pane（答 gate、送繼續、補按 Enter、relaunch）：它接著會工作，照佔名額，同一個 pane 只算一次。"""
         if pane:
             self.busy_panes.add(pane)
+            self.woken.add(pane)
 
     def slots_used(self):
         """佔掉的派工名額：這輪開始時工作中的 pane，加上這輪新開的。"""
@@ -1535,8 +1540,8 @@ class Round:
                 continue
             elif key in self.woken_cards:
                 continue   # 這輪收尾時已交給 session；collect 是收尾前讀的，還當它待指派
-            elif entry and entry.get("mode") == "stopped":
-                continue   # 人在板上停掉的
+            elif entry and entry.get("mode") == "stopped" and entry.get("stopped_by") != "coordinate":
+                continue   # 人在板上停掉的；協調者重派先停再 --queue，排進待指派的照派
             elif c["dispatch"]:
                 continue   # collect 認為已派出（條目沒停、沒放掉）：還在 explore／grill／propose 的卡也分到待指派，opsx dispatch 會拒
             if not (discuss or os.path.isfile(os.path.join(c["path"], "tasks.md"))) or c["mr"]:

@@ -185,6 +185,9 @@ missing = [s for s in runs if "--queue" not in s]
 if len(runs) < 3 or missing:
     sys.exit("找到 %d 句，沒帶 --queue 的：%s" % (len(runs), missing))
 PY
+# 重派先以協調者身分停：人停的條目 coordinate 不派，名額滿排進待指派的卡要等下一輪由 coordinate 照派（R1.4）
+D18="$(duty 18)"
+case "$D18" in *'`opsx stop <slug> --by coordinate`'*) ;; *) fail "職責 18 要寫明重派先跑 opsx stop <slug> --by coordinate — $D18" ;; esac
 # 收件匣交給 coordinate 補卡，協調者只判重複、蓋記號（specs/opsx-lead「收件匣那條職責寫明交給 coordinate、只判重複」
 # 「協調者不自己派收件匣卡」「P2 收件匣卡不派」）
 D6="$(duty 6)"

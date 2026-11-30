@@ -7,8 +7,12 @@ SAMPLES="$OPSX_ROOT/tests/fakes/herdr-samples"
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 STOP='Automatic continue stopped · send a prompt to continue'
 mkcard c1
-E='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","drive_pid":null}'
+WT="$FX/wt/c1"
+E='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":null}'
 printf '{"demo/c1":%s}' "$E" > "$DISP"
+# pane 活著、idle、cwd 在條目的 worktree 底下：它佔派工名額（live_panes 算進 busy_panes），死掉照樣要重派
+AGENTS="$FX/agents.json"; export OPSX_TEST_HERDR_AGENTS="$AGENTS"
+printf '{"result":{"agents":[{"agent":"claude","agent_status":"idle","cwd":"%s/sub","pane_id":"w5:pAP"},{"agent":"claude","agent_status":"working","cwd":"/Users/dev/code/rag-demo","pane_id":"w2:p1"}],"type":"agent_list"}}' "$WT" > "$AGENTS"
 # 在 apply、agent 閒著、沒有 open gate 的 autopilot 卡：collect 給的 hold 是等協調者
 c1() { # [額外欄位，逗號開頭]
   printf '{"slug":"c1","stage":"apply","section":"等待中","hold":"等協調者","dispatch":%s,"agent_status":"idle"%s}' "$E" "${1:-}"
@@ -115,6 +119,18 @@ expect_still "10 分鐘內已重派過一次"
 printf '⏺ x\n%s\n' "$STOP" > "$AR"; printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 5)" > "$MEMO"
 expect_still "送繼續才 5 分鐘"
 assert_eq "$(count '^agent prompt c1 繼續$')" 0 "5 分鐘內也不再送繼續：$(cat "$OPSX_FAKE_LOG")"
+# babysit 等 CI、explore 等人回話，停在空提示是正常的
+screen dead-empty-prompt.txt
+idle_memo 10; cards "[$(c1 ',"stage":"babysit"')]"
+expect_still "babysit 停在空提示"
+idle_memo 10; cards "[$(c1 ',"stage":"explore"')]"
+expect_still "explore 停在空提示"
+# 用量上限恢復那輪：暫停時顯示過上限，但這輪畫面正常、hold 是等 CI，是健康的 pane
+printf '⏺ x\n%s\n❯ 打到一半\n%s\n' "──────────" "──────────" > "$AR"
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 70)" "$(ago 10)" > "$MEMO"
+cards "[$(c1 ',"hold":"等 CI"')]"
+expect_still "用量上限已過、畫面正常、hold 等 CI"
+cards "[$(c1)]"
 
 # --- 共用現有重派的限制：REVIVE_LIMIT、同時上限 ---
 screen dead-login-changed.txt
@@ -125,8 +141,11 @@ assert_grep 'notification show' "$OPSX_FAKE_LOG"
 rm -f "$MEMO"
 printf '{"demo/c1":%s,"demo/busy":{"mode":"autopilot","agent":"claude","pane":"w2:p1","worktree":"/Users/dev/code/rag-demo","drive_pid":null}}' "$E" > "$DISP"
 printf '1\n' > "$OPSX_STATE_DIR/max-working"
+# 卡自己的 pane 活著時換掉不多佔名額；herdr 沒有它的 agent，新 pane 才多佔一個
+export OPSX_TEST_HERDR_AGENTS="$SAMPLES/agent-list.json"
 expect_still "名額滿了"
 grep -qF '達上限 1' "$LOG" || fail "名額滿要記達上限：$(cat "$LOG")"
+export OPSX_TEST_HERDR_AGENTS="$AGENTS"
 rm -f "$OPSX_STATE_DIR/max-working"; printf '{"demo/c1":%s}' "$E" > "$DISP"
 # 重派成功要算一次重開，跟 revive 共用 REVIVE_LIMIT
 rm -f "$MEMO"

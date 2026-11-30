@@ -226,6 +226,13 @@ printf '{"demo/h":{"mode":"stopped","agent":"claude","pane":"w1:p9","drive_pid":
 cards '[{"slug":"h"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "人停掉的不派"
+printf '{"demo/h":{"mode":"stopped","stopped_by":"human","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "stopped_by human 的不派：$(cat "$OPSX_FAKE_LOG")"
+# 協調者重派先 opsx stop --by coordinate，名額滿排進待指派：下一輪照派，不然卡永遠停著（R1.4）
+printf '{"demo/h":{"mode":"stopped","stopped_by":"coordinate","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch h --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
 rm -f "$DISP" "$MEMO"
 
 # --- --dry 只印 ---
