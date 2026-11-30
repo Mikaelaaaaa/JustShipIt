@@ -155,6 +155,9 @@ assert_fixed "$ENV" "$FX/ci"; assert_fixed "$FIRST" "$FX/ci"
 # R3.1／R3.2 環境原因只指 repo 外；gate 回答後重跑整個 Step 0（design D11、D13）
 assert_fixed 'A file or module that cannot be found is red only when it is one of the touched files, such as `Cannot find module` for a file this change deleted; any other command, file, package or module that cannot be found, the repo'"'"'s own package included, is an environment reason.' "$FX/ci"
 assert_not_fixed 'points outside the repo' "$FX/ci"
+# R6.1 借用 apply 的 base 比對到哪為止；main 也紅的守門先找已開的卡再 opsx new（design D16）
+assert_fixed 'The borrowing ends at `count that guard as green`: the fix cycles and ratchet baselines after it are apply'"'"'s alone.' "$FX/ci"
+assert_fixed 'Before opening a card for a guard red on main, look for a card whose `openspec/changes/*/inbox.md` already names that guard'"'"'s file (apply'"'"'s Test agent may have opened one); when one does, reuse it and run no `opsx new`.' "$FX/ci"
 assert_fixed 'When that gate is answered, run the whole of Step 0 again, not only the guards that could not run.' "$FX/ci"
 awk -v a="$FIRST" -v b='A red guard is compared with the base' '{ i=index($0,a); j=index($0,b); exit !(i>0 && j>0 && i<j) }' "$FX/ci" || fail "環境跑不起來的優先句要寫在紅守門比對之前"
 
