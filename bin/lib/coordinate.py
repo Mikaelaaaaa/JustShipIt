@@ -333,7 +333,7 @@ class Round:
         wake_session = bool(session) and chain.session_alive(session)
         stop = entry and entry.get("mode") != "stopped" and not shared
         if stop and not wake_session:
-            self.act(["opsx", "stop", c["slug"], "--repo", top])
+            self.act(["opsx", "stop", c["slug"], "--repo", top, "--by", "coordinate"])
         if not self.mark_merged(top, c["slug"]):
             return False
         rc, _, err = self.act(["openspec", "archive", c["slug"], "-y"], cwd=top)
@@ -343,7 +343,7 @@ class Round:
         if wake_session:
             self.wake(top, c, owner, session)
             if stop:
-                self.act(["opsx", "stop", c["slug"], "--repo", top])
+                self.act(["opsx", "stop", c["slug"], "--repo", top, "--by", "coordinate"])
         if shared:
             # pane 與 worktree 是同 feature 的 session 共用的，它還在做 shared 這幾張：不送 opsx stop（會打到 session），
             # 只把這張的條目標 stopped，之後算「session 還有誰活著」、開新 session 撞名檢查才不會把它算進去
@@ -443,7 +443,7 @@ class Round:
         """同 feature 沒有活成員了：停 session、移 worktree、刪已合併成員的分支、拿掉 session 條目。哪一步失敗就停在那一步，留給人。"""
         session_key = "%s/@%s" % (repo, feature)
         self.log("-- %s 沒有活的成員了，關 session" % session_key)
-        rc, _, err = self.act(["opsx", "stop", "@" + feature, "--repo", top])
+        rc, _, err = self.act(["opsx", "stop", "@" + feature, "--repo", top, "--by", "coordinate"])
         if rc != 0:
             self.log("?? %s opsx stop 失敗，worktree、分支與條目留給人：%s" % (session_key, err[:200]))
             return
@@ -953,7 +953,7 @@ class Round:
             return
         if verdict[0] == "park":
             self.log("⏳ %s gate %s 等 %s，先停 pane，有卡合進 main 那輪再派：%s" % (key, w["gate_id"], verdict[1], q[:100]))
-            rc, _, _ = self.act(["opsx", "stop", c["slug"], "--repo", top])
+            rc, _, _ = self.act(["opsx", "stop", c["slug"], "--repo", top, "--by", "coordinate"])
             if rc == 0:
                 # 互動卡不會停到這裡；記 mode 是讓這支 PR 之前停下的互動卡（舊紀錄）照 D39 重派回互動
                 self.memo["_parked"][key] = {"at": self.now.isoformat(timespec="seconds"), "gate": w["gate_id"],
@@ -1034,7 +1034,7 @@ class Round:
             self.log("-- %s 現在沒有能交給 session 的卡（單卡派過或人停的不算），不重派" % key)
             return
         self.log("!! %s %s，停 session 後整個 feature 重派" % (key, why))
-        self.act(["opsx", "stop", "@" + feature, "--repo", top])
+        self.act(["opsx", "stop", "@" + feature, "--repo", top, "--by", "coordinate"])
         rc, _, err = self.act(["opsx", "dispatch", "--feature", feature, "--only", ",".join(only), "--agent", c["dispatch"]["agent"], "--mode", keep_mode(c["dispatch"]), "--repo", top])
         if rc != 0:
             self.log("?? %s 重派開不了 session：%s" % (key, err[:200]))
@@ -1098,7 +1098,7 @@ class Round:
             self.log("?? %s %s，但 dispatch.json 沒記 agent，不知道派給誰" % (key, why))
             return
         self.log("!! %s %s，stop 後重派" % (key, why))
-        self.act(["opsx", "stop", c["slug"], "--repo", top])
+        self.act(["opsx", "stop", c["slug"], "--repo", top, "--by", "coordinate"])
         rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", c["dispatch"]["agent"], "--mode", keep_mode(c["dispatch"]), "--kind", c["kind"], "--repo", top])
         if rc != 0:
             self.log("?? %s 重派開不了：%s" % (key, one_line(err)[:200]))
@@ -1239,7 +1239,8 @@ class Round:
         hold = c["hold"] if c["section"] == "等待中" else None
         for k in [k for k in self.memo["_notified"] if k.startswith(prefix) and k != prefix + str(hold)]:
             del self.memo["_notified"][k]
-        if hold is None:
+        # 使用者往後排是人自己停的，等的是人重新派，協調者推了也沒事可做
+        if hold is None or hold == "使用者往後排":
             return
         minutes = self.quiet_minutes(c)
         pane = c["dispatch"].get("pane") if c["dispatch"] else None
@@ -1968,9 +1969,10 @@ def continue_due(last, now):
 
 
 def mark_stopped(d, key, at):
-    """jsonfile.update 的 mutate：條目標 stopped，不碰 pane。"""
+    """jsonfile.update 的 mutate：條目標 stopped，不碰 pane。跟 opsx stop --by coordinate 一樣記 stopped_by，看板才不當成人停的。"""
     if d[key]["mode"] != "stopped":
         d[key]["stopped_mode"] = d[key]["mode"]
+        d[key]["stopped_by"] = "coordinate"
     d[key]["mode"] = "stopped"
     d[key]["stopped_at"] = at
 

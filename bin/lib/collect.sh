@@ -16,7 +16,7 @@
 #        merged[{id, when, source, text, kind_of_work, type 或 area, evidence?}]（inbox.md 的 ## 併入： 段，依檔案順序；已歸檔的卡是 []）,
 #        logic_map（卡目錄 logic-map.md 的全文，已歸檔的卡也讀；沒有檔時 null，讀不了時 null 並記一筆 errors）,
 #        stopped{reason, at}（<state>/stop-said/<repo>-<slug> 的兩行，Stop hook 最後一次放行的原因與時間；沒有、不到兩行、讀不了、已歸檔時 null）,
-#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等協調者；其他欄 null）,
+#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
@@ -431,6 +431,7 @@ BACKGROUND_WAIT = ("等背景", "等 reviewer")
 TAKEOVER = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 # mr.sh 也當卡住的 pipeline 狀態：不會自己往下走，不是在等 CI
 PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
+DEFERRED = "使用者往後排"
 
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
 def hold_of(card, waiting, agent_status, stopped, answered):
@@ -457,6 +458,12 @@ def last_moved_of(status_at, stopped, answered):
 def live_entry(key):
     e = dispatch.get(key)
     return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
+
+def human_stopped(key):
+    """條目是人停的：opsx stop 預設記 stopped_by human，coordinate 自己停的記 coordinate。
+    沒記 stopped_by 的舊條目當人停：coordinate 停的會在下一輪重派或 parked，留下來的多數是人在看板停的。"""
+    e = dispatch.get(key)
+    return bool(e) and e.get("mode") == "stopped" and not e.get("released_at") and e.get("stopped_by") != "coordinate"
 
 def entry_mode(key):
     """條目的派工模式：opsx stop 停掉的取停之前記的 stopped_mode，舊條目沒記就是模式不明，當 interactive（D43）；沒條目或已放掉是 None"""
@@ -508,6 +515,8 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     answered = answered_at_of(gates, gates_path)
     hold = None
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"
+    # 人停就是往後排：有 open gate 也不進待處理，gate 照樣列在 open_gates，重新派時還在
+    elif human_stopped(key): section, hold = "等待中", DEFERRED
     elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
     elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "待指派"
     elif disp or waiting:

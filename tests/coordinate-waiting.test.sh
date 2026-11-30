@@ -77,4 +77,8 @@ expect_pushes 0 "畫面上有 1 個在跑的 agent、最後動靜 5 分鐘前"
 rm -f "$MEMO"; cards "[$(w1 等背景工作 5)]"
 OPSX_TEST_AGENT_READ_FAIL=1 round || fail "畫面讀不到 rc: $(cat "$FX/out")"
 assert_eq "$(pushes)" 0 "畫面讀不到不推：$(cat "$OPSX_FAKE_LOG")"
+# 使用者往後排是人自己停的，協調者沒有事可做，多久沒動都不推（deferred-to-waiting D1）
+printf '{"demo/w1":{"mode":"stopped","stopped_by":"human","agent":"claude","pane":"w5:pW","drive_pid":null}}' > "$DISP"
+rm -f "$MEMO"; cards "[$(w1 使用者往後排 120 null)]"
+expect_pushes 0 "使用者往後排 120 分鐘"
 echo ok

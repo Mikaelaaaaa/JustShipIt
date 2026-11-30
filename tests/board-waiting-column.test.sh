@@ -16,7 +16,7 @@ if (s < 0 || e < s) throw new Error(`index.html 找不到標記 ${START} / ${END
 const {holdBadge, paneStage} = new Function('esc', html.slice(s, e) + ';return {holdBadge, paneStage};')(esc);
 
 // 等待中的卡列上有 hold（Examples 每一列）
-for (const hold of ['等 CI', '等協調者', '等 other 合併', '等背景工作', '等 agent 接手'])
+for (const hold of ['等 CI', '等協調者', '等 other 合併', '等背景工作', '等 agent 接手', '使用者往後排'])
   assert.ok(holdBadge({hold}).includes(hold), `列上要有 ${hold}`);
 assert.strictEqual(holdBadge({hold: null}), '', '沒有 hold 不畫');
 assert.ok(!holdBadge({hold: '<b>x</b>'}).includes('<b>'), 'hold 要 escape');
