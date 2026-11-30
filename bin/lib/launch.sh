@@ -84,8 +84,8 @@ settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirector
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；
 # glab 是 Go，沙盒內驗不過 TLS 憑證（gh 撞過 x509 -26276），放沙盒外跑，能不能跑仍由 allow 與 grant hook 決定
 host=remote_host(os.path.dirname(sys.argv[2])) if g.get("push") or g.get("mr") else None
-# opsx mr-update 在裡面跑 glab，同樣得在沙盒外；只有 mr 授權時才排除，沒有授權的話 grant hook 反正會擋
-if host: settings["sandbox"]={"network":{"allowedDomains":[host]},"excludedCommands":["glab mr *","glab ci *","glab issue *"]+(["opsx mr-update *"] if g.get("mr") else [])}
+# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外：mr 授權也可能給在卡層（dispatch.json），這裡看不到，有沒有授權由 grant hook 判
+if host: settings["sandbox"]={"network":{"allowedDomains":[host]},"excludedCommands":["glab mr *","glab ci *","glab issue *","opsx mr-update *"]}
 safefile.write_atomic(sys.argv[1], json.dumps(settings,indent=2))
 PY
 }

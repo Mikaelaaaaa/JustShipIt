@@ -128,6 +128,11 @@ card_grants '[]'
 out="$(gg 'opsx mr-update eval-core')"
 assert_eq "$(decision "$out")" deny "沒有 mr 授權不能 opsx mr-update: $(reason "$out")"
 reason "$out" | grep -qF 'action: mr' || fail "deny 要叫人 gate 寫 action: mr: $(reason "$out")"
+# 骨架不收斂空白，Bash(opsx:*) 又一律放行：多打的空格或 tab 不能繞過 mr 授權
+out="$(gg 'opsx  mr-update eval-core')"
+assert_eq "$(decision "$out")" deny "兩個空格也要查 mr 授權: $(reason "$out")"
+out="$(gg $'opsx\tmr-update eval-core')"
+assert_eq "$(decision "$out")" deny "tab 也要查 mr 授權: $(reason "$out")"
 card_grants '["mr"]'
 out="$(gg 'opsx mr-update eval-core')"
 assert_eq "$(decision "$out")" allow "有 mr 授權要放行 opsx mr-update: $(reason "$out")"

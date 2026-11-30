@@ -79,4 +79,50 @@ printf '# Summary\n\n| 編號 | 程式碼改動 |\n|---|---|\n' > "$C/mr.md"; ba
 printf '%s' "$GOOD" > "$C/mr.md"
 run x --description evil; [ "$rc" -ne 0 ] || fail "不認得的選項要拒絕"
 assert_eq "$(sent)" 0
+
+# --- 只認 ## MR 底下的網址：前面引用的別張 MR 不算（R1.1、D8）---
+printf '# r\n\n### Consider\n- 見 https://gitlab.example.com/acme/app/-/merge_requests/281\n' > "$C/report.md"
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD"
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "沒有 ## MR 要開新 MR：$out"
+grep -q '^mr update 281' "$OPSX_FAKE_LOG" && fail "不能更新 report.md 裡引用的別張 MR"
+assert_grep '^mr create -R gitlab.example.com/acme/app ' "$OPSX_FAKE_LOG"
+printf '# r\n\n### Consider\n- 見 https://gitlab.example.com/acme/app/-/merge_requests/281\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+run x; assert_eq "$rc" 0 "## MR 底下的網址：$out"
+assert_grep '^mr update 431 ' "$OPSX_FAKE_LOG"
+rm "$C/report.md"
+
+# --- 開新 MR 的分支是 main、detached HEAD 就不送（R1.2、D10）---
+M="$(mk_repo onmain https://gitlab.example.com/acme/app.git)"; git -C "$M" branch -q -M main
+mkdir -p "$M/openspec/changes/x"; printf '%s' "$GOOD" > "$M/openspec/changes/x/mr.md"
+cd "$M"
+run x --title t; [ "$rc" -ne 0 ] || fail "在 main 上開新 MR 要失敗"
+printf '%s' "$out" | grep -q 'main' || fail "訊息要帶分支值：$out"
+assert_eq "$(sent)" 0 "在 main 上不送 forge 指令"
+git checkout -q --detach
+run x --title t; [ "$rc" -ne 0 ] || fail "detached HEAD 開新 MR 要失敗"
+printf '%s' "$out" | grep -q 'HEAD' || fail "訊息要帶分支值：$out"
+assert_eq "$(sent)" 0 "detached HEAD 不送 forge 指令"
+
+# --- remote 帶埠號、scp 形式的 project（R1.3、D9）---
+create_proj() { # <repo 名> <remote url> <期望的 -R>
+  local r; r="$(mk_repo "$1" "$2")"; mk_change "$r" x; printf '%s' "$GOOD" > "$r/openspec/changes/x/mr.md"
+  cd "$r"; run x --title t; assert_eq "$rc" 0 "$2 開新 MR：$out"
+  assert_grep "^mr create -R $3 " "$OPSX_FAKE_LOG"
+}
+create_proj port-ssh ssh://git@gitlab.example.com:2222/acme/app.git gitlab.example.com/acme/app
+create_proj port-https https://gitlab.example.com:8443/acme/app.git gitlab.example.com/acme/app
+create_proj scp git@gitlab.example.com:acme/app.git gitlab.example.com/acme/app
+
+# --- GitHub 開新 PR、輸出找不到網址（R1.6）---
+H="$(mk_repo gh-app https://github.com/acme/app.git)"; mk_change "$H" x; printf '%s' "$GOOD" > "$H/openspec/changes/x/mr.md"
+cd "$H"
+OPSX_TEST_CREATE_URL="https://github.com/acme/app/pull/12"; readback "$OPSX_TEST_GH_JSON" body "$GOOD"
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "github 開新 PR：$out"
+assert_eq "$out" "https://github.com/acme/app/pull/12"
+assert_grep "^pr create -R acme/app --head feat/x/mikaela --base main --title feat(x): add y --body-file $H/openspec/changes/x/mr.md$" "$OPSX_FAKE_LOG"
+assert_grep '^pr view 12 -R acme/app --json body$' "$OPSX_FAKE_LOG"
+cd "$R"
+OPSX_TEST_CREATE_URL="Creating merge request: done"
+run x --title t; [ "$rc" -ne 0 ] || fail "輸出沒有網址要失敗"
+printf '%s' "$out" | grep -q '找不到網址' || fail "訊息要說找不到網址：$out"
 echo ok

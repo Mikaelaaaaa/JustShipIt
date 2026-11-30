@@ -25,7 +25,7 @@ opsx_mr-update() {
   grep -q '## Changes' "$md" || die "mr-update: $md 缺 '## Changes' 段"
   grep -qE '\|[[:space:]]*編號[[:space:]]*\|' "$md" || die "mr-update: $md 的 '## Changes' 缺表頭 | 編號 |"
 
-  url="$(st_mr_url "$d")"
+  url="$(mr_update_url "$d/report.md")"
   if [ -n "$url" ]; then
     mr_update_edit "$url" "$md" "$body"
   else
@@ -36,6 +36,13 @@ opsx_mr-update() {
   say "$url"
 }
 
+# 只取 ## MR 段底下的第一個 MR 網址：report.md 的 Consider 等段會引用別張 MR，取全檔第一個會改到那一張
+mr_update_url() { # <report.md>
+  [ -f "$1" ] || return 0
+  awk 'f && match($0, /https?:\/\/[^ )]+\/(merge_requests|pull)\/[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }
+       /^## MR[[:space:]]*$/ { f = 1 }' "$1"
+}
+
 # MR 網址的 project：GitLab 是 -R 要的 <host>/<group>/<proj>，GitHub 是 <owner>/<repo>
 mr_update_proj() { # <MR 網址>
   case "$1" in
@@ -44,9 +51,13 @@ mr_update_proj() { # <MR 網址>
   esac
 }
 
-# remote 網址（https 或 git@host:path）換成 -R 要的 project；GitHub 去掉 host
+# remote 網址換成 -R 要的 project；GitHub 去掉 host。URL 形式（https://、ssh://）去掉埠號，scp 形式 user@host:path 才把 : 換成 /
 mr_update_remote_proj() { # <remote url>
-  local p; p="$(printf '%s' "$1" | sed -E 's#^[a-z+]+://([^@/]*@)?##; s#^[^@/]*@##; s#:#/#; s#\.git$##')"
+  local p
+  case "$1" in
+    *://*) p="$(printf '%s' "$1" | sed -E 's#^[a-z+]+://([^@/]*@)?##; s#^([^/:]+):[0-9]+/#\1/#; s#\.git$##')" ;;
+    *) p="$(printf '%s' "$1" | sed -E 's#^[^@/]*@##; s#:#/#; s#\.git$##')" ;;
+  esac
   case "$p" in github.com/*) printf '%s' "${p#github.com/}" ;; *) printf '%s' "$p" ;; esac
 }
 
@@ -65,7 +76,9 @@ mr_update_create() { # <top> <mr.md> <內文> <標題>
   remote="$(primary_remote "$1")"
   rurl="$(git -C "$1" remote get-url "$remote" 2>/dev/null)" || die "mr-update: $1 沒有 remote ${remote}，不知道 MR 開在哪" 1
   proj="$(mr_update_remote_proj "$rurl")"
+  # 分支取目前目錄：git_toplevel 回主 checkout，在 dispatch worktree 裡用 git -C "$1" 會拿到 main
   branch="$(git_branch)"
+  case "$branch" in ""|HEAD|main|master) die "mr-update: 目前分支是「${branch}」，不能從它開 MR 到 main；到卡的分支上再跑" 1 ;; esac
   case "$rurl" in
     *github.com*) out="$(gh pr create -R "$proj" --head "$branch" --base main --title "$4" --body-file "$2" 2>&1)" || die "mr-update: gh pr create -R $proj 失敗：$out" 1 ;;
     *) out="$(glab mr create -R "$proj" --source-branch "$branch" --target-branch main --title "$4" --description "$3" --yes 2>&1)" || die "mr-update: glab mr create -R $proj 失敗：$out" 1 ;;

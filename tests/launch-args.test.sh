@@ -105,9 +105,9 @@ forge_repo() { # <目錄> [<remote 名>=<url> …]：造一個帶 remote 的 git
   local kv; for kv in "$@"; do git -C "$dir" remote add "${kv%%=*}" "${kv#*=}"; done
 }
 sandbox_of() { python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])).get("sandbox","MISSING"),sort_keys=True))' "$1"; }
-GLAB_EXCLUDED='["glab mr *", "glab ci *", "glab issue *"]'
-# 有 mr 授權時 opsx mr-update 也在沙盒外：它在裡面跑 glab（specs/grant-action「有 mr 授權時排除在沙盒外」）
-MR_EXCLUDED='["glab mr *", "glab ci *", "glab issue *", "opsx mr-update *"]'
+# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件在沙盒外：卡層 mr 授權（gate action: mr）時 grants.toml 的 repo 沒有 mr，
+# 只看 repo 層的話閘門放行、子指令卻在沙盒內撞 TLS（specs/grant-action「有 mr 授權時排除在沙盒外」）
+GLAB_EXCLUDED='["glab mr *", "glab ci *", "glab issue *", "opsx mr-update *"]'
 
 # Scenario Outline：有授權且有 gitlab remote 時放行該主機（一般＋邊界）
 # 欄位：授權 | 卡名 | remotes（以 ; 分隔）| 放行主機
@@ -116,8 +116,7 @@ while IFS='|' read -r grant card remotes host; do
   IFS=';' read -r -a rs <<< "$remotes"
   forge_repo "$FX/forge-$card" "${rs[@]}"
   launch_args claude claude-sonnet-5-5 autopilot Forge "$card" "$FX/forge-$card"
-  excluded="$GLAB_EXCLUDED"; case "$grant" in *"mr = true"*) excluded="$MR_EXCLUDED" ;; esac
-  assert_eq "$(sandbox_of "$SD/settings/Forge-$card-autopilot.json")" "{\"excludedCommands\": $excluded, \"network\": {\"allowedDomains\": [\"$host\"]}}" "${card}：放行主機與 glab 沙盒外"
+  assert_eq "$(sandbox_of "$SD/settings/Forge-$card-autopilot.json")" "{\"excludedCommands\": $GLAB_EXCLUDED, \"network\": {\"allowedDomains\": [\"$host\"]}}" "${card}：放行主機與 glab 沙盒外"
 done <<'ROWS'
 push = true|g-push|gitlab=https://gitlab.example.com/acme/app.git;origin=https://github.com/acme/app.git|gitlab.example.com
 mr = true|g-mr|gitlab=https://gitlab.example.com/acme/app.git|gitlab.example.com
