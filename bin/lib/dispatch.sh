@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx dispatch <slug> --agent claude|codex --model <id> --mode interactive|autopilot --kind <kind> [--repo <path>] [--queue]
-#   --queue：名額已滿時不派，印一行「排進待指派」、退出 0（協調者派卡用）
+#   --queue：名額已滿或數不出名額時不派，印一行「排進待指派」、退出 0（協調者派卡用）；有 MR 或人停的卡改說名額空了再跑、退出 4
 # opsx dispatch --feature <feature> [--only <卡,…>] --agent … --mode …：一個 session 代管 workplan 一個 feature 現在能開工的主 change；
 #   --only 只交出列出的卡，第一句照列出的順序給第一張（coordinate 用它濾掉等級算不出來的卡、照等級排序）
 # 把一張卡派出去：開 worktree，在 repo 掛的 workspace 開 herdr tab，agent start，送第一句 prompt，記進 dispatch.json。
@@ -161,8 +161,18 @@ PY
   fi
   # 名額在開 worktree 之前數：帶 --queue 而名額已滿時不開 worktree 與 pane。上面會拒絕的派工不碰 herdr
   local slots_rc=0
-  check_slots "$slug" "$queue" || slots_rc=$?
-  [ "$slots_rc" != 3 ] || return 0
+  check_slots "$slug" "$queue" "$repo/$slug" || slots_rc=$?
+  [ "$slots_rc" != 4 ] || exit 4
+  # 名額檢查本身壞掉（上面是它的 stderr）也是數不出名額：帶 --queue 當成已滿，沒帶照派
+  if [ "$slots_rc" != 0 ] && [ "$slots_rc" != 3 ] && [ -n "$queue" ]; then
+    say "dispatch: 數不出名額：名額檢查失敗（rc $slots_rc），$slug 排進待指派"
+    slots_rc=3
+  fi
+  if [ "$slots_rc" = 3 ]; then
+    # 排進待指派的卡之後由 coordinate 派、不再帶這段指示，所以現在就寫上
+    if [ -n "$note" ]; then note_append "$d" "$note" || die "dispatch: 寫不進 $d/inbox.md 的派工指示"; fi
+    return 0
+  fi
   if [ ! -d "$wt" ]; then
     fresh=1
     ensure_dir "$top/.claude/worktrees"
@@ -346,43 +356,64 @@ PY
 }
 
 # 名額已達同時上限時印一行。沒帶 --queue 照派：人按的派是明確決定（specs/dispatch-concurrency）。
-# 帶 --queue（協調者派卡）時印「排進待指派」並回 3，呼叫端不開 worktree 與 pane。數法與上限跟協調者共用 coordinate.py
-check_slots() { # <slug> <queue：空或 1>
+# 帶 --queue（協調者派卡）時印「排進待指派」並回 3，coordinate 不會派的卡回 4，呼叫端都不開 worktree 與 pane。數法與上限跟協調者共用 coordinate.py
+check_slots() { # <slug> <queue：空或 1> <dispatch.json 的 key>
   # 數不成的原因也印 stdout：看板派工成功時只顯示 stdout
-  OPSX_SLUG="$1" OPSX_QUEUE="$2" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
+  OPSX_SLUG="$1" OPSX_QUEUE="$2" OPSX_KEY="$3" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
 import json, os, subprocess, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile, runtime
-state = sys.argv[1]
+state, queue, slug, key = sys.argv[1], os.environ["OPSX_QUEUE"], os.environ["OPSX_SLUG"], os.environ["OPSX_KEY"]
+entries = jsonfile.load(os.path.join(state, "dispatch.json"))
+# 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
+parked = jsonfile.load(os.path.join(state, "coordinator-memo.json")).get("_parked", {})
+
+def queue_up(why, cards):
+    """名額滿又帶 --queue。有 MR 的卡、人停的卡 coordinate 不會派（dispatch_new 跳過它們），說排進待指派會讓卡沒人派：
+    要人名額空了再跑，退出 4。其餘排進待指派，退出 3。cards 是 collect 的卡，collect 沒跑或失敗時是空的、看不出 MR"""
+    e = entries.get(key) or {}
+    # 跟 collect 的 human_stopped 同一條：沒記 stopped_by 的舊條目在協調者 memo 的 _parked 裡才是協調者停的
+    human = e.get("mode") == "stopped" and not e.get("released_at") and (e["stopped_by"] != "coordinate" if "stopped_by" in e else key not in parked)
+    if human or any(coordinate.card_key(c) == key and c["mr"] for c in cards):
+        print("%s，名額滿，coordinate 不會派這張，名額空了再跑一次" % why, file=sys.stderr)
+        sys.exit(4)
+    print("%s，%s 排進待指派" % (why, slug))
+    sys.exit(3)
+
+def unknown(why):
+    """數不出名額：帶 --queue 當成已滿（D18），沒帶照派"""
+    if queue:
+        queue_up(why, [])
+    print(why)
+    sys.exit(0)
+
 p = subprocess.run(runtime.list_agents(), capture_output=True, text=True)
 if p.returncode != 0:
-    print("dispatch: 數不出名額：herdr agent list 失敗（rc %d）" % p.returncode)
-    sys.exit(0)
+    unknown("dispatch: 數不出名額：herdr agent list 失敗（rc %d）" % p.returncode)
 try:
     agents = coordinate.parse_agents(p.stdout)
     limit = coordinate.read_max_working(os.path.join(state, "max-working"))
 except coordinate.CoordinateError as e:
-    print("dispatch: 不數名額：%s" % e)
-    sys.exit(0)
-entries = jsonfile.load(os.path.join(state, "dispatch.json"))
+    unknown("dispatch: 不數名額：%s" % e)
 n = len(coordinate.live_panes(entries, agents, set()))
+cards = []
 # 讓出名額要看 collect 的分區與 hold；沒讓出時都數不到上限就不必跑 collect
 if n >= limit:
     c = subprocess.run(["opsx", "collect"], capture_output=True, text=True)
     why = "rc %d：%s" % (c.returncode, c.stderr.strip()[:200]) if c.returncode != 0 else None
     if why is None:
         try:
-            released = coordinate.released_keys(json.loads(c.stdout)["cards"])
+            cards = json.loads(c.stdout)["cards"]
+            released = coordinate.released_keys(cards)
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             why = "輸出讀不懂：%s" % e
     if why is None:
         n = len(coordinate.live_panes(entries, agents, released))
     else:
-        # spec 明訂的退路：collect 不可得時照舊只算 working 的 pane
-        print("dispatch: collect 失敗（%s），名額只算 working 的 pane" % why, file=sys.stderr)
-        n = len(coordinate.live_panes(entries, [a for a in agents if a.get("agent_status") == "working"], set()))
-if n >= limit and os.environ["OPSX_QUEUE"]:
-    print("dispatch: 已有 %d/%d 個 pane，%s 排進待指派" % (n, limit, os.environ["OPSX_SLUG"]))
-    sys.exit(3)
+        cards = []
+        # 分不出哪些卡在等外部：上面已用不扣讓出的數法數過，寧可少派
+        print("dispatch: collect 失敗（%s），活著的 pane 全算、不扣讓出" % why, file=sys.stderr)
+if n >= limit and queue:
+    queue_up("dispatch: 已有 %d/%d 個 pane" % (n, limit), cards)
 if n >= limit:
     print("dispatch: 已有 %d/%d 個 pane" % (n, limit))
 PY

@@ -22,7 +22,8 @@ CREATED = re.compile(r"^created:\s*(\d{4}-\d{2}-\d{2})\s*$", re.M)
 
 
 def git(top: str, *args: str) -> str:
-    p = subprocess.run(["git", "-C", top, *args], capture_output=True, text=True)
+    # quotepath 預設把非 ASCII 檔名印成帶引號的八進位跳脫：跟卡上寫的原檔名比不到，印出來也不是原檔名
+    p = subprocess.run(["git", "-C", top, "-c", "core.quotepath=false", *args], capture_output=True, text=True)
     if p.returncode != 0:
         sys.exit("overlap: git %s 失敗：%s" % (" ".join(args), p.stderr.strip()))
     return p.stdout

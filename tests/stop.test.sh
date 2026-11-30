@@ -72,6 +72,10 @@ assert_eq "$(by_of)" human "再停一次不能把 stopped_by 蓋掉：$(cat "$J"
 printf '{"%s":{"pane":"w1:pE","agent":"claude","model":"claude-sonnet-5-5","mode":"autopilot","drive_pid":null,"stopped_by":"human"}}' "$KEY" > "$J"
 out="$(opsx stop retry-backoff --by coordinate --repo "$R" 2>&1)"; assert_eq "$?" 0 "stop: $out"
 assert_eq "$(by_of)" coordinate "重派後又被 coordinate 停，換成 coordinate：$(cat "$J")"
+# 協調者停過、人再停：已經 stopped 也改成 human（D21），stopped_mode 不蓋掉
+out="$(opsx stop retry-backoff --repo "$R" 2>&1)"; assert_eq "$?" 0 "stop: $out"
+assert_eq "$(by_of)" human "協調者停過、人再停要改成 human：$(cat "$J")"
+assert_eq "$(mode_of)" autopilot "人再停不能把 stopped_mode 蓋成 stopped：$(cat "$J")"
 # 邊界：--by 只收 human 或 coordinate，不認得的值不標 stopped
 printf '{"%s":{"pane":"w1:pE","agent":"claude","model":"claude-sonnet-5-5","mode":"autopilot","drive_pid":null}}' "$KEY" > "$J"
 out="$(opsx stop retry-backoff --by robot 2>&1)" && fail "--by robot 要失敗：$out"

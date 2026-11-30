@@ -73,6 +73,16 @@ out="$(opsx overlap c --repo "$R" 2>"$FX/err")"; assert_eq "$?" 0 "e3: $(cat "$F
 assert_eq "$out" "" "目錄不算檔案"
 assert_grep "沒有可比的檔案" "$FX/err"
 
+# --- 邊界：檔名含中文，分支跟 main 都改了 docs/說明.md：照樣命中，印原本的檔名不是八進位跳脫 ---
+R="$(repo zh)"; workplan "$R"
+mkdir -p "$R/docs"; : > "$R/docs/說明.md"; git -C "$R" add docs; git -C "$R" commit -q -m docs
+printf -- '- [ ] 1.1 改說明\n' > "$R/openspec/changes/c/tasks.md"
+git -C "$R" checkout -q -b feat/c/m
+printf 'mine\n' >> "$R/docs/說明.md"; git -C "$R" commit -q -am mine
+main_commit "$R" "2026-11-10T10:00:00+08:00" m1 docs/說明.md
+out="$(opsx overlap c --repo "$R" 2>"$FX/err")"; assert_eq "$?" 0 "zh: $(cat "$FX/err")"
+case "$out" in *"${T}m1${T}docs/說明.md") ;; *) fail "中文檔名要命中、印原檔名：[$out]" ;; esac
+
 # --- 分支點之前的 commit 不算 ---
 R="$(repo b1)"; workplan "$R"
 printf -- '- [ ] 1.1 改 skills/pr/SKILL.md\n' > "$R/openspec/changes/c/tasks.md"

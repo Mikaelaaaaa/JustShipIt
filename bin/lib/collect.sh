@@ -155,6 +155,8 @@ worktrees = [r for r in read(os.path.join(work, "worktrees")).split("\n") if r]
 workspaces = load_toml(os.path.join(state, "workspaces.toml")).get("repos", {})
 grants = load_toml(os.path.join(state, "grants.toml")).get("repos", {})
 dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
+# 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
+parked = (load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}).get("_parked", {})
 
 # 等級跟 opsx priority 同一個計算，一個 repo 算一次（依賴繼承要看整個 repo）。workplan 壞了：那個 repo 的卡都沒有等級
 # workplan 壞了的 repo plans 為 None：進度照沒設 current milestone 算
@@ -461,9 +463,11 @@ def live_entry(key):
 
 def human_stopped(key):
     """條目是人停的：opsx stop 預設記 stopped_by human，coordinate 自己停的記 coordinate。
-    沒記 stopped_by 的舊條目當人停：coordinate 停的會在下一輪重派或 parked，留下來的多數是人在看板停的。"""
+    沒記 stopped_by 的舊條目：在協調者 memo 的 _parked 裡是協調者停的，其餘多數是人在看板停的。"""
     e = dispatch.get(key)
-    return bool(e) and e.get("mode") == "stopped" and not e.get("released_at") and e.get("stopped_by") != "coordinate"
+    if not e or e.get("mode") != "stopped" or e.get("released_at"): return False
+    if "stopped_by" in e: return e["stopped_by"] != "coordinate"
+    return key not in parked
 
 def entry_mode(key):
     """條目的派工模式：opsx stop 停掉的取停之前記的 stopped_mode，舊條目沒記就是模式不明，當 interactive（D43）；沒條目或已放掉是 None"""

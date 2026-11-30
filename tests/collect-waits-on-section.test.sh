@@ -93,9 +93,9 @@ assert_eq "$(why w-gone)" "等待中 等協調者" "pane 不在 herdr 裡"
 assert_eq "$(why w-ci-failed)" "等待中 等協調者" "結束的 pipeline 不算等 CI"
 # working 的卡不在等待中（反例）
 assert_eq "$(why w-work)" "進行中 null" "working 的卡在進行中、沒有等待原因"
-# 等待中的每張卡，原因都是四種之一
+# 等待中的每張卡，原因都是六種之一
 BAD="$(printf '%s' "$J" | python3 -I -c 'import json, re, sys
-ok = re.compile(r"等 \S+ 合併|等 CI|等背景工作|等協調者")
+ok = re.compile(r"等 \S+ 合併|等 CI|等背景工作|等協調者|等 agent 接手|使用者往後排")
 print(" ".join(c["slug"] for c in json.load(sys.stdin)["cards"] if c["section"] == "等待中" and not (c["hold"] and ok.fullmatch(c["hold"]))))')"
-assert_eq "$BAD" "" "等待中的卡都帶四種原因之一"
+assert_eq "$BAD" "" "等待中的卡都帶六種原因之一"
 echo "collect-waits-on-section ok"

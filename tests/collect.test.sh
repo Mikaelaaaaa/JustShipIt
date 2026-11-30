@@ -1136,7 +1136,12 @@ hc h-defer-old >/dev/null
 hc h-coord "$(open_gate 'waits-on: b
 建議: 等 b 合併後繼續
 ')" >/dev/null
-printf '{"w/h-defer":{"pane":"h8","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-norec":{"pane":"h9","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-old":{"pane":"h10","mode":"stopped"},"w/h-coord":{"pane":"h11","mode":"stopped","stopped_mode":"autopilot","stopped_by":"coordinate"},"w/h-take":{"pane":"h1","mode":"autopilot"},"w/h-late":{"pane":"h2","mode":"autopilot"},"w/h-again":{"pane":"h3","mode":"autopilot"},"w/h-none":{"pane":"h4","mode":"autopilot"},"w/h-work":{"pane":"h5","mode":"autopilot"},"w/h-bare":{"pane":"h6","mode":"autopilot"},"w/h-bad":{"pane":"h7","mode":"autopilot"}}' > "$SH/dispatch.json"
+# h-park-old：舊條目沒 stopped_by、協調者 memo 的 _parked 有它，算協調者停（D22），照一般規則等 b 合併
+hc h-park-old "$(open_gate 'waits-on: b
+建議: 等 b 合併後繼續
+')" >/dev/null
+printf '{"_parked":{"w/h-park-old":{"at":"2026-11-30T10:00:00+08:00","gate":"g1"}}}' > "$SH/coordinator-memo.json"
+printf '{"w/h-defer":{"pane":"h8","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-norec":{"pane":"h9","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-old":{"pane":"h10","mode":"stopped"},"w/h-park-old":{"pane":"h12","mode":"stopped"},"w/h-coord":{"pane":"h11","mode":"stopped","stopped_mode":"autopilot","stopped_by":"coordinate"},"w/h-take":{"pane":"h1","mode":"autopilot"},"w/h-late":{"pane":"h2","mode":"autopilot"},"w/h-again":{"pane":"h3","mode":"autopilot"},"w/h-none":{"pane":"h4","mode":"autopilot"},"w/h-work":{"pane":"h5","mode":"autopilot"},"w/h-bare":{"pane":"h6","mode":"autopilot"},"w/h-bad":{"pane":"h7","mode":"autopilot"}}' > "$SH/dispatch.json"
 printf '{"id":"cli:agent:list","result":{"agents":[%s,%s,%s,%s,%s,%s,%s],"type":"agent_list"}}' \
   "$(agent6 h1 idle /x)" "$(agent6 h2 idle /x)" "$(agent6 h3 done /x)" "$(agent6 h4 idle /x)" "$(agent6 h5 working /x)" "$(agent6 h6 idle /x)" "$(agent6 h7 idle /x)" > "$FX/agents-hold.json"
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-hold.json" opsx collect --root "$RH" --state "$SH")"; assert_eq "$?" 0 "hold collect rc: $J"
@@ -1151,6 +1156,7 @@ assert_eq "$(hold h-defer)" "等待中 使用者往後排" "人停、有建議�
 assert_eq "$(hold h-defer-norec)" "等待中 使用者往後排" "人停、沒建議的 decision 也不在待處理"
 assert_eq "$(hold h-defer-old)" "等待中 使用者往後排" "舊條目沒 stopped_by、沒 gate，當人停"
 assert_eq "$(hold h-coord)" "等待中 等 b 合併" "coordinate 停的卡不算往後排"
+assert_eq "$(hold h-park-old)" "等待中 等 b 合併" "舊條目沒 stopped_by、在協調者 memo 的 _parked 裡，算協調者停"
 assert_eq "$(q "$(card "$J" w h-defer)" open_gates.0.id)" g1 "往後排的卡照樣列 open gate"
 assert_eq "$(q "$(card "$J" w h-take)" last_moved_at)" "$G2_AT" "最後動靜取最晚的回答"
 assert_eq "$(q "$(card "$J" w h-again)" last_moved_at)" "$STOP_AT" "最後動靜取停住時間"
