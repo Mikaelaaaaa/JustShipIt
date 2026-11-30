@@ -100,10 +100,14 @@ assert_not_grep "The second gate for the same check carries" "$FX/step5"
 # 型別錯一律照 apply Test agent 的規則逐個跟 main 比對，取代 D9、D13 的分檔判法（D17）
 assert_not_grep "without running anything on \`<remote>/main\`" "$FX/step5"
 assert_not_grep "neither side touched" "$FX/step5"
+# 測試在 pane 跑不了時，main 上的對照也請協調者在同一個 gate 跑（D26）
+assert_grep "the gate's 建議 also asks, when it fails, to run the same test on \`<remote>/main\` and paste that output too; with a failing test's output, compare against that \`<remote>/main\` output below instead of running it here" "$FX/step5"
 
 # 修 review 的推送指回 step 5 的檢查，不另訂範圍
 grep '^8\. ' "$SKILL" > "$FX/step8"
 assert_grep "after step 5's pre-push checks are green" "$FX/step8"
+# step 8 自己的 commit 弄紅的，在分支上照 red-first 修，不開 gate（D27）
+assert_grep "When a check is red because of this wave's own commits (it passes on \`<remote>/main\`), fix it on the branch with red-first evidence and run the checks again, with no gate" "$FX/step8"
 assert_not_grep "related tests" "$FX/step8"
 assert_not_grep "typecheck" "$FX/step8"
 
