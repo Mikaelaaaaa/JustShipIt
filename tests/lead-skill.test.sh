@@ -217,7 +217,7 @@ for s in 'No patrol of your own' 'You act on events and on the user'"'"'s messag
   '`協調者跑不起來：這輪不跑：<原因>`' '`協調者已恢復`' \
   'list 跑不起來 in block ① with the reason and what the user has to do, until 已恢復 arrives' \
   'An event you fully handled that the user does not need to know about gets no reply' \
-  'Before each report, read `coordinator_stale` from `opsx collect`' 'list 協調者停了 in block ①'; do
+  'Before each report, read `coordinator_stale` from the board data as `## 讀看板與 CI` says' 'list 協調者停了 in block ①'; do
   case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
 done
 # 事件照舊處理：職責 1 收事件還在
@@ -232,18 +232,35 @@ BOARD="$(awk '/^## 讀看板與 CI/{f=1;next} f&&/^## /{exit} f' "$F")"
 n_board="$(heading_of '## 讀看板與 CI')"
 [ -n "$n_board" ] && [ "$n_board" -gt "$n_duties" ] && [ "$n_board" -lt "$n_ask" ] \
   || fail "「## 讀看板與 CI」要在 ## Duties（${n_duties}）與 ## 怎麼問 gate（${n_ask}）之間，現在在 ${n_board:-沒有}"
-for s in 'GET http://127.0.0.1:<port>/api/collect' 'X-Opsx-Token' '$OPSX_STATE_DIR/board-token' '8791' '$OPSX_STATE_DIR/board-*.pid' \
+for s in 'GET http://127.0.0.1:<port>/api/collect' 'X-Opsx-Token' '$OPSX_STATE_DIR/board-token' \
   'run `opsx collect`, which prints the same JSON' '`section`' '`hold`' \
-  'Never count a column from status.json' 'Never call the board'"'"'s POST endpoints' '絕不合併' '不代答'; do
+  'Never count a column from status.json' '絕不合併' '不代答'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
 done
 case "$D19" in *'`## 讀看板與 CI`'*) ;; *) fail "職責 19 要指向 ## 讀看板與 CI — $D19" ;; esac
-# CI log（specs/opsx-lead「協調者用 read token 讀 CI log」）：Examples 三列各一個斷言，401／403 列進 ①，write token 的 403 改用 read token
-for s in '$OPSX_STATE_DIR/gitlab-read-token' 'pipeline jobs' 'job trace' 'allowed_domains' \
-  'Never ask the user to paste a log' \
-  'answers 401' 'answers 403' 'paste the response body as it came into block ① and ask the user for a new token' \
-  'The write token answers 403 on those endpoints' 'switch to the read token; that 403 does not go in block ①'; do
+# POST 禁令比對整句，段落不得有放行字樣（specs/opsx-lead「不用看板的 POST 端點」）
+case "$BOARD" in *'Never call the board'"'"'s POST endpoints (`/api/answer`, `/api/merge`, `/api/dispatch` and the rest).'*) ;;
+  *) fail "讀看板與 CI 段缺 POST 禁令整句" ;; esac
+for s in '-X POST' 'unless' ' except '; do
+  case "$BOARD" in *"$s"*) fail "讀看板與 CI 段不能有：$s" ;; esac
+done
+# 找 port（specs/opsx-lead「有多個 board pid 檔時找 port」）：先探 8791 的 /healthz，再逐個 pid 檔，都不通才 opsx collect
+for s in 'first ask `http://127.0.0.1:8791/healthz` without the token' '"app": "opsx-board"' \
+  'try the port of each `$OPSX_STATE_DIR/board-*.pid` file the same way' \
+  'When none answers as opsx-board, the board is down'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
+done
+# 看板讀不到（specs/opsx-lead「看板和 opsx collect 都失敗」「curl 被沙盒擋」）
+for s in 'A curl the sandbox refuses counts as the board being down' \
+  'When `opsx collect` fails too, list 看板資料讀不到 in block ① with the last lines of its stderr' \
+  'never fall back to counting status.json'; do
+  case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
+done
+# CI log 只走職責 2 的 ci-log 例外（specs/opsx-lead「CI log 只走職責 2 的 ci-log 例外」）：本段不另寫讀 log 的流程
+case "$BOARD" in *'Read a CI log only through the `ci-log-<n>` exception of duty 2; without that gate, do not read it yourself and wait for babysit to open one.'*) ;;
+  *) fail "讀看板與 CI 段要指向職責 2 的 ci-log 例外" ;; esac
+for s in 'When an MR'"'"'s CI is red' 'gitlab-read-token' 'allowed_domains' '/trace'; do
+  case "$BOARD" in *"$s"*) fail "讀看板與 CI 段不能另寫讀 CI log 的流程：$s" ;; esac
 done
 
 # frontmatter 的 name 是 lead（/opsx-workflow:lead）
