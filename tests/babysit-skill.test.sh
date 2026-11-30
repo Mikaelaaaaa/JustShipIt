@@ -170,7 +170,7 @@ assert_fixed 'compare the line under `## 邏輯表` with `git rev-parse HEAD` th
 assert_fixed 'run sub-steps 1–4 of `../review/SKILL.md` step 1b' "$STEP5"
 assert_fixed 'whether or not the MR has auto-merge' "$STEP5"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP5"
-assert_fixed 'When step 1b stops at a gate, the merge commit stays local and unpushed' "$STEP5"
+assert_fixed 'When step 1b stops at a gate, stop: the merge commit stays local and unpushed' "$STEP5"
 
 # --- R2.1 D9：步 5 先查 PR 是否已合併，沒合才產表 ---
 python3 -I - "$STEP5" <<'PY2' || fail "步 5 查 PR 狀態不在產表之前"
@@ -184,7 +184,7 @@ PY2
 
 # --- R3.1 D10：step 5、step 8 重產後跑整條 Logic map, undecided 規則，開 gate 就不 push ---
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP5"
-assert_fixed 'When that rule opens a gate, the merge commit stays local and unpushed' "$STEP5"
+assert_fixed 'When that rule opens a gate, stop: the merge commit stays local and unpushed' "$STEP5"
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
 assert_fixed 'When that rule opens a gate, stop there: push nothing and reply to no thread' "$STEP"
 
@@ -208,7 +208,7 @@ rule = text.index("run the whole **Logic map, undecided** rule")
 push = text.index("Push with `git push`")
 if not again < rule < push:
     sys.exit("順序：again=%d rule=%d push=%d" % (again, rule, push))
-for k in ("When step 1b stops at a gate, the merge commit stays local and unpushed", "When that rule opens a gate, the merge commit stays local and unpushed", "After the gate is answered, run step 1b again first"):
+for k in ("When step 1b stops at a gate, stop: the merge commit stays local and unpushed", "When that rule opens a gate, stop: the merge commit stays local and unpushed", "After the gate is answered, run step 1b again first"):
     if not text.index(k) < push:
         sys.exit("順序：%s" % k)
 PY5
