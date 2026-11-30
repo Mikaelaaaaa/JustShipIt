@@ -3570,6 +3570,38 @@ bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者既定規則：衝突�
   || fail "opsx log rc: $(cat "$FX/log-out")"
 ready_round '代決：無'
 rm -f "$AGD/decisions.tsv"
+# 同一個殼同一個 gate id 只列一筆，答案取最後一列、位置照第一次出現；對不到題目的列不列；去重以殼為單位
+# proxy_row <殼目錄> <gate id> <建議>：照 answer.sh 的格式補一列協調者代答
+proxy_row() {
+  printf '%s\t協調者\t已決定\t自動採用：%s%s%s\t%s\n' "$TS" "$BY" "$3" "$PONY" "$2" >> "$1/decisions.tsv"
+}
+G1='## g1\ntype: decision\nstatus: answered\n問題: 範圍要不要收窄？\n'
+printf "$G1" > "$AGD/gates.md"
+proxy_row "$AGD" g1 A; proxy_row "$AGD" g1 A
+ready_round '代決：g1 範圍要不要收窄？ → A'
+grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF '→ A；g1' && fail "同一題只列一筆：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$AGD/decisions.tsv"
+printf "$G1"'\n## g2\ntype: decision\nstatus: answered\n問題: 另一題？\n' > "$AGD/gates.md"
+proxy_row "$AGD" g1 A; proxy_row "$AGD" g2 C; proxy_row "$AGD" g1 B
+ready_round '代決：g1 範圍要不要收窄？ → B；g2 另一題？ → C'
+rm -f "$AGD/decisions.tsv"
+printf "$G1" > "$AGD/gates.md"
+proxy_row "$AGD" g9 X; proxy_row "$AGD" g1 A
+ready_round '代決：g1 範圍要不要收窄？ → A'
+grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF 'g9' && fail "對不到題目的不列：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$AGD/decisions.tsv"
+proxy_row "$AGD" g9 X
+ready_round '代決：無'
+printf '## g8\ntype: decision\nstatus: answered\n建議: 沒有題目行\n' >> "$AGD/gates.md"
+rm -f "$AGD/decisions.tsv"
+proxy_row "$AGD" g8 X
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv"
+printf "$G1" > "$AGD/gates.md"
+printf '## g1\ntype: decision\nstatus: answered\n問題: 子 change 的題？\n' > "$AGD/subs/s/gates.md"
+proxy_row "$AGD" g1 A; proxy_row "$AGD/subs/s" g1 B
+ready_round '代決：g1 範圍要不要收窄？ → A；s/g1 子 change 的題？ → B'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md" "$AGD/subs/s/decisions.tsv" "$AGD/subs/s/gates.md"
 # 邊界場景：使用者自己答的、協調者的其他紀錄、沒有 decisions.tsv 都是無
 printf '%s\t你\t已決定\t用 A\tg1\n' "$TS" > "$AGD/decisions.tsv"
 ready_round '代決：無'

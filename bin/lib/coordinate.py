@@ -2219,11 +2219,11 @@ def stale_wait_gate(c, now, card_dir):
 
 
 def proxy_question(gates_path, gate_id):
-    """代決清單裡那題的題目前 PROXY_QUESTION_CHARS 字，取自同一個殼的 gates.md。"""
+    """代決清單裡那題的題目前 PROXY_QUESTION_CHARS 字，取自同一個殼的 gates.md；找不到這題或沒有問題行回 None。"""
     part = late.gate_section(gates_path, gate_id)
     m = re.search(r"(?m)^問題:[ \t]*(.*)$", part) if part is not None else None
     if m is None:
-        return "（gates.md 沒有這題的題目）"
+        return None
     return m.group(1).strip()[:PROXY_QUESTION_CHARS]
 
 
@@ -2241,16 +2241,21 @@ def proxy_answer(r, gates_path):
 
 def proxy_rows(shell_dir, label):
     """一個殼的 decisions.tsv 裡替使用者答掉的 gate：協調者代答的列（answer.sh 寫的「協調者 已決定 自動採用：<答案> <gate id>」）
-    與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。"""
+    與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。
+    同一個 gate id 只列一筆：答案取最後一列，位置照第一次出現（dict 保留插入順序）。gates.md 對不到題目的 gate 不列。"""
     try:
         with open(os.path.join(shell_dir, "decisions.tsv"), encoding="utf-8") as f:
             lines = f.read().split("\n")
     except FileNotFoundError:
         return []
-    rows = [line.split("\t") for line in lines]
     gates_path = os.path.join(shell_dir, "gates.md")
-    return ["%s%s %s → %s" % (label, r[4], proxy_question(gates_path, r[4]), proxy_answer(r, gates_path))
-            for r in rows if proxy_answer(r, gates_path) is not None]
+    answers = {}
+    for r in (line.split("\t") for line in lines):
+        answer = proxy_answer(r, gates_path)
+        if answer is not None:
+            answers[r[4]] = answer
+    questions = {g: proxy_question(gates_path, g) for g in answers}
+    return ["%s%s %s → %s" % (label, g, questions[g], a) for g, a in answers.items() if questions[g] is not None]
 
 
 def proxy_line(card_dir):
