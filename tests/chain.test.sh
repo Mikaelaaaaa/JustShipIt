@@ -639,6 +639,39 @@ grep -qF "workplan 沒有 m1，依賴不明" "$FX/err" || fail "stderr 要有 m1
 grep -qF "workplan 沒有 x1，依賴不明" "$FX/err" || fail "stderr 要有 x1 的警告：$(cat "$FX/err")"
 mv "$FX/wp-x1.moved" "$R6/openspec/workplan.yaml"
 rm -rf "$R6/openspec/changes/x1"
+
+# --unclaimed 也讀原卡的 split_off（原卡留作主 change，拆出去的新主卡記在這裡），解析規則同 split_into
+printf '{}' > "$J"
+printf -- '---\nsplit_off: m1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+cp "$J" "$FX/disp-split-off.before"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$?" 0 "split_off --unclaimed: $out"
+assert_eq "$out" "$(printf 'm1\t')" "split_off 的新主卡算沒人接"
+cmp -s "$J" "$FX/disp-split-off.before" || fail "split_off --unclaimed 只讀，dispatch.json 不該動"
+unclaimed_of() { printf -- '---\n%s\n---\n' "$1" > "$R6/openspec/changes/c/inbox.md"; opsx chain --unclaimed c 2>&1 | cut -f1 | paste -sd, -; }
+assert_eq "$(unclaimed_of 'split_off: m1, m2')" "m1,m2" "split_off: m1, m2"
+assert_eq "$(unclaimed_of 'split_off: [m1, "m2"]')" "m1,m2" "split_off 寫成 [m1, \"m2\"]"
+assert_eq "$(unclaimed_of 'split_off: m2  # 拆出')" "m2" "split_off 行尾註解要去掉"
+assert_eq "$(unclaimed_of 'split_off: []')" "" "split_off: [] 算沒拆出"
+assert_eq "$(unclaimed_of 'split_off: ~')" "" "split_off: ~ 算沒拆出"
+assert_eq "$(unclaimed_of 'split_off: # 沒填')" "" "split_off 只有註解算沒拆出"
+# 上一行只看 --unclaimed 的輸出，workplan 沒有叫「# 沒填」的 PR 也會讓它空；這裡直接看解析結果，跟 stage.sh 把「#」開頭當空一致
+parsed_of() { printf -- '---\n%s\n---\n' "$1" > "$R6/openspec/changes/c/inbox.md"; python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain; print(chain.split_into(sys.argv[2], "c", sys.argv[3]))' "$OPSX_ROOT/bin/lib" "$R6" "$2"; }
+assert_eq "$(parsed_of 'split_off: # 沒填' split_off)" "[]" "split_off 只有註解解析成空"
+assert_eq "$(parsed_of 'split_into: # 沒填' split_into)" "[]" "split_into 只有註解解析成空"
+assert_eq "$(parsed_of 'split_off: m2  # 拆出' split_off)" "['m2']" "split_off 行尾註解去掉後留 m2"
+assert_eq "$(unclaimed_of "$(printf 'split_into: m1\nsplit_off: m1, m2')")" "m1,m2" "兩個欄位列同一張只印一次"
+: > "$R6/openspec/changes/m1/tasks.md"
+printf -- '---\nsplit_off: m1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$?" 0 "split_off 有 tasks.md: $out"
+assert_eq "$out" "" "split_off 的卡已有 tasks.md 不列"
+rm -f "$R6/openspec/changes/m1/tasks.md"
+# split_off 裡不在 workplan 的主 change 也照印、依賴欄空、stderr 警告（unclaimed-skip-not-in-workplan）
+mkdir -p "$R6/openspec/changes/mx"; printf '## 一句話\n\nmx\n' > "$R6/openspec/changes/mx/inbox.md"
+printf -- '---\nsplit_off: mx\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "split_off 不在 workplan：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'mx\t')" "split_off 不在 workplan 的 mx 照印、依賴欄空"
+grep -qF "workplan 沒有 mx，依賴不明" "$FX/err" || fail "stderr 要有 mx 的警告：$(cat "$FX/err")"
+rm -rf "$R6/openspec/changes/mx"
 cd "$R"
 
 # --- 多 PR 根 feature 由 session 代管：單卡 m1 合併後，chain 不接 r2，照接單 PR 根 feature 的 s1 ---
