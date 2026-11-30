@@ -6,19 +6,23 @@
         分支在本機時再加上分支相對分支點已改的檔案。起點是分支跟 <remote>/main 的 merge-base，分支不在就用 .openspec.yaml 的 created 日期。
         起點之後 <remote>/main 的每個 first-parent commit（merge commit 照它對第一個 parent 的差異）跟卡的檔案有交集就印一行
         <sha><TAB><標題><TAB><共同檔案，逗號分隔>，新的在前。沒有可比的檔案時 stderr 說明、什麼都不印。
+        卡的 workplan 依賴自己合進 main 的 commit 不列：卡本來就接著它們做，列出來每張有依賴的卡都會開 gate。
 """
 from __future__ import annotations
 
+import glob
 import os
 import re
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chain  # noqa: E402
 import mergematch  # noqa: E402
 import priority  # noqa: E402
 
 CREATED = re.compile(r"^created:\s*(\d{4}-\d{2}-\d{2})\s*$", re.M)
+PR_NUMBER = re.compile(r"/pull/(\d+)")
 
 
 def git(top: str, *args: str) -> str:
@@ -38,6 +42,31 @@ def card_files(top: str, card_dir: str) -> set:
     if os.path.isfile(tasks):
         return mergematch.files_in(top, priority.read_text(tasks))
     return mergematch.files_in(top, mergematch.card_text(priority.read_text(os.path.join(card_dir, "inbox.md"))))
+
+
+def dep_markers(top: str, slug: str) -> list:
+    """依賴合進 main 的 commit 標題會帶的字樣：GitLab merge commit 的 '<依賴分支>'，GitHub squash 的 (#<依賴卡 report.md 的 PR 編號>)。"""
+    wp = os.path.join(top, "openspec", "workplan.yaml")
+    if not os.path.exists(wp):
+        return []
+    features = chain.load_workplan(wp).get("features") or []
+    prs = [pr for f in features for pr in f.get("prs") or []]
+    markers = []
+    for dep in chain.card_deps(prs, features, slug):
+        pr = chain.find_pr(prs, dep)
+        names = [dep]
+        if pr is not None:
+            if pr.get("branch"):
+                markers.append("'%s'" % pr["branch"])
+            names += [c.get("name") for c in pr.get("changes") or [] if c.get("name")]
+        changes = os.path.join(top, "openspec", "changes")
+        for name in dict.fromkeys(names):
+            dirs = [os.path.join(changes, name)] + glob.glob(os.path.join(changes, "archive", "????-??-??-" + glob.escape(name)))
+            for d in dirs:
+                report = os.path.join(d, "report.md")
+                if os.path.isfile(report):
+                    markers += ["(#%s)" % n for n in PR_NUMBER.findall(priority.read_text(report))]
+    return markers
 
 
 def main_commits(top: str, args: list) -> list:
@@ -68,10 +97,11 @@ def overlap(top: str, slug: str, main_ref: str, branch: str) -> list:
     if not mine:
         print("overlap: %s 沒有可比的檔案（tasks.md／inbox.md 沒寫到 repo 裡的檔案，分支也沒改檔）" % slug, file=sys.stderr)
         return []
+    deps = dep_markers(top, slug)
     lines = []
     for sha, subject, files in main_commits(top, log_args):
         shared = sorted(files & mine)
-        if shared:
+        if shared and not any(m in subject for m in deps):
             lines.append("%s\t%s\t%s" % (sha, subject, ",".join(shared)))
     return lines
 

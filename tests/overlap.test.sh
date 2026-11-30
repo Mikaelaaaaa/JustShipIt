@@ -105,6 +105,26 @@ out="$(opsx overlap c --repo "$R" 2>"$FX/err")"; assert_eq "$?" 0 "mg: $(cat "$F
 case "$out" in *"${T}merge other (#9)${T}skills/pr/SKILL.md") ;; *) fail "merge commit 算一筆：[$out]" ;; esac
 assert_eq "$(printf '%s\n' "$out" | grep -c 'side work')" 0 "merge 進來的側枝 commit 不另列：[$out]"
 
+# --- 依賴自己合進 main 的 commit 不列：GitHub squash 的 (#N) 對到依賴卡 report.md 的 PR、GitLab 的 Merge branch '<依賴分支>' ---
+RMG="$R"
+R="$(repo dp)"
+printf 'features:\n  - name: c\n    prs:\n      - name: d\n        branch: feat/d/m\n        status: merged\n        changes:\n          - name: d\n            status: done\n      - name: e\n        branch: feat/e/m\n        status: merged\n        changes:\n          - name: e\n            status: done\n      - name: c\n        branch: feat/c/m\n        status: pending\n        depends-on: [d, e]\n        changes:\n          - name: c\n            status: pending\n' > "$R/openspec/workplan.yaml"
+mkdir -p "$R/openspec/changes/archive/2026-11-08-d"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/12 · opened 2026-11-07\n' > "$R/openspec/changes/archive/2026-11-08-d/report.md"
+printf -- '- [ ] 1.1 改 skills/pr/SKILL.md\n' > "$R/openspec/changes/c/tasks.md"
+git -C "$R" branch feat/c/m
+main_commit "$R" "2026-11-08T10:00:00+08:00" "feat: d 的功能 (#12)" skills/pr/SKILL.md
+main_commit "$R" "2026-11-09T10:00:00+08:00" "Merge branch 'feat/e/m' into 'main'" skills/pr/SKILL.md
+main_commit "$R" "2026-11-10T10:00:00+08:00" "fix: 別人修的 (#13)" skills/pr/SKILL.md
+out="$(opsx overlap c --repo "$R" 2>"$FX/err")"; assert_eq "$?" 0 "dp: $(cat "$FX/err")"
+assert_eq "$(printf '%s\n' "$out" | grep -c .)" 1 "只剩不是依賴的那筆：[$out]"
+case "$out" in *"${T}fix: 別人修的 (#13)${T}skills/pr/SKILL.md") ;; *) fail "不是依賴的 commit 照列：[$out]" ;; esac
+# 反例：PR 編號只是前綴相同（#120）不算依賴
+main_commit "$R" "2026-11-11T10:00:00+08:00" "feat: 另一張 (#120)" skills/pr/SKILL.md
+out="$(opsx overlap c --repo "$R" 2>"$FX/err")"
+case "$out" in *"(#120)"*) ;; *) fail "#120 不是依賴的 #12：[$out]" ;; esac
+R="$RMG"
+
 # --- 唯讀：卡的檔案與 git ref 都不變 ---
 ls -lR "$R/openspec" > "$FX/before"; git -C "$R" for-each-ref > "$FX/refs.before"
 opsx overlap c --repo "$R" >/dev/null 2>&1
