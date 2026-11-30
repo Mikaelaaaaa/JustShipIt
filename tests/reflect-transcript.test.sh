@@ -37,6 +37,8 @@ assert_grep 'wait for the user to say whether they ran the command' "$S1"
 assert_grep 'Once the gate is answered or the user has run the command' "$S1"
 # 截短長度的用意（D9）
 assert_grep '400- and 300-character cuts' "$S1"
+# thinking 不留（D11）
+assert_grep 'Thinking blocks are dropped' "$S1"
 
 # 驗收：抽取做不到才用自述摘要並標明來源（正例）、不在開 gate 前就用自述摘要（反例）
 assert_grep '摘要來源：被審 agent 自述，未對照 transcript' "$S1"
@@ -64,7 +66,7 @@ T="$FX/t.jsonl"
 cat > "$T" <<EOF
 {"type":"user","message":{"content":"hello"}}
 {"type":"us
-{"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"THINK_MARKER"},{"type":"text","text":"hi"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"${long}TAIL_MARKER"}]}}
 {"type":"user"}
 {"type":"system","subtype":"x"}
@@ -78,6 +80,7 @@ assert_grep '"hello"' "$out"
 assert_grep '\[tool\] Bash' "$out"
 assert_grep '\[result error\] 000' "$out"
 assert_not_grep 'TAIL_MARKER' "$out"
+assert_not_grep 'THINK_MARKER' "$out"
 assert_not_grep '"system"' "$out"
 
 echo "ok: reflect transcript source"
