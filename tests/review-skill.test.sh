@@ -91,12 +91,12 @@ for k in 'the primary remote (`gitlab` when the repo has that remote, otherwise 
   'a GitHub primary has CI when `.github/workflows/` holds a `.yml` or `.yaml` file' \
   '(a README or `.gitkeep` alone is no CI)' \
   'Any other CI file (a Jenkinsfile, `.circleci/`) does not count' \
-  'Without CI, nothing else runs the whole suite before merge' \
-  'With CI present, the full run is not required'; do
+  'Without CI, nothing else runs the whole suite before merge'; do
   assert_fixed "$k" "$FX/noci"
 done
 for k in 'an empty workflows directory is no CI' 'has no CI when the repo has a `.gitlab-ci.yml`' \
-  'With no CI present, the full run is not required' 'Skip this if status.json is green'; do
+  'With no CI present, the full run is not required' 'Skip this if status.json is green' \
+  'With CI present, the full run is not required' 'static guard'; do
   assert_not_fixed "$k" "$FX/noci"
 done
 # 全套指令照 apply 的找法（D11），不寫死 tests/run.sh；找不到指令照常開審（D13）
@@ -113,6 +113,40 @@ for k in 'Any red file means do not review' 'each red test name with its first e
 done
 [ "$(line_of 'No CI:' "$SK")" -gt "$(line_of 'A review of untested code is a review of a guess.' "$SK")" ] || fail "No CI 段要接在 status.json 段之後"
 [ "$(line_of 'No CI:' "$SK")" -lt "$(line_of 'Every card: also run `opsx check <slug>`.' "$SK")" ] || fail "No CI 段要在 opsx check 段之前"
+
+# --- review-step0-static-guards：有 CI 時不跑全套、只跑找得到的守門（specs/review-full-suite-gate）---
+grep -F 'With CI:' "$STEP0" > "$FX/ci"; [ -s "$FX/ci" ] || fail "Step 0 找不到 With CI 段"
+[ "$(line_of 'With CI:' "$SK")" -gt "$(line_of 'No CI:' "$SK")" ] || fail "With CI 段要接在 No CI 段之後"
+[ "$(line_of 'With CI:' "$SK")" -lt "$(line_of 'Every card: also run `opsx check <slug>`.' "$SK")" ] || fail "With CI 段要在 opsx check 段之前"
+# 1.1 不跑全套；找法指向 apply 的 Test agent 段，不另寫一份；全綠開審
+for k in 'do not run the whole suite here' \
+  'the rules for finding static guards in the Test agent section of `../apply/SKILL.md`' \
+  'run only the static guards whose scan covers a file this change touched' \
+  'All guards green: start review.'; do
+  assert_fixed "$k" "$FX/ci"
+done
+for k in 'run the whole suite as well' 'references/static-guards.md' 'the full run is not required'; do
+  assert_not_fixed "$k" "$FX/ci"
+done
+[ -f "$(dirname "$SK")/../apply/SKILL.md" ] || fail "../apply/SKILL.md does not resolve from skills/review/"
+grep -qF '## Test agent' "$(dirname "$SK")/../apply/SKILL.md" || fail "apply SKILL 沒有 Test agent 段"
+# 1.2 紅的在 main 上比對：main 綠退回 apply、只列這幾支；main 也紅不擋、記 report 並開卡
+for k in 'run the same guard on `<primary remote>/main`' 'git worktree add --detach' 'git worktree remove' \
+  'never by switching or stashing this tree' \
+  'A guard red here and green on main is this change'"'"'s failure: do not review, list only those guards, each with its first error line, and send it back to `/opsx-workflow:apply <slug>`.' \
+  'A guard red on main too does not block review' 'under `## 測試` in report.md' 'opsx new' \
+  'one guard red only here still blocks review'; do
+  assert_fixed "$k" "$FX/ci"
+done
+assert_not_fixed 'git stash' "$FX/ci"
+# 1.3 找不到守門照常開審並留紀錄行
+assert_fixed 'When none is found, start review and write `找不到靜態守門，沒跑` under `## 測試` in report.md.' "$FX/ci"
+# 1.4 環境跑不起來：不開審、不重裝、不退回 apply，stderr 第一行進 needs: run 的 decision gate
+for k in 'cannot run for an environment reason' 'is neither red nor green' 'do not review' \
+  'do not reinstall anything' 'do not send it back to `/opsx-workflow:apply <slug>`' \
+  'the first line of its stderr' '`type: decision`' '`needs: run`'; do
+  assert_fixed "$k" "$FX/ci"
+done
 
 # --- 產表步：Step 1 之後、Step 2 之前；每輪都產，確認 pass 不產；prompt 四行加 design:（specs/review-logic-map、pr-logic-map）---
 MAP="$FX/map"; section "Step 1b" > "$MAP"; [ -s "$MAP" ] || fail "section missing: Step 1b"
