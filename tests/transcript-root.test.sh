@@ -16,9 +16,9 @@ awk '/^## Audit the log against the transcript/{on=1;next} /^## /{on=0} on' "$OP
 
 # 驗收：pickup／show-me-your-work 的 transcript 目錄看 CLAUDE_CONFIG_DIR（正例）
 has '$CLAUDE_CONFIG_DIR/projects/<slug>/' "$P1"
-has '`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set' "$P1"
+has '`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set or empty' "$P1"
 has '$CLAUDE_CONFIG_DIR/projects/<slug>/' "$AUD"
-has '`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set' "$AUD"
+has '`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set or empty' "$AUD"
 
 # 驗收：不再寫死 ~/.claude/projects 當唯一根目錄（反例）
 lacks '~/.claude/projects/*/' "$P1"
