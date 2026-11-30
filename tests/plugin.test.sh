@@ -226,6 +226,24 @@ out="$(OPSX_BOARD_PORT="$port3" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "pid 不符時 stop --board 殺了無關程式（pid ${stray}）"
 assert_no_file "$pidf3"
 kill "$stray" "$pidC"
+# --- stop --board：port 上有程式接連線但 healthz 逾時沒回 → 不殺、pid 檔留著（design D10）---
+port9=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+mute="$(python3 -I -c '
+import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5)
+held = []
+while True:
+    c, _ = s.accept(); held.append(c)
+' "$port9" >/dev/null 2>&1 & echo $!)"
+echo "$mute" > "$FX/kill-mute.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port9") 2>/dev/null && break; sleep 0.1; done
+printf '%s\n' "$mute" > "$OPSX_STATE_DIR/board-$port9.pid"
+out="$(OPSX_BOARD_PORT="$port9" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board healthz 逾時: $out"
+sleep 0.3; kill -0 "$mute" 2>/dev/null || fail "healthz 逾時時 stop --board 不該 kill pid ${mute}"
+assert_file "$OPSX_STATE_DIR/board-$port9.pid"
+case "$out" in *"healthz 沒回應，沒有 kill pid $mute"*) ;; *) fail "stop --board 要說 healthz 沒回應、沒有 kill pid ${mute}：$out";; esac
+kill "$mute"; rm -f "$OPSX_STATE_DIR/board-$port9.pid"
 # --- 舊版留下的單一 board.pid：只刪檔，不殺它記的 pid ---
 legacy="$(sleep 60 >/dev/null 2>&1 & echo $!)"   # 在子 shell 起，行程不是本 shell 的子行程：被 kill 後不留 zombie，kill -0 才分得出死活
 printf '%s\n' "$legacy" > "$OPSX_STATE_DIR/board.pid"

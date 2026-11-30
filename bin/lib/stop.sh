@@ -68,9 +68,13 @@ stop_board() {
   [ -f "$pidfile" ] || [ -f "$legacy" ] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
   if [ -f "$pidfile" ]; then
     pid="$(cat "$pidfile")"
-    if board_pid_is_ours "$port" "$pid"; then kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"
-    else say "stop --board: 沒有 kill pid ${pid:-?}（不是本 port 的看板 server），只清 ${pidfile##*/}"; fi
-    rm -f "$pidfile"
+    local ours=0; board_pid_is_ours "$port" "$pid" || ours=$?
+    case "$ours" in
+      0) kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"; rm -f "$pidfile" ;;
+      # 可能是卡住的自家 server：pid 檔留著，之後還找得到它
+      2) say "stop --board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著（${pidfile##*/}）" ;;
+      *) say "stop --board: 沒有 kill pid ${pid:-?}（不是本 port 的看板 server），只清 ${pidfile##*/}"; rm -f "$pidfile" ;;
+    esac
   fi
   if [ -f "$legacy" ]; then
     say "stop --board: 沒驗證身分，沒有 kill pid $(cat "$legacy")，只清 board.pid"
@@ -78,10 +82,12 @@ stop_board() {
   fi
 }
 
-# board_pid_is_ours <port> <pid>：127.0.0.1:<port> 的 healthz 回 app=opsx-board 且 pid 相同
+# board_pid_is_ours <port> <pid>：127.0.0.1:<port> 的 healthz 回 app=opsx-board 且 pid 相同就回 0；
+# 有人在聽但 healthz 逾時（curl 28），或沒有 curl（127）回 2，認不出身分；其他回 1
 board_pid_is_ours() {
-  local body
+  local body rc=0
   [[ "$2" =~ ^[0-9]+$ ]] || return 1
-  body="$(curl -sf --max-time 1 "http://127.0.0.1:$1/healthz" 2>/dev/null)" || return 1
+  body="$(curl -sf --max-time 1 "http://127.0.0.1:$1/healthz" 2>/dev/null)" || rc=$?
+  case "$rc" in 0) ;; 28|127) return 2 ;; *) return 1 ;; esac
   grep -q '"app": *"opsx-board"' <<<"$body" && grep -Eq "\"pid\": *$2[,}]" <<<"$body"
 }
