@@ -246,7 +246,7 @@ for s in '-X POST' 'unless' ' except '; do
 done
 # 找 port（specs/opsx-lead「有多個 board pid 檔時找 port」）：先探 8791 的 /healthz，再逐個 pid 檔，都不通才 opsx collect
 # 條件子句一起比對，條件寫反時要紅；port 在 pid 檔名裡，檔案內容是 server pid
-for s in 'first ask `http://127.0.0.1:8791/healthz` without the token; a board answers `"app": "opsx-board"`.' \
+for s in 'first ask `http://127.0.0.1:8791/healthz` without the token and with `--max-time 5`; a board answers `"app": "opsx-board"`, and a timeout means that port is not a board.' \
   'When it does not, try the port in the name of each `$OPSX_STATE_DIR/board-<port>.pid` file the same way (the file holds the server'"'"'s pid, not the port)' \
   'When none answers as opsx-board, the board is down.' \
   'with `--max-time 30`'; do
@@ -261,7 +261,8 @@ case "$BOARD" in *'When you used `opsx collect`, add the line 看板資料改用
 # 看板讀不到（specs/opsx-lead「看板和 opsx collect 都失敗」「curl 被沙盒擋」）：兩半句都要在
 for s in 'A curl the sandbox refuses counts as the board being down; it is not a gate.' \
   'When `opsx collect` fails too, list 看板資料讀不到 in block ① with the last lines of its stderr and the time of the last `== 結束` line in `$OPSX_STATE_DIR/coordinator.log`' \
-  'never fall back to counting status.json'; do
+  'never fall back to counting status.json' \
+  'In that case block ③ is the single line 進度不明（看板資料讀不到）, with no counts and no card rows.'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
 done
 # CI log 只走職責 2 的 ci-log 例外（specs/opsx-lead「CI log 只走職責 2 的 ci-log 例外」）：本段不另寫讀 log 的流程
