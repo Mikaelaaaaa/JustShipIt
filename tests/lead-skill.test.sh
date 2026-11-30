@@ -249,6 +249,8 @@ done
 for s in 'first ask `http://127.0.0.1:8791/healthz` without the token and with `--max-time 5`; a board answers `"app": "opsx-board"`, and a timeout means that port is not a board.' \
   'When it does not, try the port in the name of each `$OPSX_STATE_DIR/board-<port>.pid` file the same way (the file holds the server'"'"'s pid, not the port)' \
   'When none answers as opsx-board, the board is down.' \
+  'Try those ports from smallest to largest and use the first that answers as opsx-board.' \
+  'The numbers on block ③'"'"'s title line come from the board data'"'"'s `progress.<repo>` fields `remaining`, `mergeable`, `testing`, `developing`, `waiting_on_you` and `not_dispatched`, never from mapping `section` yourself.' \
   'with `--max-time 30`'; do
   case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
 done
