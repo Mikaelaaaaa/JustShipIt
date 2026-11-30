@@ -71,7 +71,10 @@ done
 UND='run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on the rebuilt map; while its gate is open, write no mergeable verdict and reply to no thread'
 grep -qF -- "$UND" "$FX/entry" || fail "入口重產後缺 Logic map, undecided"
 assert_fixed "$UND" "$STEP"
-assert_fixed 'After every regeneration in this step' "$STEP"
+# D12：push wave 前的重產只由 push 前那句跑一次規則；這句只管最後一次 push 之後那次檢查的重產
+assert_not_fixed 'After every regeneration in this step' "$STEP"
+assert_fixed 'When the check after the last push, below, regenerates the map, run the **Logic map, undecided** rule' "$STEP"
+[ "$(grep -oF '**Logic map, undecided** rule' "$STEP" | wc -l | tr -d ' ')" = 2 ] || fail "步 8 同一次重產只跑一次 Logic map, undecided 規則"
 
 # --- logic-map-undecided-gate D4：check／threads-only 一進來先看最新的 undecided gate，比 Logic map first 早；merge 模式不做 ---
 grep -F '**Undecided gate first.**' "$ENTRY" > "$FX/undecided"; [ -s "$FX/undecided" ] || fail "步 1 缺 Undecided gate first"
