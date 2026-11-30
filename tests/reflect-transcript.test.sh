@@ -9,7 +9,7 @@ awk '/^## 1\./{on=1;next} /^## 2\./{on=0} on' "$OPSX_ROOT/skills/reflect/SKILL.m
 
 # 驗收：transcript 目錄看 CLAUDE_CONFIG_DIR（正例）、不再只寫死預設目錄（反例）
 assert_grep 'CLAUDE_CONFIG_DIR' "$S1"
-assert_grep '${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/' "$S1"
+assert_grep '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"' "$S1"
 assert_not_grep 'ls -t ~/.claude/projects' "$S1"
 H="$FX/harness-transcript"
 grep -F 'Transcripts in' "$OPSX_ROOT/references/harness-claude-code.md" > "$H"
@@ -32,6 +32,11 @@ assert_not_grep '> \$TMPDIR/' "$S1"
 assert_grep 'autopilot：' "$S1"
 assert_grep 'stop and wait' "$S1"
 assert_grep '! <command>' "$S1"
+# 沒卡時也等使用者回覆，跑完同樣讀抽出的檔
+assert_grep 'wait for the user to say whether they ran the command' "$S1"
+assert_grep 'Once the gate is answered or the user has run the command' "$S1"
+# 截短長度的用意（D9）
+assert_grep '400- and 300-character cuts' "$S1"
 
 # 驗收：抽取做不到才用自述摘要並標明來源（正例）、不在開 gate 前就用自述摘要（反例）
 assert_grep '摘要來源：被審 agent 自述，未對照 transcript' "$S1"
@@ -46,22 +51,26 @@ grep -F '摘要來源：被審 agent 自述' "$S1" > "$FB"
 assert_grep 'no candidate matches' "$FB"
 assert_grep 'extracted file is missing' "$FB"
 assert_grep 'does not run' "$FB"
-# gate 沒人回時不卡住歸檔：預設走自述摘要（D4）
-assert_grep '^預設: 不抽，改用被審 agent 自述摘要並標明來源' "$S1"
-assert_not_grep 'reflect 停在這裡' "$S1"
+# 抽出檔有大小上限，退路實際會觸發（D10）
+assert_grep 'larger than 2 MB' "$FB"
+assert_not_grep 'too large to read in parts' "$S1"
+# 預設 只顯示在看板，沒有程式套用，所以寫 D2 實際會發生的事：停下等
+assert_grep '^預設: reflect 停在這裡等，不歸檔' "$S1"
+assert_not_grep '^預設:.*自述摘要' "$S1"
 
 # 抽取指令真的能跑：留文字、tool_use 名稱與截短的 tool_result，content 缺漏也不中止
 long=$(printf '%0600d' 0)
 T="$FX/t.jsonl"
 cat > "$T" <<EOF
 {"type":"user","message":{"content":"hello"}}
+{"type":"us
 {"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"${long}TAIL_MARKER"}]}}
 {"type":"user"}
 {"type":"system","subtype":"x"}
 EOF
-cmd=$(grep -o "jq -c '[^']*'" "$S1" | head -1)
-[ -n "$cmd" ] || fail "§1 找不到 jq -c '…' 指令"
+cmd=$(grep -o "jq -c -R '[^']*'" "$S1" | head -1)
+[ -n "$cmd" ] || fail "§1 找不到 jq -c -R '…' 指令"
 out="$FX/out.jsonl"
 eval "$cmd \"\$T\"" > "$out" || fail "抽取指令跑不起來：$cmd"
 assert_eq "$(wc -l < "$out" | tr -d ' ')" "3" "留 hello、hi＋tool_use、截短的 tool_result 三行"
