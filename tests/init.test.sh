@@ -43,9 +43,12 @@ assert_grep "去重" "$R/openspec/schemas/opsx/schema.yaml"
 ( cd "$R" && openspec schema validate opsx >/dev/null 2>&1 ) || fail "forked schema invalid"
 assert_grep "^openspec/$" "$R/.git/info/exclude"           # 不進 git，不動 .gitignore
 assert_no_file "$R/.gitignore"
-# git 端 commit 閘門：config-based hook，不動 core.hooksPath
-assert_eq "$(git -C "$R" config --get hook.opsx.event)" prepare-commit-msg "init 要寫 hook.opsx.event"
-assert_eq "$(git -C "$R" config --get hook.opsx.command)" "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'" "init 要寫 hook.opsx.command"
+# git 端 commit 閘門：hooks 目錄有空位就裝 hook 檔（舊版 git 只認 hook 檔），不寫 hook.opsx.*，不動 core.hooksPath
+GH="$R/.git/hooks/prepare-commit-msg"
+[ -x "$GH" ] || fail "init 要裝可執行的 $GH"
+assert_grep "# opsx git-prepare-commit-msg" "$GH"
+assert_grep "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh' \"\$@\"" "$GH"
+assert_eq "$(git -C "$R" config --get-regexp '^hook\.opsx\.')" "" "裝了 hook 檔就不寫 hook.opsx.*"
 assert_file "$OPSX_ROOT/hooks/git-prepare-commit-msg.sh"
 assert_eq "$(git -C "$R" config --get core.hooksPath)" "" "init 不改 core.hooksPath"
 assert_file "$OPSX_STATE_DIR/sources.toml"
@@ -64,22 +67,71 @@ printf '{"projects": {"%s": {"hasTrustDialogAccepted": true}}}' "$R" > "$CLAUDE_
 trust_before="$(cat "$CLAUDE_CONFIG_DIR/.claude.json")"
 
 # --- 重跑是 no-op：檔案內容不變、不重複登記 ---
-before="$(cat "$OPSX_STATE_DIR/sources.toml" "$R/.git/info/exclude" "$CR")"
-out2="$(opsx init 2>&1)"; assert_eq "$?" 0 "rerun rc"
+before="$(cat "$OPSX_STATE_DIR/sources.toml" "$R/.git/info/exclude" "$CR" "$GH")"
+out2="$(opsx init 2>&1)"; assert_eq "$?" 0 "rerun rc: $out2"
 case "$out2" in *還沒信任*) fail "已信任的 repo 不該警告：$out2" ;; esac
 assert_eq "$(cat "$CLAUDE_CONFIG_DIR/.claude.json")" "$trust_before" "opsx 不能改信任紀錄"
-after="$(cat "$OPSX_STATE_DIR/sources.toml" "$R/.git/info/exclude" "$CR")"
+after="$(cat "$OPSX_STATE_DIR/sources.toml" "$R/.git/info/exclude" "$CR" "$GH")"
 assert_eq "$after" "$before" "rerun changed files"
 assert_eq "$(grep -c 'repo = "Acmecorp-CS"' "$OPSX_STATE_DIR/sources.toml")" 1 "duplicate registration"
-assert_eq "$(git -C "$R" config --get-all hook.opsx.event | wc -l | tr -d ' ')" 1 "重跑不重複寫 hook.opsx.event"
-case "$out2" in *"hook.opsx 已有"*) ;; *) fail "重跑要印 hook.opsx 已有：$out2" ;; esac
+assert_eq "$(git -C "$R" config --get-regexp '^hook\.opsx\.')" "" "重跑不寫 hook.opsx.*"
+case "$out2" in *"閘門已有"*) ;; *) fail "重跑要印 git 端 commit 閘門已有：$out2" ;; esac
 
-# --- git 端閘門：已有 core.hooksPath 時兩個 hook 都跑；腳本不見時 commit 失敗 ---
+# --- git 端閘門：hook 檔擋下 agent 的 commit；舊版 git 也擋；hook 腳本不見時 commit 失敗 ---
+FR="$(mk_repo hookfile)"
+( cd "$FR" && opsx init >/dev/null 2>&1 ) || fail "hookfile repo init 失敗"
+mk_change "$FR" card; printf 'prs:\n  - name: card\n' > "$FR/openspec/workplan.yaml"; printf -- '- [ ] 1.1 a\n' > "$FR/openspec/changes/card/tasks.md"
+echo x > "$FR/f.txt"; git -C "$FR" add f.txt; h="$(git -C "$FR" rev-parse HEAD)"
+( cd "$FR" && env -u OPSX_CARD CLAUDECODE=1 git commit -q -m x ) >/dev/null 2>&1
+assert_eq "$(git -C "$FR" rev-parse HEAD)" "$h" "卡沒有勾，agent 的 commit 要被 hook 檔擋下"
+if [ -x /usr/bin/git ] && /usr/bin/git --version | awk '{ split($3, v, "."); exit !(v[1] < 2 || (v[1] == 2 && v[2] < 54)) }'; then
+  ( cd "$FR" && env -u OPSX_CARD CLAUDECODE=1 /usr/bin/git commit -q -m x ) >/dev/null 2>"$FX/err"
+  assert_eq "$(git -C "$FR" rev-parse HEAD)" "$h" "舊版 git 的 agent commit 也要擋下：$(cat "$FX/err")"
+  assert_grep "opsx commit 閘門" "$FX/err"
+else
+  echo "skip: 這台沒有 2.54 以下的 /usr/bin/git，舊版 git 那一列不跑" >&2
+fi
+sed "s|$OPSX_ROOT/hooks/git-prepare-commit-msg.sh|$FX/no-such-hook.sh|" "$FR/.git/hooks/prepare-commit-msg" > "$FX/hook-missing"
+cat "$FX/hook-missing" > "$FR/.git/hooks/prepare-commit-msg"
+( cd "$FR" && env -u OPSX_CARD -u CLAUDECODE git commit -q -m x ) >/dev/null 2>&1; rc=$?
+[ $rc -ne 0 ] || fail "hook 檔指的腳本不見時 commit 要失敗"
+assert_eq "$(git -C "$FR" rev-parse HEAD)" "$h" "hook 檔指的腳本不見時 HEAD 不變"
+
+# --- git 端閘門：舊的 hook.opsx 設定遷移成 hook 檔 ---
+MG="$(mk_repo hookmigrate)"
+git -C "$MG" config hook.opsx.event prepare-commit-msg
+git -C "$MG" config hook.opsx.command "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'"
+( cd "$MG" && opsx init >/dev/null 2>&1 ) || fail "hookmigrate repo init 失敗"
+assert_grep "# opsx git-prepare-commit-msg" "$MG/.git/hooks/prepare-commit-msg"
+assert_eq "$(git -C "$MG" config --get-regexp '^hook\.opsx\.')" "" "裝了 hook 檔要刪掉舊的 hook.opsx.*"
+
+# --- git 端閘門：core.hooksPath 指的目錄不存在 → 不建目錄，寫 hook.opsx.* 並警告 ---
+MD="$(mk_repo hookdirmissing)"
+git -C "$MD" config core.hooksPath "$FX/no-such-hooks"
+out="$(cd "$MD" && opsx init 2>&1)" || fail "hookdirmissing repo init 失敗：$out"
+assert_no_file "$FX/no-such-hooks"
+assert_eq "$(git -C "$MD" config --get hook.opsx.event)" prepare-commit-msg "目錄不存在時要寫 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail "目錄不存在時要警告舊版 git 不跑：$out" ;; esac
+
+# --- git 端閘門：hooks 目錄寫不進去 → init 非零，訊息含路徑，不寫 hook.opsx.* ---
+RO="$(mk_repo hookreadonly)"
+chmod 555 "$RO/.git/hooks"
+out="$(cd "$RO" && opsx init 2>&1)"; rc=$?
+chmod 755 "$RO/.git/hooks"
+[ $rc -ne 0 ] || fail "hooks 目錄寫不進去時 init 要非零：$out"
+case "$out" in *"$RO/.git/hooks"*) ;; *) fail "init 失敗訊息要含 hooks 目錄路徑：$out" ;; esac
+assert_eq "$(git -C "$RO" config --get-regexp '^hook\.opsx\.')" "" "寫不進 hook 檔時不退回寫 hook.opsx.*"
+
+# --- git 端閘門：位置被別的 hook 佔住 → 不動它，寫 hook.opsx.* 並警告，兩個 hook 都跑；腳本不見時 commit 失敗 ---
 HP="$(mk_repo hookspath)"
 mkdir -p "$FX/hp-hooks"; printf '#!/bin/sh\ntouch "%s"\n' "$FX/hp-marker" > "$FX/hp-hooks/prepare-commit-msg"; chmod +x "$FX/hp-hooks/prepare-commit-msg"
+foreign="$(cat "$FX/hp-hooks/prepare-commit-msg")"
 git -C "$HP" config core.hooksPath "$FX/hp-hooks"
-( cd "$HP" && opsx init >/dev/null 2>&1 ) || fail "hookspath repo init 失敗"
+out="$(cd "$HP" && opsx init 2>&1)" || fail "hookspath repo init 失敗：$out"
 assert_eq "$(git -C "$HP" config --get core.hooksPath)" "$FX/hp-hooks" "init 不動既有的 core.hooksPath"
+assert_eq "$(cat "$FX/hp-hooks/prepare-commit-msg")" "$foreign" "init 不動別人的 prepare-commit-msg"
+assert_eq "$(git -C "$HP" config --get hook.opsx.event)" prepare-commit-msg "位置被佔時要寫 hook.opsx.event"
+case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail "位置被佔時要警告舊版 git 不跑：$out" ;; esac
 mk_change "$HP" card; printf 'prs:\n  - name: card\n' > "$HP/openspec/workplan.yaml"; printf -- '- [ ] 1.1 a\n' > "$HP/openspec/changes/card/tasks.md"
 echo x > "$HP/f.txt"; git -C "$HP" add f.txt; h="$(git -C "$HP" rev-parse HEAD)"
 ( cd "$HP" && env -u OPSX_CARD CLAUDECODE=1 git commit -q -m x ) >/dev/null 2>&1
