@@ -162,7 +162,7 @@ PY
   # 名額在開 worktree 之前數：帶 --queue 而名額已滿時不開 worktree 與 pane。上面會拒絕的派工不碰 herdr
   # coordinate 會不會派這張，在名額檢查之前判：名額檢查自己崩掉時也要分得出來
   local slots_rc=0 never=""
-  if [ -n "$queue" ]; then never="$(never_dispatched "$d" "$repo/$slug" "$note")" || die "dispatch: 判不出 coordinate 會不會派 $slug（上面是原因）"; fi
+  if [ -n "$queue" ]; then never="$(never_dispatched "$d" "$repo/$slug" "$note" "$(stage_name "$top" "$slug")")" || die "dispatch: 判不出 coordinate 會不會派 $slug（上面是原因）"; fi
   check_slots "$slug" "$queue" "$never" || slots_rc=$?
   # 名額檢查本身壞掉（上面是它的 stderr）也是數不出名額：帶 --queue 當成已滿，沒帶照派
   if [ "$slots_rc" != 0 ] && [ "$slots_rc" != 3 ] && [ "$slots_rc" != 4 ] && [ -n "$queue" ]; then
@@ -417,17 +417,18 @@ if n >= limit:
 PY
 }
 
-never_dispatched() { # <卡目錄> <dispatch.json 的 key> <這次的 --note>：coordinate 的 dispatch_new 不會派這張就印 1，會派印空
+never_dispatched() { # <卡目錄> <dispatch.json 的 key> <這次的 --note> <卡的站別>：coordinate 的 dispatch_new 不會派這張就印 1，會派印空
   # MR 從卡的 report.md 判，不靠 collect：數不出名額時 collect 沒跑
   if st_mr_in_report "$1"; then echo 1; return 0; fi
-  OPSX_CARD="$1" OPSX_KEY="$2" OPSX_NOTE="$3" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
+  OPSX_CARD="$1" OPSX_KEY="$2" OPSX_NOTE="$3" OPSX_STAGE="$4" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
 import os, re, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile
 state, card, key, note = sys.argv[1], os.environ["OPSX_CARD"], os.environ["OPSX_KEY"], os.environ["OPSX_NOTE"]
 entry = jsonfile.load(os.path.join(state, "dispatch.json")).get(key)
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 parked = jsonfile.load(os.path.join(state, "coordinator-memo.json")).get("_parked", {}).get(key)
-# 討論卡：這次的 --note 或 inbox.md ## 派工指示 段（範圍跟 note_append 一樣，到下一個 ## 為止）有 PROPOSE_STOP
+# 討論卡跟 coordinate 同一條：卡在收件匣（collect 把 explore 站分到收件匣），而且這次的 --note 或
+# inbox.md ## 派工指示 段（範圍跟 note_append 一樣，到下一個 ## 為止）有 PROPOSE_STOP
 try:
     with open(os.path.join(card, "inbox.md"), encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -435,7 +436,7 @@ except FileNotFoundError:
     lines = []
 head = next((i for i, l in enumerate(lines) if re.fullmatch(r"## 派工指示\s*", l)), len(lines))
 end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-discuss = any(coordinate.PROPOSE_STOP in l for l in [note] + lines[head + 1:end])
+discuss = os.environ["OPSX_STAGE"] == "explore" and any(coordinate.PROPOSE_STOP in l for l in [note] + lines[head + 1:end])
 has_tasks = os.path.isfile(os.path.join(card, "tasks.md"))
 print("1" if coordinate.never_dispatched(entry, parked, has_tasks, discuss, False) else "")
 PY

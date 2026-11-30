@@ -845,7 +845,8 @@ class Round:
             self.screens[pane] = kind
             if agents_running(out):
                 self.agents_running.add(pane)
-            if kind == "auto_continue":
+            # login changed 的 pane 能重派就交給 dead_reason；不能重派的（互動卡、session 成員、fan-out 子卡）照舊送「繼續」
+            if kind == "auto_continue" or (kind == "login_changed" and not revivable(c["dispatch"])):
                 self.auto_stopped.append(c)
             if kind == "usage_limit":
                 hits.append(pane)
@@ -896,7 +897,7 @@ class Round:
         continued = self.memo["_continued"]
         known = {e.get("pane") for e in self.dispatch_file.values()}
         working = {c["dispatch"].get("pane") for c in live if c["dispatch"] and c["agent_status"] == "working"}
-        for pane in [p for p in continued if p not in known or p in working or (p in self.screens and self.screens[p] != "auto_continue")]:
+        for pane in [p for p in continued if p not in known or p in working or (p in self.screens and self.screens[p] not in ("auto_continue", "login_changed"))]:
             del continued[pane]
         path = os.path.join(self.state, "dispatch.json")
         for c in self.auto_stopped:

@@ -877,6 +877,12 @@ q_queued cap-pk "在 _parked 的舊條目"
 q_queued cap-dn "這次 --note 是討論卡指示、沒有 tasks.md 的卡" --note '做到 propose 完成就停（留在待指派），不要 apply'
 printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 propose 完成就停（留在待指派），不要 apply\n' > "$R/openspec/changes/cap-di/inbox.md"
 q_queued cap-di "inbox.md 已有討論卡指示、沒有 tasks.md 的卡"
+# 有討論卡指示但站在 grill（已有 explore.md）、沒有 tasks.md：不在收件匣，coordinate 不派（D31）
+mkdir -p "$R/openspec/changes/cap-dg"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-dg/.openspec.yaml"
+printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 propose 完成就停（留在待指派），不要 apply\n' > "$R/openspec/changes/cap-dg/inbox.md"
+printf '# explore\n' > "$R/openspec/changes/cap-dg/explore.md"
+q_refused cap-dg "有討論卡指示、站在 grill 的卡"
+q_refused cap-dg "這次 --note 是討論卡指示、站在 grill 的卡" --note '做到 propose 完成就停（留在待指派），不要 apply'
 rm -f "$OPSX_STATE_DIR/coordinator-memo.json"
 
 assert_not_grep 'gitlab\.example\.com' "$OPSX_FAKE_LOG"

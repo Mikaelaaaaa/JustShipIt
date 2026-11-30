@@ -143,6 +143,15 @@ idle_memo 10; cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待�
 expect_still "這輪補按 Enter 叫醒過的 pane"
 assert_eq "$(count '^pane send-keys w5:pAP enter$')" 1 "這輪要先補按 Enter 叫醒它：$(cat "$OPSX_FAKE_LOG")"
 unset OPSX_TEST_AGENT_READ_ONCE
+# 不能重派的 pane（互動卡）停在 login changed：照舊送「繼續」，不重派；10 分鐘內不再送（D32）
+EI='{"mode":"interactive","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":null}'
+printf '{"demo/c1":%s}' "$EI" > "$DISP"; rm -f "$MEMO"; screen dead-login-changed.txt
+cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$EI,\"agent_status\":\"idle\"}]"
+expect_still "互動卡停在 login changed"
+assert_eq "$(count '^agent prompt c1 繼續$')" 1 "互動卡 login changed 要送繼續：$(cat "$OPSX_FAKE_LOG")"
+expect_still "互動卡 login changed 第二輪"
+assert_eq "$(count '^agent prompt c1 繼續$')" 0 "10 分鐘內不再送繼續：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 printf '{"demo/c1":%s}' "$E" > "$DISP"; cards "[$(c1)]"
 
 # --- 共用現有重派的限制：REVIVE_LIMIT、同時上限 ---
