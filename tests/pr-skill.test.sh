@@ -95,6 +95,8 @@ assert_fixed 'whether or not the MR has auto-merge' "$STEP4"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP4"
 # 「產表停在 gate 不 push」
 assert_fixed 'When step 1b stops at a gate, stop: do not push and do not open or update the MR' "$STEP4"
+# R1.1：step 4 重產後照 5c 末句處理範圍外項目
+assert_fixed 'handle its 範圍外 `沒經過決定` and unclassified items the way the last sentence of step 5c says' "$STEP4"
 
 # --- pr 與 babysit 用同一個段名與輸出路徑（Scenario「段名與路徑一致」）---
 BS="$OPSX_ROOT/skills/babysit/SKILL.md"

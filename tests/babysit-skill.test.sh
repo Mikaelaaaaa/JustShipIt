@@ -31,7 +31,7 @@ if not regen < push < reply:
     sys.exit("順序：regen=%d push=%d reply=%d" % (regen, push, reply))
 PY
 assert_not_fixed 'After the push and before any reply, regenerate' "$STEP"
-assert_fixed 'Before pushing that wave, regenerate the logic map' "$STEP"
+assert_fixed 'Before pushing that wave, compare the line under `## 邏輯表` with `git rev-parse HEAD` the way step 1 does, and regenerate the logic map only when they do not match' "$STEP"
 
 # --- R1.4 只跑產表步的子步，出口回 babysit 回覆，不走 pr 步 6（它會再叫 babysit）；remote 照 pr 步 1 的規則 ---
 assert_fixed 'run sub-steps 1–4 of `../review/SKILL.md` step 1b' "$STEP"
@@ -73,7 +73,7 @@ grep -qF -- "$MRNONE" "$FX/entry" || fail "入口缺 skip：mr: none 的條件"
 assert_fixed "$MRNONE" "$STEP"
 
 # --- D9 放行之後步 8 也不重產 ---
-assert_fixed 'unless the line under `## 邏輯表` starts with `skip：`' "$STEP"
+assert_fixed 'and the line does not start with `skip：`' "$STEP"
 
 # --- D11 步 1 停在 gate 後跟 pr 5c 同條件；答完那行仍不對就重述並停 ---
 for k in 'until the gate is answered and the line under `## 邏輯表` names the current head or starts with `skip：`' \
@@ -139,3 +139,13 @@ assert_fixed 'run sub-steps 1–4 of `../review/SKILL.md` step 1b' "$STEP5"
 assert_fixed 'whether or not the MR has auto-merge' "$STEP5"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP5"
 assert_fixed 'When step 1b stops at a gate, the merge commit stays local and unpushed' "$STEP5"
+
+# --- R2.1 D9：步 5 先查 PR 是否已合併，沒合才產表 ---
+python3 -I - "$STEP5" <<'PY2' || fail "步 5 查 PR 狀態不在產表之前"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+query = text.index("query the PR state once")
+check = text.index("Before that push")
+if not query < check:
+    sys.exit("順序：query=%d check=%d" % (query, check))
+PY2
