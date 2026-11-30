@@ -1249,8 +1249,9 @@ class Round:
             self.memo["_empty_prompt"].pop(key, None)
         if not eligible:
             return None
-        # 暫停時顯示過上限，恢復後畫面正常或在等外面的 pane 已經自己續上了
-        if pane in self.limit_over and kind in ("usage_limit", "empty_prompt") and c["hold"] == "等協調者":
+        # 暫停時顯示過上限，恢復後畫面正常或在等外面的 pane 已經自己續上了；drive 活著的交給 drive，同空提示那條
+        if (pane in self.limit_over and kind in ("usage_limit", "empty_prompt") and c["hold"] == "等協調者"
+                and d.get("drive_pid") is None):
             return "用量上限已過"
         if kind == "login_changed":
             return "login changed"

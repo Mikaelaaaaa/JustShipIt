@@ -133,6 +133,9 @@ ED='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","d
 printf '{"demo/c1":%s}' "$ED" > "$DISP"
 idle_memo 10; cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$ED,\"agent_status\":\"idle\"}]"
 expect_still "drive 活著、停在空提示滿 10 分鐘"
+# 用量上限恢復那輪也一樣（D38）
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 70)" "$(ago 10)" > "$MEMO"
+expect_still "drive 活著、用量上限已過、停在空提示"
 screen dead-login-changed.txt; rm -f "$MEMO"
 expect_redispatch "drive 活著、login changed" "login changed"
 kill "$live"; unset OPSX_TEST_PS_CMD
