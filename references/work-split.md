@@ -66,7 +66,7 @@ explore 每次都把這三條的判斷寫進 explore.md。不以預估行數判�
 
 ## 確認一次
 
-拆法寫成 gates.md 的一個 decision gate：列出 session、主 change、子 change 和三層依賴。gate 答掉前不建殼、不寫 workplan；autopilot 也一樣。有建議的拆法 gate（一張主 change）在任何 repo 都由協調者照建議答；沒有建議的（有第二張主 change）交使用者。確認後 explore 依序：
+拆法寫成 gates.md 的一個 decision gate：列出 session、主 change、子 change 和三層依賴。gate 答掉前不建殼、不寫 workplan；autopilot 也一樣。有建議的拆法 gate（一張主 change）在任何 repo 都由協調者照建議答，要人動手、合併、部署／CI／secrets、花錢對外、needs: run 的除外，細則見 `skills/explore/SKILL.md`「Splitting a big card」；沒有建議的（有第二張主 change）交使用者。答成改拆法或不拆時，照答覆改 explore.md，不建殼。答成照這個拆法後，explore 依序：
 
 1. 每個主 change 用 `openspec new change` 建主殼。
 2. 每個子 change 建 `subs/<子>/`，含 inbox.md（frontmatter 寫 `parent`、`depends-on`）與 `.openspec.yaml`。
