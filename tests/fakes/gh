@@ -11,6 +11,8 @@ case "$1 $2" in
     for a in "$@"; do [ "$prev" = "--json" ] && fields="$a"; prev="$a"; done
     IFS=, read -r -a arr <<< "$fields"
     for f in "${arr[@]}"; do case "$KNOWN" in *" $f "*) ;; *) echo "Unknown JSON field: \"$f\"" >&2; exit 1 ;; esac; done
+    # 真 gh 有新版時在 stderr 印提示、結束碼仍是 0
+    [ -z "${OPSX_TEST_VIEW_STDERR:-}" ] || echo "$OPSX_TEST_VIEW_STDERR" >&2
     cat "${OPSX_TEST_GH_JSON:?}" ;;
   # 寫入類：規則同假 glab（$OPSX_TEST_FORGE_FAIL 失敗、create 印 $OPSX_TEST_CREATE_URL）
   "pr edit"|"pr create")

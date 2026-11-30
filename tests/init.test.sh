@@ -293,7 +293,7 @@ case "$outg" in *"主控 session 用 opsx lead 啟動（它帶 --settings $CO"*)
 case "$outg" in *"用 claude --settings"*) fail "不能再叫人直接跑 claude --settings（起來的協調者沒有 herdr 名）：$outg" ;; esac
 assert_eq "$(printf '%s\n' "$outg" | tail -1)" "init --global: 開協調者：在 herdr pane 跑 opsx lead" "結尾要提示用 opsx lead 開協調者：$outg"
 co_before="$(cat "$CO")"
-assert_eq "$(cj "$CS" sandbox.excludedCommands)" '["gh pr *", "gh issue comment *", "orca status *", "orca repo list *", "orca repo add *", "orca repo set *", "orca worktree list *", "orca tab create *", "orca terminal read *", "pnpm docs:api", "pnpm docs:api *"]' "只排除 gh pr *、gh issue comment *、七條 orca 子指令與 pnpm docs:api，不是整個 gh *、orca *、pnpm * 也不是 tsx *"
+assert_eq "$(cj "$CS" sandbox.excludedCommands)" '["gh pr *", "gh issue comment *", "orca status *", "orca repo list *", "orca repo add *", "orca repo set *", "orca worktree list *", "orca tab create *", "orca terminal read *", "pnpm docs:api", "pnpm docs:api *", "opsx mr-update *"]' "只排除 gh pr *、gh issue comment *、七條 orca 子指令、pnpm docs:api 與 opsx mr-update *（互動 session 的 pr 步 4 走它開 MR），不是整個 gh *、orca *、pnpm *、opsx * 也不是 tsx *"
 assert_eq "$(cj "$CS" sandbox.filesystem.denyWrite)" "[\"$OPSX_STATE_DIR/grants.toml\", \"$OPSX_STATE_DIR/python\", \"$OPSX_STATE_DIR/coordinator-settings.json\"]" "grants.toml、hook 的 interpreter 路徑、主控 session 的設定檔要拒絕沙盒寫入；dispatch.json 不能列（沙盒內的 chain / dispatch 要寫它）"
 assert_eq "$(cj "$CS" sandbox.enabled)" MISSING "不替使用者開關沙盒"
 assert_no_file "$CS.opsx-bak"        # 第一次裝，原檔不存在，沒有東西可備份

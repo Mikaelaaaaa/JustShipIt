@@ -39,7 +39,8 @@ opsx_mr-update() {
 # 只取 ## MR 段底下的第一個 MR 網址：report.md 的 Consider 等段會引用別張 MR，取全檔第一個會改到那一張
 mr_update_url() { # <report.md>
   [ -f "$1" ] || return 0
-  awk 'f && match($0, /https?:\/\/[^ )]+\/(merge_requests|pull)\/[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }
+  awk 'f && /^## / { exit }
+       f && match($0, /https?:\/\/[^ )]+\/(merge_requests|pull)\/[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }
        /^## MR[[:space:]]*$/ { f = 1 }' "$1"
 }
 
@@ -90,12 +91,15 @@ mr_update_create() { # <top> <mr.md> <內文> <標題>
 }
 
 mr_update_verify() { # <url> <內文>
-  local iid="${1##*/}" proj raw got field
+  local iid="${1##*/}" proj raw got field err
   proj="$(mr_update_proj "$1")"
+  # 只解析 stdout：glab／gh 有新版時在 stderr 印提示，結束碼仍是 0
+  err="$(mktemp "${TMPDIR:-/tmp}/opsx-mr-update.XXXXXX")"
   case "$1" in
-    *github.com/*) field=body; raw="$(gh pr view "$iid" -R "$proj" --json body 2>&1)" || die "mr-update: 讀回失敗，gh pr view $iid -R ${proj}：$raw" 1 ;;
-    *) field=description; raw="$(glab mr view "$iid" -R "$proj" -F json 2>&1)" || die "mr-update: 讀回失敗，glab mr view $iid -R ${proj}：$raw" 1 ;;
+    *github.com/*) field=body; raw="$(gh pr view "$iid" -R "$proj" --json body 2>"$err")" || die "mr-update: 讀回失敗，gh pr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
+    *) field=description; raw="$(glab mr view "$iid" -R "$proj" -F json 2>"$err")" || die "mr-update: 讀回失敗，glab mr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
   esac
+  rm -f "$err"
   got="$(printf '%s' "$raw" | "$OPSX_PY" -I -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$field")" || die "mr-update: 讀回的不是 JSON（$1）" 1
   [ "$got" = "$2" ] || die "mr-update: 讀回的描述跟 mr.md 不符（$1）" 1
 }

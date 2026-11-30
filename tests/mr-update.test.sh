@@ -89,6 +89,27 @@ assert_grep '^mr create -R gitlab.example.com/acme/app ' "$OPSX_FAKE_LOG"
 printf '# r\n\n### Consider\n- 見 https://gitlab.example.com/acme/app/-/merge_requests/281\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
 run x; assert_eq "$rc" 0 "## MR 底下的網址：$out"
 assert_grep '^mr update 431 ' "$OPSX_FAKE_LOG"
+# ## MR 沒網址、後面別段引用別張 MR：也不算（R2.1）
+printf '# r\n\n## MR\nissue 回寫失敗：缺 upstream_url\n\n## 邏輯表\n見 https://gitlab.example.com/acme/app/-/merge_requests/281\n' > "$C/report.md"
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "## MR 沒網址要開新 MR：$out"
+grep -q '^mr update 281' "$OPSX_FAKE_LOG" && fail "不能更新 ## MR 之後別段引用的 MR"
+assert_grep '^mr create -R gitlab.example.com/acme/app ' "$OPSX_FAKE_LOG"
+rm "$C/report.md"
+
+# --- 讀回是另一份格式合格的描述也要失敗；stderr 有提示不影響讀回（R2.4、R3.1）---
+OTHER="${GOOD/| 1.1 |/| 1.2 |}"
+printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+readback "$OPSX_TEST_GLAB_JSON" description "$OTHER"
+run x; [ "$rc" -ne 0 ] || fail "gitlab 讀回別份合格描述要失敗"
+printf '%s' "$out" | grep -q '不符' || fail "訊息要說不符：$out"
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD"
+OPSX_TEST_VIEW_STDERR="A new version of glab is available" run x; assert_eq "$rc" 0 "glab 讀回時 stderr 有提示不能算失敗：$out"
+printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > "$C/report.md"
+readback "$OPSX_TEST_GH_JSON" body "$OTHER"
+run x; [ "$rc" -ne 0 ] || fail "github 讀回別份合格描述要失敗"
+printf '%s' "$out" | grep -q '不符' || fail "訊息要說不符：$out"
+readback "$OPSX_TEST_GH_JSON" body "$GOOD"
+OPSX_TEST_VIEW_STDERR="A new release of gh is available" run x; assert_eq "$rc" 0 "gh 讀回時 stderr 有提示不能算失敗：$out"
 rm "$C/report.md"
 
 # --- 開新 MR 的分支是 main、detached HEAD 就不送（R1.2、D10）---
