@@ -309,7 +309,7 @@ printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port13.pid"
 out="$(OPSX_BOARD_PORT="$port13" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board app 不符: $out"
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 的 app 不是 opsx-board 時不該 kill pid ${stray}"
 kill "$fake" "$stray"
-# --- open-board：前幾次 healthz 有回、到停 port 上 server 那步才不回 → 不跑 kill noanswer，報起不來（design D16）---
+# --- open-board：重起段只在開頭問一次 healthz，之後的判斷都用這次的答案（design D17）---
 # 假 server 回前 N 個連線（含下面等它起來的那一次），之後只接不回
 cat > "$FX/fading.py" <<'PY'
 import os, socket, sys
@@ -333,20 +333,22 @@ while True:
 PY
 assert_file "$OPSX_STATE_DIR/board-token"
 port14=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
-# 1 次等它起來，open-board 再問 4 次（alive、舊版、沒回應、pid 比對），第 5 次是停 port 上 server 那步
-fading="$(python3 -I "$FX/fading.py" "$port14" 5 >/dev/null 2>&1 & echo $!)"
+# 回 3 次：1 次等它起來、alive、重起段開頭；再多問一次就會拿到沒回應
+fading="$(python3 -I "$FX/fading.py" "$port14" 3 >/dev/null 2>&1 & echo $!)"
 echo "$fading" > "$FX/kill-fading.pid"
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port14") 2>/dev/null && break; sleep 0.1; done
 stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
 printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port14.pid"
 : > "$FX/open.log"
 err="$(OPSX_BOARD_PORT="$port14" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
-assert_eq "$rc" 1 "停 server 那步沒回應時 open-board 要回 1: $err"
-case "$err" in *"pid noanswer"*) fail "不該把 noanswer 當 pid 去 kill：$err";; esac
-case "$err" in *"server 起不來"*) ;; *) fail "停 server 那步沒回應時要報起不來：$err";; esac
-kill -0 "$fading" 2>/dev/null || fail "不回應的程式不該被 open-board 停掉（pid ${fading}）"
-assert_eq "$(cat "$FX/open.log")" "" "停 server 那步沒回應時不開瀏覽器"
-kill "$fading" "$stray"; rm -f "$OPSX_STATE_DIR/board-$port14.pid"
+assert_eq "$rc" 0 "開頭那次 healthz 認出 port 上的看板，open-board 要停它、起新的: $err"
+case "$err" in *"healthz 沒回應"*) fail "開頭那次有回應，之後不該再問出沒回應：$err";; esac
+case "$err" in *"pid ${stray} 不是本 port 的看板 server，沒有 kill"*) ;; *) fail "pid 檔的 ${stray} 不是 port 上的看板要說：$err";; esac
+sleep 0.3; kill -0 "$fading" 2>/dev/null && fail "port 上的看板 pid ${fading} 該被停掉"
+kill -0 "$stray" 2>/dev/null || fail "pid 檔的 ${stray} 不該被 kill"
+new14="$(cat "$OPSX_STATE_DIR/board-$port14.pid")"
+assert_eq "$(python3 -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port14}/healthz")" "$new14" "新 server 要在 port ${port14} 回 healthz"
+kill "$new14" "$stray"; rm -f "$OPSX_STATE_DIR/board-$port14.pid"
 # --- 舊版留下的單一 board.pid：只刪檔，不殺它記的 pid ---
 legacy="$(sleep 60 >/dev/null 2>&1 & echo $!)"   # 在子 shell 起，行程不是本 shell 的子行程：被 kill 後不留 zombie，kill -0 才分得出死活
 printf '%s\n' "$legacy" > "$OPSX_STATE_DIR/board.pid"

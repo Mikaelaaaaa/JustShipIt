@@ -45,17 +45,17 @@ lock="$state/board.lock"
 for _ in $(seq 1 100); do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
 trap 'rmdir "$lock" 2>/dev/null' EXIT
 if ! alive; then
+  # 下面的判斷都用這一次的答案，前後才不會矛盾
+  other="$(health)"
   # 舊版 server 不論 pidfile 記的是不是它都不停
-  if [ "$(health)" = legacy ]; then
+  if [ "$other" = legacy ]; then
     echo "opsx board: port ${port} 上是不回 pid 的舊版 opsx server，先停掉它：kill \$(lsof -tiTCP:${port} -sTCP:LISTEN)，再開一次" >&2; exit 1
   fi
   # pidfile 的 pid 只在 healthz 回的就是它時才是自己的 server（下面停 port 上的 opsx server 那步會停它）；不是就不 kill，pid 可能被別的程式重用
   pid="$(cat "$pidfile" 2>/dev/null || true)"
-  [ "$(health)" != noanswer ] || noanswer_exit
-  [ -z "$pid" ] || [ "$(health)" = "$pid" ] || echo "opsx board: pid $pid 不是本 port 的看板 server，沒有 kill" >&2
-  # port 上還有別支 opsx server（pidfile 沒記到，或剛 kill 還沒退）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
-  other="$(health)"
   [ "$other" != noanswer ] || noanswer_exit
+  [ -z "$pid" ] || [ "$other" = "$pid" ] || echo "opsx board: pid $pid 不是本 port 的看板 server，沒有 kill" >&2
+  # port 上的 opsx server（pidfile 記的，或沒記到的別支）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
   rm -f "$pidfile"
   if [[ "$other" =~ ^[0-9]+$ ]]; then kill "$other" || fail_log "停不掉 port ${port} 上的 opsx server（pid ${other}）"; fi
   for _ in $(seq 1 50); do [ -z "$(health)" ] && break; sleep 0.1; done
