@@ -97,6 +97,30 @@ case "$err" in *先修好*'\r'*) ;; *) fail "stderr 要叫人先修好並指出 
 case "$err" in *split-out*) fail "CRLF 段拆不出，訊息不能叫人先 split-out：$err" ;; esac
 assert_eq "$(snap)" "$before"; assert_dir "$CH/$M3"
 rm -rf "$CH/$M3"
+
+# --- 手打的變體標題也算併入段：格式錯，拒絕捨棄（card-auto-merge「變體標題的卡不能捨棄」）---
+M4="$(opsx new --name merge-variant --repo "$A" -- 併入段標題是變體)"
+cp "$CH/$M4/inbox.md" "$FX/variant-base.md"
+for head in '## 併入 ：2026-11-06T16:01:00+08:00 agent:foo' '## 併入 2026-11-06T16:01:00+08:00 agent:foo' \
+  '## 併入︰2026-11-06T16:01:00+08:00 agent:foo' '## 併入:2026-11-06T16:01:00+08:00 agent:foo' '## 併入2026-11-06T16:01:00+08:00 agent:foo'; do
+  cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
+  printf '\n%s\n\n- id: a\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' "$head" >> "$CH/$M4/inbox.md"
+  before="$(snap)"
+  err="$(opsx drop "$M4" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+  [ $rc -ne 0 ] || fail "標題 $head 的併入段被當成不存在，卡被捨棄了"
+  case "$err" in *"$head"*) ;; *) fail "stderr 要含標題 $head：$err" ;; esac
+  assert_eq "$(snap)" "$before"; assert_dir "$CH/$M4"
+done
+
+# --- 全形標題照舊數得到 id；不以 ## 併入 開頭的段裡的 - id: 不算（card-auto-merge「全形標題照舊」「其他標題不算併入段」）---
+cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
+printf '\n## 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: a\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' >> "$CH/$M4/inbox.md"
+assert_eq "$("$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" ids "$CH/$M4")" a
+cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
+tail -n 3 "$CH/$M4/inbox.md" | grep -q '^## 證據$' || fail "opsx new 的卡要以 ## 證據 段結尾：$(cat "$CH/$M4/inbox.md")"
+printf -- '- id: a\n' >> "$CH/$M4/inbox.md"
+assert_rc 0 opsx drop "$M4" --repo "$A" -- 不要了
+assert_no_file "$CH/$M4"
 export OPSX_TEST_NOW="2026-11-06 16:00"   # 後面的案例沿用上面那段的時間
 
 # --- drop-card-lock：另一個行程持卡鎖時，drop 的無鎖預檢已過；它放鎖前寫進一段併入，drop 取得鎖後要重查並拒絕 ---

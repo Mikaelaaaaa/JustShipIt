@@ -43,7 +43,7 @@ import safefile  # noqa: E402
 
 HEAD = re.compile(r"^## ")
 FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.S)
-MERGED = re.compile(r"^## 併入：")
+MERGED = re.compile(r"^## 併入")   # 手打的變體標題也算併入段，標題形狀交給 MERGED_HEAD 判格式錯，不然 drop 會把它當成沒有
 MERGED_HEAD = re.compile(r"^## 併入：(\S+) (\S+)\s*$")
 ID_LINE = re.compile(r"^- id: (\S+)\s*$")
 FIELD = re.compile(r"^- (id|kind_of_work|evidence|type|area|carried): (.*)$")
