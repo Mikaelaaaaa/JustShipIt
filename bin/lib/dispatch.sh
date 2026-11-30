@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsx dispatch <slug> --agent claude|codex --model <id> --mode interactive|autopilot --kind <kind> [--repo <path>]
 # opsx dispatch --feature <feature> [--only <卡,…>] --agent … --mode …：一個 session 代管 workplan 一個 feature 現在能開工的主 change；
-#   --only 只交出列出的卡，第一句照列出的順序給第一張（coordinate 用它濾掉 P2、把 P0 排前面）
+#   --only 只交出列出的卡，第一句照列出的順序給第一張（coordinate 用它濾掉等級算不出來的卡、照等級排序）
 # 把一張卡派出去：開 worktree，在 repo 掛的 workspace 開 herdr tab，agent start，送第一句 prompt，記進 dispatch.json。
 # 要求檔 §3.6「派」、§3.6 自主程度表、§3.1。herdr 的每個呼叫都可以被 PATH 上的假 herdr 取代（tests/fakes）。
 

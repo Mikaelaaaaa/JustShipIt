@@ -153,15 +153,11 @@ Give a change its own PR only when it both ships on its own and must be reviewed
 openspec status --change "<name>"
 ```
 
-### 6b. Dispatch gate for a card that stops at propose
+### 6b. Release the pane for a card that stops at propose
 
-When the `## 派工指示` of the change's inbox.md has 「做到 propose 完成就停」 and `opsx priority <name>` prints P2, write a `type: decision` gate `## dispatch-<name>` in gates.md and use exactly this line as its 問題 line: 問題: <name> 已 propose 完，要派 apply 嗎？ When `opsx priority <name>` fails (exit 1, no level printed), treat the card as P2 and put its stderr in the gate's 證據. Write the gate only when gates.md has no `## dispatch-<name>` yet, so re-running /propose does not open a second one. Write it in grill's gate format (`../grill/SKILL.md`, "In autopilot") with `status: open`, because the Stop hook only counts a gate with `status: open`. Do not word the question as 要不要派: the Stop hook (`st_gates_file_blocking` in `bin/lib/stage.sh`) does not count such a gate as open. Give it the options 在這個 pane 接著 apply (Recommended) | 先不派：跑 opsx stop <name> 停 pane，卡留在待指派, and stop instead of continuing to apply. When the answer arrives, do what the chosen option says: continue to `/opsx-workflow:apply <name>` in this pane, or run `opsx stop <name>`.
+Every card whose inbox.md `## 派工指示` has 「做到 propose 完成就停」 takes this step, whatever its priority, including a card the coordinator filled from the inbox; it replaces the Output section's hand-over. Such a card was dispatched only to get it proposed, and `opsx coordinate` dispatches its apply later in a fresh pane, ranked by priority and held by the same slot limits as every other 待指派 card. So once the artifacts are written and `opsx check <name>` prints nothing, run `opsx release <name>` and stop: 不接 apply, and open no gate asking whether to dispatch it. The release marks the dispatch entry so that the Stop hook lets this pane stop, `opsx reap` closes it once the agent is idle, and the board puts the card back in 待指派. Continuing to apply here would hold a pane the coordinator did not budget for; running `opsx stop` instead would mark the card as stopped by a human, and the coordinator never dispatches it again.
 
-A P0 or P1 card with that note continues to apply as usual and opens no gate. A card without that note gets no such gate.
-
-### 6c. Release the pane for a card the coordinator filled
-
-Only a card whose `## 派工指示` contains 「協調者補卡」 takes this step; check for it before 6b, and when it is there, this step replaces 6b and the Output section's hand-over. `opsx coordinate` dispatched such a card from the inbox only to get it proposed, and it will dispatch apply later in a fresh pane under the normal P0/P1 rules. So once the artifacts are written and `opsx check <name>` prints nothing, run `opsx release <name>` and stop: open no `dispatch-<name>` gate and 不接 apply. The release marks the dispatch entry so that the Stop hook lets this pane stop, `opsx reap` closes it once the agent is idle, and the board puts the card back in 待指派. Continuing to apply here would hold a pane the coordinator did not budget for; running `opsx stop` instead would mark the card as stopped by a human, and the coordinator never dispatches it again.
+A card without that note continues to apply as usual.
 
 ## Output
 
@@ -171,7 +167,7 @@ After completing all artifacts, summarize:
 - List of artifacts created with brief descriptions
 - What's ready: "All artifacts created! Ready for implementation."
 
-Then continue to `/opsx-workflow:apply <name>` per `../../references/continue.md`: invoke it now unless a gate is open or `opsx check <name>` still prints lines. Apply switches to the PR's branch itself.
+Then continue to `/opsx-workflow:apply <name>` per `../../references/continue.md`: invoke it now unless a gate is open, `opsx check <name>` still prints lines, or step 6b released the pane. Apply switches to the PR's branch itself.
 
 ## Artifact Creation Guidelines
 

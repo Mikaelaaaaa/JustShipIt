@@ -1389,7 +1389,7 @@ class Round:
             key, top = card_key(c), repo_paths[c["repo"]]
             entry = self.dispatch_file.get(key)
             parked = self.memo["_parked"].get(key)
-            # 收件匣的討論卡派去跑 explore 到 propose：還沒有 tasks.md，P2 也派
+            # 收件匣的討論卡派去跑 explore 到 propose：還沒有 tasks.md 也派
             discuss = c["section"] == "收件匣" and stops_at_propose(c)
             if parked:
                 # gate 由人答。還沒答：等的 PR 合了（不管是卡自己 /archive 標的，還是這裡收尾時標的）就通知人，不派。
@@ -1409,6 +1409,8 @@ class Round:
                 continue   # 這輪收尾時已交給 session；collect 是收尾前讀的，還當它待指派
             elif entry and entry.get("mode") == "stopped":
                 continue   # 人在板上停掉的
+            elif c["dispatch"]:
+                continue   # collect 認為已派出（條目沒停、沒放掉）：還在 explore／grill／propose 的卡也分到待指派，opsx dispatch 會拒
             if not (discuss or os.path.isfile(os.path.join(c["path"], "tasks.md"))) or c["mr"]:
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
@@ -1417,7 +1419,7 @@ class Round:
             if owner:
                 self.log("-- %s 屬於 feature %s，由那個 session 做，不單獨派" % (key, owner))
                 continue
-            missing = deps_unmerged(c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
+            missing = deps_unmerged(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
             if missing:
                 self.log("⏳ %s 等 %s merged 才派" % (key, "、".join(missing)))
                 continue
@@ -1446,10 +1448,6 @@ class Round:
             got = self.level(top, c["slug"])
             if "error" in got:
                 self.log("?? %s 等級算不出來：%s" % (key, got["error"]))
-                continue
-            # parked 的卡是這裡自己停下的，重派是接回原本的工作，不算自動派新卡
-            if got["level"] == "P2" and not parked and not discuss:
-                self.log("-- %s 是 P2（%s），不自動派" % (key, got["reason"]))
                 continue
             # P0（自己判出或繼承來的）排最前、一起派，不佔每輪上限；在跑的卡一律不停
             p0 = got["level"] == "P0"
@@ -1480,7 +1478,7 @@ class Round:
         return n
 
     def ready(self, c, top):
-        """待指派裡現在就能派的卡：有 tasks.md、沒有 MR、P0/P1、依賴都合了、沒有活的條目（人停的條目也不活），
+        """待指派裡現在就能派的卡：有 tasks.md、沒有 MR、等級算得出來、依賴都合了、沒有活的條目（人停的條目也不活），
         而且不是 dispatch_new 會跳過的卡（session 的 feature 卡但放掉後 worktree 還在的除外、slug 不合 agent 名、放掉但 pane 還沒收、
         分支被別的 worktree 佔著）。"""
         entry = self.dispatch_file.get(card_key(c))
@@ -1492,10 +1490,9 @@ class Round:
             return False
         if not (entry and released_in_worktree(entry)) and self.session_feature_of(top, c["repo"], c["slug"]):
             return False
-        got = self.level(top, c["slug"])
-        if "error" in got or got["level"] == "P2":
+        if "error" in self.level(top, c["slug"]):
             return False
-        return not deps_unmerged(c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
+        return not deps_unmerged(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
 
     def filling(self, c):
         """補出去還沒做完 propose 的卡：條目活著、派工指示有補卡記號、還沒有 tasks.md。它 propose 完就回待指派，先算進存量。"""
@@ -1591,7 +1588,6 @@ class Round:
         n 是這輪單卡派掉的張數；每輪上限與同時上限跟單卡派一樣算，開成的 session 佔一個 pane。回傳加上這裡派數的 n。"""
         for repo, top in sorted(repo_paths.items()):
             prs = self.workplan(top)
-            status = {p.get("name"): p.get("status") for p in prs}
             features = read_features(os.path.join(top, "openspec", "workplan.yaml"))
             levels = self.repo_levels(top)
             for f in features:
@@ -1601,7 +1597,7 @@ class Round:
                 name = f.get("name")
                 if all(p.get("status") == "merged" for p in f.get("prs") or []):
                     continue
-                missing = [d for d in f.get("depends-on") or [] if status.get(d) != "merged"]
+                missing = [d for d in f.get("depends-on") or [] if chain.dep_state(top, prs, d) == "open"]
                 if missing:
                     self.log("⏳ %s 的 feature %s 等 %s merged 才開 session" % (repo, name, "、".join(missing)))
                     continue
@@ -1633,10 +1629,10 @@ class Round:
                 if single:
                     self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(single)))
                 levels = [(s, self.level(top, s)) for s in slugs]
-                held = ["%s %s" % (s, got["error"] if "error" in got else got["reason"]) for s, got in levels if "error" in got or got["level"] == "P2"]
-                ready = [(priority.LEVELS.index(got["level"]), i, s) for i, (s, got) in enumerate(levels) if "error" not in got and got["level"] != "P2"]
+                held = ["%s %s" % (s, got["error"]) for s, got in levels if "error" in got]
+                ready = [(priority.LEVELS.index(got["level"]), i, s) for i, (s, got) in enumerate(levels) if "error" not in got]
                 if not ready:
-                    self.log("-- %s 的 feature %s 能開工的卡都是 P2、等級算不出來或人停的，不自動開 session：%s" % (repo, name, "；".join(held) or "全部人停"))
+                    self.log("-- %s 的 feature %s 能開工的卡都是等級算不出來或人停的，不自動開 session：%s" % (repo, name, "；".join(held) or "全部人停"))
                     continue
                 # 照等級排、同等級保留 workplan 順序：第一句給排第一的，P0 不會排在 P1 後面
                 ranked = sorted(ready)
@@ -1938,15 +1934,10 @@ def session_features(top, repo, features, levels, dispatch):
     return [f for f in features if chain.session_managed(top, f, levels, chain.session_live(dispatch, repo, f.get("name")))]
 
 
-def deps_unmerged(slug, prs, features):
-    """卡所屬 PR 的 depends-on，加上所屬 feature 的 depends-on（chain.feature_waits），還沒 merged 的。"""
-    pr = pr_of(prs, slug)
-    if pr is None:
-        return []
-    status = {p.get("name"): p.get("status") for p in prs}
-    deps = list(pr.get("depends-on") or [])
-    deps += [d for d in chain.feature_waits(features, prs).get(pr["name"], []) if d not in deps]
-    return [d for d in deps if status.get(d) != "merged"]
+def deps_unmerged(top, slug, prs, features):
+    """卡的 workplan 依賴（chain.card_deps：所屬 PR 的 depends-on 加上所屬 feature 的 depends-on）裡還沒合的：
+    workplan 不是 merged、也沒有歸檔（chain.dep_state 是 open）。"""
+    return [d for d in chain.card_deps(prs, features, slug) if chain.dep_state(top, prs, d) == "open"]
 
 
 def waiting_on(prs, slug):

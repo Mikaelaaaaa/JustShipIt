@@ -8,7 +8,7 @@ ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astim
 STOP='Automatic continue stopped · send a prompt to continue'
 conts() { count '^agent prompt c1 繼續$'; }
 mkcard c1 q1
-# q1 在 workplan 裡才是會自動派的卡（不在 workplan 是 P2，不自動派）
+# q1 是 workplan 裡的待指派卡（P1）
 cat > "$R/openspec/workplan.yaml" <<'EOF'
 features:
   - name: fq

@@ -168,7 +168,7 @@ features:
             status: pending
   - name: demo-loose
     prs:
-      - name: loose             # 不在 workplan 的 planned 卡是 P2 不自動派；派工案例的卡要在這裡（沒設 milestone，照 D8 是 P1）
+      - name: loose             # 不在 workplan 的 planned 卡是 P2、排在最後；派工案例的卡要在這裡（沒設 milestone，照 D8 是 P1）
         branch: feat/loose/m
         status: pending
         depends-on: []
@@ -1022,11 +1022,59 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(dispatched)" "card-p0
 card-p1" "P0 先派：$(cat "$OPSX_FAKE_LOG")"
 
-# P2 不自動派（不在 workplan 的 planned 卡）
-cards '[{"slug":"card-p2"}]'
+# P2 照排序自動派（不在 workplan 的 planned 卡是 P2）：collect 的順序是 P2 在前，P1 先派
+cards '[{"slug":"card-p2"},{"slug":"card-p1"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "P2 不自動派：$(cat "$OPSX_FAKE_LOG")"
-grep -- 'card-p2' "$LOG" | grep -q 'P2' || fail "P2 要記一行含卡名與 P2：$(cat "$LOG")"
+assert_eq "$(dispatched)" "card-p1
+card-p2" "P2 排在 P1 後面照派：$(cat "$OPSX_FAKE_LOG")"
+
+# 九張 P2 一輪派滿每輪上限：派 6 張，其餘記這輪派滿
+mkcard pn1 pn2 pn3 pn4 pn5 pn6 pn7 pn8 pn9
+cards '[{"slug":"pn1"},{"slug":"pn2"},{"slug":"pn3"},{"slug":"pn4"},{"slug":"pn5"},{"slug":"pn6"},{"slug":"pn7"},{"slug":"pn8"},{"slug":"pn9"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 6 "九張 P2 派 6 張：$(cat "$OPSX_FAKE_LOG")"
+grep -q '這輪派滿' "$LOG" || fail "要記這輪派滿：$(cat "$LOG")"
+rm -f "$MEMO"
+
+# --- 依賴卡已歸檔視同已合（propose-done-to-queue D4）：dep-b 的 PR depends-on 是 dep-a，workplan 裡 dep-a 是 pending ---
+cat > "$R/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: fda
+    prs:
+      - name: dep-a
+        branch: feat/dep-a/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: dep-a
+            status: pending
+  - name: fdb
+    prs:
+      - name: dep-b
+        branch: feat/dep-b/m
+        status: pending
+        depends-on: [dep-a]
+        changes:
+          - name: dep-b
+            status: pending
+EOF
+mkcard dep-b
+ARCH="$R/openspec/changes/archive"
+# 依賴沒合也沒歸檔不派（反例）：log 一行含 dep-b 與 dep-a
+cards '[{"slug":"dep-b"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "依賴沒合也沒歸檔不派：$(cat "$OPSX_FAKE_LOG")"
+grep 'dep-b' "$LOG" | grep -q 'dep-a' || fail "log 要有一行含 dep-b 與 dep-a：$(cat "$LOG")"
+# 名字只有前綴相同的歸檔不算（反例）
+mkdir -p "$ARCH/2026-11-29-dep-a-v2"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "只有 dep-a-v2 歸檔不算 dep-a 合了：$(cat "$OPSX_FAKE_LOG")"
+# 依賴卡已歸檔視同已合（正例）
+mkdir -p "$ARCH/2026-11-29-dep-a"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch dep-b ')" 1 "dep-a 已歸檔，dep-b 照派：$(cat "$OPSX_FAKE_LOG")"
+rm -rf "$ARCH/2026-11-29-dep-a" "$ARCH/2026-11-29-dep-a-v2" "$R/openspec/changes/dep-b"; rm -f "$MEMO"
+cat "$WP1" > "$R/openspec/workplan.yaml"
 
 # P1 依 milestone 順序：card-b 在 1.1、card-a 在 1.0，沒設 current_milestone 兩張都是 P1
 cards '[{"slug":"card-b"},{"slug":"card-a"}]'
@@ -1185,7 +1233,7 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch --feature g ')" 1 "worktree 不在的停掉單卡不擋：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
-# feature g 能開工的有兩張：只交出能自動派的卡，P0 排第一，人停的成員不算
+# feature g 能開工的有兩張：照等級排，P0 排第一、P2 排最後，人停的成員不算
 cat >> "$R/openspec/workplan.yaml" <<'EOF'
       - name: m4
         branch: feat/m4/u
@@ -1198,7 +1246,7 @@ EOF
 mkcard m4
 printf -- '---\npriority: P2\npriority_reason: 先不做\n---\n' > "$R/openspec/changes/m4/inbox.md"
 round || fail "rc: $(cat "$FX/out")"
-assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
+assert_grep "^opsx dispatch --feature g --only m3,m4 " "$OPSX_FAKE_LOG"
 rm -f "$MEMO"
 incident m4 security "tests/auth.test.sh 第 3 案：未登入可讀 /admin"
 round || fail "rc: $(cat "$FX/out")"
@@ -1207,16 +1255,14 @@ rm -f "$MEMO"
 printf -- '---\npriority: P2\npriority_reason: 先不做\n---\n' > "$R/openspec/changes/m4/inbox.md"
 printf '{"demo/m3":{"mode":"stopped","agent":"claude","pane":"w1:p9","herdr_name":"g","via":"@g","feature":"g","drive_pid":null,"branch":"feat/m3/u"}}' > "$DISP"
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
-grep 'feature g' "$LOG" | grep -q 'P2' || fail "人停的成員去掉後只剩 P2，要記 P2：$(cat "$LOG")"
+assert_grep "^opsx dispatch --feature g --only m4 " "$OPSX_FAKE_LOG"
 auto_wp merged
 rm -rf "$R/openspec/changes/m4"; rm -f "$MEMO"; printf '{}' > "$DISP"
 
-# feature g 能開工的卡全是 P2：不開 session，log 記 P2
+# feature g 能開工的卡全是 P2：照樣開 session
 printf -- '---\npriority: P2\npriority_reason: 先不做\n---\n' > "$R/openspec/changes/m3/inbox.md"
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
-grep 'feature g' "$LOG" | grep -q 'P2' || fail "要記 feature g 的卡是 P2：$(cat "$LOG")"
+assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
 rm -f "$MEMO"
 
 # 開 session 佔每輪額度、排在單卡派之後：六張單卡派滿，feature g（P1）下輪
@@ -1329,7 +1375,7 @@ round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch r1 --agent claude" "$OPSX_FAKE_LOG"
 rmdir "$R/.claude/worktrees/r1"; rm -f "$MEMO"; printf '{}' > "$DISP"
 
-# 根 feature s 多一個 P2 的 PR s2：P2 不算數，s 照單卡派 s1，s2 也不派（session-dispatch「多一個 P2 的 PR 不改成 session 代管」）
+# 根 feature s 多一個 P2 的 PR s2：P2 不算數，s 不改成 session 代管，s1、s2 照單卡派（session-dispatch「多一個 P2 的 PR 不改成 session 代管」）
 cat > "$R/openspec/workplan.yaml" <<'EOF'
 features:
   - name: s
@@ -1356,7 +1402,7 @@ cards '[{"slug":"s1"},{"slug":"s2"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch s1 --agent claude" "$OPSX_FAKE_LOG"
 assert_not_grep "^opsx dispatch --feature s " "$OPSX_FAKE_LOG"
-assert_not_grep "^opsx dispatch s2 " "$OPSX_FAKE_LOG"
+assert_grep "^opsx dispatch s2 --agent claude" "$OPSX_FAKE_LOG"
 rm -f "$MEMO"
 # s2 升成 P1：兩個算數的 PR，改由 session 代管（「P2 的 PR 升成 P1 後改由 session 代管」）
 printf -- '---\ntype: 功能\nsource: me\npriority: P1\npriority_reason: 人升的\n---\n' > "$R/openspec/changes/s2/inbox.md"
@@ -1603,6 +1649,17 @@ rm -f "$MW"
 cards "[$(held_n 7 working){\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "7 個 pane 還有名額：$(cat "$OPSX_FAKE_LOG")"
+# P2 受同時上限擋（Scenario Outline，max-working 8）：工作中 0、7 個派出，8 個不派、log 記達上限
+cards '[{"slug":"card-p2"}]'; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch card-p2 ')" 1 "0 個 working pane 時 P2 派出：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 7 working){\"slug\":\"card-p2\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch card-p2 ')" 1 "7 個 working pane 時 P2 派出：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 8 working){\"slug\":\"card-p2\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "8 個 working pane 時 P2 不派：$(cat "$OPSX_FAKE_LOG")"
+grep 'card-p2' "$LOG" | grep -q '達上限' || fail "要記一行含 card-p2 與達上限：$(cat "$LOG")"
 cards "[$(held_n 6 working)$(held s1 idle w1:sess),$(held s2 working w1:sess),$(held s3 idle w1:sess),{\"slug\":\"q1\"}]"; panes '[{"key":"demo/@sess","pane":"w1:sess","status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "session 代管三張只算一個 pane：$(cat "$OPSX_FAKE_LOG")"

@@ -15,8 +15,6 @@ LEAD="$OPSX_ROOT/skills/lead/SKILL.md"
 PROPOSE="$OPSX_ROOT/skills/propose/SKILL.md"
 CONTINUE="$OPSX_ROOT/references/continue.md"
 NOTE='做到 propose 完成就停（留在待指派），不要 apply'
-# Stop hook 不把這種問法算成擋住的 gate（bin/lib/stage.sh st_gates_file_blocking）
-HOOK_ASK='要不要(接|派|繼續)([ ]*/|[ ]*下一|\?|？|：|$)'
 
 grep -F '| 6 |' "$APPLY" > "$FX/apply6"
 grep -F -- '- **範圍外.**' "$REVIEW" > "$FX/review-oos"
@@ -98,29 +96,22 @@ hasnt '協調者判定' "$FX/apply5"
 has 'open the card by row 6' "$FX/apply5"
 has '不代答' "$FX/lead-ask"
 
-# --- P2 討論卡 propose 完開派工 gate；P0／P1 照常接 apply；沒帶指示不開 ---
-has 'dispatch-<name>' "$FX/propose-6b"
+# --- 討論卡不分等級 propose 完 opsx release 放掉 pane、不開派工 gate；沒帶指示的照常接 apply ---
 has '做到 propose 完成就停' "$FX/propose-6b"
-has 'prints P2, write a' "$FX/propose-6b"
-has 'stop instead of continuing to apply' "$FX/propose-6b"
-has 'status: open' "$FX/propose-6b"
-has 'treat the card as P2' "$FX/propose-6b"
-has 'has no `## dispatch-<name>` yet' "$FX/propose-6b"
-has '在這個 pane 接著 apply (Recommended)' "$FX/propose-6b"
-has '先不派：跑 opsx stop <name> 停 pane，卡留在待指派' "$FX/propose-6b"
-hasnt '從看板派' "$FX/propose-6b"
-has 'A P0 or P1 card with that note continues to apply as usual and opens no gate' "$FX/propose-6b"
-has 'A card without that note gets no such gate' "$FX/propose-6b"
-ASK='<name> 已 propose 完，要派 apply 嗎？'
-has "問題: $ASK" "$FX/propose-6b"
-! printf '%s\n' "$ASK" | grep -qE "$HOOK_ASK" || fail "dispatch gate 的問題會被 Stop hook 當成不擋：$ASK"
+has 'opsx release <name>' "$FX/propose-6b"
+has 'whatever its priority' "$FX/propose-6b"
+has 'open no gate asking whether to dispatch it' "$FX/propose-6b"
+hasnt 'dispatch-<name>' "$FX/propose-6b"
+hasnt '要派 apply 嗎' "$FX/propose-6b"
+has 'A card without that note continues to apply as usual' "$FX/propose-6b"
 
 # --- propose-stop 指示在有 tasks.md 時失效（寫在 continue.md，apply 不再自己寫）---
 has '做到 propose 完成就停' "$FX/expiry"
 has 'only once the card has tasks.md' "$FX/expiry"
 has 'whoever invokes apply' "$FX/expiry"
 has 'open no gate' "$FX/expiry"
-has 'except that propose step 6b still opens its gate for a P2 card and stops' "$FX/expiry"
+hasnt 'still opens its gate for a P2 card' "$FX/expiry"
+has 'propose step 6b runs `opsx release <name>`' "$FX/expiry"
 hasnt 'binds only the work before propose' "$APPLY"
 
 echo "scope-routing OK"

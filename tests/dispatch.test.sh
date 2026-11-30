@@ -413,7 +413,7 @@ features:
 EOF
 mkdir -p "$RF/openspec"; mv "$RF/openspec-wp.yaml" "$RF/openspec/workplan.yaml"
 for s in m1 m2 m3 m4; do mkdir -p "$RF/openspec/changes/$s"; printf 'schema: opsx\nkind: dev\n' > "$RF/openspec/changes/$s/.openspec.yaml"; printf -- '- [ ] 1.1 x\n' > "$RF/openspec/changes/$s/tasks.md"; done
-# m4 是 P2：沒依賴、有 tasks.md，但 session 不接它（session-dispatch「P2 的主 change 不寫」）
+# m4 是 P2：沒依賴、有 tasks.md，session 照樣接它（propose-done-to-queue D1：P2 照排序派）
 printf -- '---\ntype: 功能\nsource: me\npriority: P2\npriority_reason: 自動掛進 workplan，維持 P2\n---\n' > "$RF/openspec/changes/m4/inbox.md"
 cd "$RF"; printf '{}' > "$OPSX_STATE_DIR/dispatch.json"; : > "$OPSX_FAKE_LOG"
 
@@ -437,9 +437,9 @@ assert_eq "$(jq -r '."Feat-Repo/@fs" | [.workspace, .workspace_id, .tab, .pane, 
 assert_eq "$(jq -r '."Feat-Repo/@fs" | has("branch") or has("kind") or has("via") or has("feature") or has("herdr_name") | tostring' "$J")" false "session 條目不帶卡的欄位"
 assert_eq "$(jq -r '."Feat-Repo/m1" | [.herdr_name, .via, .feature, .pane, .branch] | join(" ")' "$J")" "fs @fs fs w1:pE feat/m1/mikaela" "m1 的條目"
 assert_eq "$(jq -r '."Feat-Repo/m2" | [.herdr_name, .via, .feature, .pane, .branch] | join(" ")' "$J")" "fs @fs fs w1:pE feat/m2/mikaela" "m2 跟 m1 共用 pane"
-assert_eq "$(jq -r 'keys | map(select(startswith("Feat-Repo/"))) | join(" ")' "$J")" "Feat-Repo/@fs Feat-Repo/m1 Feat-Repo/m2" "session 加兩個成員共三筆"
+assert_eq "$(jq -r 'keys | map(select(startswith("Feat-Repo/"))) | join(" ")' "$J")" "Feat-Repo/@fs Feat-Repo/m1 Feat-Repo/m2 Feat-Repo/m4" "session 加三個成員共四筆"
 assert_eq "$(jq -r '."Feat-Repo/m3" // "none"' "$J")" none "依賴沒滿足的主 change 不寫"
-assert_eq "$(jq -r '."Feat-Repo/m4" // "none"' "$J")" none "P2 的主 change 不寫"
+assert_eq "$(jq -r '."Feat-Repo/m4" | [.via, .pane] | join(" ")' "$J")" "@fs w1:pE" "P2 的主 change 也交給 session"
 assert_eq "$(git -C "$RF/.claude/worktrees/fs" rev-parse --abbrev-ref HEAD)" "feat/m1/mikaela" "worktree 叫 feature 名，從第一個主 change 的 branch 開"
 assert_grep '已指派' "$RF/openspec/changes/m2/decisions.tsv"
 

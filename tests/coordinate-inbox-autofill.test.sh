@@ -67,14 +67,15 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch r[ab] ')" 2 "待指派兩張派出：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(filled)" 2 "派出的待指派不算存量，補 2 張：$(cat "$OPSX_FAKE_LOG")"
 
-# ========== P2 與依賴沒合的待指派卡不算存量 ==========
+# ========== P2 待指派卡照派、派出的不算存量；依賴沒合的不派也不算存量 ==========
 reset
 pdir dep P1
 printf 'created: 2026-11-07\n\nfeatures:\n  - name: fa\n    prs:\n      - name: dep\n        status: pending\n        depends-on: []\n        changes:\n          - name: dep\n            status: pending\n  - name: fb\n    prs:\n      - name: rblk\n        status: pending\n        depends-on: [dep]\n        changes:\n          - name: rblk\n            status: pending\n' > "$R/openspec/workplan.yaml"
 pdir rp2a P2 t; pdir rp2b P2 t
 cards "[{\"slug\":\"rp2a\"},{\"slug\":\"rp2b\"},$(ready rblk),$(inboxes ia ib ic)]"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch r')" 0 "P2 與依賴沒合的待指派不派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch rp2[ab] ')" 2 "P2 待指派照派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch rblk ')" 0 "依賴沒合的待指派不派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(filled)" 2 "它們不算存量，補 2 張：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$R/openspec/workplan.yaml"
 

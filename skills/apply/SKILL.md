@@ -35,11 +35,20 @@ Parse `$ARGUMENTS`: `--auto` → autopilot; a PR name → every pending change i
 
 ### 2. Dependencies, branch, context
 
-- A PR whose `depends-on` is not all `merged`: interactive asks whether to proceed; autopilot skips it and says why.
+- A card for which `opsx deps <name>` (step 2b) prints an `open` line: interactive asks whether to proceed; autopilot skips it and says why.
 - Switch to the PR's branch (`git checkout <branch>` or create it from main). Never work on `main` / `master`.
 - A dispatch worktree has no `openspec/` (it is not in git): run every `openspec` command as `cd <主 checkout absolute path> && openspec …` and `cd <worktree root>` back in the next command (the `cd` stays for every later Bash call, and tests, `opsx`, git and the router all read the cwd), and read and write the card's files (`tasks.md`, `decisions.tsv`, `gates.md`) at the 主 checkout's `openspec/changes/<name>/`.
 - Per change: `openspec status --change <name> --json` and `openspec instructions apply --change <name> --json`; read every `contextFiles` entry. `blocked` → skip and report; `all_done` → mark `done` in the workplan and move on.
 - Read `kind` from `openspec/changes/<name>/.openspec.yaml` (set at dispatch, confirmed by propose). Missing → treat as `dev` and say so.
+
+### 2b. Merge main when every dependency is in
+
+Do this on the card's branch before writing any test or code for it. Run `opsx deps <name> --repo <主 checkout absolute path>`: it prints one line `<dependency>\t<merged|archived|open>` for each workplan dependency of the card (its PR's `depends-on` plus its feature's `depends-on`), with the same check `opsx coordinate` uses before it dispatches the card. The branch may have been cut when the card was proposed, before its dependencies merged, so without this step the card starts without their code.
+
+- It prints nothing (the card has no depends-on): skip this step.
+- Any line is `open`: a dependency is not in main yet; do not merge, step 2's rule applies.
+- At least one line and none is `open`: run `git fetch <primary remote> main`, then `git merge <primary remote>/main`, with the remote picked by the `pr` skill's step 1. Merge only: the branch is never rebased and never force-pushed.
+- The merge stops on conflicts: note every conflicting file (`git diff --name-only --diff-filter=U`), run `git merge --abort`, write a `type: decision` gate in gates.md that lists each conflicting file, then stop. Do not edit the conflicts and carry on.
 
 ### 3. Load the playbook for the kind
 

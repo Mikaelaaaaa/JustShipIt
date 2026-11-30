@@ -158,22 +158,20 @@ for s in '[<card>] report 待你決定' 'the same item as the hook'; do
   case "$D1" in *"$s"*) ;; *) fail "職責 1 缺：$s — $D1" ;; esac
 done
 case "$D8" in *'`waiting.type` is no longer `report 待你決定`'*) ;; *) fail "職責 8 缺 report 待你決定何時算處理完 — $D8" ;; esac
-case "$D9" in *'Take only a card that has no dispatch.json entry'*) ;; *) fail "職責 9 要是一句「只派沒有條目的卡」 — $D9" ;; esac
-case "$D9" in *'whose dispatch.json entry is not `mode: stopped`'*) fail "職責 9 不能留舊的那句，會跟新規則矛盾 — $D9" ;; esac
 for s in 'leave ① out only when nothing is pending' 'starting with `!`' '下一輪' 'until it is gone' \
   'what it unblocked has moved' '`action:` is push, mr, install or delete' '--grant repo'; do
   case "$D8" in *"$s"*) ;; *) fail "職責 8 缺：$s — $D8" ;; esac
 done
-for s in 'no pane is working and ① has no open gate' 'priority level, then workplan order' 'P2 included' \
-  'only a card whose workplan dependencies are all merged' 'mode: stopped' 'max-working' \
-  'While any pane is working, dispatch nothing extra' 'Keep the number of working panes below max-working'; do
+# propose-done-to-queue specs/opsx-lead「閒時派待指派」：待指派不論等級全交給 coordinate，協調者閒置與否都不自己派
+# 「P2 交給 coordinate」（正例）
+for s in 'coordinate' 'P2' '待指派' 'P0, P1 and P2 alike' 'max-working'; do
   case "$D9" in *"$s"*) ;; *) fail "職責 9 缺：$s — $D9" ;; esac
 done
-# 放掉且 pane 已收的補卡可以派（inbox-autofill D14）：新句子整句在，原本只派沒有條目的那句也整句還在
-for s in 'Also take a card whose entry has `released_at` and whose pane is closed (`pane_closed_at` or `reaped_at`): coordinate filled it from the inbox, released its pane after propose, and dispatches it again only at P0/P1, so a filled card that came out of propose at P2 waits for you.' \
-  'Take only a card that has no dispatch.json entry, or whose entry is `mode: stopped` and which the user has since asked to restart; any other entry means the card is already dispatched (待指派 also lists cards still in explore, grill or propose whose pane is alive), and `opsx dispatch` refuses it.' \
-  'A card with unmerged dependencies, or one the user stopped, waits, and coordinate holds them back for the same reason.'; do
-  case "$D9" in *"$s"*) ;; *) fail "職責 9 缺整句：$s — $D9" ;; esac
+# 「閒置時待指派留給 coordinate」「有 pane 在跑時也不派」（正例）
+case "$D9" in *'Do not run `opsx dispatch` for a 待指派 card yourself, idle or not'*) ;; *) fail "職責 9 要寫明閒置與否都不自己派待指派 — $D9" ;; esac
+# 「閒置時不自己派待指派」（反例）：沒有叫協調者閒置時跑 opsx dispatch <slug> --mode autopilot
+for s in 'opsx dispatch <slug> --mode autopilot' 'When idle, dispatch' 'P2 cards wait for spare capacity' 'waits for you'; do
+  case "$D9" in *"$s"*) fail "職責 9 不能有：$s — $D9" ;; esac
 done
 # 名額只算工作中的 pane（specs/dispatch-concurrency）：idle、blocked、done 不佔名額，留著 live pane 的說法會跟協調者數得不一樣
 case "$D9" in *'live pane count'*) fail "職責 9 要說工作中的 pane 數，不是 live pane count — $D9" ;; esac
