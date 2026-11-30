@@ -82,6 +82,9 @@ assert_grep "When HEAD has moved since (another merge of main, a step-8 commit),
 assert_not_grep "the check is green: push without running it again" "$FX/step5"
 # 協調者代跑沒過、回的是編譯輸出：照型別錯處理（D12）
 assert_grep "When it comes back with the compiler's output instead, handle that output as a red typecheck or build below" "$FX/step5"
+# 貼回測試失敗輸出照紅的測試處理；只有 exit 非 0 沒輸出：那一項不算綠，重跑一次拿輸出，跑不了再開 gate 要輸出（D18）
+assert_grep "When it comes back with a failing test's output, handle it as a red test below" "$FX/step5"
+assert_grep "When it comes back with a non-zero exit and no output, that check is not green: run it once more here to get the output, and when it still cannot run, write a new gate that asks for the output" "$FX/step5"
 # 型別錯一律照 apply Test agent 的規則逐個跟 main 比對，取代 D9、D13 的分檔判法（D17）
 assert_not_grep "without running anything on \`<remote>/main\`" "$FX/step5"
 assert_not_grep "neither side touched" "$FX/step5"
