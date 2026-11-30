@@ -121,16 +121,27 @@ PROPOSE="$OPSX_ROOT/skills/propose/SKILL.md"
 has '"Splitting a big card" step 1.' "$PROPOSE"
 ! grep -qF '"Splitting a big card" steps 1–2' "$PROPOSE" || fail "propose 5b 不能指到開新主卡那一步"
 
-# --- R1.5：新主卡引用母卡做過的步驟寫來源，不寫 skip ---
-has '已知「來源」（母卡 <original> explore.md「<段落>」）' "$SPLIT"
-has 'never `skip`' "$SPLIT"
+# --- R3.2：新主卡把事實抄進自己的已知段，步驟行指自己的段、註明出處；母卡那塊會被刪，不指向它 ---
+has 'copy those facts into its own 已知 blocks' "$SPLIT"
+has '`- 3 影響範圍：已知「影響範圍」（取自母卡 <original> 的 explore）`' "$SPLIT"
+! grep -qF '已知「來源」（母卡 <original> explore.md「<段落>」）' "$SPLIT" || fail "新主卡不能引用母卡會被刪掉的段（R3.2）"
+
+# --- R3.3：母卡自己 skip 的步驟照抄 skip 與原因，不改寫成引用 ---
+has '`skip：<原因>（母卡 <original>）`' "$SPLIT"
+! grep -qF 'never `skip`' "$SPLIT" || fail "母卡 skip 的步驟要照抄 skip，不能一律禁止（R3.3）"
 
 # --- R2.1（D9）：dispatch gate 建議依 kind 寫 grill 或 propose ---
 has '它從 grill 接著做（kind 是 chore／bug-fix 時從 propose）' "$GATE"
 
-# --- R2.2（D10）：屬於新主卡的 ## 併入 段搬進新主卡 inbox.md，不再 split-out ---
-has 'move that section into the new main change'"'"'s `inbox.md`' "$SPLIT"
-! grep -qF 'opsx split-out <original> <id>' "$SPLIT" || fail "屬於新主卡的併入段要搬進新主卡，不再 split-out（D10）"
+# --- R3.1（D10）：屬於新主卡的 ## 併入 段用工具搬，carry 的撤回與記錄才跟著走；新主卡 inbox.md 要有 ## 證據 ---
+has 'opsx split-out <original> <id>' "$SPLIT"
+has 'opsx merge-card <printed slug> --into <pr2> --repo <top>' "$SPLIT"
+has 'with a `## 證據` section' "$SPLIT"
+! grep -qF 'move that section into the new main change'"'"'s `inbox.md`' "$SPLIT" || fail "併入段不能手搬，會漏掉 carry 撤回（R3.1）"
+
+# --- R3.4：拆完原卡照 Ending 接下一站，不寫死 grill ---
+has 'continue the original card as "Ending: explore.md" says' "$SPLIT"
+! grep -qF 'continue the original card to grill' "$SPLIT" || fail "chore／bug-fix 原卡走 propose，不能寫死 grill（R3.4）"
 
 # --- Scenario：explore skill 有步驟表（驗收：openspec/changes/node-steps-text/specs/node-step-text/spec.md「explore skill 有步驟表」） ---
 STEPS="$FX/steps"; section "Steps" > "$STEPS"

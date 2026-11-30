@@ -97,6 +97,10 @@ assert_fixed '| 不做 | 不寫 eval 報表（依母卡 other-card） | yes: the
 # --- R1.1：原卡 explore.md 裡「拆到新主卡」的不做不是分支 ---
 assert_fixed 'A 不做 line `<part> 拆到 <new main change>` is not a branch' "$FX/reopen"
 
+# --- R3.5：「拆到」行只在 <new main change> 是本卡 split_off 的整項時才不算分支 ---
+assert_fixed 'only when `<new main change>` is a whole item of this card'"'"'s own `split_off:`' "$FX/reopen"
+assert_fixed '| 不做 | 匯出格式 拆到 之後再說 | yes: 之後再說 is not in this card'"'"'s `split_off:` |' "$FX/reopen"
+
 # --- R1.2 沒有要問的分支也一定寫 grill.md ---
 assert_fixed 'Always write grill.md' "$GRILL"
 assert_fixed '- 無：所有分支由 已知 解決' "$GRILL"

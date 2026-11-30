@@ -36,9 +36,11 @@ for k in '原卡就是主 change' 'openspec/changes/<原卡>/subs/<子>/' '`spli
   grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 $k"
 done
 grep -qF -- '原卡就是主 change' "$SHELLS" || fail "殼的位置 段沒寫原卡就是主 change"
-for k in '原卡的 explore.md 移走拆到新主卡那塊' '不可以寫 skip' '搬進新主卡的 inbox.md'; do
-  grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 ${k}（R1.1／R1.5／D10）"
+for k in '原卡的 explore.md 不含拆到新主卡那塊' '抄進新主卡自己的已知段' '（取自母卡 <原卡> 的 explore）' 'skip：<原因>（母卡 <原卡>）' 'opsx split-out <原卡> <id>' 'opsx merge-card'; do
+  grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 ${k}（R1.1／R3.1–R3.3）"
 done
+! grep -qF '搬進新主卡的 inbox.md' "$CONFIRM" || fail "併入段不能手搬（R3.1）"
+! grep -qF '不可以寫 skip' "$CONFIRM" || fail "母卡 skip 的步驟照抄 skip（R3.3）"
 
 # --- Scenario：拆工文件不再叫原卡變 split（反例）：split_into 只留在舊卡的說明 ---
 ! grep -qF '原來的大卡 inbox frontmatter 加 `split_into' "$DOC" || fail "確認一次 段還叫原卡寫 split_into"
