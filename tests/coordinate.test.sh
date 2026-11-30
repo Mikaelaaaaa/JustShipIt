@@ -17,9 +17,13 @@ cards() {
 import json, sys
 top, given, errors = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
-        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
+        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
+# 跟 collect 一樣，waiting 帶卡的派工模式
+for c in out:
+    if c["waiting"] is not None and "mode" not in c["waiting"]:
+        c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
 print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": errors}, ensure_ascii=False))
 PY
 }
@@ -28,7 +32,9 @@ round() { : > "$OPSX_FAKE_LOG"; : > "$LOG"; bash "$OPSX_ROOT/bin/opsx" coordinat
 count() { grep -cE -- "$1" "$OPSX_FAKE_LOG" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
-D='{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null}'
+# 預設的卡 drive 已自己收工：連跑幾輪的案例不會混進補 drive 的動作與通知。補 drive 的案例用 DN
+D='{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"drive_ended":"已拆卡"}'
+DN='{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null}'
 READY='{"url":"https://github.com/o/r/pull/7","state":"ready","head_sha":"abc","conditions":{"no_conflicts":true},"merged_at":null}'
 
 # --- count 自檢：pattern 是 ERE，群組與 | 要數得到 ---
@@ -43,7 +49,10 @@ cards '[{"slug":"a"}]' '[{"source":"herdr","message":"不在 herdr 內（HERDR_E
 round; rc=$?
 [ $rc -ne 0 ] || fail "herdr 讀不到要非 0：$(cat "$FX/out")"
 assert_grep herdr "$LOG"
-assert_eq "$(grep -cv '^opsx collect' "$OPSX_FAKE_LOG")" 0 "herdr 讀不到不能做任何動作"
+# 只准讀 collect 與通知 lead 這輪跑不起來（找協調者、送給它或發桌面通知）
+assert_eq "$(grep -cvE '^opsx collect|^agent get opsx-coordinator$|協調者跑不起來' "$OPSX_FAKE_LOG")" 0 "herdr 讀不到不能做任何動作：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '協調者跑不起來')" 1 "herdr 讀不到要通知 lead 一次：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$OPSX_STATE_DIR/coordinate-failing"
 
 # --- 讀不到狀態就失敗：memo 壞掉 ---
 cards '[{"slug":"a"}]'
@@ -53,6 +62,49 @@ round; rc=$?
 assert_eq "$(cat "$MEMO")" "{" "memo 壞掉不能被改寫"
 assert_eq "$(count '^opsx dispatch')" 0
 rm -f "$MEMO"
+
+# --- 協調者跑不起來時通知 lead：連續失敗只送一次，恢復送一次，恢復後再失敗是新的一次（lead-exceptions-only D8）---
+FAILING="$OPSX_STATE_DIR/coordinate-failing"
+# alerts_after '<失敗 成功 …>'：從沒有失敗標記開始照序跑幾輪，印每輪送給 lead 的跑不起來／已恢復，以空白隔開
+alerts_after() {
+  local step out=""
+  rm -f "$FAILING" "$MEMO"
+  for step in $1; do
+    cards '[{"slug":"a"}]'
+    if [ "$step" = 失敗 ]; then printf '{' > "$MEMO"; round; rm -f "$MEMO"; else round; rm -f "$MEMO"; fi
+    grep -q '協調者跑不起來' "$OPSX_FAKE_LOG" && out="$out 跑不起來"
+    grep -q '協調者已恢復' "$OPSX_FAKE_LOG" && out="$out 已恢復"
+  done
+  printf '%s' "${out# }"
+}
+assert_eq "$(alerts_after '失敗')" "跑不起來" "失敗一輪送跑不起來"
+assert_eq "$(alerts_after '失敗 失敗 失敗')" "跑不起來" "連續失敗只送一次"
+assert_eq "$(alerts_after '失敗 成功')" "跑不起來 已恢復" "恢復時送已恢復"
+assert_eq "$(alerts_after '成功 成功')" "" "正常時不送"
+assert_eq "$(alerts_after '失敗 成功 失敗')" "跑不起來 已恢復 跑不起來" "恢復後再失敗是新的一次"
+# 通知帶這輪不跑的原因；dry 不送也不寫標記
+rm -f "$FAILING"; printf '{' > "$MEMO"; cards '[{"slug":"a"}]'; round
+grep '協調者跑不起來' "$OPSX_FAKE_LOG" | grep -q 'coordinator memo' || fail "跑不起來的通知要帶原因：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FAILING"; round --dry
+[ ! -e "$FAILING" ] || fail "dry 不寫失敗標記"
+# 讀到資料、這輪中途壞掉沒寫結束列：還不算恢復，不送已恢復、留著失敗標記（D48）
+rm -f "$MEMO"; date > "$FAILING"; printf '{"cards":[],"errors":[]}' > "$OPSX_TEST_COLLECT_JSON"; round
+assert_grep '== coordinator 開始' "$LOG"
+assert_eq "$(count '協調者已恢復')" 0 "沒跑完一輪不送已恢復：$(cat "$OPSX_FAKE_LOG")"
+[ -e "$FAILING" ] || fail "沒跑完一輪要留著失敗標記"
+rm -f "$FAILING" "$MEMO"
+# 結束列寫這輪跑完的時間（D48）：collect 睡 2 秒，結束列至少比開始列晚 2 秒，collect 才不會把跑得久的一輪當成停了
+printf 'sleep 2\n' > "$FX/slow.sh"; cards '[{"slug":"a"}]'
+OPSX_TEST_ON_COLLECT="$FX/slow.sh" round || fail "rc: $(cat "$FX/out")"
+python3 -I - "$LOG" <<'PY' || fail "結束列要晚於開始列 2 秒：$(cat "$LOG")"
+import datetime, sys
+def last_at(lines, key):
+    return datetime.datetime.strptime([l for l in lines if l[20:].startswith(key)][-1][:19], "%Y-%m-%d %H:%M:%S")
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+sys.exit(0 if (last_at(lines, "== 結束") - last_at(lines, "== coordinator 開始")).total_seconds() >= 2 else 1)
+PY
+rm -f "$MEMO"
+rm -f "$MEMO" "$FAILING"
 
 # --- 派卡：沒帶停在 propose 指示的收件匣不派、沒 tasks.md 不派、有 MR 不派 ---
 mkdir -p "$R/openspec/changes/i" "$R/openspec/changes/nt"; mkcard hasmr
@@ -172,6 +224,8 @@ round --dry || fail "dry rc: $(cat "$FX/out")"
 assert_grep "DRY opsx dispatch x" "$FX/out"
 assert_eq "$(count '^opsx dispatch')" 0 "dry 不能真的派"
 assert_no_file "$MEMO"
+# dry 不寫「== 結束」，存活檢查只認真跑的一輪（D34）
+grep -qF '== 結束' "$LOG" && fail "dry 不寫結束列：$(cat "$LOG")"
 
 # --- 合併永遠由人按：五條件全綠的卡，coordinator 也不呼叫 opsx merge、不直接合、memo 不記核准（D3） ---
 mkcard m
@@ -713,11 +767,12 @@ assert_grep "^opsx dispatch p1 --agent claude " "$OPSX_FAKE_LOG"
 cp "$WP0" "$R/openspec/workplan.yaml"
 rm -f "$MEMO" "$DISP"
 
-# --- 不推節點：idle 的卡什麼都不送 ---
+# --- 不推節點：idle 的卡什麼都不送（沒有 drive 的卡補起 drive，推節點仍是 drive 的事）---
 mkcard u
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|agent read |agent list$|agent get opsx-coordinator$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap 與唯讀的 agent read、agent list、agent get：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 
 # --- agent 不見了就重派 ---
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
@@ -735,6 +790,51 @@ printf '{"_redispatched":{"demo/u":"%s"}}' "$(ago 11)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 1 "過了十分鐘可以重派"
 rm -f "$MEMO"
+
+# --- 已交接的母卡不重派（coordinate-skip-handed-off-parent）：pane 不在也不 stop、不 dispatch、不報 pane 消失 ---
+mkcard hp hc1 hc2
+HP='{"mode":"autopilot","agent":"claude","pane":"w1:p7","drive_pid":null,"handed_to":["hc1","hc2"]}'
+cards '[{"slug":"hp","section":"進行中","dispatch":'"$HP"',"agent_status":"unknown"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (stop|dispatch) hp')" 0 "已交接的母卡不重派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx drive')" 0 "已交接的母卡不補 drive：$(cat "$OPSX_FAKE_LOG")"
+grep -q 'demo/hp.*agent 不在 herdr 裡' "$LOG" && fail "已交接的母卡不報 pane 消失：$(cat "$LOG")"
+grep -q -- '-- demo/hp 已交接給 hc1、hc2，不重派' "$LOG" || fail "已交接的母卡記一行：$(cat "$LOG")"
+assert_eq "$(count '^notification show')" 0 "子卡都還在做，不通知"
+# 子卡全歸檔時提示歸檔母卡（Scenario Outline）：只歸檔 hc1 不通知；hc1、hc2 都歸檔通知一次；已通知過不再通知
+mkdir -p "$R/openspec/changes/archive/2026-11-28-hc1"; rm -rf "$R/openspec/changes/hc1"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "只歸檔 hc1 不通知：$(cat "$OPSX_FAKE_LOG")"
+mkdir -p "$R/openspec/changes/archive/2026-11-28-hc2"; rm -rf "$R/openspec/changes/hc2"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 1 "子卡全歸檔通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -q '母卡可以歸檔' "$OPSX_FAKE_LOG" || fail "通知寫母卡可以歸檔：$(cat "$OPSX_FAKE_LOG")"
+# 只通知會漏看：母卡開 handed-done gate 進待處理，題沒有建議、協調者不代答（D51）
+assert_eq "$(grep -c '^## handed-done$' "$R/openspec/changes/hp/gates.md")" 1 "子卡全歸檔要在母卡開 handed-done：$(cat "$R/openspec/changes/hp/gates.md")"
+grep -q '^建議' "$R/openspec/changes/hp/gates.md" && fail "handed-done 不寫建議，免得被代答：$(cat "$R/openspec/changes/hp/gates.md")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "已通知過不再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## handed-done$' "$R/openspec/changes/hp/gates.md")" 1 "handed-done 只開一次：$(cat "$R/openspec/changes/hp/gates.md")"
+rm -f "$R/openspec/changes/hp/gates.md"
+# 子卡在 changes/ 與 archive/ 都找不到（寫錯或被刪）：開 handed-missing gate 讓母卡進待處理、通知一次；下一輪不再開、不再通知（D36）
+rm -f "$MEMO"
+cards '[{"slug":"hp","section":"進行中","dispatch":'"${HP/\"hc2\"/\"gone\"}"',"agent_status":"unknown"}]'
+round || fail "rc: $(cat "$FX/out")"
+grep -q '^## handed-missing$' "$R/openspec/changes/hp/gates.md" || fail "要開 handed-missing gate：$(cat "$R/openspec/changes/hp/gates.md")"
+grep -q '^問題: .*gone' "$R/openspec/changes/hp/gates.md" || fail "gate 要點名找不到的子卡：$(cat "$R/openspec/changes/hp/gates.md")"
+assert_eq "$(count '^notification show \[demo/hp\] .*找不到')" 1 "子卡找不到通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "子卡找不到不重複通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## handed-missing$' "$R/openspec/changes/hp/gates.md")" 1 "handed-missing gate 只開一次"
+assert_eq "$(count '^opsx (stop|dispatch) hp')" 0 "子卡找不到也不重派母卡：$(cat "$OPSX_FAKE_LOG")"
+# 人答了 gate、子卡還是找不到：另開一題、再通知一次（D45，卡住類 gate 寧可多問）；新題開著時不再開
+perl -pi -e 's/^status: open$/status: answered/' "$R/openspec/changes/hp/gates.md"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^## handed-missing-[0-9]{14}$' "$R/openspec/changes/hp/gates.md")" 1 "答過仍找不到要另開一題：$(cat "$R/openspec/changes/hp/gates.md")"
+assert_eq "$(count '^notification show \[demo/hp\] .*找不到')" 1 "另開的題通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^## handed-missing' "$R/openspec/changes/hp/gates.md") $(count '^notification show')" "2 0" "新題開著不再開、不再通知：$(cat "$R/openspec/changes/hp/gates.md")"
+rm -rf "$MEMO" "$R/openspec/changes/archive/2026-11-28-hc1" "$R/openspec/changes/archive/2026-11-28-hc2" "$R/openspec/changes/hp"
 
 # --- drive pid 死了就重派 ---
 sleep 0 & dead=$!; wait "$dead"
@@ -760,6 +860,13 @@ reused "bash /x/bin/opsx drive u" 0 ""
 reused "/usr/bin/vim notes.md" 1 "drive pid $live 被別的程序用了（/usr/bin/vim notes.md）"
 reused "bash /x/bin/opsx drive u-2 --repo $R" 1 "被別的程序用了"
 reused "bash /x/bin/opsx drive uu --repo $R" 1 "被別的程序用了"
+# drive 還活著（在睡等下一次輪詢）、agent 閒著、等協調者滿 10 分鐘：進度歸 drive，不停 pane、不重派（D48）
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"進行中","hold":"等協調者","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (dispatch|stop) u ')" 0 "drive 活著不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$DISP"
 # 重開機後 pid 常被 root 程序拿走：signal 0 沒有權限（pid 1），一樣讀命令列、一樣重派
 export OPSX_TEST_PS_CMD="/sbin/launchd"
 cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":1},"agent_status":"idle"}]'
@@ -783,6 +890,82 @@ cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "讀不到命令列不重派"
 rm -f "$MEMO" "$DISP"
+
+# --- 沒有 drive 的卡補 drive（coordinate-revive-stuck-in-progress D2）：不算重開；drive 還活著的不補 ---
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive')" 0 "drive 還活著的卡不補：$(cat "$OPSX_FAKE_LOG")"
+unset OPSX_TEST_PS_CMD
+cards '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx drive u --repo $R --bg$" "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx (stop|dispatch)')" 0 "補 drive 不重派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _revived demo/u)" "" "補 drive 不算重開：$(cat "$MEMO")"
+# 剛補過的 10 分鐘內不再補（drive 起來就結束的卡不會每輪起一次）
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive')" 0 "10 分鐘內不再補：$(cat "$OPSX_FAKE_LOG")"
+# 補過的下一輪仍沒有 drive_pid：記 ??、通知一次（D10）；再下一輪不重複通知
+grep '??' "$LOG" | grep -q '補的 drive 沒起來' || fail "補了仍沒 drive 要記 ??：$(cat "$LOG")"
+assert_eq "$(count '補的 drive 沒起來')" 1 "補了仍沒 drive 通知一次：$(cat "$OPSX_FAKE_LOG")"
+# 通知同時在卡的 gates.md 開 drive-down gate，卡進待處理、寫明 drive 起不來（D35）；通知用 gate 的鍵，下一輪 handle_gate 不再送
+grep -q '^## drive-down-[0-9]\{14\}$' "$R/openspec/changes/u/gates.md" || fail "要開 drive-down gate：$(cat "$R/openspec/changes/u/gates.md")"
+grep -q '^問題: .*drive 起不來' "$R/openspec/changes/u/gates.md" || fail "gate 要寫明 drive 起不來：$(cat "$R/openspec/changes/u/gates.md")"
+grep -q '"demo/u/gate/drive-down-' "$MEMO" || fail "通知要記成那個 gate 的鍵：$(cat "$MEMO")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## drive-down-' "$R/openspec/changes/u/gates.md")" 1 "drive-down gate 只開一次"
+assert_eq "$(count '補的 drive 沒起來')" 0 "補了仍沒 drive 不重複通知：$(cat "$OPSX_FAKE_LOG")"
+# 補的時間過了 10 分鐘也不再補、不再換鍵通知（R3.4）：通知過就等人
+jq --arg t "$(ago 11)" '._drove["demo/u"] = $t' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive') $(count '補的 drive 沒起來')" "0 0" "通知過 drive 沒起來就不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
+# drive_pid 出現一輪後又消失：重新算，照常補
+cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+round || fail "rc: $(cat "$FX/out")"
+unset OPSX_TEST_PS_CMD
+cards '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive')" 1 "drive 起來過又不見，照常補：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+# 補過的 drive 一直沒出現 drive_pid，下一輪隔了 30 分鐘才跑（機器睡著）也算沒起來：不再直接補，開 gate、通知一次（D10）
+printf '{"_drove":{"demo/u":"%s"}}' "$(ago 30)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive') $(count '補的 drive 沒起來')" "0 1" "補過的 drive 隔多久都算沒起來：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+# 補 drive 起不來（--bg 回非 0）：記 ??、開 drive-down gate 讓卡進待處理、通知一次；下一輪不再補、不再通知（R1.9、D51）
+rm -f "$R/openspec/changes/u/gates.md"
+cards '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working"}]'
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '補 drive 起不來')" 1 "補 drive 起不來通知一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$R/openspec/changes/u/gates.md")" 1 "--bg 失敗要開 drive-down gate：$(cat "$R/openspec/changes/u/gates.md")"
+grep -q 'opsx drive --bg 失敗：boom' "$R/openspec/changes/u/gates.md" || fail "gate 寫明 --bg 的錯：$(cat "$R/openspec/changes/u/gates.md")"
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive') $(count '補 drive 起不來')" "0 0" "開過 gate 不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
+# 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
+# drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
+nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
+nodrive '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working","notes":[{"text":"'"$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"'"}]}]' "停在 propose 的討論卡"
+nodrive '[{"slug":"u","section":"進行中","dispatch":'"${DN/autopilot/interactive}"',"agent_status":"working"}]' "互動模式"
+nodrive '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"feature":"f","via":"@f"},"agent_status":"working"}]' "session 成員"
+nodrive '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"via":"par"},"agent_status":"working"}]' "fan-out 子卡"
+nodrive '[{"slug":"u","section":"待處理","dispatch":'"$DN"',"agent_status":"idle","waiting":{"type":"可以合併","gate_id":null},"mr":{"url":"https://github.com/o/r/pull/9","state":"ready","head_sha":"abc","merged_at":null}}]' "MR 可以合併"
+nodrive '[{"slug":"u","section":"等待中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"drive_ended":"交回人"},"agent_status":"idle"}]' "drive 自己收工"
+nodrive '[{"slug":"u","section":"待處理","dispatch":'"$DN"',"agent_status":"idle","waiting":{"type":"report 待你決定","gate_id":null,"question":"q"},"mr":{"url":"https://github.com/o/r/pull/9","state":"ready","head_sha":"abc","merged_at":null}}]' "MR 可以合併、waiting 是 report 待你決定"
+# 已放掉 pane 的卡（collect 給 dispatch null）：不補 drive 也不重派（R1.10）
+printf '{"demo/u":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"released_at":"%s"}}' "$(ago 30)" > "$DISP"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":null,"agent_status":"unknown"}]'
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (drive|dispatch|stop)')" 0 "已放掉 pane 的卡不動：$(cat "$OPSX_FAKE_LOG")"
+# 停在 propose 的討論卡等協調者滿 15 分鐘也不重開（R1.10）
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle","notes":[{"text":"'"$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"'"}]}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (drive|dispatch|stop)')" 0 "討論卡等協調者不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$DISP" "$MEMO"
 kill "$live"
 
 # --- 派工照等級（priority-dispatch）---
@@ -850,6 +1033,21 @@ cards '[{"slug":"card-b"},{"slug":"card-a"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(dispatched)" "card-a
 card-b" "P1 依 milestone 順序：$(cat "$OPSX_FAKE_LOG")"
+
+# 同優先度時近完成優先（Scenario Outline，cap-by-in-progress-card D6）：只剩 1 個名額，q2 在 collect 排前面，站越後面越先派
+printf '1\n' > "$OPSX_STATE_DIR/max-working"
+near() { cards '[{"slug":"q2","stage":"'"$1"'"},{"slug":"q1","stage":"'"$2"'"}]'; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(dispatched)" "$3" "q2 $1、q1 $2 派 $3：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
+near explore apply q1
+near grill propose q1
+near grill grill q2
+near apply explore q2
+rm -f "$OPSX_STATE_DIR/max-working"
+# 優先度先於站別（反例）：P1 的 q1 在 apply、P0 的 card-p0 在 explore，先派 card-p0
+cards '[{"slug":"q1","stage":"apply"},{"slug":"card-p0","stage":"explore"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(dispatched)" "card-p0
+q1" "P0 的 explore 先於 P1 的 apply：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 
 # P0 不受每輪上限擋：七張 P1 加一張 P0，派 P0 與六張 P1，第七張記派滿
 cards '[{"slug":"q1"},{"slug":"q2"},{"slug":"q3"},{"slug":"q4"},{"slug":"q5"},{"slug":"q6"},{"slug":"q7"},{"slug":"card-p0"}]'
@@ -1370,8 +1568,9 @@ with open(agents_path, "w") as f:
     json.dump({"id": "cli:agent:list", "result": {"agents": list(agents.values()), "type": "agent_list"}}, f)
 PY
 }
-# held <slug> <agent_status> [pane]：派出去的卡，pane 預設 w1:<slug>
-held() { printf '{"slug":"%s","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"%s","drive_pid":null},"agent_status":"%s"}' "$1" "${3:-w1:$1}" "$2"; }
+# held <slug> <agent_status> [pane]：派出去的卡，pane 預設 w1:<slug>。drive 已收工（drive_ended），
+# 這輪不補 drive：補 drive 也算每輪派數，名額案例只數 pane
+held() { printf '{"slug":"%s","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"%s","drive_pid":null,"drive_ended":"已合併"},"agent_status":"%s"}' "$1" "${3:-w1:$1}" "$2"; }
 # held_n <n> <agent_status>：n 張 held 卡 h1…hn，各自一個 pane，結尾帶逗號
 held_n() { local i; for i in $(seq 1 "$1"); do printf '%s,' "$(held "h$i" "$2")"; done; }
 # full <名額> <上限>：log 記了這一輪數到的名額與上限
@@ -1544,7 +1743,7 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "上限 1、沒有 pane 派"
 # 這輪協調者自己答掉 gate 叫醒的 pane 照佔名額：上限 2，兩個 pane 停在可代答的 opsx decision gate，答完不派 q1
 printf '2\n' > "$MW"
-OWW='{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}'
+OWW='{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}'
 # wk <slug> <agent_status>：opsx-workflow 的卡，pane w1:<slug>，停在可代答的 gate
 wk() { printf '{"repo":"opsx-workflow","slug":"%s","section":"待處理","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:%s","drive_pid":null},"agent_status":"%s","waiting":%s}' "$1" "$1" "$2" "$OWW"; }
 cards "[$(wk wa1 blocked),$(wk wa2 idle),{\"slug\":\"q1\"}]"
@@ -2035,8 +2234,8 @@ mrj() { # <state> <stuck 的 JSON 值，absent 表示沒有這個欄位> [error 
   local s=',"stuck":'"$2"; [ "$2" = absent ] && s=""
   printf '{"url":"https://gitlab.example.com/a/b/-/merge_requests/9","state":"%s","head_sha":"%s","conditions":{"no_conflicts":true},"merged_at":null,"error":%s%s}' "$1" "${4:-abc}" "${3:-null}" "$s"
 }
-stk() { # <agent_status 的 JSON 值> <mr JSON> [dispatch JSON]：協調者在、輸入框空，跑一輪
-  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"${3:-$D}"',"agent_status":'"$1"',"mr":'"$2"'}]'
+stk() { # <agent_status 的 JSON 值> <mr JSON> [dispatch JSON，預設沒派出：派出去的卡先交回 agent，見下面「MR 卡住先交回」]：協調者在、輸入框空，跑一輪
+  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"${3:-null}"',"agent_status":'"$1"',"mr":'"$2"'}]'
   OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 }
 SESS_D='{"mode":"autopilot","agent":"claude","pane":"w1:p9","feature":"g","drive_pid":null}'
@@ -2137,6 +2336,81 @@ cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$SESS_D
 OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(stuck_n ' CI 紅')" 1 "session 的卡 pane 在做別張卡時照推：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
+
+# --- MR 卡住先交回卡的 agent（Scenario Outline，drive-hand-back-ci-conflict D2）：派出去、沒有 drive、agent 閒著，
+# CI 紅、衝突、要求修改先送 /babysit 給這張卡的 pane，交回滿 2 次才通知；draft、已關閉照舊通知 ---
+printf '{"demo/m":%s}' "$DN" > "$DISP"
+babysat() { count '^agent prompt m /opsx-workflow:babysit m$'; }
+hb() { printf '{"_handed_back":{"demo/m":{"%s":{"n":%s,"at":"%s"}}}}' "$1" "$2" "$(ago "$3")"; }   # <原因> <交回次數> <幾分鐘前>
+hand() { # <agent_status JSON> <state> <stuck> <memo JSON> <送 babysit 次數> <通知次數> <說明>
+  printf '%s' "$4" > "$MEMO"; stk "$1" "$(mrj "$2" "\"$3\"")" "$DN"
+  assert_eq "$(babysat) $(any_stuck)" "$5 $6" "$7：$(cat "$OPSX_FAKE_LOG")"
+}
+hand '"idle"' pipeline:failed "CI 紅" '{}' 1 0 "CI 紅、idle、交回 0 次：送 /babysit"
+assert_eq "$(jq -r '._handed_back["demo/m"]["CI 紅"].n' "$MEMO")" 1 "交回一次記 1：$(cat "$MEMO")"
+assert_eq "$(count '^opsx drive')" 0 "剛交回的卡同一輪不補 drive，pane 不收兩次：$(cat "$OPSX_FAKE_LOG")"
+hand '"done"' conflicts "衝突" "$(hb 衝突 1 11)" 1 0 "衝突、done、交回 1 次：送 /babysit"
+hand '"idle"' threads:2 "要求修改" '{}' 1 0 "要求修改、idle、交回 0 次：送 /babysit"
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11)" 0 1 "CI 紅、交回滿 2 次：通知"
+hand '"working"' pipeline:failed "CI 紅" '{}' 0 0 "CI 紅、agent 在修：不動"
+hand '"idle"' draft draft '{}' 0 1 "draft：通知"
+hand '"idle"' state:closed "已關閉" '{}' 0 1 "已關閉：通知"
+# 剛交回的 10 分鐘內不再送也不通知，第 2 次交回後也一樣先等（D13）；原因換了照樣合計（D46）
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 1 3)" 0 0 "交回 10 分鐘內：等 agent"
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 "第 2 次交回後 10 分鐘內：等 agent，不通知"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 0 1 "原因換成衝突：整張卡合計已交回 2 次，通知人（D46）"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 11)" 1 0 "原因換成衝突：合計交回 1 次，還能再交回一次"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 "換成衝突但 CI 紅 10 分鐘內剛交回：先等 agent"
+# 用量上限暫停中不交回（R3.2）：pane 沒額度，送了也白送，也不記次數
+rm -f "$MEMO"; printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"; printf 'ok\n' > "$AR"
+stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
+[ -n "$(memo_get _usage_limit resets_at)" ] || fail "這輪要是用量上限暫停中：$(cat "$MEMO")"
+assert_eq "$(babysat)" 0 "暫停中不交回：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(jq -r '._handed_back["demo/m"] // "none"' "$MEMO")" none "暫停中不記交回次數：$(cat "$MEMO")"
+# MR 卡在交回原因的卡歸 MR 卡住那條路（R3.3）：revive 不重開、不補 drive
+mrc() { # <agent_status JSON> <hold JSON> <memo JSON>
+  printf '%s' "$3" > "$MEMO"
+  cards '[{"slug":"m","section":"等待中","stage":"babysit","hold":'"$2"',"dispatch":'"$DN"',"agent_status":'"$1"',"mr":'"$(mrj pipeline:failed '"CI 紅"')"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+}
+mrc '"idle"' '"等協調者"' "$(jq -c --arg t "$(ago 15)" '._stuck = {"demo/m": $t}' <<< "$(hb 'CI 紅' 1 5)")"
+assert_eq "$(count '^opsx (dispatch|stop|drive)')" 0 "交回等待中不重開也不補 drive：$(cat "$OPSX_FAKE_LOG")"
+mrc '"working"' null '{}'
+assert_eq "$(count '^opsx drive')" 0 "agent 在修 MR 不補 drive：$(cat "$OPSX_FAKE_LOG")"
+mrc '"idle"' '"等協調者"' "$(hb 'CI 紅' 2 11)"
+assert_eq "$(any_stuck) $(count '^opsx (dispatch|drive)')" "1 0" "交回滿 2 次通知人、不補 drive 不重開：$(cat "$OPSX_FAKE_LOG")"
+# MR 卡在要人決定的原因（draft）也不重開、不補 drive，只通知人（D29）
+printf '%s' "$(jq -nc --arg t "$(ago 15)" '{_stuck: {"demo/m": $t}}')" > "$MEMO"
+cards '[{"slug":"m","section":"等待中","stage":"babysit","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle","mr":'"$(mrj draft '"draft"')"'}]'
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(any_stuck) $(count '^opsx (dispatch|stop|drive)')" "1 0" "MR 卡在 draft 只通知人、不重開不補 drive：$(cat "$OPSX_FAKE_LOG")"
+# 有 drive 在跑：babysit 是 drive 的事，照舊通知
+printf '{}' > "$MEMO"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":1}'
+assert_eq "$(babysat)" 0 "有 drive 不交回：$(cat "$OPSX_FAKE_LOG")"
+# 互動卡不交回（D12）：照舊通知人
+printf '{}' > "$MEMO"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "${DN/autopilot/interactive}"
+assert_eq "$(babysat) $(any_stuck)" "0 1" "互動卡不交回、通知人：$(cat "$OPSX_FAKE_LOG")"
+# CI 跑著不清交回紀錄，MR 可以合併才清
+printf '%s' "$(hb 'CI 紅' 1 3)" > "$MEMO"; stk '"idle"' "$(mrj pipeline:running null)" "$DN"
+assert_eq "$(jq -r '._handed_back["demo/m"]["CI 紅"].n' "$MEMO")" 1 "CI 跑著留著交回紀錄：$(cat "$MEMO")"
+stk '"idle"' "$(mrj ready null)" "$DN"
+assert_eq "$(jq -r '._handed_back["demo/m"] // "gone"' "$MEMO")" gone "MR 可以合併清掉交回紀錄：$(cat "$MEMO")"
+# 照真實順序：agent 一直推紅 commit（紅 → 跑 → 紅 → 跑 → 紅，每次換 sha），交回 2 次後通知人（R1.3）
+age_hb() { jq --arg t "$(ago 11)" '._handed_back["demo/m"] |= map_values(.at = $t)' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"; }
+rm -f "$MEMO"; : > "$FX/hb-seq"
+stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null abc)" "$DN"; babysat >> "$FX/hb-seq"; age_hb
+stk '"idle"' "$(mrj pipeline:running null null def)" "$DN"
+stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null def)" "$DN"; babysat >> "$FX/hb-seq"; age_hb
+stk '"idle"' "$(mrj pipeline:running null null ghi)" "$DN"
+stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null ghi)" "$DN"; babysat >> "$FX/hb-seq"; any_stuck >> "$FX/hb-seq"
+assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 0 1 " "一直推紅 commit：交回、交回、第三次通知人：$(cat "$MEMO")"
+# 衝突與 CI 紅交替（D46）：整張卡合計數，衝突 → CI 紅都交回，第三次（衝突）通知人
+rm -f "$MEMO"; : > "$FX/hb-seq"
+stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
+stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
+stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; any_stuck >> "$FX/hb-seq"
+assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 0 1 " "衝突與 CI 紅交替：合計交回 2 次，第三次通知人：$(cat "$MEMO")"
+rm -f "$MEMO" "$DISP"
 
 # --- 十分鐘內第二次掛掉才通知 ---
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
@@ -2664,7 +2938,7 @@ unset OPSX_TEST_REAL_GIT
 rm -f "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; printf '{}' > "$DISP"
 
 # --- 子 change 的 gate：卡的 waiting 只帶主 change 的，session 裡子 change 的 open gate 也要記 ?? 並通知一次，不代答 ---
-SUBW='{"type":"等待決定","needs":"run","gate_id":"eval-run-r1","question":"要在 sandbox 外跑 eval","recommended":"跑","options":["跑"]}'
+SUBW='{"type":"等待決定","mode":null,"needs":"run","gate_id":"eval-run-r1","question":"要在 sandbox 外跑 eval","recommended":"跑","options":["跑"]}'
 printf '%s' '{"repo_paths":{"demo":"'"$R"'"},"cards":[],"errors":[],"sessions":[{"repo":"demo","feature":"f","mains":[{"slug":"m1","subs":[{"slug":"s1","waiting":'"$SUBW"'},{"slug":"s2","waiting":null}]}]}]}' > "$OPSX_TEST_COLLECT_JSON"
 round || fail "子 change gate rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep -q 'demo/m1/s1 子 change 的 gate eval-run-r1' || fail "子 change 的 gate 要記 ??：$(cat "$LOG")"
@@ -2687,7 +2961,7 @@ pi lost "($CL | .argv) = [\"claude\",\"--resume\",\"abc\"]"
 pi two '.result.process_info.foreground_processes += [.result.process_info.foreground_processes[1]]'
 pi empty "($CL | .argv) = []"
 printf '{"result":{"type":"pane_process_info"}}' > "$FX/pi-bad.json"
-RA='{"slug":"ra","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null},"agent_status":"idle"}'
+RA='{"slug":"ra","section":"進行中","dispatch":'"$D"',"agent_status":"idle"}'
 ra() { cards "[${RA/\"idle\"/\"$1\"}]"; }   # ra <agent_status>
 relaunches() { count '^opsx relaunch'; }
 ecount() { grep -cE -- "$1" "$OPSX_FAKE_LOG" || true; }   # count 是 BRE，(a|b) 要用這個
@@ -3031,9 +3305,18 @@ owcards() {
 import json, sys
 demo, ow, ag, given, sessions = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), json.loads(sys.argv[5])
 base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "archived": False,
-        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
+        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "Agentory-AI": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]
+# 跟 collect 一樣，waiting 帶卡的派工模式
+for c in out:
+    if c["waiting"] is not None and "mode" not in c["waiting"]:
+        c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
+for s in sessions:
+    for m in s.get("mains") or []:
+        for sub in m.get("subs") or []:
+            if sub.get("waiting") and "mode" not in sub["waiting"]:
+                sub["waiting"]["mode"] = None
 print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "Agentory-AI": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
 PY
 }
@@ -3060,6 +3343,16 @@ round || fail "Agentory-AI 留給人 rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep -q 'gate g5' || fail "Agentory-AI 留給人的題記 ??：$(cat "$LOG")"
 assert_eq "$(count '^notification show')" 1 "Agentory-AI 留給人的題通知一次：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx answer')" 0 "Agentory-AI 沒有建議不代答：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+
+# 互動模式的 decision 交人（board-column-owners D7）：派出去的 interactive 卡，帶建議的決定題不代答，記 ?? 並通知，標題寫交人理由
+: > "$OPSX_FAKE_LOG"; : > "$LOG"
+owcards '[{"slug":"oi","dispatch":'"${D/autopilot/interactive}"',"agent_status":"idle","waiting":{"gate_id":"g6",'"$OWQ"'}}]'
+round || fail "互動模式 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx answer')" 0 "互動模式的決定題不代答：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'opsx-workflow/oi gate g6 是互動模式的卡的決定' || fail "互動模式的題記 ??：$(cat "$LOG")"
+assert_eq "$(count '^notification show')" 1 "互動模式的題通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -q '互動模式的決定' "$OPSX_FAKE_LOG" || fail "通知寫交人理由：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # 答不出去就通知人（反例）
@@ -3176,6 +3469,17 @@ bash "$OPSX_ROOT/bin/opsx" answer a --gate g4 --by coordinator --repo "$AG" -- "
   || fail "opsx answer g4 rc: $(cat "$FX/answer-out")"
 ready_round '代決：g4 要等嗎？ → 繼續等'
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# lead 依 rules.md 用真的 opsx answer 答掉的題也列，答案保留「依使用者既定規則：」讓人分得出來（D21）
+printf '## g5\ntype: decision\nstatus: open\n問題: 衝突先修還是先等？\n建議: 先修\n' >> "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g5 --repo "$AG" -- "依使用者既定規則：衝突先修" > "$FX/answer-out" 2>&1 \
+  || fail "opsx answer g5 rc: $(cat "$FX/answer-out")"
+ready_round '代決：g5 衝突先修還是先等？ → 依使用者既定規則：衝突先修'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# grill 或 agent 用 opsx log 記的「依使用者既定規則：」列不是 gate，證據欄不是 gate id，不收（D25）
+bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者既定規則：衝突先修" "grill.md D3" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv"
 # 邊界場景：使用者自己答的、協調者的其他紀錄、沒有 decisions.tsv 都是無
 printf '%s\t你\t已決定\t用 A\tg1\n' "$TS" > "$AGD/decisions.tsv"
 ready_round '代決：無'
