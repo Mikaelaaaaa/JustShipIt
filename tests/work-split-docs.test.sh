@@ -24,10 +24,29 @@ done
 
 # --- Scenario（me-20261122-1148 specs/work-split）：什麼時候拆 段寫明 D5 只決定要不要拆，預設一張主 change 加子 change ---
 WHEN="$FX/when"; awk '/^## 什麼時候拆/{f=1;next} /^## /{f=0} f' "$DOC" > "$WHEN"
-for k in '只決定要不要拆' '一張主 change 加子 change' '同時能獨立上線、又必須分開審' '不當子 change' '已經有 subs/ 或列在母卡 split_into 的主 change 不再拆' '建議 行也不寫'; do
+for k in '只決定要不要拆' '一張主 change 加子 change' '同時能獨立上線、又必須分開審' '不當子 change' '已經有 subs/、自己有非空的 split_into 或 split_off，或列在母卡 split_into 或 split_off 的主 change 不再拆' '建議 行也不寫'; do
   grep -qF -- "$k" "$WHEN" || fail "什麼時候拆 段沒有 $k"
 done
 ! grep -qF 'D5 改看每個子 change' "$WHEN" || fail "沒有步驟會對子 change 跑 D5"
+
+# --- Scenario（split-keep-original-main specs/work-split）：拆工文件寫原卡留作主 change ---
+CONFIRM="$FX/confirm"; awk '/^## 確認一次/{f=1;next} /^## /{f=0} f' "$DOC" > "$CONFIRM"
+SHELLS="$FX/shells"; awk '/^## 殼的位置/{f=1;next} /^## /{f=0} f' "$DOC" > "$SHELLS"
+for k in '原卡就是主 change' 'openspec/changes/<原卡>/subs/<子>/' '`split_off: <新主1>, <新主2>`' '寫好它那塊的 explore.md'; do
+  grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 $k"
+done
+grep -qF -- '原卡就是主 change' "$SHELLS" || fail "殼的位置 段沒寫原卡就是主 change"
+for k in '原卡的 explore.md 不含拆到新主卡那塊' '抄進新主卡自己的已知段' '（取自母卡 <原卡> 的 explore）' 'skip：<原因>（母卡 <原卡>）' 'opsx split-out <原卡> <id>' 'opsx merge-card'; do
+  grep -qF -- "$k" "$CONFIRM" || fail "確認一次 段沒有 ${k}（R1.1／R3.1–R3.3）"
+done
+! grep -qF '搬進新主卡的 inbox.md' "$CONFIRM" || fail "併入段不能手搬（R3.1）"
+! grep -qF '不可以寫 skip' "$CONFIRM" || fail "母卡 skip 的步驟照抄 skip（R3.3）"
+
+# --- Scenario：拆工文件不再叫原卡變 split（反例）：split_into 只留在舊卡的說明 ---
+! grep -qF '原來的大卡 inbox frontmatter 加 `split_into' "$DOC" || fail "確認一次 段還叫原卡寫 split_into"
+! grep -qF '這張卡的 stage 從此是 `split`' "$DOC" || fail "確認一次 段還叫原卡停在 split"
+grep -F 'split_into' "$CONFIRM" | grep -qF '舊卡' || fail "確認一次 段提到 split_into 時要寫成舊卡的讀法"
+grep -F 'split_into' "$CONFIRM" | grep -vqF '舊卡' && fail "確認一次 段有一行提到 split_into 卻不是講舊卡"
 
 # --- Scenario：README 與需求檔有連結 ---
 for f in README.md docs/rewrite-requirements-pstack-grill.md; do
