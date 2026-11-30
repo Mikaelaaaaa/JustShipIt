@@ -63,8 +63,8 @@ assert_grep "the tests of the files this branch changes against \`<remote>/main\
 assert_not_grep "the files the merge or fix touched" "$FX/step5"
 # 檔案對到測試照 apply 挑測試的做法（D15）
 assert_grep "where a test belongs to a file when tasks.md names it or its file name or content mentions that file's path, as apply picks related tests" "$FX/step5"
-# typecheck 照 apply Test agent 的觸發與找法，script 名要正好是 typecheck；找不到才對動到的套件與依賴它們的套件跑 tsc，最後才 build（D16、D17）
-assert_grep "the typecheck runs when its rules trigger it, with the command it finds (only a script named exactly \`typecheck\` counts, not a \`typecheck:\*\` script), else \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the build" "$FX/step5"
+# typecheck 照 apply Test agent 的觸發與找法，script 名要正好是 typecheck；找不到時只在有 tsconfig.json 的 repo 對動到的套件與依賴它們的套件跑 tsc，再退 build（D16、D17、D21）
+assert_grep "the typecheck runs when its rules trigger it, with the command it finds (only a script named exactly \`typecheck\` counts, not a \`typecheck:\*\` script), else, only in a repo with a \`tsconfig.json\`, \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the build there" "$FX/step5"
 assert_not_grep "the typecheck command the repo's CLAUDE.md names" "$FX/step5"
 # 沒 CI 的全套也跑同一條 typecheck（D17）
 assert_grep "without CI, run the full suite and that typecheck" "$FX/step5"
@@ -78,13 +78,16 @@ assert_grep "When a pre-push check cannot run here (dontAsk denies it, the sandb
 assert_grep "gate with \`needs: run\` and \`by: coordinator\` for each check that cannot run, whose 建議 is that one command, the worktree's absolute path and the full output of \`git rev-parse HEAD\`, keep the unpushed commits local, and stop" "$FX/step5"
 # 回 exit 0 只算那一項綠、只在 HEAD 沒動時算；其他檢查照跑（R4.1、R4.2）
 assert_grep "When such a gate comes back answered with exit 0 and HEAD is still the sha it names, that check counts as green without running it again; run the pre-push checks not yet run and push only when all are green" "$FX/step5"
-assert_grep "When HEAD has moved since (another merge of main, a step-8 commit), that answer does not count: run the checks again, or write a new gate" "$FX/step5"
+# HEAD 動過時任何回覆都不算，不只 exit 0（D19）
+assert_grep "When HEAD has moved since (another merge of main, a step-8 commit), no answer counts, whatever it carries: run the checks again, or write a new gate" "$FX/step5"
+assert_not_grep "that answer does not count" "$FX/step5"
 assert_not_grep "the check is green: push without running it again" "$FX/step5"
 # 協調者代跑沒過、回的是編譯輸出：照型別錯處理（D12）
 assert_grep "When it comes back with the compiler's output instead, handle that output as a red typecheck or build below" "$FX/step5"
 # 貼回測試失敗輸出照紅的測試處理；只有 exit 非 0 沒輸出：那一項不算綠，重跑一次拿輸出，跑不了再開 gate 要輸出（D18）
 assert_grep "When it comes back with a failing test's output, handle it as a red test below" "$FX/step5"
-assert_grep "When it comes back with a non-zero exit and no output, that check is not green: run it once more here to get the output, and when it still cannot run, write a new gate that asks for the output" "$FX/step5"
+# 輸出不是編譯錯也不是測試失敗（command not found、EPERM）時照沒附輸出處理（D20）
+assert_grep "When it comes back with a non-zero exit and no output, or with an output that is neither a compiler error nor a failing test (\`command not found\` or EPERM, say), that check is not green: run it once more here to get the output, and when it still cannot run, write a new gate that asks for the output or names the error" "$FX/step5"
 # 型別錯一律照 apply Test agent 的規則逐個跟 main 比對，取代 D9、D13 的分檔判法（D17）
 assert_not_grep "without running anything on \`<remote>/main\`" "$FX/step5"
 assert_not_grep "neither side touched" "$FX/step5"
