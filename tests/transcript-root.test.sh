@@ -30,6 +30,9 @@ has '`projects/*/`' "$AUD"
 has 'Paths table' "$P1"
 has '../../references/harness-claude-code.md' "$P1"
 lacks 'changed to `-`' "$P1"
+lacks 'the slug is' "$P1"
+lacks '-Users-you-' "$P1"
+! grep -qE '(changed|replaced|converted) (to|with|by) .-.' "$P1" || fail "pickup 步 1 還有 slug 換字規則：$(cat "$P1")"
 
 # UPSTREAM.md 的 show-me-your-work 列跟著寫新路徑
 U="$FX/upstream-show-me"
