@@ -68,7 +68,11 @@ import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import chain, jsonfile
 d = jsonfile.load(sys.argv[1]); me = os.environ["OPSX_KEY"]; slug = os.environ["OPSX_SLUG"]; feature = os.environ["OPSX_FEATURE"]
 mine = d.get(me)
-if mine and (chain.session_alive(mine) if feature else mine.get("mode") != "stopped"):
+# opsx release 放掉、pane 還沒收：同一棵 worktree 不能再開第二個 pane
+if mine and mine.get("mode") != "stopped" and chain.released_waiting(mine):
+    sys.exit("dispatch: %s 已放掉（%s），pane %s 還沒收，等 reap 收 pane 再派" % (me, mine["released_at"], mine.get("pane")))
+# 單卡條目只有人停的、或放掉且 pane 已收的可以重派；feature session 看 pane 活不活
+if mine and (chain.session_alive(mine) if feature else mine.get("mode") != "stopped" and not chain.released_done(mine)):
     sys.exit("dispatch: %s 已經派出去了，在 %s · %s · %s（%s 起）。要換人先 opsx stop %s" % (me, mine.get("workspace"), mine.get("tab"), mine.get("pane"), mine.get("started_at"), me.split("/", 1)[1]))
 members = {k for k, v in d.items() if feature and k.startswith(me.split("/", 1)[0] + "/") and v.get("via") == "@" + feature}
 clash = [k for k, v in d.items() if k != me and k not in members and v.get("mode") != "stopped" and (v.get("herdr_name") or k.split("/", 1)[1]) not in (v.get("handed_to") or []) and (v.get("herdr_name") or k.split("/", 1)[1]) == slug]
@@ -280,8 +284,9 @@ install_deps() { # <worktree> <標記檔>：裝不起來不擋派工，原因寫
   printf 'pnpm install 沒跑完（dispatch 在安裝途中被停）\n' > "$mark"
   say "dispatch: 在 $wt 跑 pnpm install --frozen-lockfile"
   # --frozen-lockfile：鎖檔對不上就失敗，不讓新分支一開就有改過的 pnpm-lock.yaml
+  # 在 worktree 裡跑而不用 --dir：corepack 依工作目錄的 packageManager 選 pnpm 版本，不看 --dir
   # shortcut: 沒有時限，registry 卡住時 dispatch 跟著等、coordinate 那一輪也停住；量到最大的 pnpm repo 實際要裝幾秒，或 coordinate 真的被卡過一輪，就加 timeout，逾時照 install 失敗開 gate
-  if out="$(pnpm --dir "$wt" install --frozen-lockfile < /dev/null 2>&1)"; then rm -f "$mark"; say "dispatch: 依賴裝好了"; return 0; fi
+  if out="$(cd "$wt" && pnpm install --frozen-lockfile < /dev/null 2>&1)"; then rm -f "$mark"; say "dispatch: 依賴裝好了"; return 0; fi
   # \r 也換掉：看板用 Python 讀 gates.md 時把 \r 當換行，依賴的安裝腳本印的字會變成假的 gate 欄位
   out="$(printf '%s\n' "$out" | tail -10 | tr '\r\n' '  ')"
   say "dispatch: pnpm install 失敗，派出去後在卡上開 gate：$out"
@@ -325,8 +330,8 @@ def put(d):
     for k in ("workspace", "workspace_id", "tab", "pane", "worktree", "agent", "model", "mode"):
         e[k] = s[k]
     e["started_at"] = os.environ["OPSX_AT"]
-    e.pop("stopped_at", None)
-    e.pop("pane_closed_at", None)
+    for k in ("stopped_at", "pane_closed_at", "released_at", "reaped_at"):
+        e.pop(k, None)
 jsonfile.update(sys.argv[1], put)
 PY
   log_row "$d" 你 已指派 "交回 session ${feature}，送 [${slug}] /opsx-workflow:${first} ${slug}" "session ${feature}"

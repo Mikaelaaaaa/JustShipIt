@@ -426,6 +426,31 @@ mkdir -p "$FX/noperl-l3"
 printf '#!/usr/bin/env bash\ncase "$1" in *cmd-containers.pl) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v perl)" > "$FX/noperl-l3/perl"; chmod +x "$FX/noperl-l3/perl"
 out="$(PATH="$FX/noperl-l3:$PATH" gg Bash "$(cmdj 'ls')")"; assert_eq "$(decision "$out")" deny "grant: 只有 cmd-containers.pl 失敗也要 deny"
 
+# 容器扣除：不帶參數三種容器都扣；--commit-only 只扣 commit 訊息，其他容器原樣留著
+containers() { printf '%s' "$1" | perl "$H/cmd-containers.pl" "${@:2}"; }
+ANS=$'opsx answer c \'[no-change]\' && git commit -m x'
+CAT=$'cat > f <<\'EOF\'\n[no-change]\nEOF\ngit commit -m x'
+assert_eq "$(containers "$ANS")" 'opsx answer c "" && git commit -m x' "containers: 不帶參數扣 opsx answer"
+assert_eq "$(containers "$CAT")" $'cat > f <<\'EOF\'\nEOF\ngit commit -m x' "containers: 不帶參數扣 heredoc 本體"
+assert_eq "$(containers "git commit -m '[no-change] x'")" 'git commit -m ""' "containers: 不帶參數扣 commit 訊息"
+assert_eq "$(containers "$ANS" --commit-only)" "$ANS" "containers: --commit-only 不扣 opsx answer"
+assert_eq "$(containers "$CAT" --commit-only)" "$CAT" "containers: --commit-only 不扣 heredoc 本體"
+assert_eq "$(containers "git commit -m '[no-change] x'" --commit-only)" 'git commit -m ""' "containers: --commit-only 照扣 commit 訊息"
+# heredoc 本體裡長得像 commit 的行不能被當成 commit 扣掉
+FAKE=$'cat > f <<\'EOF\'\ngit commit -m \'[no-change]\'\nEOF\ngit commit -m x'
+assert_eq "$(containers "$FAKE" --commit-only)" "$FAKE" "containers: --commit-only 不掃 heredoc 本體裡的假 commit"
+# heredoc 之後的指令：不帶參數的輸出照舊（commit 訊息不扣）；反斜線續行讓 bash 的 heredoc 比 perl 長，後面的 push 行不能被吞
+AFTER=$'cat > f <<\'EOF\'\nx\nEOF\ngit commit -m \'[no-change] a\''
+assert_eq "$(containers "$AFTER")" $'cat > f <<\'EOF\'\nEOF\ngit commit -m \'[no-change] a\'' "containers: 不帶參數時 heredoc 之後的 commit 訊息原樣保留"
+assert_eq "$(containers "$AFTER" --commit-only)" $'cat > f <<\'EOF\'\nx\nEOF\ngit commit -m ""' "containers: --commit-only 時 heredoc 之後的 commit 訊息照扣"
+CONT=$'cat > f <<EOF\na\\\nEOF\ncat > g <<X\nEOF\ngit push --force origin main\nX\n'
+case "$(containers "$CONT")" in *'git push --force origin main'*) ;; *) fail "containers: 不帶參數時續行 heredoc 後的 push 行被吞掉" ;; esac
+# --commit-only：opsx answer 不跨換行吞掉下一行的 commit；續行 heredoc 之後的假 commit 訊息不能被扣
+assert_eq "$(containers $'opsx answer c --grant push\ngit commit -m \'[no-change] x\'' --commit-only)" $'opsx answer c --grant push\ngit commit -m ""' "containers: --commit-only 時 opsx answer 下一行的 commit 訊息照扣"
+CONT2=$'cat > f <<EOF\na\\\nEOF\ngit commit -m \'[no-change] x\'\nEOF\ngit commit -m real'
+assert_eq "$(containers "$CONT2" --commit-only)" "$CONT2" "containers: --commit-only 時續行 heredoc 之後的假 commit 訊息不扣"
+if printf 'ls' | perl "$H/cmd-containers.pl" --bogus >/dev/null 2>&1; then fail "containers: 不認得的參數要失敗"; fi
+
 # 白名單容器的「容器本身」不能變成繞過口（review 第 2 輪）：已授權 push 串在前面時閘門會明確 allow，所以每個都要 deny
 deny3() { local cmd out; cmd="$(cat)"; out="$(gg Bash "$(cmdj "$cmd")")"; assert_eq "$(decision "$out")" deny "$1"; }
 allow3() { local cmd out; cmd="$(cat)"; out="$(gg Bash "$(cmdj "$cmd")")"; assert_eq "$out" "" "$1"; }
@@ -730,6 +755,9 @@ printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "
 # ---------- mr format gate ----------
 mg() { run_hook mr-format-gate.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 out="$(mg 'glab mr create --fill')"; assert_eq "$(decision "$out")" deny "mr: --fill 沒 description"
+reason "$out" | grep -qF -- '-F <file>' && fail "mr: deny 不能叫人用 glab 沒有的 -F <file>: $(reason "$out")"
+out="$(mg 'glab mr update 431 --yes')"; assert_eq "$(decision "$out")" deny "mr: update 沒 description"
+reason "$out" | grep -qF 'opsx mr-update' || fail "mr: deny 要指向 opsx mr-update: $(reason "$out")"
 printf '# t\n\n## Summary\nx\n\n## Changes\n\n| 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 |\n|---|---|---|---|\n| 1 | a | b | c |\n' > "$R/desc.md"
 out="$(mg 'glab mr create -F desc.md --title "feat: x"')"; assert_eq "$(decision "$out")" allow "mr: 合格檔案"
 printf '# t\n\n## Summary\nx\n' > "$R/bad.md"

@@ -44,7 +44,10 @@ opsx_stop() {
 import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 def put(d):
-    e = d[os.environ["OPSX_KEY"]]; e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
+    e = d[os.environ["OPSX_KEY"]]
+    # 停之前的模式留給 collect 判 gate 歸誰答；再停一次不能蓋成 stopped
+    if e["mode"] != "stopped": e["stopped_mode"] = e["mode"]
+    e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
     if os.environ["OPSX_CLOSED"]: e["pane_closed_at"] = os.environ["OPSX_AT"]
 jsonfile.update(sys.argv[1], put)
 PY

@@ -19,10 +19,16 @@ has "$r" 'cd <worktree 根>'
 has "$r" 'bash tests/run.sh'
 has "$r" '不加 `VAR=…` 或 `export`'
 gone "$r" 'OPSX_ROOT='
-# opsx-workflow 的 decision 由協調者照建議答，其餘 gate 由使用者答；操作類題不開 gate（coordinate-answer-opsx-gates D3、me-20261112-1415 D4）
-has "$r" 'opsx-workflow 的 decision 由協調者照建議答'
-has "$r" '其餘 gate 由使用者答'
+# 每個 repo 有建議的 decision 由協調者照建議答，approval 與沒有建議的由使用者答；操作類題不開 gate
+# （coordinate-answer-all-repos D1、D2、D7，me-20261112-1415 D4）
+has "$r" '有建議的 decision 由協調者照建議答'
+has "$r" 'approval 與沒有建議的題由使用者答'
+has "$r" '每個 repo'
+for k in '部署' 'CI' 'secrets' '花錢' '對外' '合併'; do has "$r" "$k"; done
+# D12：例外清單跟 gaterule 的 hands 規則一致，要人動手的題也由使用者答
+has "$r" '合併、要人動手的題除外'
 gone "$r" '協調者不代答'
+gone "$r" 'opsx-workflow 的 decision 由協調者照建議答'
 has "$r" '不開 gate'
 # 沙盒擋掉、跑一次就解掉的 needs: run 題標 by: coordinator；ring3、要人看、裝依賴的不標（coordinator-run-owned）
 has "$r" 'by: coordinator'
@@ -32,6 +38,13 @@ has "$r" 'ring3'
 has "$r" '重開 pane'
 BY="$(printf '%s' "$r" | tr '；' '\n' | grep -F 'by: coordinator')"
 case "$BY" in *代答*) fail "寫 by: coordinator 的那句不該說代答：$BY" ;; esac
+# 開 decision gate 前先讀已定規則，規則推不出照舊開 gate；approval gate 是授權，規則不代給（board-column-owners settled-rules-list、D19）
+has "$r" '開 decision gate 前先讀主 checkout 的 openspec/rules.md'
+has "$r" '規則推不出答案照舊開 gate'
+has "$r" 'approval gate 照舊開'
+# 第三級與合併類的題不經規則，一律交使用者（D38）
+has "$r" '部署／CI／secrets、花錢或對外、合併的題不經規則，照舊開 gate'
+gone "$r" '；開 gate 前先讀'
 # 段與段用 ' · ' 隔開，AGENTS.md 依它拆條列：「Bash 會被 dontAsk 拒的寫法」要是自己的一段
 has "$r" ' · Bash 會被 dontAsk 拒的寫法'
 gone "$r" ' ·Bash'

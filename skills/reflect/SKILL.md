@@ -14,13 +14,35 @@ Invoke when the user says "reflect" or "/reflect". Skip when the conversation is
 
 ## 1. Locate the active transcript
 
-Before fanning out, find this conversation's transcript under `~/.claude/projects/<slug>/`, where the slug is the workspace path with each `/` and `.` changed to `-` (see the Paths table in the adapter). Do not glob across `~/.claude/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
+Before fanning out, find this conversation's transcript under `$CLAUDE_CONFIG_DIR/projects/<slug>/` (`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set), where the slug is the workspace path with each `/` and `.` changed to `-` (see the Paths table in the adapter). Do not glob across `projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
 
 ```bash
-ls -t ~/.claude/projects/<slug>/*.jsonl ~/.claude/projects/<slug>/*/subagents/*.jsonl 2>/dev/null | head -10
+ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*/subagents/*.jsonl 2>/dev/null | head -10
 ```
 
-That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. For each candidate, read the first JSONL line. Take the file whose `message.content[0].text` contains the conversation's opening user prompt. If none matches, pass a tight digest of the session instead.
+That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. For each candidate, read the first JSONL line. Take the file whose `message.content[0].text` contains the conversation's opening user prompt. When Read can open it, pass that file to the reviewers.
+
+When Read refuses the transcript because it is too large, extract it mechanically first: the command below keeps the text, each tool call's name and a trimmed input, and a trimmed head of each tool result, which the reviewers need to tell which skills the session used. The 400- and 300-character cuts are enough for the reviewers to see which skill or tool ran and whether it failed. Thinking blocks are dropped, because they are often longer than the conversation itself and would push the extracted file past the 2 MB limit below. Lines that are not valid JSON, such as a half line left by a killed session, are skipped. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Fill in every placeholder (`<path>`, `<session>`, `<size>` and `<absolute tmp dir>`) before you write the gate or the script. `<absolute tmp dir>` is the absolute value of your own `$TMPDIR` (for example `/tmp/claude-502`): whoever runs the command may have a different `$TMPDIR`, and you read back exactly that path.
+
+When this pane works a card (the router line carries `autopilot：`), write this gate in the card's `gates.md`. Without a card, write the same command to `~/.local/state/opsx/reflect-extract.sh` with the Write tool and hand the user `! sh ~/.local/state/opsx/reflect-extract.sh`. A long command pasted into the prompt wraps, and a wrap before `>` leaves an empty file.
+
+```
+## reflect-extract
+type: decision
+status: open
+needs: run
+by: coordinator
+問題: transcript 太大，Read 讀不動，照建議抽出對話內容嗎？跑完把指令輸出（含 EXTRACT_OK）貼進回答
+已確認: transcript 在 <path>，<size> bytes
+選項: 照建議跑抽取 (Recommended) | 不跑，改用被審 agent 自述摘要
+建議: jq -c -R 'fromjson? | select(.type=="user" or .type=="assistant") | {t: .type, c: ((.message.content // "") | if type=="string" then . else ([.[] | if .type=="text" then .text elif .type=="tool_use" then "[tool] \(.name) \(.input | tostring | .[0:400])" elif .type=="tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | tostring | .[0:300])" else empty end] | join("\n")) end)} | select(.c != "")' "<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRACT_OK
+風險: 抽出的檔超過 2 MB 時不讀，改用自述摘要
+預設: reflect 停在這裡等，不歸檔
+```
+
+In autopilot (archive's long-card reflect), stop and wait for that gate's answer; without a card, stop and wait for the user to say whether they ran the command. Do not run the reviewers on a summary first. Once the gate is answered or the user has run the command, Read `<absolute tmp dir>/<session>-text.jsonl` in parts with `offset` and `limit` and pass that file to the reviewers.
+
+Only when the transcript cannot be used (no candidate matches the opening prompt, the gate is answered 不跑, the user does not run the command, the command fails, the reply (with a card, the gate's answer) shows no `EXTRACT_OK`, the extracted file is missing or empty, or it is larger than 2 MB), have the reviewed agent write a tight digest of the session instead, and open both the reviewers' input and the reflect result with `摘要來源：被審 agent 自述，未對照 transcript`.
 
 ## 2. Spawn three reviewers in parallel
 

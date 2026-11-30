@@ -351,6 +351,57 @@ init_repo() {
     say "init: openspec/ 寫進 $common/info/exclude"
   fi
 
+  # git 端 commit 閘門：git 2.54 以下只跑 hooks 目錄裡的 hook 檔，所以裝檔案；
+  # 位置已屬於別人（如 husky）時才改寫 git 設定 hook.opsx.*。git 用 shell 跑 command，路徑要包引號
+  # hook 檔含本機絕對路徑，只放進 .git 底下：放在工作區會被 commit 給別人，放在全域目錄會改到每個 repo
+  # 相對路徑的 core.hooksPath 由 git 在每個 worktree 各自解析，從這裡算出的位置對 linked worktree 不成立，所以不算
+  local hook_cmd="bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'"
+  local hooks_dir=""
+  case "$(git -C "$top" config --get core.hooksPath)" in
+    ""|/*|"~"*) hooks_dir="$(git -C "$top" rev-parse --path-format=absolute --git-path hooks)" ;;
+  esac
+  local slot="$hooks_dir/prepare-commit-msg"
+  local taken="$slot 已被別的 hook 佔住，或 hooks 目錄不在 $common 底下"
+  [ -n "$hooks_dir" ] || taken="core.hooksPath 是相對路徑，每個 worktree 各自解析"
+  local content; content="$(printf '#!/bin/sh\n# opsx git-prepare-commit-msg\nexec %s "$@"' "$hook_cmd")"
+  # symlink（含懸空的）也算被佔：寫進去會落到它指的地方
+  if [ -z "$hooks_dir" ] || [ "${hooks_dir#"$common"/}" = "$hooks_dir" ] || [ -L "$slot" ] \
+    || { [ -e "$slot" ] && ! grep -qxF '# opsx git-prepare-commit-msg' "$slot"; }; then
+    if [ "$(git -C "$top" config --get hook.opsx.event)" = prepare-commit-msg ] && [ "$(git -C "$top" config --get hook.opsx.command)" = "$hook_cmd" ]; then
+      say "init: hook.opsx 已有"
+    else
+      git -C "$top" config hook.opsx.event prepare-commit-msg
+      git -C "$top" config hook.opsx.command "$hook_cmd"
+      say "init: git 端 commit 閘門寫進 git 設定（hook.opsx.event、hook.opsx.command）"
+    fi
+    warn "init: ${taken}，閘門改寫進 git 設定 hook.opsx.*；git 2.54 以下不會跑"
+  else
+    mkdir -p "$hooks_dir" 2>/dev/null || die "init: 建不了 git hooks 目錄 ${hooks_dir}"
+    if [ -e "$slot" ] && [ "$(cat "$slot")" = "$content" ]; then
+      say "init: git 端 commit 閘門已有（${slot}）"
+      if [ ! -x "$slot" ]; then
+        chmod +x "$slot" || die "init: 補不上 git 端 commit 閘門 hook 檔的執行權限 ${slot}"
+        say "init: 補上 $slot 的執行權限"
+      fi
+    else
+      # 2>/dev/null 要放在 > 前面，重導向本身失敗時的 bash 錯誤才會被吞掉，只留 die 的訊息
+      printf '%s\n' "$content" 2>/dev/null > "$slot" || die "init: 寫不進 git 端 commit 閘門 hook 檔 ${slot}（沒有寫入權限）"
+      chmod +x "$slot" || die "init: 寫不進 git 端 commit 閘門 hook 檔 ${slot}（chmod +x 失敗）"
+      say "init: git 端 commit 閘門裝進 $slot"
+    fi
+    # 只動 local 的這兩個 key：全域的 hook.opsx 不歸這個 repo 管，同一節裡使用者自己的 key 也留著
+    local key
+    for key in event command; do
+      if [ -n "$(git -C "$top" config --local --get-all "hook.opsx.$key")" ]; then
+        git -C "$top" config --local --unset-all "hook.opsx.$key"
+        say "init: 移除舊的 git 設定 hook.opsx.${key}（閘門改由 hook 檔負責）"
+      fi
+    done
+    if [ -n "$(git -C "$top" config --get-all hook.opsx.event)" ]; then
+      warn "init: 別的層級（全域或 system）還有 hook.opsx 設定，git 2.54 以上閘門會跑兩次；用 git config --show-origin --get-regexp '^hook\\.opsx\\.' 查來源後自己刪"
+    fi
+  fi
+
   register_source "$top" "$name"
   register_orca "$top" "$name"
   merge_claude_settings "$OPSX_PY" --add-dir "$top"
