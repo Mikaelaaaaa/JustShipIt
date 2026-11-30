@@ -162,7 +162,7 @@ PY
   # 名額在開 worktree 之前數：帶 --queue 而名額已滿時不開 worktree 與 pane。上面會拒絕的派工不碰 herdr
   # coordinate 會不會派這張，在名額檢查之前判：名額檢查自己崩掉時也要分得出來
   local slots_rc=0 never=""
-  if [ -n "$queue" ]; then never="$(never_dispatched "$d" "$repo/$slug" "$note" "$(stage_name "$top" "$slug")")" || die "dispatch: 判不出 coordinate 會不會派 $slug（上面是原因）"; fi
+  if [ -n "$queue" ]; then never="$(never_dispatched "$d" "$repo/$slug" "$note" "$(stage_name "$top" "$slug")")" || die "dispatch: 判不出 coordinate 會不會派 ${slug}（上面是原因）"; fi
   check_slots "$slug" "$queue" "$never" || slots_rc=$?
   # 名額檢查本身壞掉（上面是它的 stderr）也是數不出名額：帶 --queue 當成已滿，沒帶照派
   if [ "$slots_rc" != 0 ] && [ "$slots_rc" != 3 ] && [ "$slots_rc" != 4 ] && [ -n "$queue" ]; then
