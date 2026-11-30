@@ -645,6 +645,7 @@ cp "$R6/openspec/workplan.yaml" "$FX/wp-d5.saved"
 cat > "$R6/openspec/workplan.yaml" <<'EOF'
 features:
   - name: f9
+    depends-on: [a]
     prs:
       - name: m1
         branch: fix/m1/mikaela
@@ -671,9 +672,17 @@ EOF
 mkdir -p "$R6/openspec/changes/y1"; printf '## 一句話\n\ny1\n' > "$R6/openspec/changes/y1/inbox.md"
 printf -- '---\nsplit_off: y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
 out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "change 名 y1：$(cat "$FX/err")"
-assert_eq "$out" "$(printf 'y1\tm1')" "PR p9 底下的 change y1 算在 workplan，依賴取 p9 的 m1"
+assert_eq "$out" "$(printf 'p9\tm1,a')" "PR p9 底下的 change y1 換成 p9 印，依賴取 p9 的 m1 與 feature f9 的 a（D5、D7）"
 if grep -qF "workplan 沒有 y1" "$FX/err"; then fail "y1 在 workplan 的 p9 底下，不該警告"; fi
-rm -rf "$R6/openspec/changes/y1"
+printf -- '---\nsplit_off: p9, y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$out" "$(printf 'p9\tm1,a')" "p9 和它底下的 y1 只印一行 p9（D7）"
+printf '{"split/p9":{"mode":"autopilot","pane":"w5:pX"}}' > "$J"
+printf -- '---\nsplit_off: y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$out" "" "p9 有活條目，寫 y1 也不印（D7）"
+printf '{}' > "$J"
+mkdir -p "$R6/openspec/changes/p9"; : > "$R6/openspec/changes/p9/tasks.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$out" "" "p9 有 tasks.md，寫 y1 也不印（D7）"
+rm -rf "$R6/openspec/changes/p9" "$R6/openspec/changes/y1"
 mkdir -p "$R6/openspec/changes/archive/2026-11-01-x2"
 printf 'schema: opsx\n' > "$R6/openspec/changes/archive/2026-11-01-x2/.openspec.yaml"
 printf -- '---\nsplit_off: x2\n---\n' > "$R6/openspec/changes/c/inbox.md"
