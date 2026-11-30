@@ -26,7 +26,7 @@ health() { # healthz 回 app opsx-board 時印它的 pid，沒回 pid 的舊版�
   python3 -I -c '
 import http.client, json, sys, urllib.request
 try:
-    with urllib.request.urlopen(sys.argv[1], timeout=1) as r:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(sys.argv[1], timeout=1) as r:
         d = json.load(r)
 except (OSError, ValueError, http.client.HTTPException):
     sys.exit(0)

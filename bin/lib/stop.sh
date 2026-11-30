@@ -87,7 +87,7 @@ stop_board() {
 board_pid_is_ours() {
   local body rc=0
   [[ "$2" =~ ^[0-9]+$ ]] || return 1
-  body="$(curl -sf --max-time 1 "http://127.0.0.1:$1/healthz" 2>/dev/null)" || rc=$?
+  body="$(curl -sf --noproxy '*' --max-time 1 "http://127.0.0.1:$1/healthz" 2>/dev/null)" || rc=$?
   case "$rc" in 0) ;; 28|127) return 2 ;; *) return 1 ;; esac
   grep -q '"app": *"opsx-board"' <<<"$body" && grep -Eq "\"pid\": *$2[,}]" <<<"$body"
 }

@@ -244,6 +244,16 @@ sleep 0.3; kill -0 "$mute" 2>/dev/null || fail "healthz 逾時時 stop --board �
 assert_file "$OPSX_STATE_DIR/board-$port9.pid"
 case "$out" in *"healthz 沒回應，沒有 kill pid $mute"*) ;; *) fail "stop --board 要說 healthz 沒回應、沒有 kill pid ${mute}：$out";; esac
 kill "$mute"; rm -f "$OPSX_STATE_DIR/board-$port9.pid"
+# --- 環境設了 proxy：問 127.0.0.1 的 healthz 不走 proxy，open-board 認得自家 server、stop --board 停得掉 ---
+port10=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+out="$(OPSX_BOARD_PORT="$port10" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "proxy 段先起 server: $out"
+pid10="$(cat "$OPSX_STATE_DIR/board-$port10.pid")"
+err="$(env -u NO_PROXY -u no_proxy http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 OPSX_BOARD_PORT="$port10" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; assert_eq "$?" 0 "設了 proxy 時 open-board: $err"
+assert_eq "$(cat "$OPSX_STATE_DIR/board-$port10.pid")" "$pid10" "設了 proxy 時 open-board 不該重起自家 server"
+case "$err" in *"沒有 kill"*) fail "設了 proxy 時 open-board 不該把自家 server 當成別人：$err";; esac
+out="$(env -u NO_PROXY -u no_proxy http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 OPSX_BOARD_PORT="$port10" opsx stop --board 2>&1)"; assert_eq "$?" 0 "設了 proxy 時 stop --board: $out"
+sleep 0.3; kill -0 "$pid10" 2>/dev/null && fail "設了 proxy 時 stop --board 要停掉 server（pid ${pid10}）：$out"
+assert_no_file "$OPSX_STATE_DIR/board-$port10.pid"
 # --- 舊版留下的單一 board.pid：只刪檔，不殺它記的 pid ---
 legacy="$(sleep 60 >/dev/null 2>&1 & echo $!)"   # 在子 shell 起，行程不是本 shell 的子行程：被 kill 後不留 zombie，kill -0 才分得出死活
 printf '%s\n' "$legacy" > "$OPSX_STATE_DIR/board.pid"
