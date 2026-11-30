@@ -123,6 +123,12 @@ has 'A file the generator reads back you edit directly, and you commit only afte
 # 怎麼認出沙盒擋下；其他非 0 結束是產生器自己的錯
 has 'The sandbox stopped the generator when its output shows EPERM, `Operation not permitted` or a sandbox violations block.' "$FX/apply4"
 has 'Any other non-zero exit is the generator reporting its own error, which is a failure to fix, not a generator that cannot run.' "$FX/apply4"
+# 有守門測試時手改是第 5 步的例外（D9）
+has 'This edit is the one exception to the step 5 rule never to get around a block, because the guard test proves the file equals the generator output.' "$FX/apply4"
+# 守門測試自己被沙盒擋，當成沒有守門測試（D10）
+has 'A guard test whose own output shows these signs counts as no such guard test.' "$FX/apply4"
+# do not edit 但找不到產生器指令（D11）
+has 'A file whose header says do not edit but whose generator command you cannot find is not edited, and you write the step 5 gate with `type: decision` that asks how to change it.' "$FX/apply4"
 # 驗收：openspec/changes/apply-static-guards/specs/apply-static-guards/spec.md
 TA="$FX/test-agent"
 section "Test agent" > "$TA"
