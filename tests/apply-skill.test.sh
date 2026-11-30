@@ -127,8 +127,9 @@ has 'Any other non-zero exit is the generator reporting its own error, which is 
 has 'This edit is the one exception to the step 5 rule never to get around a block, because the guard test proves the file equals the generator output.' "$FX/apply4"
 # 守門測試自己被沙盒擋，當成沒有守門測試（D10）
 has 'A guard test whose own output shows these signs counts as no such guard test.' "$FX/apply4"
-# do not edit 但找不到產生器指令（D11）
-has 'A file whose header says do not edit but whose generator command you cannot find is not edited, and you write the step 5 gate with `type: decision` that asks how to change it.' "$FX/apply4"
+# 產生器管的檔找不到產生器指令（D11、D12）
+has 'A file a generator owns but whose generator command you cannot find is not edited, and you write the step 5 gate with `type: decision` that asks how to change it.' "$FX/apply4"
+! grep -qF 'A file whose header says do not edit but whose generator command' "$FX/apply4" || fail "找不到產生器指令的規則不能只管 do not edit 檔頭（D12）"
 # 驗收：openspec/changes/apply-static-guards/specs/apply-static-guards/spec.md
 TA="$FX/test-agent"
 section "Test agent" > "$TA"
