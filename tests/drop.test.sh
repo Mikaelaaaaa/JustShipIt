@@ -197,4 +197,82 @@ O="$(opsx new --name archived-before --repo "$A" -- 別天歸檔過)"
 mkdir -p "$CH/archive/2020-01-01-$O"
 assert_rc 0 opsx drop "$O" --repo "$A" -- 不要了
 assert_dir "$CH/archive/$TODAY-$O"; assert_no_file "$CH/$O"
+
+# ========== 捨棄失敗時卡還原、捨棄確認卡已歸檔（board-actions）==========
+keep() { # <slug>：存下三個檔；原本沒有的不存
+  rm -rf "$FX/keep"; mkdir -p "$FX/keep"
+  local f; for f in .openspec.yaml inbox.md decisions.tsv; do [ ! -f "$CH/$1/$f" ] || cp "$CH/$1/$f" "$FX/keep/$f"; done
+}
+restored() { # <slug> <說明>：卡還在 changes/，三個檔跟 keep 時逐位元組相同，原本沒有的還是沒有
+  assert_dir "$CH/$1"
+  local f; for f in .openspec.yaml inbox.md decisions.tsv; do
+    if [ -f "$FX/keep/$f" ]; then cmp -s "$FX/keep/$f" "$CH/$1/$f" || fail "$2：$f 沒還原：$(diff "$FX/keep/$f" "$CH/$1/$f")"
+    else assert_no_file "$CH/$1/$f"; fi
+  done
+}
+drop_fails() { # <slug> <說明> <stderr 要含>：drop 退出非零、stdout 沒說已捨棄、stderr 說已還原並含原因
+  opsx drop "$1" --repo "$A" -- 不要了 > "$FX/drop.out" 2> "$FX/drop.err" && fail "$2：drop 要失敗：$(cat "$FX/drop.out")"
+  assert_not_grep '已捨棄並歸檔' "$FX/drop.out"
+  assert_grep '已還原' "$FX/drop.err"; assert_grep "$3" "$FX/drop.err"
+}
+mkdir -p "$FX/archfailbin" "$FX/nomovebin"
+printf '#!/usr/bin/env bash\necho "openspec 壞了" >&2\nexit 1\n' > "$FX/archfailbin/openspec"; chmod +x "$FX/archfailbin/openspec"
+printf '#!/usr/bin/env bash\necho "Validation failed. Please fix the errors before archiving."\nexit 0\n' > "$FX/nomovebin/openspec"; chmod +x "$FX/nomovebin/openspec"
+
+# --- decisions.tsv 唯讀，記錄寫不進去 ---
+export OPSX_TEST_NOW="2026-11-06 17:10"
+R1="$(opsx new --name ro-log --repo "$A" -- 記錄寫不進去)"
+opsx log "$R1" 你 已決定 先記一列 x --repo "$A" >/dev/null
+keep "$R1"; chmod 444 "$CH/$R1/decisions.tsv"
+drop_fails "$R1" "decisions.tsv 唯讀" decisions.tsv
+chmod 644 "$CH/$R1/decisions.tsv"; restored "$R1" "decisions.tsv 唯讀"
+
+# --- openspec archive 退出 1 ---
+export OPSX_TEST_NOW="2026-11-06 17:11"
+R2="$(opsx new --name archive-fails --repo "$A" -- 歸檔失敗)"
+opsx log "$R2" 你 已決定 先記一列 x --repo "$A" >/dev/null
+keep "$R2"
+PATH="$FX/archfailbin:$PATH" drop_fails "$R2" "openspec 退出 1" 'openspec 壞了'
+restored "$R2" "openspec 退出 1"
+
+# --- openspec exit 0 卻沒搬卡 ---
+export OPSX_TEST_NOW="2026-11-06 17:12"
+R3="$(opsx new --name archive-no-move --repo "$A" -- 歸檔沒搬)"
+keep "$R3"
+PATH="$FX/nomovebin:$PATH" drop_fails "$R3" "exit 0 沒搬卡" 'Validation failed'
+restored "$R3" "exit 0 沒搬卡"
+
+# --- 開始前沒有 decisions.tsv，openspec archive 退出 1：還原時刪掉 ---
+export OPSX_TEST_NOW="2026-11-06 17:13"
+R4="$(opsx new --name no-log-before --repo "$A" -- 原本沒有記錄)"
+rm -f "$CH/$R4/decisions.tsv"; keep "$R4"
+PATH="$FX/archfailbin:$PATH" drop_fails "$R4" "原本沒有 decisions.tsv" 'openspec 壞了'
+restored "$R4" "原本沒有 decisions.tsv"
+
+# --- 真的 openspec 驗 delta spec 失敗：exit 0 沒搬卡，算失敗 ---
+export OPSX_TEST_NOW="2026-11-06 17:14"
+V="$(opsx new --name bad-spec --repo "$A" -- delta spec 不合格)"
+mkdir -p "$CH/$V/specs/a"; printf '## ADDED Requirements\n\n### Requirement: 沒有情境\nThe system SHALL do a thing.\n' > "$CH/$V/specs/a/spec.md"
+keep "$V"
+drop_fails "$V" "驗證失敗" 'Validation failed'
+restored "$V" "驗證失敗"
+
+# --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
+export OPSX_TEST_NOW="2026-11-06 17:15"
+S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
+rm -f "$CH/$S/decisions.tsv"; opsx log "$S" 你 已決定 先記一列 x --repo "$A" >/dev/null
+assert_rc 0 opsx drop "$S" --repo "$A" -- 不要了
+assert_grep '^outcome: declined$' "$CH/archive/$TODAY-$S/.openspec.yaml"
+assert_grep '^## 捨棄理由$' "$CH/archive/$TODAY-$S/inbox.md"
+assert_eq "$(wc -l < "$CH/archive/$TODAY-$S/decisions.tsv" | tr -d ' ')" 2 "歸檔的 decisions.tsv 有 2 列"
+assert_eq "$(sed -n 2p "$CH/archive/$TODAY-$S/decisions.tsv" | grep -c '捨棄：不要了')" 1 "第 2 列是捨棄紀錄"
+
+# ========== 半形冒號的併入段擋住捨棄（card-auto-merge）==========
+export OPSX_TEST_NOW="2026-11-06 17:16"
+H="$(opsx new --name half-colon --repo "$A" -- 半形冒號)"
+printf '\n## 併入:2026-11-22T21:21:26+08:00 me\n\n- id: h1\n- kind_of_work: planned\n- type: bug\n\n手打的段\n' >> "$CH/$H/inbox.md"
+before="$(snap)"
+err="$(opsx drop "$H" --repo "$A" -- 不要了 2>&1 >/dev/null)" && fail "半形冒號的併入段要擋住捨棄"
+case "$err" in *全形*) ;; *) fail "stderr 要叫人改成全形冒號：$err" ;; esac
+assert_eq "$(snap)" "$before" "半形冒號：卡不動"; assert_dir "$CH/$H"
 echo ok

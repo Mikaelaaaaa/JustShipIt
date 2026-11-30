@@ -155,6 +155,26 @@ assert_grep '## 附件' "$ERR"; assert_grep 'archive/\*-att1/attachments/' "$ERR
 cmp -s "$C/x/inbox.md" "$FX/keep.md" || fail "帶附件：x/inbox.md 不該變"
 assert_eq "$(dirs)" "x " "帶附件：沒有新殼"
 
+# --- 還原內文 frontmatter 裡的 `## 附件` 是 YAML 註解，不擋拆卡（card-auto-merge「split-out 只在內文找附件標題」）---
+reset; card x
+indented a1 '  ---
+  type: bug
+  source: agent:t
+  found: 2026-11-10
+  related:
+  kind_of_work: planned
+  ## 附件
+  ---
+
+  ## 一句話
+
+  frontmatter 有附件字樣
+
+  ## 證據'
+split x a1; assert_eq "$?" 0 "frontmatter 的附件字樣不擋拆卡：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" a1 "stdout 是新 slug"
+assert_eq "$(dirs)" "a1 x "
+
 # --- merge-card 寫入再 split-out 讀回：新殼 frontmatter 之後的內容跟來源一模一樣 ---
 # src 已隨 merge-card 歸檔成 archive/<今天>-src，拆回來的殼是 src-2，之後捨棄才不會撞名（specs/slug-archive-unique）
 reset; card x; card src

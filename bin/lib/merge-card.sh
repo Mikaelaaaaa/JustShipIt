@@ -49,6 +49,10 @@ opsx_merge-card() {
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" open-check "$ch/$into" || die "merge-card: 目標 $into 不收併入，兩張卡都沒動"
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" summary-check "$MERGE_CARD_COPY" "$src" \
     || die "merge-card: 來源 $src 併進去拆不回來（上面是原因），兩張卡都沒動"
+  # 標題被刪、目錄還在時附件一樣會隨來源歸檔；.DS_Store 是 Finder 寫的，跟 file.sh 一樣可以丟
+  local att="$ch/$src/attachments" files=""
+  [ ! -d "$att" ] || files="$(find "$att" ! -type d ! -name .DS_Store)"
+  [ -z "$files" ] || die "merge-card: 來源 $src 的 attachments/ 有附件，附件隨來源歸檔，併進去拆不回來，兩張卡都沒動：${files}"
 
   opsx_drop "$src" --repo "$top" -- "併入 $repo/$into"
   local mid   # 目標已有同 id 的段時會是 <src>-2，carry 要記進這次寫的那段

@@ -53,11 +53,11 @@ opsx_drop() {
   # 預檢之後才併進來的段，只有卡鎖內的重查擋得住；鎖要到 archive 結束才放，等鎖的 opsx new 才會報併不進而不是跟著歸檔
   local rc=0
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" drop "$d" "$reason" -- \
-    bash -c 'bash "$1/bin/opsx" log "$2" 你 已決定 "$3" declined --repo "$4" && cd "$4" && openspec archive "$2" --yes --skip-specs >/dev/null' \
+    bash -c 'bash "$1/bin/opsx" log "$2" 你 已決定 "$3" declined --repo "$4" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2' \
     opsx-drop "$OPSX_ROOT" "$slug" "捨棄：$reason" "$top" || rc=$?
   case "$rc" in
     0) ;;
-    3) die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗（上面是原因）；outcome 與理由已寫進 $d" ;;
+    3) die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗，或歸檔後卡還在（上面是原因）；$d 已還原成捨棄前的樣子" ;;
     *) die "drop: 沒有捨棄 $repo/${slug}（上面是原因）" ;;
   esac
   say "drop: $repo/$slug 已捨棄並歸檔"
