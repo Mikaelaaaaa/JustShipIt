@@ -42,7 +42,15 @@ DEFAULT_MAX_WORKING = 8
 DEFAULT_INBOX_FLOOR = 2
 # 只有工作中的 pane 佔派工名額；idle、blocked、done 的 pane 在等人或做完一段，不擋派工
 LIVE_AGENT = ("working",)
-REDISPATCH_MINUTES = 10
+# 同等級的待指派卡，站越後面越先派
+NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
+# collect 把派出去而站別在這些的卡分到待指派（collect.sh PRE_APPLY）
+PRE_APPLY = ("explore", "grill", "propose")
+REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
+# 等協調者的卡重派、MR 卡住交回 agent，幾次仍卡住就改通知人
+REVIVE_LIMIT = 2
+# MR 卡住時 agent 自己修得了的原因（mr_json 的 stuck 值）；canceled、manual、draft、已關閉要人決定
+HAND_BACK = ("CI 紅", "衝突", "要求修改")
 # relaunch 失敗後同一個 pane 不再試的時間；跟重派同一個節流，不會每輪對壞掉的 pane 送 Esc、/exit
 RELAUNCH_MINUTES = REDISPATCH_MINUTES
 # relaunch.sh 寫的是當下時間，晚於現在超過這麼久的 relaunching_at 不可能是它寫的
@@ -73,6 +81,8 @@ PROXY_HEAD = "協調者代決，照建議："
 # 改版前代答的答案開頭，decisions.tsv 裡還留著這種列
 PROXY_HEAD_OLD = "照建議："
 PROXY_TAIL = "（套用 ponytail 原則：最小改動、不加沒人要的東西）"
+# lead 依 openspec/rules.md 答 gate 的答案開頭（lead 職責 2）
+RULE_HEAD = "依使用者既定規則："
 # 代決清單每項附的題目長度
 PROXY_QUESTION_CHARS = 60
 # gaterule.decide 回「留給人」時，各理由代碼寫進 log 的那行與通知標題後半
@@ -87,6 +97,7 @@ GATE_HUMAN = {
     "no-rec": ("?? %(key)s gate %(gate)s 有選項沒有建議，要你選：%(q100)s → %(opts60)s", "有選項沒有建議，要你選"),
     "hands": ("?? %(key)s gate %(gate)s 要人動手，不代答：%(q100)s → %(pick60)s", "要你動手"),
     "approval": ("?? %(key)s gate %(gate)s 要授權，不代答：%(q100)s", "要你授權"),
+    "interactive": ("?? %(key)s gate %(gate)s 是互動模式的卡的決定，不代答：%(q100)s → %(pick60)s", "是互動模式的決定，要你選"),
     # gaterule.decide 回「協調者代跑」：不記 ??，這題不用人看；通知照樣先送協調者 session
     "coordinator-run": ("-- %(key)s gate %(gate)s 交協調者代跑，coordinate 不跑也不答：%(rec100)s", "要協調者代跑"),
 }
@@ -119,6 +130,7 @@ class Round:
         self.level_errors = {}
         self.orders = {}
         self.redispatched_now = set()
+        self.drove_now = set()
         # 這輪已經看過、或已經動過（叫醒、重派）的 pane 根條目：check_args 不再看
         self.args_checked = set()
         self.stages = {}
@@ -130,6 +142,8 @@ class Round:
         # 這輪開始時工作中的 pane，與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
         self.opened = 0
+        # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
+        self.drives_started = 0
         self.worktrees = {}
         self.coordinator_up = None
         # 這輪畫面停在 Automatic continue stopped 的卡，一個 pane 一張（usage_limit_seen 讀畫面時收集）
@@ -172,7 +186,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued"):
+        for k in ("_parked", "_redispatched", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -208,13 +222,15 @@ class Round:
         return self.levels[top][slug]
 
     def rank(self, c, top):
-        """派工順序：(等級, 不在 workplan, milestone 位置, workplan 位置)；算不出等級的排最後，反正不派。"""
+        """派工順序：(等級, 站別, 不在 workplan, milestone 位置, workplan 位置)；算不出等級的排最後，反正不派。
+        站別越接近完成越前面，不在 NEAR_DONE 裡的站（split、done）排在所有站之後。"""
         got = self.level(top, c["slug"])
         lv = priority.LEVELS.index(got["level"]) if "level" in got else len(priority.LEVELS)
+        st = NEAR_DONE.index(c["stage"]) if c["stage"] in NEAR_DONE else len(NEAR_DONE)
         if top not in self.orders:
             self.orders[top] = plan_order(os.path.join(top, "openspec", "workplan.yaml"))
         pos = self.orders[top].get(c["slug"])
-        return (lv, 1, 0, 0) if pos is None else (lv, 0) + pos
+        return (lv, st, 1, 0, 0) if pos is None else (lv, st, 0) + pos
 
     def nobody_archiving(self, c):
         """已合併但 agent 還在：歸檔、標 workplan、叫 chain 都是它自己 /opsx-workflow:archive 的事，這裡不搶。
@@ -539,17 +555,27 @@ class Round:
             return
         if sent is not None and not self.coordinator_reachable():
             return
+        stamp = self.deliver(key, title, body, desktop=sent is None)
+        if stamp is None:
+            return
+        self.memo["_notified"][key] = stamp
+        # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
+        self.save()
+
+    def deliver(self, key, title, body, desktop=True):
+        """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
+        送出或排進佇列回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
         line = "%s：%s" % (title, body)
         if self.dry:
             self.act(runtime.prompt(line, "nowait", agent=COORDINATOR))
-            return
+            return None
         result, why = coordq.say(self.state, line, read=self.run, act=self.act)
         stamp = self.now.isoformat(timespec="seconds")
         if result == "queued":
             self.log("ok   協調者輸入框有字，%s 排進佇列" % key)
         if result == "unavailable":
-            if sent is not None:
-                return
+            if not desktop:
+                return None
             if coordq.lost(why):
                 self.log("?? 協調者 %s 對不到活著的 pane，%s 改發桌面錯誤：%s" % (COORDINATOR, key, why.replace("\n", " ")[:200]))
                 title = coordq.lost_title(title)
@@ -559,10 +585,8 @@ class Round:
             stamp = DESKTOP_ONLY + stamp
         if result == "error":
             self.log("?? 通知 %s 送不出去，下一輪再送：%s" % (key, why.replace("\n", " ")[:200]))
-            return
-        self.memo["_notified"][key] = stamp
-        # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
-        self.save()
+            return None
+        return stamp
 
     def flush_queue(self):
         """協調者輸入框有字時排隊的事件，輸入框空了就合成一則補送；還有字就留到下一輪。dry 不動佇列。
@@ -612,6 +636,38 @@ class Round:
         kept = prefix + keep if keep else None
         for key in [k for k in self.memo["_notified"] if k.startswith(prefix) and k != kept]:
             del self.memo["_notified"][key]
+        # 交回次數只在 MR 可以合併時歸零：CI 跑著（不卡）跟換 commit 都還是同一輪修
+        if c["mr"]["state"] == "ready":
+            self.memo["_handed_back"].pop(card_key(c), None)
+
+    def hand_back(self, c, reason):
+        """MR 卡在 agent 自己修得了的原因（HAND_BACK）、autopilot 卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:babysit 給這張卡的 pane。
+        次數記在各原因底下（_handed_back[卡][原因]），上限看整張卡合計（D46），不綁 commit：agent 一直推紅 commit、或 CI 紅與衝突交替都數得到。
+        任一原因交回後都等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；之後整張卡已交回 REVIVE_LIMIT 次、或送不出去時回 False，由呼叫端通知人。
+        有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡、互動模式的 pane 前有人，都不打斷。"""
+        d = c["dispatch"]
+        if (reason not in HAND_BACK or not d or d.get("mode") == "interactive" or session_scope(c)
+                or d.get("drive_pid") is not None or c["agent_status"] not in ("idle", "done")):
+            return False
+        key = card_key(c)
+        recs = self.memo["_handed_back"].get(key, {})
+        last = max((r["at"] for r in recs.values()), default=None)
+        if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
+            return True
+        if sum(r["n"] for r in recs.values()) >= REVIVE_LIMIT:
+            return False
+        n = recs[reason]["n"] if reason in recs else 0
+        text = "/opsx-workflow:babysit " + c["slug"]
+        rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
+        if rc != 0:
+            self.log("?? %s MR 卡在%s，送 /opsx-workflow:babysit 失敗：%s" % (key, spaced(reason), one_line(err or out)[:200]))
+            return False
+        self.memo["_handed_back"].setdefault(key, {})[reason] = {"n": n + 1, "at": self.now.isoformat(timespec="seconds")}
+        self.woke(d.get("pane"))
+        self.log("ok   %s MR 卡在%s，交回 agent 送 /opsx-workflow:babysit（第 %d 次）" % (key, spaced(reason), n + 1))
+        if not self.dry:
+            self.confirm_sent(key, text)
+        return True
 
     def notify_sub_gates(self, sessions, repo_paths):
         """session 裡子 change 的 open gate（卡本身的 waiting 只帶主 change 的 gate）。gaterule 回 answer 的照建議答，
@@ -656,6 +712,70 @@ class Round:
             self.notify_gate(target, w, "已答、送不進 pane")
             return
         self.notify_gate(target, w, "照建議答不了，要你回")
+
+    def handed_off(self, c, top):
+        """母卡已交接給子卡：pane 歸子卡，不重派、不看啟動參數。子卡全歸檔時開 handed-done gate 問母卡要不要歸檔。
+        子卡在 changes/ 與 archive/ 都找不到（寫錯或被刪）時開 handed-missing gate，母卡進待處理，通知一次。"""
+        kids = c["dispatch"]["handed_to"]
+        self.log("-- %s 已交接給 %s，不重派" % (card_key(c), "、".join(kids)))
+        changes = os.path.join(top, "openspec", "changes")
+        missing = [k for k in kids if not os.path.isdir(os.path.join(changes, k)) and not chain.is_archived(top, k)]
+        if missing:
+            self.open_handed_missing_gate(c, top, missing)
+            return
+        if all(chain.is_archived(top, k) for k in kids):
+            self.open_handed_done_gate(c, top, kids)
+
+    def open_handed_done_gate(self, c, top, kids):
+        """子卡全歸檔：在母卡開 handed-done gate，母卡進待處理，開的那輪通知一次；開過就不再開。
+        只通知的話漏看一次，母卡就一直以已交接的狀態留在看板上（D51）。題沒有建議，協調者不代答。"""
+        card_dir = os.path.join(top, "openspec", "changes", c["slug"])
+        gates_path = os.path.join(card_dir, "gates.md")
+        if self.dry or late.gate_status(gates_path, "handed-done") is not None:
+            return
+        if not os.path.isdir(card_dir):
+            self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate handed-done 沒開" % card_key(c))
+            return
+        names = "、".join(kids)
+        append_gate(gates_path, (
+            "## handed-done\ntype: decision\nstatus: open\nopened_at: %s\n"
+            "問題: 母卡交接的子卡 %s 都已歸檔，母卡要歸檔嗎？\n"
+            "已確認: 子卡都在 openspec/changes/archive/；協調者不重派母卡\n"
+            "選項: 母卡歸檔（/opsx-workflow:archive %s） | 母卡還有事要做，留著\n"
+            "風險: 不處理的話母卡一直以已交接的狀態留在看板上\n預設: 不回答就一直停著\n"
+        ) % (self.now.isoformat(timespec="seconds"), names, c["slug"]))
+        self.log("-- %s 交接的子卡 %s 都已歸檔，開 gate handed-done" % (card_key(c), names))
+        self.notify(c, "gate", "handed-done", "子卡全歸檔，母卡可以歸檔", "看板：母卡在待處理，gate handed-done")
+
+    def open_handed_missing_gate(self, c, top, missing):
+        """還有一題開著就不再開、不再通知：通知只在開 gate 那輪送，用 gate 的鍵，下一輪 handle_gate 當成已通知。
+        題都答了而子卡仍找不到，另開 handed-missing-<時間> 再問一次（D45）。"""
+        card_dir = os.path.join(top, "openspec", "changes", c["slug"])
+        gates_path = os.path.join(card_dir, "gates.md")
+        if self.dry:
+            return
+        if not os.path.isdir(card_dir):
+            self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate handed-missing 沒開" % card_key(c))
+            return
+        text = ""
+        if os.path.isfile(gates_path):
+            with open(gates_path, encoding="utf-8") as f:
+                text = f.read()
+        asked = re.findall(r"(?m)^## (handed-missing(?:-[0-9]{14})?)$", text)
+        if any(late.gate_status(gates_path, g) == "open" for g in asked):
+            return
+        gate_id = "handed-missing-" + self.now.strftime("%Y%m%d%H%M%S") if asked else "handed-missing"
+        names = "、".join(missing)
+        append_gate(gates_path, (
+            "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
+            "問題: 母卡交接的子卡 %s 在 changes/ 與 archive/ 都找不到（名字寫錯或被刪），這張母卡要怎麼收？\n"
+            "已確認: dispatch.json 的 handed_to 是 %s；協調者不重派母卡\n"
+            "選項: 改正 dispatch.json 的 handed_to | 子卡不做了，母卡歸檔 | 重開子卡\n"
+            "證據: %s\n風險: 不處理的話母卡一直停在交接狀態，沒人推也沒人收\n預設: 不回答就一直停著\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), names, "、".join(c["dispatch"]["handed_to"]),
+             os.path.join(self.state, "dispatch.json")))
+        self.log("?? %s 交接的子卡 %s 找不到，開 gate %s" % (card_key(c), names, gate_id))
+        self.notify(c, "gate", gate_id, "交接的子卡 %s 找不到" % names, "看板：母卡在待處理，gate %s" % gate_id)
 
     def notify_gate(self, c, w, why):
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""))
@@ -800,12 +920,18 @@ class Round:
             self.log("?? %s gate %s 等的 %s 已合進 main，不停 pane，要你回 gate：%s" % (key, w["gate_id"], verdict[1], q[:100]))
             self.notify_gate(c, w, "等的 %s 已合進 main，要你回" % verdict[1])
             return
+        if verdict[0] == "park" and c["dispatch"].get("mode") == "interactive":
+            # 互動卡的 pane 是使用者在用的：不停，題標成等那張卡，合進 main 那輪走上面的通知（D49）
+            self.log("⏳ %s gate %s 等 %s，互動卡 pane 留著：%s" % (key, w["gate_id"], verdict[1], q[:100]))
+            return
         if verdict[0] == "park":
             self.log("⏳ %s gate %s 等 %s，先停 pane，有卡合進 main 那輪再派：%s" % (key, w["gate_id"], verdict[1], q[:100]))
             rc, _, _ = self.act(["opsx", "stop", c["slug"], "--repo", top])
             if rc == 0:
+                # 互動卡不會停到這裡；記 mode 是讓這支 PR 之前停下的互動卡（舊紀錄）照 D39 重派回互動
                 self.memo["_parked"][key] = {"at": self.now.isoformat(timespec="seconds"), "gate": w["gate_id"],
-                                             "merged": merged_prs(self.workplan(top)), "waits_on": verdict[1]}
+                                             "merged": merged_prs(self.workplan(top)), "waits_on": verdict[1],
+                                             "mode": keep_mode(c["dispatch"])}
             return
         if verdict[1] == "terminal":
             pane = c["dispatch"].get("pane")
@@ -847,9 +973,7 @@ class Round:
             "證據: %s\n風險: 停掉的話背景工作做到一半的結果會丟。\n預設: 不回答就一直停著\n"
         ) % (gate_id, self.now.isoformat(timespec="seconds"), s["reason"], hours, s["at"], STALE_WAIT_SECONDS,
              os.path.join(self.state, "stop-said", "%s-%s" % (c["repo"], c["slug"])))
-        prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
-        with safefile.open_append(gates_path) as f:
-            f.write(prefix + text)
+        append_gate(gates_path, text)
         self.log("?? %s 停在%s超過 %d 小時，開 gate %s" % (key, s["reason"], hours, gate_id))
 
     def session_siblings(self, key, top):
@@ -884,7 +1008,7 @@ class Round:
             return
         self.log("!! %s %s，停 session 後整個 feature 重派" % (key, why))
         self.act(["opsx", "stop", "@" + feature, "--repo", top])
-        rc, _, err = self.act(["opsx", "dispatch", "--feature", feature, "--only", ",".join(only), "--agent", c["dispatch"]["agent"], "--mode", "autopilot", "--repo", top])
+        rc, _, err = self.act(["opsx", "dispatch", "--feature", feature, "--only", ",".join(only), "--agent", c["dispatch"]["agent"], "--mode", keep_mode(c["dispatch"]), "--repo", top])
         if rc != 0:
             self.log("?? %s 重派開不了 session：%s" % (key, err[:200]))
             return
@@ -930,6 +1054,8 @@ class Round:
         if busy:
             self.log("-- %s %s，但 %s 從 %s 起在 relaunch，不重派" % (card_key(c), why, busy[0], busy[1]))
             return
+        if self.slot_full(c, why):
+            return
         if c["dispatch"].get("feature"):
             self.redispatch_feature(c, top, why)
             return
@@ -946,7 +1072,7 @@ class Round:
             return
         self.log("!! %s %s，stop 後重派" % (key, why))
         self.act(["opsx", "stop", c["slug"], "--repo", top])
-        rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", c["dispatch"]["agent"], "--mode", "autopilot", "--kind", c["kind"], "--repo", top])
+        rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", c["dispatch"]["agent"], "--mode", keep_mode(c["dispatch"]), "--kind", c["kind"], "--repo", top])
         if rc != 0:
             self.log("?? %s 重派開不了：%s" % (key, one_line(err)[:200]))
             self.notify(c, "dead", "dispatch-failed", "重派開不了",
@@ -956,6 +1082,164 @@ class Round:
         self.redispatched_now.add(key)
         self.args_checked.add(self.pane_chain(c)[-1])
         self.count_reopened(c)
+
+    def revive(self, c, top):
+        """autopilot 單卡的進行中保底：補起 drive（restart_drive），看板上「等協調者」滿 REDISPATCH_MINUTES 就重派，
+        重派 REVIVE_LIMIT 次仍卡住改通知一次。重開次數記著當時的站別，站別往前或卡離開進行中／等待中才歸零：重派後新 pane 一時在工作不算恢復。
+        有 open gate 的卡卡在 gate 上，重開 pane 解不了，不重開；drive 以交回人收工的卡也不重開。
+        session 成員、fan-out 子卡與互動模式本來就沒有 drive；停在 propose 的討論卡不往下推。"""
+        d, key = c["dispatch"], card_key(c)
+        if d.get("mode") not in ("autopilot", "drive") or d.get("via") or d.get("feature") or stops_at_propose(c):
+            return
+        if c["mr"] and c["mr"].get("stuck"):
+            # MR 卡住歸 MR 卡住那條路：交回 agent 或通知人。這裡再補 drive 或重開會跟它搶同一個 pane，drive 的 babysit 也沒有次數上限
+            self.memo["_stuck"].pop(key, None)
+            return
+        self.restart_drive(c, top)
+        # drive 活著（死的 drive 在呼叫端已重派）就由它推進，可能正睡著等下一次輪詢；重開會連 drive 一起停掉（D48）
+        if d.get("drive_pid") is not None:
+            self.memo["_stuck"].pop(key, None)
+            return
+        # 派出去還在 explore／grill／propose 的卡看板放在待指派、hold 是 null，閒著就算卡住
+        pre_apply = c["stage"] in PRE_APPLY and c["section"] == "待指派"
+        stuck = c["hold"] == "等協調者" or (pre_apply and c["agent_status"] in ("idle", "done"))
+        rec = self.memo["_revived"].get(key)
+        # 往回退不歸零：review 重開 2 次後被退回 apply 又從 0 算，來回幾次就永遠不通知人（D51）。紀錄留著到過最遠的站
+        moved = rec and rec["stage"] != c["stage"] and not moved_back(rec["stage"], c["stage"])
+        if rec and (moved or not (pre_apply or c["section"] in ("進行中", "等待中"))):
+            del self.memo["_revived"][key]
+            for k in [k for k in self.memo["_notified"] if k.startswith("%s/stuck-revive/" % key)]:
+                del self.memo["_notified"][k]
+            rec = None
+        # drive 交回人的卡在等人，重開會把它推下去
+        if not stuck or c["open_gates"] or d.get("drive_ended") == "交回人":
+            self.memo["_stuck"].pop(key, None)
+            return
+        since = self.memo["_stuck"].setdefault(key, self.now.isoformat(timespec="seconds"))
+        # 這輪剛補起 drive：補 drive 比重開輕（D2），先讓它推，下輪還卡住再重開；同一輪重開會把剛補的 drive 停掉（D50）。
+        # 這輪剛開 drive-down 的卡也一樣：題要人看，重派會再起一支 drive
+        if key in self.drove_now:
+            return
+        minutes =(self.now - datetime.datetime.fromisoformat(since)).total_seconds() // 60
+        if minutes < REDISPATCH_MINUTES:
+            return
+        revived = rec["n"] if rec else 0
+        if revived >= REVIVE_LIMIT:
+            self.log("?? %s 等協調者 %d 分鐘，重開 %d 次仍卡住，要人看" % (key, minutes, revived))
+            self.notify(c, "stuck-revive", str(revived), "重開 %d 次仍卡住" % revived,
+                        "等協調者 %d 分鐘，pane %s；看板上看它卡在哪" % (minutes, d.get("pane")))
+            return
+        if self.slot_full(c, "等協調者 %d 分鐘" % minutes):
+            # 等名額的時間不算卡住：計時停在剛滿 REDISPATCH_MINUTES，名額一空就重開
+            self.memo["_stuck"][key] = (self.now - datetime.timedelta(minutes=REDISPATCH_MINUTES)).isoformat(timespec="seconds")
+            return
+        if pre_apply:
+            # explore／grill／propose 的 context 在 session 裡，relaunch 接回原 session；重派會開新 session 從頭讀卡
+            last = self.memo["_relaunched"].get(key)
+            if last and not last["ok"] and self.now - datetime.datetime.fromisoformat(last["at"]) < datetime.timedelta(minutes=RELAUNCH_MINUTES):
+                self.log("-- %s relaunch %s 失敗過，%d 分鐘內不再試" % (key, last["at"], RELAUNCH_MINUTES))
+                return
+            self.log("-- %s 停在 %s、閒了 %d 分鐘，relaunch 接回原 session" % (key, c["stage"], minutes))
+            rc, out, err = self.act(["opsx", "relaunch", c["slug"], "--repo", top])
+            if rc != 0:
+                # 只記失敗，跟 check_args 共用節流；記成功會讓 check_args 把之後丟了 --settings 當成 relaunch 沒修好
+                self.memo["_relaunched"][key] = {"at": self.now.isoformat(timespec="seconds"), "ok": False}
+                self.log("?? %s relaunch 失敗：%s" % (key, one_line(err or out)[:200]))
+                self.notify(c, "relaunch", c["stage"], "relaunch 失敗",
+                            "pane %s 留著沒關，到 pane 看" % d.get("pane"), scope=key)
+                return
+            self.woke(d.get("pane"))
+            self.count_reopened(c)
+        else:
+            self.redispatch(c, top, "等協調者 %d 分鐘" % minutes)
+            if key not in self.redispatched_now:
+                return
+        stage = rec["stage"] if rec and moved_back(rec["stage"], c["stage"]) else c["stage"]
+        self.memo["_revived"][key] = {"n": revived + 1, "stage": stage}
+        self.memo["_stuck"][key] = self.now.isoformat(timespec="seconds")
+
+    def restart_drive(self, c, top):
+        """該有 drive 卻沒有就補起來，不算重開；補過一次就等 drive_pid 出現，不再補。不補的：drive 還在、MR 可以合併、
+        drive 自己收工（dispatch.json 的 drive_ended：交回人、拆卡、已合併這類）。MR 卡住的卡 revive 不會叫到這裡，歸 hand_back。
+        --bg 回 0 不代表 drive 活著：補過之後下一輪還是沒有 drive_pid，或補不起來，記 ?? 並通知 lead 一次。
+        補的 drive 沒起來時在卡的 gates.md 開 drive-down gate，卡進待處理；開過就不再補，等人看。drive_pid 出現過才重新算。"""
+        d, key = c["dispatch"], card_key(c)
+        down = "%s/drive-down/" % key
+        if d.get("drive_pid") is not None:
+            self.memo["_drove"].pop(key, None)
+            for k in [k for k in self.memo["_notified"] if k.startswith(down)]:
+                del self.memo["_notified"][k]
+            return
+        if (d.get("drive_ended") or (c["mr"] and c["mr"]["state"] == "ready")
+                or any(k.startswith(down) for k in self.memo["_notified"])):
+            return
+        drove = self.memo["_drove"].get(key)
+        drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
+        # _drove 在 drive_pid 出現時就清掉，還在就是補過的 drive 從沒起來，隔多久都一樣（機器睡著時下一輪可能隔很久）
+        if drove:
+            self.drive_down(c, top, drove, "%s 補過 drive，下一輪仍沒有 drive_pid" % drove, "補的 drive 沒起來",
+                            "pane %s；drive 的 log：%s" % (d.get("pane"), drive_log))
+            return
+        # 補 drive 會叫醒 pane，跟派新卡共用每輪派數與進行中上限
+        idle = d.get("pane") not in self.busy_panes
+        if self.drives_started >= MAX_DISPATCH:
+            self.log("-- 這輪派滿 %d 張，%s 的 drive 下輪補" % (MAX_DISPATCH, key))
+            return
+        if idle and self.slots_used() >= self.max_working:
+            self.log("-- 同時在跑 %d 個 pane，達上限 %d，%s 的 drive 下輪補" % (self.slots_used(), self.max_working, key))
+            return
+        self.log("-- %s 沒有 drive，補起 drive" % key)
+        rc, out, err = self.act(["opsx", "drive", c["slug"], "--repo", top, "--bg"])
+        self.drives_started += 1
+        if rc == 0:
+            self.memo["_drove"][key] = self.now.isoformat(timespec="seconds")
+            self.drove_now.add(key)
+            if idle:
+                self.opened += 1
+            return
+        why = one_line(err or out)[:200]
+        self.drive_down(c, top, self.now.isoformat(timespec="seconds"), "opsx drive --bg 失敗：%s" % why, "補 drive 起不來", why)
+
+    def drive_down(self, c, top, at, confirmed, title, body):
+        """drive 補不起來（--bg 失敗，或補過下一輪仍沒有 drive_pid）：開 drive-down gate、卡進待處理、通知一次。
+        通知鍵記在 drive-down/ 底下，restart_drive 看到就不再補，drive_pid 出現過才重新算。"""
+        key = card_key(c)
+        gate_id = "drive-down-" + datetime.datetime.fromisoformat(at).strftime("%Y%m%d%H%M%S")
+        drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
+        self.log("?? %s %s，開 gate %s" % (key, title, gate_id))
+        self.open_drive_down_gate(c, top, gate_id, confirmed, drive_log)
+        self.notify(c, "drive-down", at, title, body)
+        # collect 的 open_gates 看不到這輪才開的題：記進 drove_now，revive 這輪就不重派，免得再起一支 drive（D50）
+        self.drove_now.add(key)
+        # 下一輪 handle_gate 讀到這個 gate 時當成已通知，不再送一次
+        sent = self.memo["_notified"].get("%s/drive-down/%s" % (key, at))
+        if sent is not None:
+            self.memo["_notified"]["%s/gate/%s" % (key, gate_id)] = sent
+
+    def open_drive_down_gate(self, c, top, gate_id, confirmed, drive_log):
+        """補的 drive 起不來：在卡的 gates.md 開一個交人的 gate（gaterule.STUCK_GATE），卡進待處理。"""
+        card_dir = os.path.join(top, "openspec", "changes", c["slug"])
+        gates_path = os.path.join(card_dir, "gates.md")
+        if self.dry or late.gate_status(gates_path, gate_id) is not None:
+            return
+        if not os.path.isdir(card_dir):
+            self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate %s 沒開" % (card_key(c), gate_id))
+            return
+        append_gate(gates_path, (
+            "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
+            "問題: 協調者補 drive 起不來，協調者不再補，這張卡要怎麼接？\n"
+            "已確認: %s\n"
+            "選項: 看過 drive 的 log、手動起 drive（opsx drive %s --repo %s） | 停掉這張卡\n"
+            "證據: %s\n風險: 沒有 drive 就沒人推這張卡往下一站\n預設: 不回答就一直停著，協調者不再補 drive\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), confirmed, c["slug"], top, drive_log))
+
+    def slot_full(self, c, why):
+        """重派或 relaunch 要開或叫醒的 pane 佔進行中名額，滿了這輪不動、記 log 回 True。
+        卡自己的 pane 還在工作的，換掉不多佔，不擋。"""
+        if c["dispatch"].get("pane") in self.busy_panes or self.slots_used() < self.max_working:
+            return False
+        self.log("-- 同時在跑 %d 個 pane，達上限 %d，%s %s，等名額" % (self.slots_used(), self.max_working, card_key(c), why))
+        return True
 
     def count_reopened(self, c):
         """重派成功開了新 pane。舊 pane 在 busy_panes 裡（drive 死了、agent 還在工作）時 stop 關掉它再開一個，不多佔名額；
@@ -1099,7 +1383,7 @@ class Round:
                 jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(mark_pane_closed, key=key, at=at))
 
     def dispatch_new(self, cards, repo_paths):
-        n = 0
+        n = self.drives_started
         ranked = sorted((self.rank(c, repo_paths[c["repo"]]), i, c) for i, c in enumerate(cards))
         for _, _, c in ranked:
             key, top = card_key(c), repo_paths[c["repo"]]
@@ -1176,7 +1460,14 @@ class Round:
                 self.log("-- 同時在跑 %d 個 pane，達上限 %d，%s 下輪" % (self.slots_used(), self.max_working, key))
                 continue
             agent = entry["agent"] if entry and "agent" in entry else "claude"
-            rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", agent, "--mode", "autopilot", "--kind", c["kind"], "--repo", top])
+            # parked 的卡停下後 dispatch.json 是 stopped，原本的模式記在 parked 裡；沒記模式的舊紀錄模式不明，當互動
+            if not parked:
+                mode = "autopilot"
+            elif "mode" in parked:
+                mode = parked["mode"]
+            else:
+                mode = "interactive"
+            rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", agent, "--mode", mode, "--kind", c["kind"], "--repo", top])
             if not p0:
                 n += 1
             if rc != 0:
@@ -1216,19 +1507,30 @@ class Round:
         """可派存量（這輪開始時可派的待指派，扣掉 dispatch_new 這輪派出的）低於下限時，從收件匣補判過重複的 P0/P1 卡去做到 propose。
         n 接著 dispatch_new、dispatch_features 的這輪派數。P0 不看下限與名額但照佔名額；補出的 P0 也算進補到下限的張數。"""
         stock = sum(1 for c in cards if self.filling(c) or (card_key(c) not in self.dispatched_now and self.ready(c, repo_paths[c["repo"]])))
-        picks = []
+        picks, unstamped = [], []
         for i, c in enumerate(cards):
             key, top = card_key(c), repo_paths[c["repo"]]
-            if c["section"] != "收件匣" or stops_at_propose(c) or not c["dedup_checked"] or key in self.dispatch_file:
-                continue
-            if not AGENT_NAME.match(c["slug"]):
-                self.log("-- %s 不是合法的 agent 名，不補" % key)
+            if c["section"] != "收件匣" or stops_at_propose(c) or key in self.dispatch_file:
                 continue
             got = self.level(top, c["slug"])
             if "error" in got or got["level"] == "P2":
                 continue
+            if not AGENT_NAME.match(c["slug"]):
+                self.log("-- %s 不是合法的 agent 名，不補" % key)
+                continue
+            if not c["dedup_checked"]:
+                unstamped.append(key)
+                continue
             # since 是 null 的卡排在同等級最後面：沒日期的卡不搶先
             picks.append(((priority.LEVELS.index(got["level"]), c["since"] is None, c["since"] or "", c["slug"]), i, c))
+        names = "、".join(sorted(unstamped))
+        # 只留這一組的已送紀錄：組合一變（包括變回先前送過的組合）就再送（D50）
+        for k in [k for k in self.memo["_notified"] if k.startswith("lead/inbox-unstamped/") and k != "lead/inbox-unstamped/" + names]:
+            del self.memo["_notified"][k]
+        if unstamped:
+            # 沒判過重複的卡不補；lead 沒有巡檢，靠這則去蓋章（lead 職責 6）。同一組卡只送一次
+            self.send_notification("lead/inbox-unstamped/" + names, "收件匣有 %d 張沒蓋章" % len(unstamped),
+                                   "%s；判過重複後蓋章才會被補去做" % names)
         filled = 0
         for (lv, _, _, _), _, c in sorted(picks):
             key, top = card_key(c), repo_paths[c["repo"]]
@@ -1522,6 +1824,8 @@ def continue_due(last, now):
 
 def mark_stopped(d, key, at):
     """jsonfile.update 的 mutate：條目標 stopped，不碰 pane。"""
+    if d[key]["mode"] != "stopped":
+        d[key]["stopped_mode"] = d[key]["mode"]
     d[key]["mode"] = "stopped"
     d[key]["stopped_at"] = at
 
@@ -1722,8 +2026,18 @@ def is_merged(c):
     return bool(c["mr"] and c["mr"]["merged_at"])
 
 
+def moved_back(old, new):
+    """站別往回退（review 被退回 apply 這類）：兩站都在 NEAR_DONE 裡、new 離完成更遠。"""
+    return old in NEAR_DONE and new in NEAR_DONE and NEAR_DONE.index(new) > NEAR_DONE.index(old)
+
+
 def stops_at_propose(c):
     return any(PROPOSE_STOP in n["text"] for n in c["notes"])
+
+
+def keep_mode(d):
+    """重派沿用卡原本的派工模式：互動卡重派後仍是 interactive，產品 gate 仍交使用者。舊的 drive 模式跟 autopilot 是同一件事。"""
+    return "interactive" if d["mode"] == "interactive" else "autopilot"
 
 
 def owner_gone(c):
@@ -1753,6 +2067,13 @@ def subagent_running(card_dir, now):
     return False
 
 
+def append_gate(gates_path, text):
+    """協調者自己開的 gate 接在卡的 gates.md 最後，跟前一段空一行。"""
+    prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
+    with safefile.open_append(gates_path) as f:
+        f.write(prefix + text)
+
+
 def stale_wait_gate(c, now, card_dir):
     """派出去的卡 agent 閒著、沒有 open gate、停在等背景工作超過上限：回這次停住的 gate id，否則 None。
     agent 在 working 時停住紀錄是舊的，不看；等背景 subagent 時子 change 的 subagent 還在跑也不看。"""
@@ -1777,9 +2098,21 @@ def proxy_question(gates_path, gate_id):
     return m.group(1).strip()[:PROXY_QUESTION_CHARS]
 
 
+def proxy_answer(r, gates_path):
+    """代決列的答案：協調者代答只留建議本身；lead 依 rules.md 答的保留 RULE_HEAD，讓人分得出是規則答的。
+    RULE_HEAD 的列第 5 欄要是 gates_path 裡的 gate id：opsx log 也會記這個開頭，第 5 欄放的是證據。不是代決列回 None。"""
+    if len(r) < 5:
+        return None
+    if r[1] == "協調者" and r[3].startswith(PROXY_PREFIX):
+        return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEAD).removeprefix(PROXY_HEAD_OLD).removesuffix(PROXY_TAIL)
+    if r[3].startswith(RULE_HEAD) and r[4] and late.gate_section(gates_path, r[4]) is not None:
+        return r[3]
+    return None
+
+
 def proxy_rows(shell_dir, label):
-    """一個殼的 decisions.tsv 裡協調者代答的列（answer.sh 寫的「協調者 已決定 自動採用：<答案> <gate id>」），
-    回「<label><gate id> <題目> → <建議>」。decisions.tsv 不存在等於沒有代決。"""
+    """一個殼的 decisions.tsv 裡替使用者答掉的 gate：協調者代答的列（answer.sh 寫的「協調者 已決定 自動採用：<答案> <gate id>」）
+    與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。"""
     try:
         with open(os.path.join(shell_dir, "decisions.tsv"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -1787,9 +2120,8 @@ def proxy_rows(shell_dir, label):
         return []
     rows = [line.split("\t") for line in lines]
     gates_path = os.path.join(shell_dir, "gates.md")
-    return ["%s%s %s → %s" % (label, r[4], proxy_question(gates_path, r[4]),
-                              r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEAD).removeprefix(PROXY_HEAD_OLD).removesuffix(PROXY_TAIL))
-            for r in rows if len(r) >= 5 and r[1] == "協調者" and r[3].startswith(PROXY_PREFIX)]
+    return ["%s%s %s → %s" % (label, r[4], proxy_question(gates_path, r[4]), proxy_answer(r, gates_path))
+            for r in rows if proxy_answer(r, gates_path) is not None]
 
 
 def proxy_line(card_dir):
@@ -1829,10 +2161,14 @@ def main():
 
 def one_round(state, dry):
     r = Round(state, dry)
+    # 失敗要跨輪記住，但 load 失敗時 memo 可能讀不到，所以另用一個標記檔：有它就是上一則送出的是「跑不起來」
+    failing = os.path.join(state, "coordinate-failing")
     try:
         data = r.load()
     except CoordinateError as e:
         r.log("!! coordinator 這輪不跑：%s" % e)
+        if not os.path.exists(failing) and r.deliver("coordinate-failing", "協調者跑不起來", "這輪不跑：%s" % str(e)[:300]):
+            safefile.write_atomic(failing, r.now.isoformat(timespec="seconds") + "\n")
         return 1
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
     r.remember_coordinator()
@@ -1892,12 +2228,16 @@ def one_round(state, dry):
                 ident = reason
             r.forget_mr_stuck(c, ident)
             # session 的 pane 共用 agent 狀態：pane 在做別張卡時，這張卡的 MR 沒人在修
-            if reason and (c["agent_status"] != "working" or session_scope(c)):
+            # 用量上限暫停時 pane 沒額度，不交回，照舊通知人
+            if reason and (c["agent_status"] != "working" or session_scope(c)) and (paused or not r.hand_back(c, reason)):
                 r.notify(c, "mr-stuck", ident, "MR 卡在" + spaced(reason), "看板／MR：" + c["mr"]["url"])
     if not paused:
         r.notify_sub_gates(data.get("sessions") or [], repo_paths)
     for c in live:
         if paused or not c["dispatch"] or card_key(c) in r.memo["_parked"]:
+            continue
+        if c["dispatch"].get("handed_to"):
+            r.handed_off(c, repo_paths[c["repo"]])
             continue
         try:
             dead = drive_dead(card_key(c), c["slug"], c["dispatch"])
@@ -1908,13 +2248,20 @@ def one_round(state, dry):
             else:
                 r.check_args(c, repo_paths[c["repo"]])
                 r.open_stale_wait_gate(c, repo_paths[c["repo"]])
+                r.revive(c, repo_paths[c["repo"]])
         except DispatchFieldError as e:
             r.bad_dispatch(c, e)
     if not paused:
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
     r.act(["opsx", "reap"])   # 失敗 act 已經記 log；孤兒的判斷與關閉條件都在 opsx reap
     r.save()
-    r.log("== 結束：%d 張卡，收尾 %d 張" % (len(live), len(done)))
+    # collect 的存活檢查讀這一列：dry 不算真的跑過一輪，不寫。時間取跑完的這一刻，跑得久的一輪才不會被當成停了
+    if not r.dry:
+        r.now = datetime.datetime.now().astimezone()
+        r.log("== 結束：%d 張卡，收尾 %d 張" % (len(live), len(done)))
+        # 跑完一輪才算恢復：讀到資料後中途壞掉的一輪不送
+        if os.path.exists(failing) and r.deliver("coordinate-recovered", "協調者已恢復", "這輪照常跑"):
+            os.remove(failing)
     return 0
 
 
