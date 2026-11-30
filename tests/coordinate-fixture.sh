@@ -13,9 +13,13 @@ cards() {
 import json, sys
 top, given = sys.argv[1], json.loads(sys.argv[2])
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
-        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [],
+        "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
+# 跟 collect 一樣，waiting 帶卡的派工模式
+for c in out:
+    if c["waiting"] is not None and "mode" not in c["waiting"]:
+        c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
 print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": []}, ensure_ascii=False))
 PY
 }
