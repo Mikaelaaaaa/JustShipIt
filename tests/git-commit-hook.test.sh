@@ -60,6 +60,21 @@ if ( cd / && env -C "$R" true ) 2>/dev/null; then
 else
   echo "skip: 這台的 env 不支援 -C，env -C 的五列不跑" >&2
 fi
+blocked "$N" "time -p cd $R && git commit -m x"
+blocked "$N" "time -p -- cd $R && git commit -m x"
+blocked "$N" "command -p cd $R && git commit -m x"
+blocked "$N" "time -p GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0='!git commit -m x' git -C $R ci"
+# 用 PATH 上的 git：macOS 的 /usr/bin/git（Apple Git 2.50）不跑 git 設定裡的 hook，那個缺口見卡 git-hook-old-git-bypass
+git_dir="$(dirname "$(command -v git)")"
+blocked "$N" "time -p $git_dir/g\\it -C $R commit -m x"
+blocked "$R" "cat > f 2>&1 <<'EOF'
+git commit -m '[no-change]'
+EOF
+git commit -m x"
+blocked "$R" "python3 - <<'EOF'
+git commit -m '[no-change]'
+EOF
+git commit -m x"
 
 # --- [no-change] 只看訊息 ---
 blocked "$R" "git commit -m x; echo '[no-change]'"
@@ -150,6 +165,9 @@ agent "$W" 'git commit -q -m x'
 stage "$R"; h="$(head_of "$R")"
 t0="$EPOCHREALTIME"; agent "$R" 'git commit -q -m x'; t1="$EPOCHREALTIME"
 [ "$(head_of "$R")" != "$h" ] || fail "主殼有勾要放行: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"
+agent "$N" "time -p cd $R && git commit -q -m x"
+[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾時 time -p cd 要放行: $(cat "$FX/err")"
 echo "agent commit 耗時 $(( (${t1/./} - ${t0/./}) / 1000 )) ms" >&2
 
 # --- 讀不到主 checkout 就擋 ---
