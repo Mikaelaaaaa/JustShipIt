@@ -27,6 +27,8 @@ assert_grep "card's \`gates.md\`" "$S1"
 # 輸出檔寫成展開後的絕對路徑：跑指令的人（協調者或使用者終端機）跟讀檔的 pane 的 $TMPDIR 可能不同
 assert_grep '<absolute tmp dir>/<session>-text.jsonl' "$S1"
 assert_not_grep '> \$TMPDIR/' "$S1"
+# 兩個路徑加引號，抽取成功才印 EXTRACT_OK（D15、D16）
+assert_grep '"<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRACT_OK' "$S1"
 
 # 驗收：archive 長卡 reflect 等抽取 gate（正例）；有卡才寫 gate，沒卡交 ! 指令（D8）
 assert_grep 'autopilot：' "$S1"
@@ -55,6 +57,8 @@ assert_grep 'extracted file is missing' "$FB"
 assert_grep 'does not run' "$FB"
 # 抽出檔有大小上限，退路實際會觸發（D10）
 assert_grep 'larger than 2 MB' "$FB"
+assert_grep 'no `EXTRACT_OK`' "$FB"
+assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
 # 預設 只顯示在看板，沒有程式套用，所以寫 D2 實際會發生的事：停下等
 assert_grep '^預設: reflect 停在這裡等，不歸檔' "$S1"

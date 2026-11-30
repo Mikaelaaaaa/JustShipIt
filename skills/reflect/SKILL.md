@@ -35,14 +35,14 @@ by: coordinator
 問題: transcript 太大，Read 讀不動，照建議抽出對話內容嗎？
 已確認: transcript 在 <path>，<size> bytes
 選項: 照建議跑抽取 (Recommended) | 不跑，改用被審 agent 自述摘要
-建議: jq -c -R 'fromjson? | select(.type=="user" or .type=="assistant") | {t: .type, c: ((.message.content // "") | if type=="string" then . else ([.[] | if .type=="text" then .text elif .type=="tool_use" then "[tool] \(.name) \(.input | tostring | .[0:400])" elif .type=="tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | tostring | .[0:300])" else empty end] | join("\n")) end)} | select(.c != "")' <path> > <absolute tmp dir>/<session>-text.jsonl
+建議: jq -c -R 'fromjson? | select(.type=="user" or .type=="assistant") | {t: .type, c: ((.message.content // "") | if type=="string" then . else ([.[] | if .type=="text" then .text elif .type=="tool_use" then "[tool] \(.name) \(.input | tostring | .[0:400])" elif .type=="tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | tostring | .[0:300])" else empty end] | join("\n")) end)} | select(.c != "")' "<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRACT_OK
 風險: 抽出的檔超過 2 MB 時不讀，改用自述摘要
 預設: reflect 停在這裡等，不歸檔
 ```
 
 In autopilot (archive's long-card reflect), stop and wait for that gate's answer; without a card, stop and wait for the user to say whether they ran the command. Do not run the reviewers on a summary first. Once the gate is answered or the user has run the command, Read `<absolute tmp dir>/<session>-text.jsonl` in parts with `offset` and `limit` and pass that file to the reviewers.
 
-Only when the transcript cannot be used (no candidate matches the opening prompt, the gate is answered 不跑, the user does not run the command, the command fails, the extracted file is missing, or it is larger than 2 MB), have the reviewed agent write a tight digest of the session instead, and open both the reviewers' input and the reflect result with `摘要來源：被審 agent 自述，未對照 transcript`.
+Only when the transcript cannot be used (no candidate matches the opening prompt, the gate is answered 不跑, the user does not run the command, the command fails, the reply shows no `EXTRACT_OK`, the extracted file is missing or empty, or it is larger than 2 MB), have the reviewed agent write a tight digest of the session instead, and open both the reviewers' input and the reflect result with `摘要來源：被審 agent 自述，未對照 transcript`.
 
 ## 2. Spawn three reviewers in parallel
 
