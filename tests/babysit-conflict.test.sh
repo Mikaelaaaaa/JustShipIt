@@ -63,8 +63,11 @@ assert_grep "the tests of the files this branch changes against \`<remote>/main\
 assert_not_grep "the files the merge or fix touched" "$FX/step5"
 # 檔案對到測試照 apply 挑測試的做法（D15）
 assert_grep "where a test belongs to a file when tasks.md names it or its file name or content mentions that file's path, as apply picks related tests" "$FX/step5"
-# typecheck 先看 CLAUDE.md，再找名字正好是 typecheck 的 script，再對動到的套件與依賴它們的套件跑 tsc，最後才 build（D10、D14、D16）
-assert_grep "the typecheck command the repo's CLAUDE.md names, else a script named exactly \`typecheck\` (a \`typecheck:\*\` script does not count), else \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the build" "$FX/step5"
+# typecheck 照 apply Test agent 的觸發與找法，script 名要正好是 typecheck；找不到才對動到的套件與依賴它們的套件跑 tsc，最後才 build（D16、D17）
+assert_grep "the typecheck runs when its rules trigger it, with the command it finds (only a script named exactly \`typecheck\` counts, not a \`typecheck:\*\` script), else \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the build" "$FX/step5"
+assert_not_grep "the typecheck command the repo's CLAUDE.md names" "$FX/step5"
+# 沒 CI 的全套也跑同一條 typecheck（D17）
+assert_grep "without CI, run the full suite and that typecheck" "$FX/step5"
 assert_not_grep "the repo's \`typecheck\` script, else" "$FX/step5"
 assert_not_grep "found the way apply finds its test command" "$FX/step5"
 # 空檢查照推、report 寫明（D8）
@@ -79,10 +82,9 @@ assert_grep "When HEAD has moved since (another merge of main, a step-8 commit),
 assert_not_grep "the check is green: push without running it again" "$FX/step5"
 # 協調者代跑沒過、回的是編譯輸出：照型別錯處理（D12）
 assert_grep "When it comes back with the compiler's output instead, handle that output as a red typecheck or build below" "$FX/step5"
-# 型別錯在兩邊都沒動到的檔：在 main 上跑同一條比對（D13）
-assert_grep "An error in a file neither side touched: run the same typecheck or build on \`<remote>/main\`; when it is red there too, write a gate and keep the unpushed commits local, and when it is green there, the merge caused it: fix it on the branch the same way" "$FX/step5"
-# 型別錯：編譯輸出就是紅的證據，直接在分支上修（D9）
-assert_grep "a typecheck or build error in a file the merge or this branch touched counts as caused by the merge, and its compiler output is the red evidence: fix it on the branch without running anything on \`<remote>/main\`" "$FX/step5"
+# 型別錯一律照 apply Test agent 的規則逐個跟 main 比對，取代 D9、D13 的分檔判法（D17）
+assert_not_grep "without running anything on \`<remote>/main\`" "$FX/step5"
+assert_not_grep "neither side touched" "$FX/step5"
 
 # 修 review 的推送指回 step 5 的檢查，不另訂範圍
 grep '^8\. ' "$SKILL" > "$FX/step8"
