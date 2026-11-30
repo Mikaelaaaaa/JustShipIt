@@ -57,17 +57,20 @@ assert_not_grep "push only when the full suite is green" "$FX/step5"
 # 推送前檢查看有沒有 CI：有 CI 相關測試加 typecheck／build、全套交 CI；沒 CI 跑全套
 assert_grep "the way \`../review/SKILL.md\` decides it" "$FX/step5"
 # 有 CI 那一段要連成一句：typecheck 被搬到沒 CI 那段時這條要紅
-assert_grep "with CI, run the related tests[^;]*plus the repo's typecheck or build[^;]*skipped when the repo has none, and leave the full suite to CI; without CI, run the full suite" "$FX/step5"
+assert_grep "with CI, run the related tests[^;]*plus the repo's typecheck or build[^;]*SKIPPED when none of these exists, and leave the full suite to CI; without CI, run the full suite" "$FX/step5"
 # 相關測試只算本分支動到的、解衝突與對齊時改的，加 tasks.md 列的；main 帶進來沒碰的不算（D11）
 assert_grep "the tests of the files this branch changes against \`<remote>/main\`, of the files whose conflicts you resolved and of the files you changed while aligning, plus the test files the card's tasks.md names, not the files main brought in that this branch never touched" "$FX/step5"
 assert_not_grep "the files the merge or fix touched" "$FX/step5"
 # 檔案對到測試照 apply 挑測試的做法（D15）
 assert_grep "where a test belongs to a file when tasks.md names it or its file name or content mentions that file's path, as apply picks related tests" "$FX/step5"
 # typecheck 照 apply Test agent 的觸發與找法，script 名要正好是 typecheck；找不到時只在有 tsconfig.json 的 repo 對動到的套件與依賴它們的套件跑 tsc，再退 build（D16、D17、D21）
-assert_grep "the typecheck runs when its rules trigger it, with the command it finds (only a script named exactly \`typecheck\` counts, not a \`typecheck:\*\` script), else, only in a repo with a \`tsconfig.json\`, \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the build there" "$FX/step5"
+assert_grep "the typecheck runs when its rules trigger it, with the command it finds (only a script named exactly \`typecheck\` counts, not a \`typecheck:\*\` script), else, only in a repo with a \`tsconfig.json\`, \`tsc --noEmit\` on each package the branch touched and on the packages that depend on them (through the workspace filter in a monorepo, such as pnpm \`--filter \"...<pkg>\"\`), else the package.json \`build\` script there" "$FX/step5"
 assert_not_grep "the typecheck command the repo's CLAUDE.md names" "$FX/step5"
 # 只有裝不到 tsc 才改跑 build；tsc 被擋是跑不了，不是改跑 build 的理由（D22）
-assert_grep "else the build there when \`node_modules/.bin/tsc\` does not exist (a tsc that dontAsk or the sandbox blocks is a check that cannot run, not a reason to build)" "$FX/step5"
+assert_grep "else the package.json \`build\` script there when \`node_modules/.bin/tsc\` does not exist (a tsc that dontAsk or the sandbox blocks is a check that cannot run, not a reason to build)" "$FX/step5"
+# build 是 package.json 的 build script，都沒有就 SKIPPED（D24）
+assert_grep "not a reason to build), and SKIPPED when none of these exists" "$FX/step5"
+assert_not_grep "else the build there" "$FX/step5"
 # 沒 CI 的全套也跑同一條 typecheck（D17）
 assert_grep "without CI, run the full suite and that typecheck" "$FX/step5"
 assert_not_grep "the repo's \`typecheck\` script, else" "$FX/step5"
@@ -91,7 +94,9 @@ assert_grep "When it comes back with a failing test's output, handle it as a red
 # 輸出不是編譯錯也不是測試失敗（command not found、EPERM）時照沒附輸出處理（D20）
 assert_grep "When it comes back with a non-zero exit and no output, or with an output that is neither a compiler error nor a failing test (\`command not found\` or EPERM, say), that check is not green: run it once more here to get the output, and when it still cannot run, write a new gate that asks for the output or names the error" "$FX/step5"
 # 同一項第二次開 gate 不再請協調者代跑（D23）
-assert_grep "The second gate for the same check carries no \`by: coordinator\` line, so the user runs it" "$FX/step5"
+# 第二個只算同一個 HEAD sha、上一個回覆不是 exit 0 的；HEAD 變了從頭算（D25）
+assert_grep "A gate is the second for the same check only when an earlier gate for that check names the same HEAD sha and its answer was not exit 0; that second gate carries no \`by: coordinator\` line, so the user runs it" "$FX/step5"
+assert_not_grep "The second gate for the same check carries" "$FX/step5"
 # 型別錯一律照 apply Test agent 的規則逐個跟 main 比對，取代 D9、D13 的分檔判法（D17）
 assert_not_grep "without running anything on \`<remote>/main\`" "$FX/step5"
 assert_not_grep "neither side touched" "$FX/step5"
