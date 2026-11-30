@@ -24,7 +24,7 @@ That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<
 
 When Read refuses the transcript because it is too large, extract it mechanically first: the command below keeps the text, each tool call's name and a trimmed input, and a trimmed head of each tool result, which the reviewers need to tell which skills the session used. The 400- and 300-character cuts are enough for the reviewers to see which skill or tool ran and whether it failed. Thinking blocks are dropped, because they are often longer than the conversation itself and would push the extracted file past the 2 MB limit below. Lines that are not valid JSON, such as a half line left by a killed session, are skipped. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Replace `<absolute tmp dir>` with the absolute value of your own `$TMPDIR` (for example `/tmp/claude-502`): whoever runs the command may have a different `$TMPDIR`, and you read back exactly that path.
 
-When this pane works a card (the router line carries `autopilot：`), write this gate in the card's `gates.md`. Without a card, hand the user the same command as `! <command>`.
+When this pane works a card (the router line carries `autopilot：`), write this gate in the card's `gates.md`. Without a card, write the same command, placeholders filled in, to `~/.local/state/opsx/reflect-extract.sh` with the Write tool and hand the user `! sh ~/.local/state/opsx/reflect-extract.sh`. A long command pasted into the prompt wraps, and a wrap before `>` leaves an empty file.
 
 ```
 ## reflect-extract

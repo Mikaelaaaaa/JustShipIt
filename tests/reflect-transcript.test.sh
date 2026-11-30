@@ -33,7 +33,9 @@ assert_grep '"<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRAC
 # 驗收：archive 長卡 reflect 等抽取 gate（正例）；有卡才寫 gate，沒卡交 ! 指令（D8）
 assert_grep 'autopilot：' "$S1"
 assert_grep 'stop and wait' "$S1"
-assert_grep '! <command>' "$S1"
+# 沒卡時交短的 ! sh，長指令貼上會折行（D18）
+assert_grep '! sh ~/.local/state/opsx/reflect-extract.sh' "$S1"
+assert_not_grep 'hand the user the same command as' "$S1"
 # 沒卡時也等使用者回覆，跑完同樣讀抽出的檔
 assert_grep 'wait for the user to say whether they ran the command' "$S1"
 assert_grep 'Once the gate is answered or the user has run the command' "$S1"
