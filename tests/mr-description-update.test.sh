@@ -102,6 +102,8 @@ has 'Auto-merge is step 4c' "$PR"
 # --- report.md 的 MR 已合併或已關閉：開新 MR、新網址寫在 ## MR 第一行（mr-update-merged-pr D4）---
 has 'If that MR is already merged or closed' "$WHERE"
 has 'this is a new MR, not an update: open it by step 4 with `--title`, never by step 4b' "$WHERE"
+# 補丁 MR 不回寫 issue（design D8）：跟 5b「步 5 前 report.md 沒有 MR 網址」的條件一致
+has 'Such a follow-up MR does not run step 5b' "$WHERE"
 S5="$FX/step5"
 awk '/^5\. \*\*Verify/{on=1} /^5b\. /{on=0} on' "$PR" > "$S5"
 [ -s "$S5" ] || fail "skills/pr/SKILL.md 沒有步 5"
