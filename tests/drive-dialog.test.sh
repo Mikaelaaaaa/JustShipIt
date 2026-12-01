@@ -66,6 +66,27 @@ row $'Do you want to proceed?\n\n> ' drive-apply-1 無
 row $'grep: drive.sh: *"Do you want to proceed?"*|*"Esc to"*\n\n> ' drive-apply-1 無
 row "pane 尾巴" drive-apply-1 無
 row "1 shell still running" 無 無
+# 送出後階段沒動時先判對話框：對話框裡的 diff 或指令帶錯誤、背景字樣也不退避、不當背景工作
+row $'Edit tasks.md\n- API Error: 529 overloaded\nDo you want to make this edit to tasks.md?'"${PERM_FOOT}" dialog-1 權限
+row $'Bash(sleep 5; echo 1 shell still running)\nDo you want to proceed?'"${PERM_FOOT}" dialog-1 權限
+reset; export OPSX_TEST_PANE_TEXT="API Error: 500"
+out="$(opsx drive retry-backoff --repo "$R" 2>&1)"; assert_eq "$?" 0 "drive rc（只有 API Error）: ${out}"
+assert_no_file "$C/gates.md"
+printf '%s' "$out" | grep -q '退避' || fail "只有 API Error、沒有對話框底列要退避: $out"
+# 對話框裡的 diff 含 rate_limit：不睡退避，寫 dialog-1
+reset; export OPSX_TEST_PANE_TEXT=$'Edit drive.sh\n+ *rate_limit*) echo error ;;\nDo you want to make this edit to drive.sh?'"${PERM_FOOT}"
+out="$(opsx drive retry-backoff --repo "$R" 2>&1)"; assert_eq "$?" 0 "drive rc（對話框含 rate_limit）: ${out}"
+assert_grep '^## dialog-1$' "$C/gates.md"
+printf '%s' "$out" | grep -q '退避' && fail "對話框裡的 rate_limit 不退避: $out"
+# 背景工作分支也先判對話框：上一輪是背景工作，這一輪 pane 停在對話框
+# 送出後兩次讀（判對話框、判背景）是背景工作，之後的讀是指令帶 still running 的權限對話框，不能再當背景工作等下去
+reset; export OPSX_TEST_PANE_TEXT=$'Bash(sleep 5; echo 1 shell still running)\nDo you want to proceed?'"${PERM_FOOT}"
+printf '1 shell still running\n' > "$FX/pane-bg"; : > "$FX/pane-bg.again"
+printf 'case "$*" in *"--until working"*) [ -f "%s" ] || printf "{}" > "%s/dispatch.json" ;; esac\n' "$FX/pane-bg" "$OPSX_STATE_DIR" > "$FX/on_wait_bg.sh"
+out="$(OPSX_TEST_PANE_ONCE="$FX/pane-bg" OPSX_TEST_ON_WAIT="$FX/on_wait_bg.sh" opsx drive retry-backoff --repo "$R" 2>&1)"; assert_eq "$?" 0 "drive rc（背景後對話框）: ${out}"
+printf '%s' "$out" | grep -q '背景工作' || fail "第一輪要判成背景工作: $out"
+assert_grep '^## dialog-1$' "$C/gates.md"
+assert_not_grep '^## drive-' "$C/gates.md"
 
 # dispatch.json 沒有 pane：讀不到畫面就判不出對話框，照舊寫 drive-apply-1
 reset; export OPSX_TEST_PANE_TEXT="$TRUST"

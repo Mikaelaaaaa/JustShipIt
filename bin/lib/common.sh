@@ -100,6 +100,13 @@ slug_candidate() { # <slug> <n>
   fi
 }
 
+# <top> 的 archive 有 <日期>-<slug>：日期是樣式，repo 路徑與 slug 照字面比（引號內的字不當 glob），c[1] 這類路徑才不會配到鄰居 c1
+card_archived() { # <top> <slug>
+  local f
+  for f in "$1/openspec/changes/archive/"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$2"; do [ -e "$f" ] && return 0; done
+  return 1
+}
+
 # 在 <top> 用 openspec 建殼，inbox.md 寫成 <內容檔>；slug 已被占用就依序加 -2、-3，總長照 slug_candidate 截到 32 字以內。印實際的 slug。
 # 占用：殼已在、歸檔過（archive/<日期>-<slug>）、workplan 有同名 feature、PR 或 change、或有 */<slug>/* 或 */<slug> 分支。
 # 後三者會讓新卡的 PR 名、branch 名跟舊的撞在一起，卡名就不再等於 PR 名和 branch 名（有 feat/<slug> 時 git 建不出 feat/<slug>/<user>）。
@@ -118,7 +125,7 @@ new_shell() { # <top> <slug> <inbox 內容檔> [<父卡>]
     if err="$(mkdir "$res" 2>&1)"; then
       refs="$(git -C "$top" for-each-ref --format='%(refname)' "$heads/$slug/*" "$heads/$slug")" || { rmdir "$res"; die "讀不到 ${top} 的分支（上面是原因）"; }
       [ -e "$top/openspec/changes/$slug" ] || [ -n "$refs" ] || [[ $'\n'"$wp"$'\n' == *$'\n'"$slug"$'\n'* ]] \
-        || compgen -G "$top/openspec/changes/archive/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-$slug" > /dev/null || break
+        || card_archived "$top" "$slug" || break
       rmdir "$res"
     elif [ ! -w "$top/openspec" ]; then
       die "建不了保留目錄 ${res}（${top}/openspec 不可寫）"

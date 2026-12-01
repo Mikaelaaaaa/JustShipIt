@@ -51,7 +51,7 @@ opsx_drive() {
     fi
     # 啟動時目錄在，所以現在不在只會是歸檔或被刪；stage_of 分不出這兩種和「還沒建殼」，不能靠它。放在 settle 之後：agent 跑 /archive 的那一輪也要看得到
     if [ ! -d "$d" ]; then
-      if compgen -G "$top/openspec/changes/archive/????-??-??-$slug" >/dev/null; then say "drive: $slug 已歸檔，結束"
+      if card_archived "$top" "$slug"; then say "drive: $slug 已歸檔，結束"
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
       DRIVE_ENDED="卡目錄不在"; return 0
     fi
@@ -93,9 +93,15 @@ opsx_drive() {
       split)
         say "drive: $slug 已拆成別的卡，結束"; DRIVE_ENDED="已拆卡"; return 0 ;;
       babysit)
-        local mr; mr="$(OPSX_MR_CACHE_TTL=0 mr_state "$d")"   # 剛 /babysit 過，要看新值，不吃看板的 60 秒快取
+        local mrj mr blocker
+        mrj="$(OPSX_MR_CACHE_TTL=0 mr_json "$d")"   # 剛 /babysit 過，要看新值，不吃看板的 60 秒快取
+        mr="$(printf '%s' "$mrj" | "$OPSX_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
         case "$mr" in
-          ready) say "drive: $slug MR 五條件全綠，可以合併，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "可以合併"; DRIVE_ENDED="可以合併"; coordinate_kick "$slug"; return 0 ;;
+          ready)
+            # 跟看板的「可以合併」同一套判斷：卡還有擋的條件就寫第一個，不寫可以合併
+            blocker="$(printf '%s' "$mrj" | mr_card_blocker "$d" "$slug")"
+            say "drive: $slug MR 五條件全綠，${blocker:-可以合併}，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "${blocker:-可以合併}"
+            DRIVE_ENDED="可以合併"; coordinate_kick "$slug"; return 0 ;;
           none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; sleep "$poll"; settled=0 ;;
           *)     say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
@@ -106,6 +112,8 @@ opsx_drive() {
         # 上一輪送出後 pane 有背景工作：不重送。指紋動了就照常往下；還在跑就再等；不跑了指紋仍沒動才算卡住
         if [ -n "$bg_fp" ]; then
           if [ "$(stage_fingerprint "$top" "$slug")" != "$bg_fp" ]; then bg_fp=""
+          elif [ -n "$(pane_dialog "$repo" "$slug")" ]; then
+            bg_fp=""; write_stuck_gate "$d" "$stage" "$repo" "$slug"; coordinate_kick "$slug"; continue
           elif [ "$(pane_state "$repo" "$slug")" = busy ]; then
             say "drive: $slug 的 pane 還有背景工作或 subagent 在跑，不重送 /opsx-workflow:${stage}，等 $poll 秒"; sleep "$poll"; settled=0; continue
           else
@@ -128,6 +136,9 @@ opsx_drive() {
         if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then last_stage="$stage"; last_at="$sent_at"; fi
         [ "$HERDR_STEP_OK" = 1 ] || continue   # 沒送進去的不驗、不算一次送出（herdr_step 已經退避過）
         if [ "$(stage_fingerprint "$top" "$slug")" != "$before" ]; then backoff=0
+        elif [ -n "$(pane_dialog "$repo" "$slug")" ]; then
+          # 對話框裡的 diff 或指令會帶 API 錯誤、still running 這類字樣，先判對話框，不當成錯誤退避或背景工作
+          write_stuck_gate "$d" "$stage" "$repo" "$slug"; coordinate_kick "$slug"
         else
           case "$(pane_state "$repo" "$slug")" in
             error)
@@ -215,6 +226,9 @@ pane_lines() { # <repo> <slug>：pane 最後 20 行原文；pane 讀不到印空
 pane_tail() { # <repo> <slug>：pane 最後 20 行壓成一行；pane 讀不到印空
   pane_lines "$1" "$2" | tr '\n' ' '
 }
+pane_dialog() { # <repo> <slug>：pane 停在的對話框種類（信任、權限），不是對話框印空
+  dialog_kind "$(pane_lines "$1" "$2")"
+}
 pane_state() { # <repo> <slug>：pane 尾巴是 API 錯誤（error）、有背景工作或 subagent 在跑（busy），或都不是（idle）
   # shortcut: [已評估] busy 只認 inbox 證據裡見過的兩種畫面，沒在真 pane 上校正過，漏掉的樣式會退回開 gate，有需要再補
   case "$(pane_tail "$1" "$2")" in
@@ -299,8 +313,11 @@ def put(d):
         return
     other = card.get("drive_pid")
     # 舊 pid 被別的程序用了就覆寫；讀不到命令列時分不出來，當成還有一支在跑
-    if other and other != me and drivepid.state(other, key.split("/", 1)[1])[0] in (drivepid.MINE, drivepid.UNKNOWN):
+    st = drivepid.state(other, *key.split("/", 1))[0] if other and other != me else None
+    if st == drivepid.MINE:
         sys.exit("drive: %s 已經有一支 drive 在跑（pid %d）。要換就先 kill %d 或 opsx stop" % (key, other, other))
+    if st == drivepid.UNKNOWN:
+        sys.exit("drive: %s 的 drive_pid %d 還活著，但讀不到它的命令列，分不出是不是這張卡的 drive。要換就先 opsx stop" % (key, other))
     card["drive_pid"] = me
     card.pop("drive_ended", None)
     if card.get("mode") == "drive":

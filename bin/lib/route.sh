@@ -17,12 +17,17 @@ PY
 }
 
 # dispatch.json 的 drive_pid 在 drive 被 SIGKILL 或重開機後會留著，pid 之後可能被別的行程重用，所以 kill 前要確認它是這張卡的 drive。
-# 回 0：是這張卡的 drive；1：pid 不在；2：活著但不是（命令列放在 DRIVE_PID_CMD）。slug 後面接空格或結尾，retry 才不會中 retry-backoff；手動跑的 opsx drive <slug> 沒有 --repo，所以不比對它
-drive_pid_state() { # <pid> <slug>
-  kill -0 "$1" 2>/dev/null || return 1
-  DRIVE_PID_CMD="$(ps -p "$1" -o command= 2>/dev/null)" || DRIVE_PID_CMD="（ps 讀不到）"
-  case "$DRIVE_PID_CMD " in *"/opsx drive $2 "*) return 0 ;; esac
-  return 2
+# 回 0：是這張卡的 drive；1：pid 不在；2：活著但不是或讀不到命令列（命令列放在 DRIVE_PID_CMD）。比對規則在 drivepid.py
+drive_pid_state() { # <pid> <repo> <slug>
+  local out
+  out="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/drivepid.py" "$1" "$2" "$3")" || die "drive_pid_state: drivepid.py 跑不起來（pid $1）"
+  DRIVE_PID_CMD="${out#*$'\t'}"
+  case "${out%%$'\t'*}" in
+    mine) return 0 ;;
+    gone) return 1 ;;
+    unknown) DRIVE_PID_CMD="（ps 讀不到）"; return 2 ;;
+    *) return 2 ;;
+  esac
 }
 
 # 續接後父卡那筆留著當紀錄（handed_to），它的 pane 已經歸子卡。印「<handed_at>\t<子卡以、相連>」，沒交接印空行

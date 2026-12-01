@@ -40,6 +40,17 @@ mr_age() { # <path> 印距 mtime 幾秒
   echo $(( $(date +%s) - mtime ))
 }
 
+# 過期快取照回；舊到 10 倍 TTL 表示背景重抓一直沒寫回（讀不到時不寫快取），在 error 說出來，其餘欄位照快取
+mr_stale_out() { # <快取檔> <ttl>
+  local age; age="$(mr_age "$1")"
+  if [ "$age" -lt $(( $2 * 10 )) ]; then cat "$1"; return; fi
+  OPSX_MR_ERR="MR 狀態是 ${age} 秒前的快取，重抓一直沒成功" "$OPSX_PY" -I -c '
+import json, os, sys
+d = json.load(sys.stdin)
+d["error"] = os.environ["OPSX_MR_ERR"]
+print(json.dumps(d))' < "$1"
+}
+
 # 過期快取的背景重抓（只有 OPSX_MR_STALE_OK=1 的 collect 會走到）。一個 MR 同時只有一支：鎖是 <cache>.lock 目錄。
 # setsid 讓它離開 collect 的 process group（server.py 逾時會 killpg collect）；三個 fd 都接 /dev/null，collect 的 stdout 才關得掉。
 mr_refresh_bg() { # <card dir> <cache>
@@ -85,7 +96,7 @@ mr_json() { # <card dir>
   cache="$(mr_cache "$url")"
   if [ "$ttl" -gt 0 ] && [ -f "$cache" ] && [ "${OPSX_MR_REFRESH:-}" != 1 ]; then
     if [ "$(mr_age "$cache")" -lt "$ttl" ]; then cat "$cache"; return; fi
-    if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then cat "$cache"; mr_refresh_bg "$d" "$cache"; return; fi
+    if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$cache" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
   fi
   iid="$(printf '%s' "$url" | grep -oE '[0-9]+$')"
   host="$(printf '%s' "$url" | sed -E 's#^https?://([^/]+)/.*#\1#')"
@@ -118,7 +129,8 @@ except json.JSONDecodeError as e:
 if forge == "github":
     # 跟 GitLab 的 pipeline 一樣：還有 check 沒跑完就是 pending；全部跑完才依 GitLab 的用詞歸類，取消、逾時、要人核准各自報，其他都是 failed，有 failed 就報 failed
     checks_ok, ended, running = True, set(), False
-    for c in d.get("statusCheckRollup") or []:
+    rollup = d.get("statusCheckRollup") or []
+    for c in rollup:
         if "conclusion" in c:   # CheckRun：要跑完而且過
             ok = c.get("status") == "COMPLETED" and c.get("conclusion") in ("SUCCESS", "NEUTRAL", "SKIPPED")
             running = running or c.get("status") != "COMPLETED"
@@ -131,31 +143,35 @@ if forge == "github":
                 ended.add("failed")
         checks_ok = checks_ok and ok
     checks_ended = None if running else next((s for s in ("failed", "timed_out", "canceled", "manual") if s in ended), None)
+    # 沒有任何 check 跟 GitLab 沒有 pipeline 一樣：null、條件算過
+    ps = None if not rollup else "success" if checks_ok else checks_ended or "pending"
     decision = d.get("reviewDecision") or ""
+    # 任一欄位說衝突就是衝突；mergeable 還是 UNKNOWN 時 GitHub 還在算，不知道不等於沒衝突
+    conflict = d.get("mergeable") == "CONFLICTING" or d.get("mergeStateStatus") == "DIRTY"
     c = {"opened": d.get("state") == "OPEN", "not_draft": not d.get("isDraft"),
-         "no_conflicts": d.get("mergeable") != "CONFLICTING" and d.get("mergeStateStatus") != "DIRTY",
-         "pipeline": checks_ok, "threads": decision != "CHANGES_REQUESTED"}
-    sha, ps, n, state = d.get("headRefOid"), ("success" if checks_ok else "failed"), (1 if decision == "CHANGES_REQUESTED" else 0), d.get("state")
-    out.update(created_at=d.get("createdAt"), merged_at=d.get("mergedAt"),
-               pipeline_status="success" if checks_ok else checks_ended or "pending")
+         "no_conflicts": not conflict and d.get("mergeable") != "UNKNOWN",
+         "pipeline": ps is None or ps == "success", "threads": decision != "CHANGES_REQUESTED"}
+    sha, n, state = d.get("headRefOid"), (1 if decision == "CHANGES_REQUESTED" else 0), d.get("state")
+    out.update(created_at=d.get("createdAt"), merged_at=d.get("mergedAt"), pipeline_status=ps)
 else:
     ps = (d.get("head_pipeline") or d.get("pipeline") or {}).get("status")
     n = d.get("unresolved_discussions_count")
     if n is None:
         n = 0 if d.get("blocking_discussions_resolved", True) else 1
+    conflict = bool(d.get("has_conflicts"))
     c = {"opened": d.get("state") == "opened", "not_draft": not (d.get("draft") or d.get("work_in_progress")),
-         "no_conflicts": not d.get("has_conflicts"), "pipeline": ps is None or ps == "success", "threads": n == 0}
+         "no_conflicts": not conflict, "pipeline": ps is None or ps == "success", "threads": n == 0}
     sha, state = d.get("sha") or (d.get("diff_refs") or {}).get("head_sha"), d.get("state")
     out.update(created_at=d.get("created_at"), merged_at=d.get("merged_at"), pipeline_status=ps)
 first = next((k for k in ("opened", "not_draft", "no_conflicts", "pipeline", "threads") if not c[k]), None)
-short = {"opened": "state:%s" % state, "not_draft": "draft", "no_conflicts": "conflicts",
+short = {"opened": "state:%s" % state, "not_draft": "draft", "no_conflicts": "conflicts" if conflict else "mergeable:unknown",
          "pipeline": "pipeline:%s" % ps, "threads": "threads:%d" % n, None: "ready"}[first]
 pst = out["pipeline_status"]
 # CI 紅不被 draft 等排在前面的條件遮住；其他 pipeline 狀態（還在跑、不認得的）不算卡住，但不遮住後面的原因
 ci = "CI 紅" if pst == "failed" else pst if pst in ("canceled", "skipped", "manual", "timed_out") else None
 # GitLab 的 locked 是合併進行中，馬上會變 merged，不算已關閉
 closed = not c["opened"] and not (forge == "gitlab" and state == "locked")
-reasons = ("已關閉" if closed else None, ci, None if c["no_conflicts"] else "衝突",
+reasons = ("已關閉" if closed else None, ci, "衝突" if conflict else None,
            None if c["not_draft"] else "draft", None if c["threads"] else "要求修改")
 stuck = next((s for s in reasons if s), None)
 out.update(state=short, head_sha=sha, conditions=c, blocked_on=first, stuck=stuck)
@@ -167,6 +183,36 @@ PY
     tmp="$(mktemp "$cache.XXXXXX")" && printf '%s\n' "$out" > "$tmp" && mv -f "$tmp" "$cache" || rm -f "$tmp"
   fi
   printf '%s\n' "$out"
+}
+
+# MR 全綠時卡還過不了的第一條（邏輯表舊、表裡有沒處理的沒經過決定項、report.md 有留給人決定的項）：collect 的「可以合併」也照這個判。
+# stdin 是 mr_json 的輸出；MR 不是 ready、沒有擋的條件、JSON 讀不懂或沒有 python 時印空字串（Stop hook 不能以非 0 結束）
+mr_card_blocker() { # <card dir> <slug>
+  OPSX_SLUG="$2" OPSX_DIR="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '
+import json, os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import mergeready
+mr = json.load(sys.stdin)
+d = os.environ["OPSX_DIR"]
+with open(os.path.join(d, "report.md"), encoding="utf-8") as f:
+    report = f.read()
+map_path = os.path.join(d, "logic-map.md")
+map_text = None
+if os.path.isfile(map_path):
+    try:
+        with open(map_path, encoding="utf-8") as f:
+            map_text = f.read()
+    except UnicodeDecodeError:
+        map_text = None  # 寫到一半的表跟 collect 一樣當沒有表，回報表過期
+gates_path = os.path.join(d, "gates.md")
+gates_text = ""
+if os.path.isfile(gates_path):
+    try:
+        with open(gates_path, encoding="utf-8") as f:
+            gates_text = f.read()
+    except UnicodeDecodeError:
+        gates_text = ""  # 寫到一半的 gates.md 當沒有，標記都不算處理過，照樣推
+got = mergeready.card_blockers(os.environ["OPSX_SLUG"], report, map_text, gates_text, mr.get("head_sha"))
+print(got[0] if mr.get("state") == "ready" and got else "")' 2>/dev/null
 }
 
 # mr_json 失敗時給人看的一句：有錯誤文字照印（stderr 優先），兩者都空就寫退出碼

@@ -542,4 +542,14 @@ assert_eq "$(opsx new --name arc-both --repo "$AR" -- 兩邊都占用)" arc-both
 assert_file "$AR/openspec/changes/arc-both-3/inbox.md"
 rm -rf "$ARC"
 assert_eq "$(opsx new --name arc-none --repo "$AR" -- 沒有歸檔目錄)" arc-none "沒有 archive/ 時照原名"
+
+# repo 路徑含 glob 字元：日期當樣式，路徑照字面比
+for p in 'c[1]/repo' 'a*b/repo' 'q?/repo'; do
+  GR="$(mk_opsx_repo "$p")"; mkdir -p "$GR/openspec/changes/archive/2026-11-01-x"
+  assert_eq "$(opsx new --name x --repo "$GR" -- 路徑含 glob)" x-2 "repo 在 ${p}，archive 有 x"
+done
+# 鄰居 c1/repo 有 x 的歸檔，c[1]/repo 的 glob 不能配到它
+NB="$(mk_opsx_repo 'n1/repo')"; mkdir -p "$NB/openspec/changes/archive/2026-11-01-x"
+GN="$(mk_opsx_repo 'n[1]/repo')"
+assert_eq "$(opsx new --name x --repo "$GN" -- 鄰居有歸檔)" x "n[1]/repo 沒有 x 的歸檔"
 echo ok

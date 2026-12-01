@@ -31,7 +31,7 @@ opsx_stop() {
     else say "stop: 送不到 ${name}，$slug 照樣標 stopped；它的 subagent 可能還在跑，到 pane $pane 看"; fi
   else
     if [ -n "$pid" ]; then
-      local state=0; drive_pid_state "$pid" "$slug" || state=$?
+      local state=0; drive_pid_state "$pid" "$repo" "$slug" || state=$?
       case "$state" in
         0) kill "$pid" 2>/dev/null || true; say "stop: drive pid $pid 已 kill" ;;
         2) say "stop: pid $pid 還活著但不是 $slug 的 drive（${DRIVE_PID_CMD}），不 kill" ;;

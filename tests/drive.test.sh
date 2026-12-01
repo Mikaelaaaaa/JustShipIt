@@ -30,8 +30,8 @@ cat > "$FX/on_prompt.sh" <<EOF
 case "\$1" in
   "/opsx-workflow:apply retry-backoff") printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json" ;;
   "/opsx-workflow:review retry-backoff") printf '# report\n' > "$C/report.md" ;;
-  "/opsx-workflow:pr retry-backoff") printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n' > "$C/report.md" ;;
-  "/opsx-workflow:babysit retry-backoff") printf '{"state":"opened","draft":false,"has_conflicts":false,"head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON" ;;
+  "/opsx-workflow:pr retry-backoff") printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · abc1234\n' > "$C/report.md"; printf '# 邏輯表\n' > "$C/logic-map.md" ;;
+  "/opsx-workflow:babysit retry-backoff") printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON" ;;
 esac
 EOF
 export OPSX_TEST_ON_PROMPT="$FX/on_prompt.sh"
@@ -432,6 +432,8 @@ unset OPSX_TEST_PS_CMD
 out="$(opsx drive retry-backoff 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] || fail "讀不到命令列要拒絕: $out"
 echo "$out" | grep -q "$$" || fail "拒絕訊息要有那個 pid: $out"
+echo "$out" | grep -q "kill" && fail "讀不到命令列時不叫人 kill: $out"
+echo "$out" | grep -q "opsx stop" || fail "讀不到命令列時指 opsx stop: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不該碰 herdr"
 
 # --- 舊 pid 被別的程序用了 → 覆寫成自己，照常跑；那個程序不碰 ---
@@ -499,6 +501,15 @@ out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive 卡被刪: $out"
 assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" 1 "刪掉後不該再送 prompt: $(cat "$OPSX_FAKE_LOG")"
 echo "$out" | grep -q "卡目錄不見了" || fail "要說卡目錄不見了: $out"
 [ ! -e "$C" ] || fail "不該重建卡目錄: $(ls -A "$C")"
+
+# --- repo 路徑含 glob 字元，settle 時卡被歸檔 → 照字面找到歸檔，說已歸檔 ---
+GR="$(mk_repo 'c[1]/Acmecorp-CS')"; GC="$GR/openspec/changes/retry-backoff"; mkdir -p "$GC" "$GR/openspec/changes/archive"
+printf 'schema: opsx\nkind: bug-fix\n' > "$GC/.openspec.yaml"; printf '## 1\n\n- [ ] 1.1 a\n' > "$GC/tasks.md"; : > "$OPSX_FAKE_LOG"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf 'mv "%s" "%s/openspec/changes/archive/2026-11-10-retry-backoff"\n' "$GC" "$GR" > "$FX/archive_glob_on_wait.sh"
+out="$(OPSX_TEST_ON_WAIT="$FX/archive_glob_on_wait.sh" opsx drive retry-backoff --repo "$GR" 2>&1)"; assert_eq "$?" 0 "drive repo 路徑含 glob: $out"
+echo "$out" | grep -q "已歸檔" || fail "repo 路徑含 glob 時要說已歸檔: $out"
+mkdir -p "$C"; printf 'schema: opsx\nkind: bug-fix\n' > "$C/.openspec.yaml"
 
 # --- 送出的站是送出前一刻算的：起來第一次也受間隔下限，等待期間階段前進就送新站，不送等待前算的站 ---
 mkdir -p "$C" "$FX/sleepbin2"; printf 'schema: opsx\nkind: bug-fix\n' > "$C/.openspec.yaml"
@@ -601,4 +612,28 @@ printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[
 out="$(PATH="$FX/sleepbin:$PATH" OPSX_DRIVE_MAX=1 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive 跑滿一輪: $out"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), (has("drive_ended") | tostring)] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null false" "跑滿輪數不記收工原因: $(cat "$OPSX_STATE_DIR/dispatch.json")"
 : > "$FX/perr"
+
+# --- MR 全綠時寫的 label 照看板「可以合併」的判斷（Scenario Outline）---
+MR_URL=https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431
+label_row() { # <說明> <期望 label> <report.md 邏輯表行的 sha> [report.md 附加段]：logic-map.md 由呼叫端備好
+  reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+  printf '{"phase":"babysit","step":1,"total":1,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+  printf '# report\n\n## MR\n%s\n\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · %s\n%b' "$MR_URL" "$3" "${4:-}" > "$C/report.md"
+  printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
+  printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+  out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "$1 drive rc: $out"
+  assert_eq "$(jq -r .label "$C/status.json")" "$2" "$1 的 label: $out"
+  assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" 0 "$1：drive 結束，不送指令: $(cat "$OPSX_FAKE_LOG")"
+}
+printf '# 邏輯表\n' > "$C/logic-map.md"
+label_row "邏輯表對應 head、沒有留給人的項目" 可以合併 abc1234
+label_row "邏輯表行指到舊的 head" "邏輯表不是 MR 最新 head" 9f8e7d6
+[ "$(jq -r .label "$C/status.json")" != 可以合併 ] || fail "邏輯表舊時不寫可以合併"
+rm -f "$C/logic-map.md"
+label_row "沒有 logic-map.md" "邏輯表不是 MR 最新 head" abc1234
+printf '# 邏輯表\n' > "$C/logic-map.md"
+label_row "Consider 有一項沒標記" "report.md 有留給人決定的項目" abc1234 '\n### Consider\n- 要不要改名\n'
+printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷\n' > "$C/logic-map.md"
+label_row "沒經過決定的項沒標記" "邏輯表有沒經過決定的項目沒處理" abc1234
+rm -f "$C/logic-map.md"
 echo ok

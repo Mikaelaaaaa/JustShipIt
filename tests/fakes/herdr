@@ -50,10 +50,11 @@ case "$1 $2" in
   # pane 畫面用 OPSX_TEST_PANE_TEXT 當內容：wait-output 找得到 --match 的字就成功，否則 rc 1
   "pane wait-output") case "${OPSX_TEST_PANE_TEXT:-}" in *"$4"*) echo '{"result":{"matched":true}}' ;; *) echo '{"error":{"code":"timeout"}}' >&2; exit 1 ;; esac ;;
   # OPSX_TEST_PANE_READ_FAIL 設了就非 0 結束（模擬 pane 已死）
-  # OPSX_TEST_PANE_ONCE 指向的檔存在時，第一次讀回它的內容並刪掉，之後回 OPSX_TEST_PANE_TEXT
+  # OPSX_TEST_PANE_ONCE 指向的檔存在時，第一次讀回它的內容並刪掉，之後回 OPSX_TEST_PANE_TEXT；旁邊有 <檔>.again 時先刪 .again、多讀一次
   "pane read")
     [ -z "${OPSX_TEST_PANE_READ_FAIL:-}" ] || herdr_err pane_not_found read
-    if [ -n "${OPSX_TEST_PANE_ONCE:-}" ] && [ -f "$OPSX_TEST_PANE_ONCE" ]; then cat "$OPSX_TEST_PANE_ONCE"; rm -f "$OPSX_TEST_PANE_ONCE"
+    if [ -n "${OPSX_TEST_PANE_ONCE:-}" ] && [ -f "$OPSX_TEST_PANE_ONCE" ]; then cat "$OPSX_TEST_PANE_ONCE"
+      if [ -f "$OPSX_TEST_PANE_ONCE.again" ]; then rm -f "$OPSX_TEST_PANE_ONCE.again"; else rm -f "$OPSX_TEST_PANE_ONCE"; fi
     else printf '%s\n' "${OPSX_TEST_PANE_TEXT:-}"; fi ;;
   # 真格式（2026-11-11 在 pane 實跑）：herdr-samples/process-info-claude.json（caffeinate 排在 claude 前面）、process-info-shell.json（空 shell）。
   # OPSX_TEST_PROCESS_INFO 指到一個檔就印它，沒設印 claude 那份；OPSX_TEST_PROCESS_INFO_ERR 設了就回那個錯誤碼

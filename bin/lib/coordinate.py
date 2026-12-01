@@ -2320,7 +2320,7 @@ def drive_dead(key, slug, disp):
     pid = parse_drive_pid(key, disp)
     if pid is None:
         return None
-    st, cmd = drivepid.state(pid, slug)
+    st, cmd = drivepid.state(pid, key.split("/", 1)[0], slug)
     if st == drivepid.GONE:
         return "drive pid %d 已經不在" % pid
     if st == drivepid.OTHER:
