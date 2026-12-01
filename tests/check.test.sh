@@ -264,6 +264,12 @@ out="$(chk mg-ok)" || fail "tasks.md 提到 id 就過：$out"
 mk_merged mg-drop ""; printf 'outcome: declined\n' >> "$R/openspec/changes/mg-drop/.openspec.yaml"
 out="$(chk mg-drop)" && fail "捨棄的卡還有併入要退出 1：$out"
 case "$out" in *mg-drop-m1*) ;; *) fail "要列出 id：$out" ;; esac
+# 手打的變體標題也算併入段（card-auto-merge「opsx check 也查變體標題段的 id」）
+mk_merged mg-variant '- [ ] 1.1 別的事'
+sed -i.bak 's/^## 併入：2026/## 併入 ：2026/' "$R/openspec/changes/mg-variant/inbox.md"; rm "$R/openspec/changes/mg-variant/inbox.md.bak"
+grep -q '^## 併入 ：2026' "$R/openspec/changes/mg-variant/inbox.md" || fail "fixture 沒改成變體標題"
+out="$(chk mg-variant)" && fail "變體標題段的 id 沒有去處也要退出 1：$out"
+case "$out" in *mg-variant-m1*split-out*) ;; *) fail "要列出變體段的 id 並提示 split-out：$out" ;; esac
 
 # --- gherkin-check：spec 的 Gherkin 四條（驗收：openspec/changes/gherkin-check/subs/check-rules/specs/spec-gherkin-check/spec.md）---
 G="$(mk_repo gh)"
