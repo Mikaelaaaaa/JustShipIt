@@ -31,3 +31,31 @@ for c in "git -C '/tmp/a b' push -f origin feat" 'git -C "/tmp/a b" push origin 
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "含空白的選項值也要認得（${c}）"
 done
 out="$(gg "git -C '/tmp/a main' push origin feat")"; assert_eq "$(decision "$out")" allow "引號內的 main 不是 refspec: $(reason "$out")"
+
+# security guard 照 -C 的目標 repo 檢查：cwd 是停在 feature 分支、沒有暫存的 repo
+T="$FX/t"; mkdir -p "$T"
+CW="$(mk_repo cwrepo)"; git -C "$CW" checkout -q -b feat/cw
+MAINR="$(mk_repo t/main-repo)"; git -C "$MAINR" checkout -q -B main
+FEATR="$(mk_repo t/feat-repo)"; git -C "$FEATR" checkout -q -b feat/x
+SECR="$(mk_repo t/secret-repo)"; git -C "$SECR" checkout -q -b feat/s
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$SECR/k.txt"; git -C "$SECR" add k.txt
+CLEANR="$(mk_repo t/clean-repo)"; git -C "$CLEANR" checkout -q -b feat/c
+sdc() { ( cd "$CW" && sd "$1" ); }
+for row in "git -C $MAINR push gitlab HEAD|deny" "git -C $FEATR push gitlab HEAD|allow" "git -C $SECR commit -m x|deny" \
+  "git -C $T -C main-repo push gitlab HEAD|deny" "git -C $T/none push gitlab HEAD|allow" "git -C '$MAINR' push gitlab HEAD|deny"; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 照 -C 的 repo（${row%|*}）: $(reason "$out")"
+done
+# cwd 的暫存不算目標 repo 的
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt
+out="$(sdc "git -C $CLEANR commit -m x")"; assert_eq "$(decision "$out")" allow "cwd 的暫存不算 -C 目標的: $(reason "$out")"
+out="$(sdc "git commit -m x")"; assert_eq "$(decision "$out")" deny "沒有 -C 照舊看 cwd 的暫存"
+git -C "$CW" rm -q --cached k.txt
+
+# 強制推送：含 f 的短選項組合與 + 開頭的 refspec 擋，force-with-lease、force-if-includes 放行
+for row in 'git push --force origin feat|deny' 'git push -f origin feat|deny' 'git push -uf origin feat|deny' 'git push origin +feat|deny' 'git push -fu origin feat|deny' \
+  'git push --force-with-lease origin feat|allow' 'git push origin feat:+x|allow' 'git push --force-with-lease=feat:abc123 origin feat|allow' \
+  'git push --force-with-lease --force-if-includes origin feat|allow' 'git push origin feat && rm -f x|allow'; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 強制推送（${row%|*}）: $(reason "$out")"
+done
+out="$(sdc 'git push --force-with-lease origin feat')"
+if reason "$out" | grep -qF 'Force push is blocked'; then fail "force-with-lease 不能回 Force push is blocked"; fi

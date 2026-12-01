@@ -24,9 +24,32 @@ SKELETON=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-ske
 source "$(dirname "${BASH_SOURCE[0]}")/_git-re.sh"
 CMD_AT='(^|\s|&&|\|\||;)'
 
+# The repo a `git … <subcommand>` acts on: every -C before the subcommand applies in order, each relative to the
+# previous one; prints "." when the command has none. Lines are split like the shell does (Text::ParseWords), one line
+# at a time so a heredoc body with a stray quote does not hide the git line.
+git_target_dir() { # <subcommand>
+  printf '%s' "$COMMAND" | perl -MText::ParseWords -MFile::Spec -e '
+    my $sub = shift;
+    my %valued = map { $_ => 1 } qw(-C -c --git-dir --work-tree --namespace --super-prefix --config-env --exec-path);
+    while (my $line = <STDIN>) {
+      my @t = shellwords($line);
+      for my $i (0 .. $#t) {
+        next unless defined $t[$i] && $t[$i] =~ m{(^|/)git$};
+        my ($dir, $j) = (".", $i + 1);
+        while ($j <= $#t && $t[$j] =~ /^-/) {
+          if ($valued{$t[$j]}) { $dir = File::Spec->rel2abs($t[$j + 1], $dir) if $t[$j] eq "-C" && defined $t[$j + 1]; $j += 2 }
+          else { $j++ }
+        }
+        if ($j <= $#t && $t[$j] eq $sub) { print $dir; exit 0 }
+      }
+    }
+    print ".";' "$1"
+}
+
 # ── Block push to main/master ──
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
-  BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+  PUSH_DIR=$(git_target_dir push) || deny "perl failed, cannot read the git -C target. Make sure perl works."
+  BRANCH=$(git -C "$PUSH_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
   if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
   fi
@@ -40,8 +63,9 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   if printf '%s\n' "$NORM" | grep -qE "$push_main"; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
   fi
-  # Block force push：只看同一段 push 的參數，後面串的指令自己的 -f 不算；2>&1、&>file 這類重導向裡的 & 不是分段
-  if printf '%s\n' "$NORM" | grep -qE "${GIT_PUSH}([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-f)\\b"; then
+  # Block force push：只看同一段 push 的參數，後面串的指令自己的 -f 不算；2>&1、&>file 這類重導向裡的 & 不是分段。
+  # --force、含 f 的短選項組合（-uf、-fu）、+ 開頭的 refspec 都是強制推送；--force-with-lease、--force-if-includes 不是
+  if printf '%s\n' "$NORM" | grep -qE "${GIT_PUSH}([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
     deny "Force push is blocked. Use --force-with-lease if you must overwrite remote history."
   fi
 fi
@@ -71,7 +95,8 @@ fi
 
 # ── Credential leak scan on commit ──
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
-  DIFF=$(git diff --cached --unified=0 --no-color 2>/dev/null || true)
+  COMMIT_DIR=$(git_target_dir commit) || deny "perl failed, cannot read the git -C target. Make sure perl works."
+  DIFF=$(git -C "$COMMIT_DIR" diff --cached --unified=0 --no-color 2>/dev/null || true)
   [[ -z "$DIFF" ]] && exit 0
 
   ADDED=$(echo "$DIFF" | grep '^+' | grep -v '^+++' || true)
@@ -100,7 +125,8 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   for entry in "${PATTERNS[@]}"; do
     LABEL="${entry%%:::*}"
     PATTERN="${entry##*:::}"
-    MATCHES=$(echo "$ADDED" | grep -P "$PATTERN" 2>/dev/null || true)
+    # macOS grep has no -P, so the Perl-syntax patterns are matched by perl itself
+    MATCHES=$(echo "$ADDED" | PAT="$PATTERN" perl -ne 'print if $_ =~ $ENV{PAT}') || deny "perl failed, cannot scan the staged diff for credentials. Make sure perl works."
     if [[ -n "$MATCHES" ]]; then
       while IFS= read -r match_line; do
         COUNT=$((COUNT + 1))
