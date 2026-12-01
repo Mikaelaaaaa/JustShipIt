@@ -356,3 +356,8 @@ PY
 assert_fixed 'The result is a merge condition: while the suite is still running, or the line holds a failure of this card'"'"'s own, write no mergeable verdict.' "$STEP6B"
 # 順序：在步 6 的查詢之後、它的回報之前
 assert_fixed 'after the forge query of step 6 and before its report' "$STEP6B"
+
+# --- board-driven-automation/subs/review-report-rules specs/pr-logic-map：放行行綁 head sha（步 1 與推送前那一波都照這條），重產照 review 的子步驟搬標記 ---
+WAIVE='`skip：使用者放行（…）` counts only while the ` · <sha>` at its end equals the first 7 characters of `git rev-parse HEAD`; a waiver without a sha, or with another one, is rebuilt'
+[ "$(grep -cF -- "$WAIVE" "$SK")" -ge 2 ] || fail "babysit 步 1 與推送前比對都要寫放行行綁 head sha"
+assert_fixed 'run sub-steps 1–4 of' "$SK"

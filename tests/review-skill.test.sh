@@ -171,12 +171,11 @@ assert_fixed 'The confirm pass and the base-merge confirm pass in Step 4 do not 
 assert_fixed 'git fetch <remote> main' "$MAP"
 assert_fixed '產表失敗：fetch 失敗' "$MAP"
 assert_fixed '`<map path>` is the absolute path of `openspec/changes/<slug>/logic-map.md` in the checkout that holds `openspec/`' "$MAP"
-assert_fixed 'Delete `<map path>` before spawning' "$MAP"
-python3 -I - "$MAP" <<'PY' || fail "產表步的 prompt 區塊不是那五行，或刪檔不在派之前"
+python3 -I - "$MAP" <<'PY' || fail "產表步的 prompt 區塊不是那五行，或 sentinel 不在派之前"
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-if not text.index("Delete `<map path>`") < text.index("Spawn one fresh subagent"):
-    sys.exit("刪檔在派之後")
+if not text.index("write the sentinel file `logic-map.started`") < text.index("Spawn one fresh subagent"):
+    sys.exit("sentinel 在派之後")
 blocks = [b for b in re.findall(r"```\n(.*?)```", text, re.S) if b.lstrip().startswith("repo: ")]
 if len(blocks) != 1:
     sys.exit("找不到以 repo: 開頭的 prompt 區塊")
@@ -206,7 +205,7 @@ assert_not_fixed 'one more than the number of' "$MAP"
 assert_fixed 'one more than the largest number among the `## logic-map-failed-<n>` gates already in gates.md, so the first gate is `logic-map-failed-1`' "$MAP"
 assert_not_fixed '0 when there are none' "$MAP"
 # R1.4 失敗 Outline「subagent 回報成功，但輸出檔不存在」列；FETCH_HEAD 比對釘整句方向
-assert_fixed 'or `<map path>` does not exist afterwards' "$MAP"
+assert_fixed 'or `<map path>` does not exist or is not newer than `logic-map.started` afterwards' "$MAP"
 assert_fixed 'When the file is newer, the user fetched into this worktree: skip the fetch of sub-step 1' "$MAP"
 # R1.1 pane 重開後只收到答案的 prompt：先看最新的 logic-map-failed gate，不從子步 1 重來
 grep -F 'look at the newest `## logic-map-failed-<n>` gate in gates.md' "$MAP" > "$FX/failed-entry"
@@ -362,6 +361,31 @@ assert_fixed 'a primary remote that does not exist (neither `gitlab` nor `origin
 awk '/^## Light flow/{on=1;print;next} on && /^## /{on=0} on' "$CONT" > "$FX/light"
 assert_fixed 'A card whose spec has a Requirement describing stored data or the behavior of a migration is not small, whatever its kind or size.' "$FX/light"
 assert_fixed 'no Requirement about stored data or a migration' "$SK"
+
+# --- board-driven-automation/subs/review-report-rules specs/opsx-review-fix、specs/pr-logic-map ---
+section "Step 1b" > "$FX/step1b"; [ -s "$FX/step1b" ] || fail "section missing: Step 1b"
+# Scenario：讀過證據後駁回；引不出證據
+assert_fixed '**Dismissed**: evidence does not hold; say why, citing a file:line you read in this session.' "$STEP3"
+assert_fixed 'When you cannot cite one, hand the finding'"'"'s text to that reviewer for one more run; when it still gives none, the finding goes to Consider. Never dismiss from memory.' "$STEP3"
+# Scenario：census 從 78 改成 79；守門數字被當例行修正
+assert_fixed 'Such a change is not folded into Act on as a routine fix: list each one under `## 守門數字` in report.md.' "$STEP3"
+assert_fixed '## 守門數字' "$STEP5"
+assert_fixed '<file:line> <改前> → <改後> · <原因>' "$STEP5"
+assert_fixed 'With no such change, report.md has no `## 守門數字` section.' "$STEP5"
+# Scenario：寫 gate 再標；先標再當掉
+assert_fixed 'Mark an item only after its action landed: ` · gate <gate id>` after the gate is in gates.md and its `## <gate id>` heading reads back there, ` · 開卡 <slug>` after `opsx new` printed the slug.' "$STEP4"
+assert_fixed 'A mark never comes before its gate or card, so a crash in between leaves no mark pointing at a gate that does not exist.' "$STEP4"
+# Scenario：同一條既有項重產後仍有開卡標記；措辭不同的項目
+assert_fixed 'Before spawning, read the old map at `<map path>` and note every item under `### ⚠ 要看的地方` that ends with ` · 開卡 <slug>` or ` · gate <gate id>`.' "$FX/step1b"
+assert_fixed 'append its mark to the new item whose node and text are both the same, so it opens no second card or gate; every other item is new.' "$FX/step1b"
+assert_fixed '`/opsx-workflow:pr` and babysit move the marks the same way, since they run these sub-steps.' "$FX/step1b"
+# Scenario：新表寫成；subagent 沒寫新表
+assert_not_fixed 'Delete `<map path>` before spawning' "$FX/step1b"
+assert_fixed 'write the sentinel file `logic-map.started` next to `<map path>`, holding the head sha' "$FX/step1b"
+assert_fixed 'or `<map path>` does not exist or is not newer than `logic-map.started` afterwards' "$FX/step1b"
+# Scenario：放行行算不算已處理（review 寫的放行行帶 sha）
+assert_fixed '`skip：使用者放行（logic-map-failed-<n>）· <head sha 前 7 碼>`' "$FX/step1b"
+assert_not_fixed '`skip：使用者放行（logic-map-failed-<n>）`,' "$FX/step1b"
 
 # --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---
 PROBE='Look with `git ls-files .github` and `ls -a` at the repo root: the grant hook denies any Bash command whose text names `.gitlab-ci.yml` or `.github/workflows`, even a read.'

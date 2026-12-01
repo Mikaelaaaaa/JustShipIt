@@ -164,3 +164,8 @@ assert_fixed 'When the repo has no CI (the `No CI:` paragraph of `../review/SKIL
 assert_not_fixed 'and this run opened a new MR, also write' "$S5"
 assert_fixed 'With CI, write no `全套：` line.' "$S5"
 assert_fixed '`../babysit/SKILL.md` step 6b replaces it' "$S5"
+
+# --- board-driven-automation/subs/review-report-rules specs/pr-logic-map「放行行算不算已處理」：步 5c 定規則，步 4 照 5c 檢查 ---
+awk '/^5c\. /{on=1} /^6\. /{on=0} on' "$SK" > "$STEP"
+assert_fixed '`skip：使用者放行（…）` counts only while the ` · <sha>` at its end equals the first 7 characters of `git rev-parse HEAD`; a waiver without a sha, or with another one, is rebuilt' "$STEP"
+assert_fixed 'So run the check of step 5c against `git rev-parse HEAD`' "$SK"
