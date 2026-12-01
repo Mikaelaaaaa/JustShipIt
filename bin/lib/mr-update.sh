@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# opsx mr-update <slug> [--repo <top>] [--title <title>]：用卡的 mr.md 換掉 MR 描述；report.md 還沒有 MR 網址時，從目前分支開一張到 main。
+# opsx mr-update <slug> [--repo <top>] [--title <title>]：用卡的 mr.md 換掉 MR 描述；report.md 還沒有 MR 網址、或那張已合併／關閉時，從目前分支開一張到 main。
 # glab 沒有讀檔參數，而 --description "$(cat mr.md)" 的寫法過不了 MR 閘門，所以內文在這裡讀進來，當一個參數交給 glab。
 # 送出前檢查格式，送出後讀回比對；任一步失敗都非 0 結束、說出哪一步，不重試。不碰 auto-merge：合併類動作是第三級。
 # 授權由 hooks/opsx-grant-gate.sh 把這條指令當第二級 mr 查。
@@ -30,6 +30,18 @@ opsx_mr-update() {
   grep -qE '\|[[:space:]]*編號[[:space:]]*\|' "$md" || die "mr-update: $md 的 '## Changes' 缺表頭 | 編號 |"
 
   url="$(mr_update_url "$d/report.md")"
+  # 補丁 PR 開在已合併那張的同一條分支上時，report.md 仍指向舊的那張；只有開著的才改描述
+  if [ -n "$url" ]; then
+    local state
+    state="$(mr_update_state "$url")" || exit 1
+    case "$state" in
+      OPEN|opened) ;;
+      MERGED|CLOSED|merged|closed|locked)
+        [ -n "$title" ] || die "mr-update: $url 是 ${state}，不改它的描述；開新 MR 要 --title" 1
+        url="" ;;
+      *) die "mr-update: $url 的狀態是「${state}」，不認得，不改描述" 1 ;;
+    esac
+  fi
   if [ -n "$url" ]; then
     mr_update_edit "$url" "$md" "$body"
   else
@@ -72,6 +84,19 @@ mr_update_forge() { # <forge 指令…>
   mr_forge "$@" || rc=$?
   [ "$rc" -ne 124 ] || echo "逾時 ${OPSX_MR_TIMEOUT} 秒" >&2
   return "$rc"
+}
+
+# 印 MR 的 state（gh：OPEN、MERGED、CLOSED；glab：opened、merged、closed、locked），JSON 沒有這個欄位時印空字串
+mr_update_state() { # <url>
+  local iid="${1##*/}" proj raw err
+  proj="$(mr_update_proj "$1")"
+  err="$(mktemp "${TMPDIR:-/tmp}/opsx-mr-update.XXXXXX")"
+  case "$1" in
+    *github.com/*) raw="$(mr_update_forge gh pr view "$iid" -R "$proj" --json state 2>"$err")" || die "mr-update: 讀狀態失敗，gh pr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
+    *) raw="$(mr_update_forge glab mr view "$iid" -R "$proj" -F json 2>"$err")" || die "mr-update: 讀狀態失敗，glab mr view $iid -R ${proj}：$(cat "$err"; rm -f "$err")" 1 ;;
+  esac
+  rm -f "$err"
+  printf '%s' "$raw" | "$OPSX_PY" -I -c 'import json, sys; print(json.load(sys.stdin).get("state") or "")' || die "mr-update: 讀狀態拿到的不是 JSON（$1）" 1
 }
 
 mr_update_edit() { # <url> <mr.md> <內文>
