@@ -169,6 +169,8 @@ A project's first big explore splits its milestones with the user, each one sent
 
 ## Splitting a big card
 
+大功能（規格、PRD、一串功能）不進這一段：協調者在 explore 之前用 `skills/lead/SKILL.md` 的 `## 大功能 intake` 拆好、開好殼，每張殼的 explore 只管自己那支 PR。這一段處理的是單一需求的卡做著做著發現太大。
+
 Four layers, defined in `references/work-split.md`: a dispatch sends out work; a **session** (workplan `features[]`) is one pane working a group of similar main changes in order; a **main change** (`prs[]`) is one branch and one PR; a **sub-change** (`prs[].changes[]`) is one commit, done by a subagent.
 
 D5 decides only whether to split. The original card is the main change: it keeps its own scope, branch and pane, and the default result is one main change with sub-changes: one PR, the sub-changes stacked in order under the original card, each with its own tasks and commit. A second main change is allowed only when that part both ships on its own and must be reviewed separately; different risk alone is not enough. Every main change after the first carries its reason on its `main change` line in the gate below, as `（不當子 change：<why>）`; with one main change, the gate has no `<pr2>` line. When the split has a second main change, write the 選項 line without `(Recommended)` and leave out the `建議:` line: the board takes 建議 as the recommendation, so only a gate with neither goes to the user, who checks the reasons. With one main change, keep both.
