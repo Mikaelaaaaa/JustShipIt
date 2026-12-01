@@ -49,6 +49,7 @@ assert_grep '^status: answered' "$FX/g2.txt"; assert_grep '^answer: 選 檔案' 
 awk '/^## g1/{f=1} /^## g2/{f=0} f' "$C/gates.md" | grep -q '^status: open' || fail "g1 不該被動到"
 assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2-5)" $'你\t已決定\t選 檔案\tg2'
 assert_grep '^agent prompt x 選 檔案$' "$OPSX_FAKE_LOG"
+case "$out" in *沒有送進*) fail "沒交接的卡不該說沒有送進 agent: $out" ;; esac
 # 協調者代答：decisions.tsv 記協調者、自動採用；--by 只收 coordinator
 gates
 out="$(opsx answer x --gate g2 --by someone "選 檔案" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "--by someone 要退出非零"
@@ -267,4 +268,23 @@ printf '## g1 另一題\ntype: decision\nstatus: open\n\n## g1\ntype: decision\n
 out="$(opsx answer x --gate g1 好 2>&1)"; assert_eq "$?" 0 "整串全等: $out"
 awk '/^## /{n++} n==1' "$C/gates.md" | grep -q '^status: open' || fail "g1 另一題 要還是 open: $(cat "$C/gates.md")"
 awk '/^## /{n++} n==2' "$C/gates.md" | grep -q '^answer: 好$' || fail "標題剛好 g1 的才該拿到答案: $(cat "$C/gates.md")"
+
+# --- 已交接母卡（handed-parent-answer）：gates.md 與 decisions.tsv 照寫、退出 0，不對任何 pane 送話，印一行說明 ---
+mk_change "$R" p; P="$R/openspec/changes/p"
+printf '## handed-done\ntype: decision\nstatus: open\n問題: 子卡都封存了，母卡要歸檔嗎\n' > "$P/gates.md"
+printf '{"Acmecorp-AI/p":{"mode":"autopilot","pane":"w5:pQ","agent":"claude","grants":[],"herdr_name":"c","handed_to":["c"],"handed_at":"2026-11-06T15:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+: > "$OPSX_FAKE_LOG"
+out="$(opsx answer p --gate handed-done 母卡還有事要做，留著 2>&1)"; assert_eq "$?" 0 "已交接母卡 answer: $out"
+assert_grep '^status: answered' "$P/gates.md"; assert_grep '^answer: 母卡還有事要做，留著$' "$P/gates.md"
+assert_eq "$(tail -1 "$P/decisions.tsv" | cut -f2-5)" $'你\t已決定\t母卡還有事要做，留著\thanded-done'
+echo "$out" | grep -qF '已寫入，p 的 pane 已歸 c，沒有送進 agent' || fail "要說 pane 已歸 c、沒有送進 agent: $out"
+assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
+# fan-out 交接給多張子卡、回子 change 的 gate：照寫子殼，一樣不送話
+S2="$P/subs/s"; mkdir -p "$S2"; printf '## g1\ntype: decision\nstatus: open\n問題: x\n' > "$S2/gates.md"
+printf '{"Acmecorp-AI/p":{"mode":"autopilot","pane":"w5:pQ","agent":"claude","grants":[],"handed_to":["c1","c2"],"handed_at":"2026-11-06T15:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+: > "$OPSX_FAKE_LOG"
+out="$(opsx answer p --sub s --gate g1 照建議 2>&1)"; assert_eq "$?" 0 "已交接母卡 answer --sub: $out"
+assert_grep '^answer: 照建議$' "$S2/gates.md"
+echo "$out" | grep -qF '已寫入，p 的 pane 已歸 c1、c2，沒有送進 agent' || fail "要列出兩張子卡: $out"
+assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
 echo ok

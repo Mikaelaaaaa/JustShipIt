@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# opsx note <slug> [--repo <top>] <text…>：把派工指示寫進卡的 inbox.md「## 派工指示」段；卡已派出就再送進負責它的 agent。
+# opsx note <slug> [--repo <top>] <text…>：把派工指示寫進卡的 inbox.md「## 派工指示」段；卡已派出就再送進負責它的 agent；已交接的母卡（handed_to）只寫不送。
 # note_append 也給 opsx dispatch --note 用。specs/dispatch-note/spec.md。
 
 # shellcheck source=/dev/null
@@ -64,10 +64,13 @@ opsx_note() {
   [ -d "$d" ] || die "note: 沒有這張卡：$d"
   note="$(note_oneline "${text[*]}")"
   [ -n "$note" ] || die "note: 指示壓成一行後是空的"
-  refuse_if_handed "$repo" "$slug" note
+  local handed; handed="$(card_handed "$repo" "$slug")" || die "note: 讀不懂 dispatch.json"
   note_append "$d" "$note" || die "note: 寫不進 $d/inbox.md"
 
-  if note_dispatched "$repo" "$slug"; then
+  if [ -n "$handed" ]; then
+    # pane 已歸子卡，送話會打到子卡的 agent
+    say "已寫入，$slug 的 pane 已歸 ${handed#*$'\t'}，沒有送進 agent"
+  elif note_dispatched "$repo" "$slug"; then
     local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
     # 不帶原文：router 會在 prompt 裡比對 tdd、audit、/pause 這類關鍵詞，指示原文會把這一句導到別的流程
     runtime_prompt "$repo/$slug" "${via:+[$slug] }有新的派工指示，Read inbox.md 的 ## 派工指示" nowait >/dev/null \

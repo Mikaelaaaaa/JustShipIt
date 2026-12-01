@@ -9,14 +9,14 @@ export OPSX_TEST_GLAB_JSON="$FX/mr.json"
 R="$(mk_repo Acmecorp-AI)"; mk_change "$R" p; mkdir -p "$OPSX_STATE_DIR"
 cd "$R"
 
-# --- 已交接的父卡：merge / answer / stop 都拒絕，訊息說交給誰，不碰 herdr 也不動檔 ---
+# --- 已交接的父卡：merge / stop 都拒絕，訊息說交給誰，不碰 herdr 也不動檔（answer 只寫檔不送話，見 answer.test.sh）---
 P="$R/openspec/changes/p"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n' > "$P/report.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: q\n選項: a | b\n' > "$P/gates.md"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc123","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 printf '{"Acmecorp-AI/p":{"mode":"autopilot","pane":"w5:pQ","agent":"claude","grants":[],"herdr_name":"p","handed_to":["c"],"handed_at":"2026-11-06T15:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
 cp "$OPSX_STATE_DIR/dispatch.json" "$FX/disp.before"; cp "$P/gates.md" "$FX/gates.before"
-for cmd in "stop p" "merge p" "answer p --gate g1 a"; do
+for cmd in "stop p" "merge p"; do
   : > "$OPSX_FAKE_LOG"
   out="$(opsx $cmd 2>&1)"; rc=$?
   [ $rc -ne 0 ] || fail "已交接的卡 opsx $cmd 要拒絕: $out"

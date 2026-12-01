@@ -25,17 +25,21 @@ drive_pid_state() { # <pid> <slug>
   return 2
 }
 
-# 續接後父卡那筆留著當紀錄（handed_to），它的 pane 已經歸子卡；再對它下指令會打到子卡的 agent，所以拒絕
-refuse_if_handed() { # <repo> <slug> <command name>
-  OPSX_KEY="$1/$2" OPSX_CMD="$3" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY' || exit 2
+# 續接後父卡那筆留著當紀錄（handed_to），它的 pane 已經歸子卡。印「<handed_at>\t<子卡以、相連>」，沒交接印空行
+card_handed() { # <repo> <slug>
+  OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import json, os, sys
 try:
     d = json.load(open(sys.argv[1]))
 except FileNotFoundError:
-    sys.exit(0)
+    d = {}
 e = d.get(os.environ["OPSX_KEY"]) or {}
-if e.get("handed_to"):
-    sys.exit("%s: %s 已經在 %s 交接給 %s，它的 pane 現在歸子卡；對子卡下指令"
-             % (os.environ["OPSX_CMD"], os.environ["OPSX_KEY"], e.get("handed_at"), "、".join(e["handed_to"])))
+print("%s\t%s" % (e.get("handed_at") or "", "、".join(e["handed_to"])) if e.get("handed_to") else "")
 PY
+}
+
+# 對已交接的卡下 merge / relaunch / stop 會打到子卡的 agent，所以拒絕；answer / note 只寫檔不送話，不走這裡
+refuse_if_handed() { # <repo> <slug> <command name>
+  local handed; handed="$(card_handed "$1" "$2")" || exit 2
+  [ -z "$handed" ] || die "$3: $1/$2 已經在 ${handed%%$'\t'*} 交接給 ${handed#*$'\t'}，它的 pane 現在歸子卡；對子卡下指令"
 }
