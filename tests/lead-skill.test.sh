@@ -36,7 +36,7 @@ done
 # 只看職責 4 那一段（從「4. 」到「5. 」），表格註解裡的字不算
 D4="$(sed -n '/^4\. /,/^5\. /p' "$F")"
 [ -n "$D4" ] || fail "找不到職責 4"
-for s in 'reports review done' 'Do not rerun the suite yourself' 'git merge-tree --write-tree' 'git commit-tree'; do
+for s in '`progress_class` is `mergeable`' 'Do not rerun the suite yourself' 'git merge-tree --write-tree' 'git commit-tree'; do
   case "$D4" in *"$s"*) ;; *) fail "職責 4 缺：$s" ;; esac
 done
 case "$D4" in *"run the full suite"*|*"rerun the suite against"*) fail "職責 4 不能叫協調者自己重跑全套：$D4" ;; esac
@@ -115,7 +115,7 @@ for s in \
   'Any other flag (such as `-X`, `-d`, `-F`, `-T`, `-L`, `-o` or `--json`), another host or another endpoint makes it not one command' \
   'with the GitLab host in `allowed_domains`' \
   'When the first step returns something other than a JSON array, or no job with `status=failed`, treat it like a non-zero exit' \
-  'paste back each failed job'"'"'s name, the failing test'"'"'s name and its assertion block, or the first error block for a job with no test assertion, not the tail of the output' \
+  'paste back each failed job'"'"'s name, the failing test'"'"'s name and its assertion block, or the first error block (the first `FAIL`, `AssertionError`, `Failed to compile`, `error TS` or ESLint'"'"'s `  error  ` and the lines after it) for a job with no test assertion, not the tail of the output' \
   'Never put the 建議'"'"'s command text into the answer' \
   '"協調者代跑：兩步 curl（jobs、trace）→ exit 0；$(cat <file>)"' \
   'Never echo the token, never use curl'"'"'s `-v` or `--trace`, and never write the token'"'"'s value into an answer, a gate or a file' \
@@ -140,7 +140,7 @@ case "$RUN" in *'"協調者代跑：<steps> → exit 0；<that text>"'*) fail "�
 case "$RUN" in *'When either step carries `-X`, `--request`, `-d` or `--data`'*) fail "讀 log 例外要用允許清單，不是禁止清單" ;; esac
 MR17="$(printf '%s\n' "$DUTIES" | grep -F '17. **Mergeable report.**')"
 case "$MR17" in *'Never set auto-merge on your own'*) ;; *) fail "職責 17 要寫協調者不自己發起設 auto-merge：$MR17" ;; esac
-FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Forward gates')"
+FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Forward the gates')"
 case "$FG" in *'`by: coordinator`'*) ;; *) fail "duty 2 開頭要寫明代跑結果是例外：$FG" ;; esac
 # 跳卡回來後重讀 open gate：只問能進跳卡的（不是 needs: run、不是 waits-on），子 change 的 gate 也讀、用 --sub 回
 RR="$(printf '%s\n' "$ASK" | grep -F 'status: open')"
@@ -225,7 +225,7 @@ for s in 'skill-creator' '--note' '依 skill-creator 撰寫' 'design.md' 'decisi
   case "$D11" in *"$s"*) ;; *) fail "職責 11 缺：$s — $D11" ;; esac
 done
 # 授權指令由使用者自己答：職責 2 的不代答不變，Duties 裡沒有自動採用
-duty 2 | grep -qF 'answer none yourself' || fail "職責 2 要保留 answer none yourself"
+duty 2 | grep -qF 'answer none on your own judgment' || fail "職責 2 要保留 answer none on your own judgment"
 case "$DUTIES" in *自動採用*) fail "Duties 不能有「自動採用」" ;; esac
 
 # lead 只處理例外（board-column-owners lead-exceptions-only D8）：不起定時巡檢，只接事件與使用者的訊息；
@@ -338,12 +338,24 @@ case "$D2" in *'The rules answer only a decision gate that has options and a rec
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
 D17="$(duty 17)"; [ -n "$D17" ] || fail "缺職責 17"
 R2="$(awk '/^### ② /{f=1;next} f&&/^### /{exit} f' "$F")"; [ -n "$R2" ] || fail "找不到報告 ②"
-for k in 'file:///' '代決' 'opsx-workflow'; do
+for k in '(file://<絕對路徑>)' '代決' 'opsx-workflow'; do
   case "$D17" in *"$k"*) ;; *) fail "職責 17 缺 [$k]" ;; esac
 done
 case "$D17" in *'logic graph pasted inline'*) ;; *) fail "職責 17 要保留 logic graph pasted inline" ;; esac
 case "$D17" in *'one line saying it is ready is enough'*) fail "職責 17 不該再說 opsx-workflow 一行即可" ;; esac
-for k in 'file:///' '代決：' '代決：無'; do
+for k in '(file://<絕對路徑>)' '代決：' '代決：無'; do
   case "$R2" in *"$k"*) ;; *) fail "報告 ② 缺 [$k]" ;; esac
 done
+
+# --- board-driven-automation/subs/docs-lead-reflect-text specs/opsx-lead ---
+# Scenario：職責 4 寫明看 progress_class；不再照 agent 自報
+case "$D4" in *'when its agent reports review done'*) fail "職責 4 不能再照 agent 自報 review 做完" ;; esac
+# Scenario：職責 2 列出每個起始標記；標記清單跟 babysit 同一串
+MARKS='(the first `FAIL`, `AssertionError`, `Failed to compile`, `error TS` or ESLint'"'"'s `  error  ` and the lines after it)'
+sed -n '/^2\. /,/^3\. /p' "$F" | grep -qF -- "$MARKS" || fail "職責 2 的 CI log 例外要列出錯誤區塊起始標記"
+grep -E '^7\. ' "$OPSX_ROOT/skills/babysit/SKILL.md" | grep -qF -- "$MARKS" || fail "babysit 第 7 步要是同一串標記"
+# Scenario：標題與連結範本；舊標題與四條斜線的範本不在了
+duty 2 | grep -qF '**Forward the gates coordinate leaves open; answer none on your own judgment.**' || fail "職責 2 標題要照實寫"
+grep -qF 'answer none yourself' "$F" && fail "lead 不能再有舊標題 answer none yourself"
+grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四條斜線"
 echo ok

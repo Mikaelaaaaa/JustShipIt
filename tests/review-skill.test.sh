@@ -229,11 +229,12 @@ for k in '`type: decision`' '`needs: run`' 'git -C <absolute path of this checko
   grep -qF -- "$k" "$FX/gate-fetch" || fail "fetch gate 缺 $k"
 done
 grep -F -- '- `產表失敗：無 Agent 工具`:' "$MAP" > "$FX/gate-noagent"
-# 選項要寫成要人動手的字，gaterule 才判成 hands、不被代答後卡停住沒人知道
-# 建議行也要一字照寫：collect 先取 `建議:` 再看 (Recommended)，另寫一行沒有「你」的建議就會被代答
-for k in '`type: decision`' '你在看板派一個 claude pane 重產 (Recommended)' '這張不要表，直接放行' '`建議: 你在看板派一個 claude pane 重產`'; do
+# 沒有建議也沒有 Recommended 的題協調者不代答，一定交人（docs-lead-reflect-text：不靠建議字句裡的「你在看板」）
+for k in '`type: decision`' '`你在看板派一個 claude pane 重產`' '這張不要表，直接放行' 'no `建議:` line and no `(Recommended)` label'; do
   grep -qF -- "$k" "$FX/gate-noagent" || fail "無 Agent 工具 gate 缺 $k"
 done
+grep -qF '建議: 你在看板派一個 claude pane 重產' "$FX/gate-noagent" && fail "無 Agent 工具 gate 不能再寫建議行"
+grep -qF '重產 (Recommended)' "$FX/gate-noagent" && fail "無 Agent 工具 gate 的選項不能標 Recommended"
 grep -F -- '- any other `產表失敗：<reason>`' "$MAP" > "$FX/gate-other"
 for k in '`type: decision`' '重跑產表 (Recommended)' '這張不要表，直接放行'; do
   grep -qF -- "$k" "$FX/gate-other" || fail "subagent 失敗 gate 缺 $k"

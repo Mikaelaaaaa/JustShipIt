@@ -206,6 +206,11 @@ awk '/答成照這個拆法後/{a=NR} /^1\. 原卡就是主 change/{b=NR} END{ex
 
 # --- board-driven-automation/subs/plan-skill-text specs/work-split「拆法 gate 的答覆決定建不建殼」---
 section "Splitting a big card" > "$FX/split2"
+# docs-lead-reflect-text specs/work-split「拆法段列出第三級」「不答清單不再只有五種」
+grep -F 'one with a single main change the coordinator answers' "$FX/split2" > "$FX/split-coord"
+[ -s "$FX/split-coord" ] || fail "拆法段找不到協調者答拆法 gate 那一句"
+has 'carries `needs: run`' "$FX/split-coord"
+has 'deploys, changes CI, touches secrets, spends money or speaks outside the team' "$FX/split-coord"
 for k in 'Once confirmed, in this order' 'answered 不拆: record 不拆 in explore.md, create no shell' 'answered 改拆法 or accepts only part of it: create no shell' 'rewrite the same `## split` gate with the revised split'; do
   has "$k" "$FX/split2"
 done

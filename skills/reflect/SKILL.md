@@ -25,10 +25,11 @@ ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/$CLAUDE_CODE_SESSION_ID.
 Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not exist, list the candidates:
 
 ```bash
-ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*/subagents/*.jsonl 2>/dev/null | head -10
+ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl 2>/dev/null | head -10
+find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>" -path '*/subagents/*.jsonl' -type f -exec ls -t {} + 2>/dev/null | head -10
 ```
 
-That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. A transcript opens with data lines such as `last-prompt` and `mode`, with meta user lines such as `<local-command-caveat>`, and with tag lines that Claude Code writes for local commands and `!` commands, such as `<command-name>`, `<local-command-stdout>` and `<bash-input>`. The command below skips every user line that starts with `<`, except a slash command's `<command-message>` line. An opening prompt that itself starts with `<` is skipped too and cannot be matched. So for each candidate print the first line of its first real user message, whether its content is a string or an array of blocks:
+The first line lists session files (`<session>.jsonl`), the second subagent files (`<session>/subagents/<child>.jsonl`), ten of each, so many newer subagent files never push the session out of the list. `find` prints nothing when no subagents folder exists, where a glob would stop zsh with `no matches found`. A transcript opens with data lines such as `last-prompt` and `mode`, with meta user lines such as `<local-command-caveat>`, and with tag lines that Claude Code writes for local commands and `!` commands, such as `<command-name>`, `<local-command-stdout>` and `<bash-input>`. The command below skips every user line that starts with `<`, except a slash command's `<command-message>` line. An opening prompt that itself starts with `<` is skipped too and cannot be matched. So for each candidate print the first line of its first real user message, whether its content is a string or an array of blocks:
 
 ```bash
 jq -r -R 'fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | sub("^\\s+";"") | select(. != "" and (startswith("<") and (startswith("<command-message>") | not) | not))' "<candidate>" | head -1

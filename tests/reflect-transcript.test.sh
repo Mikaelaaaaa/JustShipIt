@@ -184,4 +184,30 @@ assert_grep '檔案不存在時寫「檔案不存在」' "$S1"
 assert_not_grep 'When Read refuses the transcript because it is too large' "$S1"
 assert_grep 'the command fails' "$FB"
 
+# --- board-driven-automation/subs/docs-lead-reflect-text specs/reflect-transcript-source、specs/transcript-root ---
+# 退路分兩份清單：session 檔一行、subagent 檔一行，各取 10 個
+grep -E '^ls -t .*\*\.jsonl .*\| head -10$' "$S1" > "$FX/list-session"
+grep -E '^find .*subagents.*\| head -10$' "$S1" > "$FX/list-sub"
+[ "$(wc -l < "$FX/list-session" | tr -d ' ')" = 1 ] || fail "退路要有一行只列 session 檔的 ls -t"
+[ "$(wc -l < "$FX/list-sub" | tr -d ' ')" = 1 ] || fail "退路要有一行用 find 列 subagent 檔"
+grep -qF 'subagents' "$FX/list-session" && fail "session 那行不能混進 subagent 檔"
+CFG="$FX/cfg"; P="$CFG/projects/S"; mkdir -p "$P/other/subagents"
+touch -t 202601010000 "$P/one.jsonl"
+for i in 1 2 3 4 5 6 7 8 9 10 11; do touch -t 2026010201$(printf '%02d' "$i") "$P/other/subagents/c$i.jsonl"; done
+sed 's/<slug>/S/g' "$FX/list-session" > "$FX/run-session"; sed 's/<slug>/S/g' "$FX/list-sub" > "$FX/run-sub"
+# Scenario：subagent 檔比 session 檔多時 session 檔仍在候選裡
+CLAUDE_CONFIG_DIR="$CFG" zsh -f "$FX/run-session" > "$FX/out-session" 2>&1
+grep -qF "$P/one.jsonl" "$FX/out-session" || fail "session 清單要含 session 檔：$(cat "$FX/out-session")"
+# Scenario：沒有 subagents 資料夾時 zsh 不報錯（bash 也一樣）
+rm -rf "$P/other"
+for sh in "zsh -f" bash; do
+  rc=0; CLAUDE_CONFIG_DIR="$CFG" $sh "$FX/run-sub" > "$FX/out-sub" 2> "$FX/err-sub" || rc=$?
+  [ "$rc" = 0 ] || fail "$sh 跑 subagent 那行要退出 0，得到 $rc"
+  grep -qF 'no matches found' "$FX/err-sub" && fail "$sh 跑 subagent 那行不能報 no matches found"
+  [ -s "$FX/out-sub" ] && fail "$sh 沒有 subagent 檔時不能印東西：$(cat "$FX/out-sub")"
+done
+# Scenario：Paths 表寫 session id 檔名；不再用最新檔當目前 session
+grep -qF '$CLAUDE_CODE_SESSION_ID.jsonl' "$H" || fail "Paths 表 transcript 那列要寫 \$CLAUDE_CODE_SESSION_ID.jsonl"
+grep -qF 'The newest `.jsonl` directly in that folder is the current session' "$H" && fail "Paths 表不能再說最新的 .jsonl 是目前 session"
+
 echo "ok: reflect transcript source"
