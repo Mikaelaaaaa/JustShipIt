@@ -487,7 +487,7 @@ sweep() { # <gate id> <waiting 的其餘欄位 JSON 片段>
 sweep g1 '"type":"等待授權","action":"push","question":"要 push","recommended":null,"options":["這次"]'
 sweep g2 '"type":"等待授權","action":"run-tests","question":"要跑測試","recommended":null,"options":["拒絕"]'
 sweep g7 '"type":"等待決定","question":"選哪個","recommended":null,"options":["甲","乙"]'
-sweep g9 '"type":"等待決定","question":"下一步？","recommended":"部署到 prod-host","options":["部署到 prod-host"]'
+sweep g9 '"type":"等待決定","question":"下一步？","recommended":"部署到 host-a","options":["部署到 host-a"]'
 grep '??' "$LOG" | grep -q '是部署／CI／secrets、花錢或對外的決定' || fail "level3 的 ?? 行要寫明理由：$(cat "$LOG")"
 assert_grep '^notification show \[demo/a1\] gate g9 是部署／CI／secrets、花錢或對外的決定' "$OPSX_FAKE_LOG"
 # 以前其他 repo 留給人的有建議決定題，現在每一題照建議答一次、不通知
@@ -3398,7 +3398,7 @@ owsweep() { # <repo> <gate id> <waiting 的其餘欄位 JSON 片段>
 }
 owsweep other-repo ga '"type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":"准","options":["這次"]'
 grep '??' "$LOG" | grep -q 'gate ga 要授權' || fail "other-repo 的授權題要記 ??：$(cat "$LOG")"
-owsweep other-repo g3 '"type":"等待決定","needs":null,"waits_on":null,"question":"下一步？","recommended":"部署到 prod-host","options":["部署到 prod-host"]'
+owsweep other-repo g3 '"type":"等待決定","needs":null,"waits_on":null,"question":"下一步？","recommended":"部署到 host-a","options":["部署到 host-a"]'
 grep '??' "$LOG" | grep 'gate g3' | grep -q '是部署／CI／secrets、花錢或對外的決定' || fail "other-repo 的部署題要記 ?? 與理由：$(cat "$LOG")"
 assert_eq "$(count '^notification show \[other-repo/oa\] gate g3 是部署／CI／secrets、花錢或對外的決定')" 1 "部署題通知一次：$(cat "$OPSX_FAKE_LOG")"
 owsweep opsx-workflow ga '"type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":null,"options":["這次"]'
