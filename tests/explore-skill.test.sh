@@ -20,7 +20,7 @@ has 'opsx chain --unclaimed <original>' "$SPLIT"
 # unclaimed-skip-not-in-workplan：不在 workplan 的主 change 照印；split_into 名字寫錯時指令失敗，要先修
 has 'One not in the workplan is still printed' "$SPLIT"
 has 'exit non-zero and print nothing' "$SPLIT"
-has 'A name in `split_into` or `split_off` that is not in the workplan and has no card directory and no archive' "$SPLIT"
+has 'A name in `split_into` or `split_off` that has no card directory and no archive, whether or not it is in the workplan' "$SPLIT"
 has 'fix that field and run it again' "$SPLIT"
 GATE="$FX/dispatch-gate"; awk '/^## dispatch-<main>/{on=1} on && /^```/{exit} on' "$SPLIT" > "$GATE"
 [ -s "$GATE" ] || fail "拆卡段要有 dispatch-<main> gate 範本"
