@@ -458,6 +458,14 @@ cmp -s "$C/x/inbox.md" "$FX/keep.md" || fail "x/inbox.md 不該變"
 cmp -s "$C/x/decisions.tsv" "$FX/keep.tsv" || fail "x/decisions.tsv 不該多列"
 assert_eq "$(dirs)" "x " "沒有新殼"
 assert_eq "$(find "$E/openspec" -maxdepth 1 -name '.reserve-*' | wc -l | tr -d ' ')" 0 "不留保留目錄"
+
+# --- 手打的變體標題段：找得到但格式錯，退出 1 不是 2（card-auto-merge「變體標題段拆不出」）---
+printf '\n## 併入︰2026-11-06T16:02:00+08:00 agent:foo\n\n- id: v1\n- kind_of_work: planned\n- type: bug\n\nvariant\n' >> "$C/x/inbox.md"
+cp "$C/x/inbox.md" "$FX/variant.md"
+split x v1; assert_eq "$?" 1 "變體標題段格式錯要退出 1：$(cat "$ERR")"
+assert_grep '## 併入︰2026-11-06T16:02:00+08:00 agent:foo' "$ERR"
+cmp -s "$C/x/inbox.md" "$FX/variant.md" || fail "x/inbox.md 不該變"
+assert_eq "$(dirs)" "x " "沒有新殼"
 # 不在併入段裡的 - id: 不算（例如寫在 ## 證據）
 card z; printf -- '- id: fake-1\n' >> "$C/z/inbox.md"
 split z fake-1; assert_eq "$?" 2 "## 證據 裡的 - id: 不是併入段"
