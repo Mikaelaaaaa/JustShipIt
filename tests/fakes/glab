@@ -11,6 +11,7 @@ case "$1 $2" in
     case " $* " in *" -R "*) ;; *) echo "fake glab: 沒帶 -R" >&2; exit 1 ;; esac
     # 真 glab 有新版時在 stderr 印提示、結束碼仍是 0
     [ -z "${OPSX_TEST_VIEW_STDERR:-}" ] || echo "$OPSX_TEST_VIEW_STDERR" >&2
+    [ -z "${OPSX_TEST_VIEW_FAIL:-}" ] || { echo "glab: $OPSX_TEST_VIEW_FAIL" >&2; exit 1; }
     if [ -n "${OPSX_TEST_GLAB_JSON_BY_IID:-}" ] && [ -f "${OPSX_TEST_GLAB_JSON_BY_IID}$3.json" ]; then cat "${OPSX_TEST_GLAB_JSON_BY_IID}$3.json"; else cat "${OPSX_TEST_GLAB_JSON:?}"; fi ;;
   # 寫入類：設了 $OPSX_TEST_FORGE_FAIL 就把它當 stderr、結束碼 1；create 成功時跟真 glab 一樣最後一行印 MR 網址（$OPSX_TEST_CREATE_URL）
   "mr update"|"mr create")
