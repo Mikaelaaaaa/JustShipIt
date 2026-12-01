@@ -105,6 +105,41 @@ out="$(start w9:pM s1 resume)"; assert_eq "$?" 0 "herdr 叫不通 rc"
 assert_not_grep '^agent rename' "$OPSX_FAKE_LOG"
 case "$out" in *socket_unavailable*) ;; *) fail "context 要帶 herdr 的錯：$out" ;; esac
 
+# --- 掛回新 pane 後刪啟動指紋：resume 接回的行程參數不明，opsx lead 要說沒有啟動記錄 ---
+FP="$OPSX_STATE_DIR/coordinator-launch.cksum"
+reset; remember s1 w9:p8; printf 'args 1 2\nsettings 3 4\n' > "$FP"
+out="$(start w9:pM s1 resume)"; assert_eq "$?" 0 "刪指紋 rc"
+assert_grep '^agent rename w9:pM opsx-coordinator$' "$OPSX_FAKE_LOG"
+assert_no_file "$FP"
+assert_eq "$out" "" "刪掉指紋不注入 context"
+
+# --- 名字沒有換 pane 時指紋留著（Outline：已在自己 pane、被 working pane 佔著、rename 失敗、name_taken 用完） ---
+keep() { # <label>
+  assert_eq "$(cat "$FP")" $'args 1 2\nsettings 3 4' "$1：指紋留著"
+}
+reset; remember s1 w9:pM; printf 'args 1 2\nsettings 3 4\n' > "$FP"; export OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_COORD_PANE=w9:pM
+start w9:pM s1 startup >/dev/null; keep "名字已在自己 pane"
+reset; remember s1 w9:p8; printf 'args 1 2\nsettings 3 4\n' > "$FP"; export OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_COORD_PANE=w3:p7 OPSX_TEST_COORD_STATUS=working
+start w9:pM s1 resume >/dev/null; keep "名字被 working pane 佔著"
+reset; remember s1 w9:p8; printf 'args 1 2\nsettings 3 4\n' > "$FP"; export OPSX_TEST_RENAME_FAIL=rename_denied
+start w9:pM s1 resume >/dev/null; keep "rename 失敗"
+reset; remember s1 w9:p8; printf 'args 1 2\nsettings 3 4\n' > "$FP"; echo 99 > "$FX/taken"; export OPSX_TEST_RENAME_TAKEN_LEFT="$FX/taken"
+start w9:pM s1 resume >/dev/null; keep "name_taken 重試用完"
+unset OPSX_TEST_RENAME_TAKEN_LEFT
+
+# --- 指紋檔不在時不出聲 ---
+reset; remember s1 w9:p8; rm -f "$FP"
+out="$(start w9:pM s1 resume)"; assert_eq "$?" 0 "沒有指紋 rc"
+assert_eq "$out" "" "沒有指紋不注入 context"
+
+# --- 指紋刪不掉時說出檔名，hook 仍以 0 結束（state 目錄唯讀；以 root 跑時 rm 不受權限擋，跳過） ---
+if [ "$(id -u)" -ne 0 ]; then
+  reset; remember s1 w9:p8; printf 'args 1 2\nsettings 3 4\n' > "$FP"; chmod a-w "$OPSX_STATE_DIR"
+  out="$(start w9:pM s1 resume)"; rc=$?; chmod u+w "$OPSX_STATE_DIR"
+  assert_eq "$rc" 0 "刪不掉指紋 rc"
+  case "$(context "$out")" in *coordinator-launch.cksum*) ;; *) fail "刪不掉指紋要寫出檔名：$out" ;; esac
+fi
+
 # --- hooks.json 掛在 SessionStart ---
 jq -e '.hooks.SessionStart[].hooks[] | select(.command | contains("opsx-coordinator-attach.sh"))' "$H/hooks.json" >/dev/null || fail "hooks.json 的 SessionStart 要掛 opsx-coordinator-attach.sh"
 echo ok

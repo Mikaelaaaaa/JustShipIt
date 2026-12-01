@@ -184,6 +184,19 @@ out="$(bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?
 [ "$(cat "$pidf")" != "$pid1" ] || fail "token 不見了要重起 server"
 assert_file "$OPSX_STATE_DIR/board-token"
 pid2="$(cat "$pidf")"
+sleep 0.3; kill -0 "$pid1" 2>/dev/null && fail "token 不見了要把原本那支 server 殺掉（pid ${pid1}）"
+# --- pid 檔指向無關程式（重開機後 pid 被重用）：open-board 不殺它，照常起新 server ---
+port3=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+pidf3="$OPSX_STATE_DIR/board-$port3.pid"
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$pidf3"
+err="$(OPSX_BOARD_PORT="$port3" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; assert_eq "$?" 0 "open-board pid 檔指向無關程式: $err"
+kill -0 "$stray" 2>/dev/null || fail "open-board 殺了 pid 檔裡的無關程式（pid ${stray}）"
+case "$err" in *"pid $stray"*"沒有 kill"*) ;; *) fail "stderr 要說沒有 kill pid ${stray}：$err";; esac
+pidC="$(cat "$pidf3")"
+[ "$pidC" != "$stray" ] || fail "新 server 的 pid 要寫回 pid 檔"
+curl -sf "http://127.0.0.1:$port3/healthz" | grep -q "\"pid\": *$pidC" || fail "port3 的 healthz 要回新 server 的 pid ${pidC}"
+kill "$stray"
 # --- 另一個 port 再起一個：兩份 pid 紀錄並存，第一個沒被換掉也沒被殺 ---
 port2=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 pidf2="$OPSX_STATE_DIR/board-$port2.pid"
@@ -199,12 +212,151 @@ sleep 0.3; kill -0 "$pidB" 2>/dev/null && fail "stop --board 後該 port 的 ser
 assert_no_file "$pidf2"
 kill -0 "$pid2" || fail "stop --board 關到別的 port 的 server"
 assert_file "$pidf"
-# --- 舊版留下的單一 board.pid 也要被清掉 ---
+# --- stop --board：本 port 沒有看板 server，pid 檔指向無關程式 → 不殺，只刪 pid 檔 ---
+port4=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port4.pid"
+out="$(OPSX_BOARD_PORT="$port4" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 無關程式: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "stop --board 殺了 pid 檔裡的無關程式（pid ${stray}）"
+assert_no_file "$OPSX_STATE_DIR/board-$port4.pid"
+case "$out" in *"沒有 kill pid $stray"*) ;; *) fail "stop --board 要說沒有 kill pid ${stray}：$out";; esac
+# --- stop --board：本 port 的 server 在跑，但 pid 檔被改成別的程式 → 那支程式不殺 ---
+printf '%s\n' "$stray" > "$pidf3"
+out="$(OPSX_BOARD_PORT="$port3" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "pid 不符時 stop --board 殺了無關程式（pid ${stray}）"
+assert_no_file "$pidf3"
+case "$out" in *"port 上的看板 server 是 pid ${pidC}，不是 pid 檔的 ${stray}，沒有 kill"*) ;; *) fail "pid 不符時要說 port 上的看板是 pid ${pidC}（design D15）：$out";; esac
+kill "$stray" "$pidC"
+# --- stop --board：port 上有程式接連線但 healthz 逾時沒回 → 不殺、pid 檔留著（design D10）---
+port9=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+mute="$(python3 -I -c '
+import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5)
+held = []
+while True:
+    c, _ = s.accept(); held.append(c)
+' "$port9" >/dev/null 2>&1 & echo $!)"
+echo "$mute" > "$FX/kill-mute.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port9") 2>/dev/null && break; sleep 0.1; done
+printf '%s\n' "$mute" > "$OPSX_STATE_DIR/board-$port9.pid"
+# open-board 對同一支卡住的程式也不 kill、pid 檔留著，報起不來（design D12）
+: > "$FX/open.log"
+err="$(OPSX_BOARD_PORT="$port9" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "healthz 逾時時 open-board 要回 1: $err"
+case "$err" in *"healthz 沒回應，沒有 kill pid $mute"*"server 起不來"*) ;; *) fail "open-board 要說 healthz 沒回應、沒有 kill pid ${mute}，並報起不來：$err";; esac
+kill -0 "$mute" 2>/dev/null || fail "healthz 逾時時 open-board 不該 kill pid ${mute}"
+assert_eq "$(cat "$OPSX_STATE_DIR/board-$port9.pid")" "$mute" "healthz 逾時時 open-board 不動 pid 檔"
+assert_eq "$(cat "$FX/open.log")" "" "healthz 逾時時不開瀏覽器"
+out="$(OPSX_BOARD_PORT="$port9" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board healthz 逾時: $out"
+sleep 0.3; kill -0 "$mute" 2>/dev/null || fail "healthz 逾時時 stop --board 不該 kill pid ${mute}"
+assert_file "$OPSX_STATE_DIR/board-$port9.pid"
+case "$out" in *"healthz 沒回應，沒有 kill pid $mute"*) ;; *) fail "stop --board 要說 healthz 沒回應、沒有 kill pid ${mute}：$out";; esac
+kill "$mute"; rm -f "$OPSX_STATE_DIR/board-$port9.pid"
+# --- 環境設了 proxy：問 127.0.0.1 的 healthz 不走 proxy，open-board 認得自家 server、stop --board 停得掉 ---
+port10=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+out="$(OPSX_BOARD_PORT="$port10" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "proxy 段先起 server: $out"
+pid10="$(cat "$OPSX_STATE_DIR/board-$port10.pid")"
+err="$(env -u NO_PROXY -u no_proxy http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 OPSX_BOARD_PORT="$port10" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; assert_eq "$?" 0 "設了 proxy 時 open-board: $err"
+assert_eq "$(cat "$OPSX_STATE_DIR/board-$port10.pid")" "$pid10" "設了 proxy 時 open-board 不該重起自家 server"
+case "$err" in *"沒有 kill"*) fail "設了 proxy 時 open-board 不該把自家 server 當成別人：$err";; esac
+out="$(env -u NO_PROXY -u no_proxy http_proxy=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 OPSX_BOARD_PORT="$port10" opsx stop --board 2>&1)"; assert_eq "$?" 0 "設了 proxy 時 stop --board: $out"
+sleep 0.3; kill -0 "$pid10" 2>/dev/null && fail "設了 proxy 時 stop --board 要停掉 server（pid ${pid10}）：$out"
+assert_no_file "$OPSX_STATE_DIR/board-$port10.pid"
+# --- stop --board：port 上的程式接了連線就關、不回 healthz → 也算沒回應，不殺、pid 檔留著（design D13）---
+port11=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+hangup="$(python3 -I -c '
+import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5)
+while True:
+    c, _ = s.accept(); c.recv(4096); c.close()
+' "$port11" >/dev/null 2>&1 & echo $!)"
+echo "$hangup" > "$FX/kill-hangup.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port11") 2>/dev/null && break; sleep 0.1; done
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port11.pid"
+out="$(OPSX_BOARD_PORT="$port11" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 空回應: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "空回應時 stop --board 不該 kill pid ${stray}"
+assert_file "$OPSX_STATE_DIR/board-$port11.pid"
+case "$out" in *"healthz 沒回應，沒有 kill pid $stray"*) ;; *) fail "空回應時 stop --board 要說 healthz 沒回應：$out";; esac
+kill "$hangup"; rm -f "$OPSX_STATE_DIR/board-$port11.pid"
+# --- stop --board 的身分判讀：healthz 的 pid 只是 pid 檔號碼的延長、或 app 不是 opsx-board，都不殺 ---
+cat > "$FX/fakehealth.py" <<'PY'
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+body = ('{"ok": true, "app": "%s", "pid": %s}' % (sys.argv[2], sys.argv[3])).encode()
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+port12=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board "${stray}7" >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port12.pid"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 前綴: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 回 ${stray}7 時不該 kill pid ${stray}"
+kill "$fake"
+port13=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+fake="$(python3 -I "$FX/fakehealth.py" "$port13" other "$stray" >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port13") 2>/dev/null && break; sleep 0.1; done
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port13.pid"
+out="$(OPSX_BOARD_PORT="$port13" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board app 不符: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 的 app 不是 opsx-board 時不該 kill pid ${stray}"
+kill "$fake" "$stray"
+# --- open-board：重起段只在開頭問一次 healthz，之後的判斷都用這次的答案（design D17）---
+# 假 server 回前 N 個連線（含下面等它起來的那一次），之後只接不回
+cat > "$FX/fading.py" <<'PY'
+import os, socket, sys
+port, answers = int(sys.argv[1]), int(sys.argv[2])
+body = ('{"ok": true, "app": "opsx-board", "pid": %d}' % os.getpid()).encode()
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", port)); s.listen(5)
+held, n = [], 0
+while True:
+    c, _ = s.accept()
+    n += 1
+    if n > answers:
+        held.append(c)
+        continue
+    try:
+        c.recv(4096)
+        c.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+    except OSError:
+        pass
+    c.close()
+PY
+assert_file "$OPSX_STATE_DIR/board-token"
+port14=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+# 回 3 次：1 次等它起來、alive、重起段開頭；再多問一次就會拿到沒回應
+fading="$(python3 -I "$FX/fading.py" "$port14" 3 >/dev/null 2>&1 & echo $!)"
+echo "$fading" > "$FX/kill-fading.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port14") 2>/dev/null && break; sleep 0.1; done
+stray="$(sleep 60 >/dev/null 2>&1 & echo $!)"
+printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port14.pid"
+: > "$FX/open.log"
+err="$(OPSX_BOARD_PORT="$port14" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 0 "開頭那次 healthz 認出 port 上的看板，open-board 要停它、起新的: $err"
+case "$err" in *"healthz 沒回應"*) fail "開頭那次有回應，之後不該再問出沒回應：$err";; esac
+case "$err" in *"pid ${stray} 不是本 port 的看板 server，沒有 kill"*) ;; *) fail "pid 檔的 ${stray} 不是 port 上的看板要說：$err";; esac
+sleep 0.3; kill -0 "$fading" 2>/dev/null && fail "port 上的看板 pid ${fading} 該被停掉"
+kill -0 "$stray" 2>/dev/null || fail "pid 檔的 ${stray} 不該被 kill"
+new14="$(cat "$OPSX_STATE_DIR/board-$port14.pid")"
+assert_eq "$(python3 -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port14}/healthz")" "$new14" "新 server 要在 port ${port14} 回 healthz"
+kill "$new14" "$stray"; rm -f "$OPSX_STATE_DIR/board-$port14.pid"
+# --- 舊版留下的單一 board.pid：只刪檔，不殺它記的 pid ---
 legacy="$(sleep 60 >/dev/null 2>&1 & echo $!)"   # 在子 shell 起，行程不是本 shell 的子行程：被 kill 後不留 zombie，kill -0 才分得出死活
 printf '%s\n' "$legacy" > "$OPSX_STATE_DIR/board.pid"
 out="$(opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board: $out"
 sleep 0.3; kill -0 "$pid2" 2>/dev/null && fail "stop --board 後 server 還活著"
-kill -0 "$legacy" 2>/dev/null && fail "stop --board 沒關舊 board.pid 指的 server"
+kill -0 "$legacy" 2>/dev/null || fail "stop --board 殺了舊 board.pid 記的 pid ${legacy}"
+case "$out" in *"沒驗證身分，沒有 kill pid $legacy"*) ;; *) fail "舊 board.pid 要說沒驗證身分：$out";; esac
+kill "$legacy"
 assert_no_file "$pidf"
 assert_no_file "$OPSX_STATE_DIR/board.pid"
 out="$(opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 第二次要是 no-op: $out"
@@ -272,6 +424,10 @@ case "$err" in *"舊版 opsx server"*"lsof -tiTCP:$port5 -sTCP:LISTEN"*) ;; *) f
 kill -0 "$legacy_srv" 2>/dev/null || fail "pidfile 指到的舊版 server 不該被 open-board 停掉（pid ${legacy_srv}）"
 assert_eq "$(cat "$OPSX_STATE_DIR/board-$port5.pid")" "$legacy_srv" "舊版占著時 pidfile 不動"
 assert_eq "$(cat "$FX/open.log")" "" "pidfile 指到舊版也不開瀏覽器"
+# stop --board 遇到舊版：不殺，給停掉它的指令（design D15）
+out="$(OPSX_BOARD_PORT="$port5" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 遇舊版: $out"
+case "$out" in *"舊版"*"lsof -tiTCP:$port5 -sTCP:LISTEN"*) ;; *) fail "stop --board 遇舊版要說是舊版並給停掉它的指令：$out";; esac
+kill -0 "$legacy_srv" 2>/dev/null || fail "stop --board 不該停掉舊版 server（pid ${legacy_srv}）"
 kill "$legacy_srv"
 # --- 停不掉、5 秒內沒停：回 1、印 board.log 尾巴、不開瀏覽器 ---
 # 假 opsx server：healthz 回 argv[2] 給的 pid（self 是自己的 pid），而且不理 SIGTERM
