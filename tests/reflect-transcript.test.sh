@@ -106,9 +106,9 @@ grep -F '1. Locate the prior trail.' "$OPSX_ROOT/skills/pickup/SKILL.md" > "$P1"
 assert_not_grep 'each `/` and `.` changed to `-`' "$P1"
 slug() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
 assert_eq "$(slug /Users/you/proj)" "-Users-you-proj"
-assert_eq "$(slug /Users/mikaela_lin/code/sandbox/opsx-workflow)" "-Users-mikaela-lin-code-sandbox-opsx-workflow"
-assert_eq "$(slug /Users/a/repo/.claude/worktrees/x)" "-Users-a-repo--claude-worktrees-x"
-assert_eq "$(slug '/Users/a/my proj')" "-Users-a-my-proj"
+assert_eq "$(slug /Users/me/code_dir/opsx-workflow)" "-Users-me-code-dir-opsx-workflow"
+assert_eq "$(slug /Users/me/repo/.claude/worktrees/x)" "-Users-me-repo--claude-worktrees-x"
+assert_eq "$(slug '/Users/me/my proj')" "-Users-me-my-proj"
 
 # 驗收：用 session id 找檔（正例）；session id 找不到才比對第一個 user 行（反例）
 assert_grep 'CLAUDE_CODE_SESSION_ID' "$S1"
