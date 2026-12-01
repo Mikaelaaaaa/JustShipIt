@@ -152,6 +152,8 @@ class Round:
         self.inbox_floor = None
         # dispatch_new 這輪派成功的卡 key：補卡算可派存量時扣掉
         self.dispatched_now = set()
+        # 這輪派失敗的卡 key：這輪開始時它可派，補卡時照算進存量
+        self.failed_now = set()
         # 這輪開始時佔名額的 pane（live_panes），與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
         # 這輪叫醒的 pane（woke）。busy_panes 也含所有活著的 idle pane，判「剛叫醒、別當死掉」只能看這個
@@ -207,7 +209,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_redispatch_failed", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
+        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -1047,12 +1049,18 @@ class Round:
         if not only:
             self.log("-- %s 現在沒有能交給 session 的卡（單卡派過或人停的不算），不重派" % key)
             return
+        failed = self.redispatch_failed(key)
+        if failed:
+            self.log(self.failed_line(key, failed))
+            return
         self.log("!! %s %s，停 session 後整個 feature 重派" % (key, why))
         self.act(["opsx", "stop", "@" + feature, "--repo", top, "--by", "coordinate"])
         rc, _, err = self.act(["opsx", "dispatch", "--feature", feature, "--only", ",".join(only), "--agent", c["dispatch"]["agent"], "--mode", keep_mode(c["dispatch"]), "--repo", top])
         if rc != 0:
-            self.log("?? %s 重派開不了 session：%s" % (key, err[:200]))
+            self.dispatch_failed(c, key, err, "重派開不了 session",
+                                 "pane %s：%s；opsx dispatch --feature 失敗：%s；看板上重派或停掉" % (c["dispatch"].get("pane"), why, one_line(err)[:150]), scope=key)
             return
+        self.dispatch_ok(key)
         self.memo["_redispatched"][key] = self.now.isoformat(timespec="seconds")
         self.redispatched_now.add(key)
         self.args_checked.add(key)
@@ -1111,16 +1119,19 @@ class Round:
         if "agent" not in c["dispatch"]:
             self.log("?? %s %s，但 dispatch.json 沒記 agent，不知道派給誰" % (key, why))
             return
+        failed = self.redispatch_failed(key)
+        if failed:
+            self.log(self.failed_line(key, failed))
+            return
         self.log("!! %s %s，stop 後重派" % (key, why))
         self.act(["opsx", "stop", c["slug"], "--repo", top, "--by", "coordinate"])
         rc, _, err = self.act(["opsx", "dispatch", c["slug"], "--agent", c["dispatch"]["agent"], "--mode", keep_mode(c["dispatch"]), "--kind", c["kind"], "--repo", top])
         if rc != 0:
-            # 卡已經 stop 成協調者停，之後由 dispatch_new 重派；記下時刻，它才不每輪重試
-            self.memo["_redispatch_failed"][key] = self.now.isoformat(timespec="seconds")
-            self.log("?? %s 重派開不了：%s" % (key, one_line(err)[:200]))
-            self.notify(c, "dead", "dispatch-failed", "重派開不了",
-                        "pane %s：%s；opsx dispatch 失敗：%s；看板上重派或停掉" % (c["dispatch"].get("pane"), why, one_line(err)[:150]))
+            # 卡已經 stop 成協調者停，之後由 dispatch_new 重派；記下時刻與次數，它才不每輪重試
+            self.dispatch_failed(c, key, err, "重派開不了",
+                                 "pane %s：%s；opsx dispatch 失敗：%s；看板上重派或停掉" % (c["dispatch"].get("pane"), why, one_line(err)[:150]))
             return
+        self.dispatch_ok(key)
         self.memo["_redispatched"][key] = self.now.isoformat(timespec="seconds")
         self.redispatched_now.add(key)
         self.args_checked.add(self.pane_chain(c)[-1])
@@ -1138,6 +1149,10 @@ class Round:
             # MR 卡住歸 MR 卡住那條路：交回 agent 或通知人。這裡再補 drive 或重開會跟它搶同一個 pane，drive 的 babysit 也沒有次數上限
             self.memo["_stuck"].pop(key, None)
             return
+        if mr_unknown(c["mr"]):
+            # 計時照走：查得到之後若還卡著，不必再等滿 REDISPATCH_MINUTES
+            self.log("-- %s MR 狀態查不到，這輪不重開" % key)
+            return
         self.restart_drive(c, top)
         # drive 活著（死的 drive 在呼叫端已重派）就由它推進，可能正睡著等下一次輪詢；重開會連 drive 一起停掉（D48）
         if d.get("drive_pid") is not None:
@@ -1146,13 +1161,11 @@ class Round:
         # 派出去還在 explore／grill／propose 的卡 hold 是 null，pane 在工作時在進行中、閒著時在待指派，閒著就算卡住
         pre_apply = c["stage"] in PRE_APPLY and c["section"] in ("待指派", "進行中")
         stuck = c["hold"] == "等協調者" or (pre_apply and c["agent_status"] in ("idle", "done"))
-        rec = self.memo["_revived"].get(key)
+        rec = self.revived_rec(c)
         # 往回退不歸零：review 重開 2 次後被退回 apply 又從 0 算，來回幾次就永遠不通知人（D51）。紀錄留著到過最遠的站
         moved = rec and rec["stage"] != c["stage"] and not moved_back(rec["stage"], c["stage"])
         if rec and (moved or not (pre_apply or c["section"] in ("進行中", "等待中"))):
-            del self.memo["_revived"][key]
-            for k in [k for k in self.memo["_notified"] if k.startswith("%s/stuck-revive/" % key)]:
-                del self.memo["_notified"][k]
+            self.drop_revived(key)
             rec = None
         # drive 交回人的卡在等人，重開會把它推下去
         if not stuck or c["open_gates"] or d.get("drive_ended") == "交回人":
@@ -1198,8 +1211,31 @@ class Round:
             if key not in self.redispatched_now:
                 return
         stage = rec["stage"] if rec and moved_back(rec["stage"], c["stage"]) else c["stage"]
-        self.memo["_revived"][key] = {"n": revived + 1, "stage": stage}
+        # start 留 null：下一輪看到的 started_at 是這次重開留下的，由 revived_rec 記下
+        self.memo["_revived"][key] = {"n": revived + 1, "stage": stage, "start": None}
         self.memo["_stuck"][key] = self.now.isoformat(timespec="seconds")
+
+    def revived_rec(self, c):
+        """這張卡的重開紀錄 _revived。紀錄的 start 是協調者看過的條目 started_at：
+        start 是 null（協調者剛重開過，或升級前沒有這欄的紀錄）就記下這輪的 started_at；
+        started_at 換成別的值是人重派了，刪掉紀錄、從 0 算。"""
+        key = card_key(c)
+        rec = self.memo["_revived"].get(key)
+        if rec is None:
+            return None
+        started = c["dispatch"].get("started_at")
+        if rec.get("start") is None:
+            rec["start"] = started
+        elif rec["start"] != started:
+            self.log("-- %s 的條目被重派過（started_at %s → %s），重開次數從 0 算" % (key, rec["start"], started))
+            self.drop_revived(key)
+            return None
+        return rec
+
+    def drop_revived(self, key):
+        del self.memo["_revived"][key]
+        for k in [k for k in self.memo["_notified"] if k.startswith("%s/stuck-revive/" % key)]:
+            del self.memo["_notified"][k]
 
     def dead_pane(self, c, top):
         """畫面看得出 pane 死掉（dead_reason）就在原 worktree 重派。跟 revive 共用 redispatch 的節流與名額，
@@ -1208,7 +1244,7 @@ class Round:
         why = self.dead_reason(c)
         if why is None:
             return
-        rec = self.memo["_revived"].get(key)
+        rec = self.revived_rec(c)
         revived = rec["n"] if rec else 0
         if revived >= REVIVE_LIMIT:
             self.log("?? %s %s，重開 %d 次仍卡住，要人看" % (key, why, revived))
@@ -1219,7 +1255,7 @@ class Round:
         if key in self.redispatched_now:
             self.memo["_empty_prompt"].pop(key, None)
             stage = rec["stage"] if rec and moved_back(rec["stage"], c["stage"]) else c["stage"]
-            self.memo["_revived"][key] = {"n": revived + 1, "stage": stage}
+            self.memo["_revived"][key] = {"n": revived + 1, "stage": stage, "start": None}
 
     def dead_reason(self, c):
         """這輪畫面說 pane 死掉的原因，沒死或不該由這裡重派回 None；順便維護停在空提示的起算時刻 _empty_prompt。
@@ -1229,8 +1265,8 @@ class Round:
         pane = d.get("pane")
         kind = self.screens[pane] if pane in self.screens else None
         eligible = (kind is not None and revivable(d) and not c["open_gates"] and c["hold"] != "等背景工作"
-                    and pane not in self.woken and d.get("drive_ended") != "交回人"
-                    and not (c["mr"] and c["mr"].get("stuck")))
+                    and pane not in self.woken and not d.get("drive_ended")
+                    and not (c["mr"] and c["mr"].get("stuck")) and not mr_unknown(c["mr"]))
         # 等 CI、等別張卡合併的 hold 是在等外面，閒著不算死；只有沒在等任何東西（等協調者）的才算。
         # drive 活著時可能正睡著等下一次輪詢，重派會連它一起停掉，跟 revive 一樣交給 drive
         empty = (kind == "empty_prompt" and c["hold"] == "等協調者" and c["stage"] in EMPTY_PROMPT_STAGES
@@ -1543,14 +1579,14 @@ class Round:
                 # 協調者停的卡不管站別都重派：collect 把 explore 站的分到收件匣，沒有 tasks.md 的 agent 從所在站接著跑
                 if c["section"] not in ("待指派", "收件匣"):
                     continue
-                failed = self.redispatch_failed(key)
-                if failed:
-                    self.log("-- %s %s 重派失敗，%d 分鐘後再試" % (key, failed, REDISPATCH_MINUTES))
-                    continue
             elif c["section"] != "待指派" and not discuss:
                 continue
             elif c["dispatch"]:
                 continue   # collect 認為已派出（條目沒停、沒放掉）：還在 explore／grill／propose、pane 沒在工作的卡也分到待指派，opsx dispatch 會拒
+            failed = self.redispatch_failed(key)
+            if failed:
+                self.log(self.failed_line(key, failed))
+                continue
             if never_dispatched(entry, parked, os.path.isfile(os.path.join(c["path"], "tasks.md")), discuss, c["mr"]):
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
@@ -1612,21 +1648,48 @@ class Round:
             if not p0:
                 n += 1
             if rc != 0:
-                self.log("?? %s 派不出去：%s" % (key, err[:200]))
+                self.dispatch_failed(c, key, err, "派不出去", "opsx dispatch 失敗：%s；看板上重派或停掉" % one_line(err)[:150])
                 continue
             # P0 不受上限擋，但它開的 pane 照佔名額
             self.opened += 1
             self.dispatched_now.add(key)
             self.memo["_parked"].pop(key, None)
-            self.memo["_redispatch_failed"].pop(key, None)
+            self.dispatch_ok(key)
         return n
 
     def redispatch_failed(self, key):
-        """redispatch 的 opsx dispatch 失敗還不滿 REDISPATCH_MINUTES：回失敗時刻，否則 None。"""
+        """這張卡或 session 現在不能再派：上次 opsx dispatch 失敗還不滿 REDISPATCH_MINUTES 回失敗時刻，
+        累計失敗已到 REVIVE_LIMIT 次回「派了 n 次都失敗」（等人處理）；都不是回 None。"""
+        n = self.memo["_dispatch_fails"].get(key, 0)
+        if n >= REVIVE_LIMIT:
+            return "派了 %d 次都失敗" % n
         failed = self.memo["_redispatch_failed"].get(key)
         if failed and self.now - datetime.datetime.fromisoformat(failed) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
             return failed
         return None
+
+    def failed_line(self, key, failed):
+        """redispatch_failed 回的原因寫成 log 行。"""
+        if self.memo["_dispatch_fails"].get(key, 0) >= REVIVE_LIMIT:
+            return "-- %s %s，不再派，等人處理" % (key, failed)
+        return "-- %s %s 重派失敗，%d 分鐘後再試" % (key, failed, REDISPATCH_MINUTES)
+
+    def dispatch_failed(self, c, key, err, title, body, scope=None):
+        """opsx dispatch 非 0：記失敗時刻與累計次數。第一次失敗通知 title；累計到 REVIVE_LIMIT 次改通知要人看一次，中間不重複通知。"""
+        n = self.memo["_dispatch_fails"].get(key, 0) + 1
+        self.memo["_dispatch_fails"][key] = n
+        self.memo["_redispatch_failed"][key] = self.now.isoformat(timespec="seconds")
+        self.failed_now.add(key)
+        self.log("?? %s %s：%s" % (key, title, one_line(err)[:200]))
+        if n >= REVIVE_LIMIT:
+            self.notify(c, "dispatch-failed", str(n), "派了 %d 次都失敗，要人看" % n,
+                        "opsx dispatch 失敗：%s；看板上重派或停掉" % one_line(err)[:150], scope=scope)
+        elif n == 1:
+            self.notify(c, "dead", "dispatch-failed", title, body, scope=scope)
+
+    def dispatch_ok(self, key):
+        self.memo["_redispatch_failed"].pop(key, None)
+        self.memo["_dispatch_fails"].pop(key, None)
 
     def ready(self, c, top):
         """現在就能派的卡，照 dispatch_new 的規則：待指派裡有 tasks.md 的卡，或協調者停、等重派的卡（收件匣也算、沒有 tasks.md 也算，
@@ -1637,11 +1700,11 @@ class Round:
         entry, parked = self.dispatch_file.get(key), self.memo["_parked"].get(key)
         requeued = not parked and coordinate_stopped(entry)
         if requeued:
-            if c["section"] not in ("待指派", "收件匣") or self.redispatch_failed(key):
+            if c["section"] not in ("待指派", "收件匣"):
                 return False
         elif c["section"] != "待指派" or not os.path.isfile(os.path.join(c["path"], "tasks.md")):
             return False
-        if c["mr"] or human_stopped(entry, parked) or (parked and not parked.get("answered")):
+        if self.redispatch_failed(key) or (c["mr"] and not requeued) or human_stopped(entry, parked) or (parked and not parked.get("answered")):
             return False
         if entry and (chain.session_alive(entry) or chain.released_waiting(entry)):
             return False
@@ -1662,7 +1725,8 @@ class Round:
     def fill_inbox(self, cards, repo_paths, n):
         """可派存量（這輪開始時可派的待指派，扣掉 dispatch_new 這輪派出的）低於下限時，從收件匣補沒派過的卡去做到 propose，P2 排最後。
         n 接著 dispatch_new、dispatch_features 的這輪派數。P0 不看下限與名額但照佔名額；補出的 P0 也算進補到下限的張數。"""
-        stock = sum(1 for c in cards if self.filling(c) or (card_key(c) not in self.dispatched_now and self.ready(c, repo_paths[c["repo"]])))
+        stock = sum(1 for c in cards if self.filling(c) or card_key(c) in self.failed_now
+                    or (card_key(c) not in self.dispatched_now and self.ready(c, repo_paths[c["repo"]])))
         picks = []
         for i, c in enumerate(cards):
             key, top = card_key(c), repo_paths[c["repo"]]
@@ -1739,7 +1803,7 @@ class Round:
 
     def dispatch_features(self, repo_paths, n):
         """feature 的 depends-on 都合了、還有沒合的 PR、session 條目不存在或不活：開一個 session（opsx dispatch --feature）。
-        條目是 stopped 的不開：coordinate 自己關 session 時會拿掉條目，留下的 stopped 只會是人停的。
+        人停的條目不開；協調者停的（redispatch_feature 停了 session 又派失敗）照開，派失敗的節流與上限跟單卡一樣。
         n 是這輪單卡派掉的張數；每輪上限與同時上限跟單卡派一樣算，開成的 session 佔一個 pane。回傳加上這裡派數的 n。"""
         for repo, top in sorted(repo_paths.items()):
             prs = self.workplan(top)
@@ -1758,7 +1822,7 @@ class Round:
                     continue
                 key = "%s/@%s" % (repo, name)
                 session = self.dispatch_file.get(key)
-                if session and session.get("mode") == "stopped":
+                if human_stopped(session, None):
                     self.log("-- %s 是人停的，不重開 session" % key)
                     continue
                 if session and chain.session_alive(session):
@@ -1766,6 +1830,10 @@ class Round:
                 last = self.memo["_redispatched"].get(key)
                 if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
                     continue   # redispatch_feature 剛派過（這輪或十分鐘內）
+                failed = self.redispatch_failed(key)
+                if failed:
+                    self.log(self.failed_line(key, failed))
+                    continue
                 if not AGENT_NAME.match(name):
                     self.log("-- %s 的 feature %s 不是合法的 agent 名，跳過" % (repo, name))
                     continue
@@ -1801,8 +1869,10 @@ class Round:
                     continue
                 rc, _, err = self.act(["opsx", "dispatch", "--feature", name, "--only", ",".join(only), "--agent", "claude", "--mode", "autopilot", "--repo", top])
                 if rc != 0:
-                    self.log("?? %s 的 feature %s 開不了 session：%s" % (repo, name, err[:200]))
+                    self.dispatch_failed({"repo": repo, "slug": "@" + name}, key, err, "feature %s 派不出去" % name,
+                                         "opsx dispatch --feature 失敗：%s；看板上重派或停掉" % one_line(err)[:150])
                     continue
+                self.dispatch_ok(key)
                 if not p0:
                     n += 1
                 self.opened += 1
@@ -1962,6 +2032,11 @@ def revivable(d):
     return d.get("mode") in ("autopilot", "drive") and not d.get("via") and not d.get("feature")
 
 
+def mr_unknown(mr):
+    """卡有 MR，但快取分不出卡住沒有：查詢出錯（error），或升級前的快取沒有 stuck 欄位。"""
+    return bool(mr) and (bool(mr.get("error")) or "stuck" not in mr)
+
+
 def prompt_fresh(at, now):
     """last_prompt 的送出時刻（ISO 字串）距 now 還不滿 REDISPATCH_MINUTES。沒記時刻的是舊版留下的，算過期。"""
     return at is not None and now - datetime.datetime.fromisoformat(at) < datetime.timedelta(minutes=REDISPATCH_MINUTES)
@@ -1996,10 +2071,10 @@ def coordinate_stopped(entry):
 
 
 def never_dispatched(entry, parked, has_tasks, discuss, has_mr):
-    """dispatch_new 不管站別都跳過的卡：人停、有 MR、沒有 tasks.md 又不是討論卡也不是協調者停等重派的（D27）。
+    """dispatch_new 不管站別都跳過的卡：人停、有 MR（協調者停等重派的除外）、沒有 tasks.md 又不是討論卡也不是協調者停等重派的（D27）。
     opsx dispatch --queue 遇滿額用它決定退出 4 還是排進待指派。"""
     requeued = not parked and coordinate_stopped(entry)
-    return human_stopped(entry, parked) or bool(has_mr) or not (discuss or requeued or has_tasks)
+    return human_stopped(entry, parked) or (bool(has_mr) and not requeued) or not (discuss or requeued or has_tasks)
 
 
 def mark_pane_closed(d, key, at):

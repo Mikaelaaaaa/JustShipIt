@@ -813,6 +813,9 @@ OPSX_TEST_FAIL_dispatch="dispatch: agent_pane_busy" round || fail "rc: $(cat "$F
 assert_eq "$(count '^opsx answer p1')" 0 "人答的 gate 不再答：$(cat "$OPSX_FAKE_LOG")"
 [ -n "$(memo_get _parked demo/p1)" ] || fail "派不出去 parked 要留著：$(cat "$MEMO")"
 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch p1')" 0 "失敗後 10 分鐘內不重派：$(cat "$OPSX_FAKE_LOG")"
+jq --arg at "$(ago 11)" '._redispatch_failed["demo/p1"] = $at' "$MEMO" > "$FX/memo.aged" && mv "$FX/memo.aged" "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch p1 --agent codex " "$OPSX_FAKE_LOG"
 assert_eq "$(memo_get _parked demo/p1)" "" "派出去後清 parked"
 
@@ -1272,6 +1275,12 @@ rm -f "$MEMO"
 # 開不了 session：記 ?? 含 feature 名
 OPSX_TEST_FAIL_dispatch="dispatch: boom" round || fail "rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep 'feature g' | grep -q boom || fail "開不了 session 要記 ??：$(cat "$LOG")"
+# session 開不了也記失敗：時刻與次數 1、通知派不出去一次；下一輪 REDISPATCH_MINUTES 內不再開（coordinate-redispatch）
+assert_eq "$(jq -r '._dispatch_fails["demo/@g"] // ""' "$MEMO")" 1 "session 失敗記次數 1：$(cat "$MEMO")"
+[ -n "$(jq -r '._redispatch_failed["demo/@g"] // ""' "$MEMO")" ] || fail "session 失敗記時刻：$(cat "$MEMO")"
+assert_eq "$(count '^(agent prompt|notification show) .*派不出去')" 1 "session 失敗通知一次：$(cat "$OPSX_FAKE_LOG")"
+OPSX_TEST_FAIL_dispatch="dispatch: boom" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch --feature g ')" 0 "失敗後 10 分鐘內不再開：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # --dry：不開 session
@@ -1292,6 +1301,17 @@ printf '{"demo/@g":{%s,"mode":"stopped","stopped_at":"2026-11-07T11:00:00+08:00"
 round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
 assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+rm -f "$MEMO"
+
+# demo/@g 記了 stopped_by human 也不重開；協調者停的（redispatch_feature 停了又派失敗）下一輪重開（coordinate-redispatch）
+printf '{"demo/@g":{%s,"mode":"stopped","stopped_by":"human","stopped_at":"2026-11-07T11:00:00+08:00"}}' "$AUTO_G" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep -q 'demo/@g 是人停的，不重開 session' "$LOG" || fail "人停的 session 要記不重開：$(cat "$LOG")"
+rm -f "$MEMO"
+printf '{"demo/@g":{%s,"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","stopped_at":"2026-11-07T11:00:00+08:00"}}' "$AUTO_G" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch --feature g ')" 1 "協調者停的 session 下一輪重開：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # demo/@g 被 reap 收掉（不活、不是 stopped）：重開一次

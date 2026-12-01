@@ -49,6 +49,8 @@ out="$(OPSX_DRIVE_MAX=1 OPSX_TEST_ON_WAIT="$FX/snap-wait.sh" opsx dispatch retry
 assert_eq "$rc" 0 "dispatch rc: $out"
 case "$out" in *還沒信任*) ;; *) fail "沒信任過的 repo，dispatch 要警告：$out" ;; esac   # fixture 沒有 .claude.json
 wait_drive Acmecorp-CS retry-backoff   # autopilot 一律起 drive
+# 起 drive 走 opsx drive --bg：印的是 --bg 那行，log 路徑同一個
+echo "$out" | grep "在背景跑起來了" | grep -qF "$OPSX_STATE_DIR/drive-Acmecorp-CS-retry-backoff.log" || fail "dispatch 要經 opsx drive --bg 起 drive：$out"
 # 這一輪送了 propose 但 fixture 的階段不會動，drive 寫 gate 後 kick 一次
 assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 1 "drive 的 kick 要進假 coordinate: $(cat "$KL")"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid | type' "$FX/drive-snap.json")" number "drive 跑的時候 drive_pid 要登記在 dispatch 寫的 key 下"
@@ -193,6 +195,7 @@ opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before drive-log symlink c
 DL="$OPSX_STATE_DIR/drive-Acmecorp-CS-retry-backoff.log"; rm -f "$DL"; printf 'keep me\n' > "$FX/victim"; ln -s "$FX/victim" "$DL"
 out="$(opsx dispatch retry-backoff --agent claude --mode autopilot 2>&1)"; [ $? -ne 0 ] || fail "drive log 是 symlink 要失敗：$out"
 case "$out" in *drive-Acmecorp-CS-retry-backoff.log*) ;; *) fail "訊息要含 drive log 路徑：$out" ;; esac
+case "$out" in *卡已派出，drive\ 沒起*) ;; *) fail "訊息要說卡已派出、drive 沒起：$out" ;; esac
 sleep 1
 assert_eq "$(cat "$FX/victim")" "keep me" "drive log 不能附加到 symlink 的目標"
 rm -f "$DL"

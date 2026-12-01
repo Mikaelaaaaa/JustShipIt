@@ -587,4 +587,18 @@ assert_grep '不在 dispatch.json' "$BGLOG"
 # 沒有這張卡：前景就報錯，不起背景 drive
 out="$(opsx drive no-such-card --repo "$R" --bg 2>&1)"; [ $? -ne 0 ] || fail "沒有這張卡要失敗: $out"
 echo "$out" | grep -q "沒有這張卡" || fail "要說沒有這張卡: $out"
+
+# --- 人用 kill 停掉 drive：drive_pid 清掉、drive_ended 記「人手動停」，協調者就不補 drive ---
+reset_apply; : > "$FX/perr"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf 'kill -TERM "$(jq -r %s %s)"\n' "'.\"Acmecorp-CS/retry-backoff\".drive_pid'" "$OPSX_STATE_DIR/dispatch.json" > "$FX/on_wait_kill.sh"
+out="$(OPSX_TEST_ON_WAIT="$FX/on_wait_kill.sh" opsx drive retry-backoff 2>&1)"; rc=$?
+assert_eq "$rc" 143 "被 TERM 的 drive 以 143 結束: $out"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), .drive_ended] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null 人手動停" "kill 後的條目: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+# 跑滿輪數結束不是刻意收工：不記 drive_ended，協調者照補
+reset_apply; printf 'boom\n' > "$FX/perr"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(PATH="$FX/sleepbin:$PATH" OPSX_DRIVE_MAX=1 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive 跑滿一輪: $out"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), (has("drive_ended") | tostring)] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null false" "跑滿輪數不記收工原因: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+: > "$FX/perr"
 echo ok

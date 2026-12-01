@@ -29,6 +29,9 @@ opsx_drive() {
   fi
   drive_register "$repo/$slug" || exit 2
   trap "drive_unregister $(printf '%q' "$repo/$slug")" EXIT   # 展開在設 trap 時：EXIT 跑時 local 已經沒了
+  # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。前景的 sleep／herdr 跑完才輪到 trap
+  trap 'DRIVE_ENDED="人手動停"; exit 143' TERM
+  trap 'DRIVE_ENDED="人手動停"; exit 130' INT
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
   DRIVE_REPO="$repo"
   # 刻意收工時設成原因，drive_unregister 寫進 dispatch.json 的 drive_ended，協調者看到就不補 drive；pane 沒了、跑滿這類沒寫的結束照補

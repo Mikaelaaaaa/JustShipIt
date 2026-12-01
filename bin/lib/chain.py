@@ -354,7 +354,7 @@ def _by_level(top: str, rows: list) -> list:
 
 def feature_plan(top: str, feature: str) -> list:
     """opsx dispatch --feature：feature 底下現在能開工的主 change，(卡名, branch, kind) 依 workplan 順序。
-    能開工 = PR 沒合、depends-on 都合了、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
+    能開工 = PR 沒合、depends-on 都合了或已歸檔（dep_state 不是 open）、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
     沒有這個 feature 或一個都不能開工就 exit。"""
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     features = load_workplan(wp_path).get("features") if os.path.exists(wp_path) else []
@@ -365,10 +365,10 @@ def feature_plan(top: str, feature: str) -> list:
         lv = priority.levels(top)
     except priority.PriorityError as e:
         sys.exit("dispatch: 等級算不出來，feature「%s」不開工：%s" % (feature, e))
-    status = {pr.get("name"): pr.get("status") for f in features for pr in f.get("prs") or []}
+    prs = [pr for f in features for pr in f.get("prs") or []]
     out = []
     for pr in hit[0].get("prs") or []:
-        if pr.get("status") == "merged" or any(status.get(d) != "merged" for d in pr.get("depends-on") or []):
+        if pr.get("status") == "merged" or any(dep_state(top, prs, d) == "open" for d in pr.get("depends-on") or []):
             continue
         todo = [c.get("name") for c in pr.get("changes") or [] if c.get("status") != "done"]
         if not todo:

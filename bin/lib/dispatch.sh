@@ -289,11 +289,8 @@ PY
     # drive 對 herdr agent 名 = 卡名送話；session 代管多張卡，跟 fan-out 的代管卡一樣不起 drive
     say "dispatch: session $feature 代管 $(printf '%s\n' "$written" | tr '\n' ' ')；不起 drive"
   elif [ "$mode" = autopilot ]; then
-    # pid 由 drive 自己寫進 dispatch.json（手動 opsx drive 也一樣），這裡只負責起
-    local drivelog="$OPSX_STATE_DIR/drive-$repo-$slug.log"
-    : | opsx_append "$drivelog" 2>/dev/null || die "dispatch: refuse to write through symlink: ${drivelog}（卡已派出，drive 沒起）"
-    ( trap '' HUP; exec "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/safefile.py" exec-append "$drivelog" bash "$OPSX_ROOT/bin/opsx" drive "$slug" --repo "$top" ) < /dev/null > /dev/null 2>&1 &
-    say "dispatch: drive 跑起來了（pid $!），log 在 $drivelog"
+    # pid 由 drive 自己寫進 dispatch.json（手動 opsx drive 也一樣）；log 路徑、symlink 檢查與背景啟動都在 drive --bg
+    bash "$OPSX_ROOT/bin/opsx" drive "$slug" --repo "$top" --bg || die "dispatch: 卡已派出，drive 沒起"
   fi
 }
 
