@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# report.md `## MR` 的全套行擋不擋合併（specs/babysit-full-suite「看板與 opsx merge 照全套行擋合併」，design D4）。
+# 看板（collect）與 opsx merge 都走 mergeready.blockers，這裡逐列驗 Examples 表。
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+python3 -I - "$OPSX_ROOT/bin/lib" <<'PY' || fail "全套行的判斷與 Examples 表不符"
+import sys
+sys.path.insert(0, sys.argv[1])
+import mergeready
+
+MR = {"state": "ready", "head_sha": "abc1234def"}
+BASE = "# report\n\n## MR\nhttps://github.com/o/r/pull/9 · opened 2026-12-01 · auto-merge: no\n{line}\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n"
+ROWS = [
+    (None, False),
+    ("全套：pass=140 fail=0 · abc1234", False),
+    ("全套：running · abc1234", True),
+    ("全套：pass=139 fail=1 · abc1234", True),
+    ("全套：pass=140 fail=0 · 9f8e7d6", True),
+    ("全套：pass=139 fail=1（main 也紅：tests/x.test.sh）· abc1234", False),
+    ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh）· abc1234", True),
+    ("全套：找不到測試指令，沒跑 · abc1234", False),
+    ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh, tests/y.test.sh） · abc1234", False),
+]
+bad = []
+for line, want in ROWS:
+    report = BASE.format(line=line or "")
+    got = mergeready.FULL_SUITE in mergeready.blockers("x", MR, False, "idle", report, "# 邏輯表\n", "")
+    if got != want:
+        bad.append(f"{line!r}: 擋={got}，應該 {want}")
+# 全套行只看 ## MR 段：別段出現同樣的字不算
+other = "# report\n\n## 測試\n全套：running · abc1234\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n"
+if mergeready.FULL_SUITE in mergeready.blockers("x", MR, False, "idle", other, "# 邏輯表\n", ""):
+    bad.append("## MR 段以外的全套字樣不該擋")
+# Stop hook 只讀 card_blockers：背景跑全套時不該推「停住」
+if mergeready.FULL_SUITE in mergeready.card_blockers("x", BASE.format(line="全套：running · abc1234"), "# 邏輯表\n", "", "abc1234def"):
+    bad.append("card_blockers 不該含全套")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+
+# opsx merge 走同一條：全套還在跑就拒絕、什麼都不寫
+use_fakes herdr glab
+export OPSX_FAKE_LOG="$FX/fake.log"; : > "$OPSX_FAKE_LOG"
+export OPSX_TEST_GLAB_JSON="$FX/mr.json"
+R="$(mk_repo Acmecorp-AI)"; C="$R/openspec/changes/x"; mk_change "$R" x; mkdir -p "$OPSX_STATE_DIR"
+printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n全套：running · abc1234\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n' > "$C/report.md"
+printf '# 邏輯表\n' > "$C/logic-map.md"
+export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
+printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"p4","agent_status":"idle"}],"type":"agent_list"}}' > "$OPSX_TEST_HERDR_AGENTS"
+printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":null,"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
+cd "$R"
+out="$(opsx merge x 2>&1)" && fail "全套還在跑要拒絕: $out"
+echo "$out" | grep -q '全套' || fail "拒絕訊息要說全套: $out"
+assert_no_file "${OPSX_STATE_DIR}-protected/authz.json"
+assert_eq "$(grep -c 'babysit merge' "$OPSX_FAKE_LOG" || true)" 0 "全套還在跑不送 /babysit merge"
+echo ok

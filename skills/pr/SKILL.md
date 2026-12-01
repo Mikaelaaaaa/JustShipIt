@@ -52,7 +52,9 @@ Look at the newest `logic-map-undecided-r*` gate in gates.md. If it is open, sto
    <url> · opened <date> · auto-merge: <yes|no>
    ```
 
-   and `opsx status pr 5/5 "MR 已開"`.
+   When the repo has no CI (the `No CI:` paragraph of `../review/SKILL.md` Step 0) and this run opened a new MR, also write the line `全套：running · <first 7 characters of git rev-parse HEAD>` under it: the board and `opsx merge` block the merge while that line is not a pass for the MR head, and `../babysit/SKILL.md` step 6b replaces it with the result. With CI, write no `全套：` line.
+
+   Then `opsx status pr 5/5 "MR 已開"`.
 5b. **Back-link.** Leave the MR URL on the issue the card came from, only when this run opened a new MR (report.md had no MR URL before step 5) and the card's inbox.md `source:` starts with `gitlab:` or `github:`. Cards from any other source are skipped. Locate the issue through inbox.md's `upstream_url`, not through `source` (its `<repo>` is the local repo name).
    - GitLab: `glab issue note <n> -R <upstream_url without /-/issues/<n>> -m "<mr url>"`, where `<n>` is the `#<n>` at the end of `source`.
    - GitHub: `gh issue comment <upstream_url> --body "<mr url>"`, as its own Bash command for the same reason as step 4: the sandbox exclusion is `gh issue comment *`.

@@ -315,7 +315,7 @@ assert_fixed 'With CI, never run the whole suite here: CI runs it.' "$STEP6B"
 # 要不要跑看全套行：對到 head 且 fail=0 不跑；sha 不對或有本卡的紅要跑
 assert_fixed 'Read the line starting `全套：` under `## MR` in report.md.' "$STEP6B"
 assert_fixed 'When it names the first 7 characters of the MR head and says `fail=0`, `找不到測試指令`, or a `fail=` whose every file is listed as `main 也紅`, do not run the suite again.' "$STEP6B"
-assert_fixed 'Otherwise (no such line, a different sha, or a failure of this card'"'"'s own) 背景跑 the whole suite on the MR head' "$STEP6B"
+assert_fixed 'Otherwise (no such line, a different sha, a `running` line, or a failure of this card'"'"'s own) 背景跑 the whole suite on the MR head' "$STEP6B"
 # 指令照 repo 找，找不到不跑也不擋
 for k in '`bash tests/run.sh` when the repo has `tests/run.sh`' \
   'otherwise the test command found the way apply finds it (CLAUDE.md first, then package.json / pyproject, then the usual `pnpm test`, `pytest`, `go test ./...`)' \
@@ -326,12 +326,25 @@ done
 assert_fixed '`全套：pass=<n> fail=<m> · <sha7>`' "$STEP6B"
 assert_fixed 'replacing any earlier `全套：` line' "$STEP6B"
 # main 也紅的檔不擋，開卡或沿用
-assert_fixed 'Run each red file once more on `<remote>/main` alone.' "$STEP6B"
+assert_fixed 'Run each other red file once more on `<remote>/main` alone.' "$STEP6B"
 assert_fixed 'A file red on `<remote>/main` too is not this card'"'"'s failure' "$STEP6B"
 assert_fixed 'unless a card'"'"'s `openspec/changes/*/inbox.md` already names that file: reuse it and run no `opsx new`' "$STEP6B"
 assert_fixed '`（main 也紅：<file>, …）`' "$STEP6B"
-# 本卡造成的紅照 diff 自己 code 的 CI 紅處理
-assert_fixed 'A file that passes on `<remote>/main` is this card'"'"'s failure: handle it as a CI failure in the diff'"'"'s own code (step 7)' "$STEP6B"
+# 本卡造成的紅在 diff 的 code 修；不指到 CI 專用的步 7（review 第 1 輪 R1.1，design D1）
+assert_fixed 'A file that passes on `<remote>/main` is this card'"'"'s failure: fix it in the diff'"'"'s own code with red-first evidence' "$STEP6B"
+assert_not_fixed '(step 7)' "$STEP6B"
+# 本卡新增或改過的檔先算本卡的紅，不拿去 main 上判（D1）
+assert_fixed 'A red file that does not exist on `<remote>/main`, or that this branch changed (`git diff --name-only <remote>/main...HEAD`), is this card'"'"'s failure and never counts as `main 也紅`.' "$STEP6B"
+python3 -I - "$STEP6B" <<'PY' || fail "本卡檔案的分類要在 main 上重跑之前"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+sys.exit(0 if text.index("A red file that does not exist on") < text.index("Run each other red file once more on") else 1)
+PY
+# fail=<m> 數的是紅檔，不是測試案例（R1.2）
+assert_fixed '`<m>` counts red files, not test cases' "$STEP6B"
+# 只在 check 模式、背景跑並讀輸出檔（R1.3）
+assert_fixed 'Only in `check` mode' "$STEP6B"
+assert_fixed 'with `run_in_background` and read its output file' "$STEP6B"
 # 合併條件：跑的中途或有本卡的紅，不寫可合併結論
 assert_fixed 'The result is a merge condition: while the suite is still running, or the line holds a failure of this card'"'"'s own, write no mergeable verdict.' "$STEP6B"
 # 順序：在步 6 的查詢之後、它的回報之前

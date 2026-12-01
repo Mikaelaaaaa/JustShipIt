@@ -2,6 +2,8 @@
 
 blockers(...) 回傳沒過的條件，空清單才是可以合併：
   MR 五條件全綠（mr.state 是 ready）
+  全套行通過：report.md `## MR` 有 `全套：` 行時，它的 sha 是 MR head 的開頭，而且是 fail=0、找不到測試指令，
+    或紅檔數等於（main 也紅：…）清單的檔數；沒有這一行不擋。Stop hook 只讀 card_blockers，所以不放進那裡：背景跑全套時不推停住
   agent 沒在改：主殼與子殼都沒有 open gate，pane 不是 working 或 blocked（unknown、done、讀不到都不擋）
   card_blockers(...) 的三條，只看卡目錄：
     邏輯表對應 MR 最新 head：卡目錄有 logic-map.md，report.md `## 邏輯表` 那一行的 sha（7 碼以上）是 MR head 的開頭
@@ -18,12 +20,15 @@ WAITING_INPUT = "agent 在終端機等輸入（pane blocked）"
 STALE_MAP = "邏輯表不是 MR 最新 head"
 UNHANDLED_MAP = "邏輯表有沒經過決定的項目沒處理"
 OPEN_REVIEW = "report.md 有留給人決定的項目"
+FULL_SUITE = "全套沒跑完、沒過或不是 MR 最新 head"
 
 HANDLED = re.compile(r"· (開卡 \S+|接受)\s*$")
 MAP_HANDLED = re.compile(r"· (開卡|gate) (\S+)\s*$")
 MAP_HEADING = "### ⚠ 要看的地方"
 UNSORTED = "沒有 design.md，未分類"
 MAP_LINE = re.compile(r"^openspec/changes/(\S+)/logic-map\.md · ([0-9a-f]{7,40})$")
+SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})$")
+SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?:（main 也紅：([^）]*)）)?$")
 
 
 def agent_status_of(agents, pane):
@@ -58,6 +63,25 @@ def logic_map_line(report):
 def map_matches(slug, line, head_sha):
     m = MAP_LINE.match(line or "")
     return bool(m and m[1] == slug and head_sha and head_sha.startswith(m[2]))
+
+
+def suite_passed(line, head_sha):
+    m = SUITE_LINE.match(line)
+    if not (m and head_sha and head_sha.startswith(m[2])):
+        return False
+    if m[1].startswith("找不到測試指令"):
+        return True
+    c = SUITE_COUNTS.match(m[1])
+    if not c:
+        return False
+    main_red = [f for f in re.split(r"[,、]", c[2] or "") if f.strip()]
+    return int(c[1]) == len(main_red)
+
+
+def suite_blocks(report, head_sha):
+    """`## MR` 段裡第一行 `全套：`；沒有就不擋。"""
+    line = next((l.strip() for l in section_lines(report, "## MR") if l.strip().startswith("全套：")), None)
+    return line is not None and not suite_passed(line, head_sha)
 
 
 def open_review_items(report):
@@ -134,4 +158,6 @@ def blockers(slug, mr, has_open_gate, agent_status, report, map_text, gates_text
         out.append(WORKING)
     if agent_status == "blocked":
         out.append(WAITING_INPUT)
+    if suite_blocks(report, mr.get("head_sha") if mr else None):
+        out.append(FULL_SUITE)
     return out + card_blockers(slug, report, map_text, gates_text, mr.get("head_sha") if mr else None)
