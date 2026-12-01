@@ -89,7 +89,7 @@ a. **For each artifact that is `ready` (dependencies satisfied)**:
    - Read any completed dependency files for context
    - Create the artifact file using `template` as the structure
    - Apply `context` and `rules` as constraints — but do NOT copy them into the file
-   - Show brief progress: "Created <artifact-id>"; `opsx status propose <n>/<total> "<artifact-id>"`
+   - Show brief progress: "Created <artifact-id>"; `opsx status propose <n>/<total> "<artifact-id>" --change <name>`
 
    Rules specific to opsx:
    - **proposal.md uses the opsx template's sections, not the fork's instruction text.** The `instruction` JSON still lists the four stock sections; the template on disk adds `Acceptance`, `Testing Decisions`, `Out of Scope`, and all three are filled, never left as comments. Write it as a brief that survives the card sitting unpicked for weeks: interfaces, types and behavior, not file paths or line numbers; what the system should do, not which function to edit. `Acceptance` lines are each independently runnable (command + expected output, or a spec Scenario name) and are what tasks.md's `驗收：` lines point at. `Out of Scope` carries explore.md's 不做 plus anything excluded in this round, so the agent that picks the card up does not gold-plate the neighbors.

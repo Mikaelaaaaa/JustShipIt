@@ -315,4 +315,30 @@ has 'That gate has no `建議:` line, so the coordinator does not answer it and 
 # Scenario：沒有 tests/run.sh 的 repo；被拒後換寫法重試
 has 'Without `tests/run.sh`, write the command in a shape the dontAsk allow list has (`pnpm test`, `pnpm vitest`, `pytest`, `uv run`, `go test`), with no `VAR=…` or `export` in front, except `TEST_DATABASE_URL=` before `pnpm test` or `pnpm vitest`.' "$TA"
 has 'A test command outside that list that dontAsk denies gets a `needs: run` gate; do not retry it in another spelling.' "$TA"
+
+# --- board-driven-automation/subs/apply-flow-text specs/apply-skeleton ---
+# Scenario：每份 skill 的 opsx status 範例都帶 --change；範例不帶 --change 時印檔名與行號
+for f in apply review propose explore; do
+  grep -nE 'opsx status (apply|review|propose|explore|grill|pr|archive|<phase>|--show)' "$OPSX_ROOT/skills/$f/SKILL.md" | grep -v -- '--change' > "$FX/nochange"
+  [ -s "$FX/nochange" ] && fail "skills/$f/SKILL.md 的 opsx status 範例要帶 --change：$(cut -c1-80 "$FX/nochange")"
+done
+# Scenario：router 點名的卡跟被叫的不同
+has 'when the router line names a different card from the slug you were called with, work on the slug you were called with, run `git branch --show-current` first, and switch back to this card'"'"'s branch before you commit or write a gate' "$SK"
+# Scenario：回應多一個欄位；找不到前端型別
+grep -E '^\| 1 \|' "$SK" > "$FX/apply1"
+has 'When a server row or response gains a field, grep the frontend type definitions for it and add the field in the same task; when you find none, say so in the reply and do not guess.' "$FX/apply1"
+# Scenario：task 新增一支測試檔；刪除的 export 在 main 上有新呼叫點
+grep -E '^\| 10 \|' "$SK" > "$FX/apply10"
+has 'Add a new untracked file with `git add <that file>` first, then commit by pathspec' "$FX/apply10"
+has 'When the task deletes or renames an export, run `git fetch <remote> main` and `git grep <name> <remote>/main` to find the callers main gained since the branch point, and change them too, not only the ones on this branch.' "$FX/apply10"
+# --- specs/subchange-apply ---
+# Scenario：新 worktree 跑得起測試；新 worktree 沒裝依賴
+has 'Before spawning, check that a new worktree opened from the PR branch HEAD can run the test file of the sub-change'"'"'s first task; only then spawn' "$SUBS"
+has 'When it cannot (a missing command or dependency, or `git worktree add` denied by the sandbox), spawn nothing, apply those sub-changes one after another in this pane, and record why with `opsx log`' "$SUBS"
+# Scenario：子 change 改名一支測試檔；只看測試綠就勾
+has 'the 去處 check of skeleton step 10 is not skipped: the subagent runs it and lists the 去處 lines it checked in its `DONE` report' "$SUBS"
+has 'Before checking off a sub-shell task whose sub-change deleted, renamed or replaced a test file, confirm every case of that file has a 去處 line; a task missing one stays unchecked.' "$SUBS"
+# --- specs/apply-static-guards：產生的 .ts ---
+has 'a `.ts` file a generator owns by the signals of skeleton step 4' "$TA"
+has 'the extension alone never makes a `.ts` file generated' "$TA"
 echo ok
