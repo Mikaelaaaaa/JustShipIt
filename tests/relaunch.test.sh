@@ -211,6 +211,10 @@ for row in "bash /x/bin/opsx drive retry-backoff --repo $R|dead" "bash /x/bin/op
   assert_eq "$got" "$want" "command「${row%|*}」"
   [ "$want" = dead ] || case "$out" in *"$ROWPID"*) ;; *) fail "不 kill 時訊息要含 pid $ROWPID: $out" ;; esac
   assert_grep '^agent start retry-backoff ' "$OPSX_FAKE_LOG"
+  # 這列起的 drive 寫完 dispatch.json 才結束；不等它，它最後那次寫入會蓋掉下一列 put_entry 放的 drive_pid
+  dp="${out##*drive 跑起來了（pid }"; dp="${dp%%）*}"
+  case "$dp" in ''|*[!0-9]*) fail "relaunch 的訊息裡讀不到 drive pid：$out" ;; esac
+  n=0; while kill -0 "$dp" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || fail "drive pid $dp 30 秒內沒結束"; sleep 0.1; done
 done
 export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive retry-backoff --repo $R"
 # interactive 單卡：不起 drive

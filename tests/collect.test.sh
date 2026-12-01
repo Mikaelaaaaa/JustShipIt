@@ -379,29 +379,31 @@ G="$(printf '%s' "$J" | python3 -I -c 'import datetime,json,sys;print(int(dateti
 [ "$G" -le $((S + 2)) ] || fail "generated_at 要在讀來源前取：呼叫前 ${S}，generated_at ${G}"
 
 # ---------- MR 狀態只讀快取：過期回舊的、背景重抓；沒快取同步抓（collect-background / mr-fetch-off-path） ----------
-ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 R9="$FX/code9"; D9="$R9/r9/openspec/changes/cached-mr"; mkdir -p "$R9/r9/.git" "$D9"
 printf 'schema: opsx\ncreated: 2026-11-10\nkind: dev\n' > "$D9/.openspec.yaml"; printf '## 一句話\n\n快取\n' > "$D9/inbox.md"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r9/-/merge_requests/11\n' > "$D9/report.md"
 CACHE9="$OPSX_STATE_DIR/cache/mr-$(printf '%s' "https://gitlab.example.com/acmecorp/r9/-/merge_requests/11" | shasum | cut -c1-12).json"
-SLOW2="$FX/slow2-bin"; mkdir -p "$SLOW2"
-printf '#!/usr/bin/env bash\n[ "$1 $2" = "mr view" ] && sleep 2\nexec bash "%s/tests/fakes/glab" "$@"\n' "$OPSX_ROOT" > "$SLOW2/glab"; chmod +x "$SLOW2/glab"
+# 假 glab 的 mr view 等放行檔 GO9 才回（最多 30 秒），回完寫 DONE9：collect 回來時 DONE9 在不在，就是它有沒有等 glab，不看牆鐘
+SLOW2="$FX/slow2-bin"; mkdir -p "$SLOW2"; GO9="$FX/glab9.go"; DONE9="$FX/glab9.done"
+printf '#!/usr/bin/env bash\nif [ "$1 $2" = "mr view" ]; then n=0; until [ -f "%s" ] || [ "$n" -ge 600 ]; do sleep 0.05; n=$((n+1)); done\n  bash "%s/tests/fakes/glab" "$@"; rc=$?; : > "%s"; exit "$rc"; fi\nexec bash "%s/tests/fakes/glab" "$@"\n' "$GO9" "$OPSX_ROOT" "$DONE9" "$OPSX_ROOT" > "$SLOW2/glab"; chmod +x "$SLOW2/glab"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"new222","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$FX/glab-new.json"
 OLD9='{"url": "https://gitlab.example.com/acmecorp/r9/-/merge_requests/11", "state": "ready", "head_sha": "old111", "conditions": null, "blocked_on": null, "error": null, "created_at": null, "merged_at": null}'
 collect9() { PATH="$SLOW2:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_TEST_GLAB_JSON="$FX/glab-new.json" OPSX_TEST_GLAB_JSON_BY_IID= opsx collect --root "$R9"; }
 mkdir -p "$(dirname "$CACHE9")"; printf '%s\n' "$OLD9" > "$CACHE9"; touch -t 202601010000 "$CACHE9"; : > "$OPSX_FAKE_LOG"
-t0="$(ms)"; J="$(collect9)"; assert_eq "$?" 0; elapsed=$(( $(ms) - t0 ))
-[ "$elapsed" -lt 1000 ] || fail "過期快取時 collect 不該等 glab，花了 ${elapsed} ms"
+rm -f "$GO9" "$DONE9"
+J="$(collect9)"; assert_eq "$?" 0
+[ ! -e "$DONE9" ] || fail "過期快取時 collect 不該等 glab：collect 回來時假 glab 已經結束"
 assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" old111 "過期時回快取內容"
 J="$(collect9)"; assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" old111 "重抓還沒完成，第二次 collect 也回舊的"
-for i in $(seq 50); do [ -d "$CACHE9.lock" ] || break; sleep 0.1; done
-[ ! -d "$CACHE9.lock" ] || fail "背景重抓 5 秒內沒結束"
+: > "$GO9"
+for i in $(seq 300); do [ -d "$CACHE9.lock" ] || break; sleep 0.1; done
+[ ! -d "$CACHE9.lock" ] || fail "背景重抓 30 秒內沒結束"
 assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "連跑兩次 collect 只重抓一次"
 assert_eq "$(q "$(cat "$CACHE9")" head_sha)" new222 "背景重抓寫回快取"
 # 沒有快取：等 glab 回來、卡上是這次抓到的、快取被寫入
-rm -f "$CACHE9"; : > "$OPSX_FAKE_LOG"
-t0="$(ms)"; J="$(collect9)"; elapsed=$(( $(ms) - t0 ))
-[ "$elapsed" -ge 2000 ] || fail "沒快取時要同步等 glab，只花了 ${elapsed} ms"
+rm -f "$CACHE9" "$DONE9"; : > "$OPSX_FAKE_LOG"
+J="$(collect9)"
+[ -e "$DONE9" ] || fail "沒快取時要同步等 glab：collect 回來時假 glab 還沒結束"
 assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" new222 "沒快取時是這次抓到的"
 assert_eq "$(q "$(cat "$CACHE9")" head_sha)" new222 "沒快取時同步寫入快取"
 

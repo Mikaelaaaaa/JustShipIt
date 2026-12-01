@@ -2111,7 +2111,7 @@ unset OPSX_TEST_AGENT_READ OPSX_TEST_HERDR_AGENTS
 
 LOCK="$OPSX_STATE_DIR/coordinator.lock"; RERUN="$OPSX_STATE_DIR/coordinator.rerun"
 # wait_for <說明> <shell 條件>：最多等 10 秒（背景那輪、lock 放掉）
-wait_for() { local i=0; until eval "$2"; do i=$((i+1)); [ $i -lt 100 ] || fail "等不到$1：$(cat "$LOG")"; sleep 0.1; done; }
+wait_for() { local i=0; until eval "$2"; do i=$((i+1)); [ $i -lt "${3:-100}" ] || fail "等不到$1：$(cat "$LOG")"; sleep 0.1; done; }   # <說明> <條件> [<次數，每次 0.1 秒>]
 starts() { grep -c '== coordinator 開始' "$LOG" || true; }
 ends() { grep -c '== 結束' "$LOG" || true; }
 # lock_free：沒有人拿著 coordinator.lock 的 flock
@@ -2167,16 +2167,16 @@ assert_eq "$(count '^opsx collect')" 2 "補跑那輪重讀 collect：$(cat "$OPS
 assert_no_file "$RERUN"; lock_free || fail "跑完要放掉 lock"
 rm -f "$MEMO"
 
-# --- kick 立刻回傳：背景那輪讀 collect 要睡 3 秒 ---
-printf 'sleep 3\n' > "$FX/slow.sh"
+# --- kick 立刻回傳：背景那輪讀 collect 時等放行檔（最多 30 秒），kick 回來時那輪還沒結束才算沒等它，不看牆鐘 ---
+GOK="$FX/kick.go"; rm -f "$GOK"
+printf 'n=0; until [ -f "%s" ] || [ "$n" -ge 600 ]; do sleep 0.05; n=$((n+1)); done\n' "$GOK" > "$FX/slow.sh"
 : > "$OPSX_FAKE_LOG"; : > "$LOG"
-t0="$(python3 -I -c 'import time; print(time.time())')"
 OPSX_TEST_ON_COLLECT="$FX/slow.sh" bash "$OPSX_ROOT/bin/opsx" coordinate --kick > "$FX/out" 2>&1; rc=$?
-t1="$(python3 -I -c 'import time; print(time.time())')"
 assert_eq "$rc" 0 "kick 要以 0 結束：$(cat "$FX/out")"
-python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) - float(sys.argv[1]) < 1 else 1)' "$t0" "$t1" || fail "kick 要在 1 秒內回傳：$t0 → $t1"
-wait_for " kick 那輪結束" '[ "$(ends)" = 1 ]'
-wait_for " lock 放掉" 'lock_free'
+assert_eq "$(ends)" 0 "kick 要立刻回傳：kick 回來時那輪已經結束：$(cat "$LOG")"
+: > "$GOK"
+wait_for " kick 那輪結束" '[ "$(ends)" = 1 ]' 300
+wait_for " lock 放掉" 'lock_free' 300
 grep -E '== (coordinator 開始|結束)' "$LOG" | sed -E 's/^.*== (coordinator 開始|結束).*$/\1/' > "$FX/order"
 assert_eq "$(tr '\n' '|' < "$FX/order")" "coordinator 開始|結束|" "log 依序有開始與結束：$(cat "$LOG")"
 
