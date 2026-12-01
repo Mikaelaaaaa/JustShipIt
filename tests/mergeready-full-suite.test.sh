@@ -20,6 +20,13 @@ ROWS = [
     ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh）· abc1234", True),
     ("全套：找不到測試指令，沒跑 · abc1234", False),
     ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh, tests/y.test.sh） · abc1234", False),
+    ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh，tests/y.test.sh）· abc1234", False),
+    ("全套：pass=138 fail=2 （main 也紅：tests/x.test.sh, tests/y.test.sh）· abc1234", False),
+    ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh, tests/x.test.sh）· abc1234", True),
+    ("- 全套：running · abc1234", True),
+    ("全套: running · abc1234", True),
+    ("全套：跑到一半 · abc1234", True),
+    ("全套：pass=140 fail=0", True),
 ]
 bad = []
 for line, want in ROWS:
@@ -31,9 +38,9 @@ for line, want in ROWS:
 other = "# report\n\n## 測試\n全套：running · abc1234\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n"
 if mergeready.FULL_SUITE in mergeready.blockers("x", MR, False, "idle", other, "# 邏輯表\n", ""):
     bad.append("## MR 段以外的全套字樣不該擋")
-# Stop hook 只讀 card_blockers：背景跑全套時不該推「停住」
-if mergeready.FULL_SUITE in mergeready.card_blockers("x", BASE.format(line="全套：running · abc1234"), "# 邏輯表\n", "", "abc1234def"):
-    bad.append("card_blockers 不該含全套")
+# Stop hook 讀 card_blockers：全套擋要在那裡才推得出停住（背景還在跑時由 hook 的 bg_wait 不推）
+if mergeready.FULL_SUITE not in mergeready.card_blockers("x", BASE.format(line="全套：running · abc1234"), "# 邏輯表\n", "", "abc1234def"):
+    bad.append("card_blockers 要含全套")
 print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY

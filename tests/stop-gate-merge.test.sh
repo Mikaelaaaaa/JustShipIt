@@ -54,4 +54,14 @@ printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：\xe4\xb
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 做完，邏輯表不是 MR 最新 head" "讀不了的表當沒有表"
 
+# 全套行沒對到 MR head：babysit 站停手時推停住，不默默卡著（specs/babysit-full-suite「全套行沒對到 head 時 Stop hook 推停住」）
+printf '# 邏輯表\n' > "$C/logic-map.md"
+SUITE_REPORT='# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n%s\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n'
+printf "$SUITE_REPORT" '全套：pass=140 fail=0 · 9f8e7d6' > "$C/report.md"
+rm -rf "$STOP_STATE"; sg >/dev/null
+assert_eq "$(said)" "babysit 做完，全套沒跑完、沒過或不是 MR 最新 head" "全套行的 sha 舊了要推停住"
+printf "$SUITE_REPORT" '全套：pass=140 fail=0 · abc1234' > "$C/report.md"
+rm -rf "$STOP_STATE"; sg >/dev/null
+assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "全套行對到 head 且通過不推"
+
 echo "stop-gate-merge ok"

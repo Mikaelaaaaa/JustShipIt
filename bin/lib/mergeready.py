@@ -2,10 +2,11 @@
 
 blockers(...) 回傳沒過的條件，空清單才是可以合併：
   MR 五條件全綠（mr.state 是 ready）
-  全套行通過：report.md `## MR` 有 `全套：` 行時，它的 sha 是 MR head 的開頭，而且是 fail=0、找不到測試指令，
-    或紅檔數等於（main 也紅：…）清單的檔數；沒有這一行不擋。Stop hook 只讀 card_blockers，所以不放進那裡：背景跑全套時不推停住
   agent 沒在改：主殼與子殼都沒有 open gate，pane 不是 working 或 blocked（unknown、done、讀不到都不擋）
-  card_blockers(...) 的三條，只看卡目錄：
+  card_blockers(...) 的四條，只看卡目錄：
+    全套行通過：report.md `## MR` 有全套行時，它的 sha 是 MR head 的開頭，而且是 fail=0、找不到測試指令，
+      或紅檔數等於（main 也紅：…）清單裡不重複的檔數；找到但讀不懂的行擋，沒有這一行不擋。
+      背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
     邏輯表對應 MR 最新 head：卡目錄有 logic-map.md，report.md `## 邏輯表` 那一行的 sha（7 碼以上）是 MR head 的開頭
     邏輯表沒經過決定的項都處理了：logic-map.md 每一段 `### ⚠ 要看的地方` 的「沒經過決定」項（未分類表是 bug、程式整理以外的每一項）行尾都是「· 開卡 <slug>」或「· gate <id>」，
       而且那個 gate 在 gates.md 裡開著或已經寫回
@@ -27,8 +28,9 @@ MAP_HANDLED = re.compile(r"· (開卡|gate) (\S+)\s*$")
 MAP_HEADING = "### ⚠ 要看的地方"
 UNSORTED = "沒有 design.md，未分類"
 MAP_LINE = re.compile(r"^openspec/changes/(\S+)/logic-map\.md · ([0-9a-f]{7,40})$")
+SUITE_FOUND = re.compile(r"^(?:[-*]\s*)?全套\s*[:：]")
 SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})$")
-SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?:（main 也紅：([^）]*)）)?$")
+SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?:\s*（main 也紅：([^）]*)）)?$")
 
 
 def agent_status_of(agents, pane):
@@ -74,14 +76,18 @@ def suite_passed(line, head_sha):
     c = SUITE_COUNTS.match(m[1])
     if not c:
         return False
-    main_red = [f for f in re.split(r"[,、]", c[2] or "") if f.strip()]
+    # shortcut: 只比紅檔數與清單檔數，不比對是哪些檔；babysit 照 6b 寫，人手改錯檔名時才會放錯，要防再改成比檔名
+    main_red = {f.strip() for f in re.split(r"[,，、;；]", c[2] or "") if f.strip()}
     return int(c[1]) == len(main_red)
 
 
 def suite_blocks(report, head_sha):
-    """`## MR` 段裡第一行 `全套：`；沒有就不擋。"""
-    line = next((l.strip() for l in section_lines(report, "## MR") if l.strip().startswith("全套：")), None)
-    return line is not None and not suite_passed(line, head_sha)
+    """`## MR` 段裡第一行全套行（容許清單符號與半形冒號）；沒有就不擋，找到但讀不懂就擋。"""
+    found = next((l.strip() for l in section_lines(report, "## MR") if SUITE_FOUND.match(l.strip())), None)
+    if found is None:
+        return False
+    line = "全套：" + SUITE_FOUND.sub("", found, count=1).strip()
+    return not suite_passed(line, head_sha)
 
 
 def open_review_items(report):
@@ -139,6 +145,8 @@ def unhandled_map_items(map_text, gates_text):
 def card_blockers(slug, report, map_text, gates_text, head_sha):
     """map_text 是卡目錄 logic-map.md 的全文，沒有這個檔時是 None；gates_text 是 gates.md 的全文，沒有這個檔時是空字串。"""
     out = []
+    if suite_blocks(report, head_sha):
+        out.append(FULL_SUITE)
     if map_text is None or not map_matches(slug, logic_map_line(report), head_sha):
         out.append(STALE_MAP)
     if map_text is not None and unhandled_map_items(map_text, gates_text):
@@ -158,6 +166,4 @@ def blockers(slug, mr, has_open_gate, agent_status, report, map_text, gates_text
         out.append(WORKING)
     if agent_status == "blocked":
         out.append(WAITING_INPUT)
-    if suite_blocks(report, mr.get("head_sha") if mr else None):
-        out.append(FULL_SUITE)
     return out + card_blockers(slug, report, map_text, gates_text, mr.get("head_sha") if mr else None)
