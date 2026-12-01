@@ -604,34 +604,6 @@ class Round:
             return None
         return stamp
 
-    def flush_queue(self):
-        """協調者輸入框有字時排隊的事件，輸入框空了就合成一則補送；還有字就留到下一輪。dry 不動佇列。
-        協調者不在或卡住時，排隊的事件跟新事件一樣退回桌面通知：它們排隊時已記 _notified，不退回就沒人收到。"""
-        if self.dry or not coordq.has_queued(self.state):
-            return
-        result, why = coordq.flush(self.state, read=self.run, act=self.act)
-        if result == "unavailable":
-            self.notify_queue(why)
-        elif result == "error":
-            self.log("?? 協調者佇列這輪送不出去，留到下一輪：%s" % why.replace("\n", " ")[:200])
-
-    def notify_queue(self, why):
-        lines, files = coordq.take(self.state)
-        if not lines:
-            coordq.done(files)
-            return
-        kept = coordq.dedup(lines)
-        title = "[opsx] 協調者不在，排隊的 %d 則事件" % len(kept)
-        if coordq.lost(why):
-            self.log("?? 協調者 %s 對不到活著的 pane，排隊的 %d 則改發桌面錯誤：%s" % (COORDINATOR, len(kept), why.replace("\n", " ")[:200]))
-            title = coordq.lost_title("[opsx] 排隊的 %d 則事件" % len(kept))
-        rc, out, err = self.act(runtime.notify(title, coordq.merge(kept), sound="request"))
-        if rc == 0:
-            coordq.done(files)
-            return
-        coordq.give_back(self.state, lines, files)
-        self.log("?? 協調者不在，排隊的事件退回桌面通知也送不出去，留到下一輪：%s" % (err or out).replace("\n", " ")[:200])
-
     def notify_todo(self, cards):
         """待處理只歸使用者（D12）：集合跟上一輪記下的不同就發一則桌面通知。不走 send_notification，那會先送給協調者。
         送失敗不更新 _todo，下一輪再送；dry 時 act 不真的送，save 也不寫。"""
@@ -2368,7 +2340,6 @@ def one_round(state, dry):
         return 1
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
     r.remember_coordinator()
-    r.flush_queue()
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))

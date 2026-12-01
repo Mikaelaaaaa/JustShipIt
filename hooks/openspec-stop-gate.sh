@@ -265,7 +265,7 @@ stop_record() { # <原因>
   printf '%s\n%s\n' "$1" "$(now_iso)" | opsx_replace "$said" || return 0   # 記不下來只是看板少一行，不能讓 hook 以非 0 結束
 }
 
-# 回報協調者：同一張卡連續兩次放行送同一行只送一次（中間被擋過就算卡又動了），送出或排進佇列才記進 .sent，送失敗下次放行再試
+# 回報協調者：同一張卡連續兩次放行送同一行只送一次（中間被擋過就算卡又動了），channel 收下或發了桌面錯誤才記進 .sent，送失敗下次放行再試
 say_once() { # <一行> [去重檔，預設 $said.sent]
   local f="${2:-$said.sent}"
   [ "$(cat "$f" 2>/dev/null)" = "$1" ] && return 0

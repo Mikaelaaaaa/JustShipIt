@@ -10,60 +10,9 @@ export OPSX_FAKE_LOG="$FX/fake.log" OPSX_TEST_COLLECT_JSON="$FX/collect.json"
 LOG="$OPSX_STATE_DIR/coordinator.log"; MEMO="$OPSX_STATE_DIR/coordinator-memo.json"; DISP="$OPSX_STATE_DIR/dispatch.json"
 # symlink-safe-writes：沙盒內的人把固定檔名換成指向 VICTIM 的 symlink，沙盒外的 coordinate 不能寫到它
 VICTIM="$FX/victim"; victim_reset() { printf 'keep me\n' > "$VICTIM"; }
-# fake 協調者 channel：127.0.0.1 上聽，token 是 t1，收到的每個連線記一行 channel-accept、每行事件原樣記成 `channel <整行>` 到 $OPSX_FAKE_LOG。
-# $FX/chan-mode 每個連線取走第一行決定回什麼：ok（沒檔或檔空也是）、token（回 token 錯誤）、silent（不回話，等送件端自己關）
+# fake 協調者 channel（tests/fake_channel.py）：事件記進 $OPSX_FAKE_LOG，$FX/chan-mode 決定回什麼
 CHAN="$OPSX_STATE_DIR/coordinator-channel.json"
-"$(cat "$OPSX_STATE_DIR/python")" -I - "$FX/chan.json" "$OPSX_FAKE_LOG" "$FX/chan-mode" <<'PY' > /dev/null 2>&1 &
-import json, os, socket, sys, threading
-conn_path, log_path, mode_path = sys.argv[1:4]
-
-
-def log(line):
-    with open(log_path, "a", encoding="utf-8") as f:
-        f.write(line + "\n")
-
-
-def pop_mode():
-    try:
-        with open(mode_path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except FileNotFoundError:
-        return "ok"
-    if not lines:
-        return "ok"
-    with open(mode_path, "w", encoding="utf-8") as f:
-        f.write("".join(l + "\n" for l in lines[1:]))
-    return lines[0]
-
-
-def serve(c):
-    with c:
-        log("channel-accept")
-        raw = c.makefile("rb").readline().decode("utf-8").rstrip("\n")
-        log("channel " + raw)
-        mode = pop_mode()
-        if mode == "silent":
-            c.recv(1)
-        elif mode == "token" or raw.partition(" ")[0] != "t1":
-            c.sendall("error: token 不對\n".encode("utf-8"))
-        else:
-            c.sendall(b"ok\n")
-
-
-srv = socket.socket()
-srv.bind(("127.0.0.1", 0))
-srv.listen(8)
-with open(conn_path + ".tmp", "w", encoding="utf-8") as f:
-    json.dump({"port": srv.getsockname()[1], "token": "t1"}, f)
-os.replace(conn_path + ".tmp", conn_path)
-while True:
-    conn, _ = srv.accept()
-    threading.Thread(target=serve, args=(conn,), daemon=True).start()
-PY
-CHAN_PID=$!
-trap 'kill "$CHAN_PID" 2>/dev/null; rm -rf "$FX"' EXIT
-n=0; until [ -f "$FX/chan.json" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
-[ -f "$FX/chan.json" ] || fail "fake channel 沒起來"
+fake_channel "$FX/chan.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
 # 沒人在聽的 port：bind 完就關
 "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import json, socket, sys
 s = socket.socket(); s.bind(("127.0.0.1", 0)); json.dump({"port": s.getsockname()[1], "token": "t1"}, open(sys.argv[1], "w"))' "$FX/chan-dead.json"
@@ -2368,40 +2317,15 @@ assert_eq "$(count '^agent read w3:p7 ') $(count '^agent prompt opsx-coordinator
 assert_no_file "$CQ"
 rm -f "$MEMO"
 
-# --- Stop hook 寫的佇列：協調者在、輸入框空，coordinate 每輪開頭補送（佇列在 stop-hook-via-channel 拿掉） ---
+# --- 升級前留下的佇列檔不讀（主 change design「升級時留下的佇列檔」）：不補送、不退回桌面、檔不動 ---
 cards '[]'
 printf '[demo/a1] 停住：等 reviewer\n' > "$CQ"
 OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^agent prompt opsx-coordinator \[demo/a1\] 停住')" 1 "輸入框空了這輪補送佇列：$(cat "$OPSX_FAKE_LOG")"
-assert_no_file "$CQ"
-# 佇列空時不讀協調者畫面（卡也沒有新事件）
-OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^agent read w3:p7 ')" 0 "佇列空、沒有新事件時不讀協調者畫面：$(cat "$OPSX_FAKE_LOG")"
-rm -f "$MEMO"
-
-# --- 佇列有事件、協調者不在：排隊的事件退回桌面通知，一則、清掉佇列 ---
-printf '[demo/a1] gate g1：看板\n' > "$CQ"
-# 桌面通知送不出去：佇列留著、不留補送中的批次、log 有 ??；下一輪再送
-printf 'boom\nok\n' > "$FX/qnerr"
-OPSX_TEST_NOTIFY_ERR="$FX/qnerr" round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(notes)" 1 "試送一次桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(grep -c 'gate g1' "$CQ")" 1 "桌面通知失敗時佇列留著：$(cat "$CQ" 2>/dev/null)"
-assert_eq "$(ls "$OPSX_STATE_DIR" | grep -c 'coordinator-queue.sending' || true)" 0 "失敗後不留補送中的批次"
-grep '??' "$LOG" | grep -q boom || fail "失敗要記 ?? 含錯誤：$(cat "$LOG")"
-OPSX_TEST_NOTIFY_ERR="$FX/qnerr" round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(notes)" 1 "協調者不在時排隊的事件發一則桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_grep '^notification show \[opsx\] 排隊的 1 則事件 · 協調者 opsx-coordinator 對不到活著的 pane（.*） --body .*gate g1' "$OPSX_FAKE_LOG"
-assert_no_file "$CQ"
-rm -f "$MEMO"
-
-# --- 協調者不在時退回桌面的排隊事件也去重（正例） ---
-cards '[]'
-printf '[r/a] MR 卡在衝突：url\n[r/a] MR 卡在衝突：url\n' > "$CQ"
+assert_eq "$(count '停住：等 reviewer')" 0 "協調者在：舊佇列不補送：$(cat "$OPSX_FAKE_LOG")"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(notes)" 1 "排隊事件退回一則桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(grep '^notification show \[' "$OPSX_FAKE_LOG")" "notification show [opsx] 排隊的 1 則事件 · 協調者 opsx-coordinator 對不到活著的 pane（在它的 pane 重開 session，或跑 opsx lead） --body [r/a] MR 卡在衝突：url --sound request" "標題的則數是去重後的"
-assert_no_file "$CQ"
-rm -f "$MEMO"
+assert_eq "$(count '停住：等 reviewer')" 0 "協調者不在：舊佇列不退回桌面：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(cat "$CQ")" "[demo/a1] 停住：等 reviewer" "舊佇列檔不動"
+rm -f "$CQ" "$MEMO"
 
 # --- 終端機等待輸入：綁 pane 通知一次，內文指到 pane ---
 cards '[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"blocked","waiting":{"type":"終端機等待輸入","gate_id":null,"question":"agent 在終端機等輸入","recommended":"開啟 pane","options":["開啟 pane"]}}]'

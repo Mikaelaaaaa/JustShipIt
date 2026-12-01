@@ -236,8 +236,8 @@ $(herdr pane read "$pane" 2>/dev/null | tail -20)" ;;
   RUNTIME_PANE="$pane"; RUNTIME_TAB="$tab"; RUNTIME_WORKSPACE_ID="$ws_id"
 }
 
-# 回報一行給協調者 session。輸入框有字時排進佇列（bin/lib/coordq.py），不打斷使用者打字；送出或排進佇列回 0。
-# 送不出去都記 coordinator.log。名字對不到活著的 pane 時 coordq 已發桌面錯誤（退出 3），算送過、回 0；其他情形回 1。
+# 回報一行給協調者 session：經它的 channel 推進 session（bin/lib/coordq.py），不碰輸入框；channel 收下回 0。
+# 送不出去都記 coordinator.log。channel 收不到時 coordq 已發桌面錯誤（退出 3），算送過、回 0；逾時等其他情形回 1。
 coordinator_say() { # <一行>
   local err rc=0
   err="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/coordq.py" say "$OPSX_STATE_DIR" "$1" 2>&1 >/dev/null)" || rc=$?

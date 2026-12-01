@@ -57,6 +57,12 @@ EOF
   chmod +x "$FX/argvbin/herdr"
   export PATH="$FX/argvbin:$PATH"
 }
+# 背景起 tests/fake_channel.py，等它寫出連線檔：fake_channel <連線檔> <log> <mode 檔>。連線檔要放在 $FX 底下，$FX 清掉它就退出
+fake_channel() {
+  "$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/tests/fake_channel.py" "$1" "$2" "$3" > /dev/null 2>&1 &
+  local n=0; until [ -f "$1" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  [ -f "$1" ] || fail "fake channel 沒起來"
+}
 
 # 建一個有 .git 的 fixture repo，可選 remote
 mk_repo() { # mk_repo <name> [remote-url]

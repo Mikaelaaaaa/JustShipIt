@@ -137,30 +137,29 @@ bad_mode --wait --wait
 bad_mode Wait Wait
 bad_mode wait ""
 
-# --- 回報協調者：先看輸入框，空的才送；有字排進佇列也回 0；送不出去記 coordinator.log、回 1 ---
-reset; OPSX_TEST_COORDINATOR_UP=1 coordinator_say "[c] 停住" || fail "協調者在時要回 0"
-assert_eq "$(calls)" "agent get opsx-coordinator
-agent read w3:p7 --source visible --format ansi
-agent prompt opsx-coordinator [c] 停住" "coordinator_say 先讀輸入框再送"
-sed 's/^❯$/❯ 打到一半/' "$OPSX_ROOT/tests/fakes/herdr-samples/agent-read.txt" > "$FX/typed-screen"
-reset; OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_AGENT_READ="$FX/typed-screen" coordinator_say "[c] 停住" || fail "輸入框有字排隊要回 0"
-assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
-assert_eq "$(cat "$OPSX_STATE_DIR/coordinator-queue")" "[c] 停住" "輸入框有字排進佇列"
-rm -f "$OPSX_STATE_DIR/coordinator-queue"
-# 對不到協調者：發桌面錯誤算送過、回 0，照樣記 coordinator.log
-reset; coordinator_say "[c] 停住" || fail "對不到協調者、桌面錯誤發出時要回 0"
+# --- 回報協調者：經 channel 送，不讀輸入框、不叫 herdr；送不出去記 coordinator.log ---
+CHAN="$OPSX_STATE_DIR/coordinator-channel.json"
+fake_channel "$FX/chan.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
+reset; cp "$FX/chan.json" "$CHAN"; coordinator_say "[c] 停住" || fail "channel 收下要回 0"
+assert_eq "$(grep -vc '^channel' "$OPSX_FAKE_LOG" || true)" 0 "coordinator_say 不叫 herdr：$(calls)"
+assert_grep '^channel t1 \[c\] 停住$' "$OPSX_FAKE_LOG"
+assert_no_file "$OPSX_STATE_DIR/coordinator-queue"
+# channel 收不到（沒有連線檔）：發桌面錯誤算送過、回 0，照樣記 coordinator.log
+reset; rm -f "$CHAN"; coordinator_say "[c] 停住" || fail "channel 收不到、桌面錯誤發出時要回 0"
 assert_grep '^notification show \[opsx\] 協調者 opsx-coordinator 對不到活著的 pane（.*opsx lead） --body \[c\] 停住 --sound request$' "$OPSX_FAKE_LOG"
 assert_grep 'opsx-coordinator' "$OPSX_STATE_DIR/coordinator.log"
-assert_grep 'agent_not_found' "$OPSX_STATE_DIR/coordinator.log"
+assert_grep 'coordinator-channel.json' "$OPSX_STATE_DIR/coordinator.log"
 assert_no_file "$OPSX_STATE_DIR/coordinator-queue"
 # 桌面錯誤也發不出去：回 1，下次再試
 printf 'boom\n' > "$FX/nerr"
 reset; OPSX_TEST_NOTIFY_ERR="$FX/nerr" coordinator_say "[c] 停住" && fail "桌面錯誤發不出去要回 1"
-# herdr 別的錯：不發桌面通知、回 1
+# channel 逾時：不發桌面通知、回 1
 rm -f "$OPSX_STATE_DIR/coordinator.log"
-reset; OPSX_TEST_AGENT_GET_ERR=boom coordinator_say "[c] 停住" && fail "別的錯要回 1"
+reset; cp "$FX/chan.json" "$CHAN"; printf 'silent\n' > "$FX/chan-mode"
+coordinator_say "[c] 停住" && fail "channel 逾時要回 1"
 assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
-assert_grep 'boom' "$OPSX_STATE_DIR/coordinator.log"
+assert_grep '逾時' "$OPSX_STATE_DIR/coordinator.log"
+rm -f "$CHAN"
 
 # --- 開 agent ---
 open_card() { # 在子 shell 開 r/card-a，印 rc 與交出的 pane / tab / workspace
