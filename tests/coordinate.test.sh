@@ -476,7 +476,7 @@ sweep() { # <gate id> <waiting 的其餘欄位 JSON 片段>
 sweep g1 '"type":"等待授權","action":"push","question":"要 push","recommended":null,"options":["這次"]'
 sweep g2 '"type":"等待授權","action":"run-tests","question":"要跑測試","recommended":null,"options":["拒絕"]'
 sweep g7 '"type":"等待決定","question":"選哪個","recommended":null,"options":["甲","乙"]'
-sweep g9 '"type":"等待決定","question":"下一步？","recommended":"部署到 spark1","options":["部署到 spark1"]'
+sweep g9 '"type":"等待決定","question":"下一步？","recommended":"部署到 prod-host","options":["部署到 prod-host"]'
 grep '??' "$LOG" | grep -q '是部署／CI／secrets、花錢或對外的決定' || fail "level3 的 ?? 行要寫明理由：$(cat "$LOG")"
 assert_grep '^notification show \[demo/a1\] gate g9 是部署／CI／secrets、花錢或對外的決定' "$OPSX_FAKE_LOG"
 # 以前其他 repo 留給人的有建議決定題，現在每一題照建議答一次、不通知
@@ -3294,7 +3294,7 @@ rm -f "$MEMO"; printf '{}' > "$DISP"
 # --- 每個 repo 的決定題由協調者照建議答（gate-rule：協調者照純函式的處置做副作用） ---
 OW="$FX/opsx-workflow"; mkdir -p "$OW/openspec/changes/oa" "$OW/openspec/changes/ob" "$OW/openspec/changes/om/subs/os"
 OW="$(cd "$OW" && pwd -P)"
-AG="$FX/Agentory-AI"; mkdir -p "$AG/openspec/changes/oa" "$AG/openspec/changes/oc" "$AG/openspec/changes/a/subs/s"
+AG="$FX/other-repo"; mkdir -p "$AG/openspec/changes/oa" "$AG/openspec/changes/oc" "$AG/openspec/changes/a/subs/s"
 AG="$(cd "$AG" && pwd -P)"
 PONY='（套用 ponytail 原則：最小改動、不加沒人要的東西）'
 BY='協調者代決，照建議：'
@@ -3307,7 +3307,7 @@ demo, ow, ag, given, sessions = sys.argv[1], sys.argv[2], sys.argv[3], json.load
 base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None}
-out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "Agentory-AI": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]
+out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "other-repo": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]
 # 跟 collect 一樣，waiting 帶卡的派工模式
 for c in out:
     if c["waiting"] is not None and "mode" not in c["waiting"]:
@@ -3317,11 +3317,11 @@ for s in sessions:
         for sub in m.get("subs") or []:
             if sub.get("waiting") and "mode" not in sub["waiting"]:
                 sub["waiting"]["mode"] = None
-print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "Agentory-AI": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
+print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "other-repo": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
 PY
 }
-# 協調者照建議答決定題（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，Agentory-AI 派出去的卡各答一次
-owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"Agentory-AI","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]' \
+# 協調者照建議答決定題（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，other-repo 派出去的卡各答一次
+owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]' \
   '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
 round || fail "代答 rc: $(cat "$FX/out")"
 assert_grep "^opsx answer oa --gate g1 --by coordinator --repo $OW -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
@@ -3332,17 +3332,17 @@ assert_eq "$(count '^opsx answer')" 4 "四張各答一次：$(cat "$OPSX_FAKE_LO
 assert_eq "$(count '^notification show')" 0 "照建議答掉的題不通知：$(cat "$OPSX_FAKE_LOG")"
 grep -q 'opsx-workflow/oa.*g1' "$LOG" || fail "代答要記 log 含卡與 gate：$(cat "$LOG")"
 grep -q 'opsx-workflow/om/os.*g1' "$LOG" || fail "子 change 代答要記 log：$(cat "$LOG")"
-grep -q 'Agentory-AI/oc.*g1' "$LOG" || fail "Agentory-AI 代答要記 log：$(cat "$LOG")"
+grep -q 'other-repo/oc.*g1' "$LOG" || fail "other-repo 代答要記 log：$(cat "$LOG")"
 grep '??' "$LOG" | grep -q 'gate g1' && fail "照建議答掉的題不記 ??：$(cat "$LOG")"
 rm -f "$MEMO"
 
-# 留給人的 gate 通知（正例）：Agentory-AI 有選項沒有建議
+# 留給人的 gate 通知（正例）：other-repo 有選項沒有建議
 : > "$OPSX_FAKE_LOG"; : > "$LOG"
-owcards '[{"repo":"Agentory-AI","slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g5","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":null,"options":["B","C"]}}]'
-round || fail "Agentory-AI 留給人 rc: $(cat "$FX/out")"
-grep '??' "$LOG" | grep -q 'gate g5' || fail "Agentory-AI 留給人的題記 ??：$(cat "$LOG")"
-assert_eq "$(count '^notification show')" 1 "Agentory-AI 留給人的題通知一次：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx answer')" 0 "Agentory-AI 沒有建議不代答：$(cat "$OPSX_FAKE_LOG")"
+owcards '[{"repo":"other-repo","slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g5","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":null,"options":["B","C"]}}]'
+round || fail "other-repo 留給人 rc: $(cat "$FX/out")"
+grep '??' "$LOG" | grep -q 'gate g5' || fail "other-repo 留給人的題記 ??：$(cat "$LOG")"
+assert_eq "$(count '^notification show')" 1 "other-repo 留給人的題通知一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx answer')" 0 "other-repo 沒有建議不代答：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # 互動模式的 decision 交人（board-column-owners D7）：派出去的 interactive 卡，帶建議的決定題不代答，記 ?? 並通知，標題寫交人理由
@@ -3357,7 +3357,7 @@ rm -f "$MEMO"
 
 # 答不出去就通知人（反例）
 OPSX_TEST_FAIL_answer='answer: gates.md 寫不進去'; export OPSX_TEST_FAIL_answer
-owcards '[{"repo":"Agentory-AI","slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]'
+owcards '[{"repo":"other-repo","slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]'
 round || fail "答不出去 rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep oa | grep -q g1 || fail "答不出去要記 ?? 含 gate id：$(cat "$LOG")"
 assert_eq "$(count '^notification show')" 1 "答不出去通知一次：$(cat "$OPSX_FAKE_LOG")"
@@ -3385,11 +3385,11 @@ owsweep() { # <repo> <gate id> <waiting 的其餘欄位 JSON 片段>
   round || fail "$1 $2 rc: $(cat "$FX/out")"
   assert_eq "$(count '^opsx answer')" 0 "$1 $2 不代答：$(cat "$OPSX_FAKE_LOG")"
 }
-owsweep Agentory-AI ga '"type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":"准","options":["這次"]'
-grep '??' "$LOG" | grep -q 'gate ga 要授權' || fail "Agentory-AI 的授權題要記 ??：$(cat "$LOG")"
-owsweep Agentory-AI g3 '"type":"等待決定","needs":null,"waits_on":null,"question":"下一步？","recommended":"部署到 spark1","options":["部署到 spark1"]'
-grep '??' "$LOG" | grep 'gate g3' | grep -q '是部署／CI／secrets、花錢或對外的決定' || fail "Agentory-AI 的部署題要記 ?? 與理由：$(cat "$LOG")"
-assert_eq "$(count '^notification show \[Agentory-AI/oa\] gate g3 是部署／CI／secrets、花錢或對外的決定')" 1 "部署題通知一次：$(cat "$OPSX_FAKE_LOG")"
+owsweep other-repo ga '"type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":"准","options":["這次"]'
+grep '??' "$LOG" | grep -q 'gate ga 要授權' || fail "other-repo 的授權題要記 ??：$(cat "$LOG")"
+owsweep other-repo g3 '"type":"等待決定","needs":null,"waits_on":null,"question":"下一步？","recommended":"部署到 prod-host","options":["部署到 prod-host"]'
+grep '??' "$LOG" | grep 'gate g3' | grep -q '是部署／CI／secrets、花錢或對外的決定' || fail "other-repo 的部署題要記 ?? 與理由：$(cat "$LOG")"
+assert_eq "$(count '^notification show \[other-repo/oa\] gate g3 是部署／CI／secrets、花錢或對外的決定')" 1 "部署題通知一次：$(cat "$OPSX_FAKE_LOG")"
 owsweep opsx-workflow ga '"type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":null,"options":["這次"]'
 owsweep opsx-workflow gr '"type":"等待決定","needs":"run","waits_on":null,"question":"要跑嗎","recommended":"用 A","options":["用 A"]'
 owsweep opsx-workflow gh '"type":"等待決定","needs":null,"waits_on":null,"question":"這段怎麼驗","recommended":"你在 sandbox 外跑","options":["你在 sandbox 外跑"]'
@@ -3422,7 +3422,7 @@ assert_grep "^opsx answer ob --gate g1 --by coordinator --repo $R -- ${BY}A。�
 assert_grep "^opsx answer om --sub os --gate g1 --by coordinator --repo $R -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
 # 用量上限暫停中不答（邊界）
 printf '{"_usage_limit":{"seen_at":"%s","resets_at":"2099-01-01T00:00:00+08:00"}}' "$(ago 1)" > "$MEMO"
-owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"Agentory-AI","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":"用 A","options":["用 A"]}}]' \
+owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":"用 A","options":["用 A"]}}]' \
   '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
 round || fail "暫停中 rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "用量上限暫停中不答：$(cat "$OPSX_FAKE_LOG")"
@@ -3434,12 +3434,12 @@ AGREADY='{"url":"https://forge.example/mr/1","state":"ready","head_sha":"abc","c
 # ready_round <代決行>：可以合併通知一次，內文有 MR 網址、邏輯表連結與那行代決
 ready_round() {
   : > "$OPSX_FAKE_LOG"; : > "$LOG"; rm -f "$MEMO"
-  owcards '[{"repo":"Agentory-AI","slug":"a","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$AGREADY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}}]'
+  owcards '[{"repo":"other-repo","slug":"a","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$AGREADY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}}]'
   round || fail "可以合併 rc（$1）: $(cat "$FX/out")"
-  assert_eq "$(count '^notification show \[Agentory-AI/a\] 可以合併')" 1 "可以合併通知一次（$1）：$(cat "$OPSX_FAKE_LOG")"
-  grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF 'https://forge.example/mr/1' || fail "內文要有 MR 網址：$(cat "$OPSX_FAKE_LOG")"
-  grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "邏輯表：[logic-map.md](file://$AGD/logic-map.md)" || fail "內文要有邏輯表連結：$(cat "$OPSX_FAKE_LOG")"
-  grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "$1" || fail "內文要有「$1」：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^notification show \[other-repo/a\] 可以合併')" 1 "可以合併通知一次（$1）：$(cat "$OPSX_FAKE_LOG")"
+  grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF 'https://forge.example/mr/1' || fail "內文要有 MR 網址：$(cat "$OPSX_FAKE_LOG")"
+  grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "邏輯表：[logic-map.md](file://$AGD/logic-map.md)" || fail "內文要有邏輯表連結：$(cat "$OPSX_FAKE_LOG")"
+  grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "$1" || fail "內文要有「$1」：$(cat "$OPSX_FAKE_LOG")"
 }
 TS=2026-11-23T10:00:00+08:00
 # proxy_answer <gate 所在目錄> <gate id> <題目> <建議> [--sub <子>]：寫一題 open gate，再用真的 opsx answer --by coordinator 照建議答掉，
@@ -3452,15 +3452,15 @@ proxy_answer() {
 # 一般場景：主殼一列代決，清單寫 gate id、題目與建議，不帶代答文字的開頭與 ponytail 結尾
 proxy_answer "$AGD" g1 '範圍要不要收窄？' 'A'
 ready_round '代決：g1 範圍要不要收窄？ → A'
-grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "$PONY" && fail "代決清單不帶 ponytail 結尾：$(cat "$OPSX_FAKE_LOG")"
-grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "$BY" && fail "代決清單不帶「協調者代決，照建議：」開頭：$(cat "$OPSX_FAKE_LOG")"
+grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "$PONY" && fail "代決清單不帶 ponytail 結尾：$(cat "$OPSX_FAKE_LOG")"
+grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF "$BY" && fail "代決清單不帶「協調者代決，照建議：」開頭：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # 一般場景：主殼一列加子 change 一列，子 change 的列標 <子>/<gate id>、題目取子 change 的 gates.md；題目只取前 60 字
 Q60='這一題的題目很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長很長'   # 剛好 60 字
 proxy_answer "$AGD" g2 "${Q60}，後面這段不會出現" '用 B'
 proxy_answer "$AGD/subs/s" g3 '子 change 的題？' '用 C' --sub s
 ready_round "代決：g2 $Q60 → 用 B；s/g3 子 change 的題？ → 用 C"
-grep '\[Agentory-AI/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF '後面這段不會出現' && fail "題目只取前 60 字：$(cat "$OPSX_FAKE_LOG")"
+grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF '後面這段不會出現' && fail "題目只取前 60 字：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$AGD/subs/s/decisions.tsv" "$AGD/subs/s/gates.md" "$AGD/gates.md"
 # 邊界場景：改版前代答的列開頭是「照建議：」，清單一樣只留建議本身
 rm -f "$AGD/decisions.tsv"
