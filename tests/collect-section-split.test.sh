@@ -55,16 +55,18 @@ babysit_card b-manual 15 '{"state":"opened","draft":false,"has_conflicts":false,
 babysit_card b-timeout 16 '{"state":"opened","draft":false,"has_conflicts":false,"sha":"eee555","head_pipeline":{"status":"timed_out"},"unresolved_discussions_count":0,"created_at":"2026-11-05T01:10:00.000Z","merged_at":null}'
 babysit_card b-gone 17 "$MR_CI"; stopped b-gone '等背景工作（babysit 站）'
 apply_card undispatched
+# explore 站、pane blocked、gate 等別張卡合併（不用人現在處理）：pane 在動，跟 working 一樣佔進行中（D19）
+base ex-b; printf '## g1\ntype: decision\nwaits-on: other-card\nstatus: open\n問題: 等別張卡\n建議: 合併後再開\n' > "$CH/ex-b/gates.md"
 
 printf '{' > "$OPSX_STATE_DIR/dispatch.json"
 printf '"r/a-working":{"pane":"pa","mode":"autopilot"},"r/b-ci":{"pane":"pb","mode":"autopilot"},"r/b-conflict":{"pane":"pc","mode":"autopilot"},' >> "$OPSX_STATE_DIR/dispatch.json"
 printf '"r/rv-bg":{"pane":"pd","mode":"autopilot"},"r/pr-rev":{"pane":"pe","mode":"autopilot"},"r/ex-w":{"pane":"pf","mode":"autopilot"},' >> "$OPSX_STATE_DIR/dispatch.json"
-printf '"r/gr-i":{"pane":"pg","mode":"autopilot"},"r/pp-w":{"pane":"ph","mode":"autopilot"},"r/a-unknown":{"pane":"gone","mode":"autopilot"},"r/b-work":{"pane":"pi","mode":"autopilot"},"r/b-red":{"pane":"pb","mode":"autopilot"},"r/b-manual":{"pane":"pb","mode":"autopilot"},"r/b-timeout":{"pane":"pb","mode":"autopilot"},"r/b-gone":{"pane":"gone2","mode":"autopilot"},"r/pp-gone":{"pane":"gone3","mode":"autopilot"}}' >> "$OPSX_STATE_DIR/dispatch.json"
+printf '"r/gr-i":{"pane":"pg","mode":"autopilot"},"r/pp-w":{"pane":"ph","mode":"autopilot"},"r/a-unknown":{"pane":"gone","mode":"autopilot"},"r/b-work":{"pane":"pi","mode":"autopilot"},"r/b-red":{"pane":"pb","mode":"autopilot"},"r/b-manual":{"pane":"pb","mode":"autopilot"},"r/b-timeout":{"pane":"pb","mode":"autopilot"},"r/b-gone":{"pane":"gone2","mode":"autopilot"},"r/pp-gone":{"pane":"gone3","mode":"autopilot"},"r/ex-b":{"pane":"pj","mode":"autopilot"}}' >> "$OPSX_STATE_DIR/dispatch.json"
 export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 printf '{"id":"cli:agent:list","result":{"agents":[' > "$OPSX_TEST_HERDR_AGENTS"
 printf '{"pane_id":"pa","agent_status":"working"},{"pane_id":"pb","agent_status":"idle"},{"pane_id":"pc","agent_status":"done"},' >> "$OPSX_TEST_HERDR_AGENTS"
 printf '{"pane_id":"pd","agent_status":"idle"},{"pane_id":"pe","agent_status":"idle"},{"pane_id":"pf","agent_status":"working"},' >> "$OPSX_TEST_HERDR_AGENTS"
-printf '{"pane_id":"pg","agent_status":"idle"},{"pane_id":"ph","agent_status":"working"},{"pane_id":"pi","agent_status":"working"}],"type":"agent_list"}}' >> "$OPSX_TEST_HERDR_AGENTS"
+printf '{"pane_id":"pg","agent_status":"idle"},{"pane_id":"ph","agent_status":"working"},{"pane_id":"pi","agent_status":"working"},{"pane_id":"pj","agent_status":"blocked"}],"type":"agent_list"}}' >> "$OPSX_TEST_HERDR_AGENTS"
 
 J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
 
@@ -91,6 +93,7 @@ expect b-manual babysit 等待中 "等協調者" "手動 job 要人按，CI 不�
 expect b-timeout babysit 等待中 "等協調者" "CI 逾時"
 expect b-gone babysit 等待中 "等協調者" "pane 不在了，先於 CI 與停住原因"
 expect pp-gone propose 待指派 null "apply 之前 pane 已經不在"
+expect ex-b explore 進行中 null "explore 站 pane blocked"
 # 沒派出的卡不帶 hold
 expect undispatched apply 待指派 null "沒派出"
 

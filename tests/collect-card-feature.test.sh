@@ -124,4 +124,30 @@ print([e["message"] for e in json.load(sys.stdin)["errors"] if "dup" in e["messa
 # Scenario workplan 讀不懂時卡照舊列出
 assert_eq "$(summary "$J" w c2)" "c2 0/1 0/0 c2 explore" "workplan 讀不懂：卡照舊列出、自成一個 feature"
 assert_eq "$(errors_about "$J" /w/openspec/workplan.yaml "")" 1 "errors 一筆指到這個 workplan.yaml"
+
+# Scenario 一個 feature 的 changes 讀不懂只影響它（D20）：好的 feature 摘要與 sessions 照算，壞的那個的卡自成 feature、errors 記一筆
+ROOT2="$FX/code2"; mkdir -p "$ROOT2/v/.git"; V="$ROOT2/v/openspec/changes"
+base "$V/good" good; printf '## 1\n\n- [ ] 1.1 a\n' > "$V/good/tasks.md"; mkdir -p "$V/good/subs/g1"
+base "$V/bad" bad
+cat > "$ROOT2/v/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: fbad
+    prs:
+      - name: bad
+        status: pending
+        changes: oops
+  - name: fgood
+    prs:
+      - name: good
+        status: in-progress
+        changes:
+          - name: g1
+            status: done
+EOF
+J="$(opsx collect --root "$ROOT2")"; assert_eq "$?" 0 "collect rc（一個 feature 壞）: $J"
+assert_eq "$(summary "$J" v good)" "fgood 0/1 1/1 good apply" "好的 feature 照算"
+assert_eq "$(summary "$J" v bad)" "bad 0/1 0/0 bad explore" "壞的 feature 的卡自成一個 feature"
+assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys
+print(" ".join(s["feature"] for s in json.load(sys.stdin)["sessions"]))')" "fgood" "sessions[] 照收好的 feature"
+assert_eq "$(errors_about "$J" /v/openspec/workplan.yaml fbad)" 1 "errors 一筆指名壞的 feature：$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["errors"])')"
 echo "collect-card-feature ok"

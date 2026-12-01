@@ -57,7 +57,9 @@ until mkdir "$lock" 2>/dev/null; do
     if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
       echo "opsx board: 啟動鎖 ${lock} 被 pid ${holder} 拿著，${lock_wait} 秒還沒放，等它結束再開一次" >&2; exit 1
     fi
-    # 持有者已經不在（沒寫 pid 的是舊版留下的鎖）：拆掉再搶一次
+    # 持有者已經不在（沒寫 pid 的是舊版留下的鎖）：拆掉再搶一次。
+    # 判死到拆鎖之間別人可能已接手並寫進自己的 pid，鎖裡的 pid 不再是判死的那個就不拆，回頭重新判斷新持有者
+    [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$holder" ] || continue
     rm -f "$lock/pid"
     rmdir "$lock" || { echo "opsx board: 接手啟動鎖失敗，${lock} 刪不掉" >&2; exit 1; }
     continue

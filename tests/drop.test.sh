@@ -25,6 +25,12 @@ assert_dir "$CH/$Y"
 HERDR_PANE_ID=p9 assert_rc 2 opsx drop "$Y" --repo "$A" -- 別人的 pane
 HERDR_PANE_ID= assert_rc 2 opsx drop "$Y" --repo "$A" -- 沒有 pane id
 assert_dir "$CH/$Y"
+# 同 pane 但條目已交出去（handed_to 的母卡）或是 chain 派下的子卡（via）：不是自己併掉自己，照舊拒絕（D18）
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","handed_to":["other"]}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
+HERDR_PANE_ID=p4 assert_rc 2 opsx drop "$Y" --repo "$A" -- 交出去的母卡
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","via":"@feat"}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
+HERDR_PANE_ID=p4 assert_rc 2 opsx drop "$Y" --repo "$A" -- 母卡派下的子卡
+assert_dir "$CH/$Y"
 
 # --- 派在自己 pane 的卡（explore 判重複併掉自己）：放行，條目標 stopped，pane 不關 ---
 SELF="$(opsx new --name self-drop --repo "$A" -- 自己捨棄自己)"

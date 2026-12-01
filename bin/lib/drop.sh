@@ -40,10 +40,11 @@ opsx_drop() {
   local f="$OPSX_STATE_DIR/dispatch.json" mode=""
   [ -f "$f" ] && mode="$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;e=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]);print("" if e is None else e.get("mode") or "running")' "$f")"
   # 例外：卡派在當前 pane（explore 判重複、merge-card 併掉自己）。opsx stop 會關掉自己的 pane，所以放行，
-  # 歸檔後條目才標 stopped、pane 不關，由 reap 收
+  # 歸檔後條目才標 stopped、pane 不關，由 reap 收。已交接的母卡（handed_to）與代管的子卡（via）的 pane 屬於別的卡或 session，不算自己。
+  # slug 已驗過以小寫字母開頭，key 不會是 @ session
   local self=""
   if [ -n "$mode" ] && [ "$mode" != stopped ]; then
-    [ -n "${HERDR_PANE_ID:-}" ] && [ "$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;print(json.load(open(sys.argv[1]))[os.environ["OPSX_KEY"]].get("pane") or "")' "$f")" = "$HERDR_PANE_ID" ] \
+    [ -n "${HERDR_PANE_ID:-}" ] && [ "$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;e=json.load(open(sys.argv[1]))[os.environ["OPSX_KEY"]];print("" if e.get("handed_to") or e.get("via") else e.get("pane") or "")' "$f")" = "$HERDR_PANE_ID" ] \
       || die "drop: $repo/$slug 還派著（${mode}），先在板上按停止或 opsx stop $slug"
     self=1
   fi

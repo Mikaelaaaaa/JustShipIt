@@ -537,6 +537,27 @@ out="$(OPSX_BOARD_PORT="$port16" bash "$OPSX_ROOT/herdr-board/scripts/open-board
 case "$out" in *"opsx 看板：http://127.0.0.1:$port16/"*) ;; *) fail "接手後要起 server 並印網址：$out";; esac
 [ -d "$lockd" ] && fail "接手的鎖用完要刪掉"
 kill "$(cat "$OPSX_STATE_DIR/board-$port16.pid")"; rm -f "$OPSX_STATE_DIR/board-$port16.pid"
+# 判定持有者已死之後、拆鎖之前，鎖被別人接手（pid 換成活的）：不拆，回頭重搶，看到新持有者活著就退出 1（D23）
+# 假 cat 在第一次讀鎖的 pid 時印出死掉的 pid，接著把檔換成活著的 pid，模擬那段空檔裡別人接手
+live16="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16" > "$FX/kill-live16.pid"
+mkdir -p "$FX/swapcat"
+cat > "$FX/swapcat/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd/pid" ] && [ ! -e "$FX/swapcat/done" ]; then
+  /bin/cat "\$1"; printf '%s\n' "$live16" > "\$1"; : > "$FX/swapcat/done"; exit 0
+fi
+exec /bin/cat "\$@"
+SH
+chmod +x "$FX/swapcat/cat"
+dead16b="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+mkdir "$lockd"; printf '%s\n' "$dead16b" > "$lockd/pid"
+port16b="$(free_port)"
+err="$(PATH="$FX/swapcat:$PATH" OPSX_BOARD_PORT="$port16b" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16b.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16b.pid")"
+assert_eq "$rc" 1 "判死後鎖已換成活的持有者要退出 1: $err"
+case "$err" in *"$live16"*) ;; *) fail "stderr 要寫出新持有者 pid ${live16}：$err";; esac
+assert_eq "$(cat "$lockd/pid" 2>/dev/null)" "$live16" "鎖已換人時不該拆掉新持有者的鎖"
+kill "$live16"; rm -f "$lockd/pid"; rmdir "$lockd"
 # --- 啟動慢的 server（7 秒才回 healthz）：兩支 open-board 同時跑，不互殺、只起一支 ---
 slow="$FX/slowroot"; mkdir -p "$slow/herdr-board/scripts"
 cp "$OPSX_ROOT/herdr-board/scripts/open-board.sh" "$OPSX_ROOT/herdr-board/scripts/health.py" "$slow/herdr-board/scripts/"
