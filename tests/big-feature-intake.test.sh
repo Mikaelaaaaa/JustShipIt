@@ -118,4 +118,10 @@ printf '%s\n' "$S5" | grep -qF '對上才進第 6 步' || fail "第 5 步：依�
 printf '%s\n' "$S5" | grep -qF '改不對就停下、列進報告 ①' || fail "第 5 步：依賴改不對要停下（D22）"
 has "$INTAKE" '只蓋章、不併卡' "intake 段（D23）"
 has "$INTAKE" '最後一張殼合併後才歸檔' "intake 段（D24）"
+
+# --- 邏輯表 r4（D26、D27、D29） ---
+printf '%s\n' "$S4" | grep -qF '總說明卡也一樣比對印出的 slug' || fail "第 4 步：總說明卡也要比對 slug（D26）"
+printf '%s\n' "$S4" | grep -qF '沒有 `openspec/workplan.yaml` 就停下' || fail "第 4 步：沒有 workplan 要停下（D27）"
+has "$SPL" '選項也不標 `(Recommended)`' "explore 分流句（D29）"
+has "$INTAKE" '選項也不標 `(Recommended)`' "intake 段（D29）"
 echo ok
