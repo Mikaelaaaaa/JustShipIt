@@ -203,4 +203,10 @@ has '判斷以 `bin/lib/gaterule.py` 的 `decide()` 為準' "$CONFIRM"
 has 'Splitting a big card' "$CONFIRM"
 has '答成改拆法或不拆時，照答覆改 explore.md，不建殼' "$CONFIRM"
 awk '/答成照這個拆法後/{a=NR} /^1\. 原卡就是主 change/{b=NR} END{exit !(a && b && a<b)}' "$CONFIRM" || fail "建殼四步要接在「答成照這個拆法後」之後"
+
+# --- board-driven-automation/subs/plan-skill-text specs/work-split「拆法 gate 的答覆決定建不建殼」---
+section "Splitting a big card" > "$FX/split2"
+for k in 'Once confirmed, in this order' 'answered 不拆: record 不拆 in explore.md, create no shell' 'answered 改拆法 or accepts only part of it: create no shell' 'rewrite the same `## split` gate with the revised split'; do
+  has "$k" "$FX/split2"
+done
 echo ok

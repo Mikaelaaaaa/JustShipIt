@@ -162,4 +162,16 @@ for k in ("沒有待決", "questions.md", "不做匯入", "不做 CSV", "src/"):
 PY
 assert_not_fixed 'empty-pending-stops' "$EV"
 
+# --- board-driven-automation/subs/plan-skill-text specs/grill-core ---
+section "What to read" "$GRILL" > "$FX/read2"
+section "Classify before you ask" "$GRILL" > "$FX/classify2"
+section "In autopilot" "$GRILL" > "$FX/auto2"
+# Scenario：What to read 寫明重讀原文；跟派工指示衝突時不擇一
+assert_fixed 're-read the original' "$FX/read2"
+assert_fixed 'conflicts with the card'"'"'s `## 派工指示`' "$FX/read2"
+assert_fixed 'do not pick one yourself' "$FX/read2"
+# Scenario：第 1 桶要 grep specs 與測試；釘住的行為不自動採用
+assert_fixed 'grep `openspec/specs/` and the tests' "$FX/classify2"
+assert_fixed 'behavior pinned by `openspec/specs/` or an existing test' "$FX/auto2"
+
 echo "ok grill-core"

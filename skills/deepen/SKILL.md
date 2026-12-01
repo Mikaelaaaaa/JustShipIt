@@ -74,4 +74,4 @@ Side effects happen inline as decisions crystallize:
 
 ### 4. Open the change
 
-For each candidate the user chose, run 收: `openspec new change <slug> --schema opsx --description "<candidate title>"`, write `inbox.md` with `type: 技術債`, `source: deepen`, the Files / Problem / Solution / Benefits block as the body, and the grill decisions (D1…Dn) as the start of its `grill.md`. Set `kind: refactoring` in `.openspec.yaml`. The change then walks the main flow from explore.
+For each candidate the user chose, first look in `openspec/changes/archive/`: when `changes/archive/<YYYY-MM-DD>-<slug>` exists, or `changes/<slug>` already does, use `<slug>-2`, then `<slug>-3`; a name that only contains `<slug>` does not count. Then run 收: `openspec new change <slug> --schema opsx --description "<candidate title>"`, write `inbox.md` with `type: 技術債`, `source: deepen`, the Files / Problem / Solution / Benefits block as the body, and the grill decisions (D1…Dn) as the start of its `grill.md`. Set `kind: refactoring` in `.openspec.yaml`. The change then walks the main flow from explore.

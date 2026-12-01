@@ -11,5 +11,10 @@ for name in explore propose archive status sync apply; do
   has 'gh pr list --head <branch> --state merged' "$SK"
   has 'skip this check and say so' "$SK"
   assert_not_grep 'gh pr list --head <branch> --json state' "$SK"
+  # board-driven-automation/subs/plan-skill-text：殼不在時歸檔有它才標 done，否則是還沒建殼
+  has 'has no shell yet: leave its status' "$SK"
+  has '`openspec/changes/archive/` has `<YYYY-MM-DD>-<name>`, or the shell of the PR it belongs to is archived' "$SK"
+  assert_not_grep 'If missing (archived or deleted) → auto-update to `done`' "$SK"
+  assert_not_grep 'is gone (archived) → update to `done`' "$SK"
 done
 echo ok

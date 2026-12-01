@@ -112,4 +112,19 @@ for k in 'opsx overlap <name> --repo' 'type: decision'; do has "$k" "$S6"; done
 has 'exits non-zero' "$S6"; has 'stderr' "$S6"
 # 反例：沒有輸出照常往下，不開 gate
 has 'prints nothing: carry on, no gate' "$S6"
+
+# --- board-driven-automation/subs/plan-skill-text specs/propose-spec-guidance ---
+PSK="$OPSX_ROOT/skills/propose/SKILL.md"
+grep -F '**proposal.md uses the opsx template' "$PSK" > "$FX/prop-rule"
+grep -F '**Specs follow the Gherkin rules' "$PSK" > "$FX/specs-rule"
+# Scenario：Acceptance 規則寫明斷言現在的內容；不再允許以沒有輸出當驗收
+has 'asserts what the file says now' "$FX/prop-rule"
+has 'not that a grep for the old text prints nothing' "$FX/prop-rule"
+# Scenario：instruction 與範例都有這條（Examples 每一列）
+for f in schemas/opsx/artifacts-specs.yaml skills/propose/references/gherkin.md; do
+  has '每個 THEN 只寫它的 測試： 檔會斷言的事，並寫出斷言的值' "$OPSX_ROOT/$f"
+done
+# Scenario：propose 的 spec 規則那行不重抄
+grep -qF '每個 THEN 只寫' "$FX/specs-rule" && fail "propose 的 Specs follow 那行不重抄 THEN 規則"
+has 'references/gherkin.md' "$FX/specs-rule"
 echo ok
