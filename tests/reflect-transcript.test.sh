@@ -155,10 +155,19 @@ printf '%s\n' '{"type":"user","message":{"content":"OPEN_MARKER please\nSECOND_L
 # 開場以換行開頭仍印出第一行文字（D9）
 cp "$FX/head.jsonl" "$FX/lead.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":"\nOPEN_MARKER please"}}' "$LATER" >> "$FX/lead.jsonl"
-for f in str arr res multi lead; do
+# 本地指令行在開場 prompt 之前時略過（D12）
+cp "$FX/head.jsonl" "$FX/local.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<command-name>/sandbox</command-name>\n<command-message>sandbox</command-message>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/local.jsonl"
+for f in str arr res multi lead local; do
   got=$(eval "${match//\"<candidate>\"/\"\$FX/$f.jsonl\"}")
   assert_eq "$got" "OPEN_MARKER please" "比對指令在 $f.jsonl 上只印開場 prompt 的第一行（${match}）"
 done
+# slash command 開場不被略過，印出 <command-message> 那行
+cp "$FX/head.jsonl" "$FX/slash.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<command-message>opsx-workflow:apply</command-message>\n<command-name>/opsx-workflow:apply</command-name>"}}' "$LATER" >> "$FX/slash.jsonl"
+got=$(eval "${match//\"<candidate>\"/\"\$FX/slash.jsonl\"}")
+assert_eq "$got" "<command-message>opsx-workflow:apply</command-message>" "slash command 開場要印出 <command-message> 行"
+assert_grep 'local commands' "$S1"
 
 # 驗收：Read 因任何原因打不開都開抽取 gate（正例）；不只在檔太大時才開 gate（反例）
 OPEN="$FX/open-cond"
