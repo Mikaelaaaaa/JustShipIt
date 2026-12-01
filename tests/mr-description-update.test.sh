@@ -102,6 +102,10 @@ has 'Auto-merge is step 4c' "$PR"
 # --- report.md 的 MR 已合併或已關閉：開新 MR、新網址寫在 ## MR 第一行（mr-update-merged-pr D4）---
 has 'If that MR is already merged or closed' "$WHERE"
 has 'this is a new MR, not an update: open it by step 4 with `--title`, never by step 4b' "$WHERE"
+# 只有明確已結束的狀態才開新 MR；讀不到或不認得就停下，跟 opsx mr-update 一致（design D9）
+has 'is `MERGED`, `CLOSED`, `merged`, `closed` or `locked`' "$WHERE"
+has 'If the state cannot be read or is any other value, stop and say so; open no MR' "$WHERE"
+hasnt 'is not `OPEN` or `opened`' "$WHERE"
 # 補丁 MR 不回寫 issue（design D8）：跟 5b「步 5 前 report.md 沒有 MR 網址」的條件一致
 has 'Such a follow-up MR does not run step 5b' "$WHERE"
 S5="$FX/step5"
