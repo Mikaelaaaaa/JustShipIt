@@ -40,7 +40,8 @@ rm -f "$MEMO"
 card_dir n-none P1; card_dir n-other P1; card_dir n-explore P1
 cards "[$(inbox_card n-none "$(notes)"),$(inbox_card n-other "$(notes '先看 review 的意見再改')"),$(inbox_card n-explore "$(notes '做到 explore 完成就停')")]"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "沒帶指示的收件匣卡不派：$(cat "$OPSX_FAKE_LOG")"
+# 這些卡照樣會被 fill_inbox 當一般收件匣卡補（帶「協調者補卡」），討論卡的派法不派它們
+assert_eq "$(count '^opsx dispatch .*協調者補卡')" "$(count '^opsx dispatch')" "沒帶指示的收件匣卡只照一般收件匣卡補，不照討論卡派：$(cat "$OPSX_FAKE_LOG")"
 
 # --- 名額滿了帶指示的卡等下一輪（反例）---
 rm -f "$MEMO"

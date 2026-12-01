@@ -22,6 +22,17 @@ err="$(opsx drop "$Y" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
 [ $rc -ne 0 ] || fail "還在跑的卡不能捨棄"
 case "$err" in *停止*) ;; *) fail "stderr 要提示先停止：$err" ;; esac
 assert_dir "$CH/$Y"
+HERDR_PANE_ID=p9 assert_rc 2 opsx drop "$Y" --repo "$A" -- 別人的 pane
+HERDR_PANE_ID= assert_rc 2 opsx drop "$Y" --repo "$A" -- 沒有 pane id
+assert_dir "$CH/$Y"
+
+# --- 派在自己 pane 的卡（explore 判重複併掉自己）：放行，條目標 stopped，pane 不關 ---
+SELF="$(opsx new --name self-drop --repo "$A" -- 自己捨棄自己)"
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","drive_pid":null}}' "$SELF" > "$OPSX_STATE_DIR/dispatch.json"
+out="$(HERDR_PANE_ID=p4 opsx drop "$SELF" --repo "$A" -- 重複 2>&1)"; assert_eq "$?" 0 "drop 自己的 pane: $out"
+assert_no_file "$CH/$SELF"
+arch=("$CH"/archive/*-"$SELF"); assert_dir "${arch[0]}"
+assert_eq "$(jq -r --arg k "a/$SELF" '.[$k] | "\(.mode) \(.stopped_mode) \(.pane) \(.pane_closed_at)"' "$OPSX_STATE_DIR/dispatch.json")" "stopped autopilot p4 null"
 
 # --- 捨棄收件卡 ---
 out="$(opsx drop "$X" --repo "$A" -- 跟 y 重複 2>&1)"; assert_eq "$?" 0 "drop: $out"

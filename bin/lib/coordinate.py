@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from argslost import args_lost, claude_argv  # noqa: E402
 import chain  # noqa: E402
 import coordq  # noqa: E402
+import dedup  # noqa: E402
 import drivepid  # noqa: E402
 import gaterule  # noqa: E402
 import jsonfile  # noqa: E402
@@ -1642,10 +1643,10 @@ class Round:
                 and not os.path.isfile(os.path.join(c["path"], "tasks.md")))
 
     def fill_inbox(self, cards, repo_paths, n):
-        """可派存量（這輪開始時可派的待指派，扣掉 dispatch_new 這輪派出的）低於下限時，從收件匣補判過重複的 P0/P1 卡去做到 propose。
+        """可派存量（這輪開始時可派的待指派，扣掉 dispatch_new 這輪派出的）低於下限時，從收件匣補沒派過的卡去做到 propose，P2 排最後。
         n 接著 dispatch_new、dispatch_features 的這輪派數。P0 不看下限與名額但照佔名額；補出的 P0 也算進補到下限的張數。"""
         stock = sum(1 for c in cards if self.filling(c) or (card_key(c) not in self.dispatched_now and self.ready(c, repo_paths[c["repo"]])))
-        picks, unstamped = [], []
+        picks = []
         for i, c in enumerate(cards):
             key, top = card_key(c), repo_paths[c["repo"]]
             if c["section"] != "收件匣" or stops_at_propose(c) or key in self.dispatch_file:
@@ -1656,25 +1657,18 @@ class Round:
             if not AGENT_NAME.match(c["slug"]):
                 self.log("-- %s 不是合法的 agent 名，不補" % key)
                 continue
-            # 去重候選含 P2（dedup.py candidates），沒蓋章的通知也要涵蓋 P2；補卡仍只補 P0/P1
-            if not c["dedup_checked"]:
-                unstamped.append(key)
-                continue
-            if got["level"] == "P2":
-                continue
             # since 是 null 的卡排在同等級最後面：沒日期的卡不搶先
             picks.append(((priority.LEVELS.index(got["level"]), c["since"] is None, c["since"] or "", c["slug"]), i, c))
-        names = "、".join(sorted(unstamped))
-        # 只留這一組的已送紀錄：組合一變（包括變回先前送過的組合）就再送（D50）
-        for k in [k for k in self.memo["_notified"] if k.startswith("lead/inbox-unstamped/") and k != "lead/inbox-unstamped/" + names]:
-            del self.memo["_notified"][k]
-        if unstamped:
-            # 沒判過重複的卡不補；lead 沒有巡檢，靠這則去蓋章（lead 職責 6）。同一組卡只送一次
-            self.send_notification("lead/inbox-unstamped/" + names, "收件匣有 %d 張沒蓋章" % len(unstamped),
-                                   "%s；判過重複後蓋章才會被補去做" % names)
-        filled = 0
+        filled, taken = 0, []
         for (lv, _, _, _), _, c in sorted(picks):
             key, top = card_key(c), repo_paths[c["repo"]]
+            # 派失敗的也算已挑：下一輪它還沒有條目會再補，這輪改補較新的那張會讓兩張都開 pane
+            files = dedup.card_files(top, c["path"])
+            twin = next((k for k, t, f in taken if t == top and f & files), None)
+            if twin:
+                self.log("-- 收件匣 %s 跟這輪補的 %s 提到同一個檔案，疑似重複，這輪不補" % (key, twin))
+                continue
+            taken.append((key, top, files))
             p0 = lv == priority.LEVELS.index("P0")
             if not p0 and stock + filled >= self.inbox_floor:
                 break

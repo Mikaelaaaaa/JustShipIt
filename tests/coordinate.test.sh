@@ -132,7 +132,8 @@ rm -f "$MEMO" "$FAILING"
 mkdir -p "$R/openspec/changes/i" "$R/openspec/changes/nt"; mkcard hasmr
 cards '[{"slug":"i","section":"收件匣","stage":"explore"},{"slug":"nt","stage":"propose"},{"slug":"hasmr","stage":"babysit","mr":'"$READY"'}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "沒帶停在 propose 指示的收件匣、沒 tasks.md、有 MR 都不派：$(cat "$OPSX_FAKE_LOG")"
+# 收件匣卡 i 照樣由 fill_inbox 當一般收件匣卡補（帶「協調者補卡」），不照討論卡派
+assert_eq "$(count '^opsx dispatch')" "$(count '^opsx dispatch i .*協調者補卡')" "沒帶停在 propose 指示的收件匣不照討論卡派、沒 tasks.md、有 MR 都不派：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # --- 派卡：依賴沒合不派 ---
@@ -263,7 +264,8 @@ cards '[{"slug":"he","section":"收件匣","stage":"explore"},{"slug":"hg","sect
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch he --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
 assert_grep "^opsx dispatch hg --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
-assert_eq "$(count '^opsx dispatch hn ')" 0 "從沒派過的收件匣卡不由 dispatch_new 派：$(cat "$OPSX_FAKE_LOG")"
+# hn 只會由 fill_inbox 補（帶「協調者補卡」）
+assert_eq "$(count '^opsx dispatch hn ')" "$(count '^opsx dispatch hn .*協調者補卡')" "從沒派過的收件匣卡不由 dispatch_new 派：$(cat "$OPSX_FAKE_LOG")"
 # 人停的收件匣卡不派
 printf '{"demo/he":%s}' "${CS/coordinate/human}" > "$DISP"
 cards '[{"slug":"he","section":"等待中","stage":"explore","hold":"使用者往後排"}]'

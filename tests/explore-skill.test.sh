@@ -168,6 +168,13 @@ awk -F'|' '/^\| [0-9]+ /{gsub(/^ *[0-9]+ *| +$/,"",$2); print $2}' "$FX/req-expl
 cmp -s "$FX/skill-names" "$FX/req-names" || fail "§8.3 explore 子表與 SKILL.md 步驟名或順序不一致。SKILL.md: $(tr '\n' ' ' < "$FX/skill-names")／§8.3: $(tr '\n' ' ' < "$FX/req-names")"
 SUMMARY_ROW="$(grep -F '| **explore** | 讀檔' "$REQ")"
 for k in '查資料' 'unslop'; do printf '%s' "$SUMMARY_ROW" | grep -qF -- "$k" || fail "§8.3 主表 explore 摘要列沒有 $k"; done
+# --- inbox-owner specs/explore-dedup：第 1 步比對未封存的卡，同一件事就 merge-card 併進較舊的卡並停下；不是就照常往下 ---
+has 'unarchived card' "$STEPS"
+has 'opsx merge-card <slug> --into <older card> --repo <top>' "$STEPS"
+has 'stop: do not run steps 2 to 9' "$STEPS"
+has 'not the same thing, carry on with step 2' "$STEPS"
+has 'opsx priority <slug> --set' "$STEPS"
+assert_eq "$(wc -l < "$FX/skill-names" | tr -d ' ')" 9 "第 2 步之後的步驟不能被拿掉"
 # 步驟 1、8、9 沒有已知區塊可指，要有合法寫法與例子
 for k in '- 1 讀卡：done' '- 8 待決：待決' '- 9 unslop：done'; do
   has "$k" "$ENDING"
