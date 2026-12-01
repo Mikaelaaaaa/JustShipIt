@@ -199,4 +199,16 @@ rm -f "$MEMO"; printf '%s\n' "$STOP" > "$AR"
 round --dry || fail "rc: $(cat "$FX/out")"
 assert_eq "$(conts)" 0 "--dry 不送"
 assert_grep 'DRY herdr agent prompt c1 繼續$' "$FX/out"
+
+# --- 輸入框下方的 agent 樹很長：停住訊息照樣讀得到（畫面讀 30 行）---
+rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"
+printf '  ⎿  Interrupted\n%s\n\n────\n❯\n────\n  ⏵⏵ auto mode on\n  ◯ a1\n  ◯ a2\n  ◯ a3\n  ◯ a4\n  ◯ a5\n  ◯ a6\n  ◯ a7\n  ◯ a8\n' "$STOP" > "$AR"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(conts)" 1 "agent 樹 8 行時仍送繼續：$(cat "$OPSX_FAKE_LOG")"
+# --- 往上捲走的舊上限訊息不算：輸入框上方最後 10 行內容裡沒有它 ---
+rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"
+printf 'Usage limit reached · limit resets 7pm\n⏺ o1\n⏺ o2\n⏺ o3\n⏺ o4\n⏺ o5\n⏺ o6\n⏺ o7\n⏺ o8\n⏺ o9\n⏺ o10\n⏺ o11\n⏺ o12\n────\n❯ 打到一半\n────\n' > "$AR"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "捲走的上限訊息不暫停：$(cat "$MEMO")"
+grep -q '用量上限到了' "$LOG" && fail "捲走的上限訊息不記暫停：$(cat "$LOG")"
 echo ok

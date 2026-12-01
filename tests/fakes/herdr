@@ -75,6 +75,8 @@ case "$1 $2" in
   "agent read")
     [ -z "${OPSX_TEST_AGENT_READ_FAIL:-}" ] || herdr_err pane_not_found read
     if [ -n "${OPSX_TEST_AGENT_READ_ONCE:-}" ] && [ -f "$OPSX_TEST_AGENT_READ_ONCE" ] && [ "$4 $5" = "--source visible" ]; then cat "$OPSX_TEST_AGENT_READ_ONCE"; rm -f "$OPSX_TEST_AGENT_READ_ONCE"
+    # --lines N 跟真的 herdr 一樣只給畫面最後 N 行
+    elif [ "${4:-}" = --lines ]; then tail -n "$5" "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"
     else cat "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"; fi ;;
   # OPSX_TEST_PROMPT_ERR / OPSX_TEST_WAIT_ERR 指到一個檔，每行一個 herdr 錯誤碼：每次呼叫取走第一行，是 ok 或檔空了就照常成功
   # opsx-coordinator 預設不存在（agent_not_found）；OPSX_TEST_COORDINATOR_UP 設了、或 agent start 起過它才在，OPSX_TEST_COORD_ERR 指到一個檔時每次取走一行錯誤碼

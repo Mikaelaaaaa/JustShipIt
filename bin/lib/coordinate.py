@@ -9,6 +9,7 @@ import datetime
 import fcntl
 import functools
 import glob
+import hashlib
 import json
 import os
 import re
@@ -62,14 +63,21 @@ CLOCK_SKEW_MINUTES = 1
 # pid_t 是 32 位元有號整數，os.kill 收更大的值會 OverflowError
 PID_MAX = 2**31 - 1
 # 真實訊息是 `Usage limit reached[ again] · …`，前面只有 Claude Code 畫的 ⎿ │ 與空白；引用、清單、diff 行都不算
-USAGE_LIMIT_LINE = re.compile(r"[\s⎿│]*Usage limit reached(?: again)?\s*·")
+USAGE_LIMIT_LINE = re.compile(r"[\s⎿│]*(?:Usage limit reached(?: again)?|You['’]ve hit your weekly limit)\s*·")
 # 換帳號或按 esc 之後 Claude Code 不再自己續跑，停在這行等人送話。跟上限訊息一樣只容許 Claude Code 畫的空白、⎿、│ 在前面
 AUTO_CONTINUE_LINE = re.compile(r"[\s⎿│]*Automatic continue stopped")
 # 停住訊息帶這段時是登入換了，要開新 session，送「繼續」接不回來
 LOGIN_CHANGED = "login changed"
 USAGE_LIMIT_STALE_MINUTES = 30
+# 每輪讀 pane 畫面的行數：輸入框下方的 agent 樹可能很長，停住訊息在它上面
+SCREEN_LINES = 30
+# 用量上限只認輸入框上方最後這幾行內容
+USAGE_LIMIT_LINES = 10
 USAGE_LIMIT_WARNING = "grace allowance"   # 「還有一小段寬限」是警告，agent 還在跑，不算停下
 USAGE_LIMIT_RESET = re.compile(r"(?:limit resets|continuing automatically at)\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.IGNORECASE)
+# 週上限的重置時刻帶月日：resets Nov 21 at 11pm
+USAGE_LIMIT_RESET_DATED = re.compile(r"resets\s+([A-Za-z]{3})\s+(\d{1,2})\s+at\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", re.IGNORECASE)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 # 合併後交給卡自己的 /archive（它標 workplan merged、叫 opsx chain）；過了這麼久還沒歸檔就要人看
 ARCHIVE_GRACE_MINUTES = 30
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
@@ -97,6 +105,8 @@ PROXY_TAIL = "（套用 ponytail 原則：最小改動、不加沒人要的東�
 RULE_HEAD = "依使用者既定規則："
 # 代決清單每項附的題目長度
 PROXY_QUESTION_CHARS = 60
+# gates.md 一題裡的欄位行（問題:、選項:、建議: …）：題目的接續行到這種行為止
+FIELD_LINE = re.compile(r"^[^\s:：]+:")
 # gaterule.decide 回「留給人」時，各理由代碼寫進 log 的那行與通知標題後半
 GATE_HUMAN = {
     "stuck": ("?? %(key)s gate %(gate)s 是 drive 或 Stop hook 卡住時寫的，建議欄是給人看的提示，不代答：%(q100)s", "卡住了，要你看"),
@@ -700,8 +710,9 @@ class Round:
         return True
 
     def notify_sub_gates(self, sessions, repo_paths):
-        """session 裡子 change 的 open gate（卡本身的 waiting 只帶主 change 的 gate）。gaterule 回 answer 的照建議答，
-        送話由主 change 的 session 轉給 subagent；其餘記 ?? 並通知，人才看得到。"""
+        """session 裡子 change 的 open gate（卡本身的 waiting 只帶主 change 的 gate），照 handle_gate 同一套處置，
+        只是 session pane 不停：answer 照建議答，送話由主 change 的 session 轉給 subagent；等別張卡的記 ⏳，
+        等的卡合進 main 那輪才通知人；交協調者代跑與留給人的照 GATE_HUMAN 記一行並通知。"""
         for s in sessions:
             for m in s.get("mains") or []:
                 for sub in m.get("subs") or []:
@@ -716,9 +727,15 @@ class Round:
                             entry = self.dispatch_file.get("%s/%s" % (s["repo"], m["slug"])) or self.dispatch_file.get("%s/@%s" % (s["repo"], s["feature"]))
                             self.woke((entry or {}).get("pane"))
                         continue
-                    c = {"repo": s["repo"], "slug": "%s/%s" % (m["slug"], sub["slug"])}
-                    self.log("?? %s 子 change 的 gate %s 要人看：%s" % (card_key(c), w["gate_id"], one_line(w.get("question") or "")[:100]))
-                    self.notify_gate(c, w, "要人看（子 change）")
+                    c, top = {"repo": s["repo"], "slug": "%s/%s" % (m["slug"], sub["slug"])}, repo_paths[s["repo"]]
+                    q = one_line(w.get("question") or "")[:100]
+                    if verdict[0] == "park" and chain.merged_into_main(top, self.workplan(top), verdict[1]):
+                        self.log("?? %s gate %s 等的 %s 已合進 main，要你回 gate：%s" % (card_key(c), w["gate_id"], verdict[1], q))
+                        self.notify_gate(c, w, "等的 %s 已合進 main，要你回" % verdict[1])
+                    elif verdict[0] == "park":
+                        self.log("⏳ %s gate %s 等 %s，session pane 不停：%s" % (card_key(c), w["gate_id"], verdict[1], q))
+                    else:
+                        self.gate_human(c, w, verdict)
 
     def answer_gate(self, c, top, w, pick, sub=None):
         """照建議答 gaterule 回 answer 的 gate（每個 repo 有建議的 decision）。sub 是子 change 名，這時 c 是它的主 change。
@@ -811,7 +828,7 @@ class Round:
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""))
 
     def usage_limit_seen(self, live):
-        """派出去、沒在 working 也不是 unknown 的 agent，畫面最後 10 行有沒有用量上限訊息。
+        """派出去、沒在 working 也不是 unknown 的 agent，讀畫面最後 SCREEN_LINES 行，看有沒有用量上限訊息（usage_limit_shown）。
         working 的不讀：它在跑，代表已經續上。回 (顯示訊息的 pane 清單, 最晚的重置時刻或 None)。
         同一次讀畫面把每個 pane 的分類記到 self.screens，停在 Automatic continue stopped 的卡收集到 self.auto_stopped。"""
         hits, times, panes = [], [], set()
@@ -823,7 +840,7 @@ class Round:
                 continue
             panes.add(pane)
             try:
-                argv = runtime.read(card=card_key(c), dispatch=os.path.join(self.state, "dispatch.json"), lines=10)
+                argv = runtime.read(card=card_key(c), dispatch=os.path.join(self.state, "dispatch.json"), lines=SCREEN_LINES)
             except runtime.MissingHandle as e:
                 self.log("?? %s 的畫面讀不到，用量上限看不了：%s" % (card_key(c), e))
                 continue
@@ -982,9 +999,14 @@ class Round:
             self.notify(c, "blocked", pane, "在終端機等輸入", "pane %s：%s" % (pane, one_line(q)),
                         scope=session_scope(c))
             return
+        self.gate_human(c, w, verdict)
+
+    def gate_human(self, c, w, verdict):
+        """gaterule 回留給人或協調者代跑的題：照 GATE_HUMAN 記一行並通知。"""
+        q = w.get("question") or ""
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
         line, why = GATE_HUMAN["coordinator-run" if verdict[0] == "coordinator" else verdict[1]]
-        self.log(line % {"key": key, "gate": w["gate_id"], "q100": q[:100], "q120": q[:120], "pick60": pick[:60],
+        self.log(line % {"key": card_key(c), "gate": w["gate_id"], "q100": q[:100], "q120": q[:120], "pick60": pick[:60],
                          "rec100": (w.get("recommended") or "")[:100],
                          "opts60": "、".join(w.get("options") or [])[:60]})
         self.notify_gate(c, w, why)
@@ -1962,22 +1984,37 @@ def read_positive(path, default):
 
 def parse_usage_limit(text, now):
     """畫面文字裡有沒有用量上限訊息，以及它說的重置時刻：(有沒有, 時刻或 None)。
-    訊息只寫時刻（7pm），沒有日期：取 now 之後的下一個該時刻。多個時刻取最晚的。
+    訊息只寫時刻（7pm），沒有日期：取 now 之後的下一個該時刻。週上限帶月日（resets Nov 21 at 11pm）：照那天算，
+    日期已在 now 之前是明年的。多個時刻取最晚的。
     畫面停在 Automatic continue stopped（auto_continue_stopped）：那個 pane 已經不在等重置，不算。
     跟送「繼續」用同一個判斷，pane 不是暫停就是收到繼續。"""
     if auto_continue_stopped(text) or not usage_limit_shown(text):
         return False, None
-    times = []
+    times, text = [], "\n".join(recent_above_box(text))
     for hour, minute, ampm in USAGE_LIMIT_RESET.findall(text):
         if not 1 <= int(hour) <= 12 or int(minute or 0) > 59:
             continue
         at = now.replace(hour=int(hour) % 12 + (12 if ampm.lower() == "pm" else 0), minute=int(minute or 0), second=0, microsecond=0)
         times.append(at if at > now else at + datetime.timedelta(days=1))
+    for month, day, hour, minute, ampm in USAGE_LIMIT_RESET_DATED.findall(text):
+        if month.lower() not in MONTHS or not 1 <= int(hour) <= 12 or int(minute or 0) > 59:
+            continue
+        try:
+            at = now.replace(month=MONTHS.index(month.lower()) + 1, day=int(day), hour=int(hour) % 12 + (12 if ampm.lower() == "pm" else 0),
+                             minute=int(minute or 0), second=0, microsecond=0)
+            times.append(at if at > now else at.replace(year=now.year + 1))
+        except ValueError:   # Feb 30 這類不存在的日期，或明年沒有的 Feb 29
+            continue
     return True, max(times) if times else None
 
 
 def usage_limit_shown(text):
-    return any(USAGE_LIMIT_LINE.match(line) and USAGE_LIMIT_WARNING not in line for line in text.splitlines())
+    """輸入框上方最後 USAGE_LIMIT_LINES 行內容裡有用量上限訊息；更上面的是往上捲走的舊訊息，agent 之後已經又跑過。"""
+    return any(USAGE_LIMIT_LINE.match(line) and USAGE_LIMIT_WARNING not in line for line in recent_above_box(text))
+
+
+def recent_above_box(text):
+    return [line for line in above_box(text) if line.strip()][-USAGE_LIMIT_LINES:]
 
 
 def above_box(text):
@@ -2332,12 +2369,20 @@ def stale_wait_gate(c, now, card_dir):
 
 
 def proxy_question(gates_path, gate_id):
-    """代決清單裡那題的題目前 PROXY_QUESTION_CHARS 字，取自同一個殼的 gates.md；找不到這題或沒有問題行回 None。"""
+    """代決清單裡那題的題目前 PROXY_QUESTION_CHARS 字，取自同一個殼的 gates.md：「問題:」那行加上底下到下一個欄位行之前的接續行，
+    各行以一個空白接起來。找不到這題、沒有問題行或題目是空的回 None。"""
     part = late.gate_section(gates_path, gate_id)
-    m = re.search(r"(?m)^問題:[ \t]*(.*)$", part) if part is not None else None
-    if m is None:
+    lines = part.splitlines() if part is not None else []
+    start = next((i for i, line in enumerate(lines) if line.startswith("問題:")), None)
+    if start is None:
         return None
-    return m.group(1).strip()[:PROXY_QUESTION_CHARS]
+    rest = []
+    for line in lines[start + 1:]:
+        if FIELD_LINE.match(line):
+            break
+        rest.append(line)
+    text = " ".join(s for s in (line.strip() for line in [lines[start][len("問題:"):]] + rest) if s)
+    return text[:PROXY_QUESTION_CHARS] or None
 
 
 def proxy_answer(r, gates_path):
@@ -2372,16 +2417,16 @@ def proxy_rows(shell_dir, label):
 
 
 def proxy_line(card_dir):
-    """可以合併通知的代決行：主殼與每個子 change 的 decisions.tsv，子 change 的列標 <子>/。
-    讀不了照樣回一行：清單是附帶資訊，不能擋住可以合併通知。"""
+    """可以合併通知的代決行：主殼與每個子 change 的 decisions.tsv，子 change 的列標 <子>/。回 (那行, 讀不到的錯誤或 None)。
+    讀不了照樣回一行：清單是附帶資訊，不能擋住可以合併通知；錯誤由呼叫端記 log。"""
     subs = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(card_dir, "subs", "*", "decisions.tsv")))
     try:
         rows = proxy_rows(card_dir, "")
         for sub_dir in subs:
             rows += proxy_rows(sub_dir, os.path.basename(sub_dir) + "/")
     except (OSError, UnicodeDecodeError) as e:
-        return "代決：讀不到（%s）" % e
-    return "代決：" + ("；".join(rows) or "無")
+        return "代決：讀不到（%s）" % e, e
+    return "代決：" + ("；".join(rows) or "無"), None
 
 
 def main():
@@ -2459,11 +2504,15 @@ def one_round(state, dry):
             verdict = gaterule.decide(w)
             if verdict[0] == "answer":
                 r.answer_gate(c, repo_paths[c["repo"]], w, verdict[1])
-        # 推了新 commit 再全綠是新的一次，所以綁 head sha
+        # 推了新 commit 再全綠是新的一次，所以綁 head sha；同一個 head 之後又代答了題，人要看到新的清單，所以也綁清單內容
         if w and w["type"] == "可以合併":
             card_dir = os.path.join(repo_paths[c["repo"]], "openspec", "changes", c["slug"])
-            r.notify(c, "ready", c["mr"]["head_sha"], "可以合併", "看板按「合併」：%s · 邏輯表：[logic-map.md](file://%s) · %s"
-                     % (c["mr"]["url"], os.path.join(card_dir, "logic-map.md"), proxy_line(card_dir)))
+            proxy, err = proxy_line(card_dir)
+            if err is not None:
+                r.log("?? %s 代決清單讀不到：%s" % (card_key(c), err))
+            digest = hashlib.sha1(proxy.encode("utf-8")).hexdigest()[:8]
+            r.notify(c, "ready", "%s/%s" % (c["mr"]["head_sha"], digest), "可以合併", "看板按「合併」：%s · 邏輯表：[logic-map.md](file://%s) · %s"
+                     % (c["mr"]["url"], os.path.join(card_dir, "logic-map.md"), proxy))
         if w and w["type"] == "report 待你決定":
             r.notify(c, "report", c["mr"]["head_sha"] + "/" + w["question"], "report 待你決定", w["question"] + "：" + c["mr"]["url"])
         # 沒有 stuck 是升級前的 MR 快取、有 error 是查不到：都分不出卡住沒有，不推也不清鍵

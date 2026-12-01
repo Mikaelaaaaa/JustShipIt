@@ -1646,6 +1646,14 @@ cases = [
     ("`Usage limit reached · limit resets 7pm`", at(10, 18), (False, None)),
     ("⏺ Usage limit reached 的偵測", at(10, 18), (False, None)),
     ("Usage limit reached 的偵測", at(10, 18), (False, None)),
+    # 週上限：重置時刻帶月日，照畫面上的日期算；日期在 now 之前是明年
+    ("You've hit your weekly limit · resets Nov 21 at 11pm", at(18, 15), (True, at(21, 23))),
+    ("You’ve hit your weekly limit · resets Nov 21 at 9:30am", at(18, 15), (True, at(21, 9, 30))),
+    ("You've hit your weekly limit · resets Jan 2 at 11pm", datetime.datetime(2026, 12, 30, 15, tzinfo=tz),
+     (True, datetime.datetime(2027, 1, 2, 23, tzinfo=tz))),
+    ("You've hit your weekly limit · resets soon", at(18, 15), (True, None)),
+    ("Usage limit reached · limit resets 7pm", at(18, 15), (True, at(18, 19))),
+    ("`You've hit your weekly limit · resets Nov 21 at 11pm`", at(18, 15), (False, None)),
 ]
 for text, now, want in cases:
     got = coordinate.parse_usage_limit(text, now)
@@ -2370,6 +2378,8 @@ assert_eq "$(notes)" 1 "同一個 pane 再卡住要再通知一次"
 rm -f "$MEMO"
 
 # --- 可以合併照 head sha 通知 ---
+# ready_key <head sha>：_notified 裡 demo/m 這個 head 的可以合併鍵（鍵尾是代決清單的 digest），沒有印空
+ready_key() { [ -f "$MEMO" ] && jq -r --arg p "demo/m/ready/$1/" '._notified // {} | keys[] | select(startswith($p))' "$MEMO"; true; }
 cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}}]'
 round || fail "rc: $(cat "$FX/out")"; n1="$(notes)"; grep 'merge' "$OPSX_FAKE_LOG" > "$FX/merges"
 grep '^notification show \[demo/m\]' "$OPSX_FAKE_LOG" | grep -q '看板' || fail "可以合併要指到看板：$(cat "$OPSX_FAKE_LOG")"
@@ -2378,20 +2388,20 @@ cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$D"',"a
 round || fail "rc: $(cat "$FX/out")"; n3="$(notes)"; grep 'merge' "$OPSX_FAKE_LOG" >> "$FX/merges"
 assert_eq "$((n1 + n2 + n3))" 2 "同一個 sha 一次、新 sha 再一次"
 assert_eq "$(cat "$FX/merges")" "" "沒有任何 merge 指令"
-[ -n "$(memo_get _notified demo/m/ready/abc)" ] && [ -n "$(memo_get _notified demo/m/ready/s2)" ] || fail "_notified 要綁 head sha：$(cat "$MEMO")"
+[ -n "$(ready_key abc)" ] && [ -n "$(ready_key s2)" ] || fail "_notified 要綁 head sha：$(cat "$MEMO")"
 rm -f "$MEMO"
 
 # --- MR ready 但 agent 還在改：不推可以合併，改完那輪補推（specs/opsx-coordinate「可以合併事件照 collect 的 waiting」） ---
 ready_said() { grep -c '\[demo/m\] 可以合併' "$OPSX_FAKE_LOG" || true; }
 cards '[{"slug":"m","section":"進行中","stage":"babysit","dispatch":'"$D"',"agent_status":"working","mr":'"$READY"'}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(ready_said) $(memo_get _notified demo/m/ready/abc)" "0 " "agent working 不推、不記鍵：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(ready_said) $(ready_key abc)" "0 " "agent working 不推、不記鍵：$(cat "$OPSX_FAKE_LOG")"
 cards '[{"slug":"m","section":"進行中","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$READY"'}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(ready_said) $(memo_get _notified demo/m/ready/abc)" "0 " "邏輯表不是最新 head（collect 給 waiting null）不推"
+assert_eq "$(ready_said) $(ready_key abc)" "0 " "邏輯表不是最新 head（collect 給 waiting null）不推"
 cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"等待決定","gate_id":"logic-map-undecided-r4","question":"邏輯表有兩項沒經過決定","recommended":"照現在","options":["照現在","改"]}}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(ready_said) $(memo_get _notified demo/m/ready/abc)" "0 " "有 open gate 不推可以合併"
+assert_eq "$(ready_said) $(ready_key abc)" "0 " "有 open gate 不推可以合併"
 cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(ready_said)" 1 "改完那輪補推一次：$(cat "$OPSX_FAKE_LOG")"
@@ -3111,7 +3121,7 @@ rm -f "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; printf '{}' > "$DISP"
 SUBW='{"type":"等待決定","mode":null,"needs":"run","gate_id":"eval-run-r1","question":"要在 sandbox 外跑 eval","recommended":"跑","options":["跑"]}'
 printf '%s' '{"repo_paths":{"demo":"'"$R"'"},"cards":[],"errors":[],"sessions":[{"repo":"demo","feature":"f","mains":[{"slug":"m1","subs":[{"slug":"s1","waiting":'"$SUBW"'},{"slug":"s2","waiting":null}]}]}]}' > "$OPSX_TEST_COLLECT_JSON"
 round || fail "子 change gate rc: $(cat "$FX/out")"
-grep '??' "$LOG" | grep -q 'demo/m1/s1 子 change 的 gate eval-run-r1' || fail "子 change 的 gate 要記 ??：$(cat "$LOG")"
+grep '??' "$LOG" | grep -q 'demo/m1/s1 gate eval-run-r1 要人在終端機跑指令' || fail "子 change 的 gate 要記 ??：$(cat "$LOG")"
 assert_eq "$(count '^notification show')" 1 "子 change 的 gate 通知一次：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx answer')" 0 "子 change 的 gate 不代答"
 grep -q 'demo/m1/s2' "$LOG" && fail "沒有 gate 的子 change 不記：$(cat "$LOG")"
@@ -3506,6 +3516,36 @@ grep -q 'other-repo/oc.*g1' "$LOG" || fail "other-repo 代答要記 log：$(cat 
 grep '??' "$LOG" | grep -q 'gate g1' && fail "照建議答掉的題不記 ??：$(cat "$LOG")"
 rm -f "$MEMO"
 
+# 子 change gate 的處置（Scenario Outline）：照 handle_gate 同一套，session pane 不停
+# owsub <gate id> <waiting 的其餘欄位 JSON 片段> <log 開頭> <通知次數> <代答次數> [主卡 mode]
+owsub() {
+  : > "$OPSX_FAKE_LOG"; : > "$LOG"; rm -f "$MEMO"
+  owcards '[]' '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"'"$1"'","mode":'"${6:-null}"','"$2"'}}]}]}]'
+  round || fail "子 change $1 rc: $(cat "$FX/out")"
+  grep 'opsx-workflow/om/os' "$LOG" | grep "$1" | grep -q "^[0-9-]* [0-9:]* $3" || fail "子 change $1 的 log 要以 $3 開頭：$(cat "$LOG")"
+  assert_eq "$(count '^notification show')" "$4" "子 change $1 通知次數：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^opsx answer')" "$5" "子 change $1 代答次數：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^opsx (stop|dispatch)')" 0 "子 change $1 不停 session pane：$(cat "$OPSX_FAKE_LOG")"
+}
+owsub g1 "$OWQ" ok 0 1
+owsub gw '"type":"等待決定","needs":null,"waits_on":"dep","question":"等 dep 合進 main","recommended":"B","options":["B"]' '⏳' 0 0
+grep -q '?? opsx-workflow/om/os gate gw' "$LOG" && fail "等別張卡的子 change 題不記 ??：$(cat "$LOG")"
+owsub gr '"type":"等待決定","needs":"run","by":"coordinator","waits_on":null,"question":"要跑嗎","recommended":"跑 opsx check","options":["跑 opsx check"]' '--' 1 0
+grep -q '?? opsx-workflow/om/os gate gr' "$LOG" && fail "交協調者代跑的子 change 題不記 ??：$(cat "$LOG")"
+# 同一題第二輪不再通知
+: > "$OPSX_FAKE_LOG"; round || fail "子 change 第二輪 rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "子 change 同一題第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+owsub g2 '"type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":null,"options":["B","C"]' '??' 1 0
+grep '??' "$LOG" | grep 'g2' | grep -q '有選項沒有建議' || fail "子 change 交人照 GATE_HUMAN 理由：$(cat "$LOG")"
+mkdir -p "$OW/openspec/changes/archive/2026-11-11-dep"
+owsub gw '"type":"等待決定","needs":null,"waits_on":"dep","question":"等 dep 合進 main","recommended":"B","options":["B"]' '??' 1 0
+rm -rf "$OW/openspec/changes/archive/2026-11-11-dep"
+owsub gm '"type":"等待授權","needs":null,"waits_on":null,"action":"merge","question":"要合併","recommended":null,"options":["准"]' '??' 1 0
+# 互動主卡的子 change 決定題交人
+owsub g6 "$OWQ" '??' 1 0 '"interactive"'
+grep '??' "$LOG" | grep 'g6' | grep -q '互動模式' || fail "互動主卡的子 change 題記 ?? 含互動模式：$(cat "$LOG")"
+rm -f "$MEMO"
+
 # 留給人的 gate 通知（正例）：other-repo 有選項沒有建議
 : > "$OPSX_FAKE_LOG"; : > "$LOG"
 owcards '[{"repo":"other-repo","slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g5","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":null,"options":["B","C"]}}]'
@@ -3692,10 +3732,32 @@ ready_round '代決：無'
 # 代決清單讀不了仍送可以合併（反例）：decisions.tsv 是目錄（OSError）、不是 UTF-8（UnicodeDecodeError）
 mkdir "$AGD/decisions.tsv"
 ready_round '代決：讀不到（'
+grep -q '?? other-repo/a 代決清單讀不到' "$LOG" || fail "代決清單讀不到要記 ??：$(cat "$LOG")"
 rmdir "$AGD/decisions.tsv"
 printf '\xff\xfe\tbad\n' > "$AGD/decisions.tsv"
 ready_round '代決：讀不到（'
-rm -f "$AGD/decisions.tsv" "$MEMO"; printf '{}' > "$DISP"
+grep -q '?? other-repo/a 代決清單讀不到' "$LOG" || fail "不是 UTF-8 也記 ??：$(cat "$LOG")"
+rm -f "$AGD/decisions.tsv"
+ready_round '代決：無'
+grep -q '代決清單讀不到' "$LOG" && fail "讀得到時不記 ??：$(cat "$LOG")"
+# 代決清單變了重送可以合併；同一個 head、清單沒變不重送
+printf "$G1" > "$AGD/gates.md"; proxy_row "$AGD" g1 A
+: > "$OPSX_FAKE_LOG"; round || fail "清單變了 rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[other-repo/a\] 可以合併')" 1 "代決清單變了重送：$(cat "$OPSX_FAKE_LOG")"
+grep '\[other-repo/a\] 可以合併' "$OPSX_FAKE_LOG" | grep -qF 'g1 範圍要不要收窄？ → A' || fail "重送的內文含 g1：$(cat "$OPSX_FAKE_LOG")"
+: > "$OPSX_FAKE_LOG"; round || fail "清單沒變 rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[other-repo/a\] 可以合併')" 0 "同一個 head、清單沒變不重送：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$AGD/decisions.tsv"
+# 代決清單的題目（Scenario Outline）：問題: 加接續行，兩行以一個空白接起來；沒有題目的 gate 不列
+printf '## g1\ntype: decision\nstatus: answered\n問題:\n  範圍要不要收窄？\n選項: A | B\n' > "$AGD/gates.md"; proxy_row "$AGD" g1 A
+ready_round '代決：g1 範圍要不要收窄？ → A'
+rm -f "$AGD/decisions.tsv"
+printf '## g1\ntype: decision\nstatus: answered\n問題: 範圍\n  要不要收窄？\n選項: A | B\n' > "$AGD/gates.md"; proxy_row "$AGD" g1 A
+ready_round '代決：g1 範圍 要不要收窄？ → A'
+rm -f "$AGD/decisions.tsv"
+printf '## g1\ntype: decision\nstatus: answered\n問題:\n選項: A | B\n' > "$AGD/gates.md"; proxy_row "$AGD" g1 A
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md" "$MEMO"; printf '{}' > "$DISP"
 
 # --- pane 監看：每輪不在就背景補起，在就不起，--dry 只印（opsx-pane-watch「opsx lead 起 watcher，coordinate 補起」） ---
 # 測試的 watcher 連不上 herdr（lib.sh 的 HERDR_SOCKET_PATH），一起來就記斷線行結束：看到那行就是背景真的起了一個
