@@ -19,6 +19,8 @@
 #        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
+#        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null}（卡所屬 workplan feature 的摘要，
+#          跟 sessions[] 同鍵同算法；不在任何 feature 底下時自成一個：feature 是 slug、主 change 是卡自己、子 change 0/0）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
 #   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
@@ -587,10 +589,20 @@ def main_node(repo, pr, by_key):
     return {"slug": pr["name"], "pr_status": pr.get("status"), **vals,
             "subs": [sub_node(main_dir, ch, mode_of(repo, pr["name"])) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
 
+def counted_subs(repo, m, by_key):
+    """算進子 change 數的 changes[]：PR 的殼有 subs/ 時全算；殼在但沒有 subs/ 是平放的 change，不算；
+    殼不在（超出 archive cap 或還沒建卡）看不出來，照 workplan 算，只扣掉列 PR 自己的那項。"""
+    c = by_key.get((repo, m["slug"]))
+    d = c["path"] if c else os.path.join(repo_paths[repo], "openspec", "changes", m["slug"])
+    if os.path.isdir(os.path.join(d, "subs")): return m["subs"]
+    if os.path.isdir(d): return []
+    return [s for s in m["subs"] if s["slug"] != m["slug"]]
+
 def session_of(repo, f, by_key):
     prs = wp_list(f, "prs", "feature %s" % f["name"])
     mains = [main_node(repo, pr, by_key) for pr in prs]
     subs = [s for m in mains for s in m["subs"]]
+    counted = [s for m in mains for s in counted_subs(repo, m, by_key)]
     cur = next((m for m in mains if m["pr_status"] != "merged"), None)
     live = [m for m in mains if m["section"] != "已完成"]
     if not live: section = "已完成"
@@ -599,10 +611,12 @@ def session_of(repo, f, by_key):
     else: section = min((m["section"] or "待指派" for m in live), key=order.__getitem__)
     return {"repo": repo, "feature": f["name"], "section": section,
             "main_done": sum(1 for m in mains if m["pr_status"] == "merged"), "main_total": len(mains),
-            "sub_done": sum(1 for s in subs if s["status"] == "done"), "sub_total": len(subs),
+            "sub_done": sum(1 for s in counted if s["status"] == "done"), "sub_total": len(counted),
             "current": {"slug": cur["slug"], "stage": cur["stage"]} if cur else None, "mains": mains}
 
-# sessions（board-tree D4）：feature 底下有 PR 掛子殼（changes/<PR>/subs/）才收；舊寫法一個 PR 掛多個平放殼的不收
+# 每張卡的 feature 摘要跟 session 行同一個算法（session_of）：卡名是 feature 某個 PR 名或列在某個 PR 的 changes[] 就屬於它，
+# 同時在兩個 feature 取先出現的。sessions（board-tree D4）只收 feature 底下有 PR 掛子殼（changes/<PR>/subs/）的
+FEATURE_KEYS = ("feature", "main_done", "main_total", "sub_done", "sub_total", "current")
 by_key = {}
 for c in cards: by_key.setdefault((c["repo"], c["slug"]), c)
 sessions = []
@@ -611,22 +625,29 @@ for repo in repos:
     if not os.path.exists(wp_path): continue
     try:
         features = wp_list(chain.load_workplan(wp_path), "features", "workplan")
-        mine = []
-        for f in features:
-            prs = wp_list(f, "prs", "feature %s" % f["name"])
-            if any(os.path.isdir(os.path.join(repo_paths[repo], "openspec", "changes", pr["name"], "subs")) for pr in prs):
-                mine.append(session_of(repo, f, by_key))
+        summed = [(f, session_of(repo, f, by_key)) for f in features]
     except ValueError as e:   # UnicodeDecodeError 也是 ValueError
         errors.append({"source": wp_path, "message": "workplan 讀不懂：%s" % e}); continue
-    for s in mine:
+    for f, s in summed:
+        prs = f.get("prs") or []
+        names = dict.fromkeys([pr["name"] for pr in prs] + [ch["name"] for pr in prs for ch in pr.get("changes") or []])
+        for name in names:
+            c = by_key.get((repo, name))
+            if not c: continue
+            if "feature" in c:
+                errors.append({"source": wp_path, "message": "%s 同時在 feature %s 與 %s，卡的 feature 與 session 取前者" % (name, c["feature"]["feature"], f["name"])})
+            else:
+                c["feature"] = {k: s[k] for k in FEATURE_KEYS}
+        if not any(os.path.isdir(os.path.join(repo_paths[repo], "openspec", "changes", pr["name"], "subs")) for pr in prs): continue
         for m in s["mains"]:
             c = by_key.get((repo, m["slug"]))
-            if not c: continue
-            if "session" in c:
-                errors.append({"source": wp_path, "message": "%s 同時在 %s 與 %s，卡的 session 取前者" % (m["slug"], c["session"], "%s/%s" % (repo, s["feature"]))})
-            else:
-                c["session"] = "%s/%s" % (repo, s["feature"])
-    sessions.extend(mine)
+            if c and "session" not in c: c["session"] = "%s/%s" % (repo, s["feature"])
+        sessions.append(s)
+# 不在任何 feature 底下（含沒有 workplan 或 workplan 讀不懂的 repo）：自成一個 feature，主 change 是卡自己
+for c in cards:
+    if "feature" not in c:
+        c["feature"] = {"feature": c["slug"], "main_done": 1 if c["archived"] else 0, "main_total": 1, "sub_done": 0, "sub_total": 0,
+                        "current": None if c["archived"] else {"slug": c["slug"], "stage": c["stage"]}}
 
 PROGRESS_CLASSES = ("mergeable", "waiting_on_you", "testing", "developing", "not_dispatched")
 ARCHIVED_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-(.+)$")

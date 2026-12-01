@@ -14,8 +14,8 @@ if (s < 0) throw new Error(`index.html 找不到標記 ${START}`);
 if (e < s) throw new Error(`index.html 找不到 ${START} 之後的標記 ${END}`);
 const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const GRANT_OF = {'這次': 'this', '這張卡': 'card', '這個 repo 永遠': 'repo'};
-const {sessionLine, treeRows, answerBody, sessionOf, treeSection} =
-  new Function('esc', 'GRANT_OF', 'pendSession', 'live', html.slice(s, e) + ';return {sessionLine, treeRows, answerBody, sessionOf, treeSection};')(
+const {sessionLine, cardFeatureLine, treeRows, answerBody, sessionOf, treeSection} =
+  new Function('esc', 'GRANT_OF', 'pendSession', 'live', html.slice(s, e) + ';return {sessionLine, cardFeatureLine, treeRows, answerBody, sessionOf, treeSection};')(
     esc, GRANT_OF, x => x, {pending: []});
 
 // 整段 inline script 要能編譯：DOM 接線不在這裡跑，至少不能有語法錯
@@ -41,6 +41,22 @@ assert.strictEqual(sessionLine(SESSION), 'fb · 主 change 1/2 · 子 change 5/7
 assert.ok(sessionLine({...SESSION, current: null}).endsWith('已合併'), '全部合併：結尾是已合併');
 assert.strictEqual(sessionLine({...SESSION, current: {slug: 'bt', stage: null}}),
   'fb · 主 change 1/2 · 子 change 5/7 · bt', '目前站沒有 stage 就只寫 slug');
+
+// Scenario 卡片行開頭的文字（card-feature-line specs/board-plugin）：預期字串跟 herdr-board/tests/test_tui.py 的 test_card_line_starts_with_feature 同一組
+const feat = (feature, md, mt, sd, st, current) => ({feature: {feature, main_done: md, main_total: mt, sub_done: sd, sub_total: st, current}});
+const text = h => h.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&');
+for (const [c, want] of [
+  [feat('fb', 1, 2, 1, 3, {slug: 'pb', stage: 'apply'}), 'fb · 主 change 1/2 · 子 change 1/3 · pb apply'],
+  [feat('lone', 0, 1, 0, 0, {slug: 'lone', stage: 'grill'}), 'lone · 主 change 0/1 · 子 change 0/0 · lone grill'],
+  [feat('ff', 1, 1, 0, 0, null), 'ff · 主 change 1/1 · 子 change 0/0 · 已合併'],
+  [feat('fb', 1, 2, 1, 3, {slug: 'pb', stage: null}), 'fb · 主 change 1/2 · 子 change 1/3 · pb'],
+]) assert.strictEqual(text(cardFeatureLine(c)), want, '卡片行開頭的 feature 摘要');
+assert.strictEqual(text(cardFeatureLine(feat('a<b', 0, 1, 0, 0, null))), 'a<b · 主 change 0/1 · 子 change 0/0 · 已合併'.replace('<', '&lt;'), 'feature 名照樣跳脫');
+// 每一欄的卡都以 feature 摘要開頭，在精靈與標題那排之前
+for (const r of ['rowAttn', 'rowRunning', 'rowReady', 'rowDone', 'rowInbox']) {
+  const rs = html.indexOf(`function ${r}(`), body = html.slice(rs, html.indexOf('\n}', rs));
+  assert.ok(/aria-selected="\$\{[^}]*\}">\n\s*\$\{cardFeatureLine\(c\)\}<div class="c-top">/.test(body), `${r} 的卡以 cardFeatureLine 開頭：${body.slice(0, 400)}`);
+}
 
 // 卡的 session 是 <repo>/<feature>：細節頁找它的 session 畫樹（D6：樹從首頁搬到卡片細節頁）
 const main = {repo: 'r', slug: 'bt', section: '進行中', session: 'r/fb'};
