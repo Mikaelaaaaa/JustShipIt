@@ -244,8 +244,8 @@ def feature_waits(features: list, prs: list) -> dict:
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
     """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
     每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。
-    已歸檔（含被捨棄）的一律不列；沒歸檔也沒有卡目錄的，不管在不在 workplan，都算 split_into／split_off 寫錯、exit。
-    名字是 PR 名或 PR 底下的 change 名都算在 workplan，換成那個 PR 處理：輸出、活條目、tasks.md、依賴都用 PR 名，同一個 PR 只列一次。
+    已歸檔（含被捨棄）的與 workplan 裡已合的一律不列。名字是 PR 名或 PR 底下的 change 名都算在 workplan，換成那個 PR 處理：輸出、活條目、tasks.md、依賴都用 PR 名，同一個 PR 只列一次。
+    其餘沒有卡目錄的算 split_into／split_off 寫錯、exit。卡目錄照 priority.card_dirs 認（subs/ 底下的子殼也算）；在 workplan 的，名字、PR 名、PR 底下任一 change 名有殼就算有，舊卡的 PR 名本來就沒有自己的殼。
     不在 workplan（或沒有 workplan.yaml）的照列、依賴欄空、stderr 警告。"""
     split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
     if not split:
@@ -256,17 +256,23 @@ def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
     prs = [pr for f in features for pr in f.get("prs") or []]
     status = {pr.get("name"): pr.get("status") for pr in prs}
     waits = feature_waits(features, prs)
+    dirs = priority.card_dirs(top)
     out = []
     seen = set()
     for name in split:
         if is_archived(top, name):
             continue
-        if not os.path.isdir(os.path.join(top, "openspec", "changes", name)):
-            sys.exit("chain: split_into／split_off 的 %s 沒有卡目錄、也沒歸檔，先修 %s 的 split_into／split_off" % (name, card))
         pr = find_pr(prs, name)
+        shells = [name]
+        if pr is not None:
+            if pr.get("status") == "merged" or is_archived(top, pr.get("name")):
+                continue
+            shells += [pr.get("name")] + [c.get("name") for c in pr.get("changes") or []]
+        if not any(s in dirs for s in shells):
+            sys.exit("chain: split_into／split_off 的 %s 沒有卡目錄、也沒歸檔，先修 %s 的 split_into／split_off" % (name, card))
         if pr is not None:
             name = pr.get("name")
-            if pr.get("status") == "merged" or name in seen or is_archived(top, name):
+            if name in seen:
                 continue
             seen.add(name)
         entry = dispatch.get("%s/%s" % (repo, name))
