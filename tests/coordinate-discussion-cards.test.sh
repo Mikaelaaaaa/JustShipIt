@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 討論卡（派工指示含「做到 propose 完成就停」）：coordinate 從收件匣派去跑到 propose；propose 完由同一個 pane 接 apply，coordinate 不收 pane（design D8）。
-# 驗收：openspec/changes/coordinate-discussion-cards/specs/coordinate-discussion-cards/spec.md
+# 討論卡（派工指示含「做到 propose 完成就停」）：coordinate 從收件匣派去跑到 propose；propose 完 opsx release 放掉 pane，pane 收掉後照待指派派去 apply。
+# 驗收：openspec/changes/coordinate-discussion-cards/specs/coordinate-discussion-cards/spec.md、
+#       openspec/changes/propose-done-to-queue/specs/coordinate-discussion-cards/spec.md「pane 收掉後的 P2 討論卡被派去 apply」
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
 N='做到 propose 完成就停（留在待指派），不要 apply'
@@ -55,7 +56,7 @@ assert_eq "$(count '^opsx dispatch')" 0 "名額滿了不派：$(cat "$OPSX_FAKE_
 grep -q '達上限 1' "$LOG" || fail "要記達上限：$(cat "$LOG")"
 rm -f "$OPSX_STATE_DIR/max-working"; unset OPSX_TEST_HERDR_AGENTS
 
-# --- propose 完的討論卡 pane 不收，由同一個 pane 接 apply（D8）---
+# --- propose 完、還沒 opsx release 的討論卡：coordinate 不收 pane 也不重派，等 propose 自己放掉 ---
 for st in idle done; do
   rm -f "$MEMO"; printf '{"demo/s-%s":%s}' "$st" "$D" > "$DISP"
   card_dir "s-$st" P1 "$T3"
@@ -69,6 +70,14 @@ card_dir s-fill P1 "$T3"
 cards "[$(live_card s-fill "$(notes '做到 propose 完成就停（協調者補卡）')" idle)]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx (stop|dispatch)')" 0 "補卡記號、沒放掉的討論卡不收也不重派：$(cat "$OPSX_FAKE_LOG")"
+
+# --- pane 收掉後的 P2 討論卡被派去 apply（propose-done-to-queue「propose 完的討論卡回待指派」，正例）---
+rm -f "$MEMO"
+card_dir r-p2 P2 "$T3"
+printf '{"demo/r-p2":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"released_at":"2026-11-22T10:00:00+08:00","reaped_at":"2026-11-22T10:05:00+08:00"}}' > "$DISP"
+cards "[{\"slug\":\"r-p2\",\"section\":\"待指派\",\"stage\":\"apply\",\"notes\":$(notes "$N")}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch r-p2 .*--mode autopilot')" 1 "放掉、pane 收掉的 P2 討論卡要派去 apply：$(cat "$OPSX_FAKE_LOG")"
 
 # --- 人在 explore 中途停掉的收件匣討論卡不派 ---
 rm -f "$MEMO"

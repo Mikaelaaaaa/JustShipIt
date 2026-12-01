@@ -67,18 +67,20 @@ assert_rc 2 opsx dedup x
 
 # ========== 1.3 opsx dedup --candidates ==========
 mkdir -p "$A/bin/lib"; : > "$A/bin/lib/x.py"; : > "$A/bin/lib/y.py"
+P2='type: bug\nsource: me\nfound: 2026-11-20\npriority: P2\npriority_reason: 測試\n'
+# P2 卡也列（propose-done-to-queue/subs/dedup-merged-scope specs/inbox-dedup-stamp「列出候選」）
 card a "$P1" "改 bin/lib/x.py:10 的判斷"
-card b "$P1" "bin/lib/x.py 也有同樣問題"
+card b "$P2" "bin/lib/x.py 也有同樣問題"
 card c "$P1" "bin/lib/y.py 要拆"
 out="$(opsx dedup --candidates --repo "$A" 2>"$FX/cand.err")"; assert_eq "$?" 0 "candidates: $(cat "$FX/cand.err")"
-assert_eq "$out" "$(printf 'a\tb\nb\ta\nc\t')" "三行候選"
+assert_eq "$out" "$(printf 'a\tb\nb\ta\nc\t')" "三行候選，P2 也列"
 
-# --- 有記號與 P2 的卡不列 ---
+# --- 有記號的卡不列，P1、P2 都一樣 ---
 card a "${P1}dedup_checked: 2026-11-22T10:00:00+08:00\n" "改 bin/lib/x.py"
-card b 'type: bug\nsource: me\nfound: 2026-11-20\npriority: P2\npriority_reason: 測試\n' "bin/lib/x.py"
+card b "${P2}dedup_checked: 2026-11-22T10:00:00+08:00\n" "bin/lib/x.py"
 rm -rf "${CH:?}/c"
 out="$(opsx dedup --candidates --repo "$A" 2>"$FX/cand.err")"; assert_eq "$?" 0 "candidates: $(cat "$FX/cand.err")"
-assert_eq "$out" "" "有記號與 P2 的卡不列"
+assert_eq "$out" "" "有記號的卡不列"
 
 # --- 不在收件匣的卡（有 tasks.md）不列 ---
 card d "$P1" "bin/lib/y.py"; printf -- '- [ ] 1.1 x\n' > "$CH/d/tasks.md"

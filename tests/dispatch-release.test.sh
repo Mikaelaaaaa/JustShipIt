@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# opsx release：協調者補的卡 propose 完放掉 pane（dispatch 條目記 released_at），認這個標記的每一處各一個斷言。
-# 驗收：openspec/changes/inbox-autofill/subs/autofill-propose-release/specs/dispatch-release/spec.md
+# opsx release：討論卡 propose 完放掉 pane（dispatch 條目記 released_at），認這個標記的每一處各一個斷言。
+# 驗收：openspec/changes/inbox-autofill/subs/autofill-propose-release/specs/dispatch-release/spec.md、
+#       openspec/changes/propose-done-to-queue/specs/dispatch-release/spec.md「記標記」「不能放掉的條目」
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes herdr glab
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
@@ -25,6 +26,13 @@ out="$(opsx release a --repo "$O" 2>&1)"; assert_eq "$?" 0 "release: $out"
 assert_eq "$(field o/a mode)" autopilot "mode 不變"
 assert_eq "$(field o/a pane)" w1:p1 "pane 不變"
 assert_eq "$(grep -c '^pane close' "$OPSX_FAKE_LOG" || true)" 0 "release 不關 pane"
+# 記標記的第二列：派工指示是討論卡的「留在待指派」，沒有補卡記號也放掉
+relcard ta t "做到 propose 完成就停（留在待指派），不要 apply"
+printf '{"o/ta":{"mode":"autopilot","pane":"w1:p3","agent":"claude","drive_pid":null}}' > "$DISP"
+out="$(opsx release ta --repo "$O" 2>&1)"; assert_eq "$?" 0 "release 討論卡: $out"
+[ -n "$(field o/ta released_at)" ] || fail "討論卡要寫 released_at: $(cat "$DISP")"
+assert_eq "$(field o/ta mode)" autopilot "討論卡 mode 不變"
+assert_eq "$(field o/ta pane)" w1:p3 "討論卡 pane 不變"
 
 # 重複放掉：rc 0，不覆寫原時間
 printf '{"o/a":{"mode":"autopilot","pane":"w1:p1","released_at":"2026-01-01T00:00:00+08:00"}}' > "$DISP"
@@ -42,17 +50,17 @@ out="$(opsx release a --repo "$O" 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] || fail "stopped 要退出非 0"
 case "$out" in *o/a*) ;; *) fail "stderr 要含卡名：$out" ;; esac
 cmp -s "$DISP" "$FX/before" || fail "stopped 時 dispatch.json 不能動"
-# 不是 propose 完的補卡（反例）：沒有 tasks.md、派工指示沒有補卡記號，都拒絕、點名卡與原因、dispatch.json 不變
-relcard nt; relcard nm t "做到 propose 完成就停（留在待指派），不要 apply"
+# 不是 propose 完的討論卡（反例）：沒有 tasks.md、派工指示沒有任何一條含「做到 propose 完成就停」或「協調者補卡」，都拒絕、點名卡與原因、dispatch.json 不變
+relcard nt; relcard nm t "先看 review 的意見再改"
 printf '{"o/nt":{"mode":"autopilot","pane":"w1:p1"},"o/nm":{"mode":"autopilot","pane":"w1:p2"}}' > "$DISP"; cp "$DISP" "$FX/before"
 out="$(opsx release nt --repo "$O" 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] || fail "沒有 tasks.md 要退出非 0"
 case "$out" in *o/nt*tasks.md*) ;; *) fail "stderr 要含卡名與 tasks.md：$out" ;; esac
 cmp -s "$DISP" "$FX/before" || fail "沒有 tasks.md 時 dispatch.json 不能動"
 out="$(opsx release nm --repo "$O" 2>&1 >/dev/null)"; rc=$?
-[ "$rc" -ne 0 ] || fail "沒有補卡記號要退出非 0"
-case "$out" in *o/nm*協調者補卡*) ;; *) fail "stderr 要含卡名與補卡記號：$out" ;; esac
-cmp -s "$DISP" "$FX/before" || fail "沒有補卡記號時 dispatch.json 不能動"
+[ "$rc" -ne 0 ] || fail "沒有討論卡指示要退出非 0"
+case "$out" in *o/nm*做到\ propose\ 完成就停*) ;; *) fail "stderr 要含卡名與討論卡指示：$out" ;; esac
+cmp -s "$DISP" "$FX/before" || fail "沒有討論卡指示時 dispatch.json 不能動"
 
 # ---------- chain.session_alive 與 coordinate 的 live_panes ----------
 python3 -I - "$OPSX_ROOT/bin/lib" "$FX/wt" <<'PY' || fail "session_alive / live_panes 要認 released_at"
@@ -143,7 +151,7 @@ python3 -I - "$C" $CARDS > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top = sys.argv[1]
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
-        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "since": None, "dedup_checked": None}
+        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 print(json.dumps({"repo_paths": {"demo": top}, "errors": [],
                   "cards": [dict(base, slug=s, path="%s/openspec/changes/%s" % (top, s)) for s in sys.argv[2:]]}))
 PY
@@ -225,7 +233,7 @@ python3 -I - "$C" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top = sys.argv[1]
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
-        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "since": None, "dedup_checked": None}
+        "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "cards": [dict(base, slug="c-rel", path="%s/openspec/changes/c-rel" % top)]}))
 PY
 printf '{"demo/c-rel":{"mode":"autopilot","agent":"claude","pane":"w1:p5","worktree":"%s","released_at":"%s","reaped_at":"%s"}}' "$C/.claude/worktrees/c-rel" "$R_AT" "$R_AT" > "$DISP"

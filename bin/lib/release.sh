@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# opsx release <slug> [--repo <top>]：協調者補的卡 propose 完放掉 pane。dispatch.json 條目記 released_at，不改 mode、不關 pane；
+# opsx release <slug> [--repo <top>]：討論卡（派工指示含「做到 propose 完成就停」或「協調者補卡」）propose 完放掉 pane。dispatch.json 條目記 released_at，不改 mode、不關 pane；
 # pane 由 reap 在 agent idle 時收，收掉後 coordinate 照一般待指派規則重派。specs/dispatch-release。
 
 opsx_release() {
@@ -20,6 +20,9 @@ import os, re, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 key, card = os.environ["OPSX_KEY"], sys.argv[2]
 AUTOFILL_MARK = "協調者補卡"   # coordinate.py 的 AUTOFILL_MARK
+# 討論卡的派工指示，跟 coordinate.py 的 PROPOSE_STOP 讀同一個檔
+with open(os.path.join(os.environ["OPSX_LIB"], "propose-stop-note.txt"), encoding="utf-8") as f:
+    PROPOSE_STOP = f.read().strip()
 class Refused(Exception):
     pass
 # 段落範圍跟 note.sh 的 note_append、collect 的 notes_of 一樣：## 派工指示 到下一個 ## 為止
@@ -38,12 +41,12 @@ def dispatch_notes(path):
             break
         body.append(l)
     return body
-# 只有 propose 完的協調者補卡能放掉：沒有 tasks.md 放掉會把沒 propose 的卡丟回待指派，沒有記號的不是補卡
+# 只有 propose 完的討論卡（含協調者補卡）能放掉：沒有 tasks.md 放掉會把沒 propose 的卡丟回待指派，沒有指示的卡由原 pane 接 apply
 def check_card():
     if not os.path.isfile(os.path.join(card, "tasks.md")):
         raise Refused("release: %s 還沒有 tasks.md（%s），propose 完才放掉" % (key, card))
-    if not any(AUTOFILL_MARK in l for l in dispatch_notes(os.path.join(card, "inbox.md"))):
-        raise Refused("release: %s 的派工指示沒有「%s」，不是協調者補的卡，不放掉" % (key, AUTOFILL_MARK))
+    if not any(PROPOSE_STOP in l or AUTOFILL_MARK in l for l in dispatch_notes(os.path.join(card, "inbox.md"))):
+        raise Refused("release: %s 的派工指示沒有「%s」或「%s」，不是討論卡，不放掉" % (key, PROPOSE_STOP, AUTOFILL_MARK))
 def put(d):
     e = d.get(key)
     if e is None:

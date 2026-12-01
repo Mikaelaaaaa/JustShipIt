@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx dedup <slug>… --repo <path>：在 lead 判過重複的收件匣卡上蓋 dedup_checked 記號；coordinate 只補有記號的卡。
-# opsx dedup --candidates --repo <path>：列出還沒判的 P0/P1 收件匣卡，與跟它提到同一個檔案的其他收件匣卡。
+# opsx dedup --candidates --repo <path>：列出還沒判的收件匣卡（P0、P1、P2 都算），與跟它提到同一個檔案的其他收件匣卡。
 # specs/inbox-dedup-stamp。寫入與比對在 dedup.py。
 
 # shellcheck source=/dev/null
