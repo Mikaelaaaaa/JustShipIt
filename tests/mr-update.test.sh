@@ -201,6 +201,26 @@ assert_eq "$(updates)" 1 "GitLab opened 帶 --title 要更新描述"
 grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "GitLab opened 帶 --title 不能開新 MR"
 rm "$C/report.md"
 
+# 關閉、合併中帶 --title：跟已合併同一條路，開新的、不改舊的（D3、D5）
+title_case() { # <forge> <狀態>
+  local new
+  case "$1" in
+    GitHub) cd "$H"; printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > openspec/changes/x/report.md
+      new="https://github.com/acme/app/pull/40"; readback "$OPSX_TEST_GH_JSON" body "$GOOD" "$2" ;;
+    GitLab) cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > openspec/changes/x/report.md
+      new="https://gitlab.example.com/acme/app/-/merge_requests/77"; readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" "$2" ;;
+  esac
+  OPSX_TEST_CREATE_URL="$new" run x --title t
+  assert_eq "$rc" 0 "$1 $2 帶 --title 要開新 MR：$out"
+  assert_eq "$out" "$new" "$1 $2 印新網址"
+  assert_eq "$(updates)" 0 "$1 $2 不能改舊 MR"
+  assert_eq "$(grep -cE '^(mr|pr) create ' "$OPSX_FAKE_LOG")" 1 "$1 $2 開一次新 MR"
+  rm openspec/changes/x/report.md
+}
+title_case GitHub CLOSED
+title_case GitLab closed
+title_case GitLab locked
+
 # 已合併、沒給 --title：失敗，訊息帶網址、狀態與 --title，什麼都不送（D2）
 cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
 readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" merged
