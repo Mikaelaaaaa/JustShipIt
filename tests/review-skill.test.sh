@@ -280,7 +280,7 @@ assert_fixed 'A logic-map bug item that Agent A does not confirm goes to Dismiss
 # --- 沒經過決定與未分類的 ⚠ 進同一個 gate；程式整理與照 design D 不進；答案寫回 design ---
 grep -F -- '- **Logic map, undecided.**' "$STEP4" > "$FX/undecided"; [ -s "$FX/undecided" ] || fail "Step 4 找不到 Logic map, undecided 段"
 for k in '`logic-map-undecided-r<N>`' '`type: decision`' '2 to 4 options' 'Recommended' '沒有 design.md，未分類' \
-  '`程式整理` items and 照 design D items never go into the gate' 'not verified'; do
+  '`程式整理` items, `協調者代決：` items and 照 design D items never go into the gate' 'not verified'; do
   assert_fixed "$k" "$FX/undecided"
 done
 grep -F -- '- **Logic map gate answered.**' "$STEP4" > "$FX/answered"; [ -s "$FX/answered" ] || fail "Step 4 找不到 Logic map gate answered 段"
