@@ -118,7 +118,7 @@ check_merged() { # <卡目錄>：一個沒去處的 id 印一行
   while IFS= read -r id; do
     [ -f "$d/tasks.md" ] && grep -qF -- "$id" "$d/tasks.md" && continue
     printf 'inbox.md: 併入 %s 沒有去處：寫成 tasks.md 的 task（帶這個 id），或 opsx split-out %s %s\n' "$id" "$slug" "$id"
-  done < <(awk '/^## / { inside = ($0 ~ /^## 併入：/); next } inside && /^- id: [^ ]+ *$/ { sub(/^- id: /, ""); sub(/ +$/, ""); print }' "$d/inbox.md")
+  done < <(awk '/^## / { inside = ($0 ~ /^## 併入/); next } inside && /^- id: [^ ]+ *$/ { sub(/^- id: /, ""); sub(/ +$/, ""); print }' "$d/inbox.md")
 }
 
 # 步驟名與順序要跟 skills/explore/SKILL.md 的 Steps 表、schemas/opsx/templates/explore.md 一致
