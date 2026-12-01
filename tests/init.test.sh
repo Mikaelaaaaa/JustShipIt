@@ -163,6 +163,15 @@ out="$(cd "$FO" && opsx init 2>&1)" || fail "foreignslot repo init 失敗：$out
 assert_eq "$(cat "$FO/.git/hooks/prepare-commit-msg")" "$fbefore" ".git/hooks 裡別人的 prepare-commit-msg 不能動"
 assert_eq "$(git -C "$FO" config --get hook.opsx.event)" prepare-commit-msg ".git/hooks 位置被佔時要寫 hook.opsx.event"
 case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail ".git/hooks 位置被佔時要警告舊版 git 不跑：$out" ;; esac
+# 全域已有同值：判斷已有只看 local，照樣寫進 local
+FG="$(mk_repo foreignglobal)"; printf '#!/bin/sh\necho mine\n' > "$FG/.git/hooks/prepare-commit-msg"
+printf "[hook \"opsx\"]\n\tevent = prepare-commit-msg\n\tcommand = bash '%s/hooks/git-prepare-commit-msg.sh'\n" "$OPSX_ROOT" > "$FX/gitconfig-same"
+out="$(cd "$FG" && GIT_CONFIG_GLOBAL="$FX/gitconfig-same" opsx init 2>&1)" || fail "foreignglobal repo init 失敗：$out"
+assert_eq "$(git -C "$FG" config --local --get hook.opsx.command)" "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'" "全域已有同值時照樣寫進 local"
+case "$out" in *"init: hook.opsx 已有"*) fail "全域有同值不算已有：$out" ;; esac
+# local 已有同值：不重寫
+out="$(cd "$FG" && GIT_CONFIG_GLOBAL="$FX/gitconfig-same" opsx init 2>&1)" || fail "foreignglobal 重跑 init 失敗：$out"
+case "$out" in *"init: hook.opsx 已有"*) ;; *) fail "local 已有同值時要說已有：$out" ;; esac
 
 # --- git 端閘門：舊的 hook.opsx 設定遷移成 hook 檔 ---
 MG="$(mk_repo hookmigrate)"

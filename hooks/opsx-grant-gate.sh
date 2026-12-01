@@ -222,6 +222,8 @@ bash_write_checks() {
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     case "$t" in /dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) continue ;; esac
+    # 跟 Edit / Write 同一組 secrets 樣式
+    case "$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) level3 "改 CI / secrets（Bash 寫 ${t}）" ;; esac
     name="${t##*/}"; dir="${t%/*}"; [ "$dir" = "$t" ] && dir=""
     # 檔名整個被引號包住（骨架把含 $ 或空白的字串換成 ""）：原文提到 env 或測試檔的樣子就當成讀不到，不放行
     case "$name" in

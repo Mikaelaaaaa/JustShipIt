@@ -147,6 +147,12 @@ out="$(cg 'git commit -m "feat: x" -- a.ts')"; assert_eq "$(decision "$out")" de
 printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/tasks.md"
 out="$(cg 'git commit -m "feat: x" -- a.ts')"; assert_eq "$(decision "$out")" allow "commit: 有勾放行"
 out="$(cg 'git -C /x commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: git -C 也認得"
+# gate-env-other-cmd：只對前一個指令生效的前綴賦值不擋；直接接 git commit、經 env、export 這類留在 shell 裡的照舊擋
+for row in 'GIT_DIR=x true; git commit -m "feat: x"|allow' 'GIT_DIR=x git commit -m "feat: x"|deny' 'export GIT_DIR=x; git commit -m "feat: x"|deny' \
+  'CDPATH=/tmp true && git commit -m "feat: x"|allow' 'env GIT_DIR=x git commit -m "feat: x"|deny' 'GIT_DIR=x true; export GIT_WORK_TREE=y; git commit -m "feat: x"|deny'; do
+  out="$(cg "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "commit: ${row%|*}：$(reason "$out")"
+done
+out="$(cg 'export GIT_DIR=x; git commit -m "feat: x"')"; reason "$out" | grep -qF GIT_DIR || fail "commit: 擋下時點名變數: $(reason "$out")"
 # gate-bypass-closure：所有會執行 git commit 的寫法都要走同一道閘門（tasks 全未勾時擋）
 printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
 for c in 'git commit -m x' 'echo `git commit -m x`' 'echo $(git commit -m x)' '\git commit -m x' '/usr/bin/git commit -m x' 'git -c alias.ci=commit ci -m x' 'git -c user.name=a commit -m x' 'git --no-pager commit -m x' 'git push gitlab feat/a/b && echo `git commit -m x`' 'git -p commit -m x' 'git -P commit -m x' 'git --git-dir .git commit -m x' 'git --work-tree . commit -m x' 'git --namespace ns commit -m x'; do

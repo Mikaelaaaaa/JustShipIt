@@ -367,7 +367,8 @@ init_repo() {
   # symlink（含懸空的）也算被佔：寫進去會落到它指的地方
   if [ -z "$hooks_dir" ] || [ "${hooks_dir#"$common"/}" = "$hooks_dir" ] || [ -L "$slot" ] \
     || { [ -e "$slot" ] && ! grep -qxF '# opsx git-prepare-commit-msg' "$slot"; }; then
-    if [ "$(git -C "$top" config --get hook.opsx.event)" = prepare-commit-msg ] && [ "$(git -C "$top" config --get hook.opsx.command)" = "$hook_cmd" ]; then
+    # 只看 local：全域或 system 有同值時不歸這個 repo 管，可能隨時被拿掉
+    if [ "$(git -C "$top" config --local --get hook.opsx.event)" = prepare-commit-msg ] && [ "$(git -C "$top" config --local --get hook.opsx.command)" = "$hook_cmd" ]; then
       say "init: hook.opsx 已有"
     else
       git -C "$top" config hook.opsx.event prepare-commit-msg

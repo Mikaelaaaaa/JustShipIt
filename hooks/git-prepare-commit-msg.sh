@@ -3,8 +3,16 @@
 # 規則跟 PreToolUse 的 openspec-commit-gate.sh 一樣，但看的是真的 commit，不論指令怎麼寫。擋 = 原因印到 stderr、exit 1。
 # 參數：$1 訊息檔，$2 訊息來源（message、template、merge、squash、commit）。驗收：specs/commit-gate-git-hook/spec.md。
 
+# dispatch worktree（<主 checkout>/.claude/worktrees/<名>）：agent 能拿掉環境變數，所以在這裡的 commit 一律照卡判斷，人要 commit 加 [no-change]
+in_dispatch_worktree() {
+  local wt common
+  wt="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  case "$wt" in "${common%/.git}/.claude/worktrees/"*) ;; *) return 1 ;; esac
+  case "${wt#"${common%/.git}/.claude/worktrees/"}" in ""|*/*) return 1 ;; esac
+}
 # 人的 commit 直接放行；這行在 source 任何東西之前，perl、python、jq 壞掉也擋不到人
-[ "${CLAUDECODE:-}" = 1 ] || [ -n "${OPSX_CARD:-}" ] || exit 0
+[ "${CLAUDECODE:-}" = 1 ] || [ -n "${OPSX_CARD:-}" ] || in_dispatch_worktree || exit 0
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" < /dev/null
 export OPSX_CWD="$PWD"
 block() { printf '%s\n' "$1" >&2; exit 1; }

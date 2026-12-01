@@ -205,4 +205,28 @@ n=$((n + 1)); echo "$n" > "$WA/f.txt"; git -C "$WA" add f.txt; h="$(head_of "$WA
 assert_eq "$rc" 1 "分支卡 cb、pane 卡 ca 要擋: $(cat "$FX/err")"
 assert_eq "$(head_of "$WA")" "$h" "擋下時沒有 commit"
 grep -q '分支推出 cb，pane 的卡是 ca' "$FX/err" || fail "stderr 要寫兩個卡名: $(cat "$FX/err")"
+
+# --- dispatch worktree（<top>/.claude/worktrees/<名>）裡不看環境變數，一律照卡判斷 ---
+mk_change "$R" c; printf '## 1. x\n\n- [ ] 1.1 a\n' > "$R/openspec/changes/c/tasks.md"
+git -C "$R" checkout -q feat/card/mikaela
+WC="$R/.claude/worktrees/c"; git -C "$R" worktree add -q "$WC" feat/c/mikaela
+wc_commit() { # <預期退出碼> <訊息> <env 參數…>
+  local want="$1" msg="$2"; shift 2
+  n=$((n + 1)); echo "$n" > "$WC/f.txt"; git -C "$WC" add f.txt
+  ( cd "$WC" && env "$@" git commit -q -m "$msg" ) 2>"$FX/err"; rc=$?
+  assert_eq "$rc" "$want" "dispatch worktree 裡 env $* 「${msg}」: $(cat "$FX/err")"
+  [ "$rc" = 0 ] || git -C "$WC" reset -q --hard
+}
+wc_commit 1 'feat: x' -u CLAUDECODE -u OPSX_CARD
+grep -q 'opsx commit 閘門' "$FX/err" || fail "擋下時 stderr 要含閘門: $(cat "$FX/err")"
+wc_commit 1 'feat: x' -u OPSX_CARD CLAUDECODE=0
+wc_commit 0 'chore: x [no-change]' -u CLAUDECODE -u OPSX_CARD
+git -C "$WC" checkout -q -b wcside; echo s > "$WC/ws.txt"; git -C "$WC" add ws.txt; git -C "$WC" commit -q -m 'side [no-change]'
+git -C "$WC" checkout -q feat/c/mikaela; echo m > "$WC/wm.txt"; git -C "$WC" add wm.txt; git -C "$WC" commit -q -m 'main [no-change]'
+( cd "$WC" && env -u CLAUDECODE -u OPSX_CARD git merge -q --no-commit wcside ) 2>"$FX/err" || fail "merge --no-commit 失敗: $(cat "$FX/err")"
+( cd "$WC" && env -u CLAUDECODE -u OPSX_CARD git commit -q -m 'Merge branch main' ) 2>"$FX/err"; assert_eq "$?" 0 "merge 進行中照舊不判斷: $(cat "$FX/err")"
+# dispatch worktree 外：主 checkout 在卡 c 的分支上、沒有環境變數，照舊放行
+git -C "$WC" checkout -q --detach
+git -C "$R" checkout -q feat/c/mikaela; stage "$R"
+( cd "$R" && env -u CLAUDECODE -u OPSX_CARD git commit -q -m 'feat: x' ) 2>"$FX/err"; assert_eq "$?" 0 "dispatch worktree 外沒有環境變數照舊放行: $(cat "$FX/err")"
 echo ok

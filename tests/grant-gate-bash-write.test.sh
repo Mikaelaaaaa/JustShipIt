@@ -65,4 +65,10 @@ for c in 'cp x.txt "$DEST"/a.test.ts' 'cp x.txt src/*/a.test.ts' 'echo x > $(pwd
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "讀不到目錄要 deny（${c}）"
   reason "$out" | grep -qF '讀不到' || fail "deny 要說讀不到（${c}）: $(reason "$out")"
 done
+# secrets／sops 目標是第三級，跟 Edit / Write 同一組樣式、不分大小寫
+for c in "printf 'A=1' > config/secrets.yml" 'cp x.yml config/secrets.yml' 'echo x | tee deploy/app.sops.yaml' 'printf x > Config/SECRETS.yml' 'printf x > infra/sops/key.yaml'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "Bash 寫 secrets 檔（${c}）: $(cat "$FX/hook.err")"
+  reason "$out" | grep -qF '改 CI / secrets' || fail "deny 要說是第三級改 CI / secrets（${c}）: $(reason "$out")"
+done
+out="$(gg 'printf x > notes/readme.md')"; assert_eq "$out" "" "不是 secrets 檔不擋: $(reason "$out")"
 echo "grant-gate-bash-write ok"
