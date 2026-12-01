@@ -38,18 +38,18 @@ You are the coordinator session. herdr knows you as `opsx-coordinator`. The Stop
 使用者丟來規格、PRD 或一串功能時，你先拆好再開殼，不先開一張大卡派 explore：一張 explore 吃不下整份規格，卡住時整條線一起停。單一需求照舊開卡，交給 explore。
 
 1. **淺讀。** 派 subagent 讀需求來源，不讀深，回報功能清單、上線批次、驗收範圍、依賴、誰負責。
-2. **跟使用者談拆法。** 在對話裡談 milestone（沒有就在 workplan 的 `milestones:` 新增，`name`、`goal` 加雙引號）、範圍與爆炸半徑、負責人、PR 清單與順序、哪個批次上線後先停。一張卡就是一支 PR，一兩項的小格併進它依賴的 PR。照上線批次切的每支 PR 本來就能獨立上線、要分開審，所以不走 explore 的 `## split` gate，使用者在對話裡說 OK 就算確認。你不設、不改 `current_milestone`。
-3. **準備初始需求。** 同時讓 subagent 為每張殼寫 inbox.md，欄位不綁需求來源的格式，段名固定：`## 來源`（連結加段落或項目編號）、`## 原始需求`（貼近原文）、`## 驗收`（AC 編號加一句）、`## 依賴`、`## 範圍外`、`## 已知待確認`。explore 照這六個段名讀卡。
-4. **使用者說 OK 才動手，先開殼。** OK 之前不開殼、不寫 workplan。OK 之後先用 `opsx new --name <PR名> --type 功能 --repo <top> -- "<一句話>"` 開每張殼，再開一張總說明卡放來源與這次談定的決策，最後把第 3 步的內容寫進各殼的 inbox.md。順序不能倒：PR 名已經在 workplan 時，`opsx new` 會把卡名改成 `<PR名>-2`，再另外掛一個 feature。`opsx new` 會把每張殼各掛成一個單 PR 的 feature，並寫 P2 覆寫。
-5. **殼全開好才改寫 workplan。** 刪掉 `opsx new` 自動掛的那幾個單 PR feature，寫成一個 feature：`milestone:`、`description`（寫上總說明卡的卡名）、每支 PR 的 `branch`（沿用自動掛的那條）、`depends-on`。總說明卡不掛成 PR，只寫進 `description`。寫完跑 `opsx check <任一張殼>`，workplan 讀不了時它會報錯。
-6. **派第一批。** 對第一批每張殼跑 `opsx dispatch <slug> --queue --note "做到 propose 完成就停（留在待指派），不要 apply"`。後面批次留在 P2，等使用者說開才派，等級也由使用者決定。每張殼之後照舊走 explore（目標、延伸需求）→ grill → spec。
+2. **跟使用者談拆法。** 在對話裡談 milestone（要不要新開一個、叫什麼、做完時使用者能做到什麼）、範圍與爆炸半徑、負責人、PR 清單與順序、哪個批次上線後先停。一張卡就是一支 PR，一兩項的小格併進它依賴的 PR。照上線批次切的每支 PR 本來就能獨立上線、要分開審，所以不走 explore 的 `## split` gate，使用者在對話裡說 OK 就算確認。你不設、不改 `current_milestone`。
+3. **準備初始需求。** 同時讓 subagent 為每張殼寫初始需求，寫在你 scratchpad 的暫存檔（一支 PR 一個檔），不碰 `openspec/changes/`：那裡先有同名目錄，第 4 步的 `opsx new` 就會改名。欄位不綁需求來源的格式，段名固定：`## 來源`（第一行寫 `intake：總說明卡 <卡名>`，再寫連結加段落或項目編號）、`## 原始需求`（貼近原文）、`## 驗收`（AC 編號加一句）、`## 依賴`、`## 範圍外`、`## 已知待確認`。explore 照這六個段名讀卡，看到 `intake：總說明卡` 就知道這張殼是 intake 開的。
+4. **使用者說 OK 才動手，先開殼。** OK 之前不開殼、不寫 workplan。OK 之後先用 `opsx new --name <PR名> --type 功能 --repo <top> -- "<一句話>"` 開每張殼，再開一張總說明卡放來源與這次談定的決策，最後把第 3 步的暫存檔附加在各殼 inbox.md 的 frontmatter 與 `## 一句話` 之後，不改 frontmatter：`opsx new` 在那裡寫了 P2 覆寫，蓋掉的話殼會升級、被 coordinate 補去做。順序不能倒：PR 名已經在 workplan 時，`opsx new` 會把卡名改成 `<PR名>-2`，再另外掛一個 feature。`opsx new` 退出非 0，或 stderr 有「沒掛進 workplan」，都算開殼失敗。
+5. **殼全開好才改寫 workplan。** `opsx new` 把每張殼和總說明卡各掛成一個單 PR 的 feature。把這些殼的 PR 條目原樣搬進一個新 feature（保留 `branch`、`status`、`changes`），補上 `milestone:`、`description`（寫上總說明卡的卡名）和每支 PR 的 `depends-on`；要新開的 milestone 這時才寫進頂層 `milestones:`（`name`、`goal` 加雙引號）。再刪掉那些單 PR feature，總說明卡自動掛的那個也刪：總說明卡不掛成 PR，只寫進 `description`。寫完跑 `opsx priority <任一張殼>`，它會解析整份 workplan，印出 `P2` 才算寫對；退出非 0 就照它的 stderr 改到印得出來。
+6. **派第一批。** 對第一批每張殼跑 `opsx dispatch <slug> --queue --note "做到 propose 完成就停（留在待指派），不要 apply"`。這句派工指示的開頭是 coordinate 認討論卡的記號，不要改寫。第一批 propose 完回到待指派，coordinate 照依賴接著派 apply，一路做到開 MR，中間不停下等使用者。後面批次沒被派過，停在收件匣、維持 P2，等使用者說開才派，等級也由使用者決定。每張殼之後照舊走 explore（目標、延伸需求）→ grill → spec。
 
 出錯時停下來問人，不猜：
 
 - 需求來源讀不到（例如 connector 被拒），把讀不到的來源列進報告 ① 問使用者，不從別處反推需求。
 - `opsx new` 中途失敗就停，不改寫 workplan，把已開與沒開的殼列進報告 ①。
 
-範例：一份知識庫規格，拆成五個上線批次、18 支 PR。結果是一張總說明卡 `knowledge`（不派工），加上 18 張殼 `k-r1-spaces` … `k-r5-handover`，全掛在 milestone `Knowledge` 的同一個 feature 底下。第一批是 R1 那六張，R1 合完先停，使用者說開才派 R2。
+範例：一份知識庫規格，拆成五個上線批次、18 支 PR。結果是一張總說明卡 `knowledge`（不派工），加上 18 張以批次開頭命名的殼（`k-r1-…` 到 `k-r5-…`），全掛在 milestone `Knowledge` 的同一個 feature 底下。第一批是 R1 的殼，R1 合完先停，使用者說開才派 R2。
 
 ## 讀看板與 CI
 

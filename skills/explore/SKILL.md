@@ -169,7 +169,7 @@ A project's first big explore splits its milestones with the user, each one sent
 
 ## Splitting a big card
 
-大功能（規格、PRD、一串功能）不進這一段：協調者在 explore 之前用 `skills/lead/SKILL.md` 的 `## 大功能 intake` 拆好、開好殼，每張殼的 explore 只管自己那支 PR。這一段處理的是單一需求的卡做著做著發現太大。
+大功能（規格、PRD、一串功能）由協調者在 explore 之前用 `skills/lead/SKILL.md` 的 `## 大功能 intake` 拆成多支 PR、開好殼；殼的 inbox.md `## 來源` 第一行是 `intake：總說明卡 <卡名>`。這種殼照樣跑 D5 check，要拆時只拆成子 change，不開第二張主 change：PR 清單已經跟使用者在對話裡定過，多出來的 PR 回頭找協調者。inbox.md 裡貼的規格原文不算「大功能」，不因此跳過這一段。
 
 Four layers, defined in `references/work-split.md`: a dispatch sends out work; a **session** (workplan `features[]`) is one pane working a group of similar main changes in order; a **main change** (`prs[]`) is one branch and one PR; a **sub-change** (`prs[].changes[]`) is one commit, done by a subagent.
 
