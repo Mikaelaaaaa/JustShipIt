@@ -169,6 +169,8 @@ A project's first big explore splits its milestones with the user, each one sent
 
 ## Splitting a big card
 
+大功能（規格、PRD、一串功能）由協調者在 explore 之前用 `skills/lead/SKILL.md` 的 `## 大功能 intake` 拆成多支 PR、開好殼；殼的 inbox.md `## 來源` 第一行是 `intake：總說明卡 <卡名>`。這種殼照樣跑 D5 check，要拆時只拆成子 change，不開第二張主 change：PR 清單已經跟使用者在對話裡定過。真的需要多一支 PR 時，在 gates.md 寫一個不帶 `建議:` 的 decision gate，寫明要多的那支 PR 和理由，選項也不標 `(Recommended)`（標了也算建議）；不帶建議，coordinate 就不代答，由協調者轉給使用者。inbox.md 裡貼的規格原文不算「大功能」，不因此跳過這一段。
+
 Four layers, defined in `references/work-split.md`: a dispatch sends out work; a **session** (workplan `features[]`) is one pane working a group of similar main changes in order; a **main change** (`prs[]`) is one branch and one PR; a **sub-change** (`prs[].changes[]`) is one commit, done by a subagent.
 
 D5 decides only whether to split. The original card is the main change: it keeps its own scope, branch and pane, and the default result is one main change with sub-changes: one PR, the sub-changes stacked in order under the original card, each with its own tasks and commit. A second main change is allowed only when that part both ships on its own and must be reviewed separately; different risk alone is not enough. Every main change after the first carries its reason on its `main change` line in the gate below, as `（不當子 change：<why>）`; with one main change, the gate has no `<pr2>` line. When the split has a second main change, write the 選項 line without `(Recommended)` and leave out the `建議:` line: the board takes 建議 as the recommendation, so only a gate with neither goes to the user, who checks the reasons. With one main change, keep both.
