@@ -117,6 +117,32 @@ runtime_notify() { # <標題> <內文> [--sound <名>]
   esac
 }
 
+# Claude Code 啟動時可能停在的兩個對話框：沒信任過的目錄問 trust；帶 --dangerously-load-development-channels 時警告開發用 channel。
+# 警告的字取自 Claude Code 2.1.333 的 DevChannelsDialog：這一項排第一且預設選中，所以只按 enter
+RUNTIME_TRUST_TEXT="trust this folder"
+RUNTIME_DEV_CHANNELS_TEXT="I am using this for local development"
+
+# 兩個對話框可能接連出現：答完一個沒到 idle 就再看一次畫面，最多看兩次，答過的不再答（畫面上可能還留著它的字）。
+# 到 idle 回 0；畫面不認得或兩次都沒到 idle 回 1。RUNTIME_DIALOG_SEEN 是按過的對話框，失敗訊息用
+runtime_answer_dialogs() { # <pane> <agent 名>
+  local pane="$1" name="$2" look
+  RUNTIME_DIALOG_SEEN=""
+  for look in 1 2; do
+    if [[ "$RUNTIME_DIALOG_SEEN" != *trust* ]] && herdr pane wait-output --match "$RUNTIME_TRUST_TEXT" --timeout 3000 "$pane" >/dev/null 2>&1; then
+      herdr pane send-keys "$pane" down enter >/dev/null
+      RUNTIME_DIALOG_SEEN="${RUNTIME_DIALOG_SEEN:+${RUNTIME_DIALOG_SEEN}、}trust"
+    elif [[ "$RUNTIME_DIALOG_SEEN" != *channels* ]] && herdr pane wait-output --match "$RUNTIME_DEV_CHANNELS_TEXT" --timeout 3000 "$pane" >/dev/null 2>&1; then
+      herdr pane send-keys "$pane" enter >/dev/null
+      RUNTIME_DIALOG_SEEN="${RUNTIME_DIALOG_SEEN:+${RUNTIME_DIALOG_SEEN}、}channels 警告"
+    else
+      return 1
+    fi
+    # 選完警告 Claude Code 會重起 channel server 一次，idle 等的是 agent，60 秒容得下
+    herdr agent wait "$name" --until idle --timeout 60000 >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
 # 開 agent：在 workspace 開一個 tab，在它的 root pane 起 agent。workspace 三選一：
 #   --workspace-id <id>；--workspace-label <label>（workspace list 換 id，沒有這個 label 就列出現有的並結束）；
 #   --workspace-create <label> <cwd>（開新的 workspace）。--on-workspace-created <函式名> 只配 --workspace-create：
@@ -197,16 +223,12 @@ ${screen}" ;;
         herdr tab close "$tab" >/dev/null 2>&1 || true
         return 3 ;;
       *agent_not_ready*)
-        # Claude Code 在沒信任過的目錄先問 trust，herdr 判成 blocked；名字已記下，按 Yes 等到 idle 就等於 start 成功
-        if herdr pane wait-output --match "trust this folder" --timeout 3000 "$pane" >/dev/null 2>&1; then
-          herdr pane send-keys "$pane" down enter >/dev/null
-          if herdr agent wait "$name" --until idle --timeout 60000 >/dev/null 2>&1; then break; fi
-          out="trust 按了但 agent 沒到 idle"
-        else
-          out="${out}
-pane 畫面：
-$(herdr pane read "$pane" 2>/dev/null | tail -20)"
-        fi ;;
+        # herdr 把停在對話框判成 blocked；名字已記下，答完對話框等到 idle 就等於 start 成功
+        if runtime_answer_dialogs "$pane" "$name"; then break; fi
+        out="${out}
+${RUNTIME_DIALOG_SEEN:+按過 ${RUNTIME_DIALOG_SEEN}，agent 沒到 idle
+}pane 畫面：
+$(herdr pane read "$pane" 2>/dev/null | tail -20)" ;;
     esac
     herdr tab close "$tab" >/dev/null 2>&1 || true
     die "${who}: herdr agent start 失敗（第 ${try} 次）：${out}"

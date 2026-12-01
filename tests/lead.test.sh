@@ -2,6 +2,7 @@
 # opsx lead：用假 herdr 驗開協調者的呼叫與參數。specs/opsx-lead/spec.md。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes herdr
+use_herdr_argv_log
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_DISPATCH_RETRY_SLEEP=0
 S="$OPSX_STATE_DIR/coordinator-settings.json"
@@ -33,8 +34,18 @@ printf '{"sandbox":{}}\n' > "$S"
 : > "$OPSX_FAKE_LOG"; rm -f "$OPSX_FAKE_LOG.coordinator-up"
 out="$(opsx lead 2>&1)"; assert_eq "$?" 0 "lead rc：$out"
 assert_grep "^tab create --workspace w5 --cwd $(pwd -P) --label opsx-coordinator" "$OPSX_FAKE_LOG"
-assert_grep "^agent start opsx-coordinator --kind claude --pane w1:pE -- --settings $S --add-dir $OPSX_STATE_DIR --autocompact 400k\$" "$OPSX_FAKE_LOG"
+assert_grep "^agent start opsx-coordinator --kind claude --pane w1:pE -- --settings $S --add-dir $OPSX_STATE_DIR --autocompact 400k --mcp-config [^ ]* --dangerously-load-development-channels server:opsx-coordinator\$" "$OPSX_FAKE_LOG"
 assert_not_grep 'permission-mode' "$OPSX_FAKE_LOG"
+assert_not_grep ' --channels' "$OPSX_FAKE_LOG"
+# --mcp-config 的內容照參數邊界取出來，用 python 解開比
+grep -a '^agent' "$OPSX_FAKE_LOG.sep" | grep -a $'^agent\x1fstart\x1fopsx-coordinator' > "$FX/start-argv"
+python3 -I - "$FX/start-argv" "$(cat "$OPSX_STATE_DIR/python")" "$OPSX_ROOT/bin/lib/channelserver.py" "$OPSX_STATE_DIR/coordinator-channel.json" <<'PY' || fail "--mcp-config 的內容不對"
+import json, sys
+argv = open(sys.argv[1]).read().rstrip("\n").split("\x1f")
+cfg = json.loads(argv[argv.index("--mcp-config") + 1])
+want = {"mcpServers": {"opsx-coordinator": {"command": sys.argv[2], "args": ["-I", sys.argv[3], sys.argv[4]]}}}
+assert cfg == want, (cfg, want)
+PY
 assert_grep '^agent prompt opsx-coordinator /opsx-workflow:lead$' "$OPSX_FAKE_LOG"
 assert_grep '^agent focus opsx-coordinator$' "$OPSX_FAKE_LOG"
 assert_eq "$(grep -c '^agent focus' "$OPSX_FAKE_LOG")" 1 "焦點只切一次"
