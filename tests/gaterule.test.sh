@@ -278,6 +278,18 @@ assert_eq "$(decide '{"question": "選哪個", "recommended": "先錄一段畫�
 assert_eq "$(decide '{"question": "這只有你能做", "options": ["A", "B"]}')" "('human', 'hands')" "邊界：題目端命中，沒建議也算"
 assert_eq "$(decide '{"question": "選哪個", "options": ["先合併 MR 再說"]}')" "('human', 'merge')" "邊界：合併檢查沒建議時仍看第一個選項"
 assert_eq "$(decide '{"question": "選哪個", "recommended": "用 A", "options": ["照你說的", "用 A"]}')" "('answer', '用 A')" "邊界：有建議時不看選項"
+# 拆卡的派卡題、代跑的第三級與被選選項（gaterule-merge-heading，Scenario Outline，正例＋反例）
+assert_eq "$(decide '{"gate_id": "dispatch-x", "recommended": "從看板派 x", "options": ["從看板派 x (Recommended)", "先不派"]}')" "('human', 'dispatch')" "dispatch-x 交人"
+assert_eq "$(decide '{"gate_id": "dispatch-y", "options": ["從看板派 y", "先不派"]}')" "('human', 'dispatch')" "dispatch-y 沒有建議也是 dispatch"
+assert_eq "$(decide '{"gate_id": "redispatch-note", "recommended": "照 A", "options": ["A 改說明", "B 不改"]}')" "('answer', '照 A')" "名字只是含 dispatch 不算派卡題"
+assert_eq "$(decide '{"gate_id": "push-1", "needs": "run", "by": "coordinator", "question": "推 feat/x", "recommended": "git push gitlab feat/x"}')" "('coordinator', 'run')" "push-1 代跑"
+assert_eq "$(decide '{"gate_id": "push-2", "needs": "run", "by": "coordinator", "recommended": "git push --force gitlab feat/x"}')" "('human', 'level3')" "push-2 強推交人"
+assert_eq "$(decide '{"gate_id": "push-3", "needs": "run", "by": "coordinator", "recommended": "先 force push 到 gitlab"}')" "('human', 'level3')" "push-3 中間空白的 force push"
+assert_eq "$(decide '{"gate_id": "q1", "recommended": "照 B", "options": ["A 部署到 prod", "B 改 README"]}')" "('answer', '照 B')" "q1 照 B 選的不碰第三級"
+assert_eq "$(decide '{"gate_id": "q2", "recommended": "照 A", "options": ["A 部署到 prod", "B 改 README"]}')" "('human', 'level3')" "q2 照 A 選中部署"
+assert_eq "$(decide '{"gate_id": "q3", "recommended": "B", "options": ["A 先不動", "B 合併 !12"]}')" "('human', 'merge')" "q3 合併只在選項全文"
+assert_eq "$(decide '{"gate_id": "q4", "recommended": "B", "options": ["A 先不動", "B 你在終端機跑 make"]}')" "('human', 'hands')" "q4 要人動手只在選項全文"
+assert_eq "$(decide '{"gate_id": "split", "recommended": "照這個拆法", "options": ["照這個拆法 (Recommended)", "改拆法", "不拆"]}')" "('answer', '照這個拆法')" "split 不是 dispatch- 開頭"
 # decide 回的每個 human 理由代碼都要在 coordinate.py 的 GATE_HUMAN 有文字，漏了 handle_gate 會拋 KeyError、整輪失敗。
 # terminal 由 handle_gate 在查表前自己處理，不查 GATE_HUMAN
 missing_human_text() { # <gaterule.py> <coordinate.py> → 沒有文字的理由代碼，空白分隔；全有時印空行

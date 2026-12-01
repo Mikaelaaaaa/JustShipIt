@@ -42,10 +42,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import priority  # noqa: E402
 import safefile  # noqa: E402
 
-HEAD = re.compile(r"^## ")
+# ## 後零格或多格空白都算段開頭，### 是別的層級
+HEAD = re.compile(r"^##(?!#)")
 FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.S)
-# 手打的變體標題（半形冒號、︰、沒冒號）也算併入段，標題形狀交給 MERGED_HEAD 判格式錯，drop 才不會把它當成沒有併入段而歸檔
-MERGED = re.compile(r"^## 併入")
+# 手打的變體標題（半形冒號、︰、沒冒號、## 後零格或多格空白）也算併入段，標題形狀交給 MERGED_HEAD 判格式錯，drop 才不會把它當成沒有併入段而歸檔
+MERGED = re.compile(r"^##\s*併入")
 MERGED_HEAD = re.compile(r"^## 併入：(\S+) (\S+)\s*$")
 ID_LINE = re.compile(r"^- id: (\S+)\s*$")
 FIELD = re.compile(r"^- (id|kind_of_work|evidence|type|area|carried): (.*)$")

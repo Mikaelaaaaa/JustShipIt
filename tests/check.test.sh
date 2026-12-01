@@ -270,6 +270,17 @@ sed -i.bak 's/^## 併入：2026/## 併入 ：2026/' "$R/openspec/changes/mg-vari
 grep -q '^## 併入 ：2026' "$R/openspec/changes/mg-variant/inbox.md" || fail "fixture 沒改成變體標題"
 out="$(chk mg-variant)" && fail "變體標題段的 id 沒有去處也要退出 1：$out"
 case "$out" in *mg-variant-m1*split-out*) ;; *) fail "要列出變體段的 id 並提示 split-out：$out" ;; esac
+# 標題寫錯的段就算 id 有去處也點名；寫對且有去處時不印（gaterule-merge-heading）
+mk_merged mg-twosp '- [ ] 1.1 修別人的問題（併入 mg-twosp-m1）'
+sed -i.bak 's/^## 併入：2026/##  併入：2026/' "$R/openspec/changes/mg-twosp/inbox.md"; rm "$R/openspec/changes/mg-twosp/inbox.md.bak"
+out="$(chk mg-twosp)" && fail "標題寫錯的併入段要退出 1：$out"
+case "$out" in *"inbox.md: 併入段標題寫錯：##  併入：2026-11-11T10:40:00+08:00 agent:foo"*) ;; *) fail "要點名寫錯的標題：$out" ;; esac
+mk_merged mg-nosp '- [ ] 1.1 修別人的問題（併入 mg-nosp-m1）'
+sed -i.bak 's/^## 併入：2026/##併入：2026/' "$R/openspec/changes/mg-nosp/inbox.md"; rm "$R/openspec/changes/mg-nosp/inbox.md.bak"
+out="$(chk mg-nosp)" && fail "## 後沒空白的併入段要退出 1：$out"
+case "$out" in *"併入段標題寫錯：##併入："*) ;; *) fail "要點名沒空白的標題：$out" ;; esac
+out="$(chk mg-ok)"
+case "$out" in *併入*) fail "標題寫對且有去處時不印併入：$out" ;; esac
 
 # --- gherkin-check：spec 的 Gherkin 四條（驗收：openspec/changes/gherkin-check/subs/check-rules/specs/spec-gherkin-check/spec.md）---
 G="$(mk_repo gh)"

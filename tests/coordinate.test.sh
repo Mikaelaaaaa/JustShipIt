@@ -574,6 +574,10 @@ answered g4 '"type":"等待決定","question":"這要真機跑一次嗎","recomm
 answered g6 '"type":"等待決定","question":"可以 push 嗎","recommended":"用 A","options":["用 A"]' '用 A'
 answered orca-allow-scope '"type":"等待決定","question":"範圍要不要收窄？","recommended":"A。收窄","options":["A","B","C"]' 'A。收窄'
 answered split '"type":"等待決定","question":"照這個拆法建殼、寫 workplan？","recommended":"照這個拆法","options":["照這個拆法"]' '照這個拆法'
+# 拆卡的派卡題有建議也不代答；一般決定題照舊代答（gaterule-merge-heading）
+sweep dispatch-x '"type":"等待決定","question":"要派 x 嗎","recommended":"從看板派 x","options":["從看板派 x (Recommended)","先不派"]'
+grep '??' "$LOG" | grep -q '派卡' || fail "dispatch 的 ?? 行要寫明是派卡題：$(cat "$LOG")"
+answered pick-1 '"type":"等待決定","question":"說明要不要改","recommended":"照 B","options":["A 改說明","B 不改"]' '照 B'
 rm -f "$MEMO"
 
 # --- 答 gate：合併的授權題不代答（合併永遠由人按，D3） ---

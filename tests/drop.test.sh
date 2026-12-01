@@ -119,7 +119,8 @@ rm -rf "$CH/$M3"
 M4="$(opsx new --name merge-variant --repo "$A" -- 併入段標題是變體)"
 cp "$CH/$M4/inbox.md" "$FX/variant-base.md"
 for head in '## 併入 ：2026-11-06T16:01:00+08:00 agent:foo' '## 併入 2026-11-06T16:01:00+08:00 agent:foo' \
-  '## 併入︰2026-11-06T16:01:00+08:00 agent:foo' '## 併入:2026-11-06T16:01:00+08:00 agent:foo' '## 併入2026-11-06T16:01:00+08:00 agent:foo'; do
+  '## 併入︰2026-11-06T16:01:00+08:00 agent:foo' '## 併入:2026-11-06T16:01:00+08:00 agent:foo' '## 併入2026-11-06T16:01:00+08:00 agent:foo' \
+  '##  併入：2026-11-06T16:01:00+08:00 agent:foo' '##併入：2026-11-06T16:01:00+08:00 agent:foo'; do
   cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
   printf '\n%s\n\n- id: a\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' "$head" >> "$CH/$M4/inbox.md"
   before="$(snap)"
@@ -136,6 +137,8 @@ assert_eq "$("$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/inboxmerge
 cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
 tail -n 3 "$CH/$M4/inbox.md" | grep -q '^## 證據$' || fail "opsx new 的卡要以 ## 證據 段結尾：$(cat "$CH/$M4/inbox.md")"
 printf -- '- id: a\n' >> "$CH/$M4/inbox.md"
+# 三個 # 是別的層級，不算併入段（gaterule-merge-heading）
+printf '\n### 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: a\n' >> "$CH/$M4/inbox.md"
 assert_rc 0 opsx drop "$M4" --repo "$A" -- 不要了
 assert_no_file "$CH/$M4"
 export OPSX_TEST_NOW="2026-11-06 16:00"   # 後面的案例沿用上面那段的時間
