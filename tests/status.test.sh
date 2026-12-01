@@ -108,8 +108,10 @@ assert_eq "$(phase_of my-card)" explore "pane 的卡"
 assert_no_file "$Q/openspec/changes/other-card/status.json"
 rm "$Q/openspec/changes/my-card/status.json"
 
-# pane worktree 已切到續接的子卡（正例）
+# pane worktree 已切到續接的子卡（正例）：dispatch.json 記了 parent 交接給 child，不算分支與 pane 的卡不同
+printf '{"Acmecorp-CS/parent":{"mode":"autopilot","handed_to":["child"],"handed_at":"2026-12-01T10:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
 ( cd "$Q" && OPSX_CARD=parent opsx status apply 1/2 x ) || fail "續接子卡 rc"
+rm "$OPSX_STATE_DIR/dispatch.json"
 assert_eq "$(phase_of child)" apply "續接子卡"
 assert_no_file "$Q/openspec/changes/parent/status.json"
 rm "$Q/openspec/changes/child/status.json"
@@ -141,4 +143,24 @@ rm "$Q/openspec/changes/other-card/status.json"
 ( cd "$Q" && OPSX_CARD=a opsx status pr 5/5 x --change b ) || fail "--change rc"
 assert_eq "$(phase_of b)" pr "--change 蓋過 OPSX_CARD"
 assert_no_file "$Q/openspec/changes/a/status.json"
+
+# --- status-router-check：分支推出的卡跟 pane 的卡不同時拒寫（Scenario Outline，正例＋反例）---
+rm "$Q/openspec/changes/b/status.json"
+for c in ca cb; do mkcard "$c"; done
+git -C "$Q" worktree add -q -b feat/cb/mikaela "$W/ca"
+git -C "$Q" worktree add -q -b feat/cb/fx "$W/fx"
+out="$(cd "$W/ca" && opsx status apply 1/3 x 2>&1)"; assert_eq "$?" 2 "分支卡 cb、pane 卡 ca rc"
+case "$out" in *ca*cb*--change*|*cb*ca*--change*) ;; *) fail "拒寫訊息要有兩個卡名與 --change：$out" ;; esac
+nostatus
+( cd "$W/ca" && opsx status apply 1/3 x --change cb ) || fail "指名 --change cb rc"
+assert_eq "$(phase_of cb)" apply "指名卡就照指名"
+rm "$Q/openspec/changes/cb/status.json"
+( cd "$W/fx" && opsx status apply 1/3 x ) || fail "feature worktree rc"
+assert_eq "$(phase_of cb)" apply "feature session 照舊寫分支卡"
+rm "$Q/openspec/changes/cb/status.json"
+# 分支與 pane 的卡相同時照舊，stderr 是空的（反例）
+err="$(cd "$W/my-card" && opsx status apply 1/3 x 2>&1 >/dev/null)" || fail "同卡 rc"
+assert_eq "$err" "" "同卡 stderr 是空的"
+assert_eq "$(phase_of my-card)" apply "同卡寫進自己"
+rm "$Q/openspec/changes/my-card/status.json"
 echo ok

@@ -193,4 +193,16 @@ printf 'x\n' > "$FX/msg"
 grep -q '主 checkout' "$FX/err" || fail "stderr 要含「主 checkout」: $(cat "$FX/err")"
 ( cd "$R" && env -u OPSX_CARD CLAUDECODE=1 bash "$HOOK" "$FX/msg" ) 2>"$FX/err"; rc=$?
 assert_eq "$rc" 0 "讀得到時照常判斷: $(cat "$FX/err")"
+
+# --- status-router-check：分支推出的卡跟 pane 的卡不同時擋下，兩張卡都有勾也一樣 ---
+mk_change "$R" ca; mk_change "$R" cb
+printf '## 1. x\n\n- [x] 1.1 a\n' > "$R/openspec/changes/ca/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n' > "$R/openspec/changes/cb/tasks.md"
+WA="$R/.claude/worktrees/ca"
+git -C "$R" worktree add -q -b feat/cb/wt "$WA"
+n=$((n + 1)); echo "$n" > "$WA/f.txt"; git -C "$WA" add f.txt; h="$(head_of "$WA")"
+( cd "$WA" && env -u CLAUDECODE OPSX_CARD=ca git commit -q -m 'feat: x' ) 2>"$FX/err"; rc=$?
+assert_eq "$rc" 1 "分支卡 cb、pane 卡 ca 要擋: $(cat "$FX/err")"
+assert_eq "$(head_of "$WA")" "$h" "擋下時沒有 commit"
+grep -q '分支推出 cb，pane 的卡是 ca' "$FX/err" || fail "stderr 要寫兩個卡名: $(cat "$FX/err")"
 echo ok

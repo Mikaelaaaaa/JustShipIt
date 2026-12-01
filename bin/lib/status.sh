@@ -12,7 +12,7 @@ OPSX_PHASES="explore grill propose apply review pr archive"
 # 對不到而所在 worktree 的根是 <top>/.claude/worktrees/<名>、<名> 是卡，就用 <名>。
 # dispatch 的 agent（帶 OPSX_CARD）在主 checkout 時改看自己 pane 的 worktree：主 checkout 的分支是別張卡的。
 status_card() { # <top>
-  local top="$1" from s w
+  local top="$1" from s w pane conflict
   from="$(pwd -P)"
   if [ -n "${OPSX_CARD:-}" ] && [ "$(git rev-parse --path-format=absolute --git-dir)" = "$(git_common_dir)" ]; then
     from="$top/.claude/worktrees/$OPSX_CARD"
@@ -20,10 +20,15 @@ status_card() { # <top>
     [ "$(git -C "$from" rev-parse --show-toplevel 2>/dev/null)" = "$from" ] || die "status: 在主 checkout 跑，這個 pane 的 worktree 不在：${from}；給 --change <slug>"
   fi
   s="$(slug_from_branch "$(git -C "$from" rev-parse --abbrev-ref HEAD 2>/dev/null)")"
-  [ -n "$s" ] && [ -d "$(st_card_dir "$top" "$s")" ] && { printf '%s' "$s"; return 0; }
   w="$(git -C "$from" rev-parse --show-toplevel 2>/dev/null)"
   [ -n "$w" ] && w="$(cd "$w" && pwd -P)"
-  [ "${w%/*}" = "$top/.claude/worktrees" ] && [ -d "$(st_card_dir "$top" "${w##*/}")" ] && { printf '%s' "${w##*/}"; return 0; }
+  # pane 的卡是 dispatch worktree 名；在主 checkout 帶 OPSX_CARD 時 from 已換成那個 worktree，subagent 的 isolation worktree 沒有
+  pane=''; [ "${w%/*}" = "$top/.claude/worktrees" ] && pane="${w##*/}"
+  if conflict="$(st_slug_conflict "$top" "$s" "$pane")"; then
+    die "status: ${conflict}，沒寫；寫哪張卡用 --change <slug> 指名，或把 worktree 切回 pane 的卡的分支"
+  fi
+  [ -n "$s" ] && [ -d "$(st_card_dir "$top" "$s")" ] && { printf '%s' "$s"; return 0; }
+  [ -n "$pane" ] && [ -d "$(st_card_dir "$top" "$pane")" ] && { printf '%s' "$pane"; return 0; }
   printf '%s' "$s"
 }
 

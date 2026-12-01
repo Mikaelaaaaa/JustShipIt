@@ -53,6 +53,17 @@ card_slug() {
   [ -n "$w" ] && [ -d "$(st_card_dir "$t" "$w")" ] && { printf '%s' "$w"; return 0; }
   printf '%s' "$s"
 }
+# 分支推出的卡跟這個 pane 的卡不同時印「分支推出 <b>，pane 的卡是 <p>」回 0（stage.sh 的 st_slug_conflict）。
+# pane 的卡是 dispatch worktree 名；在主 checkout 是 OPSX_CARD；subagent 的 isolation worktree 不在兩者，沒有 pane 的卡。card_slug 不變
+card_conflict() {
+  local t b p; t="$(repo_top)"; [ -n "$t" ] || return 1
+  b="$(branch)"; case "$b" in */*/*) b="$(printf '%s' "$b" | cut -d/ -f2)" ;; *) b='' ;; esac
+  p="$(wt_name)"
+  if [ -z "$p" ] && [ "$(git -C "$(hook_cwd)" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git -C "$(hook_cwd)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
+    p="${OPSX_CARD:-}"
+  fi
+  st_slug_conflict "$t" "$b" "$p"
+}
 card_dir() { local t s d; t="$(repo_top)"; s="$(card_slug)"; [ -n "$t" ] && [ -n "$s" ] && d="$(st_card_dir "$t" "$s")" && [ -d "$d" ] && printf '%s' "$d" || printf ''; }
 card_kind() { st_card_kind "$1"; }
 status_tests() { st_status_tests "$1"; }

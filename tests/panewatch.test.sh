@@ -13,7 +13,18 @@ DISP="$OPSX_STATE_DIR/dispatch.json"
 DRIVER="$OPSX_ROOT/tests/fake_herdr_events.py"
 LINE1='[r/c1] 卡住：pane 在等確認（herdr blocked）'
 GONE='?? pane-watch：herdr 連線斷了，等 coordinate 補起'
+# lib.sh 起的 holder 不是測試 shell 的子程序：測試裡裸的 wait 不等它；它拿著鎖，release 之後放掉
+assert_eq "$(jobs -p)" "" "source lib.sh 後沒有背景子程序"
+"$PY" -I -c 'import fcntl, sys
+f = open(sys.argv[1], "a")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(0)
+sys.exit("holder 沒拿著 pane-watch.lock")' "$OPSX_STATE_DIR/pane-watch.lock" || fail "holder 要拿著 pane-watch.lock"
 release_pane_watch
+"$PY" -I -c 'import fcntl, sys
+fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$OPSX_STATE_DIR/pane-watch.lock" || fail "release_pane_watch 之後鎖要放掉"
 fake_channel "$FX/chan.json" "$CLOG" "$FX/chan-mode"
 
 reset() {

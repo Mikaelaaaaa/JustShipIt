@@ -66,19 +66,25 @@ fake_channel() {
 # pane 監看（bin/lib/panewatch.py）直接連 herdr socket，不經 PATH 上的 herdr：指到不存在的路徑，測試裡起的 watcher 連不上就結束
 export HERDR_SOCKET_PATH="$FX/no-herdr.sock"
 # 預設當成已有 watcher 在跑：背景程序拿著 pane-watch.lock，coordinate、opsx lead 就不在每個測試起 watcher、往 coordinator.log 寫斷線行。
-# 要測起 watcher 的測試先 release_pane_watch。$FX 清掉它就退出
+# 要測起 watcher 的測試先 release_pane_watch。$FX 清掉它就退出。
+# 包在子 shell 裡起，holder 就不是測試 shell 的子程序：測試裡裸的 wait 會等每個背景子程序，等不到 $FX 清掉
 hold_pane_watch() {
-  "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
+  ( "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
 f = open(sys.argv[1], "a")
 fcntl.flock(f, fcntl.LOCK_EX)
-print("held", flush=True)
+print("held", os.getpid(), flush=True)
 while os.path.isdir(sys.argv[2]):
-    time.sleep(1)' "$OPSX_STATE_DIR/pane-watch.lock" "$FX" > "$FX/pane-watch-holder" 2>&1 &
-  PANE_WATCH_HOLDER=$!
-  local n=0; until grep -qx held "$FX/pane-watch-holder" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
-  grep -qx held "$FX/pane-watch-holder" || fail "pane-watch.lock 沒拿到"
+    time.sleep(1)' "$OPSX_STATE_DIR/pane-watch.lock" "$FX" > "$FX/pane-watch-holder" 2>&1 & )
+  local n=0; until grep -q '^held ' "$FX/pane-watch-holder" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  grep -q '^held ' "$FX/pane-watch-holder" || fail "pane-watch.lock 沒拿到"
+  PANE_WATCH_HOLDER="$(awk '/^held / { print $2 }' "$FX/pane-watch-holder")"
 }
-release_pane_watch() { kill "$PANE_WATCH_HOLDER"; wait "$PANE_WATCH_HOLDER" 2>/dev/null || true; }
+# 不是子程序不能 wait：送 TERM 後等它真的結束、鎖放掉
+release_pane_watch() {
+  kill "$PANE_WATCH_HOLDER"
+  local n=0; while kill -0 "$PANE_WATCH_HOLDER" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+  ! kill -0 "$PANE_WATCH_HOLDER" 2>/dev/null || fail "pane-watch holder 沒結束"
+}
 hold_pane_watch
 
 # 建一個有 .git 的 fixture repo，可選 remote

@@ -30,6 +30,9 @@ if [ "${2:-}" != commit ] && [ "${2:-}" != squash ] && own_marker "$1"; then
   exit 0
 fi
 
+if conflict="$(card_conflict)"; then
+  block "opsx commit 閘門：${conflict}，這個 commit 會進錯卡的分支。把 worktree 切回 pane 的卡的分支，或到那張卡自己的 worktree commit。"
+fi
 d="$(card_dir)"
 [ -n "$d" ] || block "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"
 case "$(card_slug)" in

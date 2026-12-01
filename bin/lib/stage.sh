@@ -11,6 +11,16 @@ st_card_dir() { # <top> <slug>
     *) printf '%s/openspec/changes/%s' "$1" "$2" ;;
   esac
 }
+# 分支推出的卡與 pane 的卡都是存在的卡而且不同時，印「分支推出 <分支卡>，pane 的卡是 <pane 卡>」回 0；其他回 1。
+# pane 的卡在 dispatch.json 記了交接給分支卡（handed_to，同一個 pane 續接）不算：那個 worktree 本來就換到子卡的分支
+st_slug_conflict() { # <top> <分支卡> <pane 卡>
+  [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] || return 1
+  [ -d "$(st_card_dir "$1" "$2")" ] && [ -d "$(st_card_dir "$1" "$3")" ] || return 1
+  [ -f "$OPSX_STATE_DIR/dispatch.json" ] \
+    && jq -e --arg k "${1##*/}/$3" --arg c "$2" '(.[$k].handed_to // []) | index($c) != null' "$OPSX_STATE_DIR/dispatch.json" >/dev/null 2>&1 \
+    && return 1
+  printf '分支推出 %s，pane 的卡是 %s' "$2" "$3"
+}
 # 第一個 kind: 行冒號後的空白剝掉、其餘照原樣（含 \r、尾端空白）；最後一行沒有換行時印出來也不帶換行，跟 sed 一樣
 st_card_kind() {
   local line eol

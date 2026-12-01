@@ -42,6 +42,13 @@ out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "修正這個 bug")")"; rea
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "/opsx-workflow:babysit 看一下 MR")")"; reason "$out" | grep -q '平行流程：babysit' || fail "router: 帶前綴的平行流程關鍵詞: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "/opsx-workflow:pickup")")"; reason "$out" | grep -q '平行流程：pickup' || fail "router: 帶前綴、後面沒有空白: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "為什麼 Foo::pause() 和 EventBus::dispatch 沒被呼叫")")"; reason "$out" | grep -q '平行流程' && fail "router: 程式碼裡的 ::kw 不該進平行流程: $(reason "$out")"
+# status-router-check：背景通知內文有關鍵字不觸發平行流程與 tdd；使用者打的照舊觸發
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "<task-notification>agent reflect done</task-notification>")")"
+reason "$out" | grep -q '平行流程' && fail "router: 背景通知不觸發平行流程: $(reason "$out")"
+case "$(reason "$out")" in "opsx："*) ;; *) fail "router: 背景通知照一般階段注入: $(reason "$out")" ;; esac
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "  <task-notification>tdd 跑完</task-notification>")")"
+reason "$out" | grep -q 'opsx：tdd' && fail "router: 背景通知不觸發 tdd: $(reason "$out")"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"; reason "$out" | grep -q '平行流程：reflect' || fail "router: 使用者打 reflect 照舊觸發: $(reason "$out")"
 printf '## 1. x\n\n- [x] 1.1 a\n- [x] 1.2 b\n' > "$C/tasks.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'tests 不是 green' || fail "router: 全勾但沒 tests: $(reason "$out")"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
@@ -1632,6 +1639,7 @@ kg() { decision "$(run_hook opsx-grant-gate.sh "$(j "$1" Bash "$(cmdj 'glab mr c
 r="$(rt "$KW")"
 case "$r" in "opsx："*"· eval-core"*) ;; *) fail "card: worktree 名是卡、branch 第二段不是 → 對到 worktree 的卡: $r" ;; esac
 case "$r" in *core-pr*) fail "card: 不該用 branch 第二段 core-pr: $r" ;; esac
+case "$r" in *分支推出*) fail "router: 分支卡不是卡時不警告: $r" ;; esac
 mkdir -p "$KW/hooks"
 r="$(rt "$KW/hooks")"; case "$r" in "opsx："*"· eval-core"*) ;; *) fail "card: cwd 在 worktree 子目錄: $r" ;; esac
 printf '{"Cards/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -1640,6 +1648,13 @@ git -C "$KW" checkout -q feat/other-card/mikaela
 printf '{"Cards/eval-core":{"mode":"autopilot","grants":[]},"Cards/other-card":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 # feature session 的形狀：worktree 名是一張卡，branch 已切到另一張卡
 r="$(rt "$KW")"; case "$r" in "opsx："*"· other-card"*) ;; *) fail "card: worktree 與 branch 指向不同卡 → 聽 branch: $r" ;; esac
+# status-router-check：router 在那一行加警告；commit 閘門擋下並寫兩個卡名
+case "$r" in *"分支推出 other-card"*"pane 的卡是 eval-core"*) ;; *) fail "router: 分支與 pane 的卡不同要警告: $r" ;; esac
+printf 'prs: []\n' > "$K/openspec/workplan.yaml"; printf '## 1. x\n\n- [x] 1.1 a\n' > "$K/openspec/changes/other-card/tasks.md"
+out="$(run_hook openspec-commit-gate.sh "$(j "$KW" Bash "$(cmdj 'git commit -m "feat: x"')")")"
+assert_eq "$(decision "$out")" deny "commit: 分支卡與 pane 卡不同要擋"
+reason "$out" | grep -q '分支推出 other-card，pane 的卡是 eval-core' || fail "commit: deny 要寫兩個卡名: $(reason "$out")"
+rm "$K/openspec/workplan.yaml" "$K/openspec/changes/other-card/tasks.md"
 assert_eq "$(kg "$KW")" deny "card: 授權閘門取兩張卡裡受管的那個（worktree autopilot、branch interactive）"
 printf '{"Cards/eval-core":{"mode":"interactive","grants":[]},"Cards/other-card":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 assert_eq "$(kg "$KW")" deny "card: 授權閘門取兩張卡裡受管的那個（worktree interactive、branch autopilot）"

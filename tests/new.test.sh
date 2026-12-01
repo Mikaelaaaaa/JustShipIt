@@ -253,6 +253,12 @@ assert_eq "$(cat "$A/openspec/changes/$out/attachments/shot.png")" png-bytes
 assert_grep '^- attachments/shot.png$' "$A/openspec/changes/$out/inbox.md"
 # agent 沒給 repo：進待分類，來源一樣
 out="$(cd "$W" && opsx new --name no-repo --kind-of-work planned -- 沒指定 repo)"; assert_grep '^source: agent:foo$' "$OPSX_STATE_DIR/unfiled/$out.md"
+# status-router-check：分支推出的卡跟 pane 的卡不同時在 stderr 警告，來源照用分支卡
+mkdir -p "$A/openspec/changes/pa" "$A/openspec/changes/pb"
+git -C "$A" worktree add -q -b feat/pb/x "$A/.claude/worktrees/pa" || fail "worktree pa 建不起來"
+out="$(cd "$A/.claude/worktrees/pa" && opsx new --name branch-swap --type 功能 --kind-of-work planned --repo "$A" -- 分支被換掉時開的卡 2>"$FX/swap.err")"; assert_eq "$?" 0 "分支換掉的 new: $out $(cat "$FX/swap.err")"
+grep -q '分支推出 pb，pane 的卡是 pa' "$FX/swap.err" || fail "stderr 要警告兩個卡名：$(cat "$FX/swap.err")"
+assert_eq "$(src "$out")" agent:pb "來源照用分支卡"
 # 不合格的 --source：退出非零、stderr 含該值、什麼都不寫
 before="$(snap)"; ub="$(find "$OPSX_STATE_DIR/unfiled" | sort)"
 err="$(opsx new --name x --source robot --repo "$A" -- x 2>&1 >/dev/null)"; assert_eq "$?" 2 "robot: $err"

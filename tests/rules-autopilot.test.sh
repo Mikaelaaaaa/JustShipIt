@@ -50,6 +50,11 @@ has "$r" ' · Bash 會被 dontAsk 拒的寫法'
 gone "$r" ' ·Bash'
 # 新增的是 ' · ' 段，不是另一行
 case "$r" in *$'\n'*) fail "rule_autopilot 要維持單行" ;; esac
+# status-router-check：dontAsk 那段補會被拒的寫法，原本的照舊在（Scenario Outline，正例）
+for w in '`>`／`>>` 重導向寫檔' '`;` 串接' '`rm`' 'heredoc 追加寫檔' '`VAR=… 指令` 前綴賦值' 'for / while（不寫迴圈）'; do
+  has "$r" "$w"
+done
+grep -q '這串是手寫的' "$OPSX_ROOT/bin/lib/rules.sh" || fail "rules.sh 頂端要寫明 dontAsk 清單是手寫的"
 
 # Scenario：沒有 tests/run.sh 的 repo 不注入 bash tests/run.sh
 N="$(mk_repo NoRunner)"

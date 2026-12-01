@@ -267,6 +267,9 @@ if [ "$nc_in_msg" = 1 ]; then
   ctx PreToolUse "opsx：[no-change] 逃生口放行，記在 $OPSX_STATE_DIR/bypass.log"; exit 0
 fi
 
+if conflict="$(card_conflict)"; then
+  deny "opsx commit 閘門：${conflict}，這個 commit 會進錯卡的分支。把 worktree 切回 pane 的卡的分支，或到那張卡自己的 worktree commit。"
+fi
 d="$(card_dir)"
 if [ -z "$d" ]; then
   deny "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"

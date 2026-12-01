@@ -53,14 +53,23 @@ if [ -n "$card" ] && [ -f "$card/inbox.md" ]; then
   if [ "$notes" -gt 0 ]; then rule=" · 派工指示 $notes 條 · Read $card/inbox.md ## 派工指示 · 跟 D 衝突開 gate$rule"; fi
 fi
 
+if conflict="$(card_conflict)"; then
+  rule=" · 注意：${conflict}，狀態與 commit 會被擋；先把 worktree 切回 pane 的卡的分支，或 opsx status 帶 --change$rule"
+fi
+
+# 背景通知的內文不是使用者在叫某個流程，不比平行流程與 tdd 關鍵字
+notice=0
+case "${prompt#"${prompt%%[![:space:]]*}"}" in "<task-notification>"*) notice=1 ;; esac
 pkw=""
-for kw in babysit pickup pause forensics correct reflect audit deepen dispatch; do
-  case " $lower " in *"/$kw "*|*" $kw "*|*"/$kw"*|*"/opsx-workflow:$kw"*) pkw="$kw"; break ;; esac
-done
-case "$prompt" in
-  *反思*) pkw="${pkw:-reflect}" ;;
-  *糾正*) pkw="${pkw:-correct}" ;;
-esac
+if [ "$notice" = 0 ]; then
+  for kw in babysit pickup pause forensics correct reflect audit deepen dispatch; do
+    case " $lower " in *"/$kw "*|*" $kw "*|*"/$kw"*|*"/opsx-workflow:$kw"*) pkw="$kw"; break ;; esac
+  done
+  case "$prompt" in
+    *反思*) pkw="${pkw:-reflect}" ;;
+    *糾正*) pkw="${pkw:-correct}" ;;
+  esac
+fi
 if [ -n "$pkw" ]; then
   ctx "$ev" "opsx 平行流程：$pkw · Read $OPSX_ROOT/skills/$pkw/SKILL.md；做完下一次 prompt 重讀主流程狀態$rule"; exit 0
 fi
@@ -69,7 +78,7 @@ if [ -n "$card" ]; then stage="$(card_stage)"
 else
   stage="$(active_changes "$top" | awk 'END { printf "explore · 沒有對到卡 · 未封存 %d 張 · 新工作先建殼 · skills/explore/SKILL.md", NR }')"
 fi
-case " $lower " in *" tdd "*|*"/tdd"*|*"tdd "*)
+[ "$notice" = 1 ] || case " $lower " in *" tdd "*|*"/tdd"*|*"tdd "*)
   ctx "$ev" "opsx：tdd · ${slug:-?} · 只做 apply 骨架 3b（照 tasks.md 的 驗收 / 測試 兩行寫測試含邊界，跑一次確認紅，不單獨 commit，測試留在工作區，之後跟實作同進該 change 的一個 commit），寫完停，不實作 · Read skills/apply/SKILL.md · skills/tdd/SKILL.md$rule"; exit 0 ;;
 esac
 ctx "$ev" "opsx：$stage$rule"

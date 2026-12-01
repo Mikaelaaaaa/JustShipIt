@@ -10,7 +10,7 @@ opsx_check() {
   [ -n "$top" ] || die "check: 不在 git repo 裡"
   local dir="$top/openspec/changes/$1"
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
-  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1")"; cand="$(check_blast "$top" "$dir")"
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
   [ -z "$cand" ] || printf '%s\n' "$cand"
   [ -z "$out$gherkin" ] && return 0
@@ -158,8 +158,14 @@ check_explore() { # <卡目錄>：explore.md 不存在什麼都不印；存在�
 # 也會對只被自己測試引用的檔誤報，成不成立由 review 判斷。只在 opsx check 跑，stage 與 hook 不跑。
 check_blast() { # <top> <卡目錄>
   grep -qE '^- 3 影響範圍[：:][ 	]*skip[：:]' "$2/explore.md" 2>/dev/null || return 0
-  local changed f hits
-  changed="$(git -C "$1" diff --name-only main...HEAD)" || die "check: git diff main...HEAD 失敗，無法對照影響範圍"
+  local changed f hits base=main remote
+  # 比主要 remote 的 main，跟 review、babysit 一樣：落後的本地 main 會把別人已合的檔算進來。這裡不 fetch（check 不打網路）；
+  # repo 沒有任何 remote 時沒有別的 main 可比，用本地 main
+  if [ -n "$(git -C "$1" remote)" ]; then
+    remote="$(primary_remote "$1")"; base="$remote/main"
+    git -C "$1" rev-parse -q --verify "refs/remotes/$base" >/dev/null || die "check: 找不到 ${base}，先 git fetch ${remote} main"
+  fi
+  changed="$(git -C "$1" diff --name-only "$base...HEAD")" || die "check: git diff $base...HEAD 失敗，無法對照影響範圍"
   while IFS= read -r f; do
     [ -n "$f" ] && [ -f "$1/$f" ] || continue
     hits="$(git -C "$1" grep -lF -- "$(basename "$f")" -- . ":!$f" ":!openspec" | paste -sd, -)"
