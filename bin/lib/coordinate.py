@@ -1235,12 +1235,14 @@ class Round:
 
     def dead_reason(self, c):
         """這輪畫面說 pane 死掉的原因，沒死或不該由這裡重派回 None；順便維護停在空提示的起算時刻 _empty_prompt。
-        只管 autopilot 單卡（revivable）；有 open gate、等背景工作、這輪剛叫醒（woken）的不算。"""
+        只管 autopilot 單卡（revivable）；有 open gate、等背景工作、這輪剛叫醒（woken）的不算。
+        revive 刻意不動的 drive 交回人、MR 卡住的卡這裡也不動。"""
         d, key = c["dispatch"], card_key(c)
         pane = d.get("pane")
         kind = self.screens[pane] if pane in self.screens else None
         eligible = (kind is not None and revivable(d) and not c["open_gates"] and c["hold"] != "等背景工作"
-                    and pane not in self.woken)
+                    and pane not in self.woken and d.get("drive_ended") != "交回人"
+                    and not (c["mr"] and c["mr"].get("stuck")))
         # 等 CI、等別張卡合併的 hold 是在等外面，閒著不算死；只有沒在等任何東西（等協調者）的才算。
         # drive 活著時可能正睡著等下一次輪詢，重派會連它一起停掉，跟 revive 一樣交給 drive
         empty = (kind == "empty_prompt" and c["hold"] == "等協調者" and c["stage"] in EMPTY_PROMPT_STAGES
