@@ -158,7 +158,10 @@ printf '%s\n' '{"type":"user","message":{"content":"\nOPEN_MARKER please"}}' "$L
 # 本地指令行在開場 prompt 之前時略過（D12）
 cp "$FX/head.jsonl" "$FX/local.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":"<command-name>/sandbox</command-name>\n<command-message>sandbox</command-message>"}}' '{"type":"user","message":{"content":"<local-command-stdout>Sandbox enabled</local-command-stdout>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/local.jsonl"
-for f in str arr res multi lead local; do
+# `!` 開場的 bash-input、bash-stdout 行也略過（D14 通則）
+cp "$FX/head.jsonl" "$FX/bang.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<bash-input>ls</bash-input>"}}' '{"type":"user","message":{"content":"<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/bang.jsonl"
+for f in str arr res multi lead local bang; do
   got=$(eval "${match//\"<candidate>\"/\"\$FX/$f.jsonl\"}")
   assert_eq "$got" "OPEN_MARKER please" "比對指令在 $f.jsonl 上只印開場 prompt 的第一行（${match}）"
 done
@@ -174,6 +177,7 @@ OPEN="$FX/open-cond"
 grep -F 'When Read cannot open the transcript' "$S1" > "$OPEN"
 assert_grep 'too large' "$OPEN"
 assert_grep 'permission' "$OPEN"
+assert_grep 'does not exist' "$OPEN"
 # gate 問題涵蓋檔案不存在，已確認寫得出來（D11）
 assert_grep '^問題: transcript 太大、權限被拒或檔案不存在' "$S1"
 assert_grep '檔案不存在時寫「檔案不存在」' "$S1"
