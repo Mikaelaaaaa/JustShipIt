@@ -21,7 +21,7 @@ assert_grep 'needs: run' "$S1"
 assert_grep 'by: coordinator' "$S1"
 assert_grep 'type: decision' "$S1"
 assert_grep 'jq ' "$S1"
-assert_grep 'Read refuses' "$S1"
+assert_grep 'When Read cannot open the transcript' "$S1"
 assert_grep 'When Read can open it, pass that file to the reviewers' "$S1"
 assert_grep "card's \`gates.md\`" "$S1"
 # 輸出檔寫成展開後的絕對路徑：跑指令的人（協調者或使用者終端機）跟讀檔的 pane 的 $TMPDIR 可能不同
@@ -94,5 +94,94 @@ assert_grep '\[result error\] 000' "$out"
 assert_not_grep 'TAIL_MARKER' "$out"
 assert_not_grep 'THINK_MARKER' "$out"
 assert_not_grep '"system"' "$out"
+
+# 驗收：slug 把所有非英數字元換成 -（正例）；slug 不再只換 / 和 .（反例）
+assert_grep 'each character that is not an ASCII letter or digit changed to `-`' "$H"
+assert_grep '`/Users/you/my_proj` is `-Users-you-my-proj`' "$H"
+assert_not_grep 'each `/` and `.` changed to `-`' "$H"
+assert_not_grep 'each `/` and `.` changed to `-`' "$S1"
+P1="$FX/pickup-step1"
+grep -F '1. Locate the prior trail.' "$OPSX_ROOT/skills/pickup/SKILL.md" > "$P1"
+[ -s "$P1" ] || fail "pickup 沒有步 1「Locate the prior trail」"
+assert_not_grep 'each `/` and `.` changed to `-`' "$P1"
+slug() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
+assert_eq "$(slug /Users/you/proj)" "-Users-you-proj"
+assert_eq "$(slug /Users/mikaela_lin/code/sandbox/opsx-workflow)" "-Users-mikaela-lin-code-sandbox-opsx-workflow"
+assert_eq "$(slug /Users/a/repo/.claude/worktrees/x)" "-Users-a-repo--claude-worktrees-x"
+assert_eq "$(slug '/Users/a/my proj')" "-Users-a-my-proj"
+
+# 驗收：用 session id 找檔（正例）；session id 找不到才比對第一個 user 行（反例）
+assert_grep 'CLAUDE_CODE_SESSION_ID' "$S1"
+sid_line=$(grep -n 'CLAUDE_CODE_SESSION_ID' "$S1" | head -1 | cut -d: -f1)
+ls_line=$(grep -n 'ls -t' "$S1" | head -1 | cut -d: -f1)
+[ "$sid_line" -lt "$ls_line" ] || fail "session id 找檔（第 $sid_line 行）要寫在 ls -t（第 $ls_line 行）之前"
+assert_grep 'Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not exist' "$S1"
+assert_not_grep 'read the first JSONL line' "$S1"
+assert_not_grep 'message.content\[0\].text' "$S1"
+
+# session id 路徑寫成 ls 指令：Read 不展開環境變數
+assert_grep 'ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/$CLAUDE_CODE_SESSION_ID.jsonl"' "$S1"
+assert_not_grep 'after a resume moved the session' "$S1"
+
+# 驗收：比對開場 prompt 的 jq 指令取得到字串與區塊兩種 content；開頭的 caveat 行、多行 prompt、後面的 user 行都不影響
+match=$(grep '^jq -r -R ' "$S1" | head -1)
+[ -n "$match" ] || fail "§1 找不到 jq -r -R 開頭的比對指令"
+case "$match" in *'"<candidate>" | head -1') ;; *) fail "比對指令要以 \"<candidate>\" | head -1 結尾：$match";; esac
+assert_grep 'isMeta' "$S1"
+assert_not_grep "contains the conversation's opening user prompt" "$S1"
+assert_grep 'first line of the opening prompt' "$S1"
+# 驗收：多個候選印出同一行時取最新的那個（D7）
+TIE="$FX/tie"
+grep -F 'first line of the opening prompt' "$S1" > "$TIE"
+assert_grep 'several candidates print the same line' "$TIE"
+assert_grep 'newest' "$TIE"
+# slash command 開場拿指令名比（D10）
+assert_grep "compare the command's name" "$TIE"
+printf '%s\n' \
+  '{"type":"last-prompt","lastPrompt":"x"}' \
+  '{"type":"mode","mode":"default"}' \
+  '{"type":"user"}' \
+  '{"type":"us' \
+  '{"type":"user","isMeta":true,"message":{"content":"<local-command-caveat>CAVEAT_MARKER</local-command-caveat>"}}' > "$FX/head.jsonl"
+LATER='{"type":"user","message":{"content":"LATER_MARKER"}}'
+cp "$FX/head.jsonl" "$FX/str.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/str.jsonl"
+cp "$FX/head.jsonl" "$FX/arr.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"text","text":"OPEN_MARKER please"}]}}' "$LATER" >> "$FX/arr.jsonl"
+cp "$FX/head.jsonl" "$FX/res.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","content":"r"},{"type":"text","text":"OPEN_MARKER please"}]}}' "$LATER" >> "$FX/res.jsonl"
+cp "$FX/head.jsonl" "$FX/multi.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"OPEN_MARKER please\nSECOND_LINE"}}' "$LATER" >> "$FX/multi.jsonl"
+# 開場以換行開頭仍印出第一行文字（D9）
+cp "$FX/head.jsonl" "$FX/lead.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"\nOPEN_MARKER please"}}' "$LATER" >> "$FX/lead.jsonl"
+# 本地指令行在開場 prompt 之前時略過（D12）
+cp "$FX/head.jsonl" "$FX/local.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<command-name>/sandbox</command-name>\n<command-message>sandbox</command-message>"}}' '{"type":"user","message":{"content":"<local-command-stdout>Sandbox enabled</local-command-stdout>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/local.jsonl"
+# `!` 開場的 bash-input、bash-stdout 行也略過（D14 通則）
+cp "$FX/head.jsonl" "$FX/bang.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<bash-input>ls</bash-input>"}}' '{"type":"user","message":{"content":"<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/bang.jsonl"
+for f in str arr res multi lead local bang; do
+  got=$(eval "${match//\"<candidate>\"/\"\$FX/$f.jsonl\"}")
+  assert_eq "$got" "OPEN_MARKER please" "比對指令在 $f.jsonl 上只印開場 prompt 的第一行（${match}）"
+done
+# slash command 開場不被略過，印出 <command-message> 那行
+cp "$FX/head.jsonl" "$FX/slash.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<command-message>opsx-workflow:apply</command-message>\n<command-name>/opsx-workflow:apply</command-name>"}}' "$LATER" >> "$FX/slash.jsonl"
+got=$(eval "${match//\"<candidate>\"/\"\$FX/slash.jsonl\"}")
+assert_eq "$got" "<command-message>opsx-workflow:apply</command-message>" "slash command 開場要印出 <command-message> 行"
+assert_grep 'local commands' "$S1"
+
+# 驗收：Read 因任何原因打不開都開抽取 gate（正例）；不只在檔太大時才開 gate（反例）
+OPEN="$FX/open-cond"
+grep -F 'When Read cannot open the transcript' "$S1" > "$OPEN"
+assert_grep 'too large' "$OPEN"
+assert_grep 'permission' "$OPEN"
+assert_grep 'does not exist' "$OPEN"
+# gate 問題涵蓋檔案不存在，已確認寫得出來（D11）
+assert_grep '^問題: transcript 太大、權限被拒或檔案不存在' "$S1"
+assert_grep '檔案不存在時寫「檔案不存在」' "$S1"
+assert_not_grep 'When Read refuses the transcript because it is too large' "$S1"
+assert_grep 'the command fails' "$FB"
 
 echo "ok: reflect transcript source"
