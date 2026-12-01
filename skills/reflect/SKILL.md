@@ -31,10 +31,10 @@ ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl "${CLAUDE_CO
 That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. A transcript opens with data lines such as `last-prompt` and `mode`, and with meta user lines such as `<local-command-caveat>`, so for each candidate print the first line of its first real user message, whether its content is a string or an array of blocks:
 
 ```bash
-jq -r -R 'fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | select(. != "")' "<candidate>" | head -1
+jq -r -R 'fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | sub("^\\s+";"") | select(. != "")' "<candidate>" | head -1
 ```
 
-Take the file whose printed line is the first line of the opening prompt. A session opened with a slash command prints `<command-message>` and the command's name instead of what was typed. When several candidates print the same line, take the one `ls -t` listed first, the newest. When Read can open it, pass that file to the reviewers.
+Take the file whose printed line is the first line of the opening prompt. A session opened with a slash command prints `<command-message>` and the command's name instead of what was typed, so compare the command's name. When several candidates print the same line, take the one `ls -t` listed first, the newest. When Read can open it, pass that file to the reviewers.
 
 When Read cannot open the transcript, whether it is too large or the permission is denied, extract it mechanically first: the command below keeps the text, each tool call's name and a trimmed input, and a trimmed head of each tool result, which the reviewers need to tell which skills the session used. The 400- and 300-character cuts are enough for the reviewers to see which skill or tool ran and whether it failed. Thinking blocks are dropped, because they are often longer than the conversation itself and would push the extracted file past the 2 MB limit below. Lines that are not valid JSON, such as a half line left by a killed session, are skipped. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Fill in every placeholder (`<path>`, `<session>`, `<size>` and `<absolute tmp dir>`) before you write the gate or the script. `<absolute tmp dir>` is the absolute value of your own `$TMPDIR` (for example `/tmp/claude-502`): whoever runs the command may have a different `$TMPDIR`, and you read back exactly that path.
 
@@ -46,8 +46,8 @@ type: decision
 status: open
 needs: run
 by: coordinator
-問題: transcript 太大或權限被拒，Read 打不開，照建議抽出對話內容嗎？跑完把指令輸出（含 EXTRACT_OK）貼進回答
-已確認: transcript 在 <path>，<size> bytes
+問題: transcript 太大、權限被拒或檔案不存在，Read 打不開，照建議抽出對話內容嗎？跑完把指令輸出（含 EXTRACT_OK）貼進回答
+已確認: transcript 在 <path>，<size> bytes（檔案不存在時寫「檔案不存在」）
 選項: 照建議跑抽取 (Recommended) | 不跑，改用被審 agent 自述摘要
 建議: jq -c -R 'fromjson? | select(.type=="user" or .type=="assistant") | {t: .type, c: ((.message.content // "") | if type=="string" then . else ([.[] | if .type=="text" then .text elif .type=="tool_use" then "[tool] \(.name) \(.input | tostring | .[0:400])" elif .type=="tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | tostring | .[0:300])" else empty end] | join("\n")) end)} | select(.c != "")' "<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRACT_OK
 風險: 抽出的檔超過 2 MB 時不讀，改用自述摘要

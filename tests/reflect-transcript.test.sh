@@ -135,6 +135,8 @@ TIE="$FX/tie"
 grep -F 'first line of the opening prompt' "$S1" > "$TIE"
 assert_grep 'several candidates print the same line' "$TIE"
 assert_grep 'newest' "$TIE"
+# slash command 開場拿指令名比（D10）
+assert_grep "compare the command's name" "$TIE"
 printf '%s\n' \
   '{"type":"last-prompt","lastPrompt":"x"}' \
   '{"type":"mode","mode":"default"}' \
@@ -150,7 +152,10 @@ cp "$FX/head.jsonl" "$FX/res.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","content":"r"},{"type":"text","text":"OPEN_MARKER please"}]}}' "$LATER" >> "$FX/res.jsonl"
 cp "$FX/head.jsonl" "$FX/multi.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":"OPEN_MARKER please\nSECOND_LINE"}}' "$LATER" >> "$FX/multi.jsonl"
-for f in str arr res multi; do
+# 開場以換行開頭仍印出第一行文字（D9）
+cp "$FX/head.jsonl" "$FX/lead.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"\nOPEN_MARKER please"}}' "$LATER" >> "$FX/lead.jsonl"
+for f in str arr res multi lead; do
   got=$(eval "${match//\"<candidate>\"/\"\$FX/$f.jsonl\"}")
   assert_eq "$got" "OPEN_MARKER please" "比對指令在 $f.jsonl 上只印開場 prompt 的第一行（${match}）"
 done
@@ -160,6 +165,9 @@ OPEN="$FX/open-cond"
 grep -F 'When Read cannot open the transcript' "$S1" > "$OPEN"
 assert_grep 'too large' "$OPEN"
 assert_grep 'permission' "$OPEN"
+# gate 問題涵蓋檔案不存在，已確認寫得出來（D11）
+assert_grep '^問題: transcript 太大、權限被拒或檔案不存在' "$S1"
+assert_grep '檔案不存在時寫「檔案不存在」' "$S1"
 assert_not_grep 'When Read refuses the transcript because it is too large' "$S1"
 assert_grep 'the command fails' "$FB"
 
