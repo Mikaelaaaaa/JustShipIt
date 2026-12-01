@@ -491,7 +491,9 @@ class Handler(BaseHTTPRequestHandler):
     cfg: Config  # 由 serve() 設
 
     def log_request(self, code="-", size="-"):  # noqa: D102 - 不把 query 裡的 token 印進 log
-        sys.stderr.write("%s %s %d\n" % (self.command, self.path.split("?")[0], int(code)))
+        # 第一行讀不懂（400）或太長（414）時，標準庫在設 path 之前就回錯，command 是 None 或空字串
+        path = self.path.split("?")[0] if hasattr(self, "path") else "-"
+        sys.stderr.write("%s %s %d\n" % (self.command or "-", path, int(code)))
 
     def log_message(self, fmt, *args):  # noqa: D102 - send_error 之後還會走 log_request 記狀態碼，這裡不另寫一行
         pass

@@ -220,13 +220,14 @@ out="$(OPSX_BOARD_PORT="$port4" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "stop --board 殺了 pid 檔裡的無關程式（pid ${stray}）"
 assert_no_file "$OPSX_STATE_DIR/board-$port4.pid"
 case "$out" in *"沒有 kill pid $stray"*) ;; *) fail "stop --board 要說沒有 kill pid ${stray}：$out";; esac
-# --- stop --board：本 port 的 server 在跑，但 pid 檔被改成別的程式 → 那支程式不殺 ---
+# --- stop --board：本 port 的 server 在跑，但 pid 檔被改成別的程式 → 停 port 上那支（跟 open-board 同一規則），pid 檔那支不殺 ---
 printf '%s\n' "$stray" > "$pidf3"
 out="$(OPSX_BOARD_PORT="$port3" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "pid 不符時 stop --board 殺了無關程式（pid ${stray}）"
+kill -0 "$pidC" 2>/dev/null && fail "pid 不符時 stop --board 要停 port 上的看板 server（pid ${pidC}）：$out"
 assert_no_file "$pidf3"
-case "$out" in *"port 上的看板 server 是 pid ${pidC}，不是 pid 檔的 ${stray}，沒有 kill"*) ;; *) fail "pid 不符時要說 port 上的看板是 pid ${pidC}（design D15）：$out";; esac
-kill "$stray" "$pidC"
+case "$out" in *"pid ${pidC}"*"已 kill"*) ;; *) fail "pid 不符時要說停了 port 上的 pid ${pidC}：$out";; esac
+kill "$stray"
 # --- stop --board：port 上有程式接連線但 healthz 逾時沒回 → 不殺、pid 檔留著（design D10）---
 port9=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 mute="$(python3 -I -c '
@@ -281,11 +282,11 @@ sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "空回應時 stop --board 不�
 assert_file "$OPSX_STATE_DIR/board-$port11.pid"
 case "$out" in *"healthz 沒回應，沒有 kill pid $stray"*) ;; *) fail "空回應時 stop --board 要說 healthz 沒回應：$out";; esac
 kill "$hangup"; rm -f "$OPSX_STATE_DIR/board-$port11.pid"
-# --- stop --board 的身分判讀：healthz 的 pid 只是 pid 檔號碼的延長、或 app 不是 opsx-board，都不殺 ---
+# --- stop --board 的身分判讀：healthz 回的 pid 跟 pid 檔不同時停回 healthz 的那支、pid 檔那支不殺；app 不是 opsx-board 都不殺 ---
 cat > "$FX/fakehealth.py" <<'PY'
-import sys
+import os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
-body = ('{"ok": true, "app": "%s", "pid": %s}' % (sys.argv[2], sys.argv[3])).encode()
+body = ('{"ok": true, "app": "%s", "pid": %s}' % (sys.argv[2], os.getpid() if sys.argv[3] == "self" else sys.argv[3])).encode()
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -294,12 +295,41 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 port12=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
-fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board "${stray}7" >/dev/null 2>&1 & echo $!)"
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board self >/dev/null 2>&1 & echo $!)"
 echo "$fake" > "$FX/kill-fake.pid"
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
 printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port12.pid"
-out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 前綴: $out"
-sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 回 ${stray}7 時不該 kill pid ${stray}"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 回 ${fake} 時不該 kill pid 檔的 ${stray}"
+kill -0 "$fake" 2>/dev/null && fail "healthz 回 ${fake} 時要 kill 它：$out"
+assert_no_file "$OPSX_STATE_DIR/board-$port12.pid"
+# 沒有 pid 檔：port 上有看板 server 照樣停
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board self >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 沒有 pid 檔: $out"
+sleep 0.3; kill -0 "$fake" 2>/dev/null && fail "沒有 pid 檔、port 上有看板 server 時要 kill 它：$out"
+# kill 失敗、pid 已經不在：說在 kill 之前已經結束，刪 pid 檔，退出 0
+dead="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board "$dead" >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+printf '%s\n' "$dead" > "$OPSX_STATE_DIR/board-$port12.pid"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "kill 前已結束: $out"
+case "$out" in *"在 kill 之前已經結束"*) ;; *) fail "kill 前已結束要說明：$out";; esac
+case "$out" in *"已 kill"*) fail "kill 失敗不能說已 kill：$out";; esac
+assert_no_file "$OPSX_STATE_DIR/board-$port12.pid"
+kill "$fake"
+# kill 失敗、pid 還在（沒有權限）：說 kill pid 失敗，pid 檔留著，退出 1
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board 1 >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+printf '1\n' > "$OPSX_STATE_DIR/board-$port12.pid"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 1 "kill 不掉要退出 1: $out"
+case "$out" in *"kill pid 1 失敗"*) ;; *) fail "kill 不掉要說 kill pid 失敗：$out";; esac
+case "$out" in *"已 kill"*) fail "kill 不掉不能說已 kill：$out";; esac
+assert_file "$OPSX_STATE_DIR/board-$port12.pid"
+rm -f "$OPSX_STATE_DIR/board-$port12.pid"
 kill "$fake"
 port13=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 fake="$(python3 -I "$FX/fakehealth.py" "$port13" other "$stray" >/dev/null 2>&1 & echo $!)"

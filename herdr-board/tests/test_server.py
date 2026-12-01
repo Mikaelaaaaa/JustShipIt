@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1497,6 +1498,41 @@ class ArchiveWhileCoordinatorRunsTest(unittest.TestCase):
         status, body = call(self.base, "/api/archive", self.token, {"slug": "ok", "repo": str(self.repo)})
         self.assertEqual(status, 200, body)
         self.assertEqual(self.log.read_text().strip(), "archive ok -y")
+
+
+class BadRequestLineTest(unittest.TestCase):
+    """壞掉的請求第一行：回 400 / 414，log 照樣記一行、路徑欄是 -，server 照常回 healthz。stderr 寫進檔才讀得到 log。"""
+
+    def test_bad_request_line_is_logged_and_server_keeps_serving(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="opsx-server-bad."))
+        (tmp / "state").mkdir()
+        fixture = tmp / "collect.json"
+        fixture.write_text(json.dumps({"generated_at": "t", "scopes": [], "cards": [], "unmatched_agents": [], "errors": []}))
+        err_path = tmp / "server.err"
+        env = dict(os.environ, HERDR_ENV="1", OPSX_STATE_DIR=str(tmp / "state"))
+        with err_path.open("w") as err:
+            proc = subprocess.Popen([sys.executable, "-I", str(SERVER), "--port", "0", "--collect", str(fixture)],
+                                    stdout=subprocess.PIPE, stderr=err, env=env, text=True)
+            try:
+                port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", proc.stdout.readline()).group(1))
+                for first, code in (("GARBAGE", 400), ("a" * 70000, 414)):
+                    # 讀不懂的第一行沒有版本，標準庫照 HTTP/0.9 只回錯誤頁、不帶狀態列，所以從整個回應找狀態碼
+                    with socket.create_connection(("127.0.0.1", port), timeout=5) as s, s.makefile("rb") as f:
+                        s.sendall((first + "\r\n\r\n").encode())
+                        resp = f.read().decode("latin-1")
+                    self.assertIn("Error code: %d" % code, resp)
+                with urllib.request.urlopen("http://127.0.0.1:%d/healthz" % port, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(json.load(r)["pid"], proc.pid)
+            finally:
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+        log = err_path.read_text()
+        self.assertNotIn("AttributeError", log)
+        self.assertRegex(log, r"(?m)^- - 400$")
+        self.assertRegex(log, r"(?m)^- - 414$")
+        shutil.rmtree(tmp)
 
 
 if __name__ == "__main__":
