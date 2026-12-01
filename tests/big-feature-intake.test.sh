@@ -110,4 +110,12 @@ done
 printf '%s\n' "$S4" | grep -qF -- '--attach' || fail "第 4 步要用 opsx new --attach 把匯出檔帶進總說明卡"
 printf '%s\n' "$S3" | grep -qF '附件路徑與版本' || fail "第 3 步要寫各殼 ## 來源 寫附件路徑與版本"
 has "$WHEN" 'attachments/' "work-split 分流句"
+
+# --- 邏輯表 r3（D21–D24） ---
+printf '%s\n' "$S4" | grep -qF '算已開，重跑不再對它跑 `opsx new`' || fail "第 4 步：殼已建但沒掛進 workplan 要算已開（D21）"
+printf '%s\n' "$S4" | grep -qF '已開但沒掛進 workplan' || fail "第 4 步：要列進報告 ① 的已開但沒掛進 workplan（D21）"
+printf '%s\n' "$S5" | grep -qF '對上才進第 6 步' || fail "第 5 步：依賴對上才進第 6 步（D22）"
+printf '%s\n' "$S5" | grep -qF '改不對就停下、列進報告 ①' || fail "第 5 步：依賴改不對要停下（D22）"
+has "$INTAKE" '只蓋章、不併卡' "intake 段（D23）"
+has "$INTAKE" '最後一張殼合併後才歸檔' "intake 段（D24）"
 echo ok
