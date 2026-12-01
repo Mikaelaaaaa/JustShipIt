@@ -181,4 +181,21 @@ echo agent_not_ready > "$FX/coord-err"
 out="$(OPSX_TEST_COORD_ERR="$FX/coord-err" opsx lead 2>&1)"; [ $? -ne 0 ] || fail "第一句送不進去要非 0：$out"
 case "$out" in *"/opsx-workflow:lead"*w1:pE*|*w1:pE*"/opsx-workflow:lead"*) ;; *) fail "要叫人在 pane w1:pE 打 /opsx-workflow:lead：$out" ;; esac
 
+# --- opsx lead 在背景起 pane 監看（opsx-pane-watch「opsx lead 起 watcher，coordinate 補起」） ---
+# 測試的 watcher 連不上 herdr（lib.sh 的 HERDR_SOCKET_PATH），一起來就記斷線行結束：看到那行就是背景真的起了一個
+WLOG="$OPSX_STATE_DIR/coordinator.log"
+watcher_ran() { # <情境>
+  local n=0; until grep -qF 'pane-watch：herdr 連線斷了' "$WLOG" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  grep -qF 'pane-watch：herdr 連線斷了' "$WLOG" 2>/dev/null || fail "$1：背景沒起 watcher"
+}
+release_pane_watch
+: > "$WLOG"; : > "$OPSX_FAKE_LOG"; rm -f "$OPSX_FAKE_LOG.coordinator-up"
+out="$(opsx lead 2>&1)"; assert_eq "$?" 0 "lead rc：$out"
+assert_grep '^agent start opsx-coordinator ' "$OPSX_FAKE_LOG"
+watcher_ran "協調者沒在跑"
+: > "$WLOG"; : > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"; assert_eq "$?" 0 "已在跑 rc：$out"
+case "$out" in *已在跑*) ;; *) fail "要說協調者已在跑：$out" ;; esac
+watcher_ran "協調者已在跑"
+
 echo ok

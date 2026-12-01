@@ -25,6 +25,7 @@ import drivepid  # noqa: E402
 import gaterule  # noqa: E402
 import jsonfile  # noqa: E402
 import late  # noqa: E402
+import panewatch  # noqa: E402
 import priority  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
@@ -535,6 +536,21 @@ class Round:
         只送到桌面的鍵值帶 DESKTOP_ONLY 前綴：協調者之後在的那輪補送，channel 收下才換成時間；桌面通知一個鍵只發一次。
         herdr 的通知沒有點擊動作，內文要寫去哪裡處理。"""
         self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body)
+
+    def ensure_pane_watch(self):
+        """pane 監看不在跑就在背景起一個（specs/opsx-pane-watch）。判斷靠 pane-watch.lock 拿不拿得到，不看 pid。
+        鎖檔或輸出檔是 symlink 時不起，記 ?? 後照常跑這輪。"""
+        try:
+            if panewatch.running(self.state):
+                return
+            if self.dry:
+                self.log("DRY pane-watch 補起")
+                return
+            panewatch.start(self.state)
+        except safefile.SymlinkRefused as e:
+            self.log("?? pane-watch 起不來：%s" % e)
+            return
+        self.log("ok pane-watch 補起")
 
     def remember_coordinator(self):
         """每輪開頭查一次協調者：在就把它的 Claude session id 記進 coordinator.json（SessionStart hook 憑它把名字掛回換過的 pane），
@@ -2333,6 +2349,7 @@ def one_round(state, dry):
             safefile.write_atomic(failing, r.now.isoformat(timespec="seconds") + "\n")
         return 1
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
+    r.ensure_pane_watch()
     r.remember_coordinator()
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]

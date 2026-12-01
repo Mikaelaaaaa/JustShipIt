@@ -11,6 +11,11 @@ lead_fingerprint() { # <settings> <claude 參數...>
   a="$(printf '%s' "$*" | cksum)" && s="$(cksum < "$settings")" && printf 'args %s\nsettings %s\n' "$a" "$s"
 }
 
+# 協調者開好或已在跑時，背景起 pane 監看（specs/opsx-pane-watch）；已有一個在跑就不起，起不來由 coordinate 下一輪補起
+lead_pane_watch() {
+  "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/panewatch.py" ensure "$OPSX_STATE_DIR" || warn "pane 監看這次沒起來，coordinate 下一輪會補起"
+}
+
 opsx_lead() {
   [ "$#" -le 1 ] || die "lead 只接受一個 repo 路徑，收到：$*"
   [ -n "${HERDR_ENV:-}" ] || die "lead: 不在 herdr pane 裡。先開 herdr，在 herdr pane 裡跑 opsx lead"
@@ -42,12 +47,14 @@ opsx_lead() {
     else
       say "lead: 讀不出 coordinator-settings.json，看不出協調者是不是舊的（${settings}）"
     fi
+    lead_pane_watch
     return 0
   fi
 
   if ! runtime_open --agent "$COORDINATOR_AGENT" --kind claude --workspace-id "$HERDR_WORKSPACE_ID" --cwd "$top" --label "$COORDINATOR_AGENT" \
     -- "${args[@]}"; then
     say "lead: 協調者已在跑（${HERDR_TAKEN_AT}），剛開的 tab 已收掉，不開第二個。herdr agent focus $COORDINATOR_AGENT 切過去"
+    lead_pane_watch
     return 0
   fi
   pane="$RUNTIME_PANE"; tab="$RUNTIME_TAB"
@@ -59,5 +66,6 @@ opsx_lead() {
   got="$(runtime_get --agent "$COORDINATOR_AGENT")" && printf '%s' "$got" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/coordq.py" remember "$OPSX_STATE_DIR" \
     || warn "協調者的 session id 這次沒記下，coordinate 下一輪會補記"
   runtime_focus --agent "$COORDINATOR_AGENT" >/dev/null || warn "焦點切不過去，協調者在 tab ${tab}（pane ${pane}）"
+  lead_pane_watch
   say "lead: 協調者開在 tab ${tab}（pane ${pane}），cwd ${top}"
 }

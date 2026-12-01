@@ -3672,4 +3672,28 @@ rmdir "$AGD/decisions.tsv"
 printf '\xff\xfe\tbad\n' > "$AGD/decisions.tsv"
 ready_round '代決：讀不到（'
 rm -f "$AGD/decisions.tsv" "$MEMO"; printf '{}' > "$DISP"
+
+# --- pane 監看：每輪不在就背景補起，在就不起，--dry 只印（opsx-pane-watch「opsx lead 起 watcher，coordinate 補起」） ---
+# 測試的 watcher 連不上 herdr（lib.sh 的 HERDR_SOCKET_PATH），一起來就記斷線行結束：看到那行就是背景真的起了一個
+watcher_ran() { # <情境>
+  local n=0; until grep -qF 'pane-watch：herdr 連線斷了' "$LOG" || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  grep -qF 'pane-watch：herdr 連線斷了' "$LOG" || fail "$1：背景沒起 watcher：$(cat "$LOG")"
+}
+cards '[]'
+# 一個 watcher 在跑（lib.sh 的持鎖程序）：不起新的
+round || fail "watcher 在跑 rc: $(cat "$FX/out")"
+assert_not_grep 'pane-watch 補起' "$LOG"
+release_pane_watch
+round || fail "沒有 watcher rc: $(cat "$FX/out")"
+assert_grep 'ok pane-watch 補起' "$LOG"
+watcher_ran "沒有 watcher"
+# 上一個 watcher 已結束、鎖檔還在：檔案在不代表有人在跑
+assert_file "$OPSX_STATE_DIR/pane-watch.lock"
+round || fail "留下鎖檔 rc: $(cat "$FX/out")"
+assert_grep 'ok pane-watch 補起' "$LOG"
+watcher_ran "留下鎖檔"
+round --dry || fail "dry rc: $(cat "$FX/out")"
+assert_grep 'DRY pane-watch 補起' "$FX/out"
+sleep 0.5
+assert_not_grep 'pane-watch：herdr 連線斷了' "$LOG"
 echo "coordinate: ok"
