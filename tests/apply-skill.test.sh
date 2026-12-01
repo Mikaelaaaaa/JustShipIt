@@ -289,4 +289,30 @@ has 'same file and the same message, whatever the line' "$TA"
 for k in "the guard tests the repo's CLAUDE.md names" '`git grep -l -F' "the changed file's directory and the directory above it" 'do not guess' '`.yml`' 'whether or not the change also touches source'; do
   has "$k" "$TA"
 done
+
+# --- board-driven-automation/subs/apply-gate-text specs/apply-gates ---
+grep -E '^\| 5 \|' "$SK" > "$FX/apply5"
+grep -E '^\| 8 \|' "$SK" > "$FX/apply8"
+grep -E '^\| 4 \|' "$SK" > "$FX/apply4"
+# Scenario：跑測試的 needs: run gate 欄位齊全；只寫分支名不算寫了 ref
+has 'A `needs: run` gate names the ref as the branch name plus the full 40-character commit sha, and a branch name alone is not a ref' "$FX/apply5"
+has 'the full command' "$FX/apply5"
+has 'the expected number of files, the expected number of cases and the `-t` pattern of the new cases' "$FX/apply5"
+# Scenario：連線字串用變數名指涉；整串連線字串寫進 gates.md
+has '`$TEST_DATABASE_URL` or the env file path' "$FX/apply5"
+has 'never a literal password, token or connection string with credentials, such as a `TEST_DATABASE_URL` with its password in it' "$FX/apply5"
+# Scenario：答覆對得上；答覆少跑一支檔
+has 'check its ref and sha against the gate and the files and cases it ran against the expected ones, and check the task off only when they all match' "$FX/apply5"
+has 'do not check the task off and open the next gate that states the difference' "$FX/apply5"
+has 'compare the files the run actually reached with the files named' "$FX/apply8"
+# Scenario：needs: run gate 要不要加 by: coordinator（Examples 每一列）
+has 'add `by: coordinator` when the command is one the sandbox blocked and one run clears, such as a `git push` or a generator' "$FX/apply5"
+has 'not for a ring3 test that needs the pane relaunched with an env, a step that needs a person to look at a screen or confirm, or dependencies the user installs' "$FX/apply5"
+# Scenario：第 5 列不再寫 needs: run 一律等使用者
+has 'carries `needs: run` without `by: coordinator`' "$FX/apply5"
+# Scenario：找不到產生器指令；產生器跑不了的 gate 不受影響
+has 'That gate has no `建議:` line, so the coordinator does not answer it and it waits for the user.' "$FX/apply4"
+# Scenario：沒有 tests/run.sh 的 repo；被拒後換寫法重試
+has 'Without `tests/run.sh`, write the command in a shape the dontAsk allow list has (`pnpm test`, `pnpm vitest`, `pytest`, `uv run`, `go test`), with no `VAR=…` or `export` in front, except `TEST_DATABASE_URL=` before `pnpm test` or `pnpm vitest`.' "$TA"
+has 'A test command outside that list that dontAsk denies gets a `needs: run` gate; do not retry it in another spelling.' "$TA"
 echo ok
