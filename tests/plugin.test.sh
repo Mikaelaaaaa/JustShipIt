@@ -585,6 +585,52 @@ out="$(OPSX_BOARD_PORT="$port16c" bash "$OPSX_ROOT/herdr-board/scripts/open-boar
 case "$out" in *"opsx 看板：http://127.0.0.1:$port16c/"*) ;; *) fail "接手舊版鎖後要起 server 並印網址：$out";; esac
 [ -d "$lockd" ] && fail "接手的舊版鎖用完要刪掉"
 kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16c.pid")"; rm -f "$OPSX_STATE_DIR/board-$port16c.pid"
+# 拆掉一個空 pid 舊鎖後，重搶時別支剛 mkdir 還沒寫 pid：第二段空 pid 也要等滿寬限，不立刻拆（D29）
+# 假 mkdir 在舊鎖拆掉後第一次被叫時替「別支」建鎖、回失敗，0.5 秒後才寫進活的 pid
+live16d="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16d" > "$FX/kill-live16d.pid"
+mkdir -p "$FX/latemkdir"
+cat > "$FX/latemkdir/mkdir" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd" ] && [ ! -e "$FX/latemkdir/done" ] && [ ! -d "$lockd" ]; then
+  /bin/mkdir "$lockd"; : > "$FX/latemkdir/done"
+  ( sleep 0.5; printf '%s\n' "$live16d" > "$lockd/pid" ) >/dev/null 2>&1 &
+  exit 1
+fi
+exec /bin/mkdir "\$@"
+SH
+chmod +x "$FX/latemkdir/mkdir"
+mkdir "$lockd"
+port16d="$(free_port)"
+err="$(PATH="$FX/latemkdir:$PATH" OPSX_BOARD_PORT="$port16d" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16d.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16d.pid")"
+assert_eq "$rc" 1 "拆舊鎖後別支剛搶到、還沒寫 pid 的鎖不該立刻拆: $err"
+case "$err" in *"被 pid $live16d 拿著"*) ;; *) fail "stderr 要寫出別支的 pid ${live16d}：$err";; esac
+assert_eq "$(/bin/cat "$lockd/pid" 2>/dev/null)" "$live16d" "別支的新鎖要留著"
+kill "$live16d"; rm -f "$lockd/pid"; rmdir "$lockd"
+# 兩支同時判死同一個持有者：這支重讀 pid 確認後、拆鎖前，另一支已拆掉舊鎖並建好自己的新鎖寫進活的 pid，這支不能拆掉它（D23）
+# 假 cat 在第二次讀鎖的 pid（拆前重讀）印出死掉的 pid 之後，替「另一支」換成新鎖
+live16e="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16e" > "$FX/kill-live16e.pid"
+mkdir -p "$FX/racecat"
+cat > "$FX/racecat/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd/pid" ] && [ ! -e "$FX/racecat/done" ]; then
+  if [ -e "$FX/racecat/first" ]; then
+    /bin/cat "\$1"; /bin/rm -f "\$1"; /bin/rmdir "$lockd"; /bin/mkdir "$lockd"; printf '%s\n' "$live16e" > "\$1"; : > "$FX/racecat/done"; exit 0
+  fi
+  : > "$FX/racecat/first"
+fi
+exec /bin/cat "\$@"
+SH
+chmod +x "$FX/racecat/cat"
+dead16e="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+mkdir "$lockd"; printf '%s\n' "$dead16e" > "$lockd/pid"
+port16e="$(free_port)"
+err="$(PATH="$FX/racecat:$PATH" OPSX_BOARD_PORT="$port16e" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16e.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16e.pid")"
+assert_eq "$rc" 1 "另一支已接手時不該拆掉它的新鎖: $err"
+case "$err" in *"被 pid $live16e 拿著"*) ;; *) fail "stderr 要寫出另一支的 pid ${live16e}：$err";; esac
+assert_eq "$(/bin/cat "$lockd/pid" 2>/dev/null)" "$live16e" "另一支的新鎖要留著"
+kill "$live16e"; rm -f "$lockd/pid"; rmdir "$lockd"
 # --- 啟動慢的 server（7 秒才回 healthz）：兩支 open-board 同時跑，不互殺、只起一支 ---
 slow="$FX/slowroot"; mkdir -p "$slow/herdr-board/scripts"
 cp "$OPSX_ROOT/herdr-board/scripts/open-board.sh" "$OPSX_ROOT/herdr-board/scripts/health.py" "$slow/herdr-board/scripts/"

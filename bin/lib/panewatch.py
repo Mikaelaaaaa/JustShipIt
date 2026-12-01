@@ -87,20 +87,37 @@ def log(state, msg):
         f.write(line + "\n")
 
 
-def card_of(state, pane):
+def agent_of(pane):
+    """herdr agent list 裡 pane id 是 pane 的那個 agent；沒有回 None，叫不通或讀不懂丟 HerdrError。"""
+    rc, out, err = coordq.run(runtime.list_agents())
+    if rc != 0:
+        raise HerdrError("herdr agent list 失敗（rc %d）：%s" % (rc, coordq.one_line(err or out)[:200]))
+    try:
+        agents = json.loads(out)["result"]["agents"]
+    except (json.JSONDecodeError, KeyError, TypeError) as e:
+        raise HerdrError("herdr agent list 讀不懂：%r" % out[:200]) from e
+    return next((a for a in agents if a.get("pane_id") == pane), None)
+
+
+def card_of(state, pane, agent):
     """dispatch.json 裡 pane 是它的條目 key（<repo>/<slug>）；沒有回 None。收到事件當下才讀：dispatch 寫條目可能晚於 pane 建立。
-    停掉的、已交給子卡（handed_to）的、feature session（@ 開頭）的條目不算；同一個 pane 有多筆時取最晚寫入的那筆（D15）。"""
-    found = None
+    挑法跟 coordinate.live_panes 一樣（D15）：停掉的、已交給子卡（handed_to）的、feature session（<repo>/@<feature>）的不算；
+    herdr 會重用 pane id，所以只認 agent 的 cwd 在條目 worktree 底下的；剩多筆時取 started_at 最晚的。"""
+    if agent is None:
+        return None
+    alive = []
     for key, entry in jsonfile.load(os.path.join(state, "dispatch.json")).items():
-        if entry.get("pane") != pane or key.startswith("@") or entry.get("handed_to") or not chain.session_alive(entry):
+        if (entry.get("pane") != pane or key.split("/", 1)[-1].startswith("@") or entry.get("handed_to")
+                or not chain.session_alive(entry) or not entry.get("worktree") or not chain.in_worktree(agent, entry["worktree"])):
             continue
-        found = key
-    return found
+        # 沒有 started_at 的舊條目當成最早寫的
+        alive.append((entry.get("started_at") or "", key))
+    return max(alive)[1] if alive else None
 
 
 def report(state, pane):
     """照 coordinate.deliver 的結果表：channel 收不到發桌面通知，逾時或其他錯只記 log；不重送，下一次 blocked 會再送。"""
-    key = card_of(state, pane)
+    key = card_of(state, pane, agent_of(pane))
     if key is None:
         return
     line = BLOCKED % key

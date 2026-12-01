@@ -20,8 +20,12 @@ reset() {
   : > "$CLOG"; : > "$OPSX_FAKE_LOG"; : > "$LOG"; : > "$FX/conn"
   printf 'w1:p0 w1:p1\n' > "$FX/panes"
   rm -f "$FX/chan-mode"; cp "$FX/chan.json" "$CHAN"
-  printf '{"r/c1": {"pane": "w1:p1", "mode": "autopilot"}}\n' > "$DISP"
+  printf '{"r/c1": {"pane": "w1:p1", "mode": "autopilot", "worktree": "%s/c1"}}\n' "$WT" > "$DISP"
 }
+# 卡片 pane 的 agent cwd：w1:p1 在 c1 的 worktree、w1:p9 在 c2 的；card_of 只認 cwd 在條目 worktree 底下的條目（pane id 會被重用）
+WT="$FX/wt"; mkdir -p "$WT/c1" "$WT/c2" "$WT/old"
+printf '{"result":{"agents":[{"pane_id":"w1:p1","agent_status":"blocked","cwd":"%s/c1"},{"pane_id":"w1:p9","agent_status":"blocked","cwd":"%s/c2"},{"pane_id":"w1:p0","agent_status":"idle","cwd":"%s"}],"type":"agent_list"}}\n' "$WT" "$WT" "$FX" > "$FX/agents.json"
+export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 # 背景起 watcher，事件從新的 FIFO $FX/ev 讀；fd 3 是寫端，關掉就是 herdr 斷線。
 # 讀寫模式開 FIFO 不等讀的一端，watcher 一起來就掛掉時測試不會卡住。等 watcher 開好 FIFO 才回：
 # 它還沒開就關掉寫端，FIFO 裡的事件會被丟掉、watcher 永遠等不到寫端
@@ -65,25 +69,38 @@ assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 0 "沒有 dispatch.json 不�
 reset; start; status w1:p1 blocked; status w1:p1 working; status w1:p1 blocked; finish
 assert_eq "$(sent "$LINE1")" 2 "blocked、working、blocked 送兩行：$(cat "$CLOG")"
 
-# --- 同一個 pane 有多筆條目：跳過 stopped、handed_to、@ session，報最晚寫入的那筆（D15） ---
+# --- 同一個 pane 有多筆條目：跳過 stopped、handed_to、<repo>/@<feature> session、cwd 不在 worktree 的，報 started_at 最晚的那筆（D15） ---
 LINE2='[r/c2] 卡住：pane 在等確認（herdr blocked）'
-reset; printf '{"r/c1": {"pane": "w1:p1", "handed_to": "r/c2"}, "r/c2": {"pane": "w1:p1", "via": "r/c1"}}\n' > "$DISP"
+reset; printf '{"r/c1": {"pane": "w1:p1", "handed_to": "r/c2", "worktree": "%s/c1"}, "r/c2": {"pane": "w1:p1", "via": "r/c1", "worktree": "%s/c1"}}\n' "$WT" "$WT" > "$DISP"
 start; status w1:p1 blocked; finish
 assert_eq "$(sent "$LINE2")" 1 "母卡 handed_to 加子卡同 pane 報子卡：$(cat "$CLOG")"
 assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "母卡 handed_to 只送子卡一行"
-reset; printf '{"r/c1": {"pane": "w1:p1", "mode": "stopped"}, "r/c2": {"pane": "w1:p1", "mode": "autopilot"}}\n' > "$DISP"
+reset; printf '{"r/c1": {"pane": "w1:p1", "mode": "stopped", "worktree": "%s/c1"}, "r/c2": {"pane": "w1:p1", "mode": "autopilot", "worktree": "%s/c1"}}\n' "$WT" "$WT" > "$DISP"
 start; status w1:p1 blocked; finish
 assert_eq "$(sent "$LINE2")" 1 "stopped 舊條目和新條目同 pane 報新卡：$(cat "$CLOG")"
 assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "stopped 舊條目不送"
-reset; printf '{"@feat": {"pane": "w1:p1"}}\n' > "$DISP"
+reset; printf '{"r/@feat": {"pane": "w1:p1", "worktree": "%s/c1"}}\n' "$WT" > "$DISP"
 start; status w1:p1 blocked; finish
-assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 0 "@ session 的條目不送"
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 0 "<repo>/@<feature> session 的條目不送"
+reset; printf '{"r/c1": {"pane": "w1:p1", "via": "@feat", "worktree": "%s/c1", "started_at": "2026-12-01T09:00:00+08:00"}, "r/@feat": {"pane": "w1:p1", "worktree": "%s/c1", "started_at": "2026-12-01T10:00:00+08:00"}}\n' "$WT" "$WT" > "$DISP"
+start; status w1:p1 blocked; finish
+assert_eq "$(sent "$LINE1")" 1 "session 條目與成員同 pane 報成員：$(cat "$CLOG")"
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "session 條目不送"
+# pane id 被重用：舊條目還活著但 pane 上 agent 的 cwd 不在它的 worktree，不報它
+reset; printf '{"r/old": {"pane": "w1:p1", "mode": "autopilot", "worktree": "%s/old"}}\n' "$WT" > "$DISP"
+start; status w1:p1 blocked; finish
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 0 "cwd 不在條目 worktree 的舊條目不送：$(cat "$CLOG")"
+# 兩筆活條目同 pane，檔案順序跟 started_at 相反：報 started_at 較晚的
+reset; printf '{"r/c2": {"pane": "w1:p1", "worktree": "%s/c1", "started_at": "2026-12-01T10:00:00+08:00"}, "r/c1": {"pane": "w1:p1", "worktree": "%s/c1", "started_at": "2026-12-01T09:00:00+08:00"}}\n' "$WT" "$WT" > "$DISP"
+start; status w1:p1 blocked; finish
+assert_eq "$(sent "$LINE2")" 1 "報 started_at 較晚的 r/c2：$(cat "$CLOG")"
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "只送一行"
 
 # --- watcher 起來之後才派出的 pane：補訂時重新列 pane，herdr 對已關掉的 pane 回 pane_not_found ---
 reset; start
 printf 'w1:p0 w1:p1 w1:p9\n' > "$FX/panes"; created w1:p9
 wait_for 'connect events.subscribe w1:p0 w1:p1 w1:p9' "$FX/conn"
-printf '{"r/c1": {"pane": "w1:p1"}, "r/c2": {"pane": "w1:p9"}}\n' > "$DISP"
+printf '{"r/c1": {"pane": "w1:p1", "worktree": "%s/c1"}, "r/c2": {"pane": "w1:p9", "worktree": "%s/c2"}}\n' "$WT" "$WT" > "$DISP"
 status w1:p9 blocked; finish
 assert_eq "$(sent '[r/c2] 卡住：pane 在等確認（herdr blocked）')" 1 "新派出的卡片 pane：$(cat "$CLOG")"
 assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "只送 r/c2 那一行"

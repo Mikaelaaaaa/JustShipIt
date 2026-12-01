@@ -37,6 +37,12 @@ lost() { # <說明>：呼叫前設好連線檔或 chan-mode
 reset; rm -f "$CHAN"; lost "state 目錄沒有連線檔"
 reset; cp "$FX/chan-dead.json" "$CHAN"; lost "連線檔的 port 沒有人在聽"
 reset; printf 'token\n' > "$FX/chan-mode"; lost "channel 回 token 錯誤"
+# 連線檔讀不懂也當成協調者對不到（D30）
+reset; printf 'not json' > "$CHAN"; lost "連線檔不是 JSON"
+reset; printf '{"port": 12' > "$CHAN"; lost "連線檔內容被截斷"
+reset; printf '\377\376{"port": 1}' > "$CHAN"; lost "連線檔是非 UTF-8 位元組"
+assert_not_grep 'Traceback' "$FX/err"
+reset; printf '{"port": 1}' > "$CHAN"; lost "連線檔缺 token"
 # 桌面錯誤也發不出去：退出 1，呼叫者下次再試
 printf 'boom\n' > "$FX/nerr"
 reset; rm -f "$CHAN"; got="$(OPSX_TEST_NOTIFY_ERR="$FX/nerr" say '[c] 停住')"; rc=$?
@@ -49,9 +55,6 @@ assert_eq "$got $rc" "error 1" "channel 逾時"
 assert_grep '逾時' "$FX/err"
 assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
 no_queue "channel 逾時"
-reset; printf 'not json' > "$CHAN"; got="$(say '[c] 停住')"; rc=$?
-assert_eq "$got $rc" "error 1" "連線檔讀不懂"
-assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
 # 收到連線不讀就關：送件端寫到一半斷管，回 error，不帶 traceback（R1.6）
 "$PY" -I -c 'import json, os, socket, sys
 s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8); s.settimeout(1)

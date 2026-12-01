@@ -51,9 +51,7 @@ def other_server_alive(path):
         with socket.create_connection(("127.0.0.1", conn["port"]), timeout=PROBE_TIMEOUT) as s:
             s.sendall(conn["token"].encode("utf-8") + b"\n")
             answer = s.makefile("rb").readline()
-    except ConnectionRefusedError:
-        return False
-    except ConnectionResetError:
+    except ConnectionError:
         return False
     except TimeoutError:
         return False

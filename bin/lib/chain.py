@@ -418,6 +418,13 @@ def session_alive(entry: dict) -> bool:
             and not entry.get("released_at"))
 
 
+def in_worktree(agent: dict, worktree: str) -> bool:
+    """herdr agent 的 cwd 或 foreground_cwd 是 worktree 或在它底下，兩邊都 realpath。"""
+    root = os.path.realpath(worktree)
+    cwds = [os.path.realpath(agent[k]) for k in ("cwd", "foreground_cwd") if agent.get(k)]
+    return any(p == root or p.startswith(root + "/") for p in cwds)
+
+
 def released_waiting(entry: dict) -> bool:
     """opsx release 放掉了、pane 還沒收（沒有 pane_closed_at 也沒有 reaped_at）：pane 還在同一棵 worktree 上，不能再派。"""
     return bool(entry.get("released_at")) and not (entry.get("pane_closed_at") or entry.get("reaped_at"))

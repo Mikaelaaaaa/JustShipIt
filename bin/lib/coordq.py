@@ -128,18 +128,19 @@ def one_line(text):
 
 def channel(state, line):
     """把一行事件交給協調者的 channel server。回 (sent | unavailable | error, 原因)：
-    unavailable 是沒有連線檔、port 沒人聽、token 被拒，等同協調者對不到；error 是連上了但逾時或回了別的，下一次再送。"""
+    unavailable 是沒有連線檔、連線檔讀不懂（D30：要等協調者重開才會重寫）、port 沒人聽、token 被拒，等同協調者對不到；
+    error 是連上了但逾時或回了別的，下一次再送。"""
     path = os.path.join(state, CHANNEL)
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, "rb") as f:
             raw = f.read()
     except FileNotFoundError:
         return "unavailable", "沒有 %s" % path
     try:
-        conn = json.loads(raw)
+        conn = json.loads(raw.decode("utf-8"))
         port, token = conn["port"], conn["token"]
-    except (json.JSONDecodeError, KeyError, TypeError):
-        return "error", "%s 讀不懂：%s" % (path, raw[:200])
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+        return "unavailable", "%s 讀不懂：%r" % (path, raw[:200])
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=CHANNEL_TIMEOUT) as s:
             s.sendall(("%s %s\n" % (token, one_line(line))).encode("utf-8"))

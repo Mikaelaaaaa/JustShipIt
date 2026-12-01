@@ -54,19 +54,28 @@ lock_deadline=$((SECONDS + lock_wait)); empty_since=""
 until mkdir "$lock" 2>/dev/null; do
   if [ "$SECONDS" -ge "$lock_deadline" ]; then
     holder="$(cat "$lock/pid" 2>/dev/null || true)"
-    # 空 pid 可能是別人剛 mkdir 還沒寫 pid：先回去重搶，空了 empty_grace 秒仍是空才當舊版留下的鎖
+    # 空 pid 可能是別人剛 mkdir 還沒寫 pid：先回去重搶，同一段空了 empty_grace 秒仍是空才當舊版留下的鎖。
+    # 每段空 pid 各自計時：讀到非空 pid 或拆完一個鎖就歸零
     if [ -z "$holder" ]; then
       empty_since="${empty_since:-$SECONDS}"
       if [ $((SECONDS - empty_since)) -lt "$empty_grace" ]; then sleep 0.1; continue; fi
     fi
+    empty_since=""
     if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
       echo "opsx board: 啟動鎖 ${lock} 被 pid ${holder} 拿著，${lock_wait} 秒還沒放，等它結束再開一次" >&2; exit 1
     fi
     # 持有者已經不在（沒寫 pid 的是舊版留下的鎖）：拆掉再搶一次。
     # 判死到拆鎖之間別人可能已接手並寫進自己的 pid，鎖裡的 pid 不再是判死的那個就不拆，回頭重新判斷新持有者
     [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$holder" ] || continue
-    rm -f "$lock/pid"
-    rmdir "$lock" || { echo "opsx board: 接手啟動鎖失敗，${lock} 刪不掉" >&2; exit 1; }
+    # 整個目錄改名是原子的，兩支同時接手只有一支改得到。改到的若已是別支剛建的新鎖（pid 不是判死的那個），改回去重新判斷
+    stale="$lock.stale.$$"
+    mv "$lock" "$stale" 2>/dev/null || continue
+    if [ "$(cat "$stale/pid" 2>/dev/null || true)" != "$holder" ]; then
+      mv "$stale" "$lock" || { echo "opsx board: 接手啟動鎖時改到別支的新鎖，改不回 ${lock}，留在 ${stale}" >&2; exit 1; }
+      continue
+    fi
+    rm -f "$stale/pid"
+    rmdir "$stale" || { echo "opsx board: 接手啟動鎖失敗，${stale} 刪不掉" >&2; exit 1; }
     continue
   fi
   sleep 0.1

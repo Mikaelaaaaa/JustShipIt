@@ -1499,7 +1499,7 @@ class Round:
                 self.log("?? %s 放掉的條目沒記 worktree，比不了 pane %s 的 cwd，這輪不收" % (key, entry.get("pane")))
                 continue
             a = by_pane.get(entry.get("pane"))
-            if a and in_worktree(a, entry["worktree"]):
+            if a and chain.in_worktree(a, entry["worktree"]):
                 continue
             if a:
                 # id 已經是別人的 pane：原本的 pane 早就關了，再關會關掉別人的
@@ -1859,7 +1859,7 @@ def live_panes(entries, agents, released):
         a = by_pane.get(e["pane"]) if e.get("pane") else None
         if not a or not e.get("worktree") or not chain.session_alive(e) or key in released:
             continue
-        if a.get("agent_status") in LIVE_AGENT and in_worktree(a, e["worktree"]):
+        if a.get("agent_status") in LIVE_AGENT and chain.in_worktree(a, e["worktree"]):
             busy.add(e["pane"])
     return busy
 
@@ -1867,13 +1867,6 @@ def live_panes(entries, agents, released):
 def released_in_worktree(entry):
     """opsx release 放掉、pane 已收，但 worktree 還在：分支還 checkout 在那棵 worktree，只能單卡派回去。"""
     return chain.released_done(entry) and "worktree" in entry and os.path.isdir(entry["worktree"])
-
-
-def in_worktree(agent, worktree):
-    """herdr agent 的 cwd 或 foreground_cwd 是 worktree 或在它底下，兩邊都 realpath。"""
-    root = os.path.realpath(worktree)
-    cwds = [os.path.realpath(agent[k]) for k in ("cwd", "foreground_cwd") if agent.get(k)]
-    return any(p == root or p.startswith(root + "/") for p in cwds)
 
 
 def read_max_working(path):

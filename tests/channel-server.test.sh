@@ -211,6 +211,22 @@ assert_eq "$(send "$(field token) [c] 非 UTF-8 舊檔之後")" ok "換掉非 UT
 exec 8>&-
 wait "$SPID" || fail "第六個 server 退出碼：$(cat "$FX/g.err")"
 
+# --- 探活時連線被對方關掉的其他錯誤（BrokenPipe、ConnectionAborted）：當舊檔，不帶 traceback 結束（R4.2） ---
+printf '{"port": 1, "token": "%s"}' 00000000000000000000000000000000 > "$FX/conn.closed"
+assert_eq "$("$PY" -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import channelserver
+class Closed:
+    def __init__(self, exc): self.exc = exc
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def sendall(self, data): raise self.exc()
+out = []
+for exc in (BrokenPipeError, ConnectionAbortedError):
+    channelserver.socket.create_connection = lambda addr, timeout=None, exc=exc: Closed(exc)
+    out.append("%s=%s" % (exc.__name__, channelserver.other_server_alive(sys.argv[2])))
+print(" ".join(out))' "$OPSX_ROOT/bin/lib" "$FX/conn.closed" 2>&1)" "BrokenPipeError=False ConnectionAbortedError=False" "探活時對方先關掉連線當舊檔"
+
 # 參數不對：非零退出
 "$PY" -I "$SRV" < /dev/null > /dev/null 2>&1 && fail "少連線檔路徑要非零"
 
