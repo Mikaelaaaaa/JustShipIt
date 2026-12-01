@@ -157,7 +157,7 @@ cp "$FX/head.jsonl" "$FX/lead.jsonl"
 printf '%s\n' '{"type":"user","message":{"content":"\nOPEN_MARKER please"}}' "$LATER" >> "$FX/lead.jsonl"
 # 本地指令行在開場 prompt 之前時略過（D12）
 cp "$FX/head.jsonl" "$FX/local.jsonl"
-printf '%s\n' '{"type":"user","message":{"content":"<command-name>/sandbox</command-name>\n<command-message>sandbox</command-message>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/local.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"<command-name>/sandbox</command-name>\n<command-message>sandbox</command-message>"}}' '{"type":"user","message":{"content":"<local-command-stdout>Sandbox enabled</local-command-stdout>"}}' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/local.jsonl"
 for f in str arr res multi lead local; do
   got=$(eval "${match//\"<candidate>\"/\"\$FX/$f.jsonl\"}")
   assert_eq "$got" "OPEN_MARKER please" "比對指令在 $f.jsonl 上只印開場 prompt 的第一行（${match}）"

@@ -28,10 +28,10 @@ Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not exist, list 
 ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*/subagents/*.jsonl 2>/dev/null | head -10
 ```
 
-That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. A transcript opens with data lines such as `last-prompt` and `mode`, with meta user lines such as `<local-command-caveat>`, and with the `<command-name>` lines of local commands such as `/model`, so for each candidate print the first line of its first real user message, whether its content is a string or an array of blocks:
+That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. A transcript opens with data lines such as `last-prompt` and `mode`, with meta user lines such as `<local-command-caveat>`, and with the `<command-name>` and `<local-command-stdout>` lines of local commands such as `/model`, so for each candidate print the first line of its first real user message, whether its content is a string or an array of blocks:
 
 ```bash
-jq -r -R 'fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | sub("^\\s+";"") | select(. != "" and (startswith("<command-name>") | not))' "<candidate>" | head -1
+jq -r -R 'fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | sub("^\\s+";"") | select(. != "" and (startswith("<command-name>") or startswith("<local-command-stdout>") | not))' "<candidate>" | head -1
 ```
 
 Take the file whose printed line is the first line of the opening prompt. A session opened with a slash command prints `<command-message>` and the command's name instead of what was typed, so compare the command's name. When several candidates print the same line, take the one `ls -t` listed first, the newest. When Read can open it, pass that file to the reviewers.
