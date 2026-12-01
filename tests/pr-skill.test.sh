@@ -155,3 +155,12 @@ assert_fixed "related tests" "$S1B"
 assert_fixed 'do not push' "$S1B"
 assert_fixed 'never rebase, never force push' "$S1B"
 ! grep -qE 'git rebase|push --force|push -f' "$S1B" || fail "步 1c 不能有 rebase 或 force push 指令"
+
+# 步 5：沒 CI 的 repo，## MR 底下還沒有全套行時寫 全套：running（新開與更新 MR 都一樣），看板在 babysit 跑完全套前擋合併（specs/babysit-full-suite「看板與 opsx merge 照全套行擋合併」，design D4、D7）
+S5="$FX/step5"
+awk '/^5\. /{on=1} /^5b\. /{on=0} on' "$SK" > "$S5"
+[ -s "$S5" ] || fail "skills/pr/SKILL.md 沒有步 5"
+assert_fixed 'When the repo has no CI (the `No CI:` paragraph of `../review/SKILL.md` Step 0) and `## MR` has no `全套：` line yet, on a new MR and on an update alike, also write the line `全套：running · <first 7 characters of git rev-parse HEAD>` under it' "$S5"
+assert_not_fixed 'and this run opened a new MR, also write' "$S5"
+assert_fixed 'With CI, write no `全套：` line.' "$S5"
+assert_fixed '`../babysit/SKILL.md` step 6b replaces it' "$S5"

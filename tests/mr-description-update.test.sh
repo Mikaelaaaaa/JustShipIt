@@ -98,4 +98,31 @@ grep -F -- '- When the pipeline is `success`' "$AM" | grep -qF 'write a `needs: 
 grep -F -- '- When the pipeline is `failed`' "$AM" | grep -qF 'write a `needs: run`' && fail "failed 那行不能開 gate"
 # 步 4 指向 4c
 has 'Auto-merge is step 4c' "$PR"
+
+# --- report.md 的 MR 已合併或已關閉：開新 MR、新網址寫在 ## MR 第一行（mr-update-merged-pr D4）---
+has 'If that MR is already merged or closed' "$WHERE"
+has 'this is a new MR, not an update: open it by step 4 with `--title`, never by step 4b' "$WHERE"
+# 只有明確已結束的狀態才開新 MR；讀不到或不認得就停下，跟 opsx mr-update 一致（design D9）
+has 'is `MERGED`, `CLOSED`, `merged`, `closed` or `locked`' "$WHERE"
+has 'If the state cannot be read or is any other value, stop and say so; open no MR' "$WHERE"
+hasnt 'is not `OPEN` or `opened`' "$WHERE"
+# 補丁 MR 不回寫 issue（design D8）：跟 5b「步 5 前 report.md 沒有 MR 網址」的條件一致
+has 'Such a follow-up MR does not run step 5b' "$WHERE"
+S5="$FX/step5"
+awk '/^5\. \*\*Verify/{on=1} /^5b\. /{on=0} on' "$PR" > "$S5"
+[ -s "$S5" ] || fail "skills/pr/SKILL.md 沒有步 5"
+has 'put the new line as the first line under that heading' "$S5"
+has 'keep the old URL'"'"'s line below it, marked `已合併` or `已關閉`' "$S5"
+has 'do not add a second `## MR` section at the end of the file' "$S5"
+# 看板的 st_mr_url 讀整份 report.md，不能寫成跟 mr-update 讀同一個位置
+hasnt 'and the board both read' "$S5"
+has '`opsx mr-update` reads the first MR URL under `## MR`' "$S5"
+# babysit 的 sanctioned follow-up：owning PR 已合併時照 pr 步 4 帶 --title 開、步 5 寫第一行，不走 4b
+BS4="$FX/babysit4"
+awk '/^4\. /{on=1} /^5\. /{on=0} on' "$BS" > "$BS4"
+has 'open it by step 4 of `../pr/SKILL.md` with `--title`' "$BS4"
+has 'write its URL as the first line under `## MR` by pr step 5' "$BS4"
+has 'never by step 4b' "$BS4"
+# babysit 的條件跟 pr、opsx mr-update 一樣認 locked（design D11）
+has 'is merged, closed or locked' "$BS4"
 echo OK

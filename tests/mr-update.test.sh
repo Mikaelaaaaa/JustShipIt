@@ -10,8 +10,10 @@ R="$(mk_repo app https://gitlab.example.com/acme/app.git)"; mk_change "$R" x; C=
 cd "$R"
 GOOD=$'# Summary\n\n## Changes\n\n| 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 |\n|---|---|---|---|\n| 1.1 | a | b | c |\n'
 GL_URL="https://gitlab.example.com/acme/app/-/merge_requests/431"
-readback() { # <json 檔> <欄位> <內文>：讓假 forge 讀回時回這段內文
-  python3 -I -c 'import json,sys; json.dump({sys.argv[1]: sys.argv[2]}, open(sys.argv[3], "w"))' "$2" "$3" "$1"
+readback() { # <json 檔> <欄位> <內文> [<狀態>]：讓假 forge 讀回時回這段內文；沒給狀態是開著的（gh OPEN、glab opened），給空字串就沒有 state 欄位
+  local st
+  if [ $# -ge 4 ]; then st="$4"; elif [ "$2" = body ]; then st=OPEN; else st=opened; fi
+  python3 -I -c 'import json,sys; d = {sys.argv[1]: sys.argv[2]}; d.update({"state": sys.argv[4]} if sys.argv[4] else {}); json.dump(d, open(sys.argv[3], "w"))' "$2" "$3" "$1" "$st"
 }
 run() { : > "$OPSX_FAKE_LOG"; out="$("$OPSX_ROOT/bin/opsx" mr-update "$@" 2>&1)"; rc=$?; }
 sent() { grep -cE '^(mr (update|create)|pr (edit|create))' "$OPSX_FAKE_LOG" || true; }
@@ -45,9 +47,10 @@ t0="$(date +%s)"
 OPSX_TEST_GLAB_SLEEP=30 OPSX_MR_TIMEOUT=1 run x
 [ $(( $(date +%s) - t0 )) -lt 10 ] || fail "逾時要在上限後結束，不能等滿 30 秒"
 [ "$rc" -ne 0 ] || fail "glab 逾時要非 0"
-printf '%s' "$out" | grep -q 'glab mr update 431' || fail "訊息要帶逾時的指令：$out"
+printf '%s' "$out" | grep -q 'glab mr view 431' || fail "訊息要帶逾時的指令（第一條是讀狀態）：$out"
 printf '%s' "$out" | grep -q '逾時' || fail "訊息要說逾時：$out"
-assert_eq "$(sent)" 1 "逾時不重試"
+assert_eq "$(grep -c '^mr view ' "$OPSX_FAKE_LOG")" 1 "逾時不重試"
+assert_eq "$(sent)" 0 "狀態讀不到就不送描述"
 
 # --- GitHub PR 更新成功 ---
 printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > "$C/report.md"
@@ -155,4 +158,105 @@ cd "$R"
 OPSX_TEST_CREATE_URL="Creating merge request: done"
 run x --title t; [ "$rc" -ne 0 ] || fail "輸出沒有網址要失敗"
 printf '%s' "$out" | grep -q '找不到網址' || fail "訊息要說找不到網址：$out"
+
+# --- 只改開著的 MR：先讀狀態，已合併、合併中、關閉的都不改（mr-update-merged-pr D1、D3、D5）---
+updates() { grep -cE '^(mr update|pr edit) ' "$OPSX_FAKE_LOG" || true; }
+state_case() { # <forge> <狀態，空字串是沒有 state 欄位> <期望更新次數> <0|nz>
+  local url json field
+  case "$1" in
+    GitHub) cd "$H"; url="https://github.com/acme/app/pull/12"; json="$OPSX_TEST_GH_JSON"; field=body ;;
+    GitLab) cd "$R"; url="$GL_URL"; json="$OPSX_TEST_GLAB_JSON"; field=description ;;
+  esac
+  printf '# r\n\n## MR\n%s\n' "$url" > openspec/changes/x/report.md
+  readback "$json" "$field" "$GOOD" "$2"
+  run x
+  assert_eq "$(updates)" "$3" "$1 「$2」的描述更新次數：$out"
+  if [ "$4" = 0 ]; then assert_eq "$rc" 0 "$1 「$2」要成功：$out"; else [ "$rc" -ne 0 ] || fail "$1 「$2」要非 0：$out"; fi
+  rm openspec/changes/x/report.md
+}
+state_case GitHub OPEN 1 0
+state_case GitHub MERGED 0 nz
+state_case GitHub CLOSED 0 nz
+state_case GitLab opened 1 0
+state_case GitLab merged 0 nz
+state_case GitLab closed 0 nz
+state_case GitLab locked 0 nz
+state_case GitLab reopened 0 nz
+printf '%s' "$out" | grep -q 'reopened' || fail "不認得的狀態要帶出那個值：$out"
+state_case GitHub "" 0 nz
+
+# 開著的 MR 帶 --title：照舊更新描述，不開新的（pr 步 4 推完重跑時會帶 --title）
+cd "$H"; printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > "$H/openspec/changes/x/report.md"
+readback "$OPSX_TEST_GH_JSON" body "$GOOD" OPEN
+run x --title t; assert_eq "$rc" 0 "GitHub OPEN 帶 --title：$out"
+assert_eq "$out" "https://github.com/acme/app/pull/12" "印原網址"
+assert_eq "$(updates)" 1 "GitHub OPEN 帶 --title 要更新描述"
+grep -q '^pr create' "$OPSX_FAKE_LOG" && fail "GitHub OPEN 帶 --title 不能開新 PR"
+rm "$H/openspec/changes/x/report.md"
+cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" opened
+run x --title t; assert_eq "$rc" 0 "GitLab opened 帶 --title：$out"
+assert_eq "$out" "$GL_URL" "印原網址"
+assert_eq "$(updates)" 1 "GitLab opened 帶 --title 要更新描述"
+grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "GitLab opened 帶 --title 不能開新 MR"
+rm "$C/report.md"
+
+# 關閉、合併中帶 --title：跟已合併同一條路，開新的、不改舊的（D3、D5）
+title_case() { # <forge> <狀態>
+  local new
+  case "$1" in
+    GitHub) cd "$H"; printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > openspec/changes/x/report.md
+      new="https://github.com/acme/app/pull/40"; readback "$OPSX_TEST_GH_JSON" body "$GOOD" "$2" ;;
+    GitLab) cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > openspec/changes/x/report.md
+      new="https://gitlab.example.com/acme/app/-/merge_requests/77"; readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" "$2" ;;
+  esac
+  OPSX_TEST_CREATE_URL="$new" run x --title t
+  assert_eq "$rc" 0 "$1 $2 帶 --title 要開新 MR：$out"
+  assert_eq "$out" "$new" "$1 $2 印新網址"
+  assert_eq "$(updates)" 0 "$1 $2 不能改舊 MR"
+  assert_eq "$(grep -cE '^(mr|pr) create ' "$OPSX_FAKE_LOG")" 1 "$1 $2 開一次新 MR"
+  rm openspec/changes/x/report.md
+}
+title_case GitHub CLOSED
+title_case GitLab closed
+title_case GitLab locked
+
+# 已合併、沒給 --title：失敗，訊息帶網址、狀態與 --title，什麼都不送（D2）
+cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" merged
+run x; [ "$rc" -ne 0 ] || fail "已合併沒給 --title 要失敗"
+printf '%s' "$out" | grep -qF "$GL_URL" || fail "訊息要帶 MR 網址：$out"
+printf '%s' "$out" | grep -q 'merged' || fail "訊息要帶狀態：$out"
+printf '%s' "$out" | grep -q -- '--title' || fail "訊息要說開新 MR 要 --title：$out"
+assert_eq "$(sent)" 0 "已合併沒給 --title 不送任何寫入"
+
+# 已合併、有 --title：從目前分支開新的（GitHub：#319 已合併，開出 #323）
+cd "$H"; printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/319\n' > "$H/openspec/changes/x/report.md"
+OPSX_TEST_CREATE_URL="https://github.com/acme/app/pull/323"; readback "$OPSX_TEST_GH_JSON" body "$GOOD" MERGED
+run x --title "fix(x): patch"; assert_eq "$rc" 0 "已合併有 --title 要開新 PR：$out"
+assert_eq "$out" "https://github.com/acme/app/pull/323"
+grep -q '^pr edit 319' "$OPSX_FAKE_LOG" && fail "不能改已合併 PR 319 的內文"
+assert_grep "^pr create -R acme/app --head feat/x/mikaela --base main --title fix(x): patch --body-file $H/openspec/changes/x/mr.md$" "$OPSX_FAKE_LOG"
+assert_grep '^pr view 323 -R acme/app --json body$' "$OPSX_FAKE_LOG"
+rm "$H/openspec/changes/x/report.md"
+# GitLab：431 已合併，開出 77，讀回 77
+cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+export OPSX_TEST_GLAB_JSON_BY_IID="$FX/glab-"
+readback "$FX/glab-431.json" description "$GOOD" merged; readback "$FX/glab-77.json" description "$GOOD"
+OPSX_TEST_CREATE_URL="https://gitlab.example.com/acme/app/-/merge_requests/77"
+run x --title "fix(x): patch"; assert_eq "$rc" 0 "已合併有 --title 要開新 MR：$out"
+assert_eq "$out" "$OPSX_TEST_CREATE_URL"
+assert_eq "$(updates)" 0 "不能改已合併 MR 431 的描述"
+assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch main --title fix(x): patch --description # Summary$' "$OPSX_FAKE_LOG"
+assert_grep '^mr view 77 -R gitlab.example.com/acme/app -F json$' "$OPSX_FAKE_LOG"
+unset OPSX_TEST_GLAB_JSON_BY_IID
+
+# 狀態讀不到：非 0，訊息帶讀狀態的指令與 stderr，不重試、不送描述（D3）
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD"
+OPSX_TEST_VIEW_FAIL="401 Unauthorized" run x
+[ "$rc" -ne 0 ] || fail "讀狀態失敗要非 0"
+printf '%s' "$out" | grep -q 'glab mr view 431' || fail "訊息要帶讀狀態的指令：$out"
+printf '%s' "$out" | grep -q '401 Unauthorized' || fail "訊息要帶 stderr：$out"
+assert_eq "$(grep -c '^mr view ' "$OPSX_FAKE_LOG")" 1 "讀狀態不重試"
+assert_eq "$(updates)" 0 "讀不到狀態不送描述"
 echo ok
