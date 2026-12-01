@@ -125,6 +125,16 @@ idle_memo 10; cards "[$(c1 ',"stage":"babysit"')]"
 expect_still "babysit 停在空提示"
 idle_memo 10; cards "[$(c1 ',"stage":"explore"')]"
 expect_still "explore 停在空提示"
+# revive 刻意不動的卡這裡也不動（D45）：drive 交回人在等人；MR 卡住歸 MR 卡住那條路
+EH='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":null,"drive_ended":"交回人"}'
+printf '{"demo/c1":%s}' "$EH" > "$DISP"
+idle_memo 10; cards "[{\"slug\":\"c1\",\"stage\":\"pr\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$EH,\"agent_status\":\"idle\"}]"
+expect_still "drive 交回人、pr 站停在空提示滿 10 分鐘"
+printf '{"demo/c1":%s}' "$E" > "$DISP"
+MS='{"url":"https://forge.example/mr/1","head_sha":"abc1234def","state":"open","stuck":"pipeline 紅","error":null,"merged_at":null}'
+idle_memo 10; cards "[$(c1 ',"stage":"pr","mr":'"$MS")]"
+expect_still "MR 卡住、pr 站停在空提示滿 10 分鐘"
+cards "[$(c1)]"
 # drive 還活著：可能正睡著等下一次輪詢，停在空提示不算死（D35）；login changed 照舊重派
 use_fakes ps
 sleep 60 & live=$!
