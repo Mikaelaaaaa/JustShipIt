@@ -234,7 +234,8 @@ assert_not_fixed 'HEAD^1' "$STEP5"
 assert_not_fixed 'exported symbol' "$STEP5"
 
 # --- babysit-ci-log：步 6 從 MR 讀 head pipeline，仍不用 glab api；GitHub 照舊 ---
-grep -F -- '- GitLab:' "$STEP6" | grep -qF 'read `head_pipeline.id`, `head_pipeline.status` and `head_pipeline.sha` from `glab mr view <iid> -F json`' || fail "步 6 的 GitLab 那條要從 glab mr view -F json 讀 head_pipeline"
+grep -F -- '- GitLab:' "$STEP6" | grep -qF 'read `head_pipeline.id`, `head_pipeline.status` and `head_pipeline.sha` from `glab mr view <iid> --output json`' || fail "步 6 的 GitLab 那條要從 glab mr view --output json 讀 head_pipeline"
+grep -qF -- '-F json' "$SK" && fail "babysit 的 glab 要寫 --output json，不寫 -F json"
 grep -F -- '- GitHub:' "$STEP6" | grep -qF 'gh pr checks <number>' || fail "步 6 的 GitHub 那條要維持 gh pr checks"
 
 # --- babysit-ci-log：步 7 讀不到 job log 時開兩步讀 log 的 gate ---

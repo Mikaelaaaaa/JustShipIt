@@ -100,7 +100,7 @@ PY
 assert_fixed 'run the check of step 5c against `git rev-parse HEAD`' "$STEP4"
 assert_fixed 'run sub-steps 1–4 of `../review/SKILL.md` step 1b' "$STEP4"
 # 「push 前已對上不重產」：照 5c 的檢查，skip： 行與對到 HEAD 的表不重產
-assert_fixed 'when it would continue without spawning anything, push' "$STEP4"
+assert_fixed 'when it would continue without spawning anything, still look for unmarked `沒經過決定` items' "$STEP4"
 # 「不看 auto-merge」
 assert_fixed 'whether or not the MR has auto-merge' "$STEP4"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP4"
@@ -169,3 +169,24 @@ assert_fixed '`../babysit/SKILL.md` step 6b replaces it' "$S5"
 awk '/^5c\. /{on=1} /^6\. /{on=0} on' "$SK" > "$STEP"
 assert_fixed '`skip：使用者放行（…）` counts only while the ` · <sha>` at its end equals the first 7 characters of `git rev-parse HEAD`; a waiver without a sha, or with another one, is rebuilt' "$STEP"
 assert_fixed 'So run the check of step 5c against `git rev-parse HEAD`' "$SK"
+
+# --- board-driven-automation/subs/pr-text specs/opsx-pr、specs/pr-logic-map ---
+grep -E '^4\. ' "$SK" > "$FX/s4"; grep -E '^5\. ' "$SK" > "$FX/s5"; grep -E '^1b\. ' "$SK" > "$FX/s1b"
+awk '/^5\. /{on=1} /^5b\. /{on=0} on' "$SK" > "$FX/s5all"
+# Scenario：協調者代跑後 MR 已開；查不到 MR
+assert_fixed 'When a gate for opening the MR is answered, look the MR up yourself with `glab mr list --source-branch <branch> --output json` or `gh pr list --head <branch>`' "$FX/s5all"
+assert_fixed 'when none is open, write another gate with the query'"'"'s output and do not write report.md. Never wait for someone to paste the URL.' "$FX/s5all"
+# Scenario：sandbox 寫不了 .git/config；遠端拒收
+assert_fixed 'When it fails because it cannot write `.git/config` (`could not lock config file` or `Operation not permitted`), run `git push <remote> <branch>` once without `-u` and go on by its exit code; any other error is a failed push.' "$FX/s4"
+# Scenario：讀 MR 狀態；短寫法殘留
+assert_fixed 'glab mr view <iid> --output json' "$SK"
+assert_not_fixed '-F json' "$SK"
+assert_not_fixed '-F json' "$OPSX_ROOT/skills/babysit/SKILL.md"
+# Scenario：要開 MR 的 mr: none 卡；push 後才刪
+assert_fixed '刪掉 workplan 這個 PR 的 `mr: none` line before the step 4 push' "$FX/s1b"
+assert_not_fixed 'in the same run, 刪掉' "$FX/s1b"
+# Scenario：MR 狀態決定更新或開新（Examples 每一列）
+assert_fixed 'When report.md already has an MR URL, read the MR'"'"'s state again right before the push, as Where you are says: `opened` pushes and updates the description by step 4b; `merged`, `closed` or `locked` opens a new MR by step 4 with `--title`; a state that cannot be read stops without pushing.' "$FX/s4"
+# Scenario：表對上 HEAD、沒有未標記項；表對上 HEAD、有一條沒標記
+assert_fixed 'the way `../babysit/SKILL.md` step 1 does: with none, push; with one, run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 and, when it opens a gate, stop without pushing.' "$FX/s4"
+assert_fixed 'after the same unmarked-item check as step 4' "$STEP"
