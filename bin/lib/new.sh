@@ -193,5 +193,6 @@ opsx_new() {
     mkdir -p "$dest"
     for i in "${!files[@]}"; do cp "${files[$i]}" "$dest/${names[$i]}"; done
   fi
+  [ "$s" = "$slug" ] || printf '已有同名卡 %s，新卡叫 %s\n' "$slug" "$s" >&2
   printf '%s\n' "$s"
 }

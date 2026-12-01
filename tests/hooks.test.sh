@@ -1487,18 +1487,19 @@ printf '{"state":"closed","draft":false,"has_conflicts":false,"sha":"abc123","me
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: MR 已關閉未合併 → 擋"
 reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 已關閉未合併要叫 /babysit: $(reason "$out")"
 reason "$out" | grep -q '/opsx-workflow:archive' && fail "stop: 已關閉未合併不能叫 /archive: $(reason "$out")"
-# forge 查詢掛住：在 hook 的 10 秒之內放棄，仍 block 並帶錯誤文字
+# forge 查詢掛住：在 hook 的 10 秒之內放棄，仍 block 並帶錯誤文字。看 reason 寫的時限，不看牆鐘
 printf '%s' "$MERGED_MR" > "$OPSX_TEST_GLAB_JSON"
-t0="$(date +%s)"; out="$(OPSX_TEST_GLAB_SLEEP=6 OPSX_MR_TIMEOUT=1 sg)"; elapsed=$(( $(date +%s) - t0 ))
-[ "$elapsed" -lt 4 ] || fail "stop: 查詢要在時限內放棄，花了 ${elapsed} 秒"
+out="$(OPSX_TEST_GLAB_SLEEP=6 OPSX_MR_TIMEOUT=1 sg)"
+reason "$out" | grep -qF '逾時（1 秒）' || fail "stop: 查詢要在設的 1 秒時限放棄，reason 要寫逾時（1 秒）: $(reason "$out")"
 assert_eq "$(decision "$out")" block "stop: 查詢逾時 → 擋"
 reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 逾時要叫 /babysit: $(reason "$out")"
 reason "$out" | grep -q 'glab mr view 212' || fail "stop: 逾時要帶錯誤文字: $(reason "$out")"
-# 不設 OPSX_MR_TIMEOUT：hook 自己的預設要在 10 秒內放棄
-t0="$(date +%s)"; out="$(unset OPSX_MR_TIMEOUT; OPSX_TEST_GLAB_SLEEP=9 sg)"; elapsed=$(( $(date +%s) - t0 ))
-[ "$elapsed" -lt 8 ] || fail "stop: 預設時限要小於 hook 的 10 秒，花了 ${elapsed} 秒"
+# 不設 OPSX_MR_TIMEOUT：hook 自己的預設要在 10 秒內放棄。假 glab 睡 30 秒：時限失效時它睡完沒輸出，reason 會是沒回東西、不是逾時
+out="$(unset OPSX_MR_TIMEOUT; OPSX_TEST_GLAB_SLEEP=30 sg)"
 assert_eq "$(decision "$out")" block "stop: 預設時限逾時 → 擋"
 reason "$out" | grep -q '逾時' || fail "stop: 要說逾時: $(reason "$out")"
+secs="$(reason "$out" | sed -nE 's/.*逾時（([0-9]+) 秒）.*/\1/p' | head -n 1)"
+[ -n "$secs" ] && [ "$secs" -lt 10 ] || fail "stop: 預設時限要小於 hook 的 10 秒: $(reason "$out")"
 printf '%s' "$OPEN_MR" > "$OPSX_TEST_GLAB_JSON"; done_report
 # babysit 做完、MR 卡住：MR 卡住由 coordinate 推，這裡只記停住紀錄
 printf '%s' "${OPEN_MR/\"has_conflicts\":false/\"has_conflicts\":true}" > "$OPSX_TEST_GLAB_JSON"
@@ -1685,5 +1686,69 @@ r="$(rt "$K/.claude/worktrees/agent-x")"; case "$r" in *"$SUBNOTE"*) ;; *) fail 
 assert_eq "$(kg "$K/.claude/worktrees/agent-x")" deny "card: 子殼照主殼的 autopilot"
 git -C "$K" worktree add -q "$KW/.claude/worktrees/agent-y" -b feat/eval-core--api/nested
 r="$(rt "$KW/.claude/worktrees/agent-y")"; case "$r" in *"$SUBNOTE"*) ;; *) fail "card: 巢狀 subagent worktree 是子殼不是主殼: $r" ;; esac
+rm -f "$OPSX_STATE_DIR/dispatch.json"
+
+# --- vitest 排隊：OPSX_VITEST_QUEUE=1 的 session，allow 清單本來就放行的 vitest 指令改寫成 opsx vitest-queue ---
+vq() { printf '%s' "$(j "$R" Bash "{\"command\":$(printf '%s' "$2" | jq -Rs .),\"description\":\"d\",\"timeout\":5000}")" | OPSX_VITEST_QUEUE="$1" bash "$H/vitest-queue.sh"; }
+for c in 'pnpm vitest run' 'TEST_DATABASE_URL=x pnpm test' 'npx vitest run src/a.test.ts' 'pnpm test -- -t "name x"'; do
+  out="$(vq 1 "$c")" || fail "vitest-queue.sh 退出非零（${c}）"
+  assert_eq "$(printf '%s' "$out" | jq -r .hookSpecificOutput.permissionDecision)" allow "改寫要放行（${c}）"
+  new="$(printf '%s' "$out" | jq -r .hookSpecificOutput.updatedInput.command)"
+  case "$new" in "opsx vitest-queue "*) ;; *) fail "要包進 opsx vitest-queue（${c}）：$new" ;; esac
+  eval "set -- $new"; assert_eq "$#|$3" "3|$c" "包進去的指令要原樣、是一個參數（${c}）"
+  assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput | "\(.description) \(.timeout)"')" "d 5000" "其他欄位要留著（${c}）"
+done
+# 不是 vitest、或 allow 清單本來不放行的形狀（串接、其他前綴、--filter）照原樣跑；沒帶 env 的 session 一律不改
+for row in '1|pnpm typecheck' '1|pnpm test && curl x' '1|FOO=1 pnpm test' '1|pnpm --filter web test' '1|pnpm test; rm x' "1|pnpm test"$'\n'"rm x" '1|opsx vitest-queue x' '|pnpm vitest run' '0|pnpm vitest run'; do
+  out="$(vq "${row%%|*}" "${row#*|}")" || fail "vitest-queue.sh 退出非零（${row}）"
+  assert_eq "$out" "" "不改寫（${row}）"
+done
+# 第二支等第一支結束才跑，輸出說在等誰
+VQ="$FX/vq"; mkdir -p "$VQ"
+( OPSX_CARD=first-card opsx vitest-queue "touch $VQ/first.start; while [ ! -e $VQ/first.go ]; do sleep 0.1; done; touch $VQ/first.end" > /dev/null 2>&1 & )
+n=0; until [ -e "$VQ/first.start" ]; do n=$((n+1)); [ $n -lt 300 ] || fail "第一支 vitest 沒開始"; sleep 0.1; done
+( OPSX_CARD=second-card opsx vitest-queue "[ -e $VQ/first.end ] && touch $VQ/second.after || touch $VQ/second.before" > "$VQ/second.out" 2>&1 & )
+n=0; until grep -q '排隊等' "$VQ/second.out" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || fail "第二支要說在排隊：$(cat "$VQ/second.out")"; sleep 0.1; done
+assert_grep 'first-card' "$VQ/second.out"
+assert_no_file "$VQ/second.before"; assert_no_file "$VQ/second.after"
+touch "$VQ/first.go"
+n=0; until [ -e "$VQ/second.after" ] || [ -e "$VQ/second.before" ]; do n=$((n+1)); [ $n -lt 300 ] || fail "第二支沒跑"; sleep 0.1; done
+assert_file "$VQ/second.after"
+OPSX_CARD=q opsx vitest-queue 'exit 3'; assert_eq "$?" 3 "退出碼照被包的指令"
+
+# --- hook 起 python 的次數跟卡數無關：python 換成計數 shim，1／10／60 張卡（dispatch.json 同數 autopilot 條目）各量一次 ---
+HC="$(mk_repo Hcount)"; mk_change "$HC" hc; printf -- '- [x] 1.1 a\n' > "$HC/openspec/changes/hc/tasks.md"
+PY_REAL="$(cat "$OPSX_STATE_DIR/python")"; mkdir -p "$FX/countbin"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec %s "$@"\n' "$FX/py-count.log" "$PY_REAL" > "$FX/countbin/python3"; chmod +x "$FX/countbin/python3"
+hc_cards() { # <張數>：hc 之外再建 <張數 - 1> 張卡，dispatch.json 每張一筆 autopilot
+  local i entries='"Hcount/hc":{"mode":"autopilot","grants":[]}'
+  rm -rf "$HC/openspec/changes"/n*
+  for i in $(seq 2 "$1"); do
+    mkdir -p "$HC/openspec/changes/n$i"; printf 'schema: opsx\ncreated: 2026-11-05\n' > "$HC/openspec/changes/n$i/.openspec.yaml"
+    printf -- '- [ ] 1.1 a\n' > "$HC/openspec/changes/n$i/tasks.md"
+    entries="$entries,\"Hcount/n$i\":{\"mode\":\"autopilot\",\"grants\":[],\"pane\":\"w1:p$i\"}"
+  done
+  printf '{%s}' "$entries" > "$OPSX_STATE_DIR/dispatch.json"
+}
+hc_count() { # <hook…> 跟著 stdin 的輸入：印這幾支 hook 各處理一次起了幾次 python
+  local in h; in="$(cat)"; : > "$FX/py-count.log"
+  printf '%s\n' "$FX/countbin/python3" > "$OPSX_STATE_DIR/python"
+  for h in "$@"; do printf '%s' "$in" | PATH="$FX/countbin:$PATH" bash "$H/$h" > /dev/null 2>&1; done
+  printf '%s\n' "$PY_REAL" > "$OPSX_STATE_DIR/python"
+  wc -l < "$FX/py-count.log" | tr -d ' '
+}
+BASH_HOOKS=(security-guard.sh openspec-commit-gate.sh mr-format-gate.sh opsx-grant-gate.sh vitest-queue.sh)
+hc_all() { # 印 router、Bash 閘門、Stop gate 三個數字；Stop gate 連續停住的計數每次歸零，量的才是同一個情況
+  rm -rf "$OPSX_STATE_DIR/stop-chain" "$OPSX_STATE_DIR/stop-said" "$HC/openspec/changes/hc/gates.md"
+  printf '%s %s %s' "$(j "$HC" "" '{}' "hi" | hc_count openspec-router.sh)" \
+    "$(j "$HC" Bash "$(cmdj 'git status')" "" PreToolUse | hc_count "${BASH_HOOKS[@]}")" \
+    "$(printf '{"cwd":"%s","stop_hook_active":false}' "$HC" | hc_count openspec-stop-gate.sh)"
+}
+hc_cards 10; base="$(hc_all)"
+hc_cards 60; assert_eq "$(hc_all)" "$base" "60 張卡時 router／Bash 閘門／Stop gate 起 python 的次數要跟 10 張相同；Stop gate 最後一次起的：$(cut -c1-200 "$FX/py-count.log")"
+hc_cards 1; assert_eq "$(hc_all | cut -d' ' -f2)" "$(printf '%s' "$base" | cut -d' ' -f2)" "1 張卡時 Bash 閘門起 python 的次數要跟 10 張相同"
+hc_cards 60
+out="$(run_hook opsx-grant-gate.sh "$(j "$HC" Bash "$(cmdj 'glab mr merge 12')")")"
+assert_eq "$(decision "$out")" deny "60 張卡時 merge 照樣 deny"; reason "$out" | grep -qF '第三級' || fail "60 張卡時 merge 的原因要含第三級: $(reason "$out")"
 rm -f "$OPSX_STATE_DIR/dispatch.json"
 echo ok

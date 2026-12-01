@@ -45,6 +45,14 @@ sd=os.environ["OPSX_SD"]; repo=os.environ["OPSX_REPO"]
 dirs=[sys.argv[2],sd]
 # vitest 的 worker 上限：多張卡同時跑測試時，每個 worker 約 4GB，不設上限會把記憶體吃滿
 env={"OPSX_CARD":os.environ["OPSX_NAME"],"VITEST_MAX_FORKS":"2","VITEST_MAX_THREADS":"1"}
+# config.toml 的 vitest_queue_repos 列到的 repo，vitest 整台機器排隊跑（hooks/vitest-queue.sh 看這個 env 改寫指令）
+cfg=os.path.join(sd,"config.toml")
+try:
+    queue=tomllib.load(open(cfg,"rb")).get("vitest_queue_repos",[])
+except FileNotFoundError: queue=[]
+except tomllib.TOMLDecodeError as e: raise SystemExit(f"{cfg}: TOML 壞了：{e}") from e
+if not isinstance(queue,list) or not all(isinstance(r,str) for r in queue): raise SystemExit(f"{cfg}: vitest_queue_repos 要是 repo 名字的清單，拿到 {queue!r}")
+if repo in queue: env["OPSX_VITEST_QUEUE"]="1"
 if os.environ["OPSX_MODE"]=="interactive":
     safefile.write_atomic(sys.argv[1], json.dumps({"env":env,"permissions":{"additionalDirectories":dirs}},indent=2))
     sys.exit(0)
