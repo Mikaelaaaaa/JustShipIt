@@ -406,12 +406,13 @@ def waiting_of(card, gates, agent_status):
     return None
 
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
-# 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判。
+# 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判，只有等別張卡的 gate 照舊要人：MR 已經可以合。
 # 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
 # 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
+    ready = bool(card["mr"]) and card["mr"].get("state") == "ready"
     verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
     # 協調者每輪只答一題，同時開 n 題時最後一題要等 n 個週期
     grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v[0] == "answer")
@@ -424,7 +425,7 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
             if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
             continue
-        if verdict[0] != "park" or chain.merged_into_main(top, prs, verdict[1]): return True
+        if verdict[0] != "park" or ready or chain.merged_into_main(top, prs, verdict[1]): return True
     return False
 
 PRE_APPLY = ("explore", "grill", "propose")
