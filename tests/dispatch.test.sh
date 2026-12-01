@@ -56,6 +56,8 @@ assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 1 "drive 的 kick 要進
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid | type' "$FX/drive-snap.json")" number "drive 跑的時候 drive_pid 要登記在 dispatch 寫的 key 下"
 assert_grep '^kind: bug-fix$' "$R/openspec/changes/retry-backoff/.openspec.yaml"
 [ -d "$R/.claude/worktrees/retry-backoff" ] || fail "worktree 沒開"
+git -C "$R/.claude/worktrees/retry-backoff" rev-parse --is-inside-work-tree >/dev/null || fail "worktree 要是一棵 git worktree"
+case "$out" in *"到一般 terminal 跑"*) fail "worktree add 成功時不說到一般 terminal 跑：$out" ;; esac
 assert_eq "$(git -C "$R/.claude/worktrees/retry-backoff" rev-parse --abbrev-ref HEAD)" "fix/retry-backoff/mikaela" "branch 命名"
 # herdr 呼叫順序：tab create（在 w1）→ agent start（帶 model + settings）→ agent prompt /propose（explore 待決空 → propose）
 assert_grep '^tab create --workspace w1 --cwd .*retry-backoff --label retry-backoff' "$OPSX_FAKE_LOG"
@@ -898,4 +900,16 @@ rm -f "$OPSX_STATE_DIR/coordinator-memo.json"
 
 assert_not_grep 'gitlab\.example\.com' "$OPSX_FAKE_LOG"
 assert_not_grep 'gitlab\.example\.com' "$FX/glab-all.log"
+
+# --- git worktree add 失敗（沙盒裡 .git/worktrees 寫不進去）：退出非零，說到一般 terminal 跑，不開 pane ---
+WR="$(mk_repo Wt-Ro)"; mkdir -p "$WR/openspec/changes/c" "$WR/.git/worktrees"
+printf 'schema: opsx\ncreated: 2026-11-05\nkind: chore\n' > "$WR/openspec/changes/c/.openspec.yaml"
+printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$WR/openspec/changes/c/explore.md"
+chmod 555 "$WR/.git/worktrees"; : > "$OPSX_FAKE_LOG"
+out="$(cd "$WR" && opsx dispatch c --agent claude --mode interactive --kind chore 2>"$FX/wt.err")"; rc=$?
+chmod 755 "$WR/.git/worktrees"
+[ "$rc" -ne 0 ] || fail "worktree add 失敗要退出非零：$out $(cat "$FX/wt.err")"
+assert_grep 'git worktree add 失敗' "$FX/wt.err"
+assert_grep '到一般 terminal 跑' "$FX/wt.err"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
 echo ok

@@ -663,4 +663,32 @@ assert_file "$WBAD/openspec/changes/gh-wbad-2/inbox.md"
 assert_eq "$(logcols | cut -f4)" "$((base_err + 1))" "掛不進去要多記一個錯誤：$(lastsync)"
 assert_not_grep 'gh-wbad-2' "$WBAD/openspec/workplan.yaml"
 
+# --- 待分類撞名後卡名不超過 32 字：先截短 slug 再加 -<n>，尾端不留 - ---
+uf_row() { # <已有檔名，空白分隔> <slug> <預期檔名>
+  local d="$FX/uf-$RANDOM"; mkdir -p "$d/unfiled"
+  [ -z "$1" ] || ( cd "$d/unfiled" && touch $1 )
+  got="$(python3 -I -c 'import pathlib, sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import sync
+item = {"source": "x:1", "slug": sys.argv[3], "title": "t", "type": "功能", "body": None, "evidence": "- e", "extra": {}}
+print(sync.file_unfiled(pathlib.Path(sys.argv[2]), item, "2026-12-01").name)' "$OPSX_ROOT" "$d" "$2")"
+  assert_eq "$got" "$3" "unfiled 已有「$1」、slug $2"
+}
+A29=aaaaaaaaaaaaaaaaaaaaaaaaaaaaa; A30="${A29}a"; A32="${A30}aa"
+uf_row ab.md ab ab-2.md
+uf_row "$A32.md" "$A32" "$A30-2.md"
+uf_row "$A29-bb.md" "$A29-bb" "$A29-2.md"
+uf_row "$A32.md $A30-2.md $A30-3.md $A30-4.md $A30-5.md $A30-6.md $A30-7.md $A30-8.md $A30-9.md" "$A32" "$A29-10.md"
+uf_row "" ab ab.md
+
+# --- sources.toml 壞了：讀 customer 時報一行錯、非零退出，不印 traceback；讀得懂時照讀 ---
+CS="$FX/cust-state"; mkdir -p "$CS"; printf 'customer = "acme"\n' > "$CS/sources.toml"
+assert_eq "$(python3 -I -c 'import pathlib, sys; sys.path.insert(0, sys.argv[1] + "/bin/lib"); import sync; print(sync.has_customer(pathlib.Path(sys.argv[2])))' "$OPSX_ROOT" "$CS")" True "讀得懂時照讀 customer"
+cp "$OPSX_STATE_DIR/sources.toml" "$FX/sources.bak"; printf 'customer = [\n' > "$OPSX_STATE_DIR/sources.toml"
+opsx sync --root "$ROOT" --source github >/dev/null 2>"$FX/bad-toml.err"; rc=$?
+cp "$FX/sources.bak" "$OPSX_STATE_DIR/sources.toml"
+[ "$rc" -ne 0 ] || fail "sources.toml 壞了要非零退出：$(cat "$FX/bad-toml.err")"
+assert_grep 'sources.toml TOML 壞了' "$FX/bad-toml.err"
+assert_not_grep 'Traceback' "$FX/bad-toml.err"
+
 echo ok

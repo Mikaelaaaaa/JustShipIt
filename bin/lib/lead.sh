@@ -24,7 +24,6 @@ opsx_lead() {
   local fp="$OPSX_STATE_DIR/coordinator-launch.cksum" now changed
   [ -d "$dir" ] || die "lead: 不是目錄：$dir"
   top="$(cd "$dir" && pwd -P)"
-  [ -f "$settings" ] || die "lead: 沒有 ${settings}。先在沙盒外（你的終端機）跑 opsx init --global"
   local mcp
   mcp="$("$OPSX_PY" -I -c 'import json, sys; print(json.dumps({"mcpServers": {sys.argv[1]: {"command": sys.argv[2], "args": ["-I", sys.argv[3], sys.argv[4]]}}}, separators=(",", ":")))' \
     "$COORDINATOR_AGENT" "$OPSX_PY" "$OPSX_ROOT/bin/lib/channelserver.py" "$OPSX_STATE_DIR/coordinator-channel.json")" || die "lead: 產生 --mcp-config 的 JSON 失敗（${OPSX_PY}）"
@@ -37,13 +36,23 @@ opsx_lead() {
     && where="$(printf '%s' "$got" | jq -er 'first(.. | objects | select(has("pane_id") and has("tab_id") and has("workspace_id"))) | "workspace \(.workspace_id) · tab \(.tab_id) · pane \(.pane_id)"' 2>/dev/null)"; then
     say "lead: 協調者已在跑（${where}），不開第二個。herdr agent focus $COORDINATOR_AGENT 切過去"
     pane="${where##* pane }"
-    if [ ! -f "$fp" ]; then
+    if [ ! -f "$settings" ]; then
+      say "lead: 沒有 coordinator-settings.json，看不出協調者是不是舊的（${settings}）"
+    elif [ ! -f "$fp" ]; then
       say "lead: 沒有這個協調者的啟動記錄，不知道它用哪組參數和設定起的；關掉 pane ${pane} 再跑 opsx lead 才會用現在的參數和設定"
     elif now="$(lead_fingerprint "$settings" "${args[@]}" 2>/dev/null)"; then
-      changed=""
-      grep -qxF "${now%%$'\n'*}" "$fp" || changed="啟動參數"
-      grep -qxF "${now#*$'\n'}" "$fp" || changed="${changed:+$changed 和 }coordinator-settings.json"
-      [ -z "$changed" ] || say "lead: 協調者可能是舊的：它起來之後${changed}改過；關掉 pane ${pane} 再跑 opsx lead 才會套用"
+      # grep 退出 2 是讀不到記錄檔，不是不一致
+      local ra=0 rs=0
+      grep -qxF "${now%%$'\n'*}" "$fp" 2>/dev/null || ra=$?
+      grep -qxF "${now#*$'\n'}" "$fp" 2>/dev/null || rs=$?
+      if [ "$ra" -ge 2 ] || [ "$rs" -ge 2 ]; then
+        say "lead: 讀不出啟動記錄（${fp}），看不出協調者是不是舊的"
+      else
+        changed=""
+        [ "$ra" = 0 ] || changed="啟動參數"
+        [ "$rs" = 0 ] || changed="${changed:+$changed 和 }coordinator-settings.json"
+        [ -z "$changed" ] || say "lead: 協調者可能是舊的：它起來之後${changed}改過；關掉 pane ${pane} 再跑 opsx lead 才會套用"
+      fi
     else
       say "lead: 讀不出 coordinator-settings.json，看不出協調者是不是舊的（${settings}）"
     fi
@@ -51,6 +60,7 @@ opsx_lead() {
     return 0
   fi
 
+  [ -f "$settings" ] || die "lead: 沒有 ${settings}。先在沙盒外（你的終端機）跑 opsx init --global"
   if ! runtime_open --agent "$COORDINATOR_AGENT" --kind claude --workspace-id "$HERDR_WORKSPACE_ID" --cwd "$top" --label "$COORDINATOR_AGENT" \
     -- "${args[@]}"; then
     say "lead: 協調者已在跑（${HERDR_TAKEN_AT}），剛開的 tab 已收掉，不開第二個。herdr agent focus $COORDINATOR_AGENT 切過去"

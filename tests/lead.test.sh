@@ -25,7 +25,7 @@ assert_rc 2 opsx lead "$FX/repo" extra
 
 # --- 設定檔不存在：叫人跑 init --global，不開 tab ---
 out="$(opsx lead 2>&1)"; [ $? -ne 0 ] || fail "沒有設定檔要非 0：$out"
-case "$out" in *"opsx init --global"*) ;; *) fail "要叫人跑 opsx init --global：$out" ;; esac
+case "$out" in *"先在沙盒外（你的終端機）跑 opsx init --global"*) ;; *) fail "要叫人跑 opsx init --global：$out" ;; esac
 assert_not_grep '^tab create' "$OPSX_FAKE_LOG"
 
 printf '{"sandbox":{}}\n' > "$S"
@@ -143,6 +143,23 @@ chmod 644 "$S"
 assert_eq "$rc" 0 "已在跑、讀不出設定仍要 0：$out"
 case "$out" in *"讀不出 coordinator-settings.json"*) ;; *) fail "讀不出設定要說看不出是不是舊的：$out" ;; esac
 assert_not_grep '^agent start' "$OPSX_FAKE_LOG"
+# 已在跑、啟動記錄讀不到：說讀不出，不說改過
+cp "$FX/launch.orig" "$F"; chmod 000 "$F"
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"; rc=$?
+chmod 644 "$F"
+assert_eq "$rc" 0 "啟動記錄讀不到仍要 0：$out"
+case "$out" in *"讀不出啟動記錄"*) ;; *) fail "啟動記錄讀不到要說讀不出：$out" ;; esac
+case "$out" in *改過*) fail "啟動記錄讀不到不能說改過：$out" ;; esac
+# 啟動記錄與現在一致：兩樣都不說
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"
+case "$out" in *改過*|*"讀不出啟動記錄"*) fail "啟動記錄一致不該報：$out" ;; esac
+# 沒有設定檔但協調者在跑：照報位置，說看不出是不是舊的
+mv "$S" "$FX/settings.away"
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"; rc=$?
+mv "$FX/settings.away" "$S"
+assert_eq "$rc" 0 "沒有設定檔但在跑要 0：$out"
+case "$out" in *"協調者已在跑（workspace w3 · tab w3:t2 · pane w3:p7）"*) ;; *) fail "沒有設定檔也要報位置：$out" ;; esac
+case "$out" in *"沒有 coordinator-settings.json，看不出協調者是不是舊的"*) ;; *) fail "沒有設定檔要說看不出是不是舊的：$out" ;; esac
 
 # --- start 回 agent_name_taken（兩個 lead 同時跑；或 get 查不到但其實在跑）：已在跑不是錯誤 ---
 # 關掉剛開的 tab、印出另一個在哪、退出 0；不能叫人關掉那個 pane（那就是正在跑的協調者）

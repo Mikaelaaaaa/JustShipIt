@@ -109,7 +109,12 @@ def source_paths(state: pathlib.Path) -> list[pathlib.Path]:
 
 def has_customer(state: pathlib.Path) -> bool:
     f = state / "sources.toml"
-    return f.exists() and "customer" in tomllib.loads(f.read_text(encoding="utf-8"))
+    if not f.exists():
+        return False
+    try:
+        return "customer" in tomllib.loads(f.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError("%s TOML 壞了：%s" % (f, " ".join(str(e).split()))) from e
 
 
 def log_sync_row(opsx_root: pathlib.Path, state: pathlib.Path, source: str, created: int, text: str) -> subprocess.CompletedProcess:
@@ -316,7 +321,9 @@ def file_unfiled(state: pathlib.Path, item: dict, today: str) -> pathlib.Path:
             return path
         except FileExistsError:
             n += 1
-            path = unfiled / ("%s-%d.md" % (item["slug"], n))
+            # 卡名上限 32 字：先截 slug 再加後綴，截完尾端的 - 去掉
+            sfx = "-%d" % n
+            path = unfiled / ("%s%s.md" % (item["slug"][:32 - len(sfx)].rstrip("-"), sfx))
 
 
 def update_issue(entry: dict, item: dict) -> bool:
@@ -460,7 +467,12 @@ def main() -> int:
 
     # 一次同步一列，source 是 sync；customer 的提示是另一列，collect 只認 sync 那列
     rows = [("sync", tally.created, tally.summary())]
-    if has_customer(a.state):
+    try:
+        customer = has_customer(a.state)
+    except ValueError as e:
+        print("opsx sync: %s" % e, file=sys.stderr)
+        return 1
+    if customer:
         print("opsx sync: " + CUSTOMER_NOTICE)
         rows.insert(0, ("customer", 0, CUSTOMER_NOTICE))
     for source, created, text in rows:
