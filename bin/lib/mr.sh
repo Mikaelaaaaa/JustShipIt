@@ -169,6 +169,11 @@ PY
   printf '%s\n' "$out"
 }
 
+# mr_json 失敗時給人看的一句：有錯誤文字照印（stderr 優先），兩者都空就寫退出碼
+mr_fail_text() { # <退出碼> <stderr> <stdout>
+  if [ -n "$2$3" ]; then printf 'mr_json 失敗：%s' "${2:-$3}"; else printf 'mr_json 退出碼 %s，沒有輸出' "$1"; fi
+}
+
 mr_state() { # <card dir>
   mr_json "$1" | "$OPSX_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["state"])'
 }

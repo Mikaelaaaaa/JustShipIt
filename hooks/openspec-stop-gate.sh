@@ -7,7 +7,7 @@
 #   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
 #   babysit 站若 forge 說 MR 已合併（workplan 還沒標 merged），下一站改成 /archive；
 #   workplan 標 mr: none 且 branch 沒有 commit 的卡在 archive 站也推 /archive（workplan 標 merged 的 archive 站不推）。
-# dispatch.json 把卡標成 stopped（人按了停止）時一律放行，不計次。
+# dispatch.json 把卡、它的 @<feature> session 或 worktree 名條目標成 stopped（人按了停止）時一律放行，擋停次數歸零。
 # 同一站最多擋 MAX_BLOCKS 次，再停就由這支 hook 寫「卡在接 /<站>」gate 放行；不看 stop_hook_active。
 # 背景工作（Monitor、背景 Bash、背景 subagent）還在跑時放行且不計次；「卡在接」gate 剛答覆的那一輪照擋但不計次。
 # 要求檔 §8.5。
@@ -143,7 +143,7 @@ $missing
       mr_err="$(printf '%s' "$mr" | jq -r '.error // empty')"
       [ -z "$(printf '%s' "$mr" | jq -r '.merged_at // empty')" ] || stage=archive
     else
-      mr_err="mr_json 失敗：${mr_stderr:-$mr_out}"
+      mr_err="$(mr_fail_text "$mr_rc" "$mr_stderr" "$mr_out")"
     fi
   fi
   [ "$stage" = babysit ] && grep -q '^babysit:' "$d/report.md" && return 0
@@ -294,7 +294,8 @@ if [ -n "$(jq -r --arg k "$(repo_name)/$slug" '.[$k].released_at // empty' "$OPS
 fi
 mode="$(card_mode "$(repo_name)" "$slug" 2>/dev/null || true)"
 # 人在看板按了停止：不再推它接站。opsx stop 關不掉 pane 時裡面的 claude 還活著，照擋會跟協調者答「卡在接」來回循環；重派時 dispatch 會清掉 stopped
-if [ "$mode" = stopped ]; then stop_record "人按了停止"; exit 0; fi
+# 擋停次數一併清掉：重派的 agent 從 0 算
+if card_stopped "$(repo_name)" "$slug" "$(wt_name)"; then rm -f "$state"; stop_record "人按了停止"; exit 0; fi
 
 # 啟動參數丟了：這個 claude 寫不了檔，逼它接站只會空轉到開「卡在接」gate。只有判出遺失才放行，認不得照舊擋
 lost_rc=0; lost_why="$(args_lost_status "$(repo_name)" "$slug" "$mode")" || lost_rc=$?
@@ -305,18 +306,20 @@ case "$lost_rc" in
   *) rm -f "$said.args" ;;
 esac
 
-# babysit 站只查一次 forge（hook 只有 10 秒）：stop_reason 看合併了沒、babysit_reason 看卡在哪，都讀這一份
+# 背景工作還在跑：agent 只能等通知，這一輪不算沒接站。babysit 站先判，在跑就不查 forge：兩件都做會超過 hook 的 10 秒
+bg_wait=""
+[ "$stage" = babysit ] && st_background_running "$(jqr '.transcript_path')" && bg_wait=1
+# babysit 站只查一次 forge：stop_reason 看合併了沒、babysit_reason 看卡在哪，都讀這一份
 mr_out=""; mr_rc=0; mr_stderr=""
-if [ "$stage" = babysit ] && [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
+if [ "$stage" = babysit ] && [ -z "$bg_wait" ] && [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
   # stderr 分開收：成功時只讀 stdout 的 JSON，快取寫不進去的 mkdir、mktemp 錯誤不能混進去；建不了暫存檔就丟掉 stderr，失敗時錯誤文字改用 stdout
   mr_errf="$(mktemp 2>/dev/null)" || mr_errf=/dev/null
   mr_out="$(mr_json "$d" 2>"$mr_errf")" || mr_rc=$?
   [ "$mr_errf" = /dev/null ] || { mr_stderr="$(cat "$mr_errf")"; rm -f "$mr_errf"; }
 fi
 
-out="$(stop_reason "$d" "$slug" "$stage")"
-# 背景工作還在跑：agent 只能等通知，這一輪不算沒接站
-bg_wait=""
+out=""
+[ -n "$bg_wait" ] || out="$(stop_reason "$d" "$slug" "$stage")"
 if [ -n "$out" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
 if [ -z "$out" ]; then
   # 背景工作在跑、「卡在接」gate 開著：次數不動也不歸零，答覆後的第一輪才分得出來

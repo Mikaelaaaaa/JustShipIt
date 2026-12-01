@@ -121,6 +121,19 @@ card_mode() { # <repo> <slug>：印 interactive、autopilot、drive、stopped，
   [ -f "$f" ] || return 0
   jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null
 }
+# 人按了停止：卡名條目、卡條目所屬 session 的 <repo>/@<feature> 條目、或 worktree 名（跟卡名不同時）的條目任一是 stopped
+card_stopped() { # <repo> <slug> <worktree 名，可空>
+  local f="$OPSX_STATE_DIR/dispatch.json"
+  [ -f "$f" ] || return 1
+  jq -e --arg r "$1" --arg s "$2" --arg w "$3" '
+    . as $d
+    | def stopped(k): ($d[k] | type == "object") and $d[k].mode == "stopped";
+    ($d[$r + "/" + $s]) as $e
+    | stopped($r + "/" + $s)
+      or (($e | type == "object") and ($e.feature | type == "string") and stopped($r + "/@" + $e.feature))
+      or ($w != "" and $w != $s and stopped($r + "/" + $w))
+  ' "$f" >/dev/null 2>&1
+}
 # 這個 claude 有沒有帶 dispatch 給這張卡的 --settings（沒帶就寫不了主 repo 的 openspec/）。
 # 回 0：有帶，或不判定（mode 不是 autopilot / drive、沒 python、settings 檔不存在表示沒派過）；回 1：遺失；
 # 回 2：認不得（ps 失敗、不是 claude 的 cmdline、pane 讀不到），原因印在 stdout。

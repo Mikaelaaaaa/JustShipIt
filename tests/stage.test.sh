@@ -375,4 +375,12 @@ assert_bytes '2' st_open_gates_blocking "$DG"
 # 只擋 apply 的那題答完了：有 tasks.md 也不算
 printf '## install-deps\ntype: decision\nstatus: answered\nblocks-from: apply\n' > "$DG/gates.md"
 assert_bytes '0' st_open_gates "$DG"
+# gates.md 切在多位元組字中間：UTF-8 locale 下也照常計數、結束碼 0
+DU="$FX/utf8-card"; mkdir -p "$DU"
+printf '## g1\ntype: decision\nstatus: open\n問題: 選哪個\xe4\xbd' > "$DU/gates.md"
+got="$(LC_ALL=en_US.UTF-8 bash_fn st_gates_file_count "$DU/gates.md" all)"; assert_eq "$?" 0 "切半的字不讓計數失敗"
+assert_eq "$got" 1 "切半的字照常計 1 題"
+# 完整的 gates.md 計數不變：問接站的那題不算 blocking
+printf '## g1\ntype: decision\nstatus: open\n問題: 選哪個？\n\n## g2\ntype: decision\nstatus: open\n問題: 要不要接 /apply？\n' > "$DU/gates.md"
+assert_eq "$(LC_ALL=en_US.UTF-8 bash_fn st_gates_file_count "$DU/gates.md" blocking)" 1 "問接站的那題不算"
 echo "ok stage"
