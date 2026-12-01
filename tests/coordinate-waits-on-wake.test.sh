@@ -159,13 +159,13 @@ round || fail "rc: $(cat "$FX/out")"
 assert_grep '^notification show \[demo/card-a\] report 待你決定 .*--body report.md 有留給人決定的項目：' "$OPSX_FAKE_LOG"
 printf '{"demo/card-a":{"mode":"stopped","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
 
-# apply 前有活 pane 的卡在待指派：沒有 tasks.md，協調者不派（design D10）
+# apply 前 pane 在工作的卡在進行中：沒有 tasks.md，協調者不派（design D10）
 wp pending pending; rm -f "$MEMO"
 mkdir -p "$R/openspec/changes/card-g"
 printf '{"demo/card-g":{"mode":"autopilot","agent":"claude","pane":"w1:p7","drive_pid":null}}' > "$DISP"
-cards '[{"slug":"card-g","stage":"grill","section":"待指派","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p7"},"agent_status":"working"}]'
+cards '[{"slug":"card-g","stage":"grill","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p7"},"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "有活 pane 的 grill 卡在待指派不派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch')" 0 "pane 在工作的 grill 卡不派：$(cat "$OPSX_FAKE_LOG")"
 printf '{"demo/card-a":{"mode":"stopped","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
 
 # 沒有 parked 記錄的進行中卡不派

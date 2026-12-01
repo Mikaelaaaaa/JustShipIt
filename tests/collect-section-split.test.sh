@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 看板分欄照 stage 與 pane 狀態：apply 之後在工作的是進行中，沒在工作的是等待中並帶 hold，apply 之前有 pane 的是待指派。
-# 驗收：openspec/changes/me-20261120-1456/specs/board-collect/spec.md「看板分欄照 stage 與 pane 狀態」
+# 看板分欄照 stage 與 pane 狀態：在工作的是進行中（不分站別）；apply 之後沒在工作的是等待中並帶 hold，apply 之前沒在工作的是待指派。
+# 驗收：openspec/changes/me-20261120-1456/specs/board-collect/spec.md「看板分欄照 stage 與 pane 狀態」、
+#       board-driven-automation/subs/column-pre-apply-running/specs/board-collect/spec.md
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes herdr glab gh
 export OPSX_FAKE_LOG="$FX/fake.log"; : > "$OPSX_FAKE_LOG"
@@ -46,6 +47,7 @@ pr_card pr-rev; stopped pr-rev '等 reviewer（pr 站）'
 base ex-w
 grill_card gr-i
 propose_card pp-w
+propose_card pp-gone
 apply_card a-unknown
 babysit_card b-work 13 "$MR_CI"; stopped b-work 'babysit 做完，MR 卡在衝突'
 babysit_card b-red 14 '{"state":"opened","draft":false,"has_conflicts":false,"sha":"ccc333","head_pipeline":{"status":"failed"},"unresolved_discussions_count":0,"created_at":"2026-11-05T01:10:00.000Z","merged_at":null}'
@@ -57,7 +59,7 @@ apply_card undispatched
 printf '{' > "$OPSX_STATE_DIR/dispatch.json"
 printf '"r/a-working":{"pane":"pa","mode":"autopilot"},"r/b-ci":{"pane":"pb","mode":"autopilot"},"r/b-conflict":{"pane":"pc","mode":"autopilot"},' >> "$OPSX_STATE_DIR/dispatch.json"
 printf '"r/rv-bg":{"pane":"pd","mode":"autopilot"},"r/pr-rev":{"pane":"pe","mode":"autopilot"},"r/ex-w":{"pane":"pf","mode":"autopilot"},' >> "$OPSX_STATE_DIR/dispatch.json"
-printf '"r/gr-i":{"pane":"pg","mode":"autopilot"},"r/pp-w":{"pane":"ph","mode":"autopilot"},"r/a-unknown":{"pane":"gone","mode":"autopilot"},"r/b-work":{"pane":"pi","mode":"autopilot"},"r/b-red":{"pane":"pb","mode":"autopilot"},"r/b-manual":{"pane":"pb","mode":"autopilot"},"r/b-timeout":{"pane":"pb","mode":"autopilot"},"r/b-gone":{"pane":"gone2","mode":"autopilot"}}' >> "$OPSX_STATE_DIR/dispatch.json"
+printf '"r/gr-i":{"pane":"pg","mode":"autopilot"},"r/pp-w":{"pane":"ph","mode":"autopilot"},"r/a-unknown":{"pane":"gone","mode":"autopilot"},"r/b-work":{"pane":"pi","mode":"autopilot"},"r/b-red":{"pane":"pb","mode":"autopilot"},"r/b-manual":{"pane":"pb","mode":"autopilot"},"r/b-timeout":{"pane":"pb","mode":"autopilot"},"r/b-gone":{"pane":"gone2","mode":"autopilot"},"r/pp-gone":{"pane":"gone3","mode":"autopilot"}}' >> "$OPSX_STATE_DIR/dispatch.json"
 export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 printf '{"id":"cli:agent:list","result":{"agents":[' > "$OPSX_TEST_HERDR_AGENTS"
 printf '{"pane_id":"pa","agent_status":"working"},{"pane_id":"pb","agent_status":"idle"},{"pane_id":"pc","agent_status":"done"},' >> "$OPSX_TEST_HERDR_AGENTS"
@@ -78,9 +80,9 @@ expect b-ci babysit 等待中 "等 CI" "pipeline 還沒過"
 expect b-conflict babysit 等待中 "等協調者" "MR 卡在衝突、pane 做完"
 expect rv-bg review 等待中 "等背景工作" "停在等背景工作"
 expect pr-rev pr 等待中 "等背景工作" "停在等 reviewer"
-expect ex-w explore 待指派 null "還在 explore 的 pane"
-expect gr-i grill 待指派 null "還在 grill 的 pane"
-expect pp-w propose 待指派 null "還在 propose 的 pane"
+expect ex-w explore 進行中 null "explore 站 pane 在工作"
+expect gr-i grill 待指派 null "grill 站 pane 閒著"
+expect pp-w propose 進行中 null "propose 站 pane 在工作"
 # 邊界場景
 expect a-unknown apply 等待中 "等協調者" "pane 不在了"
 expect b-work babysit 進行中 null "在工作時不看停住原因與 CI"
@@ -88,12 +90,14 @@ expect b-red babysit 等待中 "等協調者" "pipeline 已經失敗，不是在
 expect b-manual babysit 等待中 "等協調者" "手動 job 要人按，CI 不會自己往下走"
 expect b-timeout babysit 等待中 "等協調者" "CI 逾時"
 expect b-gone babysit 等待中 "等協調者" "pane 不在了，先於 CI 與停住原因"
+expect pp-gone propose 待指派 null "apply 之前 pane 已經不在"
 # 沒派出的卡不帶 hold
 expect undispatched apply 待指派 null "沒派出"
 
 # herdr 讀不到：分不出有沒有在工作，留在進行中
 J="$(OPSX_TEST_HERDR_LIST_FAIL='socket gone' opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc（herdr 斷）: $J"
 expect b-ci babysit 進行中 null "herdr 讀不到"
+expect gr-i grill 待指派 null "apply 之前 herdr 讀不到，不佔進行中"
 
 # 排序：等待中在進行中之後、待指派之前
 J="$(opsx collect --root "$ROOT")"

@@ -44,7 +44,7 @@ DEFAULT_INBOX_FLOOR = 2
 LIVE_AGENT = ("working", "idle", "blocked", "done")
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
-# collect 把派出去而站別在這些的卡分到待指派（collect.sh PRE_APPLY）
+# apply 之前的站別（collect.sh PRE_APPLY）：派出去的卡 pane 在工作時 collect 分到進行中，其餘分到待指派
 PRE_APPLY = ("explore", "grill", "propose")
 # 停在空提示算死掉的站別：PRE_APPLY 的閒置歸 revive 的 relaunch（接回原 session），babysit、archive 閒著是在等 MR 或合併
 EMPTY_PROMPT_STAGES = ("apply", "review", "pr")
@@ -1153,8 +1153,8 @@ class Round:
         if d.get("drive_pid") is not None:
             self.memo["_stuck"].pop(key, None)
             return
-        # 派出去還在 explore／grill／propose 的卡看板放在待指派、hold 是 null，閒著就算卡住
-        pre_apply = c["stage"] in PRE_APPLY and c["section"] == "待指派"
+        # 派出去還在 explore／grill／propose 的卡 hold 是 null，pane 在工作時在進行中、閒著時在待指派，閒著就算卡住
+        pre_apply = c["stage"] in PRE_APPLY and c["section"] in ("待指派", "進行中")
         stuck = c["hold"] == "等協調者" or (pre_apply and c["agent_status"] in ("idle", "done"))
         rec = self.memo["_revived"].get(key)
         # 往回退不歸零：review 重開 2 次後被退回 apply 又從 0 算，來回幾次就永遠不通知人（D51）。紀錄留著到過最遠的站
@@ -1560,7 +1560,7 @@ class Round:
             elif c["section"] != "待指派" and not discuss:
                 continue
             elif c["dispatch"]:
-                continue   # collect 認為已派出（條目沒停、沒放掉）：還在 explore／grill／propose 的卡也分到待指派，opsx dispatch 會拒
+                continue   # collect 認為已派出（條目沒停、沒放掉）：還在 explore／grill／propose、pane 沒在工作的卡也分到待指派，opsx dispatch 會拒
             if never_dispatched(entry, parked, os.path.isfile(os.path.join(c["path"], "tasks.md")), discuss, c["mr"]):
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。

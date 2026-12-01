@@ -153,7 +153,7 @@ cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"${D
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "drive 已拆卡收工的卡照常重開：$(cat "$OPSX_FAKE_LOG")"
 
-# 派出去還在 explore／grill／propose 的 autopilot 卡在待指派、hold 是 null，agent 閒著滿 10 分鐘照樣重開（R6.2）；agent 在工作不重開
+# 派出去還在 explore／grill／propose 的 autopilot 卡閒著時在待指派、hold 是 null，滿 10 分鐘照樣重開（R6.2）；agent 在工作（進行中）不重開
 # 重開走 relaunch 接回原 session，不開新 session 丟 context（D40）
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$DE"',"agent_status":"idle"}]'
@@ -173,7 +173,7 @@ assert_eq "$(count '^notification show .*relaunch 失敗')" 0 "relaunch 同一�
 # 失敗後 RELAUNCH_MINUTES 內不再試（D2）
 assert_eq "$(count '^opsx relaunch u ')" 0 "relaunch 失敗後節流內不再試：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
-cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
+cards '[{"slug":"u","section":"進行中","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "grill 站在工作不重開：$(cat "$OPSX_FAKE_LOG")"
 

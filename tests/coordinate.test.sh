@@ -1803,6 +1803,23 @@ grep 'card-p2' "$LOG" | grep -q '達上限' || fail "要記一行含 card-p2 與
 cards "[$(held_n 6 working)$(held s1 idle w1:sess),$(held s2 working w1:sess),$(held s3 idle w1:sess),{\"slug\":\"q1\"}]"; panes '[{"key":"demo/@sess","pane":"w1:sess","status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "session 代管三張只算一個 pane：$(cat "$OPSX_FAKE_LOG")"
+# apply 之前在進行中的卡照常保底（column-pre-apply-running）：grill 站 pane 在工作，collect 分到進行中。
+# 它照佔名額；重開紀錄不因它不在待指派而歸零，閒下來回到待指派、閒滿 15 分鐘照常 relaunch，重開次數接著算
+PRE='{"slug":"pre1","section":"SECTION","stage":"grill","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:pre1","drive_pid":null,"drive_ended":"已合併"},"agent_status":"STATUS"}'
+PRE_W="${PRE/SECTION/進行中}"; PRE_I="${PRE/SECTION/待指派}"
+printf '1\n' > "$MW"; printf '{"_revived":{"demo/pre1":{"n":1,"stage":"grill"}}}' > "$MEMO"
+cards "[${PRE_W/STATUS/working},{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "進行中的 grill 卡佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 1 1
+assert_eq "$(jq -r '._revived["demo/pre1"].n' "$MEMO")" 1 "進行中的 grill 卡重開紀錄不歸零：$(cat "$MEMO")"
+rm -f "$MW"
+jq --arg t "$(ago 15)" '._stuck["demo/pre1"] = $t' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"
+cards "[${PRE_I/STATUS/idle}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx relaunch pre1 ') $(count '^opsx (dispatch|stop) pre1 ')" "1 0" "閒下來的 grill 卡照常 relaunch：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(jq -r '._revived["demo/pre1"].n' "$MEMO")" 2 "重開次數接著算：$(cat "$MEMO")"
+rm -f "$MEMO"
 # 名額怎麼數：邊界場景
 MR1='{"slug":"mr1","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:mr1","drive_pid":null},"agent_status":"STATUS","mr":{"url":"https://github.com/o/r/pull/9","state":"pending","head_sha":"abc","conditions":{},"merged_at":null}}'
 cards "[$(held_n 7 working)${MR1/STATUS/working},{\"slug\":\"q1\"}]"; panes

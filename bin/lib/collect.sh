@@ -22,8 +22,8 @@
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
 #   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
-#   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝apply 之後、pane 在工作；等待中＝apply 之後、pane 沒在工作；
-#   apply 之前有 pane 的算待指派；收件匣＝沒派出、stage 還是 explore）；
+#   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝pane 在工作，不分站別；apply 之後 herdr 讀不到也算；
+#   等待中＝apply 之後、pane 沒在工作；apply 之前 pane 沒在工作或 herdr 讀不到的算待指派；收件匣＝沒派出、stage 還是 explore）；
 #   waiting.type ∈ 等待授權 | 等待決定 | type 不明 | 可以合併 | 終端機等待輸入 | report 待你決定；waiting.needs ∈ run | null；waiting.by ∈ coordinator | null
 #
 # gates.md 的格式（apply 步 5 寫、answer 改）：每個 gate 一段
@@ -522,7 +522,8 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     # 人停就是往後排：有 open gate 也不進待處理，gate 照樣列在 open_gates，重新派時還在
     elif human_stopped(key): section, hold = "等待中", DEFERRED
     elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
-    elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "待指派"
+    # apply 之前的卡大多做到 propose 就停，herdr 讀不到時當成沒在動，不把進行中算多
+    elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "進行中" if agent_status == "working" else "待指派"
     elif disp or waiting:
         hold = hold_of(c, waiting, agent_status, stopped, answered)
         section = "等待中" if hold else "進行中"
