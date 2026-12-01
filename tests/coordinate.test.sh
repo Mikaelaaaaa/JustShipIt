@@ -5,7 +5,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 R="$(mk_repo demo)"          # 真 git 建好 fixture 之後才換成 fake git
 mkdir -p "$R/openspec/changes"
 REAL_GIT="$(command -v git)"
-use_fakes opsx git openspec gh herdr
+use_fakes opsx git openspec gh glab herdr
 export OPSX_FAKE_LOG="$FX/fake.log" OPSX_TEST_COLLECT_JSON="$FX/collect.json"
 LOG="$OPSX_STATE_DIR/coordinator.log"; MEMO="$OPSX_STATE_DIR/coordinator-memo.json"; DISP="$OPSX_STATE_DIR/dispatch.json"
 # symlink-safe-writes：沙盒內的人把固定檔名換成指向 VICTIM 的 symlink，沙盒外的 coordinate 不能寫到它
@@ -285,15 +285,26 @@ assert_no_file "$MEMO"
 # dry 不寫「== 結束」，存活檢查只認真跑的一輪（D34）
 grep -qF '== 結束' "$LOG" && fail "dry 不寫結束列：$(cat "$LOG")"
 
-# --- 合併永遠由人按：五條件全綠的卡，coordinator 也不呼叫 opsx merge、不直接合、memo 不記核准（D3） ---
+# --- 合併永遠由人按：全綠的卡在 已派出/不在線、已派出/在線、沒派/不在線 三種情況都不走任何合併路徑、不寫 authz.json ---
+# gh/glab 的假程式記 log 不帶指令名，forge API 呼叫在 log 裡是 `api …`
 mkcard m
-cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$D"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}},{"slug":"x"}]'
-round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^notification show \[demo/m\] 可以合併')" 1 "這輪要走到可以合併：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx merge')" 0 "coordinator 從不呼叫 opsx merge：$(cat "$OPSX_FAKE_LOG")"
-assert_not_grep 'pr merge' "$OPSX_FAKE_LOG"; assert_not_grep 'mr merge' "$OPSX_FAKE_LOG"
-assert_not_grep '_approved' "$MEMO"
-assert_grep '^opsx dispatch x ' "$OPSX_FAKE_LOG"
+for c in dispatched-offline dispatched-online undispatched-offline; do
+  case $c in
+    dispatched-offline) disp="$D"; up=; want='notification show'; other='agent prompt opsx-coordinator' ;;
+    dispatched-online) disp="$D"; up=1; want='agent prompt opsx-coordinator'; other='notification show' ;;
+    undispatched-offline) disp=null; up=; want='notification show'; other='agent prompt opsx-coordinator' ;;
+  esac
+  rm -f "$MEMO" "$OPSX_STATE_DIR-protected/authz.json"
+  cards '[{"slug":"m","section":"待處理","stage":"babysit","dispatch":'"$disp"',"agent_status":"idle","mr":'"$READY"',"waiting":{"type":"可以合併","gate_id":null,"question":"可以合併","recommended":null,"options":[]}},{"slug":"x"}]'
+  OPSX_TEST_COORDINATOR_UP="$up" round || fail "$c rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx merge')" 0 "$c 不呼叫 opsx merge：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count 'pr merge|mr merge|babysit merge')" 0 "$c 不直接合、不送 babysit merge：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^api .*merge')" 0 "$c 不打 forge 合併 API：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count "^$want \[demo/m\] 可以合併")" 1 "$c 要走到可以合併的分支、經 $want 通知：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count "^$other \[demo/m\] 可以合併")" 0 "$c 不能經 $other 通知：$(cat "$OPSX_FAKE_LOG")"
+  [ ! -e "$OPSX_STATE_DIR-protected/authz.json" ] || fail "$c 不能寫 authz.json：$(cat "$OPSX_STATE_DIR-protected/authz.json")"
+  grep -q '^opsx dispatch x ' "$OPSX_FAKE_LOG" || fail "$c 全綠的卡不擋 x 派出：$(cat "$OPSX_FAKE_LOG")"
+done
 rm -f "$MEMO"
 
 # merged <slug> <merged_at> <dispatch JSON 或 null> <agent_status JSON 或 null>：forge 上已合的卡

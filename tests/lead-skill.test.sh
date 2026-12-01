@@ -234,13 +234,63 @@ for s in 'No patrol of your own' 'You act on events and on the user'"'"'s messag
   '`協調者跑不起來：這輪不跑：<原因>`' '`協調者已恢復`' \
   'list 跑不起來 in block ① with the reason and what the user has to do, until 已恢復 arrives' \
   'An event you fully handled that the user does not need to know about gets no reply' \
-  'Before each report, read `coordinator_stale` from `opsx collect`' 'list 協調者停了 in block ①'; do
+  'Before each report, read `coordinator_stale` from the board data as `## 讀看板與 CI` says' 'list 協調者停了 in block ①'; do
   case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
 done
 # 事件照舊處理：職責 1 收事件還在
 duty 1 | grep -qF 'Take in events' || fail "職責 1 收事件要保留"
 for s in 'opsx merge' 'glab mr merge' 'gh pr merge' 'CronCreate' 'herdr pane send-keys' 'herdr agent prompt' 'opsx relaunch'; do
   case "$D19" in *"$s"*) fail "職責 19 不能有：$s — $D19" ;; esac
+done
+
+# 讀看板與 CI（specs/opsx-lead「協調者讀看板取自 /api/collect」）：只讀 ## 讀看板與 CI 到下一個 ## 標題，段落要夾在 ## Duties 與 ## 怎麼問 gate 之間
+BOARD="$(awk '/^## 讀看板與 CI/{f=1;next} f&&/^## /{exit} f' "$F")"
+[ -n "$BOARD" ] || fail "找不到「## 讀看板與 CI」段"
+n_board="$(heading_of '## 讀看板與 CI')"
+[ -n "$n_board" ] && [ "$n_board" -gt "$n_duties" ] && [ "$n_board" -lt "$n_ask" ] \
+  || fail "「## 讀看板與 CI」要在 ## Duties（${n_duties}）與 ## 怎麼問 gate（${n_ask}）之間，現在在 ${n_board:-沒有}"
+for s in 'GET http://127.0.0.1:<port>/api/collect' 'X-Opsx-Token' \
+  '`section`' '`hold`' \
+  'Never count a column from status.json' '絕不合併' '不代答'; do
+  case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
+done
+case "$D19" in *'`## 讀看板與 CI`'*) ;; *) fail "職責 19 要指向 ## 讀看板與 CI — $D19" ;; esac
+# POST 禁令比對整句，段落不得有放行字樣（specs/opsx-lead「不用看板的 POST 端點」）
+case "$BOARD" in *'Never call the board'"'"'s POST endpoints (`/api/answer`, `/api/merge`, `/api/dispatch` and the rest).'*) ;;
+  *) fail "讀看板與 CI 段缺 POST 禁令整句" ;; esac
+for s in '-X POST' 'unless' ' except '; do
+  case "$BOARD" in *"$s"*) fail "讀看板與 CI 段不能有：$s" ;; esac
+done
+# 找 port（specs/opsx-lead「有多個 board pid 檔時找 port」）：先探 8791 的 /healthz，再逐個 pid 檔，都不通才 opsx collect
+# 條件子句一起比對，條件寫反時要紅；port 在 pid 檔名裡，檔案內容是 server pid
+for s in 'first ask `http://127.0.0.1:8791/healthz` without the token and with `--max-time 5`; a board answers `"app": "opsx-board"`, and a timeout means that port is not a board.' \
+  'When it does not, try the port in the name of each `$OPSX_STATE_DIR/board-<port>.pid` file the same way (the file holds the server'"'"'s pid, not the port)' \
+  'When none answers as opsx-board, the board is down.' \
+  'Try those ports from smallest to largest and use the first that answers as opsx-board.' \
+  'Write the header as `-H "X-Opsx-Token: $(cat ~/.local/state/opsx/board-token)"` exactly; never expand, print or paste the token'"'"'s value into a command, a gate or a file.' \
+  'When `/api/collect` answers 401, the token was refused: run `opsx collect` all the same, and the line in block ① reads 看板 token 被拒（401），改讀 opsx collect, never a silent fallback.' \
+  'The numbers on block ③'"'"'s title line come from the board data'"'"'s `progress.<repo>` fields `remaining`, `mergeable`, `testing`, `developing`, `waiting_on_you` and `not_dispatched`, never from mapping `section` yourself.' \
+  'with `--max-time 30`'; do
+  case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
+done
+# 看板沒在跑、回舊格式、逾時都改跑 opsx collect（specs/opsx-lead「看板沒在跑改用 opsx collect」「看板回舊格式」）
+case "$BOARD" in *'When the board is down, `/api/collect` does not answer 200, the curl times out, or the reply has no `coordinator_stale` key or a card without `section` (a board started from an older checkout), run `opsx collect`'*) ;;
+  *) fail "讀看板與 CI 段缺 Board down 的觸發條件整句" ;; esac
+# 改跑 opsx collect 時回報要說資料不是來自看板（specs/opsx-lead「看板沒在跑改用 opsx collect」，D12）
+case "$BOARD" in *'When you used `opsx collect`, add the line 看板資料改用 opsx collect：<原因> to block ①'*) ;;
+  *) fail "讀看板與 CI 段缺改用 opsx collect 時的提示行" ;; esac
+# 看板讀不到（specs/opsx-lead「看板和 opsx collect 都失敗」「curl 被沙盒擋」）：兩半句都要在
+for s in 'A curl the sandbox refuses counts as the board being down; it is not a gate.' \
+  'When `opsx collect` fails too, list 看板資料讀不到 in block ① with the last lines of its stderr and the time of the last `== 結束` line in `$OPSX_STATE_DIR/coordinator.log`' \
+  'never fall back to counting status.json' \
+  'In that case block ③ is the single line 進度不明（看板資料讀不到）, with no counts and no card rows.'; do
+  case "$BOARD" in *"$s"*) ;; *) fail "讀看板與 CI 段缺：$s" ;; esac
+done
+# CI log 只走職責 2 的 ci-log 例外（specs/opsx-lead「CI log 只走職責 2 的 ci-log 例外」）：本段不另寫讀 log 的流程
+case "$BOARD" in *'Read a CI log only through the `ci-log-<n>` exception of duty 2; without that gate, do not read it yourself and wait for babysit to open one.'*) ;;
+  *) fail "讀看板與 CI 段要指向職責 2 的 ci-log 例外" ;; esac
+for s in 'When an MR'"'"'s CI is red' 'gitlab-read-token' 'allowed_domains' '/trace'; do
+  case "$BOARD" in *"$s"*) fail "讀看板與 CI 段不能另寫讀 CI log 的流程：$s" ;; esac
 done
 
 # frontmatter 的 name 是 lead（/opsx-workflow:lead）

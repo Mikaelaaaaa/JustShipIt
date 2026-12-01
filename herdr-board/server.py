@@ -4,7 +4,8 @@
     server.py [--port N] [--collect <json 檔>] [--state <dir>]
 
 GET /            回 web/index.html。
-GET /healthz     回 {"ok": true, "app": "opsx-board", "pid": <server pid>}，不用 token，給 open-board.sh 探活，app 欄讓它認得是我們的，pid 讓它比對 pidfile。
+GET /healthz     回 {"ok": true, "app": "opsx-board", "pid": <本行程 pid>}，不用 token，給 open-board.sh 探活；
+                 app 與 pid 讓 open-board.sh 和 opsx stop --board 確認 pid 檔指的就是這支 server 才 kill。
 GET /api/collect 回上一次 `opsx collect` 的結果（成功或失敗），超過 CACHE_S 秒就在背景刷新；--collect 給了檔就回那個檔（測試用）。
                  同一時間只跑一支 collect，沒有請求時不跑。只有 server 剛啟動還沒有結果時，GET 才等 collect 跑完。
                  動作 POST 呼叫過 opsx 後快取作廢並在背景開跑一輪，之後的 GET 等到動作之後才開始的那輪結果。

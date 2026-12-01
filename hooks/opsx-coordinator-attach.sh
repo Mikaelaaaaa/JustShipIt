@@ -2,6 +2,7 @@
 # SessionStart：herdr 的名字跟著 pane，協調者換 pane（resume、換帳號、herdr 還原）名字就掉了。
 # 協調者的 Claude session id 由 coordinate 每輪與 opsx lead 寫進 $OPSX_STATE_DIR/coordinator.json，這裡只讀：
 # 對得上就把 opsx-coordinator 掛回自己的 pane。名字在另一個還有 agent 在跑的 pane 上時不搶，只說出來。
+# 掛回新 pane 後刪掉 coordinator-launch.cksum：resume 接回的協調者參數不明，opsx lead 會說沒有啟動記錄。
 # 任何失敗都以 0 結束，不擋 session 啟動。specs/opsx-lead/spec.md。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 # shellcheck source=/dev/null
@@ -49,4 +50,8 @@ until out="$(herdr agent rename "$pane" "$COORDINATOR_AGENT" 2>&1)"; do
   ctx SessionStart "opsx：這個 session 是協調者，但把 pane $pane 改名成 $COORDINATOR_AGENT 失敗（herdr：$(printf '%s' "$out" | head -c 200 | tr '\n' ' ')）。卡片的事件會送不到協調者；把這段錯誤告訴使用者，或用 opsx lead 重開協調者"
   exit 0
 done
+# 改名成功代表這是使用者自己起的行程（opsx lead 起的那次名字已在自己 pane 上），參數不明：
+# 刪掉 opsx lead 記的啟動指紋（同 bin/lib/lead.sh 的 fp），讓它說沒有啟動記錄
+fp="$OPSX_STATE_DIR/coordinator-launch.cksum"
+rm -f "$fp" 2>/dev/null || ctx SessionStart "opsx：協調者掛回 pane ${pane}，但刪不掉 ${fp}；opsx lead 不會發現這個協調者的參數可能不同，手動刪掉它"
 exit 0
