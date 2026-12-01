@@ -14,7 +14,7 @@ import json, sys
 top, given = sys.argv[1], json.loads(sys.argv[2])
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
-        "since": None, "dedup_checked": None}
+        "since": None, "dedup_checked": None, "last_moved_at": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
 # 跟 collect 一樣，waiting 帶卡的派工模式
 for c in out:
@@ -25,6 +25,7 @@ PY
 }
 mkcard() { local s; for s in "$@"; do mkdir -p "$R/openspec/changes/$s"; printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$s/tasks.md"; done; }
 round() { : > "$OPSX_FAKE_LOG"; : > "$LOG"; bash "$OPSX_ROOT/bin/opsx" coordinate "$@" > "$FX/out" 2>&1; }
-count() { grep -cE -- "$1" "$OPSX_FAKE_LOG" || true; }
+# 待處理變化的桌面通知只在 coordinate-todo-notify 驗：卡進出待處理的測試數事件通知時不算它
+count() { grep -vE '^notification show (待處理 [0-9]+ 張|待處理清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 D='{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null}'

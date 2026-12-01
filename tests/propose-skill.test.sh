@@ -88,14 +88,27 @@ has 'covers every row' "$TASKS"
 hasnt '\| Scenario Outline \| 參數化場景' "$P"
 hasnt '正確的、適當的、合理的' "$P"
 
-# --- inbox-autofill specs/dispatch-release：協調者補的卡 propose 完跑 opsx release 就停 ---
-C6="$FX/6c"; sec "$P" "### 6c." > "$C6"; [ -s "$C6" ] || fail "propose 少 6b 之後的 6c 段"
-for k in '協調者補卡' 'opsx release <name>' '不接 apply' 'opsx check <name>' 'Only a card whose `## 派工指示` contains 「協調者補卡」'; do has "$k" "$C6"; done
-# 6c 排在 6b 之後；6b 原句不動
-[ "$(grep -n '^### 6b\.' "$P" | cut -d: -f1)" -lt "$(grep -n '^### 6c\.' "$P" | cut -d: -f1)" ] || fail "6c 要在 6b 之後"
-has 'A P0 or P1 card with that note continues to apply as usual and opens no gate. A card without that note gets no such gate.' "$P"
-has 'use exactly this line as its 問題 line: 問題: <name> 已 propose 完，要派 apply 嗎？' "$P"
+# --- propose-done-to-queue specs/dispatch-release「skill 寫明討論卡一律放掉」：做到 propose 完成就停的卡不分等級 propose 完跑 opsx release 就停 ---
+C6="$FX/6b"; sec "$P" "### 6b." > "$C6"; [ -s "$C6" ] || fail "propose 少 6 之後的 6b 段"
+[ "$(grep -n '^### 6\. ' "$P" | cut -d: -f1)" -lt "$(grep -n '^### 6b\.' "$P" | cut -d: -f1)" ] || fail "6b 要在 6 之後"
+for k in '做到 propose 完成就停' 'opsx release <name>' '不接 apply' 'opsx check <name>' 'whatever its priority' 'including a card the coordinator filled'; do has "$k" "$C6"; done
+# 沒有限定 P2 或「協調者補卡」
+hasnt 'P2' "$C6"
+hasnt 'Only a card whose `## 派工指示` contains 「協調者補卡」' "$C6"
+has 'A card without that note continues to apply as usual.' "$C6"
+[ -z "$(grep '^### 6c\.' "$P")" ] || fail "6b 併進 6c 之後不能再有 6c 段"
+# --- 「不再開要派 apply 嗎 gate」（反例）：整份檔沒有這題，也沒有叫 propose 寫 dispatch-<name> gate ---
+hasnt '要派 apply 嗎' "$P"
+hasnt 'dispatch-<name>' "$P"
 CONT="$OPSX_ROOT/references/continue.md"
-has 'except that propose step 6b still opens its gate for a P2 card and stops.' "$CONT"
-grep -F '協調者補卡' "$CONT" | grep -qF 'opsx release' || fail "continue.md 要有一句說補卡記號的卡 propose 完跑 opsx release 就停"
+hasnt 'still opens its gate for a P2 card' "$CONT"
+grep -F '做到 propose 完成就停' "$CONT" | grep -F 'whatever its priority' | grep -qF 'opsx release' || fail "continue.md 要有一句說做到 propose 完成就停的卡不分等級 propose 完跑 opsx release 就停"
+
+# --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：propose 第 6 步跑 opsx overlap ---
+S6="$FX/s6"; sec "$P" "### 6. " > "$S6"; [ -s "$S6" ] || fail "propose 少第 6 步"
+for k in 'opsx overlap <name> --repo' 'type: decision'; do has "$k" "$S6"; done
+# D30：overlap 非 0 退出不是「沒輸出」，要開 gate、貼 stderr
+has 'exits non-zero' "$S6"; has 'stderr' "$S6"
+# 反例：沒有輸出照常往下，不開 gate
+has 'prints nothing: carry on, no gate' "$S6"
 echo ok

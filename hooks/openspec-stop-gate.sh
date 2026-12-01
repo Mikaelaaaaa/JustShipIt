@@ -288,7 +288,7 @@ esac
 state="$OPSX_STATE_DIR/stop-chain/$(repo_name)-$slug"
 said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$slug"
 
-# 協調者補的卡 propose 完跑了 opsx release：這個 pane 等 reap 收，apply 由 coordinate 另開 pane 派，不逼它接站
+# 討論卡 propose 完跑了 opsx release：這個 pane 等 reap 收，apply 由 coordinate 另開 pane 派，不逼它接站
 if [ -n "$(jq -r --arg k "$(repo_name)/$slug" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
   rm -f "$state"; stop_record "propose 完放掉，等 reap 收 pane"; exit 0
 fi

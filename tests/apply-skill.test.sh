@@ -232,6 +232,38 @@ has 'When a red guard lists no failure to compare (it timed out, or only exited 
 has 'The number compared is the one in the same place in the message once line and column numbers are removed; when the places do not line up, compare by count.' "$TA"
 # D32：stash 之後任何一步失敗都先切回並 apply
 has 'When any step after the stash fails, check the branch out again and apply the stash first' "$TA"
+
+# --- propose-done-to-queue specs/apply-merge-main-after-deps：依賴都合了先 merge 最新 main ---
+MM="$FX/merge-main"
+awk '/^### 2b\. /{on=1;print;next} on && /^#{2,3} /{on=0} on' "$SK" > "$MM"
+[ -s "$MM" ] || fail "section missing: ### 2b."
+# 正例：那一步含 depends-on、git fetch、git merge、main，寫在寫測試的步驟（Per task: the skeleton）之前
+for k in 'depends-on' 'opsx deps <name> --repo' 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'before writing any test or code'; do has "$k" "$MM"; done
+[ "$(grep -n '^### 2b\. ' "$SK" | cut -d: -f1)" -lt "$(grep -n '^## Per task: the skeleton' "$SK" | cut -d: -f1)" ] || fail "merge main 那一步要在 Per task 之前"
+# 反例：合不乾淨 abort、開 decision gate 停下，不叫 agent 自己改衝突接著做
+for k in 'git merge --abort' 'type: decision' 'conflicting file' 'then stop'; do has "$k" "$MM"; done
+grep -qiE 'resolve|fix the conflict|衝突標記上手解' "$MM" && fail "merge main 那一步不能叫 agent 自己解衝突：$(cat "$MM")"
+# 反例：不 rebase、不 force
+grep -qE 'git rebase|--force' "$MM" && fail "merge main 那一步不能有 git rebase 或 --force：$(cat "$MM")"
+# 反例：沒有依賴（opsx deps 印不出東西）跳過
+has 'prints nothing (the card has no depends-on): skip this step' "$MM"
+# 有 open 的依賴不 merge
+has 'Any line is `open`' "$MM"
+
+# --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：apply 開工第一步跑 opsx overlap ---
+OV="$FX/overlap"
+awk '/^### 2a\. /{on=1;print;next} on && /^#{2,3} /{on=0} on' "$SK" > "$OV"
+[ -s "$OV" ] || fail "section missing: ### 2a."
+for k in 'opsx overlap <name> --repo' 'type: decision' 'before writing any test or code'; do has "$k" "$OV"; done
+# D30：overlap 非 0 退出不是「沒輸出」，要開 gate、貼 stderr
+has 'exits non-zero' "$OV"; has 'stderr' "$OV"
+# 依賴卡自己合進 main 的 commit 不算重疊，不然有依賴的卡每張都開 gate
+has 'leaves out the commits that merged the card'"'"'s own workplan dependencies' "$OV"
+# 要在 2b 的 merge main 之前：merge 會把分支點移到 main 最新，之後就比不出來
+[ "$(grep -n '^### 2a\. ' "$SK" | cut -d: -f1)" -lt "$(grep -n '^### 2b\. ' "$SK" | cut -d: -f1)" ] || fail "overlap 那一步要在 2b 之前"
+# 反例：沒有輸出照常往下，不開 gate
+has 'prints nothing: carry on, no gate' "$OV"
+
 # --- agent-20261126-1119 specs/apply-related-checks：Test agent 的型別檢查與守門測試 ---
 # 觸發條件與指令找法（D3、D5、D8）
 for k in 'exported symbol' 'imported by a file outside the diff' '`.tsx`' '`.py`' 'mypy' 'Otherwise run no typecheck' 'no typecheck command' 'say so in the reply'; do

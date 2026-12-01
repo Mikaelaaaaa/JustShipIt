@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 換帳號後停在 Automatic continue stopped 的 pane：coordinate 送「繼續」，暫停中也送，同一個 pane 10 分鐘最多一次；
+# 送過 10 分鐘還停著、沒在暫停就改重派，不再送（coordinate-dead-pane.test.sh）；
 # 停住訊息在最後一個上限訊息之後的 pane 不算撞上限。
 # 驗收：openspec/changes/me-20261118-1102/specs/opsx-coordinate/spec.md「停在 Automatic continue stopped 的 pane 送「繼續」」「用量上限到了就暫停」
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
@@ -8,7 +9,7 @@ ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astim
 STOP='Automatic continue stopped · send a prompt to continue'
 conts() { count '^agent prompt c1 繼續$'; }
 mkcard c1 q1
-# q1 在 workplan 裡才是會自動派的卡（不在 workplan 是 P2，不自動派）
+# q1 是 workplan 裡的待指派卡（P1）
 cat > "$R/openspec/workplan.yaml" <<'EOF'
 features:
   - name: fq
@@ -56,7 +57,17 @@ throttle() { # <幾分鐘前> <次數>
   assert_eq "$(conts)" "$2" "上次送繼續在 $1 分鐘前：$(cat "$OPSX_FAKE_LOG")"
 }
 throttle 3 0
-throttle 30 1
+throttle 30 0
+assert_eq "$(count '^opsx dispatch c1 ')" 1 "送過 30 分鐘還停著改重派：$(cat "$OPSX_FAKE_LOG")"
+# 暫停中不重派，照舊再送繼續
+printf '{"_continued":{"w5:pAP":"%s"},"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 30)" "$(ago 40)" "$(ago -180)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(conts)" 1 "暫停中送過 30 分鐘還停著再送一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch c1 ')" 0 "暫停中不重派"
+# 畫面續上了就忘掉送過的紀錄，下次停住重新從送繼續開始
+printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 3)" > "$MEMO"; printf '⏺ 接著做\n' > "$AR"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(memo_get _continued w5:pAP)" "" "續上的 pane 從 _continued 拿掉：$(cat "$MEMO")"
 python3 -I - "$OPSX_ROOT/bin/lib" <<'PY' || fail "continue_due 的邊界案例有錯"
 import datetime, sys
 sys.path.insert(0, sys.argv[1])
@@ -125,8 +136,8 @@ stop_screen() { # <停住訊息那一行> [之後的內容行]：後面接輸入
   printf '%s\n' "$@" > "$AR"; printf '\n%s\n❯ \n%s\n  ⏵⏵ auto mode on (shift+tab to cycle)\n' "$BOX" "$BOX" >> "$AR"
 }
 cards "[$(c1)]"
-once() { # <說明> <預期次數>：上次送繼續在 30 分鐘前，節流不擋
-  printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 30)" > "$MEMO"
+once() { # <說明> <預期次數>：沒送過繼續，節流不擋
+  rm -f "$MEMO"
   round || fail "$1 rc: $(cat "$FX/out")"
   assert_eq "$(conts)" "$2" "$1：$(cat "$OPSX_FAKE_LOG")"
 }
@@ -173,12 +184,13 @@ r = coordinate.Round.__new__(coordinate.Round)
 r.now = datetime.datetime.now().astimezone()
 r.state, r.dry, r.dispatch_file = "/nonexistent", False, {"demo/c1": {"pane": "w5:pAP"}}
 r.memo = {"_continued": {}, "_parked": {"demo/c1": {"gate": "g1"}}}
+r.screens = {"w5:pAP": "auto_continue"}
 c = {"repo": "demo", "slug": "c1", "dispatch": {"pane": "w5:pAP"}, "agent_status": "idle", "open_gates": []}
 r.auto_stopped = [c]
 sent = []
 r.act = lambda args, cwd=None: sent.append(args) or (0, "", "")
 r.log = lambda msg: None
-r.send_continue([c])
+r.send_continue([c], False)
 sys.exit(1 if sent else 0)
 PY
 

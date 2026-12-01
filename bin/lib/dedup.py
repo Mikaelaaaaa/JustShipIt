@@ -5,7 +5,7 @@
         每張卡的 inbox.md frontmatter 寫 dedup_checked: <ISO 時間>（已有就換掉）。先驗每張卡都在、有 frontmatter、沒有 tasks.md，
         任何一張不合格就退出 1、stderr 點名，一張都不寫。
     $OPSX_PY -I dedup.py candidates <top> < <opsx collect 的 JSON>
-        <top> 裡每張沒有記號的 P0/P1 收件匣卡印一行 <slug><TAB><跟它提到同一個檔案的其他收件匣卡，逗號分隔>。
+        <top> 裡每張沒有記號的收件匣卡（P0、P1、P2 都算）印一行 <slug><TAB><跟它提到同一個檔案的其他收件匣卡，逗號分隔>。
 """
 from __future__ import annotations
 
@@ -71,8 +71,6 @@ def candidates(top: str, data: dict) -> list:
             # collect 把等級錯誤記在 errors，source 是那張卡的 inbox.md
             why = [e["message"] for e in data["errors"] if e["source"] == os.path.join(c["path"], "inbox.md")]
             print("dedup: %s 等級算不出來，不列：%s" % (c["slug"], "；".join(why) or "collect 沒給等級"), file=sys.stderr)
-            continue
-        if c["priority"]["level"] not in ("P0", "P1"):
             continue
         same = sorted(o for o in files if o != c["slug"] and files[o] & files[c["slug"]])
         lines.append("%s\t%s" % (c["slug"], ",".join(same)))

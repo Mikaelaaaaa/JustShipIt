@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# opsx dispatch <slug> --agent claude|codex --model <id> --mode interactive|autopilot --kind <kind> [--repo <path>]
+# opsx dispatch <slug> --agent claude|codex --model <id> --mode interactive|autopilot --kind <kind> [--repo <path>] [--queue]
+#   --queue：名額已滿或數不出名額時不派，印一行「排進待指派」、退出 0（協調者派卡用）；coordinate 不會派的卡（有 MR、人停、沒有 tasks.md 又不是討論卡）改說名額空了再跑、退出 4
 # opsx dispatch --feature <feature> [--only <卡,…>] --agent … --mode …：一個 session 代管 workplan 一個 feature 現在能開工的主 change；
-#   --only 只交出列出的卡，第一句照列出的順序給第一張（coordinate 用它濾掉 P2、把 P0 排前面）
+#   --only 只交出列出的卡，第一句照列出的順序給第一張（coordinate 用它濾掉等級算不出來的卡、照等級排序）
 # 把一張卡派出去：開 worktree，在 repo 掛的 workspace 開 herdr tab，agent start，送第一句 prompt，記進 dispatch.json。
 # 要求檔 §3.6「派」、§3.6 自主程度表、§3.1。herdr 的每個呼叫都可以被 PATH 上的假 herdr 取代（tests/fakes）。
 
@@ -13,10 +14,11 @@ source "$OPSX_ROOT/bin/lib/agents-md.sh"
 source "$OPSX_ROOT/bin/lib/launch.sh"
 
 opsx_dispatch() {
-  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only=""
+  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --feature) feature="$2"; shift 2 ;;
+      --queue) queue=1; shift ;;
       --only) only="$2"; shift 2 ;;
       --note) has_note=1; note="$(note_oneline "$2")"; shift 2 ;;
       --agent) agent="$2"; shift 2 ;;
@@ -154,9 +156,32 @@ PY
   # worktree：一卡一棵
   local wt="$top/.claude/worktrees/$slug" fresh=""
   if [ ! -d "$wt" ]; then
-    fresh=1
     local used; used="$(git -C "$top" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0, 10)} $0 == b {print w}')"
     [ -z "$used" ] || die "dispatch: 分支 $branch 已經 checkout 在 ${used}$(held_by "$used")，不另開 worktree。那張卡在做就不用派；沒人在做就先收掉那棵 worktree"
+  fi
+  # 名額在開 worktree 之前數：帶 --queue 而名額已滿時不開 worktree 與 pane。上面會拒絕的派工不碰 herdr
+  # coordinate 會不會派這張，在名額檢查之前判：名額檢查自己崩掉時也要分得出來
+  local slots_rc=0 never=""
+  if [ -n "$queue" ]; then never="$(never_dispatched "$d" "$repo/$slug" "$note" "$(stage_name "$top" "$slug")")" || die "dispatch: 判不出 coordinate 會不會派 ${slug}（上面是原因）"; fi
+  check_slots "$slug" "$queue" "$never" || slots_rc=$?
+  # 名額檢查本身壞掉（上面是它的 stderr）也是數不出名額：帶 --queue 當成已滿，沒帶照派
+  if [ "$slots_rc" != 0 ] && [ "$slots_rc" != 3 ] && [ "$slots_rc" != 4 ] && [ -n "$queue" ]; then
+    if [ -n "$never" ]; then
+      printf '%s\n' "dispatch: 數不出名額：名額檢查失敗（rc ${slots_rc}），名額滿，coordinate 不會派這張，名額空了再跑一次" >&2
+      slots_rc=4
+    else
+      say "dispatch: 數不出名額：名額檢查失敗（rc ${slots_rc}），$slug 排進待指派"
+      slots_rc=3
+    fi
+  fi
+  if [ "$slots_rc" = 3 ] || [ "$slots_rc" = 4 ]; then
+    # 排進待指派的卡之後由 coordinate 派、不再帶這段指示；退出 4 的卡名額空了重跑時可能不帶，所以現在就寫上
+    if [ -n "$note" ]; then note_append "$d" "$note" || die "dispatch: 寫不進 $d/inbox.md 的派工指示"; fi
+    [ "$slots_rc" = 3 ] || exit 4
+    return 0
+  fi
+  if [ ! -d "$wt" ]; then
+    fresh=1
     ensure_dir "$top/.claude/worktrees"
     if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch"
     else
@@ -181,7 +206,6 @@ PY
   if [ -n "$fresh" ] && [ -f "$wt/pnpm-lock.yaml" ]; then install_deps "$wt" "$mark"; fi
   if [ -f "$mark" ]; then deps_fail="$(cat "$mark")"; fi
   warn_untrusted "$top"
-  warn_slots_full
   # codex 沒有 router hook：把同一批規則放進 worktree。worktree 已在也寫（重派可能換模式）
   if [ "$agent" = codex ]; then place_agents_md "$wt" "$mode" || die "dispatch: AGENTS.md 放不進 $wt"; fi
 
@@ -338,36 +362,90 @@ PY
   say "dispatch: $repo/$slug 交回 session ${feature}，送 [${slug}] /opsx-workflow:${first} ${slug}；不開 pane"
 }
 
-# 工作中的 pane 已達同時上限時印一行警告，照派：人按的派是明確決定，排隊只管協調者自動派（specs/dispatch-concurrency）。
-# 數法與上限跟協調者共用 coordinate.py
-warn_slots_full() {
-  # 這只是警告，不擋派工。數不成的原因也印 stdout：看板派工成功時只顯示 stdout
-  OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" "${OPSX_CODE_ROOT:-$HOME/code}" <<'PY' || true
-import datetime, os, pathlib, subprocess, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile, runtime, sync
-state = sys.argv[1]
-# sources.toml 壞了跟 collect 一樣只看 root 底下的 repo，協調者也是這樣數的
-try:
-    sources = sync.source_paths(pathlib.Path(state))
-except ValueError as e:
-    print("dispatch: sources.toml 壞了，只看 %s 底下的 repo：%s" % (sys.argv[2], e))
-    sources = []
-repos, _, _, _ = sync.scan_repos(pathlib.Path(sys.argv[2]), sources)
+# 名額已達同時上限時印一行。沒帶 --queue 照派：人按的派是明確決定（specs/dispatch-concurrency）。
+# 帶 --queue（協調者派卡）時印「排進待指派」並回 3，coordinate 不會派的卡（never_dispatched）回 4，呼叫端都不開 worktree 與 pane。數法與上限跟協調者共用 coordinate.py
+check_slots() { # <slug> <queue：空或 1> <never_dispatched 的結果：空或 1>
+  # 數不成的原因也印 stdout：看板派工成功時只顯示 stdout
+  OPSX_SLUG="$1" OPSX_QUEUE="$2" OPSX_NEVER="$3" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
+import json, os, subprocess, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile, runtime
+state, queue, slug, never = sys.argv[1], os.environ["OPSX_QUEUE"], os.environ["OPSX_SLUG"], os.environ["OPSX_NEVER"]
+entries = jsonfile.load(os.path.join(state, "dispatch.json"))
+
+def queue_up(why):
+    """名額滿又帶 --queue。coordinate 不會派的卡說排進待指派會讓卡沒人派：要人名額空了再跑，退出 4。其餘排進待指派，退出 3"""
+    if never:
+        print("%s，名額滿，coordinate 不會派這張，名額空了再跑一次" % why, file=sys.stderr)
+        sys.exit(4)
+    print("%s，%s 排進待指派" % (why, slug))
+    sys.exit(3)
+
+def unknown(why):
+    """數不出名額：帶 --queue 當成已滿（D18），沒帶照派"""
+    if queue:
+        queue_up(why)
+    print(why)
+    sys.exit(0)
+
 p = subprocess.run(runtime.list_agents(), capture_output=True, text=True)
 if p.returncode != 0:
-    print("dispatch: 數不出名額：herdr agent list 失敗（rc %d）" % p.returncode)
-    sys.exit(0)
+    unknown("dispatch: 數不出名額：herdr agent list 失敗（rc %d）" % p.returncode)
 try:
     agents = coordinate.parse_agents(p.stdout)
     limit = coordinate.read_max_working(os.path.join(state, "max-working"))
 except coordinate.CoordinateError as e:
-    print("dispatch: 不數名額：%s" % e)
-    sys.exit(0)
-entries = jsonfile.load(os.path.join(state, "dispatch.json"))
-own_work = coordinate.own_work_keys(entries, state, {name: str(path) for name, path in repos.items()}, datetime.datetime.now().astimezone())
-n = len(coordinate.live_panes(entries, agents, own_work))
+    unknown("dispatch: 不數名額：%s" % e)
+n = len(coordinate.live_panes(entries, agents, set()))
+# 讓出名額要看 collect 的分區與 hold；沒讓出時都數不到上限就不必跑 collect
+if n >= limit:
+    c = subprocess.run(["opsx", "collect"], capture_output=True, text=True)
+    why = "rc %d：%s" % (c.returncode, c.stderr.strip()[:200]) if c.returncode != 0 else None
+    if why is None:
+        try:
+            released = coordinate.released_keys(json.loads(c.stdout)["cards"])
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            why = "輸出讀不懂：%s" % e
+    if why is None:
+        n = len(coordinate.live_panes(entries, agents, released))
+    else:
+        # 分不出哪些卡在等外部：上面已用不扣讓出的數法數過，寧可少派
+        print("dispatch: collect 失敗（%s），活著的 pane 全算、不扣讓出" % why, file=sys.stderr)
+if n >= limit and queue:
+    queue_up("dispatch: 已有 %d/%d 個 pane" % (n, limit))
 if n >= limit:
     print("dispatch: 已有 %d/%d 個 pane" % (n, limit))
+PY
+}
+
+never_dispatched() { # <卡目錄> <dispatch.json 的 key> <這次的 --note> <卡的站別>：coordinate 的 dispatch_new 不會派這張就印 1，會派印空
+  # MR 從卡的 report.md 判，不靠 collect：數不出名額時 collect 沒跑
+  if st_mr_in_report "$1"; then echo 1; return 0; fi
+  OPSX_CARD="$1" OPSX_KEY="$2" OPSX_NOTE="$3" OPSX_STAGE="$4" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR" <<'PY'
+import os, re, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import coordinate, jsonfile
+state, card, key, note = sys.argv[1], os.environ["OPSX_CARD"], os.environ["OPSX_KEY"], os.environ["OPSX_NOTE"]
+entry = jsonfile.load(os.path.join(state, "dispatch.json")).get(key)
+# 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
+parked = jsonfile.load(os.path.join(state, "coordinator-memo.json")).get("_parked", {}).get(key)
+# 討論卡跟 coordinate 同一條：卡在收件匣（collect 把 explore 站、沒有算數的 open gate 的卡分到收件匣；沒有 tasks.md 時
+# blocks-from: apply 的 gate 不算），而且這次的 --note 或 inbox.md ## 派工指示 段（範圍跟 note_append 一樣，到下一個 ## 為止）有 PROPOSE_STOP
+try:
+    with open(os.path.join(card, "gates.md"), encoding="utf-8") as f:
+        sections = re.split(r"^## ", f.read(), flags=re.M)[1:]
+except FileNotFoundError:
+    sections = []
+fields = [dict(m.groups() for m in re.finditer(r"^(status|blocks-from):[ \t]*(.*?)[ \t]*$", s, re.M)) for s in sections]
+has_tasks = os.path.isfile(os.path.join(card, "tasks.md"))
+gated = any(g.get("status") == "open" and (has_tasks or g.get("blocks-from") != "apply") for g in fields)
+try:
+    with open(os.path.join(card, "inbox.md"), encoding="utf-8") as f:
+        lines = f.read().splitlines()
+except FileNotFoundError:
+    lines = []
+head = next((i for i, l in enumerate(lines) if re.fullmatch(r"## 派工指示\s*", l)), len(lines))
+end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+discuss = os.environ["OPSX_STAGE"] == "explore" and not gated and any(coordinate.PROPOSE_STOP in l for l in [note] + lines[head + 1:end])
+print("1" if coordinate.never_dispatched(entry, parked, has_tasks, discuss, False) else "")
 PY
 }
 

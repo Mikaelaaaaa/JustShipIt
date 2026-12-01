@@ -10,12 +10,16 @@ export PATH="$FX/fakebin:$PATH"
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 # opsx coordinate 走 fake，記到 kick.log：drive kick 的真 coordinate 會在背景跑 collect，把 agent list 寫進 herdr log
 KL="$FX/kick.log"; : > "$KL"
+# opsx dispatch 數名額時跑的 opsx collect 也走 fake，印 $OPSX_TEST_COLLECT_JSON（預設沒有卡）
 cat > "$FX/fakebin/opsx" <<EOF
 #!/usr/bin/env bash
 [ "\$1" = coordinate ] && OPSX_FAKE_LOG="$KL" exec bash "$FAKES/opsx" "\$@"
+[ "\$1" = collect ] && OPSX_FAKE_LOG="$KL" exec bash "$FAKES/opsx" "\$@"
 exec bash "$OPSX_ROOT/bin/opsx" "\$@"
 EOF
 chmod +x "$FX/fakebin/opsx"
+printf '{"repo_paths":{},"cards":[],"errors":[]}\n' > "$FX/collect-empty.json"
+export OPSX_TEST_COLLECT_JSON="$FX/collect-empty.json"
 export OPSX_USER=mikaela
 export OPSX_DRIVE_MAX=0   # autopilot 會在背景起 drive；0 輪讓它登記完就結束，不在 fixture 上跑迴圈
 export OPSX_DRIVE_POLL=0  # drive 起來第一次送出前會先睡間隔下限；要跑 1 輪的案例不能真的睡預設的 300 秒
@@ -413,7 +417,7 @@ features:
 EOF
 mkdir -p "$RF/openspec"; mv "$RF/openspec-wp.yaml" "$RF/openspec/workplan.yaml"
 for s in m1 m2 m3 m4; do mkdir -p "$RF/openspec/changes/$s"; printf 'schema: opsx\nkind: dev\n' > "$RF/openspec/changes/$s/.openspec.yaml"; printf -- '- [ ] 1.1 x\n' > "$RF/openspec/changes/$s/tasks.md"; done
-# m4 是 P2：沒依賴、有 tasks.md，但 session 不接它（session-dispatch「P2 的主 change 不寫」）
+# m4 是 P2：沒依賴、有 tasks.md，session 照樣接它（propose-done-to-queue D1：P2 照排序派）
 printf -- '---\ntype: 功能\nsource: me\npriority: P2\npriority_reason: 自動掛進 workplan，維持 P2\n---\n' > "$RF/openspec/changes/m4/inbox.md"
 cd "$RF"; printf '{}' > "$OPSX_STATE_DIR/dispatch.json"; : > "$OPSX_FAKE_LOG"
 
@@ -437,9 +441,9 @@ assert_eq "$(jq -r '."Feat-Repo/@fs" | [.workspace, .workspace_id, .tab, .pane, 
 assert_eq "$(jq -r '."Feat-Repo/@fs" | has("branch") or has("kind") or has("via") or has("feature") or has("herdr_name") | tostring' "$J")" false "session 條目不帶卡的欄位"
 assert_eq "$(jq -r '."Feat-Repo/m1" | [.herdr_name, .via, .feature, .pane, .branch] | join(" ")' "$J")" "fs @fs fs w1:pE feat/m1/mikaela" "m1 的條目"
 assert_eq "$(jq -r '."Feat-Repo/m2" | [.herdr_name, .via, .feature, .pane, .branch] | join(" ")' "$J")" "fs @fs fs w1:pE feat/m2/mikaela" "m2 跟 m1 共用 pane"
-assert_eq "$(jq -r 'keys | map(select(startswith("Feat-Repo/"))) | join(" ")' "$J")" "Feat-Repo/@fs Feat-Repo/m1 Feat-Repo/m2" "session 加兩個成員共三筆"
+assert_eq "$(jq -r 'keys | map(select(startswith("Feat-Repo/"))) | join(" ")' "$J")" "Feat-Repo/@fs Feat-Repo/m1 Feat-Repo/m2 Feat-Repo/m4" "session 加三個成員共四筆"
 assert_eq "$(jq -r '."Feat-Repo/m3" // "none"' "$J")" none "依賴沒滿足的主 change 不寫"
-assert_eq "$(jq -r '."Feat-Repo/m4" // "none"' "$J")" none "P2 的主 change 不寫"
+assert_eq "$(jq -r '."Feat-Repo/m4" | [.via, .pane] | join(" ")' "$J")" "@fs w1:pE" "P2 的主 change 也交給 session"
 assert_eq "$(git -C "$RF/.claude/worktrees/fs" rev-parse --abbrev-ref HEAD)" "feat/m1/mikaela" "worktree 叫 feature 名，從第一個主 change 的 branch 開"
 assert_grep '已指派' "$RF/openspec/changes/m2/decisions.tsv"
 
@@ -631,14 +635,23 @@ out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-y --agent 
 assert_eq "$rc" 0 "名額沒滿照派: $out"
 echo "$out" | grep -qF '已有' && fail "名額沒滿不警告: $out"
 assert_eq "$(jq -r 'has("Acmecorp-CS/cap-y") | tostring' "$OPSX_STATE_DIR/dispatch.json")" true "名額沒滿照寫條目"
-# 閒著的 pane 不佔名額：8 個 pane 的 agent 都是 idle，不警告，也不是數不出名額
+# 等外部的 pane 在手動派時不佔名額：8 個 pane 的 agent 都是 idle、collect 把卡都放在待處理，不警告，也不是數不出名額
 mkdir -p "$R/openspec/changes/cap-i"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-i/.openspec.yaml"
+python3 -I -c 'import json,sys; print(json.dumps({"repo_paths":{},"errors":[],"cards":[{"repo":"Acmecorp-CS","slug":"cap%d" % i,"section":"待處理","hold":None} for i in range(1,9)]}))' > "$FX/cap-todo.json"
 cap_state 8 idle
-out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-i --agent claude --mode interactive 2>&1)"; rc=$?
-assert_eq "$rc" 0 "8 個 idle pane 手動派照派: $out"
-echo "$out" | grep -qF '已有' && fail "idle 的 pane 不佔名額，不警告: $out"
-echo "$out" | grep -qF '數不出' && fail "idle 的 pane 要真的數過名額: $out"
-# 在跑自己背景工作的 idle pane 照佔名額：8 個 idle pane 都停在等背景工作、2 小時內，警告 8/8
+out="$(OPSX_TEST_COLLECT_JSON="$FX/cap-todo.json" OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-i --agent claude --mode interactive 2>&1)"; rc=$?
+assert_eq "$rc" 0 "8 個等外部的 idle pane 手動派照派: $out"
+echo "$out" | grep -qF '已有' && fail "卡在待處理的 pane 不佔名額，不警告: $out"
+echo "$out" | grep -qF '數不出' && fail "卡在待處理的 pane 要真的數過名額: $out"
+# 手動派時 collect 失敗，活著的 pane 全算、不扣讓出（D19）：8 個 pane 4 個 working、4 個 idle，警告 8/8，stderr 說 collect 失敗
+mkdir -p "$R/openspec/changes/cap-cf"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-cf/.openspec.yaml"
+cap_state 8 idle
+python3 -I -c 'import json,sys; p=sys.argv[1]; a=json.load(open(p)); [x.update(agent_status="working") for x in a["result"]["agents"][:4]]; json.dump(a,open(p,"w"))' "$FX/cap-agents.json"
+out="$(OPSX_TEST_COLLECT_JSON="$FX/no-such-collect.json" OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-cf --agent claude --mode interactive 2>"$FX/cf-err")"; rc=$?
+assert_eq "$rc" 0 "collect 失敗手動派照派: $out $(cat "$FX/cf-err")"
+echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane' || fail "collect 失敗時 8 個活著的 pane 全算，要警告: $out"
+grep -qF 'collect 失敗' "$FX/cf-err" || fail "collect 失敗要在 stderr 說: $(cat "$FX/cf-err")"
+# 閒著的 pane 照佔名額，跟停住多久無關：8 個 idle pane 都停在等背景工作，collect 沒把它們放在待處理，警告 8/8
 mkdir -p "$R/openspec/changes/cap-b" "$OPSX_STATE_DIR/stop-said"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-b/.openspec.yaml"
 now="$(date +%Y-%m-%dT%H:%M:%S%z)"
 for i in 1 2 3 4 5 6 7 8; do printf '等背景工作（bash tests/run.sh）\n%s\n' "${now%??}:${now: -2}" > "$OPSX_STATE_DIR/stop-said/Acmecorp-CS-cap$i"; done
@@ -646,21 +659,16 @@ cap_state 8 idle
 out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-b --agent claude --mode interactive 2>&1)"; rc=$?
 assert_eq "$rc" 0 "背景工作佔滿名額手動派照派: $out"
 echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane' || fail "在跑背景工作的 idle pane 要佔名額: $out"
-# 停住超過 2 小時、子 change 的 subagent 還在跑：照佔名額，跟協調者一樣找得到卡的 repo
+# 停住超過 2 小時：照佔名額
 mkdir -p "$R/openspec/changes/cap-s2"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-s2/.openspec.yaml"
-old="$(date -v-130M +%Y-%m-%dT%H:%M:%S%z)"; fresh="$(date -v-1M +%Y-%m-%dT%H:%M:%S%z)"
+old="$(date -v-130M +%Y-%m-%dT%H:%M:%S%z)"
 for i in 1 2 3 4 5 6 7 8; do
   printf '等背景 subagent（子 change s1）\n%s\n' "${old%??}:${old: -2}" > "$OPSX_STATE_DIR/stop-said/Acmecorp-CS-cap$i"
-  mkdir -p "$R/openspec/changes/cap$i/subs/s1"
-  printf '{"worker":"subagent-s1","step":1,"total":3,"at":"%s"}' "${fresh%??}:${fresh: -2}" > "$R/openspec/changes/cap$i/subs/s1/status.json"
 done
 cap_state 8 idle
-# 這個 repo 不在 OPSX_CODE_ROOT 底下，跟 collect 一樣要登記在 sources.toml 才找得到
-printf '[[source]]\npath = "%s"\n' "$R" > "$OPSX_STATE_DIR/sources.toml"
 out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-s2 --agent claude --mode interactive 2>&1)"; rc=$?
-rm -f "$OPSX_STATE_DIR/sources.toml"
-assert_eq "$rc" 0 "子 change subagent 佔滿名額手動派照派: $out"
-echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane' || fail "子 change 的 subagent 還在跑的 idle pane 要佔名額: $out"
+assert_eq "$rc" 0 "停住超過 2 小時的 idle pane 佔滿名額手動派照派: $out"
+echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane' || fail "停住超過 2 小時的 idle pane 要佔名額: $out"
 rm -rf "$OPSX_STATE_DIR/stop-said"
 # sources.toml 寫壞：跟協調者一樣只看 root 底下的 repo 照數，不是整個不數
 mkdir -p "$R/openspec/changes/cap-t"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-t/.openspec.yaml"
@@ -718,12 +726,27 @@ cap_add "{\"Acmecorp-CS/@capf\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"p
 out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-s --agent claude --mode interactive 2>&1)"; rc=$?
 assert_eq "$rc" 0 "session pane 佔滿名額手動派照派: $out"
 echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane' || fail "成員全停的 session pane 要佔名額: $out"
-# 協調者與手動派數到同一個數：上限 3；已歸檔的卡、成員全停的 session 條目、一張活卡，三個 agent 都 working；另兩張活卡的 agent idle、blocked 不佔名額。協調者的 collect 只掃到另一個 repo 的 card-new
+# 協調者與手動派數到同一個數：上限 3；已歸檔的卡、成員全停的 session 條目、一張活卡，三個 agent 都 working；
+# 另一張活卡 agent idle、hold 是等 CI，一張活卡 agent blocked、在待處理，都不佔名額。兩邊讀同一份 collect，派的新卡是另一個 repo 的 card-new
 printf '3\n' > "$OPSX_STATE_DIR/max-working"
 CC="$FX/cc"; mkdir -p "$CC/openspec/changes/card-new" "$R/openspec/changes/archive/2026-11-17-same-ar" "$FX/capwt/sa" "$FX/capwt/sf" "$FX/capwt/sl" "$FX/capwt/si" "$FX/capwt/sb" "$FX/coordbin"
 printf -- '- [ ] 1.1 x\n' > "$CC/openspec/changes/card-new/tasks.md"
 printf 'created: 2026-11-07\n\nfeatures:\n  - name: cc\n    prs:\n      - name: card-new\n        status: pending\n        depends-on: []\n        changes:\n          - name: card-new\n            status: pending\n' > "$CC/openspec/workplan.yaml"
-printf '{"repo_paths":{"cc":"%s"},"cards":[{"repo":"cc","slug":"card-new","kind":"dev","stage":"apply","section":"待指派","archived":false,"waiting":null,"open_gates":[],"dispatch":null,"agent_status":null,"mr":null,"path":"%s/openspec/changes/card-new"}],"errors":[]}' "$CC" "$CC" > "$FX/cc-collect.json"
+python3 -I - "$CC" "$R" > "$FX/cc-collect.json" <<'PY'
+import json, sys
+cc, r = sys.argv[1], sys.argv[2]
+base = {"kind": "dev", "stage": "apply", "archived": False, "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None,
+        "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
+def card(repo, top, slug, **kw):
+    return {**base, "repo": repo, "slug": slug, "path": "%s/openspec/changes/%s" % (top, slug), **kw}
+def disp(pane):
+    return {"mode": "autopilot", "agent": "claude", "pane": pane, "drive_pid": None, "drive_ended": "已合併"}
+cards = [card("cc", cc, "card-new", section="待指派"),
+         card("Acmecorp-CS", r, "same-live", section="進行中", dispatch=disp("w9:sl"), agent_status="working"),
+         card("Acmecorp-CS", r, "same-idle", section="等待中", hold="等 CI", dispatch=disp("w9:si"), agent_status="idle"),
+         card("Acmecorp-CS", r, "same-blocked", section="待處理", dispatch=disp("w9:sb"), agent_status="blocked")]
+print(json.dumps({"repo_paths": {"cc": cc, "Acmecorp-CS": r}, "cards": cards, "errors": []}, ensure_ascii=False))
+PY
 printf '#!/usr/bin/env bash\nexec bash "%s/opsx" "$@"\n' "$FAKES" > "$FX/coordbin/opsx"; chmod +x "$FX/coordbin/opsx"
 cap_state 0
 cap_add "{\"Acmecorp-CS/same-ar\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w9:sa\",\"drive_pid\":null,\"worktree\":\"$FX/capwt/sa\"},\"Acmecorp-CS/@samef\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w9:sf\",\"drive_pid\":null,\"worktree\":\"$FX/capwt/sf\"},\"Acmecorp-CS/same-m1\":{\"mode\":\"stopped\",\"agent\":\"claude\",\"pane\":\"w9:sf\",\"via\":\"@samef\",\"worktree\":\"$FX/capwt/sf\"},\"Acmecorp-CS/same-live\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w9:sl\",\"drive_pid\":null,\"worktree\":\"$FX/capwt/sl\"},\"Acmecorp-CS/same-idle\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w9:si\",\"drive_pid\":null,\"worktree\":\"$FX/capwt/si\"},\"Acmecorp-CS/same-blocked\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w9:sb\",\"drive_pid\":null,\"worktree\":\"$FX/capwt/sb\"}}" \
@@ -733,10 +756,142 @@ PATH="$FX/coordbin:$PATH" OPSX_FAKE_LOG="$FX/cc.log" OPSX_TEST_COLLECT_JSON="$FX
 grep -qF '同時在跑 3 個 pane，達上限 3' "$OPSX_STATE_DIR/coordinator.log" || fail "協調者要記同時在跑 3 個 pane，達上限 3: $(cat "$OPSX_STATE_DIR/coordinator.log")"
 assert_not_grep '^opsx dispatch' "$FX/cc.log"
 mkdir -p "$R/openspec/changes/card-x"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/card-x/.openspec.yaml"
-out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch card-x --agent claude --mode interactive 2>&1)"; rc=$?
+out="$(OPSX_TEST_COLLECT_JSON="$FX/cc-collect.json" OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch card-x --agent claude --mode interactive 2>&1)"; rc=$?
 assert_eq "$rc" 0 "上限 3 手動派照派: $out"
 echo "$out" | grep -qxF 'dispatch: 已有 3/3 個 pane' || fail "手動派要跟協調者數到同一個 3: $out"
 rm -f "$OPSX_STATE_DIR/max-working"
+# 名額已滿時帶不帶 --queue（Scenario Outline，上限 8）
+mkdir -p "$R/openspec/changes/cap-q8" "$R/openspec/changes/cap-q7" "$R/openspec/changes/cap-q9" "$FX/capwt/q9"
+printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-q8/.openspec.yaml"
+printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-q7/.openspec.yaml"
+printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-q9/.openspec.yaml"
+# 排進待指派的卡要是 coordinate 會派的：有 tasks.md（沒有 tasks.md 的見下面 D20 段）
+printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/cap-q8/tasks.md"
+printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/cap-q9/tasks.md"
+# 已用 8、帶 --queue：不開 worktree、不開 pane、不寫條目，排進待指派
+cap_state 8
+: > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-q8 --agent claude --mode autopilot --queue 2>&1)"; rc=$?
+assert_eq "$rc" 0 "滿額帶 --queue 退出 0: $out"
+echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane，cap-q8 排進待指派' || fail "滿額帶 --queue 要說排進待指派: $out"
+assert_eq "$(jq -r 'has("Acmecorp-CS/cap-q8") | tostring' "$OPSX_STATE_DIR/dispatch.json")" false "滿額帶 --queue 不寫條目"
+[ ! -d "$R/.claude/worktrees/cap-q8" ] || fail "滿額帶 --queue 不開 worktree"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+# 已用 9、帶 --queue：已超額照樣排
+cap_state 8
+cap_add "{\"Acmecorp-CS/cap-q9x\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w9:q9\",\"drive_pid\":null,\"worktree\":\"$FX/capwt/q9\"}}" \
+  "[{\"agent\":\"claude\",\"agent_status\":\"working\",\"pane_id\":\"w9:q9\",\"cwd\":\"$FX/capwt/q9\"}]"
+: > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-q9 --agent claude --mode autopilot --queue 2>&1)"; rc=$?
+assert_eq "$rc" 0 "超額帶 --queue 退出 0: $out"
+echo "$out" | grep -qF '已有 9/8 個 pane，cap-q9 排進待指派' || fail "超額帶 --queue 要說排進待指派: $out"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+python3 -I -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["Acmecorp-CS/cap-q9x"];json.dump(d,open(p,"w"))' "$OPSX_STATE_DIR/dispatch.json"
+# 已用 7、帶 --queue：照常派，不印已有
+cap_state 7
+out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-q7 --agent claude --mode interactive --queue 2>&1)"; rc=$?
+assert_eq "$rc" 0 "沒滿帶 --queue 照派: $out"
+echo "$out" | grep -qF '已有' && fail "沒滿帶 --queue 不印已有: $out"
+assert_eq "$(jq -r 'has("Acmecorp-CS/cap-q7") | tostring' "$OPSX_STATE_DIR/dispatch.json")" true "沒滿帶 --queue 照寫條目"
+# 已用 8、帶 --queue 與 --note：不開 pane，指示照樣寫進 inbox.md 的派工指示，下次派時 agent 讀得到
+mkdir -p "$R/openspec/changes/cap-qn"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-qn/.openspec.yaml"
+printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/cap-qn/tasks.md"
+cap_state 8
+: > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-qn --agent claude --mode autopilot --queue --note '名額空了先跑 apply' 2>&1)"; rc=$?
+assert_eq "$rc" 0 "滿額帶 --queue --note 退出 0: $out"
+echo "$out" | grep -qxF 'dispatch: 已有 8/8 個 pane，cap-qn 排進待指派' || fail "滿額帶 --queue --note 要說排進待指派: $out"
+assert_grep '^## 派工指示$' "$R/openspec/changes/cap-qn/inbox.md"
+assert_grep '名額空了先跑 apply' "$R/openspec/changes/cap-qn/inbox.md"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+assert_eq "$(jq -r 'has("Acmecorp-CS/cap-qn") | tostring' "$OPSX_STATE_DIR/dispatch.json")" false "滿額帶 --queue --note 不寫條目"
+# 數不出名額帶 --queue：當成已滿排進待指派，不開 worktree、不開 pane、不寫條目（D18）
+mkdir -p "$R/openspec/changes/cap-uq"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-uq/.openspec.yaml"
+printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/cap-uq/tasks.md"
+cap_state 8
+: > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_HERDR_LIST_FAIL='socket refused' opsx dispatch cap-uq --agent claude --mode autopilot --queue 2>/dev/null)"; rc=$?
+assert_eq "$rc" 0 "herdr 失敗帶 --queue 退出 0: $out"
+echo "$out" | grep -qxF 'dispatch: 數不出名額：herdr agent list 失敗（rc 1），cap-uq 排進待指派' || fail "herdr 失敗帶 --queue 要說排進待指派: $out"
+assert_eq "$(jq -r 'has("Acmecorp-CS/cap-uq") | tostring' "$OPSX_STATE_DIR/dispatch.json")" false "herdr 失敗帶 --queue 不寫條目"
+[ ! -d "$R/.claude/worktrees/cap-uq" ] || fail "herdr 失敗帶 --queue 不開 worktree"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+# max-working 不合法帶 --queue：同上
+printf 'abc\n' > "$OPSX_STATE_DIR/max-working"
+out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-uq --agent claude --mode autopilot --queue 2>/dev/null)"; rc=$?
+rm -f "$OPSX_STATE_DIR/max-working"
+assert_eq "$rc" 0 "max-working 不合法帶 --queue 退出 0: $out"
+echo "$out" | grep -qF 'cap-uq 排進待指派' || fail "max-working 不合法帶 --queue 要說排進待指派: $out"
+assert_eq "$(jq -r 'has("Acmecorp-CS/cap-uq") | tostring' "$OPSX_STATE_DIR/dispatch.json")" false "max-working 不合法帶 --queue 不寫條目"
+# coordinate 不會派的卡帶 --queue 遇滿額或數不出名額：有 MR（report.md 有連結，不靠 collect）、人停、沒有 tasks.md 又不是討論卡。
+# 不說排進待指派，退出 4、不開 worktree 與 pane（D18、D20）
+# q_refused <slug> <說明> [其他 opsx dispatch 參數…]：被拒；herdr agent list 讀 cap-agents.json，呼叫時可另設 OPSX_TEST_HERDR_LIST_FAIL
+q_refused() {
+  : > "$OPSX_FAKE_LOG"
+  out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch "$1" --agent claude --mode autopilot --queue "${@:3}" 2>&1)"; rc=$?
+  assert_eq "$rc" 4 "$2 要退出 4: $out"
+  echo "$out" | grep -qF '名額滿，coordinate 不會派這張，名額空了再跑一次' || fail "$2 要說名額空了再跑一次: $out"
+  echo "$out" | grep -qF '排進待指派' && fail "$2 不說排進待指派: $out"
+  [ ! -d "$R/.claude/worktrees/$1" ] || fail "$2 不開 worktree"
+  assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+}
+# q_queued <slug> <說明> [其他 opsx dispatch 參數…]：滿額照樣排進待指派、退出 0
+q_queued() {
+  : > "$OPSX_FAKE_LOG"
+  out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch "$1" --agent claude --mode autopilot --queue "${@:3}" 2>&1)"; rc=$?
+  assert_eq "$rc" 0 "$2 滿額帶 --queue 退出 0: $out"
+  echo "$out" | grep -qxF "dispatch: 已有 8/8 個 pane，$1 排進待指派" || fail "$2 要排進待指派: $out"
+  assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+}
+mkdir -p "$R/openspec/changes/cap-mr" "$R/openspec/changes/cap-hs" "$R/openspec/changes/cap-old" "$R/openspec/changes/cap-pk" "$R/openspec/changes/cap-cs" "$R/openspec/changes/cap-gr" "$R/openspec/changes/cap-dn" "$R/openspec/changes/cap-di"
+for c in cap-mr cap-hs cap-old cap-pk cap-cs cap-gr cap-dn cap-di; do printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/$c/.openspec.yaml"; done
+for c in cap-mr cap-hs cap-old cap-pk; do printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$c/tasks.md"; done
+printf '# report\n\nMR: https://gitlab.example.invalid/g/p/-/merge_requests/1\n' > "$R/openspec/changes/cap-mr/report.md"
+cap_state 8
+q_refused cap-mr "有 MR 的卡"
+cap_add '{"Acmecorp-CS/cap-hs":{"mode":"stopped","stopped_by":"human","agent":"claude","pane":"w9:hs"},"Acmecorp-CS/cap-old":{"mode":"stopped","agent":"claude","pane":"w9:old"},"Acmecorp-CS/cap-pk":{"mode":"stopped","agent":"claude","pane":"w9:pk"},"Acmecorp-CS/cap-cs":{"mode":"stopped","stopped_by":"coordinate","agent":"claude","pane":"w9:cs"}}' '[]'
+printf '{"_parked":{"Acmecorp-CS/cap-pk":{"at":"2026-11-30T10:00:00+08:00","gate":"g1"}}}' > "$OPSX_STATE_DIR/coordinator-memo.json"
+q_refused cap-hs "人停的卡"
+q_refused cap-old "沒記 stopped_by、不在 _parked 的舊條目"
+# grill 站、沒有 tasks.md、不是討論卡：coordinate 不派
+printf '# 收件匣\n' > "$R/openspec/changes/cap-gr/inbox.md"; printf '# explore\n' > "$R/openspec/changes/cap-gr/explore.md"
+q_refused cap-gr "grill 站沒有 tasks.md 的卡"
+# 退出 4 也照樣寫 --note
+q_refused cap-hs "人停的卡帶 --note" --note '人停也留這段指示'
+assert_grep '人停也留這段指示' "$R/openspec/changes/cap-hs/inbox.md"
+# 數不出名額也一樣：herdr agent list 失敗
+OPSX_TEST_HERDR_LIST_FAIL='socket refused' q_refused cap-mr "herdr 失敗＋MR 卡"
+OPSX_TEST_HERDR_LIST_FAIL='socket refused' q_refused cap-hs "herdr 失敗＋人停卡"
+# 名額檢查自己崩掉（agent 的 cwd 不是字串，比對 worktree 時丟 TypeError）：shell 端照樣認得 MR 卡
+python3 -I -c 'import json,sys; p=sys.argv[1]; a=json.load(open(p)); a["result"]["agents"][0]["cwd"]=5; json.dump(a,open(p,"w"))' "$FX/cap-agents.json"
+q_refused cap-mr "check_slots 失敗＋MR 卡"
+echo "$out" | grep -qF '名額檢查失敗' || fail "check_slots 失敗要說名額檢查失敗: $out"
+# 反例：名額檢查崩掉、coordinate 會派的卡照樣排進待指派
+out="$(OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json" opsx dispatch cap-q8 --agent claude --mode autopilot --queue 2>&1)"; rc=$?
+assert_eq "$rc" 0 "check_slots 失敗、會派的卡退出 0: $out"
+echo "$out" | grep -qxF 'dispatch: 數不出名額：名額檢查失敗（rc 1），cap-q8 排進待指派' || fail "check_slots 失敗、會派的卡要排進待指派: $out"
+cap_state 8
+# 反例：協調者停的卡（cap-cs 沒有 tasks.md，D27 照站別重派）、在 _parked 的舊條目、沒有 tasks.md 的討論卡，coordinate 會派，照樣排進待指派
+q_queued cap-cs "協調者停、沒有 tasks.md 的卡"
+q_queued cap-pk "在 _parked 的舊條目"
+q_queued cap-dn "這次 --note 是討論卡指示、沒有 tasks.md 的卡" --note '做到 propose 完成就停（留在待指派），不要 apply'
+printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 propose 完成就停（留在待指派），不要 apply\n' > "$R/openspec/changes/cap-di/inbox.md"
+q_queued cap-di "inbox.md 已有討論卡指示、沒有 tasks.md 的卡"
+# 有討論卡指示但站在 grill（已有 explore.md）、沒有 tasks.md：不在收件匣，coordinate 不派（D31）
+mkdir -p "$R/openspec/changes/cap-dg"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-dg/.openspec.yaml"
+printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 propose 完成就停（留在待指派），不要 apply\n' > "$R/openspec/changes/cap-dg/inbox.md"
+printf '# explore\n' > "$R/openspec/changes/cap-dg/explore.md"
+q_refused cap-dg "有討論卡指示、站在 grill 的卡"
+q_refused cap-dg "這次 --note 是討論卡指示、站在 grill 的卡" --note '做到 propose 完成就停（留在待指派），不要 apply'
+# 有討論卡指示、站在 explore 但有 open gate：collect 分到待指派不是收件匣，coordinate 不派（D31）
+mkdir -p "$R/openspec/changes/cap-dx"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-dx/.openspec.yaml"
+printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 propose 完成就停（留在待指派），不要 apply\n' > "$R/openspec/changes/cap-dx/inbox.md"
+printf '# gates\n\n## g1\ntype: decision\nstatus: open\n問題: x\n選項: A (Recommended) | B\n' > "$R/openspec/changes/cap-dx/gates.md"
+q_refused cap-dx "有討論卡指示、站在 explore、有 open gate 的卡"
+# 反例：open gate 是 blocks-from: apply（沒有 tasks.md 時 collect 不算），照樣在收件匣、排進待指派
+printf '# gates\n\n## g1\ntype: decision\nstatus: open\nblocks-from: apply\n問題: x\n選項: A (Recommended) | B\n\n## g0\ntype: decision\nstatus: answered\n問題: y\n' > "$R/openspec/changes/cap-dx/gates.md"
+q_queued cap-dx "open gate 只有 blocks-from: apply 的討論卡"
+rm -f "$OPSX_STATE_DIR/coordinator-memo.json"
 
 assert_not_grep 'gitlab\.example\.com' "$OPSX_FAKE_LOG"
 assert_not_grep 'gitlab\.example\.com' "$FX/glab-all.log"
