@@ -123,4 +123,6 @@ awk '/^4\. /{on=1} /^5\. /{on=0} on' "$BS" > "$BS4"
 has 'open it by step 4 of `../pr/SKILL.md` with `--title`' "$BS4"
 has 'write its URL as the first line under `## MR` by pr step 5' "$BS4"
 has 'never by step 4b' "$BS4"
+# babysit 的條件跟 pr、opsx mr-update 一樣認 locked（design D11）
+has 'is merged, closed or locked' "$BS4"
 echo OK
