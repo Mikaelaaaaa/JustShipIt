@@ -244,7 +244,7 @@ def feature_waits(features: list, prs: list) -> dict:
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
     """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
     每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。
-    已歸檔（含被捨棄）的與 workplan 裡已合的一律不列。名字是 PR 名或 PR 底下的 change 名都算在 workplan，換成那個 PR 處理：輸出、活條目、tasks.md、依賴都用 PR 名，同一個 PR 只列一次。
+    已歸檔（含被捨棄）的與 workplan 裡已合的一律不列。名字是 PR 名或 PR 底下的 change 名都算在 workplan，換成那個 PR 處理：輸出、活條目、依賴都用 PR 名，同一個 PR 只列一次；tasks.md 看名字、PR 名與 PR 底下每個 change 名的殼，有一個就算有人接。
     其餘沒有卡目錄的算 split_into／split_off 寫錯、exit。卡目錄只認頂層 openspec/changes/<名字>/；在 workplan 的，名字、PR 名、PR 底下任一 change 名有殼就算有：舊卡的 PR 名本來就沒有自己的殼，子 change 的子殼則在所屬 PR 的主殼底下。
     不在 workplan（或沒有 workplan.yaml）的照列、依賴欄空、stderr 警告。"""
     split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
@@ -277,7 +277,7 @@ def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
         entry = dispatch.get("%s/%s" % (repo, name))
         if entry and session_alive(entry):
             continue
-        if os.path.exists(os.path.join(top, "openspec", "changes", name, "tasks.md")):
+        if any(os.path.exists(os.path.join(top, "openspec", "changes", s, "tasks.md")) for s in shells):
             continue
         if pr is None:
             print("workplan 沒有 %s，依賴不明" % name, file=sys.stderr)

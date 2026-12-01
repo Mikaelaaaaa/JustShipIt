@@ -721,6 +721,10 @@ mkdir -p "$R6/openspec/changes/v2"; printf '## 一句話\n\nv2\n' > "$R6/openspe
 printf -- '---\nsplit_off: p8\n---\n' > "$R6/openspec/changes/c/inbox.md"
 out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "p8 底下 v2 有殼：$(cat "$FX/err")"
 assert_eq "$out" "$(printf 'p8\ta')" "p8 沒殼、v1 沒殼、v2 有殼，照印 p8（unclaimed-in-workplan-dir-checks D6）"
+# 舊卡 PR 名沒殼，PR 底下的 change 殼已有 tasks.md：coordinate 會派，不印（unclaimed-in-workplan-dir-checks D9）
+: > "$R6/openspec/changes/v2/tasks.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "p8 底下 v2 有 tasks.md：$(cat "$FX/err")"
+assert_eq "$out" "" "p8 底下的 v2 已有 tasks.md，p8 不印（unclaimed-in-workplan-dir-checks D9）"
 rm -rf "$R6/openspec/changes/v2"
 # workplan 裡已 merged 的 PR 沒卡目錄也沒歸檔，略過、不 exit（unclaimed-in-workplan-dir-checks D7）
 printf -- '---\nsplit_off: z9\n---\n' > "$R6/openspec/changes/c/inbox.md"
