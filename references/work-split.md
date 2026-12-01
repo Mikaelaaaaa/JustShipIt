@@ -56,7 +56,7 @@ features:
 
 ## 什麼時候拆
 
-大功能（規格、PRD、一串功能）不在這裡拆：協調者在 explore 之前照 `skills/lead/SKILL.md` 的 `## 大功能 intake` 跟使用者談好拆法、開好殼。下面講的是單一需求的卡。
+大功能（規格、PRD、一串功能）的 PR 清單不在這裡定：協調者在 explore 之前照 `skills/lead/SKILL.md` 的 `## 大功能 intake` 跟使用者談好拆法、開好殼。intake 開出的每張殼仍照下面判斷要不要拆成子 change，只是不另開主 change。
 
 由 explore 拆，時間點有兩個：收件時就看得出很大，或 explore 做完才發現很大。「很大」符合任一條就拆：
 

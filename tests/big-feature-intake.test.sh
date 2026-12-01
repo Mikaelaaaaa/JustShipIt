@@ -32,10 +32,22 @@ for k in '總說明卡' '不掛成 PR'; do has "$INTAKE" "$k" "intake 段"; done
 # R1.1：用 opsx priority 驗 workplan；opsx check 在新殼上不解析 workplan
 printf '%s\n' "$S5" | grep -qF 'opsx priority <' || fail "第 5 步要用 opsx priority 驗 workplan"
 ! printf '%s\n' "$S5" | grep -qF 'opsx check' || fail "第 5 步不能拿 opsx check 驗 workplan"
-# R1.4：milestone 在第 5 步才寫；PR 條目原樣搬；總說明卡的自動 feature 也刪
+# R1.4：milestone 在第 5 步才寫；總說明卡的自動 feature 也刪
 printf '%s\n' "$S5" | grep -qF 'milestones:' || fail "第 5 步要寫新增 milestone"
-printf '%s\n' "$S5" | grep -qF '`changes`' || fail "第 5 步要保留 PR 條目的 changes"
 printf '%s\n' "$S5" | grep -qF '總說明卡自動掛的' || fail "第 5 步要刪總說明卡自動掛的 feature"
+# R2.3（D19）：每張殼留在自己的單 PR feature，不合併；priority 只證明讀得進來，依賴用 opsx deps 對
+for k in '單 PR feature' '不合併成一個 feature' 'session 代管' 'opsx deps <'; do
+  printf '%s\n' "$S5" | grep -qF -- "$k" || fail "第 5 步缺：$k"
+done
+# R2.1（D15）：印出的 slug 要等於 PR 名；重跑只開還沒開的；PR 名的限制
+printf '%s\n' "$S4" | grep -qF '印出的 slug 不等於 `<PR名>`' || fail "第 4 步要比對 opsx new 印出的 slug"
+printf '%s\n' "$S4" | grep -qF '只開還沒開的' || fail "第 4 步要寫重跑只開還沒開的殼"
+printf '%s\n' "$(step 2)" | grep -qF '最多 32 字' || fail "第 2 步要提醒 PR 名最多 32 字"
+# R2.2（D16）：OK 前改了清單要重寫暫存檔；不說 explore 有特別照段名讀
+printf '%s\n' "$S4" | grep -qF '重寫或刪掉' || fail "第 4 步要先照最後的 PR 清單重寫或刪掉暫存檔"
+! grep -qF '照這六個段名讀卡' "$INTAKE" || fail "intake 段不能說 explore 有照六段名讀卡的特別處理"
+# R2.6：intake 段在 Report format 之後，不落在 Duties 範圍裡
+[ "$(grep -n '^## Report format$' "$LEAD" | cut -d: -f1)" -lt "$(grep -n '^## 大功能 intake$' "$LEAD" | cut -d: -f1)" ] || fail "intake 段要放在 ## Report format 之後"
 ! printf '%s\n' "$(step 2)" | grep -qF 'milestones:' || fail "第 2 步談話時不寫 workplan 的 milestones"
 
 # --- Scenario：沒有先寫 workplan 的順序、不碰 current_milestone（反例） ---
@@ -57,10 +69,15 @@ printf '%s\n' "$S6" | grep -qF -- "$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.t
 printf '%s\n' "$S6" | grep -qF '接著派 apply' || fail "第 6 步要寫明第一批 propose 完由 coordinate 接著派 apply"
 D10="$(grep -E '^10\. ' "$LEAD")"
 printf '%s\n' "$D10" | grep -qF '大功能 intake' || fail "職責 10 要提到大功能 intake 的例外"
-printf '%s\n' "$D10" | grep -qF 'P2' || fail "職責 10 的例外要說是 P2 殼"
+printf '%s\n' "$D10" | grep -qF '它們都是 P2，coordinate 不補 P2 收件匣卡' || fail "職責 10 的例外句要說殼都是 P2、coordinate 不補"
 
 # --- Scenario：後面批次不自動派（反例） ---
-printf '%s\n' "$S6" | grep -qF '後面批次' || fail "第 6 步要寫後面批次等使用者"
+printf '%s\n' "$S6" | grep -qF '後面批次' || fail "第 6 步要寫後面批次"
+# R2.4（D17）：後面批次等使用者說開，派法同第一批；名額滿照職責 18；gate 照職責 2
+for k in '等使用者說開才派' '同一行' '職責 18' '職責 2'; do
+  printf '%s\n' "$S6" | grep -qF -- "$k" || fail "第 6 步缺：$k"
+done
+! printf '%s\n' "$S6" | grep -qF '中間不停下等使用者' || fail "第 6 步不能說中間不停下等使用者（grill 的 gate 照樣轉）"
 ! grep -qF 'opsx priority --set' "$INTAKE" || fail "intake 段不能叫協調者跑 opsx priority --set 升級"
 
 # --- Scenario：讀不到來源就列進報告 ①（正例）／不反推（反例） ---
@@ -80,4 +97,9 @@ for f in "$SPL" "$WHEN"; do
   has "$f" 'skills/lead/SKILL.md' "分流句"
 done
 for k in 'intake：總說明卡' '只拆成子 change' '不開第二張主 change'; do has "$SPL" "$k" "explore 分流句"; done
+# R2.5（D18）：多出的 PR 走不帶建議的 decision gate；work-split 不把 intake 殼排除在拆子 change 的判斷外
+has "$SPL" '不帶 `建議:` 的 decision gate' "explore 分流句"
+has "$INTAKE" '不帶 `建議:` 的 decision gate' "intake 段"
+has "$WHEN" '仍照下面判斷要不要拆成子 change' "work-split 分流句"
+! grep -qF '下面講的是單一需求的卡' "$WHEN" || fail "work-split 不能把 intake 殼排除在 D5 判斷外"
 echo ok
