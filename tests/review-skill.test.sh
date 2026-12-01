@@ -31,7 +31,7 @@ n=$(grep -cF 'D-id <Dn|none>' "$STEP5"); [ "$n" -ge 4 ] || fail "D-id slot in al
 # --- 2.1 範圍：因果判準，退回看 diff 行；task 已勾但沒實作屬範圍內 ---
 assert_fixed 'cannot happen on main' "$STEP3"
 assert_fixed 'a caller this change broke' "$STEP3"
-assert_fixed 'git diff -U0 main...HEAD' "$STEP3"
+assert_fixed 'git diff -U0 <remote>/main...HEAD' "$STEP3"
 assert_fixed 'happens on main too' "$STEP3"
 assert_not_fixed 'always Consider, never Act on' "$STEP3"
 assert_fixed 'BUG = task checked and the diff has no code for it' "$STEP2"
@@ -86,9 +86,7 @@ grep -F 'No CI:' "$STEP0" > "$FX/noci"; [ -s "$FX/noci" ] || fail "Step 0 找不
 # 有沒有 CI 照主要 remote 判斷：Examples 表每一列對到一句條件
 for k in 'the primary remote (`gitlab` when the repo has that remote, otherwise `origin`)' \
   'the forge is the host in `git remote get-url <primary>`: a host with `gitlab` in its name is GitLab, `github.com` is GitHub.' \
-  'No remote at all, or a primary on any other host, is no CI.' \
-  'A GitLab primary has CI when the repo has a `.gitlab-ci.yml`' \
-  'a GitHub primary has CI when `.github/workflows/` holds a `.yml` or `.yaml` file' \
+  'or a primary on any other host, is no CI.' \
   '(a README or `.gitkeep` alone is no CI)' \
   'Any other CI file (a Jenkinsfile, `.circleci/`) does not count'; do
   assert_fixed "$k" "$FX/noci"
@@ -137,7 +135,7 @@ BASE='When a static guard is red, compare it with the base'
 grep -qF -- "$BASE" "$AP" || fail "apply SKILL 沒有 base 比對段：$BASE"
 for k in "A red guard is compared with the base exactly as the Test agent section of \`../apply/SKILL.md\` says from \`$BASE\`: the merge-base, failure by failure, and every case that section counts as this change's failure; review runs no fix cycle." \
   'A guard with a failure the base does not have is this change'"'"'s failure: do not review, list only those guards, each with its first error line, and send it back to `/opsx-workflow:apply <slug>`.' \
-  'A guard whose every failure is also on the base does not block review: write it under `## 測試` in report.md as already red on main, and open a card to fix main with `opsx new`' \
+  'A guard whose every failure is also on the base does not block review: keep it for `## 測試` in Step 5 as already red on main, and open a card to fix main with `opsx new`' \
   'one guard that is this change'"'"'s failure still blocks review. The ones red on main too are still carded and named in the reply that sends the card back, but not written to report.md: review writes report.md only when it starts.'; do
   assert_fixed "$k" "$FX/ci"
 done
@@ -145,7 +143,7 @@ for k in 'git worktree add' 'git worktree remove' 'harness-claude-code.md' 'run 
   assert_not_fixed "$k" "$FX/ci"
 done
 # 1.3 找不到守門照常開審並留紀錄行；這行在 Step 0 只出現一次（找得到守門時不寫）
-assert_fixed 'When none is found, start review and write `找不到靜態守門，沒跑` under `## 測試` in report.md.' "$FX/ci"
+assert_fixed 'When none is found, start review and keep the line `找不到靜態守門，沒跑` for `## 測試` in Step 5.' "$FX/ci"
 [ "$(grep -o '找不到靜態守門，沒跑' "$STEP0" | wc -l | tr -d ' ')" = 1 ] || fail "找不到靜態守門，沒跑 在 Step 0 要只出現一次"
 # 1.4／R1.2 環境跑不起來：整句釘住；先於紅守門的處理
 ENV='A guard that cannot run for an environment reason (command not found, a dependency not installed) is neither red nor green: do not review, do not reinstall anything, and do not send it back to `/opsx-workflow:apply <slug>`; quote the first line of its stderr and write a `type: decision` gate with `needs: run` whose evidence holds that line and the results of the other guards, then stop.'
@@ -335,10 +333,40 @@ assert_fixed 'Consider never opens a gate' "$STEP5"
 assert_fixed 'Append ` · 開卡 <slug>` at the end of the finding'"'"'s line in Consider; nothing follows it.' "$STEP4"
 assert_not_fixed 'Write `開卡 <slug>` on the finding'"'"'s line in Consider.' "$STEP4"
 
+
+# --- board-driven-automation/subs/review-diff-base specs/opsx-review-fix ---
+CONT="$OPSX_ROOT/references/continue.md"
+STEP1="$FX/step1"; section "Step 1:" > "$STEP1"; [ -s "$STEP1" ] || fail "section missing: Step 1"
+# Scenario：本地 main 舊了；寫死 main 的舊指令
+assert_fixed 'git fetch <remote> main' "$STEP1"
+for k in 'git diff <remote>/main...HEAD' 'git diff --name-only <remote>/main...HEAD' 'git log --oneline <remote>/main...HEAD'; do assert_fixed "$k" "$STEP1"; done
+assert_fixed 'git diff --name-only <remote>/main...HEAD' "$CONT"
+for f in "$SK" "$CONT"; do
+  for k in 'git diff main...HEAD' 'git diff --name-only main...HEAD' 'git log --oneline main...HEAD' 'git diff -U0 main...HEAD'; do assert_not_fixed "$k" "$f"; done
+done
+# Scenario：改到既有檔；reviewer 自己跑 git show
+assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git show <remote>/main:<path>` and puts those paths in every brief; a file the base does not have is listed as new.' "$STEP2"
+assert_fixed 'A reviewer does not fetch the base side itself: the sandbox does not allow it.' "$STEP2"
+# Scenario：只動 openspec/ 的卡；finding 落在別的檔
+assert_fixed 'When the card'"'"'s PR in `openspec/workplan.yaml` has `mr: none`, the diff is the `openspec/` files tasks.md names: hand their full text to every reviewer in place of the three files above.' "$STEP1"
+assert_fixed 'For a card whose PR has `mr: none`, 範圍內 = the finding falls in the `openspec/` files tasks.md names; a finding in any other file is 範圍外.' "$STEP3"
+# Scenario：找不到靜態守門；沒有輪次標題的 report.md
+assert_fixed 'Step 0 never creates or writes report.md.' "$STEP0"
+assert_not_fixed 'under `## 測試` in report.md' "$STEP0"
+assert_fixed 'A report.md whose first line is not `# Review · <slug> · 第 <N> 輪` counts as round 0: this run rewrites it from the template and keeps its `## MR` section.' "$STEP0"
+# Scenario：CI 偵測的邊界（Examples 每一列）
+assert_fixed 'A GitLab primary has CI when the repo has a committed `.gitlab-ci.yml`, one `git ls-files` lists; a file only in the working tree is no CI;' "$FX/noci"
+assert_fixed 'a GitHub primary has CI when `.github/workflows/` itself holds a `.yml` or `.yaml` file; one in a subdirectory of it does not count' "$FX/noci"
+assert_fixed 'a primary remote that does not exist (neither `gitlab` nor `origin`, only `upstream`, say)' "$FX/noci"
+# Scenario：小卡判斷（Examples 每一列，主殼 D32）
+awk '/^## Light flow/{on=1;print;next} on && /^## /{on=0} on' "$CONT" > "$FX/light"
+assert_fixed 'A card whose spec has a Requirement describing stored data or the behavior of a migration is not small, whatever its kind or size.' "$FX/light"
+assert_fixed 'no Requirement about stored data or a migration' "$SK"
+
 # --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---
 PROBE='Look with `git ls-files .github` and `ls -a` at the repo root: the grant hook denies any Bash command whose text names `.gitlab-ci.yml` or `.github/workflows`, even a read.'
 grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令與 hook 的限制"
-# grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的
+# grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的；這段要留在檔尾
 rm -rf "$FX"
 source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"
 for c in 'git ls-files .github' 'ls -a'; do
