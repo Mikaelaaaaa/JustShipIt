@@ -21,7 +21,7 @@ assert_grep 'needs: run' "$S1"
 assert_grep 'by: coordinator' "$S1"
 assert_grep 'type: decision' "$S1"
 assert_grep 'jq ' "$S1"
-assert_grep 'Read refuses' "$S1"
+assert_grep 'When Read cannot open the transcript' "$S1"
 assert_grep 'When Read can open it, pass that file to the reviewers' "$S1"
 assert_grep "card's \`gates.md\`" "$S1"
 # 輸出檔寫成展開後的絕對路徑：跑指令的人（協調者或使用者終端機）跟讀檔的 pane 的 $TMPDIR 可能不同
@@ -94,5 +94,56 @@ assert_grep '\[result error\] 000' "$out"
 assert_not_grep 'TAIL_MARKER' "$out"
 assert_not_grep 'THINK_MARKER' "$out"
 assert_not_grep '"system"' "$out"
+
+# 驗收：slug 把所有非英數字元換成 -（正例）；slug 不再只換 / 和 .（反例）
+assert_grep 'each character that is not a letter or digit changed to `-`' "$H"
+assert_grep '`/Users/you/my_proj` is `-Users-you-my-proj`' "$H"
+assert_not_grep 'each `/` and `.` changed to `-`' "$H"
+assert_not_grep 'each `/` and `.` changed to `-`' "$S1"
+P1="$FX/pickup-step1"
+grep -F '1. Locate the prior trail.' "$OPSX_ROOT/skills/pickup/SKILL.md" > "$P1"
+[ -s "$P1" ] || fail "pickup 沒有步 1「Locate the prior trail」"
+assert_not_grep 'each `/` and `.` changed to `-`' "$P1"
+slug() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9]/-/g'; }
+assert_eq "$(slug /Users/you/proj)" "-Users-you-proj"
+assert_eq "$(slug /Users/mikaela_lin/code/sandbox/opsx-workflow)" "-Users-mikaela-lin-code-sandbox-opsx-workflow"
+assert_eq "$(slug /Users/a/repo/.claude/worktrees/x)" "-Users-a-repo--claude-worktrees-x"
+assert_eq "$(slug '/Users/a/my proj')" "-Users-a-my-proj"
+
+# 驗收：用 session id 找檔（正例）；session id 找不到才比對第一個 user 行（反例）
+assert_grep 'CLAUDE_CODE_SESSION_ID' "$S1"
+sid_line=$(grep -n 'CLAUDE_CODE_SESSION_ID' "$S1" | head -1 | cut -d: -f1)
+ls_line=$(grep -n 'ls -t' "$S1" | head -1 | cut -d: -f1)
+[ "$sid_line" -lt "$ls_line" ] || fail "session id 找檔（第 $sid_line 行）要寫在 ls -t（第 $ls_line 行）之前"
+assert_grep 'Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not exist' "$S1"
+assert_not_grep 'read the first JSONL line' "$S1"
+assert_not_grep 'message.content\[0\].text' "$S1"
+
+# 驗收：比對開場 prompt 的 jq 指令取得到字串與區塊兩種 content
+match=$(grep -o "jq -r -R '[^']*'" "$S1" | head -1)
+[ -n "$match" ] || fail "§1 找不到 jq -r -R '…' 比對指令"
+printf '%s\n' \
+  '{"type":"last-prompt","lastPrompt":"x"}' \
+  '{"type":"mode","mode":"default"}' \
+  '{"type":"user"}' \
+  '{"type":"us' > "$FX/head.jsonl"
+cp "$FX/head.jsonl" "$FX/str.jsonl"
+echo '{"type":"user","message":{"content":"OPEN_MARKER please"}}' >> "$FX/str.jsonl"
+cp "$FX/head.jsonl" "$FX/arr.jsonl"
+echo '{"type":"user","message":{"content":[{"type":"text","text":"OPEN_MARKER please"}]}}' >> "$FX/arr.jsonl"
+cp "$FX/head.jsonl" "$FX/res.jsonl"
+echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"r"},{"type":"text","text":"OPEN_MARKER please"}]}}' >> "$FX/res.jsonl"
+for f in str arr res; do
+  got=$(eval "$match \"\$FX/$f.jsonl\"" | head -1)
+  case "$got" in *OPEN_MARKER*) ;; *) fail "比對指令在 $f.jsonl 上沒印出 OPEN_MARKER：[$got]（${match}）";; esac
+done
+
+# 驗收：Read 因任何原因打不開都開抽取 gate（正例）；不只在檔太大時才開 gate（反例）
+OPEN="$FX/open-cond"
+grep -F 'When Read cannot open the transcript' "$S1" > "$OPEN"
+assert_grep 'too large' "$OPEN"
+assert_grep 'permission' "$OPEN"
+assert_not_grep 'When Read refuses the transcript because it is too large' "$S1"
+assert_grep 'the command fails' "$FB"
 
 echo "ok: reflect transcript source"
