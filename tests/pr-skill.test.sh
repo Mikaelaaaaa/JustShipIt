@@ -189,4 +189,4 @@ assert_not_fixed 'in the same run, 刪掉' "$FX/s1b"
 assert_fixed 'When report.md already has an MR URL, read the MR'"'"'s state again right before the push, as Where you are says: `opened` pushes and updates the description by step 4b; `merged`, `closed` or `locked` opens a new MR by step 4 with `--title`; a state that cannot be read stops without pushing.' "$FX/s4"
 # Scenario：表對上 HEAD、沒有未標記項；表對上 HEAD、有一條沒標記
 assert_fixed 'the way `../babysit/SKILL.md` step 1 does: with none, push; with one, run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 and, when it opens a gate, stop without pushing.' "$FX/s4"
-assert_fixed 'after the same unmarked-item check as step 4' "$STEP"
+assert_fixed 'the same unmarked-item check as step 4 before it' "$STEP"

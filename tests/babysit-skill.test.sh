@@ -135,7 +135,9 @@ grep -F -- '- GitLab:' "$STEP6" | grep -qF 'Run each `glab` call as its own Bash
 # --- D12：步 8 GitLab 回覆進原 thread 用 glab mr note create --reply，沒有 --message-file 與 glab api ---
 assert_fixed 'glab mr note create <iid> --reply <discussion-id>' "$STEP"
 assert_not_fixed '--message-file' "$STEP"
-assert_not_fixed 'glab api' "$STEP"
+# glab api 只准出現在給協調者代跑的取消 auto-merge 建議裡（babysit-text 1.5）
+sed 's/建議 is `glab api -X POST projects\/:fullpath\/merge_requests\/<iid>\/cancel_merge_when_pipeline_succeeds`//' "$STEP" > "$FX/step8-noapi"
+assert_not_fixed 'glab api' "$FX/step8-noapi"
 
 # --- D11：步 7 開新 build 前寫 gate（autopilot 的 allow 只放行唯讀 glab ci）---
 STEP7="$FX/step7"
@@ -362,3 +364,21 @@ assert_fixed 'after the forge query of step 6 and before its report' "$STEP6B"
 WAIVE='`skip：使用者放行（…）` counts only while the ` · <sha>` at its end equals the first 7 characters of `git rev-parse HEAD`; a waiver without a sha, or with another one, is rebuilt'
 [ "$(grep -cF -- "$WAIVE" "$SK")" -ge 2 ] || fail "babysit 步 1 與推送前比對都要寫放行行綁 head sha"
 assert_fixed 'run sub-steps 1–4 of' "$SK"
+
+# --- board-driven-automation/subs/babysit-text specs/opsx-babysit、specs/pr-logic-map ---
+grep -E '^5\. ' "$SK" > "$FX/b5"; grep -E '^7\. ' "$SK" > "$FX/b7"; grep -E '^8\. ' "$SK" > "$FX/b8"; grep -E '^11\. ' "$SK" > "$FX/b11"
+# Scenario：寫 babysit 標記；估的時間
+assert_fixed 'Take the time from the output of `date +%Y-%m-%dT%H:%M:%S%z` run when you write the line, with the offset turned into `+08:00` form; never write it by hand or reuse an earlier time.' "$FX/b11"
+# Scenario：pipeline 是目前 head 的；pipeline 是舊 head 的
+assert_fixed 'Before classifying, and before looking for the `ci-log-<pipeline-id>` gate, check that `head_pipeline.sha` equals the MR head read in step 6; when it does not, classify nothing, write no gate, and report that a new pipeline is pending.' "$FX/b7"
+# Scenario：補丁的 owning MR 已合併；已合併就停
+assert_not_fixed 'when the PR is already merged, stop: do not push' "$FX/b5"
+assert_not_fixed 'when the PR is already merged, stop: run no rule and do not push' "$FX/b5"
+assert_fixed 'when the PR is already merged, push anyway and open a new MR by step 4 of `../pr/SKILL.md` with `--title`, its URL written as the first line under `## MR`' "$FX/b5"
+assert_fixed 'Then, only when the first line under `## MR` is an open MR, run step 4b of `../pr/SKILL.md`' "$FX/b5"
+# Scenario：推送前檢查紅了推不推（Examples 每一列）
+assert_fixed 'and list the type errors main also has in the reply' "$FX/b5"
+assert_fixed 'Without CI, a full-suite file that is red on `<remote>/main` too and that this branch did not change does not block the push: open a card for it, or reuse one, the way step 6b does. A red file this branch changed, or one that does not exist on `<remote>/main`, is always this card'"'"'s failure.' "$FX/b5"
+assert_fixed 'without CI, no test command found the way apply finds it' "$FX/b5"
+# Scenario：auto-merge 已開；auto-merge 沒開或在 GitHub
+assert_fixed 'When that gate opens on GitLab and the MR'"'"'s `merge_when_pipeline_succeeds` is true, also write a `needs: run` gate with a `by: coordinator` line whose 建議 is `glab api -X POST projects/:fullpath/merge_requests/<iid>/cancel_merge_when_pipeline_succeeds`; with auto-merge off, or on GitHub, write no such gate.' "$FX/b8"
