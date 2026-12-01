@@ -86,4 +86,17 @@ card_dir x-p2 P2; printf '{"demo/x-p2":{"mode":"stopped","agent":"claude","pane"
 cards "[$(inbox_card x-p2 "$(notes "$N")")]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "人停掉的收件匣討論卡不派：$(cat "$OPSX_FAKE_LOG")"
+
+# --- revive 只跳過還沒有 tasks.md 的討論卡 ---
+# propose 完被重派去 apply 的討論卡（有 tasks.md）：照 autopilot 卡補 drive（正例）
+rm -f "$MEMO"; card_dir dc P1 "$T3"; printf '{"demo/dc":%s}' "$D" > "$DISP"
+cards "[$(live_card dc "$(notes "$N")" working)]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive dc .*--bg')" 1 "有 tasks.md 的討論卡照常補 drive：$(cat "$OPSX_FAKE_LOG")"
+# 還沒 propose 完的討論卡（沒有 tasks.md）：閒了超過 10 分鐘也不推（反例）
+card_dir dp P1; printf '{"demo/dp":%s}' "$D" > "$DISP"
+printf '{"_stuck":{"demo/dp":"%s"}}' "$(python3 -I -c 'import datetime; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=11)).isoformat(timespec="seconds"))')" > "$MEMO"
+cards "[{\"slug\":\"dp\",\"section\":\"待指派\",\"stage\":\"grill\",\"notes\":$(notes "$N"),\"dispatch\":$D,\"agent_status\":\"idle\"}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx (drive|relaunch|dispatch) dp')" 0 "沒有 tasks.md 的討論卡 revive 不推：$(cat "$OPSX_FAKE_LOG")"
 echo "coordinate-discussion-cards ok"

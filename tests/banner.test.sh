@@ -64,7 +64,7 @@ const stale45 = coordinatorStaleHtml({coordinator_stale: true, coordinator_stale
 assert.ok(stale45.includes('超過 45 分鐘'), `banner 顯示 collect 給的分鐘數：${stale45}`);
 assert.ok(!stale45.includes('30'), `banner 不寫死 30：${stale45}`);
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: false}), '', '沒停不出 banner');
-assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒跑過協調者不出 banner');
+assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒有 coordinator_stale 值不出 banner');
 assert.ok(html.includes('${coordinatorStaleHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
 
 // renderBanner 組 banner 時傳哪些卡：首頁範圍篩選不能把卡擋在 banner 外（last-seen 是全域的）

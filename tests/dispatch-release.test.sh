@@ -177,6 +177,8 @@ PY
   agent w1:p7 working "$FX/elsewhere"
   printf '],"type":"agent_list"}}'; } > "$FX/agents-coord.json"
 export OPSX_TEST_HERDR_AGENTS="$FX/agents-coord.json"
+# claude 已退出、pane 只剩 shell
+export OPSX_TEST_PROCESS_INFO="$OPSX_ROOT/tests/fakes/herdr-samples/process-info-shell.json"
 : > "$OPSX_FAKE_LOG"; : > "$OPSX_STATE_DIR/coordinator.log"
 bash "$OPSX_ROOT/bin/opsx" coordinate > "$FX/coord.out" 2>&1 || fail "coordinate rc: $(cat "$FX/coord.out")"
 CLOG="$OPSX_STATE_DIR/coordinator.log"
@@ -201,6 +203,30 @@ assert_eq "$(grep -c '^pane close w1:p7$' "$OPSX_FAKE_LOG" || true)" 0 "不關�
 [ -z "$(field demo/c-relaunch pane_closed_at)" ] || fail "relaunch 中的不記 pane_closed_at：$(cat "$DISP")"
 assert_eq "$(grep -c '^pane close w1:p8$' "$OPSX_FAKE_LOG" || true)" 0 "relaunch 中的不關 pane：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(grep -c '^opsx dispatch c-relaunch ' "$OPSX_FAKE_LOG" || true)" 0 "relaunch 中的不派"
+
+# 放掉的 pane 關不關看前景行程（Scenario Outline）：只剩 shell 或沒有前景行程才關，有別的程式或讀不到就不關
+printf '{"id":"cli:agent:list","result":{"agents":[],"type":"agent_list"}}' > "$FX/agents-none.json"
+export OPSX_TEST_HERDR_AGENTS="$FX/agents-none.json" OPSX_TEST_PROCESS_INFO="$FX/pinfo.json"
+gone_round() { # <說明> <要關 1|0> <log 要有的字，空就不看> <前景行程 argv0…>
+  local why="$1" want="$2" logword="$3"; shift 3
+  python3 -I -c 'import json,sys; print(json.dumps({"result":{"process_info":{"foreground_processes":[{"argv0":a,"argv":[a],"name":a.lstrip("-"),"pid":100+i} for i,a in enumerate(sys.argv[1:])]},"type":"pane_process_info"}}))' "$@" > "$FX/pinfo.json"
+  printf '{"demo/c-gone":{"mode":"autopilot","agent":"claude","pane":"w1:p9","worktree":"%s/c-gone","released_at":"%s"}}' "$W" "$R_AT" > "$DISP"
+  : > "$OPSX_FAKE_LOG"; : > "$CLOG"
+  bash "$OPSX_ROOT/bin/opsx" coordinate > "$FX/coord.out" 2>&1 || fail "$why rc: $(cat "$FX/coord.out")"
+  assert_eq "$(grep -c '^pane close w1:p9$' "$OPSX_FAKE_LOG" || true)" "$want" "$why 關不關：$(cat "$OPSX_FAKE_LOG")"
+  if [ "$want" = 1 ]; then [ -n "$(field demo/c-gone pane_closed_at)" ] || fail "$why 要記 pane_closed_at：$(cat "$DISP")"
+  else [ -z "$(field demo/c-gone pane_closed_at)" ] || fail "$why 不記 pane_closed_at：$(cat "$DISP")"; fi
+  [ -z "$logword" ] || grep 'demo/c-gone' "$CLOG" | grep -qF "$logword" || fail "$why 的 log 要有「$logword」：$(cat "$CLOG")"
+}
+gone_round "只剩 zsh" 1 "" zsh
+gone_round "zsh 底下跑 vim" 0 "有人在用" zsh vim
+gone_round "login shell -bash" 1 "" -bash
+gone_round "沒有前景行程" 1 ""
+gone_round "fish 底下跑 python3" 0 "有人在用" fish python3
+export OPSX_TEST_PROCESS_INFO_ERR=pane_not_found
+gone_round "process-info 失敗" 0 "讀不到前景行程" zsh
+grep '?? demo/c-gone' "$CLOG" | grep -qF '讀不到前景行程' || fail "process-info 失敗記 ??：$(cat "$CLOG")"
+unset OPSX_TEST_PROCESS_INFO_ERR OPSX_TEST_PROCESS_INFO
 unset OPSX_TEST_HERDR_AGENTS
 
 # ---------- coordinate dispatch_features：放掉且 pane 已收的成員不佔分支，session 照常開 ----------

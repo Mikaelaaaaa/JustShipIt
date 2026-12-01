@@ -185,7 +185,7 @@ J7="$(opsx collect --root "$ROOT")"
 assert_eq "$(q "$J7" last_sync)" '{"at": "2026-11-06T09:00:00+08:00", "created": 2, "errors": 0, "first_error": "", "unchanged": 3, "updated": 1}'
 mv "$OPSX_STATE_DIR/sync.log" "$FX/sync-done.log"
 # ---------- 協調者存活（D26）：coordinator.log 最後一次「== 結束」超過 3 個週期是 coordinator_stale ----------
-assert_eq "$(q "$J7" coordinator_stale)" null "沒有 coordinator.log 時是 null"
+assert_eq "$(q "$J7" coordinator_stale)" true "沒有 coordinator.log 時算協調者停了"
 assert_eq "$(q "$J7" coordinator_stale_minutes)" 30 "門檻分鐘數 = 3×REDISPATCH_MINUTES，給 banner 顯示"
 ago_log() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now()-datetime.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%d %H:%M:%S"))' "$1"; }
 printf '%s == 結束：3 張卡，收尾 0 張\n%s -- 某張卡照建議答\n' "$(ago_log 40)" "$(ago_log 35)" > "$OPSX_STATE_DIR/coordinator.log"
@@ -635,6 +635,15 @@ gcard t-waitsempty '## g1\ntype: decision\nwaits-on:\nstatus: open\n問題: 空�
 SPLIT_HEAD='## split\ntype: decision\nstatus: open\n問題: 照這個拆法建殼、寫 workplan？\n拆法:\n  - session s1 (milestone: none, depends-on: [])\n    - main change pa · feat/pa/x (depends-on: [])\n      - sub-change sa (depends-on: [])\n'
 gcard t-split2 "$SPLIT_HEAD"'    - main change pb · feat/pb/x (depends-on: [pa])（不當子 change：要單獨上線）\n選項: 照這個拆法 (Recommended) | 改拆法 | 不拆\n建議: 照這個拆法\n'
 gcard t-split1 "$SPLIT_HEAD"'選項: 照這個拆法 (Recommended) | 改拆法 | 不拆\n'
+# 拆法題的主 change 數：寫法不同也要算到（split-main-count-format）
+SPLIT_Q='## split\ntype: decision\nstatus: open\n問題: 照這個拆法建殼？\n建議: 照這樣拆\n'
+gcard sp-half "$SPLIT_Q"'拆法:\n- main change a\n- main change b\n選項: 照這樣拆 | 改拆法\n'
+gcard sp-full "$SPLIT_Q"'拆法：\n- main change a\n- main change b\n選項: 照這樣拆 | 改拆法\n'
+gcard sp-zh   "$SPLIT_Q"'拆法:\n- 主 change a\n- 主 change b\n選項: 照這樣拆 | 改拆法\n'
+gcard sp-bare "$SPLIT_Q"'選項: 照這樣拆 | 改拆法\n- main change a\n- main change b\n'
+gcard sp-one  "$SPLIT_Q"'拆法:\n- main change a\n選項: 照這樣拆 | 改拆法\n'
+# 逐項選項的編號寫法：數字開頭加空白、.、)、、都收；字母編號與清單符號不收
+gcard t-optnum '## g1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 逐項\n1 刪除分支\n1. 刪除分支\n1) 刪除分支\n1、刪除分支\nA. 刪除分支\n- 刪除分支\n'
 # 邏輯表 ⚠ gate：`選項:` 底下以題號開頭的逐項選項行進 waiting.items，讓 gaterule 比對被選那一項
 gcard t-lmap '## logic-map-undecided-r1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 1A 2A (Recommended) | 逐項另選\n1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留\n2 D5 文案：A 照舊 (Recommended) | B 改短\n建議: 1A 2A\n'
 J="$(opsx collect --root "$R7")"; assert_eq "$?" 0 "gate-type collect rc"
@@ -643,6 +652,12 @@ assert_eq "$(q "$(card "$J" r6 t-plain)" waiting.items)" '[]' "一般 gate 沒�
 assert_eq "$(q "$(card "$J" r6 t-split2)" waiting.recommended)" null "兩張主 change 的 split gate 沒有建議"
 assert_eq "$(q "$(card "$J" r6 t-split2)" waiting.options)" '["照這個拆法", "改拆法", "不拆"]' "兩張主 change 的 split gate 選項照列"
 assert_eq "$(q "$(card "$J" r6 t-split1)" waiting.recommended)" 照這個拆法 "一張主 change 的 split gate 照 (Recommended) 取建議"
+assert_eq "$(q "$(card "$J" r6 sp-half)" waiting.recommended)" null "「拆法:」底下兩行 main change 沒有建議"
+assert_eq "$(q "$(card "$J" r6 sp-full)" waiting.recommended)" null "「拆法：」全形冒號也算"
+assert_eq "$(q "$(card "$J" r6 sp-zh)" waiting.recommended)" null "「- 主 change」也算"
+assert_eq "$(q "$(card "$J" r6 sp-bare)" waiting.recommended)" null "不在拆法底下的 main change 也算"
+assert_eq "$(q "$(card "$J" r6 sp-one)" waiting.recommended)" 照這樣拆 "只有一個主 change，建議留著"
+assert_eq "$(q "$(card "$J" r6 t-optnum)" waiting.items)" '["1 刪除分支", "1. 刪除分支", "1) 刪除分支", "1、刪除分支"]' "數字加空白、.、)、、收；A. 與 - 不收"
 w() { q "$(card "$J" r6 "$1")" "waiting.$2"; }
 assert_eq "$(w t-auth type)" 等待授權 "authorization 是授權"
 assert_eq "$(w t-auth options)" '["這次", "這張卡", "這個 repo 永遠", "拒絕"]'
@@ -1047,6 +1062,18 @@ D=$(pc10 opsx-workflow ow-stop-a); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 D=$(pc10 opsx-workflow ow-stop-old); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
+# mr：派出、MR 五條件全綠的卡，待處理照 open gate 判（agent-20261121-1042）
+mkdir -p "$R10/mr/.git"
+mrcard() { # <slug> [gates.md 內容]
+  local d; d=$(pc10 mr "$1"); printf '## 1\n\n- [x] 1.1 a\n' > "$d/tasks.md"
+  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · aaa1111\n' "$1" > "$d/report.md"; printf '# 邏輯表\n' > "$d/logic-map.md"
+  [ -z "${2:-}" ] || printf '%b' "$2" > "$d/gates.md"
+}
+mrcard mr-none
+mrcard mr-run '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: chmod +x x.sh\n'
+mrcard mr-norec '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n選項: A | B\n'
+mrcard mr-fresh "## g1\ntype: decision\nstatus: open\nopened_at: $(ago_iso 2)\n問題: 哪個？\n建議: 用 A\n"
+mrcard mr-stale "## g1\ntype: decision\nstatus: open\nopened_at: $(ago_iso 15)\n問題: 哪個？\n建議: 用 A\n"
 cat > "$R10/nc/openspec/workplan.yaml" <<'EOF'
 milestones:
   - name: "1.0"
@@ -1058,7 +1085,7 @@ features:
       - name: nc-a
         status: pending
 EOF
-printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped","stopped_by":"coordinate"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped","stopped_by":"coordinate"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"},"opsx-workflow/ow-stale":{"pane":"q15","mode":"autopilot"},"opsx-workflow/ow-fresh":{"pane":"q16","mode":"autopilot"},"opsx-workflow/ow-noat":{"pane":"q17","mode":"autopilot"},"opsx-workflow/ow-queue":{"pane":"q18","mode":"autopilot"},"opsx-workflow/ow-stop-a":{"pane":"q19","mode":"stopped","stopped_mode":"autopilot"},"opsx-workflow/ow-stop-old":{"pane":"q20","mode":"stopped"}}' > "$S10/dispatch.json"
+printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped","stopped_by":"coordinate"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped","stopped_by":"coordinate"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"},"opsx-workflow/ow-stale":{"pane":"q15","mode":"autopilot"},"opsx-workflow/ow-fresh":{"pane":"q16","mode":"autopilot"},"opsx-workflow/ow-noat":{"pane":"q17","mode":"autopilot"},"opsx-workflow/ow-queue":{"pane":"q18","mode":"autopilot"},"opsx-workflow/ow-stop-a":{"pane":"q19","mode":"stopped","stopped_mode":"autopilot"},"opsx-workflow/ow-stop-old":{"pane":"q20","mode":"stopped"},"mr/mr-none":{"pane":"q21","mode":"autopilot"},"mr/mr-run":{"pane":"q22","mode":"autopilot"},"mr/mr-norec":{"pane":"q23","mode":"autopilot"},"mr/mr-fresh":{"pane":"q24","mode":"autopilot"},"mr/mr-stale":{"pane":"q25","mode":"autopilot"}}' > "$S10/dispatch.json"
 J="$(opsx collect --root "$R10" --state "$S10")"; assert_eq "$?" 0 "progress collect rc: $J"
 pclass() { q "$(card "$J" r "$1")" progress_class; }
 # 五類各一張
@@ -1097,6 +1124,13 @@ assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒�
 assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "可代答的題開了 15 分鐘還沒答掉，回待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-fresh)" section)" != "待處理" ] || fail "可代答的題開了 5 分鐘，協調者還在週期內，不進待處理"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "可代答的題讀不出開了多久，回待處理"
+msect() { q "$(card "$J" mr "$1")" section; }
+assert_eq "$(q "$(card "$J" mr mr-run)" mr.state)" ready "fixture 真的是 MR 全綠"
+assert_eq "$(msect mr-none)" 待處理 "MR 全綠、沒有 open gate：可以合併，在待處理"
+[ "$(msect mr-run)" != 待處理 ] || fail "MR 全綠、只有派出卡的代跑題：不在待處理"
+assert_eq "$(msect mr-norec)" 待處理 "MR 全綠、沒有建議的決定題：在待處理"
+[ "$(msect mr-fresh)" != 待處理 ] || fail "MR 全綠、照建議答的題開了 2 分鐘：還在寬限內，不在待處理"
+assert_eq "$(msect mr-stale)" 待處理 "MR 全綠、照建議答的題開了 15 分鐘：過了寬限，在待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-queue)" section)" != "待處理" ] || fail "同時 2 題排隊、開了 15 分鐘，協調者每輪答一題還在進度內，不進待處理"
 grep -q 'ANSWER_GRACE = datetime.timedelta(minutes=10)' "$OPSX_ROOT/bin/lib/collect.sh" && fail "ANSWER_GRACE 不手抄 10 分鐘，讀 gaterule.REDISPATCH_MINUTES"
 

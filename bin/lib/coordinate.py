@@ -69,6 +69,8 @@ AUTO_CONTINUE_LINE = re.compile(r"[\s⎿│]*Automatic continue stopped")
 # 停住訊息帶這段時是登入換了，要開新 session，送「繼續」接不回來
 LOGIN_CHANGED = "login changed"
 USAGE_LIMIT_STALE_MINUTES = 30
+# 放掉的 pane 前景只剩這些 shell 才算沒人在用（login shell 的 argv0 前面帶 -）
+SHELLS = ("zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh")
 # 每輪讀 pane 畫面的行數：輸入框下方的 agent 樹可能很長，停住訊息在它上面
 SCREEN_LINES = 30
 # 用量上限只認輸入框上方最後這幾行內容
@@ -1165,7 +1167,10 @@ class Round:
         有 open gate 的卡卡在 gate 上，重開 pane 解不了，不重開；drive 以交回人收工的卡也不重開。
         session 成員、fan-out 子卡與互動模式本來就沒有 drive；停在 propose 的討論卡不往下推。"""
         d, key = c["dispatch"], card_key(c)
-        if d.get("mode") not in ("autopilot", "drive") or d.get("via") or d.get("feature") or stops_at_propose(c):
+        if d.get("mode") not in ("autopilot", "drive") or d.get("via") or d.get("feature"):
+            return
+        # 討論卡要停在 propose 完；propose 完被派去 apply 的（有 tasks.md）就是一般 autopilot 卡
+        if stops_at_propose(c) and not os.path.isfile(os.path.join(c["path"], "tasks.md")):
             return
         if c["mr"] and c["mr"].get("stuck"):
             # MR 卡住歸 MR 卡住那條路：交回 agent 或通知人。這裡再補 drive 或重開會跟它搶同一個 pane，drive 的 babysit 也沒有次數上限
@@ -1564,7 +1569,16 @@ class Round:
                 # id 已經是別人的 pane：原本的 pane 早就關了，再關會關掉別人的
                 self.log("-- %s 放掉的 pane %s 已被 herdr 重用在別處，記成已收" % (key, entry["pane"]))
             else:
-                # claude 退出後 pane 剩 shell 還開著，不關的話同一棵 worktree 會再開出第二個 pane；herdr 回錯當作已不在
+                # claude 退出後 pane 剩 shell 還開著，不關的話同一棵 worktree 會再開出第二個 pane；herdr 回錯當作已不在。
+                # 人可能接手在那個 shell 裡跑別的程式，只剩 shell 或沒有前景行程才關
+                rc, out, err = self.run(["herdr", "pane", "process-info", "--pane", entry["pane"]])
+                busy = foreground_busy(out) if rc == 0 else None
+                if busy is None:
+                    self.log("?? %s 放掉的 pane %s 讀不到前景行程，不關：%s" % (key, entry["pane"], one_line(err or out)[:200]))
+                    continue
+                if busy:
+                    self.log("-- %s 放掉的 pane %s 有人在用（前景：%s），不關" % (key, entry["pane"], "、".join(busy)))
+                    continue
                 self.log("-- %s 放掉的 pane %s 已不在 herdr agent 清單，關掉並記成已收" % (key, entry["pane"]))
                 self.act(runtime.close("pane", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
             entry["pane_closed_at"] = at
@@ -1586,7 +1600,8 @@ class Round:
             if parked:
                 # gate 由人答。還沒答：等的 PR 合了（不管是卡自己 /archive 標的，還是這裡收尾時標的）就通知人，不派。
                 # 人答了（settle_parked 記成已答，或上一輪派失敗）就往下照派卡規則重派
-                if c["section"] not in ("待指派", "待處理", "進行中", "等待中"):
+                # propose 前被 park 的卡沒有 tasks.md，collect 分到收件匣
+                if c["section"] not in ("待指派", "收件匣", "待處理", "進行中", "等待中"):
                     continue
                 if not parked.get("answered"):
                     newly = self.woken_by(key, parked, top)
@@ -1714,14 +1729,14 @@ class Round:
         self.memo["_dispatch_fails"].pop(key, None)
 
     def ready(self, c, top):
-        """現在就能派的卡，照 dispatch_new 的規則：待指派裡有 tasks.md 的卡，或協調者停、等重派的卡（收件匣也算、沒有 tasks.md 也算，
+        """現在就能派的卡，照 dispatch_new 的規則：待指派裡有 tasks.md 的卡，或協調者停、等重派與 gate 已答的 parked 卡（收件匣也算、沒有 tasks.md 也算，
         重派失敗未滿 REDISPATCH_MINUTES 的不算）；沒有 MR、等級算得出來、依賴都合了、沒有活的條目、不是人停的、parked 的 gate 已答，
         而且不是 dispatch_new 會跳過的卡（parked 以外 session 的 feature 卡但放掉後 worktree 還在的除外、slug 不合 agent 名、放掉但 pane 還沒收、
         分支被別的 worktree 佔著）。"""
         key = card_key(c)
         entry, parked = self.dispatch_file.get(key), self.memo["_parked"].get(key)
         requeued = not parked and coordinate_stopped(entry)
-        if requeued:
+        if requeued or (parked and parked.get("answered")):
             if c["section"] not in ("待指派", "收件匣"):
                 return False
         elif c["section"] != "待指派" or not os.path.isfile(os.path.join(c["path"], "tasks.md")):
@@ -2069,6 +2084,18 @@ def revivable(d):
     return d.get("mode") in ("autopilot", "drive") and not d.get("via") and not d.get("feature")
 
 
+def foreground_busy(text):
+    """herdr pane process-info 的輸出裡，前景行程中不是 shell 的那些名字；只剩 shell 或沒有前景行程回空 list。
+    輸出認不得回 None：不確定就當讀不到。"""
+    try:
+        procs = json.loads(text)["result"]["process_info"]["foreground_processes"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return None
+    if not isinstance(procs, list) or not all(isinstance(p, dict) and isinstance(p.get("argv0"), str) for p in procs):
+        return None
+    return [p["argv0"] for p in procs if os.path.basename(p["argv0"]).lstrip("-") not in SHELLS]
+
+
 def mr_unknown(mr):
     """卡有 MR，但快取分不出卡住沒有：查詢出錯（error），或升級前的快取沒有 stuck 欄位。"""
     return bool(mr) and (bool(mr.get("error")) or "stuck" not in mr)
@@ -2108,10 +2135,11 @@ def coordinate_stopped(entry):
 
 
 def never_dispatched(entry, parked, has_tasks, discuss, has_mr):
-    """dispatch_new 不管站別都跳過的卡：人停、有 MR（協調者停等重派的除外）、沒有 tasks.md 又不是討論卡也不是協調者停等重派的（D27）。
-    opsx dispatch --queue 遇滿額用它決定退出 4 還是排進待指派。"""
+    """dispatch_new 不管站別都跳過的卡：人停、有 MR（協調者停等重派的除外）、沒有 tasks.md 又不是討論卡、
+    不是協調者停等重派的、也不是 gate 已答的 parked 卡（D27）。opsx dispatch --queue 遇滿額用它決定退出 4 還是排進待指派。"""
     requeued = not parked and coordinate_stopped(entry)
-    return human_stopped(entry, parked) or (bool(has_mr) and not requeued) or not (discuss or requeued or has_tasks)
+    answered = bool(parked) and bool(parked.get("answered"))
+    return human_stopped(entry, parked) or (bool(has_mr) and not requeued) or not (discuss or requeued or answered or has_tasks)
 
 
 def mark_pane_closed(d, key, at):

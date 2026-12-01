@@ -6,7 +6,7 @@
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
-#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期或沒有結束列時 true；沒有檔時 null）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
+#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch, status, agent_status, mr,
@@ -211,24 +211,22 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
 
 FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
 
-# explore 的 split gate 在 `拆法:` 底下每個 PR 寫一行 `- main change`；兩行以上要人看拆的理由
-SPLIT_MAIN = re.compile(r"^\s*- main change ")
-# 邏輯表 ⚠ gate 在 `選項:` 底下逐項寫「<題號> … A … | B …」
-OPTION_ITEM = re.compile(r"^\s*[0-9]+\s")
+# explore 的 split gate 每個 PR 寫一行 `- main change`（或 `- 主 change`），寫在不寫在 `拆法:` 底下都算；兩行以上要人看拆的理由
+SPLIT_MAIN = re.compile(r"^\s*- (main|主) change ")
+# 邏輯表 ⚠ gate 在 `選項:` 底下逐項寫「<題號> … A … | B …」，題號後接空白、.、) 或 、
+OPTION_ITEM = re.compile(r"^\s*[0-9]+[\s.)、]")
 
 def parse_gates(text):
-    gates, cur, key, in_split = [], None, None, False
+    gates, cur, key = [], None, None
     for line in text.split("\n"):
         if line.startswith("## "):
-            cur = {"id": line[3:].strip(), "main_changes": 0, "items": []}; gates.append(cur); key = None; in_split = False; continue
+            cur = {"id": line[3:].strip(), "main_changes": 0, "items": []}; gates.append(cur); key = None; continue
         if cur is None: continue
         m = FIELD.match(line)
         if m:
-            key = m.group(1); cur[key] = m.group(2).strip(); in_split = False
+            key = m.group(1); cur[key] = m.group(2).strip()
             continue
-        if line.startswith("拆法:"):
-            in_split = True
-        elif in_split and SPLIT_MAIN.match(line):
+        if SPLIT_MAIN.match(line):
             cur["main_changes"] += 1
         elif key == "選項" and OPTION_ITEM.match(line):
             cur["items"].append(line.strip())
@@ -408,11 +406,10 @@ def waiting_of(card, gates, agent_status):
     return None
 
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
-# MR 可合併、沒有 open gate 的終端機等輸入，一律要人。
+# 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判。
 # 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
 # 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
-    if card["mr"] and card["mr"].get("state") == "ready": return True
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
     verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
@@ -720,9 +717,9 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
         break
 
 # 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
-# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了（--dry 不寫結束列）。log 會一直長，只讀檔尾 64KB
+# 沒有檔、有檔沒有結束列（--dry 不寫結束列）都算停了。log 會一直長，只讀檔尾 64KB
 coord_log = os.path.join(state, "coordinator.log")
-coordinator_stale = None
+coordinator_stale = True
 coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
 if os.path.isfile(coord_log):
     with open(coord_log, "rb") as f:

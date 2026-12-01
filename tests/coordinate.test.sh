@@ -1036,7 +1036,10 @@ rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
 # 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
 # drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
 nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
-nodrive '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working","notes":[{"text":"'"$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"'"}]}]' "停在 propose 的討論卡"
+# 討論卡只在還沒有 tasks.md 時不補；有 tasks.md 的照 autopilot 卡補（coordinate-discussion-cards.test.sh 的 dc）
+mv "$R/openspec/changes/u/tasks.md" "$FX/u-tasks.md"
+nodrive '[{"slug":"u","section":"進行中","dispatch":'"$DN"',"agent_status":"working","notes":[{"text":"'"$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"'"}]}]' "還沒有 tasks.md、停在 propose 的討論卡"
+mv "$FX/u-tasks.md" "$R/openspec/changes/u/tasks.md"
 nodrive '[{"slug":"u","section":"進行中","dispatch":'"${DN/autopilot/interactive}"',"agent_status":"working"}]' "互動模式"
 nodrive '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"feature":"f","via":"@f"},"agent_status":"working"}]' "session 成員"
 nodrive '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"via":"par"},"agent_status":"working"}]' "fan-out 子卡"
@@ -1049,10 +1052,12 @@ cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":null,
 printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx (drive|dispatch|stop)')" 0 "已放掉 pane 的卡不動：$(cat "$OPSX_FAKE_LOG")"
-# 停在 propose 的討論卡等協調者滿 15 分鐘也不重開（R1.10）
+# 還沒有 tasks.md、停在 propose 的討論卡等協調者滿 15 分鐘也不重開（R1.10）
 printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+mv "$R/openspec/changes/u/tasks.md" "$FX/u-tasks.md"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle","notes":[{"text":"'"$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"'"}]}]'
 round || fail "rc: $(cat "$FX/out")"
+mv "$FX/u-tasks.md" "$R/openspec/changes/u/tasks.md"
 assert_eq "$(count '^opsx (drive|dispatch|stop)')" 0 "討論卡等協調者不重開：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$DISP" "$MEMO"
 kill "$live"
