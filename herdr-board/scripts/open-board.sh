@@ -22,21 +22,17 @@ url="http://127.0.0.1:${port}/"
 mkdir -p "$state"
 pidfile="$state/board-${port}.pid"; logfile="$state/board.log"
 
-health() { # healthz 回 app opsx-board 時印它的 pid，沒回 pid 的舊版印 legacy；沒回應或不是 opsx-board 什麼都不印
-  python3 -I -c '
-import http.client, json, sys, urllib.request
-try:
-    with urllib.request.urlopen(sys.argv[1], timeout=1) as r:
-        d = json.load(r)
-except (OSError, ValueError, http.client.HTTPException):
-    sys.exit(0)
-if isinstance(d, dict) and d.get("app") == "opsx-board":
-    print(d["pid"] if isinstance(d.get("pid"), int) else "legacy")
-' "${url}healthz"
+health() { # 本 port healthz 的判讀：pid、legacy、noanswer 或空字串，見 health.py
+  python3 -I "$root/herdr-board/scripts/health.py" "${url}healthz"
 }
 
 fail_log() { # fail_log <訊息>：起 server 這段的失敗都退出 1，附 board.log 尾巴
   echo "opsx board: $1，看 ${logfile}" >&2; tail -n 20 "$logfile" >&2 || true; exit 1
+}
+
+noanswer_exit() { # 有人在聽卻不回 healthz：可能是卡住的自家 server，跟 opsx stop --board 一樣不 kill、pid 檔留著
+  [ -z "$pid" ] || echo "opsx board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著" >&2
+  fail_log "server 起不來（port ${port} 有程式在聽但 healthz 沒回應）"
 }
 
 alive() { # 回 healthz 的是 pidfile 那支、token 檔還在（token 被刪就重起，不然新 tab 永遠 401）
@@ -49,15 +45,19 @@ lock="$state/board.lock"
 for _ in $(seq 1 100); do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
 trap 'rmdir "$lock" 2>/dev/null' EXIT
 if ! alive; then
-  # 舊版 server 不論 pidfile 記的是不是它都不停：先判，再 kill pidfile 的 pid
-  if [ "$(health)" = legacy ]; then
+  # 下面的判斷都用這一次的答案，前後才不會矛盾
+  other="$(health)"
+  # 舊版 server 不論 pidfile 記的是不是它都不停
+  if [ "$other" = legacy ]; then
     echo "opsx board: port ${port} 上是不回 pid 的舊版 opsx server，先停掉它：kill \$(lsof -tiTCP:${port} -sTCP:LISTEN)，再開一次" >&2; exit 1
   fi
-  pid="$(cat "$pidfile" 2>/dev/null || true)"; [ -n "$pid" ] && kill "$pid" 2>/dev/null || true   # token 不見或 healthz 不對：重起
+  # pidfile 的 pid 只在 healthz 回的就是它時才是自己的 server（下面停 port 上的 opsx server 那步會停它）；不是就不 kill，pid 可能被別的程式重用
+  pid="$(cat "$pidfile" 2>/dev/null || true)"
+  [ "$other" != noanswer ] || noanswer_exit
+  [ -z "$pid" ] || [ "$other" = "$pid" ] || echo "opsx board: pid $pid 不是本 port 的看板 server，沒有 kill" >&2
+  # port 上的 opsx server（pidfile 記的，或沒記到的別支）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
   rm -f "$pidfile"
-  # port 上還有別支 opsx server（pidfile 沒記到，或剛 kill 還沒退）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
-  other="$(health)"
-  [ -z "$other" ] || kill "$other" || fail_log "停不掉 port ${port} 上的 opsx server（pid ${other}）"
+  if [[ "$other" =~ ^[0-9]+$ ]]; then kill "$other" || fail_log "停不掉 port ${port} 上的 opsx server（pid ${other}）"; fi
   for _ in $(seq 1 50); do [ -z "$(health)" ] && break; sleep 0.1; done
   [ -z "$(health)" ] || fail_log "port ${port} 上的 opsx server 5 秒內沒停"
   ( trap '' HUP; exec python3 -I "$root/herdr-board/server.py" --port "$port" --state "$state" ) </dev/null >>"$logfile" 2>&1 &

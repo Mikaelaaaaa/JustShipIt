@@ -340,6 +340,43 @@ unsplittable cr1 '\r' '---\ntype: bug\nsource: agent:t\nfound: 2026-11-10\n---\n
 unsplittable cr2 '\r' '---\r\ntype: bug\r\nsource: agent:t\r\nfound: 2026-11-10\r\n---\r\n\r\n## 一句話\r\n\r\n整份 CRLF\r\n\r\n## 證據\r\n\r\n'
 unsplittable at2 '## 附件' '---\ntype: bug\nsource: agent:t\nfound: 2026-11-10\n---\n\n## 一句話\n\n標題尾端空白\n\n## 附件 \n\n- attachments/shot.png\n\n## 證據\n\n'
 
+# ========== merge-card 看附件目錄（board-actions「merge-card 看附件目錄」）==========
+attach_refused() { # <名>：<名>-s 帶附件，merge-card 退出非零、訊息含來源 slug 與「附件」、兩張卡都不動
+  before="$(snap)"
+  err="$(opsx merge-card "$1-s" --into "$1-d" --repo "$A" 2>&1)" && fail "$1：來源帶附件要退出非零"
+  case "$err" in *"$1-s"*附件*|*附件*"$1-s"*) ;; *) fail "$1：訊息要含來源 slug 與附件：$err" ;; esac
+  assert_eq "$(snap)" "$before" "$1：兩張卡都不動"
+}
+attach_merged() { # <名>：<名>-s 併進 <名>-d，來源歸檔
+  out="$(opsx merge-card "$1-s" --into "$1-d" --repo "$A" 2>&1)"; assert_eq "$?" 0 "$1：要併得進：$out"
+  assert_no_file "$CH/$1-s"; archived "$1-s" >/dev/null
+}
+mk_card ad1-s planned "" ""; mk_card ad1-d planned "" ""
+mkdir -p "$CH/ad1-s/attachments"; printf png > "$CH/ad1-s/attachments/shot.png"
+attach_refused ad1
+mk_card ad2-s planned "" ""; mk_card ad2-d planned "" ""
+printf '\n## 附件\n\n- attachments/shot.png\n' >> "$CH/ad2-s/inbox.md"
+mkdir -p "$CH/ad2-s/attachments"; printf png > "$CH/ad2-s/attachments/shot.png"
+attach_refused ad2
+mk_card ad3-s planned "" ""; mk_card ad3-d planned "" ""
+mkdir -p "$CH/ad3-s/attachments"
+attach_merged ad3
+mk_card ad4-s planned "" ""; mk_card ad4-d planned "" ""
+mkdir -p "$CH/ad4-s/attachments"; printf x > "$CH/ad4-s/attachments/.DS_Store"
+attach_merged ad4
+# frontmatter 裡 `## 附件` 是 YAML 註解，不是內文的標題
+mk_card ad5-s planned "" ""; mk_card ad5-d planned "" ""
+printf -- '---\ntype: bug\nsource: agent:t\nfound: 2026-11-10\nrelated:\n## 附件\n---\n\n## 一句話\n\nad5-s\n\n## 證據\n\n- 原有\n' > "$CH/ad5-s/inbox.md"
+attach_merged ad5
+# 附件目錄讀不了：find 失敗不能當成沒有附件
+mk_card ad6-s planned "" ""; mk_card ad6-d planned "" ""
+mkdir -p "$CH/ad6-s/attachments"; printf png > "$CH/ad6-s/attachments/shot.png"; chmod 000 "$CH/ad6-s/attachments"
+before="$(snap 2>/dev/null)"
+err="$(opsx merge-card ad6-s --into ad6-d --repo "$A" 2>&1)" && fail "ad6：附件目錄讀不了要退出非零：$err"
+case "$err" in *ad6-s*附件*|*附件*ad6-s*) ;; *) fail "ad6：訊息要含來源 slug 與附件：$err" ;; esac
+assert_eq "$(snap 2>/dev/null)" "$before" "ad6：兩張卡都不動"
+chmod 755 "$CH/ad6-s/attachments"
+
 # ========== 縮排段保存來源 frontmatter ==========
 mk_card fm-s incident prod_or_main "foo.py:3"; mk_card fm-d planned "" ""
 printf -- '---\ntype: bug\nsource: agent:t\nfound: 2026-11-17\nrelated:\nkind_of_work: incident\nimpact: prod_or_main\nevidence: foo.py:3\npriority: P1\npriority_reason: 照建議\n---\n\n## 一句話\n\nfm-s\n\n## 證據\n\n- 原有\n' > "$CH/fm-s/inbox.md"

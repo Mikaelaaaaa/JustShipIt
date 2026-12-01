@@ -14,7 +14,7 @@ Invoke when the user says "reflect" or "/reflect". Skip when the conversation is
 
 ## 1. Locate the active transcript
 
-Before fanning out, find this conversation's transcript under `$CLAUDE_CONFIG_DIR/projects/<slug>/` (`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set), where the slug is the workspace path with each `/` and `.` changed to `-` (see the Paths table in the adapter). Do not glob across `projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
+Before fanning out, find this conversation's transcript under `$CLAUDE_CONFIG_DIR/projects/<slug>/` (`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set); the slug rule is in the Paths table of the adapter. Do not glob across `projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
 
 ```bash
 ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*/subagents/*.jsonl 2>/dev/null | head -10
