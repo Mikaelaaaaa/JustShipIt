@@ -243,25 +243,40 @@ def feature_waits(features: list, prs: list) -> dict:
 
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
     """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
-    每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。"""
+    每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。
+    已歸檔（含被捨棄）的一律不列。名字是 PR 名或 PR 底下的 change 名都算在 workplan，換成那個 PR 處理：輸出、活條目、tasks.md、依賴都用 PR 名，同一個 PR 只列一次。
+    不在 workplan（或沒有 workplan.yaml）的：沒有卡目錄算 split_into／split_off 寫錯、exit；其餘照列、依賴欄空、stderr 警告。"""
     split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
-    wp_path = os.path.join(top, "openspec", "workplan.yaml")
-    if not split or not os.path.exists(wp_path):
+    if not split:
         return []
+    wp_path = os.path.join(top, "openspec", "workplan.yaml")
     dispatch = jsonfile.load(dispatch_path)
-    features = load_workplan(wp_path).get("features") or []
+    features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
     prs = [pr for f in features for pr in f.get("prs") or []]
     status = {pr.get("name"): pr.get("status") for pr in prs}
     waits = feature_waits(features, prs)
     out = []
+    seen = set()
     for name in split:
-        pr = next((p for p in prs if p.get("name") == name), None)
-        if pr is None or pr.get("status") == "merged":
+        if is_archived(top, name):
             continue
+        pr = find_pr(prs, name)
+        if pr is None:
+            if not os.path.isdir(os.path.join(top, "openspec", "changes", name)):
+                sys.exit("chain: split_into／split_off 的 %s 沒有卡目錄、也沒歸檔，先修 %s 的 split_into／split_off" % (name, card))
+        else:
+            name = pr.get("name")
+            if pr.get("status") == "merged" or name in seen or is_archived(top, name):
+                continue
+            seen.add(name)
         entry = dispatch.get("%s/%s" % (repo, name))
         if entry and session_alive(entry):
             continue
         if os.path.exists(os.path.join(top, "openspec", "changes", name, "tasks.md")):
+            continue
+        if pr is None:
+            print("workplan 沒有 %s，依賴不明" % name, file=sys.stderr)
+            out.append((name, ""))
             continue
         deps = [d for d in pr.get("depends-on") or [] if status.get(d) != "merged"]
         out.append((name, ",".join(deps + [d for d in waits.get(name, []) if d not in deps])))

@@ -590,6 +590,114 @@ out="$(opsx chain --unclaimed c 2>&1)"
 assert_eq "$out" "$(printf 'm1\t\nm3\ta')" "有 tasks.md 的 m2 不列；停掉的 m1 要列"
 rm -f "$R6/openspec/changes/m2/tasks.md"
 
+# --unclaimed：split_into 裡不在 workplan 的主 change 照印、依賴欄空、stderr 警告，不靜默跳過
+printf '{}' > "$J"
+mkdir -p "$R6/openspec/changes/x1"; printf '## 一句話\n\nx1\n' > "$R6/openspec/changes/x1/inbox.md"
+printf -- '---\nsplit_into: m1, x1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+cp "$J" "$FX/disp-x1.before"; cp "$R6/openspec/workplan.yaml" "$FX/wp-x1.before"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "x1 不在 workplan：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'm1\t\nx1\t')" "不在 workplan 的 x1 照印、依賴欄空"
+grep -qF "workplan 沒有 x1，依賴不明" "$FX/err" || fail "stderr 要有 x1 的警告：$(cat "$FX/err")"
+if grep -qF "workplan 沒有 m1" "$FX/err"; then fail "m1 在 workplan，不該警告"; fi
+cmp -s "$J" "$FX/disp-x1.before" || fail "--unclaimed 只讀，dispatch.json 不該動"
+cmp -s "$R6/openspec/workplan.yaml" "$FX/wp-x1.before" || fail "--unclaimed 只讀，workplan.yaml 不該動"
+
+# 不在 workplan 但不印：已歸檔（含被捨棄的）、有 tasks.md、有活條目
+printf -- '---\nsplit_into: x1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+unclaimed_none() { # unclaimed_none <說明>：x1 不印、沒有 x1 的警告、exit 0
+  out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "$1：$(cat "$FX/err")"
+  assert_eq "$out" "" "$1：x1 不該印"
+  if grep -qF "workplan 沒有 x1" "$FX/err"; then fail "$1：不該警告 x1"; fi
+}
+mkdir -p "$R6/openspec/changes/archive"
+mv "$R6/openspec/changes/x1" "$R6/openspec/changes/archive/2026-11-01-x1"
+printf 'schema: opsx\n' > "$R6/openspec/changes/archive/2026-11-01-x1/.openspec.yaml"
+unclaimed_none "已歸檔"
+printf 'schema: opsx\noutcome: declined\n' > "$R6/openspec/changes/archive/2026-11-01-x1/.openspec.yaml"
+unclaimed_none "已歸檔、被捨棄"
+mv "$R6/openspec/changes/archive/2026-11-01-x1" "$R6/openspec/changes/x1"; rm -f "$R6/openspec/changes/x1/.openspec.yaml"
+: > "$R6/openspec/changes/x1/tasks.md"
+unclaimed_none "有 tasks.md"
+rm -f "$R6/openspec/changes/x1/tasks.md"
+printf '{"split/x1":{"mode":"autopilot","pane":"w5:pX"}}' > "$J"
+unclaimed_none "有活條目"
+printf '{}' > "$J"
+
+# 名字寫錯（沒有卡目錄、也沒歸檔）：非零退出、stderr 點名、stdout 一行都不印
+printf -- '---\nsplit_into: m1, typo1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "名字寫錯要非零退出"
+grep -qF "typo1" "$FX/err" || fail "stderr 要點名 typo1：$(cat "$FX/err")"
+assert_eq "$out" "" "名字寫錯時 stdout 一行都不印"
+
+# 沒有 workplan.yaml：每張都當成不在 workplan
+mv "$R6/openspec/workplan.yaml" "$FX/wp-x1.moved"
+printf -- '---\nsplit_into: m1, x1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "沒有 workplan：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'm1\t\nx1\t')" "沒有 workplan.yaml 時每張照印"
+grep -qF "workplan 沒有 m1，依賴不明" "$FX/err" || fail "stderr 要有 m1 的警告：$(cat "$FX/err")"
+grep -qF "workplan 沒有 x1，依賴不明" "$FX/err" || fail "stderr 要有 x1 的警告：$(cat "$FX/err")"
+mv "$FX/wp-x1.moved" "$R6/openspec/workplan.yaml"
+rm -rf "$R6/openspec/changes/x1"
+
+# 在不在 workplan 也認 PR 底下的 change 名（D5）；在 workplan 裡但已歸檔的不印（D6）
+cp "$R6/openspec/workplan.yaml" "$FX/wp-d5.saved"
+cat > "$R6/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: f9
+    depends-on: [a]
+    prs:
+      - name: m1
+        branch: fix/m1/mikaela
+        status: pending
+        depends-on: []
+        changes:
+          - name: m1
+            status: pending
+      - name: p9
+        branch: fix/p9/mikaela
+        status: pending
+        depends-on: [m1]
+        changes:
+          - name: y1
+            status: pending
+      - name: x2
+        branch: fix/x2/mikaela
+        status: pending
+        depends-on: []
+        changes:
+          - name: x2
+            status: pending
+EOF
+mkdir -p "$R6/openspec/changes/y1"; printf '## 一句話\n\ny1\n' > "$R6/openspec/changes/y1/inbox.md"
+printf -- '---\nsplit_off: y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "change 名 y1：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'p9\tm1,a')" "PR p9 底下的 change y1 換成 p9 印，依賴取 p9 的 m1 與 feature f9 的 a（D5、D7）"
+if grep -qF "workplan 沒有 y1" "$FX/err"; then fail "y1 在 workplan 的 p9 底下，不該警告"; fi
+printf -- '---\nsplit_off: p9, y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$out" "$(printf 'p9\tm1,a')" "p9 和它底下的 y1 只印一行 p9（D7）"
+printf '{"split/p9":{"mode":"autopilot","pane":"w5:pX"}}' > "$J"
+printf -- '---\nsplit_off: y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$out" "" "p9 有活條目，寫 y1 也不印（D7）"
+printf '{}' > "$J"
+mkdir -p "$R6/openspec/changes/p9"; : > "$R6/openspec/changes/p9/tasks.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$out" "" "p9 有 tasks.md，寫 y1 也不印（D7）"
+rm -rf "$R6/openspec/changes/p9"
+mkdir -p "$R6/openspec/changes/archive/2026-11-01-p9"; printf 'schema: opsx\noutcome: declined\n' > "$R6/openspec/changes/archive/2026-11-01-p9/.openspec.yaml"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "p9 已歸檔：$(cat "$FX/err")"
+assert_eq "$out" "" "y1 換成的 p9 已被捨棄歸檔、workplan 還是 pending，不印（D8）"
+rm -rf "$R6/openspec/changes/archive/2026-11-01-p9" "$R6/openspec/changes/y1"
+mkdir -p "$R6/openspec/changes/archive/2026-11-01-x2"
+printf 'schema: opsx\n' > "$R6/openspec/changes/archive/2026-11-01-x2/.openspec.yaml"
+printf -- '---\nsplit_off: x2\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "在 workplan 已歸檔 x2：$(cat "$FX/err")"
+assert_eq "$out" "" "在 workplan、status pending、已歸檔的 x2 不印"
+printf 'schema: opsx\noutcome: declined\n' > "$R6/openspec/changes/archive/2026-11-01-x2/.openspec.yaml"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "在 workplan 被捨棄 x2：$(cat "$FX/err")"
+assert_eq "$out" "" "在 workplan、status pending、被捨棄歸檔的 x2 不印"
+rm -rf "$R6/openspec/changes/archive/2026-11-01-x2"
+cp "$FX/wp-d5.saved" "$R6/openspec/workplan.yaml"
+
 # --unclaimed 也讀原卡的 split_off（原卡留作主 change，拆出去的新主卡記在這裡），解析規則同 split_into
 printf '{}' > "$J"
 printf -- '---\nsplit_off: m1\n---\n' > "$R6/openspec/changes/c/inbox.md"
@@ -611,10 +719,17 @@ assert_eq "$(parsed_of 'split_into: # 沒填' split_into)" "[]" "split_into 只�
 assert_eq "$(parsed_of 'split_off: m2  # 拆出' split_off)" "['m2']" "split_off 行尾註解去掉後留 m2"
 assert_eq "$(unclaimed_of "$(printf 'split_into: m1\nsplit_off: m1, m2')")" "m1,m2" "兩個欄位列同一張只印一次"
 : > "$R6/openspec/changes/m1/tasks.md"
-printf -- '---\nsplit_off: m1, mx\n---\n' > "$R6/openspec/changes/c/inbox.md"
-out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$?" 0 "split_off 有 tasks.md／不在 workplan: $out"
-assert_eq "$out" "" "split_off 的卡已有 tasks.md 或不在 workplan 不列"
+printf -- '---\nsplit_off: m1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>&1)"; assert_eq "$?" 0 "split_off 有 tasks.md: $out"
+assert_eq "$out" "" "split_off 的卡已有 tasks.md 不列"
 rm -f "$R6/openspec/changes/m1/tasks.md"
+# split_off 裡不在 workplan 的主 change 也照印、依賴欄空、stderr 警告（unclaimed-skip-not-in-workplan）
+mkdir -p "$R6/openspec/changes/mx"; printf '## 一句話\n\nmx\n' > "$R6/openspec/changes/mx/inbox.md"
+printf -- '---\nsplit_off: mx\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "split_off 不在 workplan：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'mx\t')" "split_off 不在 workplan 的 mx 照印、依賴欄空"
+grep -qF "workplan 沒有 mx，依賴不明" "$FX/err" || fail "stderr 要有 mx 的警告：$(cat "$FX/err")"
+rm -rf "$R6/openspec/changes/mx"
 cd "$R"
 
 # --- 多 PR 根 feature 由 session 代管：單卡 m1 合併後，chain 不接 r2，照接單 PR 根 feature 的 s1 ---
