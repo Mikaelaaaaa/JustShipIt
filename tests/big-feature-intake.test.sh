@@ -119,7 +119,8 @@ printf '%s\n' "$S5" | grep -qF '改不對就停下、列進報告 ①' || fail "
 has "$INTAKE" '不被併進別張卡' "intake 段（D33）"
 has "$INTAKE" '照職責 6 併進這張殼' "intake 段（D33）"
 ! grep -qF '只蓋章、不併卡' "$INTAKE" || fail "intake 段不能擋住別張新卡併進 intake 殼（D33）"
-has "$INTAKE" '最後一張殼合併後才歸檔' "intake 段（D24）"
+has "$INTAKE" '最後一張要做的殼合併後才歸檔' "intake 段（D36）"
+has "$INTAKE" '把舊卡併進殼' "intake 段（D35）"
 
 # --- 邏輯表 r4（D26、D27、D29） ---
 printf '%s\n' "$S4" | grep -qF '總說明卡也一樣比對印出的 slug' || fail "第 4 步：總說明卡也要比對 slug（D26）"

@@ -117,7 +117,7 @@ One or two lines: what you skipped, what you did not check, and the risk the use
 5. **殼全開好才改寫 workplan。** `opsx new` 已把每張殼各掛成一個單 PR feature。每張殼留在自己的單 PR feature，不合併成一個 feature：同一個 feature 合到 2 支 PR 就轉成 session 代管，還沒有 tasks.md 的殼就沒人派。改寫時，給這些 feature 補上同一個 `milestone:`，在每支 PR 補上 `depends-on`（跨 feature 也查得到）。要新開的 milestone 這時才寫進頂層 `milestones:`（`name`、`goal` 加雙引號）。總說明卡不掛成 PR，總說明卡自動掛的那個 feature 刪掉。寫完跑 `opsx priority <任一張殼>`，它會解析整份 workplan，退出非 0 就照它的 stderr 改到退出 0；退出 0 只代表讀得進來，再對每張殼跑 `opsx deps <殼>`，確認印出的依賴跟對話定的一樣。不一樣就改 workplan 再跑，對上才進第 6 步；改不對就停下、列進報告 ①。
 6. **派第一批。** 對第一批每張殼跑 `opsx dispatch <slug> --queue --note "做到 propose 完成就停（留在待指派），不要 apply"`。這句派工指示的開頭是 coordinate 認討論卡的記號，不要改寫。第一批 propose 完回到待指派，coordinate 照依賴接著派 apply，一路做到開 MR，不用使用者再開一次；途中的 gate 照職責 2 轉。後面批次沒被派過，停在收件匣、維持 P2，等使用者說開才派：使用者說開哪一批，就對那一批每張殼跑跟第一批同一行的 `opsx dispatch`（含 `--note`），等級不動。名額滿、指令退出非 0 時照職責 18 列進 ①。每張殼之後照舊走 explore（目標、延伸需求）→ grill → spec。
 
-之後每輪職責 6 去重時，`## 來源` 第一行是 `intake：總說明卡` 的殼與總說明卡蓋章，但不被併進別張卡：PR 清單是使用者看過的，併掉會少一支 PR。別張新卡跟它是同一件事時，照職責 6 併進這張殼。總說明卡等最後一張殼合併後才歸檔，之前在報告 ③ 照列：殼的 `## 來源` 指到它的 `attachments/`，提早歸檔路徑會斷。
+之後每輪職責 6 去重時，`## 來源` 第一行是 `intake：總說明卡` 的殼與總說明卡蓋章，但不被併進別張卡：PR 清單是使用者看過的，併掉會少一支 PR。別張卡跟它是同一件事時，照職責 6 併進這張殼；那張卡比殼舊也一樣，把舊卡併進殼。總說明卡等最後一張要做的殼合併後才歸檔，之前在報告 ③ 照列：殼的 `## 來源` 指到它的 `attachments/`，提早歸檔路徑會斷。使用者不做的殼怎麼收由使用者決定，列進 ①。
 
 出錯時停下來問人，不猜：
 
