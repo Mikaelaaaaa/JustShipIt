@@ -171,7 +171,7 @@ assert_grep "^tab switch --page page-9 --focus\$" "$OPSX_TEST_ORCA_LOG"
 rmdir "$OPSX_STATE_DIR/orca-tab.err"
 # --- 沒有 open / xdg-open：非零結束、網址寫到 stderr，呼叫的人（TUI 的 o）才不會當成開好了 ---
 mkdir -p "$FX/noopen"
-for t in bash dirname cat mkdir seq sleep rmdir curl grep tail nohup; do ln -sf "$(command -v "$t")" "$FX/noopen/$t"; done
+for t in bash dirname cat mkdir seq sleep rm rmdir curl grep tail nohup; do ln -sf "$(command -v "$t")" "$FX/noopen/$t"; done
 ln -sf "$(python3 -I -c 'import sys; print(sys.executable)')" "$FX/noopen/python3"
 : > "$FX/open.log"
 err="$(PATH="$FX/noopen" "$FX/noopen/bash" "$OPSX_ROOT/herdr-board/scripts/open-board.sh" opsx-workflow/tui-keys 2>&1 >/dev/null)"; rc=$?
@@ -484,6 +484,76 @@ case "$err" in *"opsx board: server 起不來"*"board-log-tail-marker"*) ;; *) f
 kill -0 "$raw" 2>/dev/null || fail "不是 opsx 的程式不能被停掉（pid ${raw}）"
 assert_eq "$(cat "$FX/open.log")" "" "不說 HTTP 的程式占著不開瀏覽器"
 kill -9 "$raw"
+
+# --- open-board 探活比對 token 指紋：一致就沿用，board-token 換了就重起（specs/board-plugin「open-board 探活比對 token 指紋」）---
+listening() { grep -c '^listening' "$OPSX_STATE_DIR/board.log" || true; }
+port15="$(free_port)"; pidf15="$OPSX_STATE_DIR/board-$port15.pid"
+out="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "指紋段先起 server: $out"
+pid15="$(cat "$pidf15")"; n15="$(listening)"
+out="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "token 一致再按一次: $out"
+assert_eq "$(cat "$pidf15")" "$pid15" "token 一致時不該換 pid"
+assert_eq "$(listening)" "$n15" "token 一致時不該再起 server"
+t2="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+printf '%s\n' "$t2" > "$OPSX_STATE_DIR/board-token"
+: > "$FX/open.log"
+out="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "board-token 換了: $out"
+[ "$(cat "$pidf15")" != "$pid15" ] || fail "server 的 token 跟檔案不同要重起：$out"
+sleep 0.3; kill -0 "$pid15" 2>/dev/null && fail "token 不一致時舊 server 要被停掉（pid ${pid15}）"
+assert_eq "$(listening)" "$((n15 + 1))" "token 不一致時要多起一支 server"
+assert_eq "$(cat "$FX/open.log")" "open http://127.0.0.1:$port15/#token=$t2" "網址要帶新 token"
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "X-Opsx-Token: $t2" "http://127.0.0.1:$port15/api/collect")"
+case "$code" in 401|000) fail "新 token 讀 /api/collect 不該回 ${code}";; esac
+# --- 瀏覽器開不起來：stderr 說明、退出 1、server 留著（主 change D5）---
+mkdir -p "$FX/badopen"; printf '#!/usr/bin/env bash\nexit 3\n' > "$FX/badopen/open"; chmod +x "$FX/badopen/open"
+err="$(PATH="$FX/badopen:$PATH" OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "open 回 3 要退出 1: $err"
+case "$err" in *"opsx board: open 開不了瀏覽器（退出碼 3），自己開 http://127.0.0.1:$port15/#token=$t2"*) ;; *) fail "open 失敗要說退出碼與網址：$err";; esac
+kill -0 "$(cat "$pidf15")" 2>/dev/null || fail "open 失敗時 server 要留著"
+curl -sf --max-time 1 "http://127.0.0.1:$port15/healthz" | grep -q '"ok": *true' || fail "open 失敗後 healthz 要回 ok"
+mkdir -p "$FX/badxdg"; printf '#!/usr/bin/env bash\nexit 3\n' > "$FX/badxdg/xdg-open"; chmod +x "$FX/badxdg/xdg-open"
+err="$(PATH="$FX/noopen:$FX/badxdg" OPSX_BOARD_PORT="$port15" "$FX/noopen/bash" "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "xdg-open 回 3 要退出 1: $err"
+case "$err" in *"opsx board: xdg-open 開不了瀏覽器（退出碼 3），自己開 http://127.0.0.1:$port15/"*) ;; *) fail "xdg-open 失敗要說退出碼與網址：$err";; esac
+err="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >"$FX/ok.out")"; assert_eq "$?" 0 "open 成功: $err"
+case "$err" in *"opsx board:"*) fail "open 成功時 stderr 不該有 opsx board:：$err";; esac
+assert_grep "opsx 看板：http://127.0.0.1:$port15/" "$FX/ok.out"
+kill "$(cat "$pidf15")"; rm -f "$pidf15"
+# --- 啟動鎖：逾時後持有者活著就退出 1 且不刪它的鎖，死了就接手（specs/board-plugin「open-board 的啟動鎖」）---
+lockd="$OPSX_STATE_DIR/board.lock"
+port16="$(free_port)"
+holder16="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$holder16" > "$FX/kill-holder16.pid"
+mkdir "$lockd"; printf '%s\n' "$holder16" > "$lockd/pid"
+: > "$FX/open.log"
+err="$(OPSX_BOARD_PORT="$port16" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "鎖的持有者還活著要退出 1: $err"
+case "$err" in *"$holder16"*) ;; *) fail "stderr 要寫出持有者 pid ${holder16}：$err";; esac
+assert_eq "$(cat "$lockd/pid")" "$holder16" "逾時退出不該刪別人的鎖"
+assert_no_file "$OPSX_STATE_DIR/board-$port16.pid"
+assert_eq "$(cat "$FX/open.log")" "" "沒拿到鎖不開瀏覽器"
+kill "$holder16"
+dead16="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+printf '%s\n' "$dead16" > "$lockd/pid"
+out="$(OPSX_BOARD_PORT="$port16" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "鎖的持有者已死要接手: $out"
+case "$out" in *"opsx 看板：http://127.0.0.1:$port16/"*) ;; *) fail "接手後要起 server 並印網址：$out";; esac
+[ -d "$lockd" ] && fail "接手的鎖用完要刪掉"
+kill "$(cat "$OPSX_STATE_DIR/board-$port16.pid")"; rm -f "$OPSX_STATE_DIR/board-$port16.pid"
+# --- 啟動慢的 server（7 秒才回 healthz）：兩支 open-board 同時跑，不互殺、只起一支 ---
+slow="$FX/slowroot"; mkdir -p "$slow/herdr-board/scripts"
+cp "$OPSX_ROOT/herdr-board/scripts/open-board.sh" "$OPSX_ROOT/herdr-board/scripts/health.py" "$slow/herdr-board/scripts/"
+cat > "$slow/herdr-board/server.py" <<PY
+import os, sys, time
+time.sleep(7)
+os.execv(sys.executable, [sys.executable, "-I", "$OPSX_ROOT/herdr-board/server.py", *sys.argv[1:]])
+PY
+port17="$(free_port)"; n17="$(listening)"
+OPSX_BOARD_PORT="$port17" bash "$slow/herdr-board/scripts/open-board.sh" >"$FX/slow1.out" 2>&1 & s1=$!
+OPSX_BOARD_PORT="$port17" bash "$slow/herdr-board/scripts/open-board.sh" >"$FX/slow2.out" 2>&1 & s2=$!
+wait "$s1"; rc1=$?; wait "$s2"; rc2=$?
+assert_eq "$rc1 $rc2" "0 0" "啟動慢時兩支都要成功: $(cat "$FX/slow1.out" "$FX/slow2.out")"
+assert_grep "opsx 看板：http://127.0.0.1:$port17/" "$FX/slow1.out"
+assert_grep "opsx 看板：http://127.0.0.1:$port17/" "$FX/slow2.out"
+assert_eq "$(listening)" "$((n17 + 1))" "啟動慢時只該起一支 server"
+kill "$(cat "$OPSX_STATE_DIR/board-$port17.pid")"; rm -f "$OPSX_STATE_DIR/board-$port17.pid"
 
 # --- init --global 做 herdr plugin link（herdr 在 PATH 上才做；已掛就不再 link）---
 out="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "init --global: $out"

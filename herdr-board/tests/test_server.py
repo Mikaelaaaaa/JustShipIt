@@ -5,6 +5,7 @@
 """
 import base64
 import errno
+import hashlib
 import http.client
 import json
 import os
@@ -773,6 +774,13 @@ class ServerTest(unittest.TestCase):
         out = json.loads(body)
         self.assertEqual(out["app"], "opsx-board")
         self.assertEqual(out["pid"], self.proc.pid)
+
+    def test_healthz_reports_token_fingerprint(self):
+        status, _, body = self.req("/healthz")
+        self.assertEqual(status, 200)
+        out = json.loads(body)
+        self.assertEqual(out["token_fp"], hashlib.sha256(self.token.encode()).hexdigest()[:12])
+        self.assertEqual((out["ok"], out["app"]), (True, "opsx-board"))
 
     def test_healthz_ignores_wrong_token(self):
         status, _, _ = self.req("/healthz", token="x" * 40)
