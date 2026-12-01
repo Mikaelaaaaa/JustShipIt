@@ -16,19 +16,25 @@ Invoke when the user says "reflect" or "/reflect". Skip when the conversation is
 
 Before fanning out, find this conversation's transcript under `$CLAUDE_CONFIG_DIR/projects/<slug>/` (`~/.claude/projects/<slug>/` only when `CLAUDE_CONFIG_DIR` is not set); the slug rule is in the Paths table of the adapter. Do not glob across `projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.
 
-The transcript is named after the session id, so try `"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/$CLAUDE_CODE_SESSION_ID.jsonl"` first. Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not exist, list the candidates, which happens after a resume moved the session to a new file:
+The transcript is named after the session id, so look for that file first. Read does not expand environment variables, so check it with Bash:
+
+```bash
+ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/$CLAUDE_CODE_SESSION_ID.jsonl"
+```
+
+Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not exist, list the candidates:
 
 ```bash
 ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*.jsonl "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/"*/subagents/*.jsonl 2>/dev/null | head -10
 ```
 
-That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. A transcript opens with data lines such as `last-prompt` and `mode`, so for each candidate print the text of its first user line, whether its content is a string or an array of blocks:
+That covers the session (`<session>.jsonl`) and subagent (`<session>/subagents/<child>.jsonl`) layouts. A transcript opens with data lines such as `last-prompt` and `mode`, and with meta user lines such as `<local-command-caveat>`, so for each candidate print the first line of its first real user message, whether its content is a string or an array of blocks:
 
 ```bash
-jq -r -R 'fromjson? | select(.type=="user") | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | select(. != "")' "<candidate>" | head -1
+jq -r -R 'fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | select(. != "")' "<candidate>" | head -1
 ```
 
-Take the file whose printed text contains the conversation's opening user prompt. When Read can open it, pass that file to the reviewers.
+Take the file whose printed line is the first line of the opening prompt. A session opened with a slash command prints `<command-message>` and the command's name instead of what was typed. When Read can open it, pass that file to the reviewers.
 
 When Read cannot open the transcript, whether it is too large or the permission is denied, extract it mechanically first: the command below keeps the text, each tool call's name and a trimmed input, and a trimmed head of each tool result, which the reviewers need to tell which skills the session used. The 400- and 300-character cuts are enough for the reviewers to see which skill or tool ran and whether it failed. Thinking blocks are dropped, because they are often longer than the conversation itself and would push the extracted file past the 2 MB limit below. Lines that are not valid JSON, such as a half line left by a killed session, are skipped. Inside autopilot the extraction command is denied, so do not run it yourself or rewrite it to get past the deny. Fill in every placeholder (`<path>`, `<session>`, `<size>` and `<absolute tmp dir>`) before you write the gate or the script. `<absolute tmp dir>` is the absolute value of your own `$TMPDIR` (for example `/tmp/claude-502`): whoever runs the command may have a different `$TMPDIR`, and you read back exactly that path.
 

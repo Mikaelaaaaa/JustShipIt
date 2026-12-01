@@ -96,7 +96,7 @@ assert_not_grep 'THINK_MARKER' "$out"
 assert_not_grep '"system"' "$out"
 
 # 驗收：slug 把所有非英數字元換成 -（正例）；slug 不再只換 / 和 .（反例）
-assert_grep 'each character that is not a letter or digit changed to `-`' "$H"
+assert_grep 'each character that is not an ASCII letter or digit changed to `-`' "$H"
 assert_grep '`/Users/you/my_proj` is `-Users-you-my-proj`' "$H"
 assert_not_grep 'each `/` and `.` changed to `-`' "$H"
 assert_not_grep 'each `/` and `.` changed to `-`' "$S1"
@@ -119,23 +119,35 @@ assert_grep 'Only when `CLAUDE_CODE_SESSION_ID` is not set or that file does not
 assert_not_grep 'read the first JSONL line' "$S1"
 assert_not_grep 'message.content\[0\].text' "$S1"
 
-# 驗收：比對開場 prompt 的 jq 指令取得到字串與區塊兩種 content
-match=$(grep -o "jq -r -R '[^']*'" "$S1" | head -1)
-[ -n "$match" ] || fail "§1 找不到 jq -r -R '…' 比對指令"
+# session id 路徑寫成 ls 指令：Read 不展開環境變數
+assert_grep 'ls "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<slug>/$CLAUDE_CODE_SESSION_ID.jsonl"' "$S1"
+assert_not_grep 'after a resume moved the session' "$S1"
+
+# 驗收：比對開場 prompt 的 jq 指令取得到字串與區塊兩種 content；開頭的 caveat 行、多行 prompt、後面的 user 行都不影響
+match=$(grep '^jq -r -R ' "$S1" | head -1)
+[ -n "$match" ] || fail "§1 找不到 jq -r -R 開頭的比對指令"
+case "$match" in *'"<candidate>" | head -1') ;; *) fail "比對指令要以 \"<candidate>\" | head -1 結尾：$match";; esac
+assert_grep 'isMeta' "$S1"
+assert_not_grep "contains the conversation's opening user prompt" "$S1"
+assert_grep 'first line of the opening prompt' "$S1"
 printf '%s\n' \
   '{"type":"last-prompt","lastPrompt":"x"}' \
   '{"type":"mode","mode":"default"}' \
   '{"type":"user"}' \
-  '{"type":"us' > "$FX/head.jsonl"
+  '{"type":"us' \
+  '{"type":"user","isMeta":true,"message":{"content":"<local-command-caveat>CAVEAT_MARKER</local-command-caveat>"}}' > "$FX/head.jsonl"
+LATER='{"type":"user","message":{"content":"LATER_MARKER"}}'
 cp "$FX/head.jsonl" "$FX/str.jsonl"
-echo '{"type":"user","message":{"content":"OPEN_MARKER please"}}' >> "$FX/str.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"OPEN_MARKER please"}}' "$LATER" >> "$FX/str.jsonl"
 cp "$FX/head.jsonl" "$FX/arr.jsonl"
-echo '{"type":"user","message":{"content":[{"type":"text","text":"OPEN_MARKER please"}]}}' >> "$FX/arr.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"text","text":"OPEN_MARKER please"}]}}' "$LATER" >> "$FX/arr.jsonl"
 cp "$FX/head.jsonl" "$FX/res.jsonl"
-echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"r"},{"type":"text","text":"OPEN_MARKER please"}]}}' >> "$FX/res.jsonl"
-for f in str arr res; do
-  got=$(eval "$match \"\$FX/$f.jsonl\"" | head -1)
-  case "$got" in *OPEN_MARKER*) ;; *) fail "比對指令在 $f.jsonl 上沒印出 OPEN_MARKER：[$got]（${match}）";; esac
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","content":"r"},{"type":"text","text":"OPEN_MARKER please"}]}}' "$LATER" >> "$FX/res.jsonl"
+cp "$FX/head.jsonl" "$FX/multi.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"OPEN_MARKER please\nSECOND_LINE"}}' "$LATER" >> "$FX/multi.jsonl"
+for f in str arr res multi; do
+  got=$(eval "${match//\"<candidate>\"/\"\$FX/$f.jsonl\"}")
+  assert_eq "$got" "OPEN_MARKER please" "比對指令在 $f.jsonl 上只印開場 prompt 的第一行（${match}）"
 done
 
 # 驗收：Read 因任何原因打不開都開抽取 gate（正例）；不只在檔太大時才開 gate（反例）
