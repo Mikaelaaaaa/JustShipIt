@@ -40,6 +40,13 @@ for s in 'reports review done' 'Do not rerun the suite yourself' 'git merge-tree
   case "$D4" in *"$s"*) ;; *) fail "職責 4 缺：$s" ;; esac
 done
 case "$D4" in *"run the full suite"*|*"rerun the suite against"*) fail "職責 4 不能叫協調者自己重跑全套：$D4" ;; esac
+# 沒 CI 的 repo：可合併還要 report.md 的全套行對到 MR head（specs/babysit-full-suite「lead 列可合併前看全套行」）；有 CI 照舊交 CI
+for s in 'With CI, the whole suite is CI'"'"'s job; do not ask for it.' \
+  'Without CI (the `No CI:` paragraph of `../review/SKILL.md` Step 0), also require the `全套：` line under `## MR` in report.md to name the first 7 characters of the MR head and say `fail=0`, `找不到測試指令`, or a `fail=` whose every file is listed as `main 也紅`' \
+  'otherwise do not list it; say it waits for babysit'"'"'s full suite (`../babysit/SKILL.md` step 6b)'; do
+  case "$D4" in *"$s"*) ;; *) fail "職責 4 缺：$s" ;; esac
+done
+case "$D4" in *"The whole suite is CI's job; do not ask for it."*) fail "職責 4 不能再把全套一律交給 CI" ;; esac
 
 # 去重是協調者的職責（specs/card-auto-merge「協調者 skill 寫明去重」）：Duties 裡有一條含 opsx merge-card 與同一件事，不受只併小事限制
 DUTIES="$(sed -n '/^## Duties/,/^## Report format/p' "$F")"
