@@ -512,8 +512,8 @@ class Round:
     def notify(self, c, kind, ident, event, body, scope=None):
         """這裡處理不了、要人去處理的事。每輪從狀態重算，送過的鍵記在 _notified，所以事件觸發那輪漏掉的由定時那輪補，也不會重送。
         scope 是去重鍵的前綴，預設是這張卡；feature session 的事屬於整個 session，傳 <repo>/@<feature>。
-        先交給協調者 session：輸入框空就送，有字就排進佇列（coordq）；它不在或卡住才發桌面通知。
-        只送到桌面的鍵值帶 DESKTOP_ONLY 前綴：協調者之後在、沒卡住的那輪補送，收下（送出或排進佇列）才換成時間；桌面通知一個鍵只發一次。
+        先經協調者的 channel 推進它的 session（coordq.channel），不碰輸入框；channel 收不到才發桌面通知。
+        只送到桌面的鍵值帶 DESKTOP_ONLY 前綴：協調者之後在的那輪補送，channel 收下才換成時間；桌面通知一個鍵只發一次。
         herdr 的通知沒有點擊動作，內文要寫去哪裡處理。"""
         self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body)
 
@@ -542,8 +542,8 @@ class Round:
             self.log("?? 協調者 %s 的 session 從 %s 換成 %s（pane %s）；不是 /clear 的話，名字可能掛到了別的 session" % (COORDINATOR, old, sid, agent.get("pane_id")))
 
     def coordinator_reachable(self):
-        """協調者這輪在不在。每輪只查一次、不寫 log：協調者不在時，只送到桌面的事件不必每輪各試一次 prompt。
-        只看 rc：herdr agent get 的真輸出沒有樣本（lead.sh 同樣只拿它判斷在不在），卡住與否由補送的 prompt 回 agent_blocked 判斷。"""
+        """協調者這輪在不在。每輪只查一次、不寫 log：協調者不在時，只送到桌面的事件不必每輪各試一次 channel。
+        只看 rc：herdr agent get 的真輸出沒有樣本（lead.sh 同樣只拿它判斷在不在）。"""
         if self.coordinator_up is None:
             rc, _, _ = self.run(runtime.get(agent=COORDINATOR))
             self.coordinator_up = rc == 0
@@ -564,22 +564,20 @@ class Round:
 
     def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
-        送出或排進佇列回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
+        送到 channel 回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
         line = "%s：%s" % (title, body)
         if self.dry:
-            self.act(runtime.prompt(line, "nowait", agent=COORDINATOR))
+            self.log("DRY channel %s %s" % (COORDINATOR, coordq.one_line(line)))
             return None
-        result, why = coordq.say(self.state, line, read=self.run, act=self.act)
+        result, why = coordq.channel(self.state, line)
         stamp = self.now.isoformat(timespec="seconds")
-        if result == "queued":
-            self.log("ok   協調者輸入框有字，%s 排進佇列" % key)
+        if result == "sent":
+            self.log("ok   channel %s 收下 %s" % (COORDINATOR, key))
         if result == "unavailable":
             if not desktop:
                 return None
-            if coordq.lost(why):
-                self.log("?? 協調者 %s 對不到活著的 pane，%s 改發桌面錯誤：%s" % (COORDINATOR, key, why.replace("\n", " ")[:200]))
-                title = coordq.lost_title(title)
-            rc, out, err = self.act(runtime.notify(title, body, sound="request"))
+            self.log("?? 協調者 %s 對不到活著的 pane，%s 改發桌面錯誤：%s" % (COORDINATOR, key, why.replace("\n", " ")[:200]))
+            rc, out, err = self.act(runtime.notify(coordq.lost_title(title), body, sound="request"))
             why = "" if rc == 0 else (err or out)
             result = "sent" if rc == 0 else "error"
             stamp = DESKTOP_ONLY + stamp

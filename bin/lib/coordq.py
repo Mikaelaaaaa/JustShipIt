@@ -5,12 +5,14 @@ bash 的 coordinator_say 走命令列，coordinate 直接 import；兩邊共用�
 執行器由呼叫者傳入：run 給唯讀的 get 與讀畫面，act 給送 prompt（coordinate 的 act 會記 log）。都回 (rc, stdout, stderr)。
 用法：coordq.py say <state dir> <一行> | coordq.py flush <state dir> | coordq.py remember <state dir> < herdr agent get 的輸出
 規則：openspec/specs/opsx-coordinate/spec.md「協調者輸入框有字時事件排隊，空了合成一則送出」。
+channel 是不經輸入框的送法：coordinate 的通知用它，規則見 opsx-coordinate「事件先送協調者 session，不在或卡住才發桌面通知」。
 """
 import fcntl
 import glob
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 
@@ -27,6 +29,10 @@ QUEUE = "coordinator-queue"
 SENDING = QUEUE + ".sending."
 LOCK = QUEUE + ".lock"
 IDENTITY = "coordinator.json"
+# 協調者 channel server 寫的連線檔（channelserver.py）：{"port", "token"}
+CHANNEL = "coordinator-channel.json"
+# 連上、送一行、等回話的總秒數；server 自己讀一行最多等 2 秒
+CHANNEL_TIMEOUT = 3
 # 輸入框的下框線：整行橫線，或橫線中間夾一段字、結尾仍是橫線
 RULE = re.compile(r"^\s*─{3,}(\s+\S(.*\S)?\s+─+)?\s*$")
 # 上框線只看開頭：Claude Code 把 session 名稱畫進上框線，名稱長時畫到行尾、不留結尾橫線
@@ -264,6 +270,37 @@ def send(state, new, read, act):
 
 def say(state, line, read=run, act=run):
     return send(state, [one_line(line)], read, act)
+
+
+def channel(state, line):
+    """把一行事件交給協調者的 channel server。回 (sent | unavailable | error, 原因)：
+    unavailable 是沒有連線檔、port 沒人聽、token 被拒，等同協調者對不到；error 是連上了但逾時或回了別的，下一次再送。"""
+    path = os.path.join(state, CHANNEL)
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return "unavailable", "沒有 %s" % path
+    try:
+        conn = json.loads(raw)
+        port, token = conn["port"], conn["token"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return "error", "%s 讀不懂：%s" % (path, raw[:200])
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=CHANNEL_TIMEOUT) as s:
+            s.sendall(("%s %s\n" % (token, one_line(line))).encode("utf-8"))
+            answer = s.makefile("rb").readline().decode("utf-8").rstrip("\n")
+    except ConnectionRefusedError:
+        return "unavailable", "127.0.0.1:%s 沒有人在聽" % port
+    except TimeoutError:
+        return "error", "channel 127.0.0.1:%s 逾時 %d 秒沒回" % (port, CHANNEL_TIMEOUT)
+    except ConnectionResetError:
+        return "error", "channel 127.0.0.1:%s 斷線" % port
+    if answer == "ok":
+        return "sent", ""
+    if answer.startswith("error: token"):
+        return "unavailable", "channel 回：%s" % answer
+    return "error", "channel 回：%s" % (answer or "（沒回話就關了）")
 
 
 def flush(state, read=run, act=run):
