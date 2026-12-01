@@ -130,6 +130,11 @@ case "$match" in *'"<candidate>" | head -1') ;; *) fail "比對指令要以 \"<c
 assert_grep 'isMeta' "$S1"
 assert_not_grep "contains the conversation's opening user prompt" "$S1"
 assert_grep 'first line of the opening prompt' "$S1"
+# 驗收：多個候選印出同一行時取最新的那個（D7）
+TIE="$FX/tie"
+grep -F 'first line of the opening prompt' "$S1" > "$TIE"
+assert_grep 'several candidates print the same line' "$TIE"
+assert_grep 'newest' "$TIE"
 printf '%s\n' \
   '{"type":"last-prompt","lastPrompt":"x"}' \
   '{"type":"mode","mode":"default"}' \
