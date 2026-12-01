@@ -98,4 +98,14 @@ grep -F -- '- When the pipeline is `success`' "$AM" | grep -qF 'write a `needs: 
 grep -F -- '- When the pipeline is `failed`' "$AM" | grep -qF 'write a `needs: run`' && fail "failed 那行不能開 gate"
 # 步 4 指向 4c
 has 'Auto-merge is step 4c' "$PR"
+
+# --- report.md 的 MR 已合併或已關閉：開新 MR、新網址寫在 ## MR 第一行（mr-update-merged-pr D4）---
+has 'If that MR is already merged or closed' "$WHERE"
+has 'this is a new MR, not an update: open it by step 4 with `--title`, never by step 4b' "$WHERE"
+S5="$FX/step5"
+awk '/^5\. \*\*Verify/{on=1} /^5b\. /{on=0} on' "$PR" > "$S5"
+[ -s "$S5" ] || fail "skills/pr/SKILL.md 沒有步 5"
+has 'put the new line as the first line under that heading' "$S5"
+has 'keep the old URL'"'"'s line below it, marked `已合併` or `已關閉`' "$S5"
+has 'do not add a second `## MR` section at the end of the file' "$S5"
 echo OK
