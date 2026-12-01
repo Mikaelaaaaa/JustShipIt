@@ -81,17 +81,16 @@ assert_fixed 'Every card: also run `opsx check <slug>`.' "$STEP0"
 assert_not_fixed 'A main change with `subs/`: also run `opsx check' "$STEP0"
 assert_fixed 'A line pointing at a `spec.md` is a spec that breaks the Gherkin rules: stop the same way, list those lines, and send it back to `/opsx-workflow:apply <slug>`.' "$STEP0"
 
-# --- 沒 CI 的 repo：review 自己背景跑全套，紅就退回 apply；有 CI 不必（specs/review-full-suite-gate）---
+# --- 判斷有沒有 CI 留在 No CI 段（babysit、lead 照這段判斷），但 review 開審前不跑全套（specs/review-full-suite-gate「review 開審前不跑全套」）---
 grep -F 'No CI:' "$STEP0" > "$FX/noci"; [ -s "$FX/noci" ] || fail "Step 0 找不到 No CI 段"
-# 有沒有 CI 照主要 remote 判斷（D8、D9、D10、D12）：Examples 表每一列對到一句條件
+# 有沒有 CI 照主要 remote 判斷：Examples 表每一列對到一句條件
 for k in 'the primary remote (`gitlab` when the repo has that remote, otherwise `origin`)' \
   'the forge is the host in `git remote get-url <primary>`: a host with `gitlab` in its name is GitLab, `github.com` is GitHub.' \
   'No remote at all, or a primary on any other host, is no CI.' \
   'A GitLab primary has CI when the repo has a `.gitlab-ci.yml`' \
   'a GitHub primary has CI when `.github/workflows/` holds a `.yml` or `.yaml` file' \
   '(a README or `.gitkeep` alone is no CI)' \
-  'Any other CI file (a Jenkinsfile, `.circleci/`) does not count' \
-  'Without CI, nothing else runs the whole suite before merge'; do
+  'Any other CI file (a Jenkinsfile, `.circleci/`) does not count'; do
   assert_fixed "$k" "$FX/noci"
 done
 for k in 'an empty workflows directory is no CI' 'has no CI when the repo has a `.gitlab-ci.yml`' \
@@ -99,18 +98,18 @@ for k in 'an empty workflows directory is no CI' 'has no CI when the repo has a 
   'With CI present, the full run is not required' 'static guard'; do
   assert_not_fixed "$k" "$FX/noci"
 done
-# 全套指令照 apply 的找法（D11），不寫死 tests/run.sh；找不到指令照常開審（D13）
-for k in '`bash tests/run.sh` when the repo has `tests/run.sh`' \
-  'otherwise the test command found the way apply finds it (CLAUDE.md first, then package.json / pyproject, then the usual `pnpm test`, `pytest`, `go test ./...`).' \
-  'When that finds no test command, do not run the suite: write `找不到測試指令，沒跑全套` under `## 測試` in report.md and start review.'; do
+# 沒 CI 開審前不跑測試；全套交給 MR 開了之後的 babysit，結果擋合併、不擋 review
+for k in 'Without CI, review runs no test before it starts and does not run the whole suite.' \
+  'The whole suite runs once after the MR opens, in step 6b of `../babysit/SKILL.md`, and its result is a merge condition, not a review condition.'; do
   assert_fixed "$k" "$FX/noci"
 done
-assert_not_fixed '背景跑 the whole suite `bash tests/run.sh`' "$FX/noci"
-# 全綠才開審、有紅退回
-for k in 'Any red file means do not review' 'each red test name with its first error line' \
-  'send it back to `/opsx-workflow:apply <slug>`' 'Review starts only after the whole suite finishes with no red file'; do
-  assert_fixed "$k" "$FX/noci"
+# 舊的「review 前跑全套、有紅退回」不能回來
+for k in 'Without CI, nothing else runs the whole suite before merge' '背景跑 the whole suite' \
+  'Any red file means do not review' 'Review starts only after the whole suite finishes with no red file' \
+  '找不到測試指令，沒跑全套'; do
+  assert_not_fixed "$k" "$FX/noci"
 done
+assert_not_fixed 'When you have to run the whole suite yourself' "$STEP0"
 [ "$(line_of 'No CI:' "$SK")" -gt "$(line_of 'A review of untested code is a review of a guess.' "$SK")" ] || fail "No CI 段要接在 status.json 段之後"
 [ "$(line_of 'No CI:' "$SK")" -lt "$(line_of 'Every card: also run `opsx check <slug>`.' "$SK")" ] || fail "No CI 段要在 opsx check 段之前"
 

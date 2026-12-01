@@ -304,3 +304,35 @@ for s in \
   'no curl `-v` or `--trace`'; do
   assert_fixed "$s" "$STEP7"
 done
+
+# --- 沒 CI 的 repo 在 MR 開了之後跑一次全套，結果是合併條件（specs/babysit-full-suite）---
+STEP6B="$FX/step6b"
+awk '/^6b\. /{on=1} /^7\. /{on=0} on' "$SK" > "$STEP6B"
+[ -s "$STEP6B" ] || fail "skills/babysit/SKILL.md 沒有步 6b"
+# 有沒有 CI 照 review 的 No CI 段；有 CI 不跑
+assert_fixed 'only when the repo has no CI, decided by the `No CI:` paragraph of `../review/SKILL.md` Step 0' "$STEP6B"
+assert_fixed 'With CI, never run the whole suite here: CI runs it.' "$STEP6B"
+# 要不要跑看全套行：對到 head 且 fail=0 不跑；sha 不對或有本卡的紅要跑
+assert_fixed 'Read the line starting `全套：` under `## MR` in report.md.' "$STEP6B"
+assert_fixed 'When it names the first 7 characters of the MR head and says `fail=0`, `找不到測試指令`, or a `fail=` whose every file is listed as `main 也紅`, do not run the suite again.' "$STEP6B"
+assert_fixed 'Otherwise (no such line, a different sha, or a failure of this card'"'"'s own) 背景跑 the whole suite on the MR head' "$STEP6B"
+# 指令照 repo 找，找不到不跑也不擋
+for k in '`bash tests/run.sh` when the repo has `tests/run.sh`' \
+  'otherwise the test command found the way apply finds it (CLAUDE.md first, then package.json / pyproject, then the usual `pnpm test`, `pytest`, `go test ./...`)' \
+  'When that finds no test command, run nothing and write `全套：找不到測試指令，沒跑 · <sha7>`.'; do
+  assert_fixed "$k" "$STEP6B"
+done
+# 全套行的格式，蓋掉舊的那行
+assert_fixed '`全套：pass=<n> fail=<m> · <sha7>`' "$STEP6B"
+assert_fixed 'replacing any earlier `全套：` line' "$STEP6B"
+# main 也紅的檔不擋，開卡或沿用
+assert_fixed 'Run each red file once more on `<remote>/main` alone.' "$STEP6B"
+assert_fixed 'A file red on `<remote>/main` too is not this card'"'"'s failure' "$STEP6B"
+assert_fixed 'unless a card'"'"'s `openspec/changes/*/inbox.md` already names that file: reuse it and run no `opsx new`' "$STEP6B"
+assert_fixed '`（main 也紅：<file>, …）`' "$STEP6B"
+# 本卡造成的紅照 diff 自己 code 的 CI 紅處理
+assert_fixed 'A file that passes on `<remote>/main` is this card'"'"'s failure: handle it as a CI failure in the diff'"'"'s own code (step 7)' "$STEP6B"
+# 合併條件：跑的中途或有本卡的紅，不寫可合併結論
+assert_fixed 'The result is a merge condition: while the suite is still running, or the line holds a failure of this card'"'"'s own, write no mergeable verdict.' "$STEP6B"
+# 順序：在步 6 的查詢之後、它的回報之前
+assert_fixed 'after the forge query of step 6 and before its report' "$STEP6B"
