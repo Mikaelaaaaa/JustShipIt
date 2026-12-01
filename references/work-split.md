@@ -56,7 +56,7 @@ features:
 
 ## 什麼時候拆
 
-大功能（規格、PRD、一串功能）的 PR 清單不在這裡定：協調者在 explore 之前照 `skills/lead/SKILL.md` 的 `## 大功能 intake` 跟使用者談好拆法、開好殼。intake 開出的每張殼仍照下面判斷要不要拆成子 change，只是不另開主 change。
+大功能（規格、PRD、一串功能）的 PR 清單不在這裡定：協調者在 explore 之前照 `skills/lead/SKILL.md` 的 `## 大功能 intake` 跟使用者談好拆法、開好殼。intake 開出的每張殼仍照下面判斷要不要拆成子 change，只是不另開主 change。需求正本在 Claude Docs 或 artifact 時，intake 把相關章節匯出成帶 revision 的檔，放在總說明卡的 `attachments/`，殼的 `## 來源` 指到那個檔；拆子 change 時讀附件，不讀線上正本。
 
 由 explore 拆，時間點有兩個：收件時就看得出很大，或 explore 做完才發現很大。「很大」符合任一條就拆：
 

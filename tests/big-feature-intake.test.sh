@@ -102,4 +102,12 @@ has "$SPL" '不帶 `建議:` 的 decision gate' "explore 分流句"
 has "$INTAKE" '不帶 `建議:` 的 decision gate' "intake 段"
 has "$WHEN" '仍照下面判斷要不要拆成子 change' "work-split 分流句"
 ! grep -qF '下面講的是單一需求的卡' "$WHEN" || fail "work-split 不能把 intake 殼排除在 D5 判斷外"
+
+# --- Scenario：匯出檔帶版本（正例）／不讀線上正本（反例）（D20） ---
+for k in '唯讀 export' 'format markdown' '<章節>.r<rev>.<YYYYMMDD-HHMM>.md' 'multi-rev' 'source URL' 'revision' '匯出時間' '一律讀附件'; do
+  has "$INTAKE" "$k" "intake 段"
+done
+printf '%s\n' "$S4" | grep -qF -- '--attach' || fail "第 4 步要用 opsx new --attach 把匯出檔帶進總說明卡"
+printf '%s\n' "$S3" | grep -qF '附件路徑與版本' || fail "第 3 步要寫各殼 ## 來源 寫附件路徑與版本"
+has "$WHEN" 'attachments/' "work-split 分流句"
 echo ok
