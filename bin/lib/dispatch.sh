@@ -427,8 +427,16 @@ state, card, key, note = sys.argv[1], os.environ["OPSX_CARD"], os.environ["OPSX_
 entry = jsonfile.load(os.path.join(state, "dispatch.json")).get(key)
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 parked = jsonfile.load(os.path.join(state, "coordinator-memo.json")).get("_parked", {}).get(key)
-# 討論卡跟 coordinate 同一條：卡在收件匣（collect 把 explore 站分到收件匣），而且這次的 --note 或
-# inbox.md ## 派工指示 段（範圍跟 note_append 一樣，到下一個 ## 為止）有 PROPOSE_STOP
+# 討論卡跟 coordinate 同一條：卡在收件匣（collect 把 explore 站、沒有算數的 open gate 的卡分到收件匣；沒有 tasks.md 時
+# blocks-from: apply 的 gate 不算），而且這次的 --note 或 inbox.md ## 派工指示 段（範圍跟 note_append 一樣，到下一個 ## 為止）有 PROPOSE_STOP
+try:
+    with open(os.path.join(card, "gates.md"), encoding="utf-8") as f:
+        sections = re.split(r"^## ", f.read(), flags=re.M)[1:]
+except FileNotFoundError:
+    sections = []
+fields = [dict(m.groups() for m in re.finditer(r"^(status|blocks-from):[ \t]*(.*?)[ \t]*$", s, re.M)) for s in sections]
+has_tasks = os.path.isfile(os.path.join(card, "tasks.md"))
+gated = any(g.get("status") == "open" and (has_tasks or g.get("blocks-from") != "apply") for g in fields)
 try:
     with open(os.path.join(card, "inbox.md"), encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -436,8 +444,7 @@ except FileNotFoundError:
     lines = []
 head = next((i for i, l in enumerate(lines) if re.fullmatch(r"## 派工指示\s*", l)), len(lines))
 end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-discuss = os.environ["OPSX_STAGE"] == "explore" and any(coordinate.PROPOSE_STOP in l for l in [note] + lines[head + 1:end])
-has_tasks = os.path.isfile(os.path.join(card, "tasks.md"))
+discuss = os.environ["OPSX_STAGE"] == "explore" and not gated and any(coordinate.PROPOSE_STOP in l for l in [note] + lines[head + 1:end])
 print("1" if coordinate.never_dispatched(entry, parked, has_tasks, discuss, False) else "")
 PY
 }

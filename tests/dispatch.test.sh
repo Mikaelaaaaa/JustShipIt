@@ -883,6 +883,14 @@ printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 pro
 printf '# explore\n' > "$R/openspec/changes/cap-dg/explore.md"
 q_refused cap-dg "有討論卡指示、站在 grill 的卡"
 q_refused cap-dg "這次 --note 是討論卡指示、站在 grill 的卡" --note '做到 propose 完成就停（留在待指派），不要 apply'
+# 有討論卡指示、站在 explore 但有 open gate：collect 分到待指派不是收件匣，coordinate 不派（D31）
+mkdir -p "$R/openspec/changes/cap-dx"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-dx/.openspec.yaml"
+printf '# 收件匣\n\n## 派工指示\n\n- 2026-11-30T10:00:00+08:00 做到 propose 完成就停（留在待指派），不要 apply\n' > "$R/openspec/changes/cap-dx/inbox.md"
+printf '# gates\n\n## g1\ntype: decision\nstatus: open\n問題: x\n選項: A (Recommended) | B\n' > "$R/openspec/changes/cap-dx/gates.md"
+q_refused cap-dx "有討論卡指示、站在 explore、有 open gate 的卡"
+# 反例：open gate 是 blocks-from: apply（沒有 tasks.md 時 collect 不算），照樣在收件匣、排進待指派
+printf '# gates\n\n## g1\ntype: decision\nstatus: open\nblocks-from: apply\n問題: x\n選項: A (Recommended) | B\n\n## g0\ntype: decision\nstatus: answered\n問題: y\n' > "$R/openspec/changes/cap-dx/gates.md"
+q_queued cap-dx "open gate 只有 blocks-from: apply 的討論卡"
 rm -f "$OPSX_STATE_DIR/coordinator-memo.json"
 
 assert_not_grep 'gitlab\.example\.com' "$OPSX_FAKE_LOG"
