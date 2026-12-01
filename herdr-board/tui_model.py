@@ -53,9 +53,9 @@ def _line(card: dict) -> str:
 
 
 def _session_line(s: dict) -> str:
-    """與網頁 sessionLine 同一格式；目前站沒有 stage 就只寫 slug。"""
+    """與網頁 sessionLine 同一格式；目前站沒有 stage 就只寫 slug。自成 feature 的卡封存後不一定是合併（捨棄、併入也算），寫已封存。"""
     cur = s["current"]
-    here = "已合併" if cur is None else " ".join(x for x in (cur["slug"], cur["stage"]) if x)
+    here = ("已封存" if s.get("standalone") else "已合併") if cur is None else " ".join(x for x in (cur["slug"], cur["stage"]) if x)
     return "%s · 主 change %s/%s · 子 change %s/%s · %s" % (
         s["feature"], s["main_done"], s["main_total"], s["sub_done"], s["sub_total"], here)
 

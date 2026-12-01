@@ -558,6 +558,33 @@ assert_eq "$rc" 1 "判死後鎖已換成活的持有者要退出 1: $err"
 case "$err" in *"$live16"*) ;; *) fail "stderr 要寫出新持有者 pid ${live16}：$err";; esac
 assert_eq "$(cat "$lockd/pid" 2>/dev/null)" "$live16" "鎖已換人時不該拆掉新持有者的鎖"
 kill "$live16"; rm -f "$lockd/pid"; rmdir "$lockd"
+# 逾時時鎖目錄在、pid 檔還沒寫：可能是別人剛 mkdir 還沒寫 pid，不拆，回頭重搶；稍後寫進活的 pid 就以「被 pid 拿著」退出（D29）
+# 假 cat 前兩次讀鎖的 pid 都印空，第二次讀完才把活的 pid 寫進去，模擬兩次讀之間都還沒寫、拆鎖前才寫入
+live16c="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16c" > "$FX/kill-live16c.pid"
+mkdir -p "$FX/latecat"
+cat > "$FX/latecat/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd/pid" ] && [ ! -e "$FX/latecat/second" ]; then
+  if [ -e "$FX/latecat/first" ]; then printf '%s\n' "$live16c" > "\$1"; : > "$FX/latecat/second"; else : > "$FX/latecat/first"; fi
+  exit 0
+fi
+exec /bin/cat "\$@"
+SH
+chmod +x "$FX/latecat/cat"
+mkdir "$lockd"
+port16c="$(free_port)"
+err="$(PATH="$FX/latecat:$PATH" OPSX_BOARD_PORT="$port16c" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16c.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16c.pid")"
+assert_eq "$rc" 1 "空 pid 稍後寫進活的持有者要退出 1: $err"
+case "$err" in *"被 pid $live16c 拿著"*) ;; *) fail "stderr 要寫出新持有者 pid ${live16c}：$err";; esac
+assert_eq "$(/bin/cat "$lockd/pid" 2>/dev/null)" "$live16c" "pid 稍後才寫入時不該拆掉持有者的鎖"
+kill "$live16c"; rm -f "$lockd/pid"; rmdir "$lockd"
+# pid 檔一直沒寫：等過一小段時間當舊版留下的鎖拆掉接手
+mkdir "$lockd"
+out="$(OPSX_BOARD_PORT="$port16c" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "空 pid 的舊版鎖要接手: $out"
+case "$out" in *"opsx 看板：http://127.0.0.1:$port16c/"*) ;; *) fail "接手舊版鎖後要起 server 並印網址：$out";; esac
+[ -d "$lockd" ] && fail "接手的舊版鎖用完要刪掉"
+kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16c.pid")"; rm -f "$OPSX_STATE_DIR/board-$port16c.pid"
 # --- 啟動慢的 server（7 秒才回 healthz）：兩支 open-board 同時跑，不互殺、只起一支 ---
 slow="$FX/slowroot"; mkdir -p "$slow/herdr-board/scripts"
 cp "$OPSX_ROOT/herdr-board/scripts/open-board.sh" "$OPSX_ROOT/herdr-board/scripts/health.py" "$slow/herdr-board/scripts/"

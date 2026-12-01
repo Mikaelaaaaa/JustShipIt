@@ -19,8 +19,9 @@
 #        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
-#        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null}（卡所屬 workplan feature 的摘要，
-#          跟 sessions[] 同鍵同算法；不在任何 feature 底下時自成一個：feature 是 slug、主 change 是卡自己、子 change 0/0）,
+#        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
+#          跟 sessions[] 同鍵同算法；不在任何 feature 底下時自成一個：feature 是 slug、主 change 是卡自己、子 change 0/0、standalone true，
+#          看板照它把 current null 寫成「已封存」而不是「已合併」）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
 #   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
@@ -644,7 +645,7 @@ for repo in repos:
             if "feature" in c:
                 errors.append({"source": wp_path, "message": "%s 同時在 feature %s 與 %s，卡的 feature 與 session 取前者" % (name, c["feature"]["feature"], f["name"])})
             else:
-                c["feature"] = {k: s[k] for k in FEATURE_KEYS}
+                c["feature"] = dict({k: s[k] for k in FEATURE_KEYS}, standalone=False)
         if not any(os.path.isdir(os.path.join(repo_paths[repo], "openspec", "changes", pr["name"], "subs")) for pr in prs): continue
         for m in s["mains"]:
             c = by_key.get((repo, m["slug"]))
@@ -654,7 +655,7 @@ for repo in repos:
 for c in cards:
     if "feature" not in c:
         c["feature"] = {"feature": c["slug"], "main_done": 1 if c["archived"] else 0, "main_total": 1, "sub_done": 0, "sub_total": 0,
-                        "current": None if c["archived"] else {"slug": c["slug"], "stage": c["stage"]}}
+                        "current": None if c["archived"] else {"slug": c["slug"], "stage": c["stage"]}, "standalone": True}
 
 PROGRESS_CLASSES = ("mergeable", "waiting_on_you", "testing", "developing", "not_dispatched")
 ARCHIVED_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-(.+)$")

@@ -159,6 +159,8 @@ class SessionRowsTest(unittest.TestCase):
             (feat("lone", 0, 1, 0, 0, {"slug": "lone", "stage": "grill"}), "lone · 主 change 0/1 · 子 change 0/0 · lone grill"),
             (feat("ff", 1, 1, 0, 0, None), "ff · 主 change 1/1 · 子 change 0/0 · 已合併"),
             (feat("fb", 1, 2, 1, 3, {"slug": "pb", "stage": None}), "fb · 主 change 1/2 · 子 change 1/3 · pb"),
+            (dict(feat("gone", 1, 1, 0, 0, None), standalone=True), "gone · 主 change 1/1 · 子 change 0/0 · 已封存"),
+            (dict(feat("ff", 1, 1, 0, 0, None), standalone=False), "ff · 主 change 1/1 · 子 change 0/0 · 已合併"),
         ]
         for f, want in cases:
             c = dict(card("pb", "進行中", pane="p1", status={"phase": "apply", "step": "3", "total": "8", "label": "x"}), feature=f)

@@ -736,7 +736,7 @@ function strayHtml(un,orph){
 /* session 樹 start */
 function sessionLine(s){
   const c=s.current;
-  return `${s.feature} · 主 change ${s.main_done}/${s.main_total} · 子 change ${s.sub_done}/${s.sub_total} · ${c?[c.slug,c.stage].filter(Boolean).join(' '):'已合併'}`;
+  return `${s.feature} · 主 change ${s.main_done}/${s.main_total} · 子 change ${s.sub_done}/${s.sub_total} · ${c?[c.slug,c.stage].filter(Boolean).join(' '):s.standalone?'已封存':'已合併'}`;
 }
 /* 每張卡的第一行：卡所屬 feature 的摘要（collect 的 card.feature，跟 session 同鍵），用 session 行同一個格式 */
 function cardFeatureLine(c){return `<div class="feat">${esc(sessionLine(c.feature))}</div>`;}

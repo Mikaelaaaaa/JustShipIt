@@ -50,6 +50,8 @@ for (const [c, want] of [
   [feat('lone', 0, 1, 0, 0, {slug: 'lone', stage: 'grill'}), 'lone · 主 change 0/1 · 子 change 0/0 · lone grill'],
   [feat('ff', 1, 1, 0, 0, null), 'ff · 主 change 1/1 · 子 change 0/0 · 已合併'],
   [feat('fb', 1, 2, 1, 3, {slug: 'pb', stage: null}), 'fb · 主 change 1/2 · 子 change 1/3 · pb'],
+  [{feature: {...feat('gone', 1, 1, 0, 0, null).feature, standalone: true}}, 'gone · 主 change 1/1 · 子 change 0/0 · 已封存'],
+  [{feature: {...feat('ff', 1, 1, 0, 0, null).feature, standalone: false}}, 'ff · 主 change 1/1 · 子 change 0/0 · 已合併'],
 ]) assert.strictEqual(text(cardFeatureLine(c)), want, '卡片行開頭的 feature 摘要');
 assert.strictEqual(text(cardFeatureLine(feat('a<b', 0, 1, 0, 0, null))), 'a<b · 主 change 0/1 · 子 change 0/0 · 已合併'.replace('<', '&lt;'), 'feature 名照樣跳脫');
 // 每一欄的卡都以 feature 摘要開頭，在精靈與標題那排之前

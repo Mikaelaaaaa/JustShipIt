@@ -110,6 +110,10 @@ assert_eq "$(summary "$J" r pf)" "ff 1/1 0/0 -" "全部合併時目前站是空"
 assert_eq "$(summary "$J" r fl)" "fx 0/1 0/0 px apply" "平放的 change 算它的 PR 的 feature，不算子 change"
 assert_eq "$(summary "$J" r gone)" "gone 1/1 0/0 -" "不在 workplan 的已歸檔卡自成 feature、照合併算"
 assert_eq "$(summary "$J" r pa)" "fb 1/2 1/3 pb apply" "已歸檔的 PR 卡也帶它的 feature"
+# D28：看板靠 standalone 分「已封存」與「已合併」，自成 feature 的卡才是 true
+assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys;d=json.load(sys.stdin)
+print(" ".join("%s=%s" % (s, [c for c in d["cards"] if c["repo"]=="r" and c["slug"]==s][0]["feature"]["standalone"]) for s in ("gone", "lone", "pf", "pa")))')" \
+  "gone=True lone=True pf=False pa=False" "自成 feature 的卡 standalone 是 true，workplan feature 是 false"
 
 # session 行照舊收 fb，計數跟卡上的摘要同一個值
 assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys

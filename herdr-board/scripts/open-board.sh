@@ -47,13 +47,18 @@ open_with() { # open_with <opener>：沒有 GUI session 的 macOS、無頭 Linux
 }
 
 # 等鎖要比拿著鎖的人停舊 server 加等新 server 的 healthz 還久，不然它還在正常起 server 時這邊就逾時了
-stop_wait=5; health_wait=10; lock_wait=$((stop_wait + health_wait + 5))
+stop_wait=5; health_wait=10; lock_wait=$((stop_wait + health_wait + 5)); empty_grace=2
 # 兩個 workspace 同時按 open-board：只有一個能進啟動段（mkdir 是原子的）；另一個等它起好
 lock="$state/board.lock"
-lock_deadline=$((SECONDS + lock_wait))
+lock_deadline=$((SECONDS + lock_wait)); empty_since=""
 until mkdir "$lock" 2>/dev/null; do
   if [ "$SECONDS" -ge "$lock_deadline" ]; then
     holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    # 空 pid 可能是別人剛 mkdir 還沒寫 pid：先回去重搶，空了 empty_grace 秒仍是空才當舊版留下的鎖
+    if [ -z "$holder" ]; then
+      empty_since="${empty_since:-$SECONDS}"
+      if [ $((SECONDS - empty_since)) -lt "$empty_grace" ]; then sleep 0.1; continue; fi
+    fi
     if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
       echo "opsx board: 啟動鎖 ${lock} 被 pid ${holder} 拿著，${lock_wait} 秒還沒放，等它結束再開一次" >&2; exit 1
     fi
