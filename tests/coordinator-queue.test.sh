@@ -52,6 +52,24 @@ no_queue "channel 逾時"
 reset; printf 'not json' > "$CHAN"; got="$(say '[c] 停住')"; rc=$?
 assert_eq "$got $rc" "error 1" "連線檔讀不懂"
 assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
+# 收到連線不讀就關：送件端寫到一半斷管，回 error，不帶 traceback（R1.6）
+"$PY" -I -c 'import json, os, socket, sys
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8); s.settimeout(1)
+with open(sys.argv[1] + ".tmp", "w") as f:
+    json.dump({"port": s.getsockname()[1], "token": "t1"}, f)
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+while os.path.isdir(sys.argv[2]):
+    try:
+        c, _ = s.accept()
+    except TimeoutError:
+        continue
+    c.close()' "$FX/chan-close.json" "$FX" > /dev/null 2>&1 &
+n=0; until [ -f "$FX/chan-close.json" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+BIG="$("$PY" -I -c 'print("[c] " + "a" * 800000)')"
+reset; cp "$FX/chan-close.json" "$CHAN"; got="$(say "$BIG")"; rc=$?
+assert_eq "$got $rc" "error 1" "channel 不讀就關：$(cat "$FX/err")"
+assert_not_grep 'Traceback' "$FX/err"
+assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
 
 # --- 判讀輸入框（Scenario Outline，正例＋反例）：box_state 回 empty、typed 或 unknown ---
 judge() { # <期望 empty|typed|unknown> <畫面檔> <說明>

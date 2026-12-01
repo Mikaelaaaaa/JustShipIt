@@ -150,6 +150,8 @@ def channel(state, line):
         return "error", "channel 127.0.0.1:%s 逾時 %d 秒沒回" % (port, CHANNEL_TIMEOUT)
     except ConnectionResetError:
         return "error", "channel 127.0.0.1:%s 斷線" % port
+    except BrokenPipeError:
+        return "error", "channel 127.0.0.1:%s 沒讀完就關了" % port
     if answer == "ok":
         return "sent", ""
     if answer.startswith("error: token"):

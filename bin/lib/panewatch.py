@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chain  # noqa: E402
 import coordq  # noqa: E402
 import jsonfile  # noqa: E402
 import runtime  # noqa: E402
@@ -87,11 +88,14 @@ def log(state, msg):
 
 
 def card_of(state, pane):
-    """dispatch.json 裡 pane 是它的條目 key（<repo>/<slug>）；沒有回 None。收到事件當下才讀：dispatch 寫條目可能晚於 pane 建立。"""
+    """dispatch.json 裡 pane 是它的條目 key（<repo>/<slug>）；沒有回 None。收到事件當下才讀：dispatch 寫條目可能晚於 pane 建立。
+    停掉的、已交給子卡（handed_to）的、feature session（@ 開頭）的條目不算；同一個 pane 有多筆時取最晚寫入的那筆（D15）。"""
+    found = None
     for key, entry in jsonfile.load(os.path.join(state, "dispatch.json")).items():
-        if entry.get("pane") == pane:
-            return key
-    return None
+        if entry.get("pane") != pane or key.startswith("@") or entry.get("handed_to") or not chain.session_alive(entry):
+            continue
+        found = key
+    return found
 
 
 def report(state, pane):

@@ -120,6 +120,17 @@ assert_eq "$(cat "$FX/slow")" "" "逾時的連線沒有回覆"
 assert_eq "$(contents "$FX/a.out" | grep -c half || true)" 0 "逾時的連線不推"
 assert_eq "$(pushes "$FX/a.out")" 3 "慢的之後那則有推"
 
+# 送件端送半行後 RST：accept 執行緒不死，之後的連線照收（R1.2）
+"$PY" -I -c 'import json, socket, struct, sys, time
+c = json.load(open(sys.argv[1]))
+s = socket.create_connection(("127.0.0.1", c["port"]))
+s.sendall(sys.argv[2].encode() + b" half")
+time.sleep(0.2)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+s.close()' "$CONN" "$T"
+sleep 0.2
+assert_eq "$(send "$T [c] RST 之後" 2>/dev/null)" ok "送半行就 RST 的送件端之後，後面的連線照收"
+
 # --- 已有活的 server（反例） ---
 cp "$CONN" "$FX/conn.before"
 "$PY" -I "$SRV" "$CONN" < /dev/null > "$FX/b.out" 2> "$FX/b.err"; rc=$?
@@ -154,6 +165,51 @@ wait_for "換掉的連線檔" bash -c '! cmp -s "$1" "$2"' _ "$CONN" "$FX/conn.s
 assert_eq "$(send "$(field token) [c] 換檔之後")" ok "用新的連線檔送一行"
 exec 5>&-
 wait "$SPID" || fail "第三個 server 退出碼"
+
+# --- 結束時連線檔已是別支 server 的：不刪（R1.3，D11） ---
+start e 6
+feed 6 "$INIT"
+wait_for "第四次起的連線檔" test -f "$CONN"
+printf '{"port": 1, "token": "%s"}' 11111111111111111111111111111111 > "$CONN"
+cp "$CONN" "$FX/conn.other"
+exec 6>&-
+wait "$SPID" || fail "第四個 server 退出碼"
+assert_file "$CONN"
+cmp -s "$CONN" "$FX/conn.other" || fail "別支 server 的連線檔被動了：$(cat "$CONN")"
+rm -f "$CONN"
+
+# --- 連線檔指向一收到連線就 RST 的 port：當舊檔照常起來（R1.1） ---
+"$PY" -I -c 'import os, socket, struct, sys
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8); s.settimeout(1)
+with open(sys.argv[1] + ".tmp", "w") as f:
+    f.write(str(s.getsockname()[1]))
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+while os.path.isdir(sys.argv[2]):
+    try:
+        c, _ = s.accept()
+    except TimeoutError:
+        continue
+    c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    c.close()' "$FX/rst.port" "$FX" > /dev/null 2>&1 &
+wait_for "RST listener 的 port" test -f "$FX/rst.port"
+printf '{"port": %s, "token": "%s"}' "$(cat "$FX/rst.port")" 00000000000000000000000000000000 > "$CONN"
+cp "$CONN" "$FX/conn.rst"
+start f 7
+feed 7 "$INIT"
+wait_for "RST 舊檔被換掉" bash -c '! cmp -s "$1" "$2"' _ "$CONN" "$FX/conn.rst"
+assert_eq "$(send "$(field token) [c] RST 舊檔之後")" ok "換掉 RST 舊檔後送一行"
+exec 7>&-
+wait "$SPID" || fail "第五個 server 退出碼：$(cat "$FX/f.err")"
+
+# --- 連線檔是非 UTF-8 位元組：當舊檔照常起來（R1.1） ---
+printf '\377\376{"port": 1}' > "$CONN"
+cp "$CONN" "$FX/conn.bytes"
+start g 8
+feed 8 "$INIT"
+wait_for "非 UTF-8 舊檔被換掉" bash -c '! cmp -s "$1" "$2"' _ "$CONN" "$FX/conn.bytes"
+assert_eq "$(send "$(field token) [c] 非 UTF-8 舊檔之後")" ok "換掉非 UTF-8 舊檔後送一行"
+exec 8>&-
+wait "$SPID" || fail "第六個 server 退出碼：$(cat "$FX/g.err")"
 
 # 參數不對：非零退出
 "$PY" -I "$SRV" < /dev/null > /dev/null 2>&1 && fail "少連線檔路徑要非零"

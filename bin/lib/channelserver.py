@@ -43,6 +43,8 @@ def other_server_alive(path):
         return False
     except json.JSONDecodeError:
         return False
+    except UnicodeDecodeError:
+        return False
     if not isinstance(conn, dict) or type(conn.get("port")) is not int or not isinstance(conn.get("token"), str):
         return False
     try:
@@ -50,6 +52,8 @@ def other_server_alive(path):
             s.sendall(conn["token"].encode("utf-8") + b"\n")
             answer = s.makefile("rb").readline()
     except ConnectionRefusedError:
+        return False
+    except ConnectionResetError:
         return False
     except TimeoutError:
         return False
@@ -85,6 +89,8 @@ def serve_one(conn, token):
     try:
         raw = conn.makefile("rb").readline(MAX_LINE)
     except TimeoutError:
+        return
+    except ConnectionResetError:
         return
     if not raw.endswith(b"\n") and len(raw) < MAX_LINE:
         return  # 送件端沒送完一行就斷了
@@ -147,10 +153,22 @@ def main(argv):
             write_out({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error: %s" % e}})
             continue
         answer_request(msg)
+    remove_own_conn_file(path, token)
+
+
+def remove_own_conn_file(path, token):
+    """連線檔裡的 token 是自己的才刪；別支 server 換上的連線檔不動（D11）。"""
     try:
-        os.remove(path)
+        with open(path, "rb") as f:
+            conn = json.loads(f.read())
     except FileNotFoundError:
-        pass  # 有人先刪了，要的結果一樣
+        return  # 有人先刪了，要的結果一樣
+    except json.JSONDecodeError:
+        return  # 讀不懂的不是自己寫的
+    except UnicodeDecodeError:
+        return
+    if isinstance(conn, dict) and conn.get("token") == token:
+        os.remove(path)
 
 
 if __name__ == "__main__":

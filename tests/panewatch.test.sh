@@ -65,6 +65,20 @@ assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 0 "沒有 dispatch.json 不�
 reset; start; status w1:p1 blocked; status w1:p1 working; status w1:p1 blocked; finish
 assert_eq "$(sent "$LINE1")" 2 "blocked、working、blocked 送兩行：$(cat "$CLOG")"
 
+# --- 同一個 pane 有多筆條目：跳過 stopped、handed_to、@ session，報最晚寫入的那筆（D15） ---
+LINE2='[r/c2] 卡住：pane 在等確認（herdr blocked）'
+reset; printf '{"r/c1": {"pane": "w1:p1", "handed_to": "r/c2"}, "r/c2": {"pane": "w1:p1", "via": "r/c1"}}\n' > "$DISP"
+start; status w1:p1 blocked; finish
+assert_eq "$(sent "$LINE2")" 1 "母卡 handed_to 加子卡同 pane 報子卡：$(cat "$CLOG")"
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "母卡 handed_to 只送子卡一行"
+reset; printf '{"r/c1": {"pane": "w1:p1", "mode": "stopped"}, "r/c2": {"pane": "w1:p1", "mode": "autopilot"}}\n' > "$DISP"
+start; status w1:p1 blocked; finish
+assert_eq "$(sent "$LINE2")" 1 "stopped 舊條目和新條目同 pane 報新卡：$(cat "$CLOG")"
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 1 "stopped 舊條目不送"
+reset; printf '{"@feat": {"pane": "w1:p1"}}\n' > "$DISP"
+start; status w1:p1 blocked; finish
+assert_eq "$(grep -c '^channel ' "$CLOG" || true)" 0 "@ session 的條目不送"
+
 # --- watcher 起來之後才派出的 pane：補訂時重新列 pane，herdr 對已關掉的 pane 回 pane_not_found ---
 reset; start
 printf 'w1:p0 w1:p1 w1:p9\n' > "$FX/panes"; created w1:p9
