@@ -108,4 +108,13 @@ awk '/^5\. \*\*Verify/{on=1} /^5b\. /{on=0} on' "$PR" > "$S5"
 has 'put the new line as the first line under that heading' "$S5"
 has 'keep the old URL'"'"'s line below it, marked `已合併` or `已關閉`' "$S5"
 has 'do not add a second `## MR` section at the end of the file' "$S5"
+# 看板的 st_mr_url 讀整份 report.md，不能寫成跟 mr-update 讀同一個位置
+hasnt 'and the board both read' "$S5"
+has '`opsx mr-update` reads the first MR URL under `## MR`' "$S5"
+# babysit 的 sanctioned follow-up：owning PR 已合併時照 pr 步 4 帶 --title 開、步 5 寫第一行，不走 4b
+BS4="$FX/babysit4"
+awk '/^4\. /{on=1} /^5\. /{on=0} on' "$BS" > "$BS4"
+has 'open it by step 4 of `../pr/SKILL.md` with `--title`' "$BS4"
+has 'write its URL as the first line under `## MR` by pr step 5' "$BS4"
+has 'never by step 4b' "$BS4"
 echo OK

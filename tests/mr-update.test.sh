@@ -185,6 +185,22 @@ state_case GitLab reopened 0 nz
 printf '%s' "$out" | grep -q 'reopened' || fail "不認得的狀態要帶出那個值：$out"
 state_case GitHub "" 0 nz
 
+# 開著的 MR 帶 --title：照舊更新描述，不開新的（pr 步 4 推完重跑時會帶 --title）
+cd "$H"; printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > "$H/openspec/changes/x/report.md"
+readback "$OPSX_TEST_GH_JSON" body "$GOOD" OPEN
+run x --title t; assert_eq "$rc" 0 "GitHub OPEN 帶 --title：$out"
+assert_eq "$out" "https://github.com/acme/app/pull/12" "印原網址"
+assert_eq "$(updates)" 1 "GitHub OPEN 帶 --title 要更新描述"
+grep -q '^pr create' "$OPSX_FAKE_LOG" && fail "GitHub OPEN 帶 --title 不能開新 PR"
+rm "$H/openspec/changes/x/report.md"
+cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" opened
+run x --title t; assert_eq "$rc" 0 "GitLab opened 帶 --title：$out"
+assert_eq "$out" "$GL_URL" "印原網址"
+assert_eq "$(updates)" 1 "GitLab opened 帶 --title 要更新描述"
+grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "GitLab opened 帶 --title 不能開新 MR"
+rm "$C/report.md"
+
 # 已合併、沒給 --title：失敗，訊息帶網址、狀態與 --title，什麼都不送（D2）
 cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
 readback "$OPSX_TEST_GLAB_JSON" description "$GOOD" merged
