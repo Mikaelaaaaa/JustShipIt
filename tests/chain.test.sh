@@ -675,6 +675,15 @@ features:
         changes:
           - name: z9
             status: done
+      - name: p8
+        branch: fix/p8/mikaela
+        status: pending
+        depends-on: []
+        changes:
+          - name: v1
+            status: pending
+          - name: v2
+            status: pending
 EOF
 mkdir -p "$R6/openspec/changes/y1"; printf '## 一句話\n\ny1\n' > "$R6/openspec/changes/y1/inbox.md"
 printf -- '---\nsplit_off: y1\n---\n' > "$R6/openspec/changes/c/inbox.md"
@@ -694,11 +703,25 @@ mkdir -p "$R6/openspec/changes/archive/2026-11-01-p9"; printf 'schema: opsx\nout
 out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "p9 已歸檔：$(cat "$FX/err")"
 assert_eq "$out" "" "y1 換成的 p9 已被捨棄歸檔、workplan 還是 pending，不印（D8）"
 rm -rf "$R6/openspec/changes/archive/2026-11-01-p9" "$R6/openspec/changes/y1"
-# 子 change 名的殼在主殼的 subs/ 底下也算有卡目錄（unclaimed-in-workplan-dir-checks D5）
+# 子 change 名的子殼在所屬 PR 的主殼 subs/ 底下：靠主殼 p9 過關（unclaimed-in-workplan-dir-checks D6、D8）
 mkdir -p "$R6/openspec/changes/p9/subs/y1"; printf '## 一句話\n\ny1\n' > "$R6/openspec/changes/p9/subs/y1/inbox.md"
 out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "subs/ 底下的 y1：$(cat "$FX/err")"
-assert_eq "$out" "$(printf 'p9\tm1,a')" "y1 的殼在 p9/subs/y1，照印 p9（unclaimed-in-workplan-dir-checks D5）"
+assert_eq "$out" "$(printf 'p9\tm1,a')" "y1 的子殼在 p9/subs/y1，靠 p9 主殼照印 p9（unclaimed-in-workplan-dir-checks D6、D8）"
 rm -rf "$R6/openspec/changes/p9"
+# 不在 workplan、只掛在別張卡 subs/ 底下的名字算寫錯：非零退出、stderr 點名、stdout 不印（unclaimed-in-workplan-dir-checks D8）
+mkdir -p "$R6/openspec/changes/q8/subs/s1"; printf '## 一句話\n\ns1\n' > "$R6/openspec/changes/q8/subs/s1/inbox.md"
+printf -- '---\nsplit_off: s1\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "只掛在 q8/subs/ 底下的 s1 要非零退出"
+grep -qF "s1 沒有卡目錄" "$FX/err" || fail "stderr 要點名 s1：$(cat "$FX/err")"
+assert_eq "$out" "" "只有別張卡子殼的 s1 不印"
+rm -rf "$R6/openspec/changes/q8"
+# 舊卡 PR 名沒殼，PR 底下另一個 change 有殼也算有（unclaimed-in-workplan-dir-checks D6）
+mkdir -p "$R6/openspec/changes/v2"; printf '## 一句話\n\nv2\n' > "$R6/openspec/changes/v2/inbox.md"
+printf -- '---\nsplit_off: p8\n---\n' > "$R6/openspec/changes/c/inbox.md"
+out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "p8 底下 v2 有殼：$(cat "$FX/err")"
+assert_eq "$out" "$(printf 'p8\ta')" "p8 沒殼、v1 沒殼、v2 有殼，照印 p8（unclaimed-in-workplan-dir-checks D6）"
+rm -rf "$R6/openspec/changes/v2"
 # workplan 裡已 merged 的 PR 沒卡目錄也沒歸檔，略過、不 exit（unclaimed-in-workplan-dir-checks D7）
 printf -- '---\nsplit_off: z9\n---\n' > "$R6/openspec/changes/c/inbox.md"
 out="$(opsx chain --unclaimed c 2>"$FX/err")"; assert_eq "$?" 0 "merged 的 z9 沒卡目錄：$(cat "$FX/err")"
