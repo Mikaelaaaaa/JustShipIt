@@ -54,8 +54,9 @@ has '(CLAUDE.md first, then package.json / pyproject, then the usual `pnpm test`
 # D1：skill 文字也寫明只認 tests/run.sh 這個檔名
 has 'only the file name counts, not its content' "$P"
 has 'only the file name counts, not its content' "$OPSX_ROOT/skills/apply/SKILL.md"
-# Scenario：review 的 START 說明只在有 tests/run.sh 時適用；不再無條件說 tests/run.sh 會印 START
-has 'when the repo has `tests/run.sh`, it prints `START <name>`' "$S0"
+# Scenario：START 的說明只在有 tests/run.sh 時適用；全套改由 babysit 6b 跑，說明跟著在那裡，review 不再跑全套
+has 'when the repo has `tests/run.sh` (it prints `START <name>`' "$OPSX_ROOT/skills/babysit/SKILL.md"
+! grep -qF 'START <name>' "$S0" || fail "review Step 0 不再跑全套，不該有 START 說明"
 ! grep -qF 'and `tests/run.sh` prints `START <name>`' "$RV" || fail "review SKILL.md 不能無條件說 tests/run.sh 會印 START"
 
 # 驗收：openspec/changes/propose-gherkin/subs/propose-specs-rewrite/specs/propose-spec-guidance/spec.md 五個 Scenario
