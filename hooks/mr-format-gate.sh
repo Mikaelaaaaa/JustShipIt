@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse(Bash)：glab mr create / gh pr create 時，description 要是 mr-note 格式：
+# PreToolUse(Bash)：glab mr create / gh pr create 時、glab mr update / gh pr edit 帶描述參數時，description 要是 mr-note 格式：
 # 有 `## Changes` 和表格列 `| 編號 |`，否則 deny。取代只提醒的 ~/.claude/hooks/mr-note-reminder.sh。要求檔 §8.5。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -8,6 +8,10 @@ cmd="$(hook_cmd)"
 # description 的抽取在下面仍讀原始 $cmd。
 sk="$(cmd_skeleton "$cmd")" || deny "opsx MR 閘門：perl 執行失敗，讀不到指令骨架，先擋下。確認 perl 可用"
 printf '%s' "$sk" | grep -qE '\b(gh[[:space:]]+pr[[:space:]]+(create|edit)|glab[[:space:]]+mr[[:space:]]+(create|update))\b' || exit 0
+# 開新 MR 一定要描述；改既有 MR（update／edit）只在帶描述參數時檢查，改標籤、標題、reviewer 不用描述
+if ! printf '%s' "$sk" | grep -qE '\b(gh[[:space:]]+pr|glab[[:space:]]+mr)[[:space:]]+create\b'; then
+  printf '%s' "$sk" | grep -qE '(^|[[:space:]])(-d|--description|--description-file|-b|--body|-F|--body-file)([[:space:]=]|$)' || exit 0
+fi
 
 desc=""
 # -F / --description-file / --body-file <path>

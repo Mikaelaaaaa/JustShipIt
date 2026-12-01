@@ -90,11 +90,16 @@ st_pending_waiting() { # 待決裡有 grill 標明等哪個 gate 的題
 st_needs_grill() {
   if [ -f "$1/grill.md" ]; then st_pending_waiting "$1"; else [ ! -f "$1/proposal.md" ] || st_pending_nonempty "$1"; fi
 }
-# 第一個 MR 網址。整檔一次比對，字元類排除換行，跟 grep 逐行找第一個相同
+# ## MR 段（標題那一行之後到下一個 ## 之前）的第一個 MR 網址：別段引用的 MR 不是這張卡的。
+# 不 fork：collect 每張卡都判。整段一次比對，字元類排除換行，跟 grep 逐行找第一個相同
 st_mr_url() {
   local c re='https?://[^ )'$'\n'']+/(merge_requests|pull)/[0-9]+'
   [ -f "$1/report.md" ] || return 0
   IFS= read -r -d '' c < "$1/report.md" || true # -d '' 讀到檔尾一定回 1，呼叫端多半是 set -e
+  c=$'\n'"${c//$'\r'/}"
+  case "$c" in *$'\n''## MR'$'\n'*) ;; *) return 0 ;; esac
+  c="${c#*$'\n''## MR'$'\n'}"
+  c="${c%%$'\n''## '*}"
   [[ $c =~ $re ]] && printf '%s\n' "${BASH_REMATCH[0]}"
   return 0
 }

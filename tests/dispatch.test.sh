@@ -849,7 +849,7 @@ q_queued() {
 mkdir -p "$R/openspec/changes/cap-mr" "$R/openspec/changes/cap-hs" "$R/openspec/changes/cap-old" "$R/openspec/changes/cap-pk" "$R/openspec/changes/cap-cs" "$R/openspec/changes/cap-gr" "$R/openspec/changes/cap-dn" "$R/openspec/changes/cap-di"
 for c in cap-mr cap-hs cap-old cap-pk cap-cs cap-gr cap-dn cap-di; do printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/$c/.openspec.yaml"; done
 for c in cap-mr cap-hs cap-old cap-pk; do printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$c/tasks.md"; done
-printf '# report\n\nMR: https://gitlab.example.invalid/g/p/-/merge_requests/1\n' > "$R/openspec/changes/cap-mr/report.md"
+printf '# report\n\n## MR\nMR: https://gitlab.example.invalid/g/p/-/merge_requests/1\n' > "$R/openspec/changes/cap-mr/report.md"
 cap_state 8
 q_refused cap-mr "有 MR 的卡"
 cap_add '{"Acmecorp-CS/cap-hs":{"mode":"stopped","stopped_by":"human","agent":"claude","pane":"w9:hs"},"Acmecorp-CS/cap-old":{"mode":"stopped","agent":"claude","pane":"w9:old"},"Acmecorp-CS/cap-pk":{"mode":"stopped","agent":"claude","pane":"w9:pk"},"Acmecorp-CS/cap-cs":{"mode":"stopped","stopped_by":"coordinate","agent":"claude","pane":"w9:cs"}}' '[]'
