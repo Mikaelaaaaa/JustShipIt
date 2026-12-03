@@ -1644,7 +1644,12 @@ class Round:
             if owner:
                 self.log("-- %s 屬於 feature %s，由那個 session 做，不單獨派" % (key, owner))
                 continue
-            missing = deps_unmerged(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
+            features = read_features(os.path.join(top, "openspec", "workplan.yaml"))
+            cycle = chain.dep_cycle(top, self.workplan(top), features, c["slug"])
+            if cycle:
+                self.log("?? %s 依賴成環：%s，改 workplan" % (key, " → ".join(cycle)))
+                continue
+            missing = deps_unmerged(top, c["slug"], self.workplan(top), features)
             if missing:
                 self.log("⏳ %s 等 %s merged 才派" % (key, "、".join(missing)))
                 continue

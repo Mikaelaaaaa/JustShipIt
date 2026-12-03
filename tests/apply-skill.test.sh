@@ -249,6 +249,8 @@ grep -qE 'git rebase|--force' "$MM" && fail "merge main 那一步不能有 git r
 has 'prints nothing (the card has no depends-on): skip this step' "$MM"
 # 有 open 的依賴不 merge
 has 'Any line is `open`' "$MM"
+# 退出非 0（例如依賴成環）不當成沒有依賴：開 decision gate 停下（me-20261120-1138-2，specs/workplan-deps「apply 遇到 opsx deps 失敗就開 gate」）
+has 'It exits non-zero (a dependency cycle, for one): stdout is empty then too, so this is not "no dependencies". Write a `type: decision` gate with its stderr pasted in, then stop; do not start the card.' "$MM"
 
 # --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：apply 開工第一步跑 opsx overlap ---
 OV="$FX/overlap"
