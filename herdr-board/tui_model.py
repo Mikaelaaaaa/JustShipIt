@@ -49,7 +49,9 @@ def _line(card: dict) -> str:
     if not w and stopped and card.get("agent_status") != "working":
         at = datetime.fromisoformat(stopped["at"])
         detail += " · 停住：%s %s" % (stopped["reason"], at.strftime("%H:%M" if at.date() == datetime.now(at.tzinfo).date() else "%m/%d %H:%M"))
-    return "%s  %s  %s  %s  %s" % (card.get("title") or card.get("slug"), card.get("repo", ""), detail, card.get("since") or "", _session_line(card["feature"]))
+    title = card.get("title")
+    fields = (card["slug"], card.get("repo", ""), detail, card.get("since") or "", "" if title == card["slug"] else title or "", _session_line(card["feature"]))
+    return "  ".join(f for f in fields if f)
 
 
 def _session_line(s: dict) -> str:

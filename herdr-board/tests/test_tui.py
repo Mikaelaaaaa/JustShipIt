@@ -158,8 +158,8 @@ def section_rows(rows, section):
     return rows[i], rows[i + 1:j]
 
 class CardFeatureLineTest(unittest.TestCase):
-    def test_card_line_starts_with_title_ends_with_feature(self):
-        """specs/board-plugin「TUI 卡片行以卡名開頭」：卡名在前，feature 摘要（同網頁 sessionLine）在行尾。"""
+    def test_card_line_starts_with_slug_ends_with_feature(self):
+        """specs/board-plugin「TUI 卡片行以卡名開頭」：卡名（slug）在前，feature 摘要（同網頁 sessionLine）在行尾。"""
         cases = [
             (feat("fb", 1, 2, 1, 3, {"slug": "pb", "stage": "apply"}), "fb · 主 change 1/2 · 子 change 1/3 · pb apply"),
             (feat("lone", 0, 1, 0, 0, {"slug": "lone", "stage": "grill"}), "lone · 主 change 0/1 · 子 change 0/0 · lone grill"),
@@ -169,31 +169,30 @@ class CardFeatureLineTest(unittest.TestCase):
             (dict(feat("ff", 1, 1, 0, 0, None), standalone=False), "ff · 主 change 1/1 · 子 change 0/0 · 已合併"),
         ]
         for f, want in cases:
-            c = dict(card("pb", "進行中", pane="p1", status={"phase": "apply", "step": "3", "total": "8", "label": "x"}), feature=f)
-            line = tm._line(c)
-            self.assertTrue(line.startswith("pb 標題  "), line)
-            self.assertTrue(line.endswith(want), line)
-            self.assertIn("apply 3/8 · x", line, "階段進度在卡名之後、摘要之前")
+            slug = f["feature"]
+            c = dict(card(slug, "進行中", pane="p1", status={"phase": "apply", "step": "3", "total": "8", "label": "x"}), feature=f)
+            self.assertEqual(tm._line(c), "%s  a  apply 3/8 · x  2026-11-05  %s 標題  %s" % (slug, slug, want), "完整順序：slug、repo、狀況、日期、title、摘要")
         row = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "card" and r["card"]["slug"] == "solo")
-        self.assertTrue(row["text"].startswith("solo 標題  "), row["text"])
-        self.assertTrue(row["text"].endswith("solo · 主 change 0/1 · 子 change 0/0 · solo apply"), row["text"])
+        self.assertEqual(row["text"], "solo  a  階段 apply  2026-11-05  solo 標題  solo · 主 change 0/1 · 子 change 0/0 · solo apply")
 
-    def test_card_line_repo_follows_title(self):
-        c = card("pb", "進行中", repo="r1")
-        self.assertTrue(tm._line(c).startswith("pb 標題  r1  "), tm._line(c))
+    def test_card_line_title_same_as_slug_is_not_repeated(self):
+        c = dict(card("bare-slug", "進行中"), title="bare-slug")
+        self.assertEqual(tm._line(c).count("bare-slug"), 3, "第一欄一次，摘要的 feature 名與現在站各一次，title 不再多一次")
+        self.assertEqual(tm._line(dict(c, title=None)).count("bare-slug"), 3, "title 空時也一樣")
 
-    def test_card_line_without_title_uses_slug(self):
-        c = dict(card("bare-slug", "進行中"), title=None)
-        self.assertTrue(tm._line(c).startswith("bare-slug  "), tm._line(c))
+    def test_card_line_empty_fields_leave_no_gap(self):
+        line = tm._line(dict(card("pb", "進行中"), repo="", since=None))
+        self.assertNotIn("   ", line, line)
 
     def test_same_feature_cards_differ_within_60_columns(self):
-        """窄 pane：同 feature 的兩張卡截到 60 欄後仍各自含卡名。"""
-        f = feat("cross-provider-opsx", 2, 9, 0, 0, {"slug": "codex-submit-check", "stage": "grill"})
-        a = dict(card("codex-submit-check", "待處理"), title=None, feature=f)
-        b = dict(card("card-agent-handoff", "等待中"), title=None, feature=f)
+        """窄 pane：title 是整行一句話（實測 44 到 431 欄寬）時，截到 60 欄仍有 slug 與等什麼。"""
+        f = feat("cross-provider-opsx", 2, 9, 0, 0, {"slug": "someone-else", "stage": "grill"})
+        long_title = "已派工的卡切換 Claude／Codex 並沿用原 worktree 與 MR，另外還有一整段很長的說明文字讓標題超過一個視窗"
+        a = dict(card("codex-submit-check", "待處理", waiting={"type": "等待授權", "question": "push?"}), title=long_title, feature=f)
+        b = dict(card("card-agent-handoff", "等待中"), title=long_title, feature=f)
         la, lb = tm.fit(tm._line(a), 60), tm.fit(tm._line(b), 60)
-        self.assertIn("codex-submit-check", la)
-        self.assertIn("card-agent-handoff", lb)
+        self.assertTrue(la.startswith("codex-submit-check  a  等待授權：push?"), la)
+        self.assertTrue(lb.startswith("card-agent-handoff  a  "), lb)
         self.assertNotEqual(la, lb)
 
 
@@ -222,7 +221,7 @@ class SessionMainRowsTest(unittest.TestCase):
             with self.subTest(slug=slug):
                 head, body = section_rows(rows, sec)
                 line = next(r for r in body if r["kind"] == "card" and r["card"]["slug"] == slug)
-                self.assertTrue(line["text"].startswith(slug + " 標題  "), line["text"])
+                self.assertTrue(line["text"].startswith(slug + "  a  "), line["text"])
                 self.assertIn("knowledge · ", line["text"])
                 self.assertEqual(head["count"], 1, "%s 區計數含 %s" % (sec, slug))
         head, body = section_rows(rows, "待處理")
