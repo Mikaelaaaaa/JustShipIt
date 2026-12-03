@@ -1069,6 +1069,32 @@ for c in "git -C 'my dir' push origin feat" 'cd "$TARGET" && git push origin fea
 done
 out="$(sdc "$FR" 'cd "$TARGET" && git status')"; assert_eq "$(decision "$out")" allow "guard 算不出目標: 沒有 push／commit 不受影響"
 out="$(sdc "$FR" "git -C $FX/no-such-dir push origin feat")"; assert_eq "$(decision "$out")" deny "guard: -C 指到不是 repo 的目錄要擋"
+# R1.4：算不出目錄的訊息寫出改法
+out="$(sdc "$FR" "git -C 'my dir' push origin feat")"
+reason "$out" | grep -q 'without spaces' || fail "算不出目錄的理由要說換成不含空白的路徑：$(reason "$out")"
+reason "$out" | grep -q 'split' || fail "算不出目錄的理由要說拆成兩條指令：$(reason "$out")"
+
+# R1.1：不一定生效的 cd 不能把目標移走；關鍵字之後的 cd 也要認得
+for c in "false && cd $FR; git push origin HEAD" "cd $FR & git push origin HEAD" "cd $FR | true; git push origin HEAD" \
+  "bash <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD" "cd $FR || echo no; git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 不一定生效的 cd（cwd 在 main）：${c}"
+done
+for c in "if cd $MR; then git push origin HEAD; fi" "{ cd $MR; git push origin HEAD; }" "builtin cd $MR && git push origin HEAD" \
+  "while cd $MR; do git push origin HEAD; break; done"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 關鍵字之後的 cd：${c}"
+done
+out="$(sdc "$LK" "false && cd $FR; git commit -m x")"; assert_eq "$(decision "$out")" deny "guard 不一定生效的 cd 不能躲過 cwd 的憑證掃描"
+out="$(sdc "$FR" "if cd $LK; then git commit -m x; fi")"; assert_eq "$(decision "$out")" deny "guard if 之後的 cd 要掃那個 repo 的憑證"
+# 一定生效的寫法照舊放行
+for c in "cd $FR || exit 1; git push origin feat" "cd $FR && git commit -m \"\$(cat <<'EOF'"$'\n'"x"$'\n'"EOF"$'\n'")\""; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" allow "guard 一定生效的 cd 照舊放行：${c}：$(reason "$out")"
+done
+# R1.2：-C 的 .. 照實體路徑走
+mkdir -p "$MR/sub"; ln -s "$MR/sub" "$FR/x"
+out="$(sdc "$FR" "git -C x/.. push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: symlink 的 x/.. 落在 main repo 要擋"
+rm "$FR/x"
+# R1.3：誘餌的 git 字不能讓真的 push 段漏報
+out="$(sdc "$MR" "git -C $FR push origin feat ; exec -a git git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: exec -a git 後的真 push 段要檢查"
 
 # ---------- stop gate ----------
 STOP_STATE="$OPSX_STATE_DIR/stop-chain"

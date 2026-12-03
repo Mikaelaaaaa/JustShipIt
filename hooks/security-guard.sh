@@ -44,7 +44,7 @@ load_git_targets() { # <subcommand>
 # A target that is not a git repo would silently skip the branch check and the credential scan; the session cwd
 # itself is exempt, since outside a repo git fails on its own.
 require_target_repo() { # <dir> <subcommand> <segment>
-  [[ -n "$1" ]] || deny "git $2: cannot work out which repo this segment acts on: $3 (a variable, quoted path with spaces, ~, cd -, a glob, or a cd inside a subshell). Write the repo path literally with git -C, or split the command."
+  [[ -n "$1" ]] || deny "git $2: cannot work out which repo this segment acts on: $3 (a variable, quoted path with spaces, ~, cd -, a glob, or a cd that may not run: inside a subshell, a pipeline, the background, a heredoc fed to a shell, or after && / ||). Write the repo path literally with git -C, use a path without spaces, or split the command so the cd runs on its own."
   [[ "$1" == "$CWD" ]] && return 0
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1 \
     || deny "git $2: the target $1 is not a git repo, so the push and credential checks cannot read it: $3. Write the repo path literally."
