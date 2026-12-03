@@ -182,6 +182,11 @@ printf '## MR\r\nno\r\nhttp://a.b/c/pull/33\r\n' > "$M/report.md"
 assert_bytes 'http://a.b/c/pull/33\n' st_mr_url "$M"
 printf '## MR\nhttps://a/pull/x\nhttps://b/pull/4' > "$M/report.md"
 assert_bytes 'https://b/pull/4\n' st_mr_url "$M"
+# 標題行尾端有空白或 tab 照樣認得
+printf '# r\n\n## MR \t\nhttps://g/a/-/merge_requests/8\n' > "$M/report.md"
+assert_bytes 'https://g/a/-/merge_requests/8\n' st_mr_url "$M"
+printf '# r\n\n## MRX\nhttps://g/a/-/merge_requests/9\n' > "$M/report.md"
+assert_bytes '' st_mr_url "$M"
 # 只取 ## MR 段的第一個 MR 網址（Scenario Outline）
 printf '# r\n\n## MR\nhttps://g/a/-/merge_requests/7\n' > "$M/report.md"
 assert_bytes 'https://g/a/-/merge_requests/7\n' st_mr_url "$M"

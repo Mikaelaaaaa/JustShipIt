@@ -198,6 +198,14 @@ sed 's/<slug>/S/g' "$FX/list-session" > "$FX/run-session"; sed 's/<slug>/S/g' "$
 # Scenario：subagent 檔比 session 檔多時 session 檔仍在候選裡
 CLAUDE_CONFIG_DIR="$CFG" zsh -f "$FX/run-session" > "$FX/out-session" 2>&1
 grep -qF "$P/one.jsonl" "$FX/out-session" || fail "session 清單要含 session 檔：$(cat "$FX/out-session")"
+# subagent 檔照修改時間整體排序，不分批（D89）：分在兩個 session 底下，前十個是最新的十個、新到舊
+grep -qF -- '-exec ls -t {} +' "$FX/list-sub" && fail "subagent 那行不能用 -exec ls -t {} +，分批時各批自己排"
+mkdir -p "$P/s2/subagents"
+for i in 12 13 14; do touch -t 2026010201$i "$P/s2/subagents/d$i.jsonl"; done
+CLAUDE_CONFIG_DIR="$CFG" zsh -f "$FX/run-sub" > "$FX/out-sub-all" 2>&1
+want="$(printf '%s\n' "$P/s2/subagents/d14.jsonl" "$P/s2/subagents/d13.jsonl" "$P/s2/subagents/d12.jsonl" "$P/other/subagents/c11.jsonl" "$P/other/subagents/c10.jsonl" "$P/other/subagents/c9.jsonl" "$P/other/subagents/c8.jsonl" "$P/other/subagents/c7.jsonl" "$P/other/subagents/c6.jsonl" "$P/other/subagents/c5.jsonl")"
+assert_eq "$(cat "$FX/out-sub-all")" "$want" "subagent 清單前十個是最新的十個、新到舊"
+rm -rf "$P/s2"
 # Scenario：沒有 subagents 資料夾時 zsh 不報錯（bash 也一樣）
 rm -rf "$P/other"
 for sh in "zsh -f" bash; do

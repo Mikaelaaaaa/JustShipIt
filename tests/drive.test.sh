@@ -647,6 +647,15 @@ rm -f "$C/logic-map.md"
 label_row "沒有 logic-map.md" "邏輯表不是 MR 最新 head" abc1234
 printf '# 邏輯表\n' > "$C/logic-map.md"
 label_row "Consider 有一項沒標記" "report.md 有留給人決定的項目" abc1234 '\n### Consider\n- 要不要改名\n'
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" "report.md 有留給人決定的項目" "有擋的條件時 drive_ended 記第一個擋的條件"
+# 查擋的條件本身失敗（report.md 不是 UTF-8，mr_card_blocker 非 0 結束）：說查不到，不寫可以合併
+printf '\xff\n' >> "$C/report.md"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(opsx drive retry-backoff 2>&1)"; rc=$?
+assert_eq "$rc" 0 "查不到擋的條件 drive rc: $out"
+assert_eq "$(jq -r .label "$C/status.json")" "查不到擋的條件" "查不到擋的條件時的 label: $out"
+case "$out" in *可以合併*) fail "查不到擋的條件時 log 不出現可以合併: $out" ;; esac
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" "查不到擋的條件" "查不到時 drive_ended 不記可以合併"
 printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷\n' > "$C/logic-map.md"
 label_row "沒經過決定的項沒標記" "邏輯表有沒經過決定的項目沒處理" abc1234
 rm -f "$C/logic-map.md"

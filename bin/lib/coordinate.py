@@ -221,7 +221,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
+        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_mr_unknown", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -1181,7 +1181,12 @@ class Round:
         if mr_unknown(c["mr"]):
             # 計時照走：查得到之後若還卡著，不必再等滿 REDISPATCH_MINUTES
             self.log("-- %s MR 狀態查不到，這輪不重開" % key)
+            since = self.memo["_mr_unknown"].setdefault(key, self.now.isoformat(timespec="seconds"))
+            if self.now - datetime.datetime.fromisoformat(since) >= datetime.timedelta(minutes=REDISPATCH_MINUTES):
+                self.notify(c, "mr-unknown", since, "MR 狀態一直查不到",
+                            "%d 分鐘以上查不到 MR 狀態（%s），卡不重開；看 glab 能不能用" % (REDISPATCH_MINUTES, one_line(c["mr"].get("error") or "快取沒有 stuck 欄位")[:150]))
             return
+        self.memo["_mr_unknown"].pop(key, None)
         self.restart_drive(c, top)
         # drive 活著（死的 drive 在呼叫端已重派）就由它推進，可能正睡著等下一次輪詢；重開會連 drive 一起停掉（D48）
         if d.get("drive_pid") is not None:
@@ -1575,14 +1580,17 @@ class Round:
                 # 人可能接手在那個 shell 裡跑別的程式，只剩 shell 或沒有前景行程才關
                 rc, out, err = self.run(["herdr", "pane", "process-info", "--pane", entry["pane"]])
                 busy = foreground_busy(out) if rc == 0 else None
-                if busy is None:
+                if rc != 0 and "pane_not_found" in out + err:
+                    self.log("-- %s 放掉的 pane %s 已經不在 herdr，記成已收" % (key, entry["pane"]))
+                elif busy is None:
                     self.log("?? %s 放掉的 pane %s 讀不到前景行程，不關：%s" % (key, entry["pane"], one_line(err or out)[:200]))
                     continue
-                if busy:
+                elif busy:
                     self.log("-- %s 放掉的 pane %s 有人在用（前景：%s），不關" % (key, entry["pane"], "、".join(busy)))
                     continue
-                self.log("-- %s 放掉的 pane %s 已不在 herdr agent 清單，關掉並記成已收" % (key, entry["pane"]))
-                self.act(runtime.close("pane", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
+                else:
+                    self.log("-- %s 放掉的 pane %s 已不在 herdr agent 清單，關掉並記成已收" % (key, entry["pane"]))
+                    self.act(runtime.close("pane", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
             entry["pane_closed_at"] = at
             if not self.dry:
                 jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(mark_pane_closed, key=key, at=at))
@@ -1784,6 +1792,10 @@ class Round:
             if not AGENT_NAME.match(c["slug"]):
                 self.log("-- %s 不是合法的 agent 名，不補" % key)
                 continue
+            failed = self.redispatch_failed(key)
+            if failed:
+                self.log(self.failed_line(key, failed))
+                continue
             # since 是 null 的卡排在同等級最後面：沒日期的卡不搶先
             picks.append(((priority.LEVELS.index(got["level"]), c["since"] is None, c["since"] or "", c["slug"]), i, c))
         filled, taken = 0, []
@@ -1810,8 +1822,9 @@ class Round:
             if not p0:
                 n += 1
             if rc != 0:
-                self.log("?? %s 補卡派不出去：%s" % (key, one_line(err)[:200]))
+                self.dispatch_failed(c, key, err, "補卡派不出去", "opsx dispatch 失敗：%s；看板上重派或停掉" % one_line(err)[:150])
                 continue
+            self.dispatch_ok(key)
             self.opened += 1
             filled += 1
 
@@ -2548,7 +2561,8 @@ def one_round(state, dry):
             proxy, err = proxy_line(card_dir)
             if err is not None:
                 r.log("?? %s 代決清單讀不到：%s" % (card_key(c), err))
-            digest = hashlib.sha1(proxy.encode("utf-8")).hexdigest()[:8]
+            # 讀不到時錯誤訊息每輪可能不同，鍵用固定字，不然同一個 head 會一直重送
+            digest = hashlib.sha1(("讀不到" if err is not None else proxy).encode("utf-8")).hexdigest()[:8]
             r.notify(c, "ready", "%s/%s" % (c["mr"]["head_sha"], digest), "可以合併", "看板按「合併」：%s · 邏輯表：[logic-map.md](file://%s) · %s"
                      % (c["mr"]["url"], os.path.join(card_dir, "logic-map.md"), proxy))
         if w and w["type"] == "report 待你決定":

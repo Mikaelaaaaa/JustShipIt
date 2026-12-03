@@ -269,6 +269,17 @@ cards "[$(inbox ia P1 2026-11-20),$(inbox ib P1 2026-11-21)]"
 round || fail "rc: $(cat "$FX/out")"
 grep -q '^.*?? .*ia' "$LOG" || fail "派失敗要記 ?? 含 ia：$(cat "$LOG")"
 assert_eq "$(count '^opsx dispatch ib .*協調者補卡')" 1 "第二張照樣補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _dispatch_fails demo/ia)" 1 "補卡派失敗要計次"
+# 冷卻內下一輪不再派、不再記 ??
+printf '{}' > "$DISP"; : > "$LOG"
+cards "[$(inbox ia P1 2026-11-20)]"
+round || fail "冷卻 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "冷卻內不再補：$(cat "$OPSX_FAKE_LOG")"
+! grep -q '?? .*ia' "$LOG" || fail "冷卻內不再記 ??：$(cat "$LOG")"
+# 累計到上限：過了冷卻也停派
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); m["_dispatch_fails"]["demo/ia"]=2; m["_redispatch_failed"]["demo/ia"]="2026-01-01T00:00:00+08:00"; json.dump(m,open(sys.argv[1],"w"))' "$MEMO"
+round || fail "上限 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "累計到上限停派：$(cat "$OPSX_FAKE_LOG")"
 unstock
 
 # ========== 同一輪不補疑似重複的兩張：opsx dedup --candidates 互列的只補較舊的 ==========

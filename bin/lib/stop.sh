@@ -66,15 +66,25 @@ PY
 }
 
 # opsx stop --board：關看板 server（open-board.sh 起的，pid 在 board-<port>.pid，port 取 OPSX_BOARD_PORT，預設 8791）。
-# kill 的是本 port 的 healthz 回的 pid，跟 open-board 同一規則；pid 檔那支只在它就是 healthz 回的那支時才被殺，被別的程式重用時不殺。
+# kill 的是本 port 的 healthz 回的 pid，而且 token 指紋對上本 state 目錄的 board-token，跟 open-board 同一規則；
+# pid 檔那支只在它就是 healthz 回的那支時才被殺，被別的程式重用時不殺。
 # 判讀跟 open-board 共用 health.py。舊版的單一 board.pid 沒有 port 可驗，只刪檔。
 stop_board() {
-  local port="${OPSX_BOARD_PORT:-8791}" pidfile legacy="$OPSX_STATE_DIR/board.pid" pid="" health err
+  local port="${OPSX_BOARD_PORT:-8791}" pidfile legacy="$OPSX_STATE_DIR/board.pid" pid="" health err tokf="$OPSX_STATE_DIR/board-token"
   pidfile="$OPSX_STATE_DIR/board-${port}.pid"
-  health="$("$OPSX_PY" -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port}/healthz")"
-  [ -f "$pidfile" ] || [ -f "$legacy" ] || [[ "$health" =~ ^[0-9]+$ ]] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
+  # 跟 open-board 的 alive 一樣比 token 指紋：同 port 上別的 state 目錄起的看板不是我們的
+  if [ -s "$tokf" ]; then
+    health="$("$OPSX_PY" -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port}/healthz" "$tokf")"
+  else
+    health="$("$OPSX_PY" -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port}/healthz")"
+    [[ ! "$health" =~ ^[0-9]+$ ]] || health=token-mismatch
+  fi
+  [ -f "$pidfile" ] || [ -f "$legacy" ] || [[ "$health" =~ ^[0-9]+$ ]] || [ "$health" = token-mismatch ] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
   [ ! -f "$pidfile" ] || pid="$(cat "$pidfile")"
-  if [[ "$health" =~ ^[0-9]+$ ]]; then
+  if [ "$health" = token-mismatch ]; then
+    say "stop --board: port ${port} 上的看板 server 不是這個 state 目錄起的（token 指紋對不上 ${tokf}），沒有 kill"
+    [ ! -f "$pidfile" ] || { rm -f "$pidfile"; say "stop --board: 只清 ${pidfile##*/}"; }
+  elif [[ "$health" =~ ^[0-9]+$ ]]; then
     [ -z "$pid" ] || [ "$pid" = "$health" ] || say "stop --board: pid 檔的 ${pid} 不是本 port 的看板 server，沒有 kill 它"
     # kill 失敗時分兩種：已經不在（kill 之前自己結束）照樣清 pid 檔；還在（沒有權限）留著 pid 檔，之後還找得到它
     if err="$(kill "$health" 2>&1)"; then say "stop --board: 看板 server pid ${health} 已 kill（${pidfile##*/}）"

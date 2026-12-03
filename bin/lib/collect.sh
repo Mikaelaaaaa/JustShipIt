@@ -211,7 +211,9 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
 
 FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
 
-# explore 的 split gate 每個 PR 寫一行 `- main change`（或 `- 主 change`），寫在不寫在 `拆法:` 底下都算；兩行以上要人看拆的理由
+# explore 的 split gate 在 `拆法:`（全形冒號也收）底下每個 PR 寫一行 `- main change`（或 `- 主 change`）；兩行以上要人看拆的理由。
+# 證據、問題這些欄位引用到同樣字樣的行不算
+SPLIT_HEAD = re.compile(r"^拆法[:：]")
 SPLIT_MAIN = re.compile(r"^\s*- (main|主) change ")
 # 邏輯表 ⚠ gate 在 `選項:` 底下逐項寫「<題號> … A … | B …」，題號後接空白、.、) 或 、
 OPTION_ITEM = re.compile(r"^\s*[0-9]+[\s.)、]")
@@ -226,7 +228,10 @@ def parse_gates(text):
         if m:
             key = m.group(1); cur[key] = m.group(2).strip()
             continue
-        if SPLIT_MAIN.match(line):
+        if SPLIT_HEAD.match(line):
+            key = "拆法"
+            continue
+        if key == "拆法" and SPLIT_MAIN.match(line):
             cur["main_changes"] += 1
         elif key == "選項" and OPTION_ITEM.match(line):
             cur["items"].append(line.strip())
@@ -647,7 +652,8 @@ for repo in repos:
         if not any(os.path.isdir(os.path.join(repo_paths[repo], "openspec", "changes", pr["name"], "subs")) for pr in prs): continue
         for m in s["mains"]:
             c = by_key.get((repo, m["slug"]))
-            if c and "session" not in c: c["session"] = "%s/%s" % (repo, s["feature"])
+            # 卡的 feature 已取了前一個 feature 時不歸這個 session，session 跟進度行才是同一個 feature
+            if c and "session" not in c and c["feature"]["feature"] == s["feature"]: c["session"] = "%s/%s" % (repo, s["feature"])
         sessions.append(s)
 # 不在任何 feature 底下（含沒有 workplan 或 workplan 讀不懂的 repo）：自成一個 feature，主 change 是卡自己
 for c in cards:

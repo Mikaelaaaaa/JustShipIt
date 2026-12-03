@@ -467,19 +467,22 @@ def main() -> int:
 
     # 一次同步一列，source 是 sync；customer 的提示是另一列，collect 只認 sync 那列
     rows = [("sync", tally.created, tally.summary())]
+    # sources.toml 壞了照樣先寫這次的 sync 列：卡已經建了，collect 的 last_sync 要算得到
+    broken = None
     try:
-        customer = has_customer(a.state)
+        if has_customer(a.state):
+            print("opsx sync: " + CUSTOMER_NOTICE)
+            rows.insert(0, ("customer", 0, CUSTOMER_NOTICE))
     except ValueError as e:
-        print("opsx sync: %s" % e, file=sys.stderr)
-        return 1
-    if customer:
-        print("opsx sync: " + CUSTOMER_NOTICE)
-        rows.insert(0, ("customer", 0, CUSTOMER_NOTICE))
+        broken = e
     for source, created, text in rows:
         p = log_sync_row(a.opsx_root, a.state, source, created, text)
         if p.returncode != 0:
             print("opsx sync: 寫 sync.log 失敗：%s" % p.stderr.strip(), file=sys.stderr)
             return 1
+    if broken is not None:
+        print("opsx sync: %s" % broken, file=sys.stderr)
+        return 1
     print("opsx sync: 新建 %d · 更新 %d · 沒變 %d · 錯誤 %d%s" % (
         tally.created, tally.updated, tally.unchanged, tally.errors, "（%s）" % tally.first_error if tally.first_error else ""))
     return 0

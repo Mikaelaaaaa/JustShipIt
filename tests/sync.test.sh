@@ -685,9 +685,11 @@ uf_row "" ab ab.md
 CS="$FX/cust-state"; mkdir -p "$CS"; printf 'customer = "acme"\n' > "$CS/sources.toml"
 assert_eq "$(python3 -I -c 'import pathlib, sys; sys.path.insert(0, sys.argv[1] + "/bin/lib"); import sync; print(sync.has_customer(pathlib.Path(sys.argv[2])))' "$OPSX_ROOT" "$CS")" True "讀得懂時照讀 customer"
 cp "$OPSX_STATE_DIR/sources.toml" "$FX/sources.bak"; printf 'customer = [\n' > "$OPSX_STATE_DIR/sources.toml"
+before="$(awk -F'\t' '$2=="sync"' "$LOG" | wc -l | tr -d ' ')"
 opsx sync --root "$ROOT" --source github >/dev/null 2>"$FX/bad-toml.err"; rc=$?
 cp "$FX/sources.bak" "$OPSX_STATE_DIR/sources.toml"
-[ "$rc" -ne 0 ] || fail "sources.toml 壞了要非零退出：$(cat "$FX/bad-toml.err")"
+assert_eq "$rc" 1 "sources.toml 壞了要退出 1：$(cat "$FX/bad-toml.err")"
+assert_eq "$(awk -F'\t' '$2=="sync"' "$LOG" | wc -l | tr -d ' ')" "$((before + 1))" "sources.toml 壞了也要先寫這次的 sync 列"
 assert_grep 'sources.toml TOML 壞了' "$FX/bad-toml.err"
 assert_not_grep 'Traceback' "$FX/bad-toml.err"
 

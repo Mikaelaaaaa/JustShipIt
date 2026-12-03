@@ -283,10 +283,13 @@ assert_file "$OPSX_STATE_DIR/board-$port11.pid"
 case "$out" in *"healthz 沒回應，沒有 kill pid $stray"*) ;; *) fail "空回應時 stop --board 要說 healthz 沒回應：$out";; esac
 kill "$hangup"; rm -f "$OPSX_STATE_DIR/board-$port11.pid"
 # --- stop --board 的身分判讀：healthz 回的 pid 跟 pid 檔不同時停回 healthz 的那支、pid 檔那支不殺；app 不是 opsx-board 都不殺 ---
+# token_fp 照本 state 目錄的 board-token 算；第四個參數給 other 時回別的 state 目錄的指紋
 cat > "$FX/fakehealth.py" <<'PY'
-import os, sys
+import hashlib, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
-body = ('{"ok": true, "app": "%s", "pid": %s}' % (sys.argv[2], os.getpid() if sys.argv[3] == "self" else sys.argv[3])).encode()
+token = "other" if sys.argv[4:] == ["other"] else open(os.path.join(os.environ["OPSX_STATE_DIR"], "board-token")).read().strip()
+fp = hashlib.sha256(token.encode()).hexdigest()[:12]
+body = ('{"ok": true, "app": "%s", "pid": %s, "token_fp": "%s"}' % (sys.argv[2], os.getpid() if sys.argv[3] == "self" else sys.argv[3], fp)).encode()
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -309,6 +312,14 @@ echo "$fake" > "$FX/kill-fake.pid"
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
 out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 沒有 pid 檔: $out"
 sleep 0.3; kill -0 "$fake" 2>/dev/null && fail "沒有 pid 檔、port 上有看板 server 時要 kill 它：$out"
+# 同 port 是別的 state 目錄起的看板（token 指紋對不上）：不 kill，說明
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board self other >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 指紋不符: $out"
+sleep 0.3; kill -0 "$fake" 2>/dev/null || fail "別的 state 目錄的看板不該被 kill：$out"
+case "$out" in *"不是這個 state 目錄起的"*) ;; *) fail "指紋不符要說明：$out";; esac
+kill "$fake"; sleep 0.3
 # kill 失敗、pid 已經不在：說在 kill 之前已經結束，刪 pid 檔，退出 0
 dead="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
 fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board "$dead" >/dev/null 2>&1 & echo $!)"

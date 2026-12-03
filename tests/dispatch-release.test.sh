@@ -223,9 +223,17 @@ gone_round "zsh 底下跑 vim" 0 "有人在用" zsh vim
 gone_round "login shell -bash" 1 "" -bash
 gone_round "沒有前景行程" 1 ""
 gone_round "fish 底下跑 python3" 0 "有人在用" fish python3
-export OPSX_TEST_PROCESS_INFO_ERR=pane_not_found
+export OPSX_TEST_PROCESS_INFO_ERR=server_error
 gone_round "process-info 失敗" 0 "讀不到前景行程" zsh
 grep '?? demo/c-gone' "$CLOG" | grep -qF '讀不到前景行程' || fail "process-info 失敗記 ??：$(cat "$CLOG")"
+# process-info 回 pane 不存在：pane 已經關了，不再關，直接記 pane_closed_at，那張卡之後可派
+export OPSX_TEST_PROCESS_INFO_ERR=pane_not_found
+printf '{"demo/c-gone":{"mode":"autopilot","agent":"claude","pane":"w1:p9","worktree":"%s/c-gone","released_at":"%s"}}' "$W" "$R_AT" > "$DISP"
+: > "$OPSX_FAKE_LOG"; : > "$CLOG"
+bash "$OPSX_ROOT/bin/opsx" coordinate > "$FX/coord.out" 2>&1 || fail "pane_not_found rc: $(cat "$FX/coord.out")"
+[ -n "$(field demo/c-gone pane_closed_at)" ] || fail "pane 不存在要記 pane_closed_at：$(cat "$DISP") $(cat "$CLOG")"
+assert_eq "$(grep -c '^pane close w1:p9$' "$OPSX_FAKE_LOG" || true)" 0 "pane 不存在不再關：$(cat "$OPSX_FAKE_LOG")"
+! grep '?? demo/c-gone' "$CLOG" | grep -qF '讀不到前景行程' || fail "pane 不存在不記 ??：$(cat "$CLOG")"
 unset OPSX_TEST_PROCESS_INFO_ERR OPSX_TEST_PROCESS_INFO
 unset OPSX_TEST_HERDR_AGENTS
 

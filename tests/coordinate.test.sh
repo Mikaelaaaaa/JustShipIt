@@ -3753,6 +3753,11 @@ rmdir "$AGD/decisions.tsv"
 printf '\xff\xfe\tbad\n' > "$AGD/decisions.tsv"
 ready_round '代決：讀不到（'
 grep -q '?? other-repo/a 代決清單讀不到' "$LOG" || fail "不是 UTF-8 也記 ??：$(cat "$LOG")"
+# 讀不到的錯誤訊息換了（這次是目錄）：同一個 head 不重送可以合併
+rm -f "$AGD/decisions.tsv"; mkdir "$AGD/decisions.tsv"
+: > "$OPSX_FAKE_LOG"; round || fail "讀不到換錯誤 rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[other-repo/a\] 可以合併')" 0 "讀不到的錯誤換了不重送：$(cat "$OPSX_FAKE_LOG")"
+rmdir "$AGD/decisions.tsv"
 rm -f "$AGD/decisions.tsv"
 ready_round '代決：無'
 grep -q '代決清單讀不到' "$LOG" && fail "讀得到時不記 ??：$(cat "$LOG")"

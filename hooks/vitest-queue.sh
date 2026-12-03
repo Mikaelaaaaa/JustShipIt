@@ -4,7 +4,8 @@
 # which waits for the machine-wide vitest lock before running it.
 # Only the shapes the dispatch allow list already lets through are rewritten (pnpm test, pnpm test:<script>, pnpm vitest, npx vitest,
 # optionally after TEST_DATABASE_URL=), and only with no shell metacharacters: the rewritten command is allowed as
-# `opsx …`, so wrapping anything wider would let it past the allow list.
+# `opsx …`, so wrapping anything wider would let it past the allow list. The rewritten call gets the Bash tool's
+# maximum timeout (600000 ms): waiting for the lock plus the run itself often outlasts the default two minutes.
 set -euo pipefail
 [ "${OPSX_VITEST_QUEUE:-}" = 1 ] || exit 0
 
@@ -19,6 +20,6 @@ printf '%s' "$INPUT" | jq --arg c "opsx vitest-queue $(printf '%q' "$COMMAND")" 
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
     permissionDecision: "allow",
-    updatedInput: (.tool_input | .command = $c)
+    updatedInput: (.tool_input | .command = $c | .timeout = 600000)
   }
 }'

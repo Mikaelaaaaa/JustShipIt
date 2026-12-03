@@ -486,10 +486,14 @@ register_source() { # <top> <name>
   if grep -qF "path = \"$top\"" "$f"; then say "init: sources.toml 已有 $name"; return; fi
   # 卡與 dispatch.json 都用 repo 名當鍵，同名的第二個位置登記進去，兩邊的卡會混在一起
   local other
+  # 同名條目的 path 是空白也算已有：印「有:<path>」，沒有同名印空字串
   other="$("$OPSX_PY" -I -c 'import sys, tomllib
 d = tomllib.load(open(sys.argv[1], "rb"))
-print(next((s.get("path", "") for s in d.get("source", []) if s.get("repo") == sys.argv[2]), ""))' "$f" "$name")" || die "init: 讀不懂 ${f}（上面是原因）"
-  if [ -n "$other" ]; then warn "init: sources.toml 已有同名的 ${name}，登記在 ${other}；這個位置 ${top} 不登記。要換位置先改 ${f}"; return; fi
+print(next(("有:" + s.get("path", "") for s in d.get("source", []) if s.get("repo") == sys.argv[2]), ""))' "$f" "$name")" || die "init: 讀不懂 ${f}（上面是原因）"
+  if [ -n "$other" ]; then
+    other="${other#有:}"
+    warn "init: sources.toml 已有同名的 ${name}，登記在 ${other:-（path 空白）}；這個位置 ${top} 不登記。要換位置先改 ${f}"; return
+  fi
   # Acmecorp-AI / Infrastructure 的 origin 是 GitHub 鏡像，MR 在名為 gitlab 的 remote；有它就以它為準
   url="$(git -C "$top" remote get-url gitlab 2>/dev/null || true)"
   [ -z "$url" ] && url="$(git -C "$top" remote get-url origin 2>/dev/null || true)"

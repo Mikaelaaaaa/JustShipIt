@@ -100,10 +100,10 @@ opsx_drive() {
         mr="$(printf '%s' "$mrj" | "$OPSX_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
         case "$mr" in
           ready)
-            # 跟看板的「可以合併」同一套判斷：卡還有擋的條件就寫第一個，不寫可以合併
-            blocker="$(printf '%s' "$mrj" | mr_card_blocker "$d" "$slug")"
+            # 跟看板的「可以合併」同一套判斷：卡還有擋的條件就寫第一個，不寫可以合併；查本身失敗時不當成沒擋
+            blocker="$(printf '%s' "$mrj" | mr_card_blocker "$d" "$slug")" || blocker="查不到擋的條件"
             say "drive: $slug MR 五條件全綠，${blocker:-可以合併}，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "${blocker:-可以合併}"
-            DRIVE_ENDED="可以合併"; coordinate_kick "$slug"; return 0 ;;
+            DRIVE_ENDED="${blocker:-可以合併}"; coordinate_kick "$slug"; return 0 ;;
           none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; drive_sleep "$poll"; settled=0 ;;
           *)     say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI

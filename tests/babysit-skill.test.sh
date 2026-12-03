@@ -374,7 +374,12 @@ assert_fixed 'Before classifying, and before looking for the `ci-log-<pipeline-i
 # Scenario：補丁的 owning MR 已合併；已合併就停
 assert_not_fixed 'when the PR is already merged, stop: do not push' "$FX/b5"
 assert_not_fixed 'when the PR is already merged, stop: run no rule and do not push' "$FX/b5"
-assert_fixed 'when the PR is already merged, push anyway and open a new MR by step 4 of `../pr/SKILL.md` with `--title`, its URL written as the first line under `## MR`' "$FX/b5"
+# 合併後又推上來的 commit 開 gate 問，不自動開新 MR（D86）
+assert_fixed 'Before each push and again right after it, query the PR state once; when the PR is already merged, closed or locked before the push, do not push: write step 4'"'"'s gate and stop; when it merged in between, write the same gate for the pushed commits.' "$FX/b5"
+assert_not_fixed 'push anyway and open a new MR' "$SK"
+assert_fixed 'do not open a new MR on your own: write a `type: decision` gate that names the MR, its state and those commits (`git log --oneline <MR head sha>..HEAD`) and asks whether to open a new MR for them or leave them, and stop.' "$SK"
+# 沒有 upstream 推送失敗時，跟 pr 同一句不帶 -u 的退路（D84）
+assert_fixed 'When it fails because it cannot write `.git/config` (`could not lock config file` or `Operation not permitted`), run `git push <remote> <branch>` once without `-u` and go on by its exit code; any other error is a failed push.' "$FX/b5"
 assert_fixed 'Then, only when the first line under `## MR` is an open MR, run step 4b of `../pr/SKILL.md`' "$FX/b5"
 # Scenario：推送前檢查紅了推不推（Examples 每一列）
 assert_fixed 'and list the type errors main also has in the reply' "$FX/b5"

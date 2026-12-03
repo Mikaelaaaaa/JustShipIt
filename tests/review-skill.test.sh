@@ -353,7 +353,9 @@ assert_fixed 'For a card whose PR has `mr: none`, 範圍內 = the finding falls 
 # Scenario：找不到靜態守門；沒有輪次標題的 report.md
 assert_fixed 'Step 0 never creates or writes report.md.' "$STEP0"
 assert_not_fixed 'under `## 測試` in report.md' "$STEP0"
-assert_fixed 'A report.md whose first line is not `# Review · <slug> · 第 <N> 輪` counts as round 0: this run rewrites it from the template and keeps its `## MR` section.' "$STEP0"
+assert_fixed 'A report.md whose first line is not `# Review · <slug> · 第 <N> 輪` counts as round 0: this run rewrites it from the template and keeps its `## MR` section, its `## 邏輯表` line and its unfinished `### 待修（範圍內）` items, as Step 5 says.' "$STEP0"
+# 從模板重寫時保留清單含 ## MR、## 邏輯表、### 待修（範圍內）（D87）
+assert_fixed 'It also keeps the line under `## 邏輯表` (the map, failure or `skip：` line Step 1b wrote) and every item under `### 待修（範圍內）` whose `R` task in tasks.md is still unchecked' "$SK"
 # Scenario：CI 偵測的邊界（Examples 每一列）
 assert_fixed 'A GitLab primary has CI when the repo has a committed `.gitlab-ci.yml`, one `git ls-files` lists; a file only in the working tree is no CI;' "$FX/noci"
 assert_fixed 'a GitHub primary has CI when `.github/workflows/` itself holds a `.yml` or `.yaml` file; one in a subdirectory of it does not count' "$FX/noci"

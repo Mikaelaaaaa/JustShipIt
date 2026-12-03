@@ -185,8 +185,10 @@ assert_not_fixed '-F json' "$OPSX_ROOT/skills/babysit/SKILL.md"
 # Scenario：要開 MR 的 mr: none 卡；push 後才刪
 assert_fixed '刪掉 workplan 這個 PR 的 `mr: none` line before the step 4 push' "$FX/s1b"
 assert_not_fixed 'in the same run, 刪掉' "$FX/s1b"
-# Scenario：MR 狀態決定更新或開新（Examples 每一列）
-assert_fixed 'When report.md already has an MR URL, read the MR'"'"'s state again right before the push, as Where you are says: `opened` pushes and updates the description by step 4b; `merged`, `closed` or `locked` opens a new MR by step 4 with `--title`; a state that cannot be read stops without pushing.' "$FX/s4"
+# Scenario：MR 狀態決定更新或開新（Examples 每一列）；closed／locked 是人關的，開 gate 問，不自動開新 MR（D85）
+assert_fixed 'When report.md already has an MR URL, read the MR'"'"'s state again right before the push, as Where you are says: `opened` pushes and updates the description by step 4b; `merged` opens a new MR by step 4 with `--title`; `closed` or `locked` writes the gate Where you are names and stops without pushing; a state that cannot be read stops without pushing.' "$FX/s4"
+assert_fixed 'If it is closed or locked (`CLOSED`, `closed` or `locked`), someone closed it on purpose: push nothing and open no MR; write a `type: decision` gate that names the MR and its state and asks whether to reopen it or open a new MR, and stop.' "$SK"
+assert_not_fixed '`merged`, `closed` or `locked` opens a new MR' "$SK"
 # Scenario：表對上 HEAD、沒有未標記項；表對上 HEAD、有一條沒標記
 assert_fixed 'the way `../babysit/SKILL.md` step 1 does: with none, push; with one, run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 and, when it opens a gate, stop without pushing.' "$FX/s4"
 assert_fixed 'the same unmarked-item check as step 4 before it' "$STEP"

@@ -156,6 +156,13 @@ stuck_memo; cards "[$(c1 ',"mr":'"$MQ")]"
 expect_still "MR 快取帶 error"
 assert_eq "$(count '^opsx relaunch c1')" 0 "MR 查不到不 relaunch：$(cat "$OPSX_FAKE_LOG")"
 grep 'demo/c1' "$LOG" | grep -qF 'MR 狀態查不到' || fail "log 要記 MR 狀態查不到：$(cat "$LOG")"
+# 連續查不到滿 REDISPATCH_MINUTES：通知人一次，再一輪不重送，卡照舊不重開
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); m["_mr_unknown"]["demo/c1"]=sys.argv[2]; json.dump(m,open(sys.argv[1],"w"))' "$MEMO" "$(ago 11)"
+: > "$OPSX_FAKE_LOG"; round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^notification show \[demo/c1\]' "$OPSX_FAKE_LOG")" 1 "連續查不到要通知一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx relaunch c1')" 0 "通知後照舊不 relaunch"
+: > "$OPSX_FAKE_LOG"; round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^notification show \[demo/c1\]' "$OPSX_FAKE_LOG")" 0 "同一個原因不重複通知：$(cat "$OPSX_FAKE_LOG")"
 MO='{"url":"https://forge.example/mr/1","head_sha":"abc1234def","state":"open","error":null,"merged_at":null}'
 stuck_memo; cards "[$(c1 ',"mr":'"$MO")]"
 expect_still "MR 快取沒有 stuck 欄位"

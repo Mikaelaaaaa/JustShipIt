@@ -97,8 +97,10 @@ st_mr_url() {
   [ -f "$1/report.md" ] || return 0
   IFS= read -r -d '' c < "$1/report.md" || true # -d '' 讀到檔尾一定回 1，呼叫端多半是 set -e
   c=$'\n'"${c//$'\r'/}"
-  case "$c" in *$'\n''## MR'$'\n'*) ;; *) return 0 ;; esac
-  c="${c#*$'\n''## MR'$'\n'}"
+  # 標題行尾端的空白跟 mr_update_url 一樣容許
+  local head=$'\n''## MR[[:blank:]]*'$'\n'
+  [[ $c =~ $head ]] || return 0
+  c="${c#*"${BASH_REMATCH[0]}"}"
   c="${c%%$'\n''## '*}"
   [[ $c =~ $re ]] && printf '%s\n' "${BASH_REMATCH[0]}"
   return 0

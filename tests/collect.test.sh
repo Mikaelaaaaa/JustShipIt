@@ -644,6 +644,8 @@ gcard sp-full "$SPLIT_Q"'拆法：\n- main change a\n- main change b\n選項: �
 gcard sp-zh   "$SPLIT_Q"'拆法:\n- 主 change a\n- 主 change b\n選項: 照這樣拆 | 改拆法\n'
 gcard sp-bare "$SPLIT_Q"'選項: 照這樣拆 | 改拆法\n- main change a\n- main change b\n'
 gcard sp-one  "$SPLIT_Q"'拆法:\n- main change a\n選項: 照這樣拆 | 改拆法\n'
+# 證據、問題引用到「- main change」的行不算主 change
+gcard sp-quote "$SPLIT_Q"'證據: 上一輪寫了\n- main change x\n- main change y\n拆法:\n- main change a\n選項: 照這樣拆 | 改拆法\n'
 # 逐項選項的編號寫法：數字開頭加空白、.、)、、都收；字母編號與清單符號不收
 gcard t-optnum '## g1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 逐項\n1 刪除分支\n1. 刪除分支\n1) 刪除分支\n1、刪除分支\nA. 刪除分支\n- 刪除分支\n'
 # 邏輯表 ⚠ gate：`選項:` 底下以題號開頭的逐項選項行進 waiting.items，讓 gaterule 比對被選那一項
@@ -657,8 +659,9 @@ assert_eq "$(q "$(card "$J" r6 t-split1)" waiting.recommended)" 照這個拆法 
 assert_eq "$(q "$(card "$J" r6 sp-half)" waiting.recommended)" null "「拆法:」底下兩行 main change 沒有建議"
 assert_eq "$(q "$(card "$J" r6 sp-full)" waiting.recommended)" null "「拆法：」全形冒號也算"
 assert_eq "$(q "$(card "$J" r6 sp-zh)" waiting.recommended)" null "「- 主 change」也算"
-assert_eq "$(q "$(card "$J" r6 sp-bare)" waiting.recommended)" null "不在拆法底下的 main change 也算"
+assert_eq "$(q "$(card "$J" r6 sp-bare)" waiting.recommended)" 照這樣拆 "不在拆法底下的 main change 不算"
 assert_eq "$(q "$(card "$J" r6 sp-one)" waiting.recommended)" 照這樣拆 "只有一個主 change，建議留著"
+assert_eq "$(q "$(card "$J" r6 sp-quote)" waiting.recommended)" 照這樣拆 "證據欄引用的 main change 不算，拆法底下只有一條"
 assert_eq "$(q "$(card "$J" r6 t-optnum)" waiting.items)" '["1 刪除分支", "1. 刪除分支", "1) 刪除分支", "1、刪除分支"]' "數字加空白、.、)、、收；A. 與 - 不收"
 w() { q "$(card "$J" r6 "$1")" "waiting.$2"; }
 assert_eq "$(w t-auth type)" 等待授權 "authorization 是授權"

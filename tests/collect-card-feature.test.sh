@@ -95,6 +95,27 @@ features:
           - name: dup
             status: pending
 EOF
+# 卡 dd 先在 feature fa（PR aa 沒有 subs/），又是 feature fb2 的 PR（有 subs/）：feature 與 session 要是同一個
+mkdir -p "$ROOT/v/.git"
+base "$ROOT/v/openspec/changes/dd" dd; mkdir -p "$ROOT/v/openspec/changes/dd/subs/s1"
+base "$ROOT/v/openspec/changes/aa" aa
+cat > "$ROOT/v/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: fa
+    prs:
+      - name: aa
+        status: pending
+        changes:
+          - name: dd
+            status: pending
+  - name: fb2
+    prs:
+      - name: dd
+        status: pending
+        changes:
+          - name: s1
+            status: pending
+EOF
 # workplan 讀不懂的 repo
 base "$ROOT/w/openspec/changes/c2" c2
 printf 'features: oops\n' > "$ROOT/w/openspec/workplan.yaml"
@@ -117,13 +138,18 @@ print(" ".join("%s=%s" % (s, [c for c in d["cards"] if c["repo"]=="r" and c["slu
 
 # session 行照舊收 fb，計數跟卡上的摘要同一個值
 assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys
-print(" ".join("%s %s/%s %s/%s" % (s["feature"], s["main_done"], s["main_total"], s["sub_done"], s["sub_total"]) for s in json.load(sys.stdin)["sessions"]))')" "fb 1/2 1/3" "sessions[] 只收有 subs/ 的 feature"
+print(" ".join("%s %s/%s %s/%s" % (s["feature"], s["main_done"], s["main_total"], s["sub_done"], s["sub_total"]) for s in json.load(sys.stdin)["sessions"] if s["repo"] == "r"))')" "fb 1/2 1/3" "sessions[] 只收有 subs/ 的 feature"
 
 # Scenario 一張卡只對一個 feature
 assert_eq "$(summary "$J" r dup)" "f1 0/1 0/0 dup explore" "同時在兩個 feature 取先出現的"
 assert_eq "$(errors_about "$J" /r/openspec/workplan.yaml dup)" 1 "errors 一筆說 dup 同時在兩個 feature：$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["errors"])')"
 assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys
 print([e["message"] for e in json.load(sys.stdin)["errors"] if "dup" in e["message"]][0])' | grep -c 'f1.*f2')" 1 "那筆 errors 指名 f1 與 f2"
+
+# 先出現的 feature 沒有子殼、後一個有：卡的 feature 取 fa，session 也不歸 fb2
+assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys
+c=[c for c in json.load(sys.stdin)["cards"] if c["repo"]=="v" and c["slug"]=="dd"][0]
+print(c["feature"]["feature"], c.get("session", "none"))')" "fa none" "feature 與 session 取同一個 feature"
 
 # Scenario workplan 讀不懂時卡照舊列出
 assert_eq "$(summary "$J" w c2)" "c2 0/1 0/0 c2 explore" "workplan 讀不懂：卡照舊列出、自成一個 feature"

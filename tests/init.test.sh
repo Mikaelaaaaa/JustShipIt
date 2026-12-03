@@ -149,6 +149,13 @@ assert_not_grep "path = \"$DB\"" "$OPSX_STATE_DIR/sources.toml"
 assert_grep "$DA" "$FX/dup.err"
 out="$(cd "$DA" && opsx init 2>&1)" || fail "a/dupname 重跑 init 失敗：$out"
 case "$out" in *"init: sources.toml 已有 dupname"*) ;; *) fail "同一個路徑重跑要說已有：$out" ;; esac
+# 同名條目的 path 是空白：也當作已有，第二個位置被拒並說明
+printf '\n[[source]]\nkind = "github"\nrepo = "blankpath"\nproject = "x/blankpath"\npath = ""\n' >> "$OPSX_STATE_DIR/sources.toml"
+BP="$(mk_repo c/blankpath https://github.com/x/blankpath.git)"
+out="$(cd "$BP" && opsx init 2>"$FX/blank.err")" || fail "c/blankpath init 失敗：$out $(cat "$FX/blank.err")"
+assert_eq "$(grep -c 'repo = "blankpath"' "$OPSX_STATE_DIR/sources.toml")" 1 "path 空白的同名不再登記第二筆"
+assert_not_grep "path = \"$BP\"" "$OPSX_STATE_DIR/sources.toml"
+assert_grep 'path 空白' "$FX/blank.err"
 
 # --- git 身分：拿不到分支尾巴的名字時警告，init 照樣完成；有 user.name 時不警告 ---
 NI="$(mk_repo noident)"; git -C "$NI" config --unset user.name

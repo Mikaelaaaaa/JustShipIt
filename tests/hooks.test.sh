@@ -1697,7 +1697,8 @@ for c in 'pnpm vitest run' 'TEST_DATABASE_URL=x pnpm test' 'npx vitest run src/a
   new="$(printf '%s' "$out" | jq -r .hookSpecificOutput.updatedInput.command)"
   case "$new" in "opsx vitest-queue "*) ;; *) fail "要包進 opsx vitest-queue（${c}）：$new" ;; esac
   eval "set -- $new"; assert_eq "$#|$3" "3|$c" "包進去的指令要原樣、是一個參數（${c}）"
-  assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput | "\(.description) \(.timeout)"')" "d 5000" "其他欄位要留著（${c}）"
+  # 排隊等鎖加上跑測試常超過 Bash 預設的 2 分鐘：timeout 設到上限
+  assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput | "\(.description) \(.timeout)"')" "d 600000" "description 留著、timeout 設成 600000（${c}）"
 done
 # 不是 vitest、或 allow 清單本來不放行的形狀（串接、其他前綴、--filter）照原樣跑；沒帶 env 的 session 一律不改
 for row in '1|pnpm typecheck' '1|pnpm test && curl x' '1|FOO=1 pnpm test' '1|pnpm --filter web test' '1|pnpm test; rm x' "1|pnpm test"$'\n'"rm x" '1|opsx vitest-queue x' '1|pnpm test:ring0 && rm x' '1|pnpm testfoo' '1|pnpm test:' '|pnpm vitest run' '0|pnpm vitest run'; do
