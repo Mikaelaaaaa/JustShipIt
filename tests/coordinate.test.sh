@@ -1614,6 +1614,14 @@ printf 'ok\n' > "$AR"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "訊息不見了就恢復"
 
+# 週上限的重置日已過（重置後才第一次看到）：已重置，不暫停，照派
+rm -f "$MEMO"
+python3 -I -c 'import datetime; d = datetime.datetime.now() - datetime.timedelta(days=1); print("You’ve hit your weekly limit · resets %s %d at 9am" % (["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.month - 1], d.day))' > "$AR"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "重置日已過照派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "重置日已過不記暫停"
+printf 'ok\n' > "$AR"
+
 # working 的 agent 不讀畫面
 rm -f "$MEMO"
 printf '%s\n' "$LIMIT_MSG" > "$AR"
@@ -1656,6 +1664,9 @@ cases = [
     ("You’ve hit your weekly limit · resets Nov 21 at 9:30am", at(18, 15), (True, at(21, 9, 30))),
     ("You've hit your weekly limit · resets Jan 2 at 11pm", datetime.datetime(2026, 12, 30, 15, tzinfo=tz),
      (True, datetime.datetime(2027, 1, 2, 23, tzinfo=tz))),
+    # 重置時刻已過、在半年內：已重置，照畫面上的日期回傳，不算成明年
+    ("You've hit your weekly limit · resets Nov 21 at 11pm", at(22, 9), (True, at(21, 23))),
+    ("You've hit your weekly limit · resets Nov 18 at 9am", at(18, 15), (True, at(18, 9))),
     ("You've hit your weekly limit · resets soon", at(18, 15), (True, None)),
     ("Usage limit reached · limit resets 7pm", at(18, 15), (True, at(18, 19))),
     ("`You've hit your weekly limit · resets Nov 21 at 11pm`", at(18, 15), (False, None)),

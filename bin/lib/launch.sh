@@ -52,10 +52,11 @@ try:
 except FileNotFoundError: queue=[]
 except tomllib.TOMLDecodeError as e: raise SystemExit(f"{cfg}: TOML 壞了：{e}") from e
 if not isinstance(queue,list) or not all(isinstance(r,str) for r in queue): raise SystemExit(f"{cfg}: vitest_queue_repos 要是 repo 名字的清單，拿到 {queue!r}")
-if repo in queue: env["OPSX_VITEST_QUEUE"]="1"
 if os.environ["OPSX_MODE"]=="interactive":
     safefile.write_atomic(sys.argv[1], json.dumps({"env":env,"permissions":{"additionalDirectories":dirs}},indent=2))
     sys.exit(0)
+# 排隊改寫的是 allow 清單放行的形狀；互動卡沒有這份清單，pnpm test 照舊跳權限框，不排隊
+if repo in queue: env["OPSX_VITEST_QUEUE"]="1"
 allow=["Read","Edit","Write","Glob","Grep","Bash(git status:*)","Bash(git diff:*)","Bash(git log:*)","Bash(git add:*)","Bash(git commit:*)","Bash(git checkout:*)","Bash(git worktree:*)",
        "Bash(pnpm test:*)","Bash(pnpm vitest:*)","Bash(TEST_DATABASE_URL=* pnpm vitest:*)","Bash(TEST_DATABASE_URL=* pnpm test:*)","Bash(pnpm build:*)","Bash(pnpm lint:*)","Bash(pnpm typecheck:*)","Bash(npx vitest:*)","Bash(pytest:*)","Bash(uv run:*)","Bash(ruff:*)","Bash(go test:*)",
        "Bash(openspec:*)","Bash(opsx:*)","Bash(ls:*)","Bash(cat:*)","Bash(grep:*)","Bash(rg:*)","Bash(find:*)","Bash(node:*)","Bash(python3:*)",
@@ -93,7 +94,8 @@ settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirector
 # glab 是 Go，沙盒內驗不過 TLS 憑證（gh 撞過 x509 -26276），放沙盒外跑，能不能跑仍由 allow 與 grant hook 決定
 # 卡層授權（受保護位置這張卡的 grants）准了 push／mr 也要開：准了卻連不到主機等於沒准。範圍跟 repo 層一樣只開主要 remote 一台。
 # 授權是開 pane 時讀的，pane 開著時才給或撤回的卡層授權要重開 pane 才生效
-card_grants=authz.load(sd).get(f"{repo}/{os.environ['OPSX_NAME']}",{}).get("grants",[])
+card=authz.load(sd).get(f"{repo}/{os.environ['OPSX_NAME']}",{})
+card_grants=card.get("grants",[])+card.get("once",[])
 forge=bool(g.get("push") or g.get("mr")) or "push" in card_grants or "mr" in card_grants
 host=remote_host(os.path.dirname(sys.argv[2])) if forge else None
 # opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外；能不能跑由 grant hook 判

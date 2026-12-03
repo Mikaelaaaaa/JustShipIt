@@ -606,6 +606,20 @@ printf 'kill -TERM "$(jq -r %s %s)"\n' "'.\"Acmecorp-CS/retry-backoff\".drive_pi
 out="$(OPSX_TEST_ON_WAIT="$FX/on_wait_kill.sh" opsx drive retry-backoff 2>&1)"; rc=$?
 assert_eq "$rc" 143 "被 TERM 的 drive 以 143 結束: $out"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), .drive_ended] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null 人手動停" "kill 後的條目: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+# 睡在等待裡被 kill 也要馬上結束：不等 sleep 睡完，drive_pid 清掉，新的 drive 起得來（R6.2）
+reset_apply; printf 'boom\n' > "$FX/perr"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+# 假 sleep 記下自己進了等待再換成真的 sleep，測試知道 drive 睡著了才 kill
+mkdir -p "$FX/realsleep"; rm -f "$FX/sleeping.mark"
+printf '#!/usr/bin/env bash\n: > "%s"\nexec /bin/sleep "$@"\n' "$FX/sleeping.mark" > "$FX/realsleep/sleep"; chmod +x "$FX/realsleep/sleep"
+PATH="$FX/realsleep:$PATH" OPSX_DRIVE_POLL=60 opsx drive retry-backoff > "$FX/sleeping.out" 2>&1 &
+for _ in $(seq 1 100); do [ -f "$FX/sleeping.mark" ] && break; sleep 0.1; done
+[ -f "$FX/sleeping.mark" ] || fail "drive 沒睡進等待: $(cat "$FX/sleeping.out")"
+dpid="$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid' "$OPSX_STATE_DIR/dispatch.json")"
+kill -TERM "$dpid"
+for _ in $(seq 1 50); do kill -0 "$dpid" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$dpid" 2>/dev/null && { kill -KILL "$dpid"; fail "睡在等待裡的 drive 被 TERM 後 5 秒內要結束"; }
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), .drive_ended] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null 人手動停" "睡著時被 kill 的條目: $(cat "$OPSX_STATE_DIR/dispatch.json")"
 # 跑滿輪數結束不是刻意收工：不記 drive_ended，協調者照補
 reset_apply; printf 'boom\n' > "$FX/perr"
 printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"

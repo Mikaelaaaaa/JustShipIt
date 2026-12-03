@@ -220,8 +220,9 @@ out="$(opsx answer bt --sub as --gate g1 選 A 2>&1)"; assert_eq "$?" 0 "sub 代
 assert_grep '^agent prompt p \[bt/as\] 選 A$' "$OPSX_FAKE_LOG"
 
 # 卡級 / 這次的授權記在主 change 的條目（受保護位置）；子 change 沒有自己的條目，dispatch.json 不寫授權
+# （codex 的卡：push 授權不 relaunch，這段只看授權記在哪；relaunch 見 relaunch.test.sh）
 chmod -R u+w "$PD" 2>/dev/null; rm -rf "$PD"
-subgates; printf '{"Acmecorp-AI/bt":{"mode":"autopilot","pane":"p5","agent":"claude","grants":[],"herdr_name":"fb"}}' > "$OPSX_STATE_DIR/dispatch.json"
+subgates; printf '{"Acmecorp-AI/bt":{"mode":"autopilot","pane":"p5","agent":"codex","grants":[],"herdr_name":"fb"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(opsx answer bt --sub as --gate g2 --grant card 允許 2>&1)"; assert_eq "$?" 0 "sub card: $out"
 assert_eq "$(jq -c '."Acmecorp-AI/bt".grants' "$PD/authz.json")" '["push"]'
 assert_eq "$(jq -c '."Acmecorp-AI/bt".once // []' "$PD/authz.json")" '[]' "card 不該寫進 once"

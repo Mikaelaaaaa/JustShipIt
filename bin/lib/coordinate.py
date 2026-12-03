@@ -221,7 +221,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
+        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -858,8 +858,10 @@ class Round:
             if kind == "auto_continue" or (kind == "login_changed" and not revivable(c["dispatch"])):
                 self.auto_stopped.append(c)
             if kind == "usage_limit":
-                hits.append(pane)
                 resets_at = parse_usage_limit(out, self.now)[1]
+                if resets_at and resets_at <= self.now:
+                    continue   # 畫面上的重置時刻已過：上限已重置，留在畫面上的是舊訊息
+                hits.append(pane)
                 if resets_at:
                     times.append(resets_at)
         return hits, max(times) if times else None
@@ -1698,6 +1700,11 @@ class Round:
         """這張卡或 session 現在不能再派：上次 opsx dispatch 失敗還不滿 REDISPATCH_MINUTES 回失敗時刻，
         累計失敗已到 REVIVE_LIMIT 次回「派了 n 次都失敗」（等人處理）；都不是回 None。"""
         n = self.memo["_dispatch_fails"].get(key, 0)
+        # 條目的 started_at 跟最後一次失敗時不同：人在看板重派過，失敗紀錄不再算數
+        starts = self.memo["_fail_start"]
+        if key in starts and (self.dispatch_file.get(key) or {}).get("started_at") != starts[key]:
+            self.dispatch_ok(key)
+            return None
         if n >= REVIVE_LIMIT:
             return "派了 %d 次都失敗" % n
         failed = self.memo["_redispatch_failed"].get(key)
@@ -1716,6 +1723,7 @@ class Round:
         n = self.memo["_dispatch_fails"].get(key, 0) + 1
         self.memo["_dispatch_fails"][key] = n
         self.memo["_redispatch_failed"][key] = self.now.isoformat(timespec="seconds")
+        self.memo["_fail_start"][key] = (self.dispatch_file.get(key) or {}).get("started_at")
         self.failed_now.add(key)
         self.log("?? %s %s：%s" % (key, title, one_line(err)[:200]))
         if n >= REVIVE_LIMIT:
@@ -1727,6 +1735,7 @@ class Round:
     def dispatch_ok(self, key):
         self.memo["_redispatch_failed"].pop(key, None)
         self.memo["_dispatch_fails"].pop(key, None)
+        self.memo["_fail_start"].pop(key, None)
 
     def ready(self, c, top):
         """現在就能派的卡，照 dispatch_new 的規則：待指派裡有 tasks.md 的卡，或協調者停、等重派與 gate 已答的 parked 卡（收件匣也算、沒有 tasks.md 也算，
@@ -2000,7 +2009,7 @@ def read_positive(path, default):
 def parse_usage_limit(text, now):
     """畫面文字裡有沒有用量上限訊息，以及它說的重置時刻：(有沒有, 時刻或 None)。
     訊息只寫時刻（7pm），沒有日期：取 now 之後的下一個該時刻。週上限帶月日（resets Nov 21 at 11pm）：照那天算，
-    日期已在 now 之前是明年的。多個時刻取最晚的。
+    早於 now 半年內的照原日期回傳（已重置），更早的是明年的。多個時刻取最晚的。
     畫面停在 Automatic continue stopped（auto_continue_stopped）：那個 pane 已經不在等重置，不算。
     跟送「繼續」用同一個判斷，pane 不是暫停就是收到繼續。"""
     if auto_continue_stopped(text) or not usage_limit_shown(text):
@@ -2017,7 +2026,8 @@ def parse_usage_limit(text, now):
         try:
             at = now.replace(month=MONTHS.index(month.lower()) + 1, day=int(day), hour=int(hour) % 12 + (12 if ampm.lower() == "pm" else 0),
                              minute=int(minute or 0), second=0, microsecond=0)
-            times.append(at if at > now else at.replace(year=now.year + 1))
+            # 早於 now 半年內是已經重置過（重置後才看到這行）；更早的是跨年，指明年那天
+            times.append(at if at > now - datetime.timedelta(days=183) else at.replace(year=now.year + 1))
         except ValueError:   # Feb 30 這類不存在的日期，或明年沒有的 Feb 29
             continue
     return True, max(times) if times else None

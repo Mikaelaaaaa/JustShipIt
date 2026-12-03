@@ -43,6 +43,20 @@ reset; printf '{"port": 12' > "$CHAN"; lost "連線檔內容被截斷"
 reset; printf '\377\376{"port": 1}' > "$CHAN"; lost "連線檔是非 UTF-8 位元組"
 assert_not_grep 'Traceback' "$FX/err"
 reset; printf '{"port": 1}' > "$CHAN"; lost "連線檔缺 token"
+# port 不是 1 到 65535 的整數、token 不是字串：照樣當成對不到，不帶 traceback（R6.1）
+badconn() { # <連線檔內容> <說明>
+  reset; printf '%s' "$1" > "$CHAN"; lost "$2"
+  assert_not_grep 'Traceback' "$FX/err"
+}
+badconn '{"port": "abc", "token": "t"}' "port 是字串"
+badconn '{"port": 99999, "token": "t"}' "port 超出範圍"
+badconn '{"port": -1, "token": "t"}' "port 是負數"
+badconn '{"port": 0, "token": "t"}' "port 是 0"
+badconn '{"port": 1.5, "token": "t"}' "port 是小數"
+badconn '{"port": true, "token": "t"}' "port 是 true"
+badconn '{"port": null, "token": "t"}' "port 是 null"
+badconn '{"port": 1, "token": 7}' "token 是數字"
+badconn '[1, 2]' "連線檔是陣列"
 # 桌面錯誤也發不出去：退出 1，呼叫者下次再試
 printf 'boom\n' > "$FX/nerr"
 reset; rm -f "$CHAN"; got="$(OPSX_TEST_NOTIFY_ERR="$FX/nerr" say '[c] 停住')"; rc=$?

@@ -967,7 +967,8 @@ sd() { run_hook security-guard.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 out="$(sd 'cd /private/tmp/claude-502/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
 out="$(sd 'cd .claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
 out="$(sd 'cd claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
-out="$(sd 'git -C claude-wt commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
+CWT="$(mk_repo claude-wt)"
+out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
 out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
 # 署名寫法 → 擋（舊版擋得到的都要擋得到）
@@ -1690,7 +1691,7 @@ rm -f "$OPSX_STATE_DIR/dispatch.json"
 
 # --- vitest 排隊：OPSX_VITEST_QUEUE=1 的 session，allow 清單本來就放行的 vitest 指令改寫成 opsx vitest-queue ---
 vq() { printf '%s' "$(j "$R" Bash "{\"command\":$(printf '%s' "$2" | jq -Rs .),\"description\":\"d\",\"timeout\":5000}")" | OPSX_VITEST_QUEUE="$1" bash "$H/vitest-queue.sh"; }
-for c in 'pnpm vitest run' 'TEST_DATABASE_URL=x pnpm test' 'npx vitest run src/a.test.ts' 'pnpm test -- -t "name x"'; do
+for c in 'pnpm vitest run' 'TEST_DATABASE_URL=x pnpm test' 'npx vitest run src/a.test.ts' 'pnpm test -- -t "name x"' 'pnpm test:ring0' 'pnpm test:merge-gate --x' 'TEST_DATABASE_URL=x pnpm test:ring3'; do
   out="$(vq 1 "$c")" || fail "vitest-queue.sh 退出非零（${c}）"
   assert_eq "$(printf '%s' "$out" | jq -r .hookSpecificOutput.permissionDecision)" allow "改寫要放行（${c}）"
   new="$(printf '%s' "$out" | jq -r .hookSpecificOutput.updatedInput.command)"
@@ -1699,7 +1700,7 @@ for c in 'pnpm vitest run' 'TEST_DATABASE_URL=x pnpm test' 'npx vitest run src/a
   assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput | "\(.description) \(.timeout)"')" "d 5000" "其他欄位要留著（${c}）"
 done
 # 不是 vitest、或 allow 清單本來不放行的形狀（串接、其他前綴、--filter）照原樣跑；沒帶 env 的 session 一律不改
-for row in '1|pnpm typecheck' '1|pnpm test && curl x' '1|FOO=1 pnpm test' '1|pnpm --filter web test' '1|pnpm test; rm x' "1|pnpm test"$'\n'"rm x" '1|opsx vitest-queue x' '|pnpm vitest run' '0|pnpm vitest run'; do
+for row in '1|pnpm typecheck' '1|pnpm test && curl x' '1|FOO=1 pnpm test' '1|pnpm --filter web test' '1|pnpm test; rm x' "1|pnpm test"$'\n'"rm x" '1|opsx vitest-queue x' '1|pnpm test:ring0 && rm x' '1|pnpm testfoo' '1|pnpm test:' '|pnpm vitest run' '0|pnpm vitest run'; do
   out="$(vq "${row%%|*}" "${row#*|}")" || fail "vitest-queue.sh 退出非零（${row}）"
   assert_eq "$out" "" "不改寫（${row}）"
 done

@@ -12,7 +12,8 @@ done
 for c in "git -C '/tmp/a b' push -f origin feat" 'git -C "/tmp/a b" push origin main' 'git push -o "merge_request.title=A & B" --force origin feat' '"git" push --force origin feat' 'g\it push -f origin feat' 'git push origin feat 2>&1 --force' 'git push 2>&1 --force origin feat' 'git push origin feat >/dev/null 2>&1 -f' 'bash -c "git push -f origin feat"'; do
   out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "guard 要擋（${c}）"
 done
-for c in 'git -C /tmp/r push origin feat/x' 'git -C claude-wt commit -m "fix: clean"' 'git -C /tmp/r log --oneline' 'echo "git -C x push origin main"' 'git push gitlab feat/x-main' 'git push origin feat && rm -f x' 'git commit -m "git push -f origin main" && git push origin feat'; do
+CWT="$(mk_repo claude-wt)"; git -C "$CWT" checkout -q -b feat/x
+for c in "git -C $CWT push origin feat/x" "git -C $CWT commit -m \"fix: clean\"" 'git -C /tmp/r log --oneline' 'echo "git -C x push origin main"' 'git push gitlab feat/x-main' 'git push origin feat && rm -f x' 'git commit -m "git push -f origin main" && git push origin feat'; do
   out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "guard 要放行（${c}）: $(reason "$out")"
 done
 
@@ -42,8 +43,13 @@ printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$SECR/k.txt"; git -C "$SECR" add k
 CLEANR="$(mk_repo t/clean-repo)"; git -C "$CLEANR" checkout -q -b feat/c
 sdc() { ( cd "$CW" && sd "$1" ); }
 for row in "git -C $MAINR push gitlab HEAD|deny" "git -C $FEATR push gitlab HEAD|allow" "git -C $SECR commit -m x|deny" \
-  "git -C $T -C main-repo push gitlab HEAD|deny" "git -C $T/none push gitlab HEAD|allow" "git -C '$MAINR' push gitlab HEAD|deny"; do
+  "git -C $T -C main-repo push gitlab HEAD|deny" "git -C '$MAINR' push gitlab HEAD|deny"; do
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 照 -C 的 repo（${row%|*}）: $(reason "$out")"
+done
+# -C 的目標讀不出是哪個 repo（變數、命令替換、~、不是 repo 的目錄）：deny 並點名那個值，不默默跳過檢查
+for row in 'git -C "$WT" commit -m x|$WT' 'git -C `pwd` commit -m x|`pwd`' 'git -C ~/x commit -m x|~/x' "git -C $T/none push gitlab HEAD|$T/none"; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 讀不出 -C 目標要擋（${row%|*}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 -C 的值 ${row##*|}: $(reason "$out")"
 done
 # cwd 的暫存不算目標 repo 的
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt

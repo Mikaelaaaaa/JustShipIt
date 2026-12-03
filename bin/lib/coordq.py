@@ -141,6 +141,9 @@ def channel(state, line):
         port, token = conn["port"], conn["token"]
     except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
         return "unavailable", "%s 讀不懂：%r" % (path, raw[:200])
+    # bool 是 int 的子類，要先排掉；不合的值交給 create_connection 會丟 gaierror、OverflowError 或 OSError
+    if type(port) is not int or not 0 < port < 65536 or not isinstance(token, str):
+        return "unavailable", "%s 的 port 要是 1 到 65535 的整數、token 要是字串：%r" % (path, raw[:200])
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=CHANNEL_TIMEOUT) as s:
             s.sendall(("%s %s\n" % (token, one_line(line))).encode("utf-8"))

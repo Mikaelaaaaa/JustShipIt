@@ -29,9 +29,11 @@ opsx_drive() {
   fi
   drive_register "$repo/$slug" || exit 2
   trap "drive_unregister $(printf '%q' "$repo/$slug")" EXIT   # 展開在設 trap 時：EXIT 跑時 local 已經沒了
-  # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。前景的 sleep／herdr 跑完才輪到 trap
-  trap 'DRIVE_ENDED="人手動停"; exit 143' TERM
-  trap 'DRIVE_ENDED="人手動停"; exit 130' INT
+  # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。
+  # 等待都經 drive_bg 背景跑再 wait，trap 才不用等前景子程序結束；結束前把那個子程序一起停掉
+  DRIVE_CHILD=""
+  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 143' TERM
+  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 130' INT
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
   DRIVE_REPO="$repo"
   # 刻意收工時設成原因，drive_unregister 寫進 dispatch.json 的 drive_ended，協調者看到就不補 drive；pane 沒了、跑滿這類沒寫的結束照補
@@ -102,10 +104,10 @@ opsx_drive() {
             blocker="$(printf '%s' "$mrj" | mr_card_blocker "$d" "$slug")"
             say "drive: $slug MR 五條件全綠，${blocker:-可以合併}，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "${blocker:-可以合併}"
             DRIVE_ENDED="可以合併"; coordinate_kick "$slug"; return 0 ;;
-          none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; sleep "$poll"; settled=0 ;;
+          none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; drive_sleep "$poll"; settled=0 ;;
           *)     say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
-             if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then sleep "$poll"; fi
+             if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then drive_sleep "$poll"; fi
              settled=0 ;;
         esac ;;
       explore|grill|propose|apply|review|pr|archive)
@@ -115,7 +117,7 @@ opsx_drive() {
           elif [ -n "$(pane_dialog "$repo" "$slug")" ]; then
             bg_fp=""; write_stuck_gate "$d" "$stage" "$repo" "$slug"; coordinate_kick "$slug"; continue
           elif [ "$(pane_state "$repo" "$slug")" = busy ]; then
-            say "drive: $slug 的 pane 還有背景工作或 subagent 在跑，不重送 /opsx-workflow:${stage}，等 $poll 秒"; sleep "$poll"; settled=0; continue
+            say "drive: $slug 的 pane 還有背景工作或 subagent 在跑，不重送 /opsx-workflow:${stage}，等 $poll 秒"; drive_sleep "$poll"; settled=0; continue
           else
             if drive_args_lost "$repo" "$slug"; then return 0; fi
             bg_fp=""; write_stuck_gate "$d" "$stage" "$repo" "$slug"; say "drive: $slug 背景工作結束後階段還是沒動，寫了 gate 等人"
@@ -127,7 +129,7 @@ opsx_drive() {
         if [ "$stage" = "$last_stage" ]; then
           gap=$((poll - ($(date +%s) - last_at)))
           # 睡醒後 agent 的 turn 可能還在跑、階段、gate、歸檔也可能變了：重等 agent 閒下來，回迴圈頂端重算，不送睡前算的站
-          if [ "$gap" -gt 0 ]; then sleep "$gap"; last_at=$(($(date +%s) - poll)); settled=0; continue; fi
+          if [ "$gap" -gt 0 ]; then drive_sleep "$gap"; last_at=$(($(date +%s) - poll)); settled=0; continue; fi
         fi
         say "drive: $slug → /opsx-workflow:$stage"
         local before sent_at; before="$(stage_fingerprint "$top" "$slug")"; sent_at="$(date +%s)"
@@ -145,11 +147,11 @@ opsx_drive() {
               # shortcut: [已評估] 沒有 usage-limit-pause 的重置時間，從 poll 秒起每次翻倍、上限 3600 秒；有那張卡之後改等重置時間
               if [ "$backoff" -eq 0 ]; then backoff="$poll"; else backoff=$((backoff * 2 > 3600 ? 3600 : backoff * 2)); fi
               say "drive: $slug 送了 /opsx-workflow:$stage 之後 agent 立刻失敗（pane 尾巴有 API 錯誤），不重送、不寫 gate，退避 $backoff 秒"
-              sleep "$backoff"; settled=0 ;;
+              drive_sleep "$backoff"; settled=0 ;;
             busy)
               bg_fp="$before"
               say "drive: $slug 送了 /opsx-workflow:$stage 之後階段沒動，但 pane 有背景工作或 subagent 在跑，不寫 gate、不重送，等 $poll 秒"
-              sleep "$poll"; settled=0 ;;
+              drive_sleep "$poll"; settled=0 ;;
             *)
               if drive_args_lost "$repo" "$slug"; then return 0; fi
               write_stuck_gate "$d" "$stage" "$repo" "$slug"; say "drive: $slug 送了 /opsx-workflow:$stage 之後階段沒動，寫了 gate 等人"
@@ -162,13 +164,28 @@ opsx_drive() {
   say "drive: 跑滿 $max 輪，結束"
 }
 
+# 在背景跑一個指令再 wait：前景子程序跑著時 bash 要等它結束才執行 TERM 的 trap，wait 則會被打斷。stdout 丟掉，stderr 寫進 <檔>
+drive_bg() { # <stderr 檔> <指令…>
+  local errf="$1" rc=0; shift
+  "$@" 2>"$errf" >/dev/null & DRIVE_CHILD=$!
+  wait "$DRIVE_CHILD" || rc=$?
+  DRIVE_CHILD=""
+  return "$rc"
+}
+drive_sleep() { # <秒>
+  drive_bg /dev/null sleep "$1"
+}
+
 # 跑一個 runtime 呼叫（stderr 就是 herdr 的）。回 1 表示 pane 沒了、drive 該結束；其他情況回 0，HERDR_STEP_OK 說這次呼叫本身成不成功。
 # 錯誤一律先等過再回，迴圈才不會在同一個錯誤上空轉。
 # 睡過就把呼叫者 opsx_drive 的 local settled 設回 0（bash 動態作用域，跟讀 $poll 一樣）：睡的時候 agent 可能起了新 turn，回迴圈頂端要重等。
 herdr_step() { # <slug> <runtime 函式> <參數…>
-  local slug="$1" err code; shift
+  local slug="$1" err code errf rc=0; shift
   HERDR_STEP_OK=0; HERDR_STEP_TIMEOUT=0
-  if err="$("$@" 2>&1 >/dev/null)"; then HERDR_STEP_OK=1; return 0; fi
+  errf="$(mktemp "${TMPDIR:-/tmp}/drive-herdr.XXXXXX")"
+  drive_bg "$errf" "$@" || rc=$?
+  err="$(cat "$errf")"; rm -f "$errf"
+  if [ "$rc" = 0 ]; then HERDR_STEP_OK=1; return 0; fi
   code="$(printf '%s' "$err" | jq -r '.error.code // empty' 2>/dev/null || true)"
   case "$code" in
     timeout)
@@ -184,14 +201,14 @@ herdr_step() { # <slug> <runtime 函式> <參數…>
     agent_blocked)
       say "drive: $slug 在終端機等待輸入，等人在 pane 處理完"
       coordinate_kick "$slug"
-      runtime_wait "$DRIVE_REPO/$slug" --until working >/dev/null 2>&1 && runtime_wait "$DRIVE_REPO/$slug" >/dev/null 2>&1 || { sleep "$poll"; settled=0; }
+      drive_bg /dev/null runtime_wait "$DRIVE_REPO/$slug" --until working && drive_bg /dev/null runtime_wait "$DRIVE_REPO/$slug" || { drive_sleep "$poll"; settled=0; }
       return 0 ;;
     *)
       # relaunch 讓 claude /exit 的空窗：結束，relaunch 結束時會起新的 drive，不睡完再送階段指令
       if [ "$code" = agent_not_running ] && drive_relaunching "$DRIVE_REPO" "$slug"; then
         say "drive: $slug 的 claude 在 relaunch 空窗（agent_not_running，relaunching_at 未過期），結束，relaunch 會起新的 drive"; return 1
       fi
-      say "drive: $1 回 ${code:-$err}，等 $poll 秒"; sleep "$poll"; settled=0; return 0 ;;
+      say "drive: $1 回 ${code:-$err}，等 $poll 秒"; drive_sleep "$poll"; settled=0; return 0 ;;
   esac
 }
 

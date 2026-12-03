@@ -222,6 +222,20 @@ assert_eq "$(fails_n c1)" 2 "次數記成 2：$(cat "$MEMO")"
 assert_eq "$(count "$LIMITN") $(count "$FAILN")" "1 0" "到上限通知要人看一次、不再通知派不出去：$(cat "$OPSX_FAKE_LOG")"
 c1_round "$(fail_memo c1 30 2)" '又失敗'
 assert_eq "$(count '^opsx dispatch c1 ') $(count "$LIMITN")" "0 0" "到上限停派、不再通知：$(cat "$OPSX_FAKE_LOG")"
+# 到上限後人在看板重派過（條目的 started_at 跟失敗時記下的不同）：歸零，協調者照常重派（R6.3）
+c1_round "$(fail_memo c1 30 1)" '又失敗'
+assert_eq "$(fails_n c1) $(jq -r '._fail_start | has("demo/c1")' "$MEMO")" "2 true" "到上限時記下條目的 started_at：$(cat "$MEMO")"
+HUMAN='{"demo/c1":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p5","started_at":"2026-12-03T10:00:00+08:00"}}'
+printf '%s' "$(jq -c '._fail_start["demo/c1"] = null' "$MEMO")" > "$MEMO.new"
+printf '%s' "$HUMAN" > "$DISP"; cards '[{"slug":"c1","section":"待指派"}]'; mv "$MEMO.new" "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch c1 ')" 1 "人重派過、started_at 換了：照常重派：$(cat "$LOG")"
+assert_eq "$(fails_n c1) $(failed_at c1)" " " "人重派過清掉次數與時刻：$(cat "$MEMO")"
+# started_at 跟失敗時一樣（人沒重派）：照舊停派
+printf '{"_redispatch_failed":{"demo/c1":"%s"},"_dispatch_fails":{"demo/c1":2},"_fail_start":{"demo/c1":"2026-12-03T10:00:00+08:00"}}' "$(ago 30)" > "$MEMO"
+printf '%s' "$HUMAN" > "$DISP"; cards '[{"slug":"c1","section":"待指派"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch c1 ')" 0 "started_at 沒變：照舊停派：$(cat "$OPSX_FAKE_LOG")"
 
 # 第一次派失敗就通知；同一張卡再失敗不重複通知
 rm -f "$MEMO"; printf '{}' > "$DISP"

@@ -214,16 +214,31 @@ testpath_needs_grant() { # <絕對路徑>
 }
 
 # secrets 樣式要找的是 repo 裡的密鑰檔，不是 repo 放在哪：印出 repo 根之後的路徑。
-# 讀不到 repo 根、路徑含 ..、或解完不在 repo 根底下時印整條路徑，照舊比整條
+# 路徑在 session 的 repo（superproject，沒有就 toplevel，取 cwd 的字面路徑）底下就剝掉它；
+# 不然 repo 根是字面路徑上最近一層有 .git、不是 submodule 的目錄。都不經 pwd -P，
+# 所以 repo 內的 secrets/ 是 submodule、巢狀 repo 或 symlink 時照樣留在路徑裡。路徑含 ..、或找不到 repo 根時印整條路徑
+session_root() {
+  local c sup pre
+  c="$(hook_cwd)"
+  sup="$(git -C "$c" rev-parse --show-superproject-working-tree 2>/dev/null)" || return 0
+  if [ -n "$sup" ]; then printf '%s' "$sup"; return; fi
+  pre="$(git -C "$c" rev-parse --show-prefix 2>/dev/null)" || return 0
+  c="${c%/}"; pre="${pre%/}"
+  printf '%s' "${c%/"$pre"}"
+}
 repo_rel() { # <絕對路徑>
-  local p="$1" base real top
+  local p="$1" d
   case "$p" in */../*|*/..) printf '%s' "$p"; return ;; esac
-  base="${p%/*}"
-  while [ -n "$base" ] && [ ! -d "$base" ]; do base="${base%/*}"; done
-  real="$(cd "${base:-/}" 2>/dev/null && pwd -P)" || { printf '%s' "$p"; return; }
-  top="$(git -C "$real" rev-parse --show-toplevel 2>/dev/null)" || { printf '%s' "$p"; return; }
-  real="${real%/}${p#"$base"}"
-  case "$real" in "$top"/*) printf '%s' "${real#"$top"/}" ;; *) printf '%s' "$p" ;; esac
+  d="$(session_root)"
+  case "$p" in "$d"/*) [ -n "$d" ] && { printf '%s' "${p#"$d"/}"; return; } ;; esac
+  d="${p%/*}"
+  while [ -n "$d" ]; do
+    if [ -e "$d/.git" ] && [ -z "$(git -C "$d" rev-parse --show-superproject-working-tree 2>/dev/null)" ]; then
+      printf '%s' "${p#"$d"/}"; return
+    fi
+    d="${d%/*}"
+  done
+  printf '%s' "$p"
 }
 is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo 根，不對的寫入不多跑 git
   case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) ;; *) return 1 ;; esac

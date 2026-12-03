@@ -89,4 +89,17 @@ out="$(gg "printf x > $SR/src/a.ts")"; assert_eq "$out" "" "Bash：repo 根之�
 for c in "printf x > $SR/config/secrets.yml" "printf x > $SR/sops/key.yaml" "printf x > $NR/a.ts" "printf x > $SR/../no-repo/a.ts"; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "Bash 寫 ${c} 要當第三級擋"
 done
+# repo 內的 secrets/ 是 submodule：它自己的 repo 根不算，照 session 的 repo 比，還是第三級
+SUB="$(mk_repo keys-src)"
+git -C "$R" -c protocol.file.allow=always submodule add -q "$SUB" secrets 2>"$FX/sub.err" || fail "submodule add: $(cat "$FX/sub.err")"
+for t in Write Edit; do
+  out="$(wr "$t" "$R/secrets/prod.yaml")"; assert_eq "$(decision "$out")" deny "${t}：submodule 的 secrets/ 要當第三級擋: $(reason "$out")"
+done
+out="$(gg 'printf x > secrets/prod.yaml')"; assert_eq "$(decision "$out")" deny "Bash：submodule 的 secrets/ 要當第三級擋: $(reason "$out")"
+# repo 內的 secrets 是指向 conf/keys 的 symlink：照字面路徑比，不解開
+mkdir -p "$SR/conf/keys"; ln -s conf/keys "$SR/secrets"
+for t in Write Edit; do
+  out="$(wr "$t" "$SR/secrets/a.yaml")"; assert_eq "$(decision "$out")" deny "${t}：symlink 的 secrets 要當第三級擋: $(reason "$out")"
+done
+out="$(gg "printf x > $SR/secrets/a.yaml")"; assert_eq "$(decision "$out")" deny "Bash：symlink 的 secrets 要當第三級擋: $(reason "$out")"
 echo "grant-gate-bash-write ok"

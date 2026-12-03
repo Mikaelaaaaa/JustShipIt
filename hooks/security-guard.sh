@@ -46,9 +46,19 @@ git_target_dir() { # <subcommand>
     print ".";' "$1"
 }
 
+# A -C target this hook cannot resolve (a variable, a command substitution, ~, or a directory that is not a repo)
+# would silently skip the branch check and the credential scan, so it is denied instead.
+require_target_repo() { # <dir> <subcommand>
+  [[ "$1" == "." ]] && return 0
+  if [[ "$1" == *[\$\`~]* ]] || ! git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+    deny "git $2: the -C target $1 is not a literal path to a git repo (a variable, command substitution, ~, or a directory that is not a repo), so the push and credential checks cannot read it. Write the repo path literally."
+  fi
+}
+
 # ── Block push to main/master ──
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   PUSH_DIR=$(git_target_dir push) || deny "perl failed, cannot read the git -C target. Make sure perl works."
+  require_target_repo "$PUSH_DIR" push
   BRANCH=$(git -C "$PUSH_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
   if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
@@ -96,6 +106,7 @@ fi
 # ── Credential leak scan on commit ──
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   COMMIT_DIR=$(git_target_dir commit) || deny "perl failed, cannot read the git -C target. Make sure perl works."
+  require_target_repo "$COMMIT_DIR" commit
   DIFF=$(git -C "$COMMIT_DIR" diff --cached --unified=0 --no-color 2>/dev/null || true)
   [[ -z "$DIFF" ]] && exit 0
 
