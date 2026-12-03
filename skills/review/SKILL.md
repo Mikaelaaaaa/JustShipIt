@@ -99,6 +99,10 @@ A small card spawns one merged reviewer (model `claude-sonnet-5-5`) instead: it 
 
 **Agent C, adversarial** (model `claude-opus-5-5`). Prompt from `../interrogate/references/reviewer-prompt.md` with `rubric.md`. Its stance is that this change is wrong: attack the premise in design.md, list the alternative it skipped and why that one might be better, name the input, load, or ordering that breaks it. Then the tests: for each task, does the test actually prove the `驗收：` scenario, which edge is missing (empty, limit, bad input, wrong tenant), would the test still pass if the implementation were subtly broken. Every finding needs a concrete failure scenario; without one it is not listed.
 
+Every reviewer ends its report with `UNCHECKED:`, the files and parts it did not finish reading or verifying, or `none`; an unchecked part is not clean.
+
+In round 2 every brief also carries a do-not-re-report list: the round 1 report.md's Dismissed items and every Consider item marked `· 接受`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.
+
 All three return the same shape:
 
 ```
@@ -115,6 +119,7 @@ FINDINGS:
   description: <one line>
   evidence: <failure scenario | D-id | convention quote>
   fix: <concrete instruction>
+UNCHECKED: <file or part not finished, one per line, or none>
 SUMMARY: <one paragraph>
 ```
 
@@ -128,6 +133,8 @@ Read `../interrogate/references/lead-judgment.md`. Merge: same file:line from tw
 - **Dismissed**: evidence does not hold; say why, citing a file:line you read in this session. When you cannot cite one, hand the finding's text to that reviewer for one more run; when it still gives none, the finding goes to Consider. Never dismiss from memory.
 
 Evidence you cannot verify downgrades the finding one level, so an unverifiable finding in scope goes to Consider, not back to apply.
+
+A reviewer's `UNCHECKED:` lines go into no bucket: copy them under `### 沒查完` in report.md, and never write those parts up as checked and clean.
 
 Find every change in the diff to a number a guard test pins: a count, a ceiling or an allowlist entry, such as a census going from 78 to 79. Such a change is not folded into Act on as a routine fix: list each one under `## 守門數字` in report.md.
 
@@ -176,6 +183,8 @@ If a hook or safety check blocks any action here, follow `../../references/harne
 - <file:line> <description> · D-id <Dn|none> · 來源 <A|B|C>
 ### Dismissed
 - <file:line> <description> · D-id <Dn|none> · 來源 <A|B|C> · 因為 …
+### 沒查完
+- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）
 
 確認: <sha>   <!-- 只在第 2 輪後的確認 pass 寫 -->
 

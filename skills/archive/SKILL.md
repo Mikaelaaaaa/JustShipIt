@@ -77,7 +77,10 @@ Check for delta specs at `openspec/changes/<name>/specs/`. If none exist, procee
 **If delta specs exist:**
 - Compare each delta spec with its corresponding main spec at `openspec/specs/<capability>/spec.md`
 - Determine what changes would be applied (adds, modifications, removals, renames)
+- For each requirement under `## MODIFIED Requirements`, compare its `#### Scenario:` titles with those of the requirement of the same name in the main spec. A scenario the main spec has and the delta lacks is dropped at sync, because MODIFIED replaces the whole requirement: list each one as `<requirement> 少了 scenario <title>` in the combined summary.
 - Show a combined summary before prompting
+
+When the list is not empty, interactive mode asks whether to add the scenarios back to the delta or drop them on purpose before any sync option; autopilot writes a `type: decision` gate with the list and stops. When it is empty, the prompt options below stay as they are.
 
 **Prompt options:**
 - If changes needed: "Sync now (recommended)", "Archive without syncing"

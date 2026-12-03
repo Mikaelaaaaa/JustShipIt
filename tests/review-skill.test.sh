@@ -390,6 +390,15 @@ assert_fixed 'or `<map path>` does not exist or is not newer than `logic-map.sta
 assert_fixed '`skip：使用者放行（logic-map-failed-<n>）· <head sha 前 7 碼>`' "$FX/step1b"
 assert_not_fixed '`skip：使用者放行（logic-map-failed-<n>）`,' "$FX/step1b"
 
+# --- 沒查完要列出、第 2 輪帶不要再報清單（me-20261120-1138-2 D3，specs/review-round-carryover） ---
+assert_fixed 'Every reviewer ends its report with `UNCHECKED:`, the files and parts it did not finish reading or verifying, or `none`; an unchecked part is not clean.' "$STEP2"
+assert_fixed 'UNCHECKED: <file or part not finished, one per line, or none>' "$STEP2"
+assert_fixed "A reviewer's \`UNCHECKED:\` lines go into no bucket: copy them under \`### 沒查完\` in report.md, and never write those parts up as checked and clean." "$STEP3"
+assert_fixed '### 沒查完' "$STEP5"
+assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
+assert_fixed 'In round 2 every brief also carries a do-not-re-report list: the round 1 report.md'"'"'s Dismissed items and every Consider item marked `· 接受`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.' "$STEP2"
+[ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
+
 # --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---
 PROBE='Look with `git ls-files .github` and `ls -a` at the repo root: the grant hook denies any Bash command whose text names `.gitlab-ci.yml` or `.github/workflows`, even a read.'
 grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令與 hook 的限制"
