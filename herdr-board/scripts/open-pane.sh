@@ -15,10 +15,10 @@ panes="$("$herdr" pane list --workspace "$ws")"
 existing="$(python3 -I -c '
 import json, sys
 tab = sys.argv[1]
-for p in json.loads(sys.argv[2])["result"]["panes"]:
+for p in json.load(sys.stdin)["result"]["panes"]:
     if p["tab_id"] == tab and p.get("label") == "opsx":
         print(p["pane_id"]); break
-' "$tab" "$panes")"
+' "$tab" <<<"$panes")"
 
 if [ -n "$existing" ]; then
   exec "$herdr" plugin pane focus "$existing"

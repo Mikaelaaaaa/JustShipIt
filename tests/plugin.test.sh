@@ -66,6 +66,18 @@ out="$(open_pane)"; assert_eq "$?" 0 "open-pane 已開: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 plugin pane focus w1:p7" "本 tab 已有看板 pane：只 focus"
 
+# pane list 超過 1 MB（超過 macOS 參數總長上限）：JSON 走 stdin，照樣找得到本 tab 的看板 pane
+python3 -I - "$FX/panes.json" <<'PY'
+import json, sys
+panes = [{"label": "tsk", "pane_id": f"w1:q{i}", "tab_id": "w1:t9", "workspace_id": "w1", "cwd": "/x/" + "d" * 500} for i in range(2500)]
+panes.append({"label": "opsx", "pane_id": "w1:p7", "tab_id": "w1:t1", "workspace_id": "w1"})
+json.dump({"id": "cli:pane:list", "result": {"panes": panes, "type": "pane_list"}}, open(sys.argv[1], "w"))
+PY
+: > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 大 pane list: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+plugin pane focus w1:p7" "大 pane list：只 focus 本 tab 的看板 pane"
+
 # pane list 失敗：非零結束、stderr 只有 herdr 的錯誤、不印 Python traceback、不再叫 herdr
 : > "$OPSX_FAKE_LOG"
 out="$(HERDR_BIN_PATH="$FX/fakebin/herdr" HERDR_PANE_ID=w1:p2 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 OPSX_TEST_HERDR_PANE_LIST_FAIL='socket refused /x/herdr.sock' bash "$OPSX_ROOT/herdr-board/scripts/open-pane.sh" 2>"$FX/open-pane.err")"; rc=$?
