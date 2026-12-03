@@ -17,6 +17,8 @@ a="$(grep -nF 'outcome: declined' "$S3" | head -1 | cut -d: -f1)"
 S4="$FX/s4"; sec "### 4. Assess delta spec sync state" > "$S4"; [ -s "$S4" ] || fail "archive 少步驟 4"
 grep -qF 'For each requirement under `## MODIFIED Requirements`, compare its `#### Scenario:` titles with those of the requirement of the same name in the main spec. A scenario the main spec has and the delta lacks is dropped at sync, because MODIFIED replaces the whole requirement: list each one as `<requirement> 少了 scenario <title>` in the combined summary.' "$S4" || fail "步驟 4 要逐條比對 MODIFIED 的 scenario 並列出漏掉的"
 grep -qF 'When the list is not empty, interactive mode asks whether to add the scenarios back to the delta or drop them on purpose before any sync option; autopilot writes a `type: decision` gate with the list and stops. When it is empty, the prompt options below stay as they are.' "$S4" || fail "步驟 4 要寫漏 scenario 時 interactive 先問、autopilot 開 gate，沒漏照舊"
+# autopilot 怎麼判斷要寫明，不然 autopilot 會停在沒人回的 AskUserQuestion（design D15）
+grep -qF 'You are in autopilot when the card'"'"'s dispatch mode is `autopilot` (the opsx router line in your context says so) or AskUserQuestion is not available to you.' "$S4" || fail "步驟 4 要寫明怎麼判斷 autopilot"
 # 主規格找不到同名需求（例如先 RENAMED）也要列進清單，不默默跳過（design D11）
 grep -qF 'A MODIFIED requirement with no requirement of the same name in the main spec (renamed in the same delta, say) is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario` in the same list.' "$S4" || fail "步驟 4 要列出主規格找不到同名的 MODIFIED 需求"
 echo ok

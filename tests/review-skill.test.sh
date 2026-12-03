@@ -396,7 +396,7 @@ assert_fixed 'UNCHECKED: <file or part not finished, one per line, or none>' "$S
 assert_fixed "A reviewer's \`UNCHECKED:\` lines go into no bucket: copy them under \`### 沒查完\` in report.md, and never write those parts up as checked and clean." "$STEP3"
 assert_fixed '### 沒查完' "$STEP5"
 assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
-assert_fixed 'In round 2 every brief also carries a do-not-re-report list: the round 1 report.md'"'"'s Dismissed items and every Consider item marked `· 接受`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.' "$STEP2"
+assert_fixed 'In round 2 every brief also carries a do-not-re-report list: the round 1 report.md'"'"'s Dismissed items and every Consider item marked `· 接受` or `· 開卡 <slug>`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.' "$STEP2"
 [ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
 
 # --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---

@@ -101,7 +101,7 @@ A small card spawns one merged reviewer (model `claude-sonnet-5-5`) instead: it 
 
 Every reviewer ends its report with `UNCHECKED:`, the files and parts it did not finish reading or verifying, or `none`; an unchecked part is not clean.
 
-In round 2 every brief also carries a do-not-re-report list: the round 1 report.md's Dismissed items and every Consider item marked `· 接受`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.
+In round 2 every brief also carries a do-not-re-report list: the round 1 report.md's Dismissed items and every Consider item marked `· 接受` or `· 開卡 <slug>`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.
 
 All three return the same shape:
 
