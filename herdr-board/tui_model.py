@@ -242,7 +242,7 @@ class LineInput:
 
 
 class Cursor:
-    """游標只停在卡與 session 行上，不越界；重拉資料後用 key 找回同一行。"""
+    """游標只停在卡與 subwait 行上，不越界；重拉資料後用 key 找回同一行。"""
 
     def __init__(self, rows_: list[dict]):
         self.rows = rows_
