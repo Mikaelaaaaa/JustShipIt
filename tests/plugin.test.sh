@@ -102,12 +102,19 @@ assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 pane process-info --pane w1:p7
 plugin pane focus w1:p7" "找到第一個看板就停，不查第二個"
 
-# 前景行程清單是空的（空 shell）：開新的
-opsx_panes w1:p5; pi_sample w1:p5 shell; : > "$OPSX_FAKE_LOG"
-out="$(open_pane)"; assert_eq "$?" 0 "open-pane 空 shell: $out"
+# 前景行程清單是空陣列：開新的
+opsx_panes w1:p5; pi_sample w1:p5 empty; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 前景行程清單是空的: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 pane process-info --pane w1:p5
-$SPLIT" "前景行程是空 shell：開 split"
+$SPLIT" "前景行程清單是空的：開 split"
+
+# 前景只有 shell：開新的
+opsx_panes w1:p5; pi_sample w1:p5 shell; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 只有 shell: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p5
+$SPLIT" "前景只有 shell：開 split"
 
 # label 不是 opsx 的 pane 不查前景行程（panes w1:t9：w1:p5 是 tsk，w1:p2 沒有 label）
 panes w1:t9; : > "$OPSX_FAKE_LOG"
@@ -128,14 +135,15 @@ pane process-info --pane w1:p7
 plugin pane focus w1:p7" "大 pane list：只 focus 本 tab 的看板 pane"
 
 # process-info 失敗：非零結束、stderr 只有 herdr 的錯誤、不印 Python traceback、不開也不 focus
-opsx_panes w1:p7; : > "$OPSX_FAKE_LOG"
+opsx_panes w1:p7 w1:p8; : > "$OPSX_FAKE_LOG"
 out="$(HERDR_BIN_PATH="$FX/fakebin/herdr" HERDR_PANE_ID=w1:p2 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 OPSX_TEST_HERDR_PANES="$FX/panes.json" OPSX_TEST_PROCESS_INFO_FAIL='pane not found w1:p7' bash "$OPSX_ROOT/herdr-board/scripts/open-pane.sh" 2>"$FX/open-pane.err")"; rc=$?
 err="$(cat "$FX/open-pane.err")"
 [ "$rc" -ne 0 ] || fail "process-info 失敗要非零結束：$err"
 case "$err" in *"pane not found w1:p7"*) ;; *) fail "process-info 失敗，stderr 要有 herdr 的錯誤：$err";; esac
 case "$err" in *Traceback*) fail "process-info 失敗時不該印 Python traceback：$err";; esac
 assert_eq "$out" "" "process-info 失敗：stdout 是空的"
-assert_not_grep "plugin pane" "$OPSX_FAKE_LOG"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p7" "process-info 失敗：不查下一個候選，不開也不 focus"
 
 # pane list 失敗：非零結束、stderr 只有 herdr 的錯誤、不印 Python traceback、不再叫 herdr
 : > "$OPSX_FAKE_LOG"
