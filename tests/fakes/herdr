@@ -68,7 +68,10 @@ case "$1 $2" in
     # OPSX_TEST_HERDR_LIST_FAIL 設了就把它的值當 stderr 原文、非 0 結束（模擬 socket 連不到）
     if [ -n "${OPSX_TEST_HERDR_LIST_FAIL:-}" ]; then printf '%s\n' "$OPSX_TEST_HERDR_LIST_FAIL" >&2; exit 1; fi
     cat "${OPSX_TEST_HERDR_AGENTS:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-list.json}" ;;
-  "pane list") cat "${OPSX_TEST_HERDR_PANES:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/pane-list.json}" ;;
+  # OPSX_TEST_HERDR_PANE_LIST_FAIL 同上，只作用在 pane list（OPSX_TEST_HERDR_LIST_FAIL 很多測試都設，不能連帶讓 pane list 失敗）
+  "pane list")
+    if [ -n "${OPSX_TEST_HERDR_PANE_LIST_FAIL:-}" ]; then printf '%s\n' "$OPSX_TEST_HERDR_PANE_LIST_FAIL" >&2; exit 1; fi
+    cat "${OPSX_TEST_HERDR_PANES:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/pane-list.json}" ;;
   # 真格式（2026-11-06 在 pane w5:pH 實跑）：TARGET 吃 dispatch.json 的 pane id，--format text 是純文字
   # OPSX_TEST_AGENT_READ 指到一個檔：當畫面內容（coordinate 偵測用量上限、讀協調者輸入框用）；OPSX_TEST_AGENT_READ_FAIL 設了就回錯誤
   # OPSX_TEST_AGENT_READ_ONCE 指向的檔存在時，第一次讀輸入框（--source visible）回它的內容並刪掉，之後照上面

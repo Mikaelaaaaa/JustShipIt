@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# opsx tui：從任一 agent 的 herdr pane（Claude 或 Codex）開同一個看板 TUI pane；herdr 叫不起來時把原因印出來（specs/board-agent-views「從 Codex 開啟 TUI」）。
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+use_fakes herdr
+export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
+export HERDR_BIN_PATH="$FX/fakebin/herdr"
+printf '{"result":{"panes":[{"agent":"codex","pane_id":"w1:p3","tab_id":"w1:t1","workspace_id":"w1"}]}}\n' > "$FX/panes.json"
+export OPSX_TEST_HERDR_PANES="$FX/panes.json"
+
+# Scenario Codex 開啟共用看板：Codex 的 pane 跑 opsx tui，在它右邊開看板 pane
+out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+plugin pane open --plugin opsx-board --entrypoint board --placement split --direction right --target-pane w1:p3 --focus" "從 Codex pane 開看板"
+
+# 不接受參數
+: > "$OPSX_FAKE_LOG"
+out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui x 2>&1)" && fail "opsx tui x 要失敗"
+echo "$out" | grep -q "不接受參數" || fail "多給參數要說不接受: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "多給參數不叫 herdr"
+
+# Scenario herdr 無法啟動 TUI：不在 herdr pane 裡，說缺哪個變數
+out="$(env -u HERDR_PANE_ID HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)" && fail "不在 herdr pane 要失敗"
+echo "$out" | grep -q "HERDR_PANE_ID" || fail "要說缺 HERDR_PANE_ID: $out"
+
+# Scenario herdr 無法啟動 TUI：herdr 本身失敗，印出 herdr 的錯誤
+out="$(HERDR_BIN_PATH="$FX/failbin/herdr" HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)" && fail "herdr 失敗要失敗"
+echo "$out" | grep -q "herdr: test isolation" || fail "要印出 herdr 的錯誤: $out"
+
+echo ok

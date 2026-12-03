@@ -177,6 +177,21 @@ assert_eq "$(count '^opsx dispatch ia .*協調者補卡')" 1 "沒蓋章的 P2 �
 assert_eq "$(count '蓋章')" 0 "不通知 lead 去蓋章：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(grep -c '蓋章\|P2' "$LOG" || true)" 0 "log 沒有因沒蓋章或 P2 跳過的紀錄：$(cat "$LOG")"
 
+# ========== lead 大功能 intake 開的殼與總說明卡不補：後面批次等使用者說開才派（D90） ==========
+# intake <slug> <P0|P1|P2> <來源第一行>：收件匣卡，inbox.md 帶 ## 來源 段
+intake() { inbox "$1" "$2"; printf -- '\n## 來源\n\n%s\n\n## 原始需求\n\nx\n' "$3" >> "$CH/$1/inbox.md"; }
+reset
+cards "[$(intake ia P2 'intake：總說明卡 knowledge'),$(intake ib P2 'intake：總說明卡 ib'),$(intake ic P2 '客戶來信 2026-12-01'),$(inbox id P2)]"
+round || fail "intake rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch i[ab] ')" 0 "intake 的殼與總說明卡不補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ic .*協調者補卡')" 1 "來源不是 intake 的 P2 照補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch id .*協調者補卡')" 1 "沒有來源段的 P2 照補：$(cat "$OPSX_FAKE_LOG")"
+# 殼是 P1 也不補（intake 的批次由 lead 派，不看等級）
+reset
+cards "[$(intake ia P1 'intake：總說明卡 knowledge')]"
+round || fail "intake P1 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "intake 的 P1 殼也不補：$(cat "$OPSX_FAKE_LOG")"
+
 # ========== 哪些收件匣卡補（Scenario Outline）==========
 # <等級> <記號> <dispatch 條目> <派出張數>
 for row in "P1 none none 1" "P2 none none 1" "P2 stamp none 1" "P1 stamp stopped 0" "P2 none stopped 0"; do

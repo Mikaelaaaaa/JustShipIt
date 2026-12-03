@@ -95,6 +95,14 @@ class RowsTest(unittest.TestCase):
         run = next(r for r in rows if r["kind"] == "card" and r["card"]["slug"] == "run1")
         self.assertIn("apply 3/8", run["text"])
 
+    def test_codex_card_listed_with_worker_status(self):
+        codex = dict(card("cx1", "進行中", pane="p9", status={"phase": "apply", "step": "1", "total": "3", "label": "寫測試"}),
+                     dispatch={"pane": "p9", "agent": "codex", "herdr_name": "cx1"})
+        row = next(r for r in tm.rows(dict(DATA, cards=DATA["cards"] + [codex]), done_open=False)
+                   if r["kind"] == "card" and r["card"]["slug"] == "cx1")
+        self.assertIn("apply 1/3 · 寫測試", row["text"])
+        self.assertEqual(tm.enter(row), tm.runtime.focus(agent="cx1"), "Enter 聚焦 Codex 卡的 herdr agent")
+
     def test_card_line_stopped_without_waiting(self):
         c = dict(card("s1", "進行中", pane="p1", status={"phase": "review", "step": "2", "total": "5", "label": "x"}),
                  stopped={"reason": "等 reviewer（review 站）", "at": "2026-11-16T10:05:00+08:00"}, agent_status="idle")
@@ -143,15 +151,13 @@ SDATA = {"cards": [dict(card("bt", "進行中", pane="p9"), session="a/fb"), car
          "sessions": [SESSION], "unmatched_agents": [], "errors": []}
 
 
-class SessionRowsTest(unittest.TestCase):
-    def test_session_line_text(self):
-        rows = tm.rows(SDATA, done_open=False)
-        s = next(r for r in rows if r["kind"] == "session")
-        self.assertIn("fb · 主 change 1/2 · 子 change 5/7 · bt review", s["text"])
-        self.assertTrue(tm._session_line(dict(SESSION, current=None)).endswith("已合併"))
-        self.assertEqual(tm._session_line(dict(SESSION, current={"slug": "bt", "stage": None})),
-                         "fb · 主 change 1/2 · 子 change 5/7 · bt", "目前站沒有 stage 就只寫 slug")
+def section_rows(rows, section):
+    """某一區標頭之後、下一個標頭之前的列。"""
+    i = next(i for i, r in enumerate(rows) if r["kind"] == "header" and r["section"] == section)
+    j = next((k for k in range(i + 1, len(rows)) if rows[k]["kind"] == "header"), len(rows))
+    return rows[i], rows[i + 1:j]
 
+class CardFeatureLineTest(unittest.TestCase):
     def test_card_line_starts_with_feature(self):
         """card-feature-line specs/board-plugin「卡片行開頭的文字」：預期字串跟 tests/board-tree.test.sh 同一組。"""
         cases = [
@@ -170,43 +176,72 @@ class SessionRowsTest(unittest.TestCase):
         row = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "card" and r["card"]["slug"] == "solo")
         self.assertTrue(row["text"].startswith("solo · 主 change 0/1 · 子 change 0/0 · solo apply  "), row["text"])
 
-    def test_session_line_unchanged(self):
-        s = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "session")
-        self.assertEqual(s["text"], "fb · 主 change 1/2 · 子 change 5/7 · bt review", "session 行不帶卡片行的其他內容")
 
-    def test_session_replaces_its_mains(self):
+def sub_of(slug, waiting):
+    return {"slug": slug, "status": "pending", "stage": "apply", "worker": None, "open_gates": [],
+            "waiting": {"type": "等待決定", "question": "?"} if waiting else None}
+
+
+def main_of(slug, subs_waiting=(), subs_idle=()):
+    return {"slug": slug, "pr_status": "pending", "stage": "apply", "section": None, "dispatch": None, "agent_status": None,
+            "open_gates": [], "waiting": None, "subs": [sub_of(s, True) for s in subs_waiting] + [sub_of(s, False) for s in subs_idle]}
+
+
+class SessionMainRowsTest(unittest.TestCase):
+    """specs/board-plugin「TUI 主卡照自己的 section 一張一行」。"""
+
+    def test_main_card_sits_in_its_own_section(self):
+        # Scenario Outline「主卡照自己的 section 出現」：session 是待處理，主卡各在自己的區
+        examples = [("spaces", "進行中"), ("versions", "等待中"), ("read", "待指派"), ("r2-trash", "收件匣"), ("merged-one", "已完成")]
+        cards = [dict(card(slug, sec), session="a/knowledge", feature=feat("knowledge", 0, 5, 0, 0, {"slug": slug, "stage": "apply"}))
+                 for slug, sec in examples]
+        data = {"cards": cards, "sessions": [dict(SESSION, feature="knowledge", section="待處理", mains=[main_of(s) for s, _ in examples])],
+                "unmatched_agents": [], "errors": []}
+        rows = tm.rows(data, done_open=True, inbox_open=True)
+        for slug, sec in examples:
+            with self.subTest(slug=slug):
+                head, body = section_rows(rows, sec)
+                line = next(r for r in body if r["kind"] == "card" and r["card"]["slug"] == slug)
+                self.assertTrue(line["text"].startswith("knowledge · "), line["text"])
+                self.assertEqual(head["count"], 1, "%s 區計數含 %s" % (sec, slug))
+        head, body = section_rows(rows, "待處理")
+        self.assertEqual((head["count"], body), (0, []), "session 的 section 不再拉卡進待處理")
+
+    def test_no_session_row(self):
         rows = tm.rows(SDATA, done_open=False)
-        i = next(i for i, r in enumerate(rows) if r["kind"] == "header" and r["section"] == "進行中")
-        j = next(i for i, r in enumerate(rows) if r["kind"] == "header" and r["section"] == "等待中")
-        names = [r["session"]["feature"] if r["kind"] == "session" else r["card"]["slug"] for r in rows[i + 1:j]]
-        self.assertEqual(names, ["fb", "solo"], "進行中有 fb 一行與 solo 一行，沒有 bt")
-        self.assertEqual(rows[i]["count"], 2, "區塊計數含 session")
+        head, body = section_rows(rows, "進行中")
+        self.assertEqual([(r["kind"], r["card"]["slug"]) for r in body], [("card", "bt"), ("card", "solo")])
+        self.assertEqual(head["count"], 2)
+        self.assertFalse(any(r["kind"] == "session" for r in tm.rows(SDATA, done_open=True, inbox_open=True)))
 
-    def test_collapsed_section_keeps_session_hidden_but_counted(self):
-        data = dict(SDATA, sessions=[dict(SESSION, section="已完成", current=None)])
-        rows = tm.rows(data, done_open=False)
-        done = next(r for r in rows if r["kind"] == "header" and r["section"] == "已完成")
-        self.assertTrue(done["collapsed"])
-        self.assertEqual(done["count"], 1)
-        self.assertFalse(any(r["kind"] == "session" for r in rows))
 
-    def test_enter_on_session_focuses_current_main(self):
-        rows = tm.rows(SDATA, done_open=False)
+class SubWaitingRowTest(unittest.TestCase):
+    """specs/board-plugin「TUI 子 change 等你的一行」。"""
+
+    def data(self, section):
+        return {"cards": [dict(card("bt", section, pane="p9"), session="a/fb")],
+                "sessions": [dict(SESSION, mains=[main_of("bt", subs_waiting=("s1", "s2"), subs_idle=("s3",))])],
+                "unmatched_agents": [], "errors": []}
+
+    def test_sub_waiting_row(self):
+        rows = tm.rows(self.data("進行中"), done_open=False)
+        head, body = section_rows(rows, "待處理")
+        self.assertEqual([r["text"] for r in body], ["子 change 等你 · bt · s1、s2"])
+        self.assertEqual(head["count"], 0, "這一行不算進待處理計數")
+        self.assertEqual([r["card"]["slug"] for r in section_rows(rows, "進行中")[1]], ["bt"])
         cur = tm.Cursor(rows)
-        self.assertEqual(rows[cur.index]["kind"], "session", "游標停在 session 行")
-        self.assertEqual(tm.enter(rows[cur.index]), ["herdr", "agent", "focus", "fb"])
-        cur.move(1)
-        self.assertEqual(rows[cur.index]["card"]["slug"], "solo")
-        cur.move(-1)
-        self.assertEqual(rows[cur.index]["key"], "session:a/fb")
+        self.assertEqual(rows[cur.index]["kind"], "subwait", "游標可停在這一行")
+        self.assertEqual(tm.open_argv("/root", rows[cur.index]), ["bash", "/root/herdr-board/scripts/open-board.sh", "a/bt"])
+        self.assertEqual(tm.enter(rows[cur.index]), tm.enter(section_rows(rows, "進行中")[1][0]))
 
-    def test_enter_on_session_uses_slug_without_herdr_name_and_none_when_not_dispatched(self):
-        main = dict(SESSION["mains"][0], dispatch={"pane": "p9", "agent": "claude"})
-        self.assertEqual(tm.enter({"kind": "session", "session": dict(SESSION, mains=[main])}),
-                         ["herdr", "agent", "focus", "bt"])
-        idle = dict(SESSION["mains"][0], dispatch=None)
-        self.assertIsNone(tm.enter({"kind": "session", "session": dict(SESSION, mains=[idle])}))
-        self.assertIsNone(tm.enter({"kind": "session", "session": dict(SESSION, current=None)}))
+    def test_main_already_pending_is_not_listed_twice(self):
+        rows = tm.rows(self.data("待處理"), done_open=False)
+        _, body = section_rows(rows, "待處理")
+        self.assertEqual([(r["kind"], r["card"]["slug"]) for r in body], [("card", "bt")])
+
+    def test_no_sub_waiting(self):
+        data = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_idle=("s1",))])])
+        self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(data, done_open=True, inbox_open=True)))
 
 
 class WidthTest(unittest.TestCase):
@@ -255,10 +290,13 @@ class CursorTest(unittest.TestCase):
         c = dict(card("fb", "進行中", pane="p3"), dispatch={"pane": "p3", "agent": "claude", "herdr_name": "other"})
         self.assertEqual(tm.enter({"kind": "card", "card": c}), ["herdr", "agent", "focus", "fb"])
 
-    def test_enter_on_session_uses_herdr_name_of_current_main(self):
-        main = dict(SESSION["mains"][0], dispatch={"pane": "p9", "agent": "claude", "herdr_name": "feat-x"})
-        self.assertEqual(tm.enter({"kind": "session", "session": dict(SESSION, mains=[main])}),
-                         ["herdr", "agent", "focus", "feat-x"])
+    def test_enter_on_session_main_uses_herdr_name_else_slug(self):
+        # agent-runtime「看板的 herdr 呼叫」邊界場景：帶 session 的主卡行用 herdr_name，沒有就用 slug
+        named = dict(card("bt", "進行中"), session="a/fb", dispatch={"pane": "p9", "agent": "claude", "herdr_name": "feat-x"})
+        self.assertEqual(tm.enter({"kind": "card", "card": named}), ["herdr", "agent", "focus", "feat-x"])
+        bare = dict(card("bt", "進行中"), session="a/fb", dispatch={"pane": "p9", "agent": "claude"})
+        self.assertEqual(tm.enter({"kind": "card", "card": bare}), ["herdr", "agent", "focus", "bt"])
+        self.assertIsNone(tm.enter({"kind": "card", "card": dict(card("bt", "進行中"), session="a/fb")}), "沒派出不做事")
 
     def test_empty_board(self):
         rows = tm.rows({"cards": [], "unmatched_agents": [], "errors": []}, done_open=False)
@@ -284,7 +322,7 @@ class ZoomTest(unittest.TestCase):
 
 SCOPES = [{"workspace": "w1", "repos": ["a"]}, {"workspace": None, "repos": ["b"]}]
 WDATA = {"scopes": SCOPES, "repo_paths": {"a": "/r/a", "b": "/r/b"}, "unmatched_agents": [], "errors": [],
-         "cards": [card("ka", "待處理", repo="a"), card("kb", "待處理", repo="b")],
+         "cards": [card("ka", "待處理", repo="a"), card("kb", "待處理", repo="b"), dict(card("kt", "進行中", repo="b"), session="b/fb")],
          "sessions": [dict(SESSION, repo="b")]}
 
 
@@ -299,18 +337,16 @@ class ScopeTest(unittest.TestCase):
     def test_tab_with_no_scopes_stays_all(self):
         self.assertIsNone(tm.next_scope({"cards": []}, None))
 
-    def test_scope_filters_cards_and_sessions_but_not_pending_count(self):
+    def test_scope_filters_cards_but_not_pending_count(self):
         rows = tm.rows(WDATA, done_open=False, scope="w1")
-        self.assertEqual([r["card"]["slug"] for r in rows if r["kind"] == "card"], ["ka"])
-        self.assertFalse(any(r["kind"] == "session" for r in rows), "repo b 的 session 不在 w1")
+        self.assertEqual([r["card"]["slug"] for r in rows if r["kind"] == "card"], ["ka"], "repo b 的主卡 kt 不在 w1")
         self.assertEqual(tm.top_line(WDATA, "w1"), " opsx  待處理 2  範圍 w1")
         unmounted = tm.rows(WDATA, done_open=False, scope=tm.next_scope(WDATA, "w1"))
-        self.assertEqual([r["card"]["slug"] for r in unmounted if r["kind"] == "card"], ["kb"])
-        self.assertEqual([r["kind"] for r in unmounted].count("session"), 1)
+        self.assertEqual([r["card"]["slug"] for r in unmounted if r["kind"] == "card"], ["kb", "kt"])
 
     def test_all_scope_keeps_everything(self):
         rows = tm.rows(WDATA, done_open=False, scope=None)
-        self.assertEqual([r["card"]["slug"] for r in rows if r["kind"] == "card"], ["ka", "kb"])
+        self.assertEqual([r["card"]["slug"] for r in rows if r["kind"] == "card"], ["ka", "kb", "kt"])
         self.assertEqual(tm.top_line(WDATA, None), " opsx  待處理 2  範圍 全部")
 
     def test_vanished_workspace_falls_back_to_all(self):
@@ -474,12 +510,11 @@ class OpenArgvTest(unittest.TestCase):
         row = next(r for r in tm.rows(DATA, done_open=False) if r["kind"] == "card" and r["card"]["slug"] == "ask1")
         self.assertEqual(tm.open_argv("/root", row), OPEN + ["a/ask1"])
 
-    def test_session_row_opens_current_main(self):
-        row = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "session")
+    def test_session_main_row_opens_itself(self):
+        row = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "card" and r["card"]["slug"] == "bt")
         self.assertEqual(tm.open_argv("/root", row), OPEN + ["a/bt"])
 
     def test_nothing_to_open(self):
-        self.assertIsNone(tm.open_argv("/root", {"kind": "session", "session": dict(SESSION, current=None)}), "session 已全部合併")
         self.assertIsNone(tm.open_argv("/root", {"kind": "header", "section": "待處理"}))
         self.assertIsNone(tm.open_argv("/root", None), "游標不在卡上")
 

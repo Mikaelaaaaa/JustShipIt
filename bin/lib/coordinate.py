@@ -38,6 +38,8 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "propose-stop
     PROPOSE_STOP = _f.read().strip()
 # 協調者補的收件匣卡：派工指示是 PROPOSE_STOP 接這個記號，propose 完照記號放掉 pane
 AUTOFILL_MARK = "協調者補卡"
+# lead 大功能 intake 開的殼與總說明卡：inbox.md 的 ## 來源 段第一行以這句開頭。批次由 lead 照使用者的話派，coordinate 不補
+INTAKE_SOURCE = re.compile(r"^## 來源[ \t]*\n(?:[ \t]*\n)*intake：總說明卡", re.M)
 MAX_DISPATCH = 6
 # 同時工作中的 pane 數上限預設值；<state>/max-working 可改
 DEFAULT_MAX_WORKING = 8
@@ -1784,7 +1786,7 @@ class Round:
         picks = []
         for i, c in enumerate(cards):
             key, top = card_key(c), repo_paths[c["repo"]]
-            if c["section"] != "收件匣" or stops_at_propose(c) or key in self.dispatch_file:
+            if c["section"] != "收件匣" or stops_at_propose(c) or key in self.dispatch_file or from_intake(c):
                 continue
             got = self.level(top, c["slug"])
             if "error" in got:
@@ -2363,6 +2365,10 @@ def moved_back(old, new):
 
 def stops_at_propose(c):
     return any(PROPOSE_STOP in n["text"] for n in c["notes"])
+
+
+def from_intake(c):
+    return bool(INTAKE_SOURCE.search(priority.read_text(os.path.join(c["path"], "inbox.md"))))
 
 
 def keep_mode(d):

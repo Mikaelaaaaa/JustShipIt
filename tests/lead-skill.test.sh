@@ -216,6 +216,11 @@ for s in 'Inbox cards are filled by `opsx coordinate`' \
   'do not dispatch that main change yourself'; do
   case "$D10" in *"$s"*) ;; *) fail "職責 10 缺：$s — $D10" ;; esac
 done
+# intake 開的殼與總說明卡 coordinate 不補，批次由 lead 派（D90）
+for s in '`## 大功能 intake`' '`intake：總說明卡`' 'coordinate 不補' '每一批都由你照那一段派'; do
+  case "$D10" in *"$s"*) ;; *) fail "職責 10 缺 intake 例外：$s — $D10" ;; esac
+done
+case "$D10" in *'coordinate 不補 P2 收件匣卡'*) fail "職責 10 不能說 coordinate 不補 P2 收件匣卡（D9 照補）— $D10" ;; esac
 for s in 'dispatch each remaining P0/P1 收件匣 card' 'slots left after 待指派' 'a P0 card ignores max-working' \
   'stamped P0/P1' 'Leave P2 收件匣 cards undispatched'; do
   case "$D10" in *"$s"*) fail "職責 10 不能有：$s — $D10" ;; esac
