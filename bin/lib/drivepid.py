@@ -1,7 +1,7 @@
 """dispatch.json 的 drive_pid 指的程序是不是這張卡的 drive。
 
 drive 被 SIGKILL 或重開機後 pid 會留著，之後可能被別的程序重用，所以只看 signal 0 不夠，還要比對命令列。
-route.sh 的 drive_pid_state 也呼叫這支（python3 drivepid.py <pid> <repo> <slug>），兩邊同一套比對。
+route.sh 的 drive_pid_state 也呼叫這支（"$OPSX_PY" -I drivepid.py <pid> <repo> <slug>），兩邊同一套比對。
 """
 import os
 import subprocess

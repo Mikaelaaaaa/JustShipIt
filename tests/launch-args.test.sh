@@ -143,6 +143,22 @@ mr = true|g-user|gitlab=https://user@gitlab.example.com/acme/app.git|gitlab.exam
 ROWS
 rm -f "$SD/grants.toml"
 
+# 卡層 push／mr 授權（受保護位置 authz.json 這張卡的 grants）也寫 sandbox 區塊，只開主要 remote 的主機（gate card-grant-sandbox）
+PD="${SD}-protected"; mkdir -p "$PD"
+printf '{"Forge/c-mr":{"grants":["mr"]},"Forge/c-push":{"grants":["push"]},"Forge/c-env":{"grants":["env"]},"Other/c-other":{"grants":["mr"]}}' > "$PD/authz.json"
+forge_repo "$FX/forge-card" gitlab=https://gitlab.example.com/acme/app.git origin=https://github.com/acme/app.git
+for card in c-mr c-push; do
+  launch_args claude claude-sonnet-5-5 autopilot Forge "$card" "$FX/forge-card"
+  assert_eq "$(sandbox_of "$SD/settings/Forge-$card-autopilot.json")" "{\"excludedCommands\": $GLAB_EXCLUDED, \"network\": {\"allowedDomains\": [\"gitlab.example.com\"]}}" "${card}：卡層授權放行主要 remote 的主機與 glab 沙盒外"
+done
+launch_args claude claude-sonnet-5-5 autopilot Forge c-env "$FX/forge-card"
+assert_eq "$(sandbox_of "$SD/settings/Forge-c-env-autopilot.json")" '"MISSING"' "卡層只有 env 授權不寫 sandbox"
+launch_args claude claude-sonnet-5-5 autopilot Forge c-other "$FX/forge-card"
+assert_eq "$(sandbox_of "$SD/settings/Forge-c-other-autopilot.json")" '"MISSING"' "別的 repo 同名卡的授權不算"
+launch_args claude claude-sonnet-5-5 autopilot Forge c-none "$FX/forge-card"
+assert_eq "$(sandbox_of "$SD/settings/Forge-c-none-autopilot.json")" '"MISSING"' "卡層沒有授權不寫 sandbox"
+rm -f "$PD/authz.json"
+
 # Scenario：沒有授權時不排除（反例）：grants.toml 沒有這個 repo 就沒有 sandbox 區塊
 launch_args claude claude-sonnet-5-5 autopilot Forge g-none "$FX/forge-g-mr"
 assert_eq "$(sandbox_of "$SD/settings/Forge-g-none-autopilot.json")" '"MISSING"' "沒有授權不寫 sandbox，opsx mr-update 不在沙盒外"

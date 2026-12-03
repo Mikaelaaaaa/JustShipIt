@@ -71,4 +71,22 @@ for c in "printf 'A=1' > config/secrets.yml" 'cp x.yml config/secrets.yml' 'echo
   reason "$out" | grep -qF '改 CI / secrets' || fail "deny 要說是第三級改 CI / secrets（${c}）: $(reason "$out")"
 done
 out="$(gg 'printf x > notes/readme.md')"; assert_eq "$out" "" "不是 secrets 檔不擋: $(reason "$out")"
+
+# secrets 樣式只比 repo 根之後的路徑（gate secrets-path-relative）：repo 放在含 secrets 字樣的目錄底下不算，
+# Edit／Write 與 Bash 寫檔同一套；讀不到 repo 根時照舊比整條路徑
+SR="$FX/team-secrets/app"; mkdir -p "$SR/src" "$SR/config"; git -C "$SR" init -q
+NR="$FX/team-secrets/no-repo"; mkdir -p "$NR"
+wr() { run_hook opsx-grant-gate.sh "$(j "$R" "$1" "{\"file_path\":\"$2\",\"content\":\"x\"}")"; }
+for t in Write Edit; do
+  out="$(wr "$t" "$SR/src/a.ts")"; assert_eq "$out" "" "${t}：repo 根之前的 secrets 字樣不算: $(reason "$out")"
+  out="$(wr "$t" "$SR/src/new/b.ts")"; assert_eq "$out" "" "${t}：還不存在的目錄照樣算 repo 內路徑: $(reason "$out")"
+  for f in "$SR/config/secrets.yml" "$SR/sops/key.yaml" "$SR/deploy/app.sops.yaml" "$NR/a.ts"; do
+    out="$(wr "$t" "$f")"; assert_eq "$(decision "$out")" deny "${t} ${f} 要當第三級擋"
+    reason "$out" | grep -qF '改 CI / secrets' || fail "${t} ${f} 要說是第三級改 CI / secrets: $(reason "$out")"
+  done
+done
+out="$(gg "printf x > $SR/src/a.ts")"; assert_eq "$out" "" "Bash：repo 根之前的 secrets 字樣不算: $(reason "$out")"
+for c in "printf x > $SR/config/secrets.yml" "printf x > $SR/sops/key.yaml" "printf x > $NR/a.ts" "printf x > $SR/../no-repo/a.ts"; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "Bash 寫 ${c} 要當第三級擋"
+done
 echo "grant-gate-bash-write ok"

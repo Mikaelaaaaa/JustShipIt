@@ -28,7 +28,7 @@ launch_args() { # <agent> <model> <mode> <repo> <herdr 名> <主 repo>
 write_settings() { # <file> <repo> <主 repo openspec 目錄> <mode> <herdr 名>：autopilot 直接做那級 allow，永遠要人那級 deny；repo 永遠的授權也進 allow。interactive 只寫可寫目錄。兩種模式都寫 env OPSX_CARD（opsx new 靠它認出 dispatch 的 agent）與 vitest worker 上限
   OPSX_REPO="$2" OPSX_SD="$OPSX_STATE_DIR" OPSX_MODE="$4" OPSX_NAME="$5" "$OPSX_PY" -I - "$1" "$3" <<'PY'
 import json,os,subprocess,sys,tomllib,urllib.parse
-sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib")); import safefile
+sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib")); import authz, safefile
 
 def remote_host(top):
     """主要 remote（gitlab，沒有就 origin）的主機名；兩個都沒有，或主要 remote 是 file:// 或本機路徑時回 None。"""
@@ -91,9 +91,12 @@ if g.get("migrate"): allow+=["Bash(pnpm db:migrate:*)","Bash(pnpm --filter * run
 settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirectories":dirs}}
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；
 # glab 是 Go，沙盒內驗不過 TLS 憑證（gh 撞過 x509 -26276），放沙盒外跑，能不能跑仍由 allow 與 grant hook 決定
-host=remote_host(os.path.dirname(sys.argv[2])) if g.get("push") or g.get("mr") else None
-# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外；能不能跑由 grant hook 判（卡層 mr 授權也算）。
-# repo 在 grants.toml 沒有 push 也沒有 mr 時沒有 sandbox 區塊，只有卡層授權的卡兩者都留在沙盒內
+# 卡層授權（受保護位置這張卡的 grants）准了 push／mr 也要開：准了卻連不到主機等於沒准。範圍跟 repo 層一樣只開主要 remote 一台。
+# 授權是開 pane 時讀的，pane 開著時才給或撤回的卡層授權要重開 pane 才生效
+card_grants=authz.load(sd).get(f"{repo}/{os.environ['OPSX_NAME']}",{}).get("grants",[])
+forge=bool(g.get("push") or g.get("mr")) or "push" in card_grants or "mr" in card_grants
+host=remote_host(os.path.dirname(sys.argv[2])) if forge else None
+# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外；能不能跑由 grant hook 判
 if host: settings["sandbox"]={"network":{"allowedDomains":[host]},"excludedCommands":["glab mr *","glab ci *","glab issue *","opsx mr-update *"]}
 safefile.write_atomic(sys.argv[1], json.dumps(settings,indent=2))
 PY

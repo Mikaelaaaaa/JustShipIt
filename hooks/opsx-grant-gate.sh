@@ -213,6 +213,24 @@ testpath_needs_grant() { # <絕對路徑>
   return 0
 }
 
+# secrets 樣式要找的是 repo 裡的密鑰檔，不是 repo 放在哪：印出 repo 根之後的路徑。
+# 讀不到 repo 根、路徑含 ..、或解完不在 repo 根底下時印整條路徑，照舊比整條
+repo_rel() { # <絕對路徑>
+  local p="$1" base real top
+  case "$p" in */../*|*/..) printf '%s' "$p"; return ;; esac
+  base="${p%/*}"
+  while [ -n "$base" ] && [ ! -d "$base" ]; do base="${base%/*}"; done
+  real="$(cd "${base:-/}" 2>/dev/null && pwd -P)" || { printf '%s' "$p"; return; }
+  top="$(git -C "$real" rev-parse --show-toplevel 2>/dev/null)" || { printf '%s' "$p"; return; }
+  real="${real%/}${p#"$base"}"
+  case "$real" in "$top"/*) printf '%s' "${real#"$top"/}" ;; *) printf '%s' "$p" ;; esac
+}
+is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo 根，不對的寫入不多跑 git
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) ;; *) return 1 ;; esac
+  case "$(repo_rel "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) return 0 ;; esac
+  return 1
+}
+
 # Bash 指令的寫檔目標（cmdsegments.py writes）套用 Edit / Write 同一套 env 與 test-path 判斷。
 # 目錄讀不出來（含變數、命令替換、萬用字元、~、..）而檔名是 env 或測試檔時 deny；檔名本身讀不出來的不管。
 # shortcut: 只看檔名像 env 或測試的目標，其餘寫檔不查；cwd 之後的 cd 不追蹤（相對路徑照 session cwd 解），等有人靠 cd 繞過再補
@@ -222,8 +240,9 @@ bash_write_checks() {
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     case "$t" in /dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) continue ;; esac
+    case "$t" in /*) abs="$t" ;; *) abs="$(hook_cwd)/$t" ;; esac
     # 跟 Edit / Write 同一組 secrets 樣式
-    case "$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) level3 "改 CI / secrets（Bash 寫 ${t}）" ;; esac
+    is_secrets_path "$abs" && level3 "改 CI / secrets（Bash 寫 ${t}）"
     name="${t##*/}"; dir="${t%/*}"; [ "$dir" = "$t" ] && dir=""
     # 檔名整個被引號包住（骨架把含 $ 或空白的字串換成 ""）：原文提到 env 或測試檔的樣子就當成讀不到，不放行
     case "$name" in
@@ -243,7 +262,6 @@ bash_write_checks() {
     case "$dir" in
       *[\$\`\*\?\[\{~\\\"\']*|..|../*|*/..|*/../*) deny "opsx 授權閘門：Bash 寫「${t}」，目錄讀不到（含變數、命令替換、萬用字元、~ 或 ..），分不出它是不是 env 或沒有測試的目錄，先擋下。改用不含這些的字面路徑" ;;
     esac
-    case "$t" in /*) abs="$t" ;; *) abs="$(hook_cwd)/$t" ;; esac
     case "$lname" in
       *.env|*.env.*) level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t") ;;
       *) if testpath_needs_grant "$abs"; then level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t"); fi ;;
@@ -335,7 +353,10 @@ if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ]; then
   [ -n "$file" ] || exit 0
   shopt -s nocasematch   # APFS 預設不分大小寫：.Env 與 .env 是同一個檔
   case "$file" in
-    *.gitlab-ci.yml|*/.github/workflows/*|*secrets*|*.sops.*|*/sops/*) level3 "改 CI / secrets（${file}）" ;;
+    *.gitlab-ci.yml|*/.github/workflows/*) level3 "改 CI / secrets（${file}）" ;;
+  esac
+  is_secrets_path "$file" && level3 "改 CI / secrets（${file}）"
+  case "$file" in
     *.env.example) exit 0 ;;
     *.env|*.env.*) [ "$UNMAPPED" = 1 ] && exit 0; level2 env "寫 $file"; allow ;;
   esac
