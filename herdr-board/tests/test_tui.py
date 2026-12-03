@@ -171,29 +171,30 @@ class CardFeatureLineTest(unittest.TestCase):
         for f, want in cases:
             slug = f["feature"]
             c = dict(card(slug, "進行中", pane="p1", status={"phase": "apply", "step": "3", "total": "8", "label": "x"}), feature=f)
-            self.assertEqual(tm._line(c), "%s  a  apply 3/8 · x  2026-11-05  %s 標題  %s" % (slug, slug, want), "完整順序：slug、repo、狀況、日期、title、摘要")
+            self.assertEqual(tm._line(c), "%s  apply 3/8 · x  a  2026-11-05  %s 標題  %s" % (slug, slug, want), "完整順序：slug、狀況、repo、日期、title、摘要")
         row = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "card" and r["card"]["slug"] == "solo")
-        self.assertEqual(row["text"], "solo  a  階段 apply  2026-11-05  solo 標題  solo · 主 change 0/1 · 子 change 0/0 · solo apply")
+        self.assertEqual(row["text"], "solo  階段 apply  a  2026-11-05  solo 標題  solo · 主 change 0/1 · 子 change 0/0 · solo apply")
 
     def test_card_line_title_same_as_slug_is_not_repeated(self):
         c = dict(card("bare-slug", "進行中"), title="bare-slug")
-        self.assertEqual(tm._line(c).count("bare-slug"), 3, "第一欄一次，摘要的 feature 名與現在站各一次，title 不再多一次")
-        self.assertEqual(tm._line(dict(c, title=None)).count("bare-slug"), 3, "title 空時也一樣")
+        summary = tm._session_line(c["feature"])
+        self.assertEqual(tm._line(c), "bare-slug  階段 apply  a  2026-11-05  " + summary)
+        self.assertEqual(tm._line(dict(c, title=None)), "bare-slug  階段 apply  a  2026-11-05  " + summary, "title 空時也一樣")
 
     def test_card_line_empty_fields_leave_no_gap(self):
         line = tm._line(dict(card("pb", "進行中"), repo="", since=None))
         self.assertNotIn("   ", line, line)
 
     def test_same_feature_cards_differ_within_60_columns(self):
-        """窄 pane：title 是整行一句話（實測 44 到 431 欄寬）時，截到 60 欄仍有 slug 與等什麼。"""
+        """窄 pane：60 欄是 tui.py 畫的 "▲ " + 一列截到 57；title 是整行一句話、repo 與 slug 都長時，slug 與等什麼仍完整可見。"""
         f = feat("cross-provider-opsx", 2, 9, 0, 0, {"slug": "someone-else", "stage": "grill"})
         long_title = "已派工的卡切換 Claude／Codex 並沿用原 worktree 與 MR，另外還有一整段很長的說明文字讓標題超過一個視窗"
-        a = dict(card("codex-submit-check", "待處理", waiting={"type": "等待授權", "question": "push?"}), title=long_title, feature=f)
-        b = dict(card("card-agent-handoff", "等待中"), title=long_title, feature=f)
-        la, lb = tm.fit(tm._line(a), 60), tm.fit(tm._line(b), 60)
-        self.assertTrue(la.startswith("codex-submit-check  a  等待授權：push?"), la)
-        self.assertTrue(lb.startswith("card-agent-handoff  a  "), lb)
-        self.assertNotEqual(la, lb)
+        wait = {"type": "等待授權", "question": "push?"}
+        a = dict(card("guard-commit-alias-unscanned", "待處理", waiting=wait, repo="opsx-workflow"), title=long_title, feature=f)
+        b = dict(card("card-agent-handoff", "等待中", repo="opsx-workflow"), title=long_title, feature=f)
+        la, lb = tm.fit("▲ " + tm._line(a), 57), tm.fit("▲ " + tm._line(b), 57)
+        self.assertTrue(la.startswith("▲ guard-commit-alias-unscanned  等待授權：push?  "), la)
+        self.assertTrue(lb.startswith("▲ card-agent-handoff  "), lb)
 
 
 def sub_of(slug, waiting):
@@ -221,7 +222,7 @@ class SessionMainRowsTest(unittest.TestCase):
             with self.subTest(slug=slug):
                 head, body = section_rows(rows, sec)
                 line = next(r for r in body if r["kind"] == "card" and r["card"]["slug"] == slug)
-                self.assertTrue(line["text"].startswith(slug + "  a  "), line["text"])
+                self.assertTrue(line["text"].startswith(slug + "  階段 apply  a  "), line["text"])
                 self.assertIn("knowledge · ", line["text"])
                 self.assertEqual(head["count"], 1, "%s 區計數含 %s" % (sec, slug))
         head, body = section_rows(rows, "待處理")

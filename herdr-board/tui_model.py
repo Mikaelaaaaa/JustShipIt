@@ -50,7 +50,7 @@ def _line(card: dict) -> str:
         at = datetime.fromisoformat(stopped["at"])
         detail += " · 停住：%s %s" % (stopped["reason"], at.strftime("%H:%M" if at.date() == datetime.now(at.tzinfo).date() else "%m/%d %H:%M"))
     title = card.get("title")
-    fields = (card["slug"], card.get("repo", ""), detail, card.get("since") or "", "" if title == card["slug"] else title or "", _session_line(card["feature"]))
+    fields = (card["slug"], detail, card.get("repo", ""), card.get("since") or "", "" if title == card["slug"] else title or "", _session_line(card["feature"]))
     return "  ".join(f for f in fields if f)
 
 
