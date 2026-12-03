@@ -131,4 +131,13 @@ assert_eq "$(q "$(card "$J" r cr)" merged | python3 -I -c 'import json,sys; prin
 errs="$(q "$J" errors)"
 case "$errs" in *"cr 的併入段"*r1*) ;; *) fail "r1 要報格式錯：$errs" ;; esac
 case "$errs" in *"cr 的併入段"*r3*) ;; *) fail "r3 要報格式錯：$errs" ;; esac
+
+# --- 看板對手打的變體標題段報格式錯，不當成不存在（card-auto-merge「看板對變體標題段報格式錯」）---
+base hv
+printf '\n## 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: ok1\n- kind_of_work: planned\n- type: bug\n\nfine\n' >> "$CH/hv/inbox.md"
+printf '\n## 併入 2026-11-06T16:02:00+08:00 agent:foo\n\n- id: v1\n- kind_of_work: planned\n- type: bug\n\nvariant\n' >> "$CH/hv/inbox.md"
+J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc（變體標題）: $J"
+assert_eq "$(q "$(card "$J" r hv)" merged | python3 -I -c 'import json,sys; print(" ".join(m["id"] for m in json.load(sys.stdin)))')" "ok1" "變體標題段不進 merged[]"
+errs="$(q "$J" errors)"
+case "$errs" in *"hv 的併入段"*"## 併入 2026-11-06T16:02:00+08:00 agent:foo"*) ;; *) fail "變體標題段要報格式錯並含標題：$errs" ;; esac
 echo "collect-section-split ok"

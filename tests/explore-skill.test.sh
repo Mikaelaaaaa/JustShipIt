@@ -11,12 +11,17 @@ section "Ending: explore.md" > "$ENDING"; section "Splitting a big card" > "$SPL
 for f in "$ENDING" "$SPLIT" "$ENGAGE"; do [ -s "$f" ] || fail "section missing: $f"; done
 
 # --- new-auto-merge：拆卡前先處理原卡的 ## 併入 段（拆出或帶進主 change），不留在 split 的卡上 ---
-has '## 併入' "$SPLIT"; has 'opsx split-out' "$SPLIT"
+has '## 併入' "$SPLIT"
 
 # --- held-branch-guard：opsx chain 沒續接時寫 gate 請人派。coordinate 只派有 tasks.md 的卡，剛拆的主 change 不會被它派到 ---
-has 'opsx chain <original>' "$SPLIT"
+! grep -qF 'opsx chain <original>' "$SPLIT" || fail "原卡留在原 pane 往下做，拆卡段不再跑 opsx chain <original>（split-keep-original-main D7）"
 ! grep -qF 'left for the coordinator to dispatch' "$SPLIT" || fail "不能寫交給 coordinator 派：剛拆的主 change 沒有 tasks.md"
 has 'opsx chain --unclaimed <original>' "$SPLIT"
+# unclaimed-skip-not-in-workplan：不在 workplan 的主 change 照印；split_into 名字寫錯時指令失敗，要先修
+has 'One not in the workplan is still printed' "$SPLIT"
+has 'exit non-zero and print nothing' "$SPLIT"
+has 'A name in `split_into` or `split_off` that has no card directory and no archive, whether or not it is in the workplan' "$SPLIT"
+has 'fix that field and run it again' "$SPLIT"
 GATE="$FX/dispatch-gate"; awk '/^## dispatch-<main>/{on=1} on && /^```/{exit} on' "$SPLIT" > "$GATE"
 [ -s "$GATE" ] || fail "拆卡段要有 dispatch-<main> gate 範本"
 has 'status: open' "$GATE"; has 'waits-on:' "$GATE"
@@ -76,8 +81,8 @@ has 'leave out the `建議:` line' "$PROSE"
 has 'has no recommendation, so it goes to the user' "$SPLIT"
 
 # --- R3.2：不再拆的條件三處一致（subs/ 或 split_into），不留做不到的「D5 改看子 change」 ---
-has 'or is listed in a parent card'"'"'s `split_into`' "$ENDING"
-has 'or is listed in a parent card'"'"'s `split_into`' "$PROSE"
+has 'or is listed in a parent card'"'"'s `split_into` or `split_off`' "$ENDING"
+has 'or is listed in a parent card'"'"'s `split_into` or `split_off`' "$PROSE"
 ! grep -qF 'Judge D5 per sub-change' "$SK" || fail "沒有步驟會對子 change 跑 D5"
 ! grep -qF 'judge each sub-change instead' "$SK" || fail "沒有步驟會對子 change 跑 D5"
 
@@ -88,12 +93,60 @@ grep -F 'main change <pr2>' "$SGATE" | grep -qF 'drop `(Recommended)` and the `�
 ! grep -qF 'written without the confirmation step' "$SK" || fail "autopilot 不確認的句子要移除"
 has 'Splitting a big card' "$ENGAGE"
 
-# --- Scenario：建殼步驟完整（四步，順序固定） ---
+# --- Scenario（split-keep-original-main specs/work-split）：建殼步驟完整，依序是原卡底下的子殼、新主卡、workplan、原卡的 split_off ---
 line() { grep -nF -- "$1" "$SPLIT" | head -1 | cut -d: -f1; }
-a="$(line 'openspec new change')"; b="$(line 'subs/<sub>/')"; c="$(line 'openspec/workplan.yaml')"; d="$(line 'split_into:')"
+a="$(line 'openspec/changes/<original>/subs/<sub>/')"; b="$(line 'openspec new change')"; c="$(line 'openspec/workplan.yaml')"; d="$(line 'split_off:')"
 for v in "$a" "$b" "$c" "$d"; do [ -n "$v" ] || fail "建殼四步缺一步: $a $b $c $d"; done
-[ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] || fail "四步順序：主殼 $a < 子殼 $b < workplan $c < split_into $d"
-has 'parent:' "$SPLIT"
+[ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] || fail "四步順序：原卡子殼 $a < 新主卡 $b < workplan $c < split_off $d"
+has 'parent: <original>' "$SPLIT"
+has 'The original card is the main change' "$SPLIT"
+
+# --- Scenario：原卡留作主 change（反例）：不寫 split_into、不變 split ---
+! grep -qF 'gets `split_into: <main1>, <main2>`' "$SK" || fail "原卡不再寫 split_into"
+! grep -qF 'Its stage becomes `split` and the flow stops there' "$SK" || fail "原卡不再停在 split"
+has 'Never write `split_into`' "$SPLIT"
+
+# --- Scenario：新主卡的 explore.md 有內容／不准只放連結 ---
+has 'write its `explore.md` now' "$SPLIT"
+has 'never only a link to the original card' "$SPLIT"
+has 'all nine `## 步驟` lines' "$SPLIT"
+has 'It starts at grill' "$SPLIT"
+has '（依母卡 <original>）' "$SPLIT"
+
+# --- R1.1：拆到新主卡那塊從原卡 explore.md 移走，只留一條不做，原卡 grill 不再問 ---
+has 'move that part out of the original card'"'"'s `explore.md`' "$SPLIT"
+has '`<part> 拆到 <pr2>`' "$SPLIT"
+
+# --- R1.2：自己有 split_into 或 split_off 的卡也不再拆（只拆出新主卡、沒有 subs/ 的原卡，與舊的已拆卡） ---
+has 'has a non-empty `split_into` or `split_off` of its own' "$PROSE"
+has 'has a non-empty `split_into` or `split_off` of its own' "$ENDING"
+
+# --- R1.4：propose 5b 只指子殼那一步，不指到開新主卡 ---
+PROPOSE="$OPSX_ROOT/skills/propose/SKILL.md"
+has '"Splitting a big card" step 1.' "$PROPOSE"
+! grep -qF '"Splitting a big card" steps 1–2' "$PROPOSE" || fail "propose 5b 不能指到開新主卡那一步"
+
+# --- R3.2：新主卡把事實抄進自己的已知段，步驟行指自己的段、註明出處；母卡那塊會被刪，不指向它 ---
+has 'copy those facts into its own 已知 blocks' "$SPLIT"
+has '`- 3 影響範圍：已知「影響範圍」（取自母卡 <original> 的 explore）`' "$SPLIT"
+! grep -qF '已知「來源」（母卡 <original> explore.md「<段落>」）' "$SPLIT" || fail "新主卡不能引用母卡會被刪掉的段（R3.2）"
+
+# --- R3.3：母卡自己 skip 的步驟照抄 skip 與原因，不改寫成引用 ---
+has '`skip：<原因>（母卡 <original>）`' "$SPLIT"
+! grep -qF 'never `skip`' "$SPLIT" || fail "母卡 skip 的步驟要照抄 skip，不能一律禁止（R3.3）"
+
+# --- R2.1（D9）：dispatch gate 建議依 kind 寫 grill 或 propose ---
+has '它從 grill 接著做（kind 是 chore／bug-fix 時從 propose）' "$GATE"
+
+# --- R3.1（D10）：屬於新主卡的 ## 併入 段用工具搬，carry 的撤回與記錄才跟著走；新主卡 inbox.md 要有 ## 證據 ---
+has 'opsx split-out <original> <id>' "$SPLIT"
+has 'opsx merge-card <printed slug> --into <pr2> --repo <top>' "$SPLIT"
+has 'with a `## 證據` section' "$SPLIT"
+! grep -qF 'move that section into the new main change'"'"'s `inbox.md`' "$SPLIT" || fail "併入段不能手搬，會漏掉 carry 撤回（R3.1）"
+
+# --- R3.4：拆完原卡照 Ending 接下一站，不寫死 grill ---
+has 'continue the original card as "Ending: explore.md" says' "$SPLIT"
+! grep -qF 'continue the original card to grill' "$SPLIT" || fail "chore／bug-fix 原卡走 propose，不能寫死 grill（R3.4）"
 
 # --- Scenario：explore skill 有步驟表（驗收：openspec/changes/node-steps-text/specs/node-step-text/spec.md「explore skill 有步驟表」） ---
 STEPS="$FX/steps"; section "Steps" > "$STEPS"
@@ -126,4 +179,21 @@ has 'not one that needs your hands, a merge, has no recommendation, is a stuck g
 ! grep -qF 'in other repos the user answers it' "$SK" || fail "explore SKILL.md 不該再寫其他 repo 的 split gate 交人"
 ! grep -qF 'in the opsx-workflow repo a split gate' "$SK" || fail "explore SKILL.md 不該再把 split gate 限定在 opsx-workflow"
 ! grep -qF 'the coordinator never answers any gate' "$SK" || fail "explore SKILL.md 不該再寫協調者不答任何 gate"
+
+# references/work-split.md「確認一次」段含這些句子，建殼四步接在答成照這個拆法之後（me-20261126-1031 D8、D9）
+WS="$OPSX_ROOT/references/work-split.md"
+assert_file "$WS"
+CONFIRM="$FX/work-split-confirm"; awk '/^## /{on=($0=="## 確認一次");next} on' "$WS" > "$CONFIRM"
+[ -s "$CONFIRM" ] || fail "work-split.md 缺「## 確認一次」段"
+has 'gate 答掉前不建殼' "$CONFIRM"
+has '沒有建議的（有第二張主 change）交使用者' "$CONFIRM"
+! grep -qF '使用者點頭前' "$WS" || fail "work-split.md 不該再寫使用者點頭前：有建議的拆法 gate 由協調者答"
+has 'gate 答掉前不建殼、不寫 workplan；autopilot 也一樣' "$CONFIRM"
+has '在任何 repo 都由協調者照建議答' "$CONFIRM"
+has '例如建議或問題裡提到要人動手、MR 合併、第三級動作、花錢、對外、needs: run' "$CONFIRM"
+has '判斷以 `bin/lib/gaterule.py` 的 `decide()` 為準' "$CONFIRM"
+! grep -qF '卡住的 gate 除外' "$WS" || fail "work-split.md 例外要寫成舉例、以 decide() 為準，不能再逐條列成完整清單"
+has 'Splitting a big card' "$CONFIRM"
+has '答成改拆法或不拆時，照答覆改 explore.md，不建殼' "$CONFIRM"
+awk '/答成照這個拆法後/{a=NR} /^1\. 原卡就是主 change/{b=NR} END{exit !(a && b && a<b)}' "$CONFIRM" || fail "建殼四步要接在「答成照這個拆法後」之後"
 echo ok

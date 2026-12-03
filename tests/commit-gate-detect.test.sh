@@ -110,6 +110,8 @@ for c in "git commit -m a; git -C $R commit -m b" "git commit -m a; cd $R && git
   reason "$out" | grep -q '兩個 Bash 呼叫' || fail "deny 要請分成兩個 Bash 呼叫: $(reason "$out")"
 done
 out="$(cgin "$R" "git -C $FX/wt commit -m a; git commit -m b")"; assert_eq "$(decision "$out")" deny "兩個 commit 要擋（session 在 main）: $(reason "$out")"
+out="$(cgin "$R" "git commit -m '[no-change] a' && git commit -m b")"; assert_eq "$(decision "$out")" deny "第一個 commit 帶 [no-change]，第二個照擋: $(reason "$out")"
+reason "$out" | grep -q '兩個 Bash 呼叫' || fail "deny 要請分成兩個 Bash 呼叫: $(reason "$out")"
 for c in 'git add f && git commit -m x' 'git commit -m "fix git commit message"' 'git commit-tree x && git commit -m y'; do
   out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "一個 commit 照常判：${c}｜$(reason "$out")"
 done
@@ -133,6 +135,14 @@ reason "$out" | grep -q 'git -C' || fail "deny 要說改法 git -C: $(reason "$o
 # 從卡的 worktree 跑：沒有這條規則就會 allow，所以刪掉 env_re 會變紅
 for p in "GIT_DIR|GIT_DIR=$R/.git git commit -m x" "GIT_WORK_TREE|export GIT_WORK_TREE=$R; git commit -m x" "GIT_COMMON_DIR|env GIT_COMMON_DIR=$R/.git git commit -m x" "GIT_DIR|declare -x GIT_DIR=$R/.git; git commit -m x"; do
   c="${p#*|}"; out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "git 目錄環境變數要擋：${c}｜$(reason "$out")"
+  reason "$out" | grep -q "${p%%|*}" || fail "deny 要點名 ${p%%|*}: $(reason "$out")"
+done
+# gate-env-cmdpos：只有命令位置的賦值算設了變數，別的命令參數裡的同樣字樣不算
+for c in "echo GIT_DIR=$R/.git; git commit -m x" 'echo CDPATH=/tmp; git commit -m x' "printf '%s\n' GIT_WORK_TREE=$R && git commit -m x" 'grep GIT_COMMON_DIR= f; git commit -m x'; do
+  out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "參數裡的賦值不算設變數：${c}｜$(reason "$out")"
+done
+for p in "CDPATH|CDPATH=/tmp cd $FX/wt && git commit -m x" "GIT_DIR|echo hi; GIT_DIR=$R/.git git commit -m x"; do
+  c="${p#*|}"; out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "命令位置的賦值照擋：${c}｜$(reason "$out")"
   reason "$out" | grep -q "${p%%|*}" || fail "deny 要點名 ${p%%|*}: $(reason "$out")"
 done
 out="$(cgin "$N" 'git commit -m x')"; [ "$(decision "$out")" != deny ] || fail "沒有子程序照常判: $(reason "$out")"

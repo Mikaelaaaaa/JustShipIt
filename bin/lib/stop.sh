@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# opsx stop <slug> [--repo <top>]：板上的「停止」。kill drive 迴圈、關掉 pane、dispatch.json 標 stopped。
+# opsx stop <slug> [--repo <top>] [--by human|coordinate]：板上的「停止」。kill drive 迴圈、關掉 pane、dispatch.json 標 stopped。
+# --by 記誰停的（預設 human）：人停的卡 collect 放進等待中「使用者往後排」，coordinate 自己停的照一般規則分欄。
 # worktree 和 branch 留著（重派會重用）。opsx stop @<feature> 停 feature session：關它的 pane、只標 session 條目，成員條目不動。
 
 # shellcheck source=/dev/null
 source "$OPSX_ROOT/bin/lib/route.sh"
 
 opsx_stop() {
-  local slug="" top="" board=""
+  local slug="" top="" board="" by=human
   while [ $# -gt 0 ]; do
-    case "$1" in --repo) top="$2"; shift 2 ;; --board) board=1; shift ;; *) [ -z "$slug" ] && slug="$1" || die "stop: 多餘的參數 $1"; shift ;; esac
+    case "$1" in --repo) top="$2"; shift 2 ;; --by) by="$2"; shift 2 ;; --board) board=1; shift ;; *) [ -z "$slug" ] && slug="$1" || die "stop: 多餘的參數 $1"; shift ;; esac
   done
   if [ -n "$board" ]; then stop_board; return; fi
+  case "$by" in human|coordinate) ;; *) die "stop: --by 只收 human 或 coordinate，收到 ${by}" ;; esac
   [ -n "$slug" ] || die "stop: 要給 slug（或 --board 關看板 server）"
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "stop: 不在 git repo 裡，或給 --repo"
@@ -40,11 +42,18 @@ opsx_stop() {
     fi
   fi
   # pane_closed_at：這個 pane id 已經被關掉了。之後 herdr 若把同一個 id 發給別的 pane，collect 靠它不把新的 pane 當成這張卡的孤兒
-  OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_CLOSED="$closed" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY'
+  OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_CLOSED="$closed" OPSX_BY="$by" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY'
 import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 def put(d):
-    e = d[os.environ["OPSX_KEY"]]; e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
+    e = d[os.environ["OPSX_KEY"]]
+    # 停之前的模式留給 collect 判 gate 歸誰答，誰停的留給 collect 分欄；再停一次不能蓋掉第一次的。
+    # 例外是人停：協調者停過的卡人再停，就是人要它往後排
+    if e["mode"] != "stopped":
+        e["stopped_mode"] = e["mode"]; e["stopped_by"] = os.environ["OPSX_BY"]
+    elif os.environ["OPSX_BY"] == "human":
+        e["stopped_by"] = "human"
+    e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
     if os.environ["OPSX_CLOSED"]: e["pane_closed_at"] = os.environ["OPSX_AT"]
 jsonfile.update(sys.argv[1], put)
 PY
@@ -57,20 +66,30 @@ PY
 }
 
 # opsx stop --board：關看板 server（open-board.sh 起的，pid 在 board-<port>.pid，port 取 OPSX_BOARD_PORT，預設 8791）。
-# 舊版的單一 board.pid 也一併關掉清掉。design Risks「server 被留著跑」。
+# 只在本 port 的 healthz 回的 pid 等於 pid 檔時才 kill，pid 被別的程式重用時不殺；判讀跟 open-board 共用 health.py。
+# 舊版的單一 board.pid 沒有 port 可驗，只刪檔。
 stop_board() {
-  local port="${OPSX_BOARD_PORT:-8791}" pidfile found=""
-  for pidfile in "$OPSX_STATE_DIR/board-${port}.pid" "$OPSX_STATE_DIR/board.pid"; do
-    [ -f "$pidfile" ] || continue
-    found=1; stop_board_pidfile "$pidfile"
-  done
-  [ -n "$found" ] || say "stop --board: 沒有 $OPSX_STATE_DIR/board-${port}.pid，server 沒在跑"
-}
-
-stop_board_pidfile() {
-  local pidfile="$1" pid
-  pid="$(cat "$pidfile")"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"
-  else say "stop --board: pid ${pid:-?} 已經不在，只清 ${pidfile##*/}"; fi
-  rm -f "$pidfile"
+  local port="${OPSX_BOARD_PORT:-8791}" pidfile legacy="$OPSX_STATE_DIR/board.pid" pid health
+  pidfile="$OPSX_STATE_DIR/board-${port}.pid"
+  [ -f "$pidfile" ] || [ -f "$legacy" ] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
+  if [ -f "$pidfile" ]; then
+    pid="$(cat "$pidfile")"
+    health="$("$OPSX_PY" -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port}/healthz")"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && [ "$health" = "$pid" ]; then
+      kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"; rm -f "$pidfile"
+    elif [ "$health" = noanswer ]; then
+      # 可能是卡住的自家 server：pid 檔留著，之後還找得到它
+      say "stop --board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著（${pidfile##*/}）"
+    elif [[ "$health" =~ ^[0-9]+$ ]]; then
+      say "stop --board: port 上的看板 server 是 pid ${health}，不是 pid 檔的 ${pid:-?}，沒有 kill，只清 ${pidfile##*/}"; rm -f "$pidfile"
+    elif [ "$health" = legacy ]; then
+      say "stop --board: port ${port} 上是不回 pid 的舊版 opsx server，沒有 kill，要停它：kill \$(lsof -tiTCP:${port} -sTCP:LISTEN)；只清 ${pidfile##*/}"; rm -f "$pidfile"
+    else
+      say "stop --board: 沒有 kill pid ${pid:-?}（不是本 port 的看板 server），只清 ${pidfile##*/}"; rm -f "$pidfile"
+    fi
+  fi
+  if [ -f "$legacy" ]; then
+    say "stop --board: 沒驗證身分，沒有 kill pid $(cat "$legacy")，只清 board.pid"
+    rm -f "$legacy"
+  fi
 }

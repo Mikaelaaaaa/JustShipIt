@@ -155,6 +155,34 @@ assert_grep '## 附件' "$ERR"; assert_grep 'archive/\*-att1/attachments/' "$ERR
 cmp -s "$C/x/inbox.md" "$FX/keep.md" || fail "帶附件：x/inbox.md 不該變"
 assert_eq "$(dirs)" "x " "帶附件：沒有新殼"
 
+# --- 還原內文 frontmatter 裡的 `## 附件` 是 YAML 註解，不擋拆卡（card-auto-merge「split-out 只在內文找附件標題」）---
+reset; card x
+indented a1 '  ---
+  type: bug
+  source: agent:t
+  found: 2026-11-10
+  related:
+  kind_of_work: planned
+  ## 附件
+  ---
+
+  ## 一句話
+
+  frontmatter 有附件字樣
+
+  ## 證據'
+split x a1; assert_eq "$?" 0 "frontmatter 的附件字樣不擋拆卡：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" a1 "stdout 是新 slug"
+assert_eq "$(dirs)" "a1 x "
+
+# --- 卡上有一段手打的半形 ## 併入: 段，拆另一段 merge-card 寫的縮排段照樣拆得出（design D8）---
+reset; card x; card src
+opsx merge-card src --into x --repo "$E" > /dev/null 2> "$ERR" || fail "merge-card 失敗：$(cat "$ERR")"
+printf '\n## 併入:2026-11-22T21:21:26+08:00 me\n\n- id: h1\n- kind_of_work: planned\n- type: bug\n\n手打的段\n' >> "$C/x/inbox.md"
+split x src; assert_eq "$?" 0 "半形段不擋拆另一段：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" src-2
+assert_grep '^## 併入:2026-11-22T21:21:26+08:00 me$' "$C/x/inbox.md"
+
 # --- merge-card 寫入再 split-out 讀回：新殼 frontmatter 之後的內容跟來源一模一樣 ---
 # src 已隨 merge-card 歸檔成 archive/<今天>-src，拆回來的殼是 src-2，之後捨棄才不會撞名（specs/slug-archive-unique）
 reset; card x; card src
@@ -430,6 +458,14 @@ cmp -s "$C/x/inbox.md" "$FX/keep.md" || fail "x/inbox.md 不該變"
 cmp -s "$C/x/decisions.tsv" "$FX/keep.tsv" || fail "x/decisions.tsv 不該多列"
 assert_eq "$(dirs)" "x " "沒有新殼"
 assert_eq "$(find "$E/openspec" -maxdepth 1 -name '.reserve-*' | wc -l | tr -d ' ')" 0 "不留保留目錄"
+
+# --- 手打的變體標題段：找得到但格式錯，退出 1 不是 2（card-auto-merge「變體標題段拆不出」）---
+printf '\n## 併入︰2026-11-06T16:02:00+08:00 agent:foo\n\n- id: v1\n- kind_of_work: planned\n- type: bug\n\nvariant\n' >> "$C/x/inbox.md"
+cp "$C/x/inbox.md" "$FX/variant.md"
+split x v1; assert_eq "$?" 1 "變體標題段格式錯要退出 1：$(cat "$ERR")"
+assert_grep '## 併入︰2026-11-06T16:02:00+08:00 agent:foo' "$ERR"
+cmp -s "$C/x/inbox.md" "$FX/variant.md" || fail "x/inbox.md 不該變"
+assert_eq "$(dirs)" "x " "沒有新殼"
 # 不在併入段裡的 - id: 不算（例如寫在 ## 證據）
 card z; printf -- '- id: fake-1\n' >> "$C/z/inbox.md"
 split z fake-1; assert_eq "$?" 2 "## 證據 裡的 - id: 不是併入段"

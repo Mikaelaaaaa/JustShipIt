@@ -35,10 +35,13 @@ python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]=={
 assert_file "$S"   # 另一個模式那份不被蓋掉
 
 # --- codex：不寫 settings ---
+# codex 沒有 --settings 的 env：OPSX_CARD 用 shell_environment_policy 帶進它執行的指令（git 端 commit 閘門靠它認出 agent）
 launch_args codex gpt-5-codex autopilot Acmecorp-CS codex-card "$TOP"
-assert_eq "${LAUNCH_ARGS[*]}" "-a never -s workspace-write --add-dir $TOP/openspec --add-dir $SD"
+assert_eq "${LAUNCH_ARGS[*]}" "-a never -s workspace-write --add-dir $TOP/openspec --add-dir $SD -c shell_environment_policy.set.OPSX_CARD=\"codex-card\""
 launch_args codex gpt-5-codex interactive Acmecorp-CS codex-card "$TOP"
-assert_eq "${LAUNCH_ARGS[*]}" "-a on-request -s workspace-write --add-dir $TOP/openspec --add-dir $SD"
+assert_eq "${LAUNCH_ARGS[*]}" "-a on-request -s workspace-write --add-dir $TOP/openspec --add-dir $SD -c shell_environment_policy.set.OPSX_CARD=\"codex-card\""
+launch_args claude claude-opus-5-5 autopilot Acmecorp-CS card-a "$TOP"
+case "${LAUNCH_ARGS[*]}" in *shell_environment_policy*) fail "claude 的參數不加 codex 設定：${LAUNCH_ARGS[*]}" ;; esac
 assert_no_file "$SD/settings/Acmecorp-CS-codex-card-autopilot.json"
 assert_no_file "$SD/settings/Acmecorp-CS-codex-card-interactive.json"
 
@@ -102,7 +105,9 @@ forge_repo() { # <目錄> [<remote 名>=<url> …]：造一個帶 remote 的 git
   local kv; for kv in "$@"; do git -C "$dir" remote add "${kv%%=*}" "${kv#*=}"; done
 }
 sandbox_of() { python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])).get("sandbox","MISSING"),sort_keys=True))' "$1"; }
-GLAB_EXCLUDED='["glab mr *", "glab ci *", "glab issue *"]'
+# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件在沙盒外：卡層 mr 授權（gate action: mr）時 grants.toml 的 repo 沒有 mr，
+# 只看 repo 層的話閘門放行、子指令卻在沙盒內撞 TLS（specs/grant-action「有 mr 授權時排除在沙盒外」）
+GLAB_EXCLUDED='["glab mr *", "glab ci *", "glab issue *", "opsx mr-update *"]'
 
 # Scenario Outline：有授權且有 gitlab remote 時放行該主機（一般＋邊界）
 # 欄位：授權 | 卡名 | remotes（以 ; 分隔）| 放行主機
@@ -120,6 +125,10 @@ push = true|g-port|gitlab=https://gitlab.example.com:8443/acme/app.git|gitlab.ex
 mr = true|g-user|gitlab=https://user@gitlab.example.com/acme/app.git|gitlab.example.com
 ROWS
 rm -f "$SD/grants.toml"
+
+# Scenario：沒有授權時不排除（反例）：grants.toml 沒有這個 repo 就沒有 sandbox 區塊
+launch_args claude claude-sonnet-5-5 autopilot Forge g-none "$FX/forge-g-mr"
+assert_eq "$(sandbox_of "$SD/settings/Forge-g-none-autopilot.json")" '"MISSING"' "沒有授權不寫 sandbox，opsx mr-update 不在沙盒外"
 
 # Scenario：沒有 mr 授權不放行 MR 留言（反例）：g-push 那列只有 push 授權
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert not [x for x in a if "glab mr note" in x],a;assert not [x for x in a if "glab api" in x],a' "$SD/settings/Forge-g-push-autopilot.json" || fail "只有 push 授權不放行 glab mr note 與 glab api"

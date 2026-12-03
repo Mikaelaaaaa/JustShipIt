@@ -9,7 +9,15 @@ printf '%s\n' "$*" >> "${OPSX_FAKE_LOG:?}"
 case "$1 $2" in
   "mr view")
     case " $* " in *" -R "*) ;; *) echo "fake glab: 沒帶 -R" >&2; exit 1 ;; esac
+    # 真 glab 有新版時在 stderr 印提示、結束碼仍是 0
+    [ -z "${OPSX_TEST_VIEW_STDERR:-}" ] || echo "$OPSX_TEST_VIEW_STDERR" >&2
+    [ -z "${OPSX_TEST_VIEW_FAIL:-}" ] || { echo "glab: $OPSX_TEST_VIEW_FAIL" >&2; exit 1; }
     if [ -n "${OPSX_TEST_GLAB_JSON_BY_IID:-}" ] && [ -f "${OPSX_TEST_GLAB_JSON_BY_IID}$3.json" ]; then cat "${OPSX_TEST_GLAB_JSON_BY_IID}$3.json"; else cat "${OPSX_TEST_GLAB_JSON:?}"; fi ;;
+  # 寫入類：設了 $OPSX_TEST_FORGE_FAIL 就把它當 stderr、結束碼 1；create 成功時跟真 glab 一樣最後一行印 MR 網址（$OPSX_TEST_CREATE_URL）
+  "mr update"|"mr create")
+    case " $* " in *" -R "*) ;; *) echo "fake glab: 沒帶 -R" >&2; exit 1 ;; esac
+    [ -z "${OPSX_TEST_FORGE_FAIL:-}" ] || { echo "glab: $OPSX_TEST_FORGE_FAIL" >&2; exit 1; }
+    [ "$2" = update ] || printf 'Creating merge request for feat into main\n%s\n' "${OPSX_TEST_CREATE_URL:?}" ;;
   # issue：在 sources.toml 的 path 下跑。$OPSX_TEST_ISSUES/<cwd 目錄名>.json 是 list 的輸出，有 <名>.fail 就像沒登入一樣失敗；
   # view 回 $OPSX_TEST_ISSUES/view-<iid>.json。欄位照 glab 文件（iid/title/description/state/updated_at/web_url/labels），
   # 真樣本見 glab-samples/（board-inbox 1.1）。

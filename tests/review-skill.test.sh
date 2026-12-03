@@ -81,38 +81,88 @@ assert_fixed 'Every card: also run `opsx check <slug>`.' "$STEP0"
 assert_not_fixed 'A main change with `subs/`: also run `opsx check' "$STEP0"
 assert_fixed 'A line pointing at a `spec.md` is a spec that breaks the Gherkin rules: stop the same way, list those lines, and send it back to `/opsx-workflow:apply <slug>`.' "$STEP0"
 
-# --- 沒 CI 的 repo：review 自己背景跑全套，紅就退回 apply；有 CI 不必（specs/review-full-suite-gate）---
+# --- 判斷有沒有 CI 留在 No CI 段（babysit、lead 照這段判斷），但 review 開審前不跑全套（specs/review-full-suite-gate「review 開審前不跑全套」）---
 grep -F 'No CI:' "$STEP0" > "$FX/noci"; [ -s "$FX/noci" ] || fail "Step 0 找不到 No CI 段"
-# 有沒有 CI 照主要 remote 判斷（D8、D9、D10、D12）：Examples 表每一列對到一句條件
+# 有沒有 CI 照主要 remote 判斷：Examples 表每一列對到一句條件
 for k in 'the primary remote (`gitlab` when the repo has that remote, otherwise `origin`)' \
   'the forge is the host in `git remote get-url <primary>`: a host with `gitlab` in its name is GitLab, `github.com` is GitHub.' \
   'No remote at all, or a primary on any other host, is no CI.' \
   'A GitLab primary has CI when the repo has a `.gitlab-ci.yml`' \
   'a GitHub primary has CI when `.github/workflows/` holds a `.yml` or `.yaml` file' \
   '(a README or `.gitkeep` alone is no CI)' \
-  'Any other CI file (a Jenkinsfile, `.circleci/`) does not count' \
-  'Without CI, nothing else runs the whole suite before merge' \
-  'With CI present, the full run is not required'; do
+  'Any other CI file (a Jenkinsfile, `.circleci/`) does not count'; do
   assert_fixed "$k" "$FX/noci"
 done
 for k in 'an empty workflows directory is no CI' 'has no CI when the repo has a `.gitlab-ci.yml`' \
-  'With no CI present, the full run is not required' 'Skip this if status.json is green'; do
+  'With no CI present, the full run is not required' 'Skip this if status.json is green' \
+  'With CI present, the full run is not required' 'static guard'; do
   assert_not_fixed "$k" "$FX/noci"
 done
-# 全套指令照 apply 的找法（D11），不寫死 tests/run.sh；找不到指令照常開審（D13）
-for k in '`bash tests/run.sh` when the repo has `tests/run.sh`' \
-  'otherwise the test command found the way apply finds it (CLAUDE.md first, then package.json / pyproject, then the usual `pnpm test`, `pytest`, `go test ./...`).' \
-  'When that finds no test command, do not run the suite: write `找不到測試指令，沒跑全套` under `## 測試` in report.md and start review.'; do
+# 沒 CI 開審前不跑測試；全套交給 MR 開了之後的 babysit，結果擋合併、不擋 review
+for k in 'Without CI, review runs no test before it starts and does not run the whole suite.' \
+  'The whole suite runs once after the MR opens, in step 6b of `../babysit/SKILL.md`, and its result is a merge condition, not a review condition.'; do
   assert_fixed "$k" "$FX/noci"
 done
-assert_not_fixed '背景跑 the whole suite `bash tests/run.sh`' "$FX/noci"
-# 全綠才開審、有紅退回
-for k in 'Any red file means do not review' 'each red test name with its first error line' \
-  'send it back to `/opsx-workflow:apply <slug>`' 'Review starts only after the whole suite finishes with no red file'; do
-  assert_fixed "$k" "$FX/noci"
+# 舊的「review 前跑全套、有紅退回」不能回來
+for k in 'Without CI, nothing else runs the whole suite before merge' '背景跑 the whole suite' \
+  'Any red file means do not review' 'Review starts only after the whole suite finishes with no red file' \
+  '找不到測試指令，沒跑全套'; do
+  assert_not_fixed "$k" "$FX/noci"
 done
+assert_not_fixed 'When you have to run the whole suite yourself' "$STEP0"
 [ "$(line_of 'No CI:' "$SK")" -gt "$(line_of 'A review of untested code is a review of a guess.' "$SK")" ] || fail "No CI 段要接在 status.json 段之後"
 [ "$(line_of 'No CI:' "$SK")" -lt "$(line_of 'Every card: also run `opsx check <slug>`.' "$SK")" ] || fail "No CI 段要在 opsx check 段之前"
+
+# --- review-step0-static-guards：有 CI 時不跑全套、只跑找得到的守門（specs/review-full-suite-gate）---
+grep -F 'With CI:' "$STEP0" > "$FX/ci"; [ -s "$FX/ci" ] || fail "Step 0 找不到 With CI 段"
+[ "$(line_of 'With CI:' "$SK")" -gt "$(line_of 'No CI:' "$SK")" ] || fail "With CI 段要接在 No CI 段之後"
+[ "$(line_of 'With CI:' "$SK")" -lt "$(line_of 'Every card: also run `opsx check <slug>`.' "$SK")" ] || fail "With CI 段要在 opsx check 段之前"
+# 1.1 不跑全套；找法指向 apply 的 Test agent 段，不另寫一份；全綠開審
+for k in 'do not run the whole suite here' \
+  'the rules for finding static guards in the Test agent section of `../apply/SKILL.md`' \
+  'run only the static guards whose scan covers a file this change touched' \
+  'untracked new files included' \
+  'when the local `<primary remote>/main` ref does not exist, `git fetch <primary remote> main` first' \
+  'All guards green: start review.'; do
+  assert_fixed "$k" "$FX/ci"
+done
+for k in 'run the whole suite as well' 'references/static-guards.md' 'the full run is not required'; do
+  assert_not_fixed "$k" "$FX/ci"
+done
+AP="$(dirname "$SK")/../apply/SKILL.md"
+[ -f "$AP" ] || fail "../apply/SKILL.md does not resolve from skills/review/"
+grep -qF '## Test agent' "$AP" || fail "apply SKILL 沒有 Test agent 段"
+# 1.2／R1.1 紅的照 apply 的 base 比對（D6–D10），不自寫一套；這張卡造成的退回 apply、只列這幾支；base 也有的不擋、記 report 並開卡
+BASE='When a static guard is red, compare it with the base'
+grep -qF -- "$BASE" "$AP" || fail "apply SKILL 沒有 base 比對段：$BASE"
+for k in "A red guard is compared with the base exactly as the Test agent section of \`../apply/SKILL.md\` says from \`$BASE\`: the merge-base, failure by failure, and every case that section counts as this change's failure; review runs no fix cycle." \
+  'A guard with a failure the base does not have is this change'"'"'s failure: do not review, list only those guards, each with its first error line, and send it back to `/opsx-workflow:apply <slug>`.' \
+  'A guard whose every failure is also on the base does not block review: write it under `## 測試` in report.md as already red on main, and open a card to fix main with `opsx new`' \
+  'one guard that is this change'"'"'s failure still blocks review. The ones red on main too are still carded and named in the reply that sends the card back, but not written to report.md: review writes report.md only when it starts.'; do
+  assert_fixed "$k" "$FX/ci"
+done
+for k in 'git worktree add' 'git worktree remove' 'harness-claude-code.md' 'run the same guard on `<primary remote>/main`' 'green on main' 'red against green' 'still written down and carded'; do
+  assert_not_fixed "$k" "$FX/ci"
+done
+# 1.3 找不到守門照常開審並留紀錄行；這行在 Step 0 只出現一次（找得到守門時不寫）
+assert_fixed 'When none is found, start review and write `找不到靜態守門，沒跑` under `## 測試` in report.md.' "$FX/ci"
+[ "$(grep -o '找不到靜態守門，沒跑' "$STEP0" | wc -l | tr -d ' ')" = 1 ] || fail "找不到靜態守門，沒跑 在 Step 0 要只出現一次"
+# 1.4／R1.2 環境跑不起來：整句釘住；先於紅守門的處理
+ENV='A guard that cannot run for an environment reason (command not found, a dependency not installed) is neither red nor green: do not review, do not reinstall anything, and do not send it back to `/opsx-workflow:apply <slug>`; quote the first line of its stderr and write a `type: decision` gate with `needs: run` whose evidence holds that line and the results of the other guards, then stop.'
+FIRST='This comes first: it holds even when another guard is red only here.'
+assert_fixed "$ENV" "$FX/ci"; assert_fixed "$FIRST" "$FX/ci"
+# R3.1／R3.2 環境原因只指 repo 外；gate 回答後重跑整個 Step 0（design D11、D13）
+assert_fixed 'A file or module that cannot be found is red only when it is one of the touched files, such as `Cannot find module` for a file this change deleted; any other command, file, package or module that cannot be found, the repo'"'"'s own package included, is an environment reason.' "$FX/ci"
+assert_not_fixed 'points outside the repo' "$FX/ci"
+# R8.1 守門照 apply 背景跑，不被 Bash 逾時砍掉而誤算成本卡的失敗（design D19）
+assert_fixed 'Run the guards in the background as that section says and read the output file, so the Bash tool'"'"'s timeout never cuts a guard short.' "$FX/ci"
+# R7.1 改名前的舊路徑也算被改檔，否則守門 import 舊路徑會被誤判成環境原因（design D15）
+assert_fixed '`git diff --name-only --no-renames <primary remote>/main...HEAD`, so a renamed file'"'"'s old path counts as touched,' "$FX/ci"
+# R6.1 借用 apply 的 base 比對到哪為止；main 也紅的守門先找已開的卡再 opsx new（design D16）
+assert_fixed 'The borrowing ends at `count that guard as green`: the fix cycles and ratchet baselines after it are apply'"'"'s alone.' "$FX/ci"
+assert_fixed 'Before opening a card for a guard red on main, look for a card whose `openspec/changes/*/inbox.md` already names that guard'"'"'s file (apply'"'"'s Test agent may have opened one); when one does, reuse it and run no `opsx new`.' "$FX/ci"
+assert_fixed 'When that gate is answered, run the whole of Step 0 again, not only the guards that could not run.' "$FX/ci"
+awk -v a="$FIRST" -v b='A red guard is compared with the base' '{ i=index($0,a); j=index($0,b); exit !(i>0 && j>0 && i<j) }' "$FX/ci" || fail "環境跑不起來的優先句要寫在紅守門比對之前"
 
 # --- 產表步：Step 1 之後、Step 2 之前；每輪都產，確認 pass 不產；prompt 四行加 design:（specs/review-logic-map、pr-logic-map）---
 MAP="$FX/map"; section "Step 1b" > "$MAP"; [ -s "$MAP" ] || fail "section missing: Step 1b"
@@ -260,8 +310,14 @@ GATE0='Before reading the round: when the newest `logic-map-undecided-r*` gate i
 assert_fixed "$GATE0" "$STEP0"
 [ "$(line_of "$GATE0" "$SK")" -lt "$(line_of 'Read the round from report.md' "$SK")" ] || fail "Step 0 認 gate 的段落要在算輪數之前"
 assert_not_fixed 'and stop there' "$STEP0"
-# --- R2.2 每輪自己的 gate id，認最新一個 ---
-assert_fixed 'with id `logic-map-undecided-r<N>`, where N is this review round' "$FX/undecided"
+# --- R2.2 每輪自己的 gate id，認最新一個；logic-map-undecided-gate D2：取比現有都大的號，至少等於輪次，pr／babysit 同一條 ---
+assert_fixed 'with id `logic-map-undecided-r<N>`, where N is the largest existing `logic-map-undecided-r*` number plus 1, and at least this review round' "$FX/undecided"
+assert_fixed '`/opsx-workflow:pr` and babysit take N the same way' "$FX/undecided"
+assert_fixed 'Never reuse an id' "$FX/undecided"
+assert_not_fixed 'where N is this review round' "$FX/undecided"
+# --- logic-map-undecided-gate D3：處理過的項在 logic-map.md 行尾留標記，bug 與程式整理不加 ---
+assert_fixed 'append ` · 開卡 <slug>` (card opened) or ` · gate <gate id>` (entered the gate) at the end of that item'"'"'s line under `### ⚠ 要看的地方` in logic-map.md; nothing follows it.' "$FX/undecided"
+assert_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
 # --- R2.1 改程式的答案也進待修，pr 與 Stop hook 才擋得到；R2.3 群組編號接現有最大的 R ---
 assert_fixed 'list it under `### 待修（範圍內）` in report.md with its task id' "$FX/answered"
 assert_fixed 'numbered after the largest `## R<k>.` group already in tasks.md, not after the round' "$FX/answered"

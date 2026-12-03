@@ -109,12 +109,30 @@ def archived_declined(top: str, name: str) -> bool:
 
 
 def merged_into_main(top: str, prs: list, name: str) -> bool:
-    """waits-on 的卡合進 main 了：workplan 裡它所屬的 PR 是 merged，或它已歸檔而且不是被捨棄的。
-    workplan 與 archive 都沒有它（卡名寫錯、還沒進 workplan）算沒合。coordinate 與 collect 共用。"""
+    """waits-on 的卡合進 main 了（dep_state 不是 open）。coordinate 與 collect 共用。"""
+    return dep_state(top, prs, name) != "open"
+
+
+def dep_state(top: str, prs: list, name: str) -> str:
+    """依賴（卡名或 PR 名）的狀態：workplan 裡它所屬的 PR 是 merged 回 merged；否則它已歸檔而且不是被捨棄的回 archived；
+    都不是（含 workplan 與 archive 都沒有它：卡名寫錯、還沒進 workplan）回 open。coordinate、collect 與 opsx deps 共用。"""
     pr = find_pr(prs, name)
     if pr is not None and pr.get("status") == "merged":
-        return True
-    return is_archived(top, name) and not archived_declined(top, name)
+        return "merged"
+    if is_archived(top, name) and not archived_declined(top, name):
+        return "archived"
+    return "open"
+
+
+def card_deps(prs: list, features: list, slug: str) -> list:
+    """卡的 workplan 依賴：所屬 PR 的 depends-on，接著是所屬 feature 的 depends-on 裡 PR 沒列的，照寫的順序、不重複。
+    卡不在 workplan 就是沒有依賴。coordinate 判斷可不可派與 opsx deps 用同一份。"""
+    pr = find_pr(prs, slug)
+    if pr is None:
+        return []
+    listed = list(pr.get("depends-on") or [])
+    listed += [d for f in features if any(p.get("name") == pr["name"] for p in f.get("prs") or []) for d in f.get("depends-on") or []]
+    return list(dict.fromkeys(listed))
 
 
 def card_of(top: str, pr: dict, todo: list) -> str:
@@ -219,10 +237,10 @@ def children(top: str, repo: str, parent: str, dispatch_path: str, feature: str 
     return _by_level(top, out)
 
 
-def split_into(top: str, card: str) -> list:
-    """卡 inbox.md frontmatter 的 split_into，照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
+def split_into(top: str, card: str, field: str = "split_into") -> list:
+    """卡 inbox.md frontmatter 的 split_into（或 field 指的 split_off），照寫的順序。空值、[]、""、''、~、null 算沒拆，跟 stage.sh 的 st_split_into 一致。"""
     fm, _ = priority.frontmatter(priority.read_text(os.path.join(top, "openspec", "changes", card, "inbox.md")))
-    v = re.sub(r"\s+#.*$", "", fm.get("split_into") or "")
+    v = re.sub(r"(^|\s+)#.*$", "", fm.get(field) or "")
     if v in ("~", "null"):
         return []
     if v.startswith("[") and v.endswith("]"):
@@ -242,26 +260,46 @@ def feature_waits(features: list, prs: list) -> dict:
 
 
 def unclaimed(top: str, repo: str, card: str, dispatch_path: str) -> list:
-    """被拆的原卡 split_into 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
-    每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。"""
-    split = split_into(top, card)
-    wp_path = os.path.join(top, "openspec", "workplan.yaml")
-    if not split or not os.path.exists(wp_path):
+    """被拆的原卡 split_into 與 split_off 裡沒人接的主 change：PR 沒合、沒有活的條目、沒有 tasks.md（有的話 coordinate 會派）。
+    每張回 (名字, 還沒合的依賴)，PR 層的依賴在前、feature 層的在後。
+    已歸檔（含被捨棄）的與 workplan 裡已合的一律不列。名字是 PR 名或 PR 底下的 change 名都算在 workplan，換成那個 PR 處理：輸出、活條目、依賴都用 PR 名，同一個 PR 只列一次；tasks.md 看名字、PR 名與 PR 底下每個 change 名的殼，有一個就算有人接。
+    其餘沒有卡目錄的算 split_into／split_off 寫錯、exit。卡目錄只認頂層 openspec/changes/<名字>/；在 workplan 的，名字、PR 名、PR 底下任一 change 名有殼就算有：舊卡的 PR 名本來就沒有自己的殼，子 change 的子殼則在所屬 PR 的主殼底下。
+    不在 workplan（或沒有 workplan.yaml）的照列、依賴欄空、stderr 警告。"""
+    split = list(dict.fromkeys(split_into(top, card) + split_into(top, card, "split_off")))
+    if not split:
         return []
+    wp_path = os.path.join(top, "openspec", "workplan.yaml")
     dispatch = jsonfile.load(dispatch_path)
-    features = load_workplan(wp_path).get("features") or []
+    features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
     prs = [pr for f in features for pr in f.get("prs") or []]
     status = {pr.get("name"): pr.get("status") for pr in prs}
     waits = feature_waits(features, prs)
     out = []
+    seen = set()
     for name in split:
-        pr = next((p for p in prs if p.get("name") == name), None)
-        if pr is None or pr.get("status") == "merged":
+        if is_archived(top, name):
             continue
+        pr = find_pr(prs, name)
+        shells = [name]
+        if pr is not None:
+            if pr.get("status") == "merged" or is_archived(top, pr.get("name")):
+                continue
+            shells += [pr.get("name")] + [c.get("name") for c in pr.get("changes") or []]
+        if not any(os.path.isdir(os.path.join(top, "openspec", "changes", s)) for s in shells):
+            sys.exit("chain: split_into／split_off 的 %s 沒有卡目錄、也沒歸檔，先修 %s 的 split_into／split_off" % (name, card))
+        if pr is not None:
+            name = pr.get("name")
+            if name in seen:
+                continue
+            seen.add(name)
         entry = dispatch.get("%s/%s" % (repo, name))
         if entry and session_alive(entry):
             continue
-        if os.path.exists(os.path.join(top, "openspec", "changes", name, "tasks.md")):
+        if any(os.path.exists(os.path.join(top, "openspec", "changes", s, "tasks.md")) for s in shells):
+            continue
+        if pr is None:
+            print("workplan 沒有 %s，依賴不明" % name, file=sys.stderr)
+            out.append((name, ""))
             continue
         deps = [d for d in pr.get("depends-on") or [] if status.get(d) != "merged"]
         out.append((name, ",".join(deps + [d for d in waits.get(name, []) if d not in deps])))
@@ -316,7 +354,7 @@ def _by_level(top: str, rows: list) -> list:
 
 def feature_plan(top: str, feature: str) -> list:
     """opsx dispatch --feature：feature 底下現在能開工的主 change，(卡名, branch, kind) 依 workplan 順序。
-    能開工 = PR 沒合、depends-on 都合了、還有沒 done 的 change、卡有 tasks.md、卡的等級是 P0／P1（workplan-attach D5）。
+    能開工 = PR 沒合、depends-on 都合了、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
     沒有這個 feature 或一個都不能開工就 exit。"""
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     features = load_workplan(wp_path).get("features") if os.path.exists(wp_path) else []
@@ -339,13 +377,13 @@ def feature_plan(top: str, feature: str) -> list:
         card = os.path.join(top, "openspec", "changes", slug)
         if not os.path.exists(os.path.join(card, "tasks.md")):
             continue
-        if lv.get(slug, {}).get("level") not in ("P0", "P1"):
+        if lv.get(slug, {}).get("level") not in priority.LEVELS:
             continue
         if not pr.get("branch"):
             sys.exit("dispatch: workplan 的 PR「%s」沒有 branch" % pr.get("name"))
         out.append((slug, pr["branch"], _kind(card)))
     if not out:
-        sys.exit("dispatch: feature「%s」現在沒有能開工的主 change（都合了、依賴沒合、還沒 propose，或都是 P2）" % feature)
+        sys.exit("dispatch: feature「%s」現在沒有能開工的主 change（都合了、依賴沒合、還沒 propose，或等級算不出來）" % feature)
     return out
 
 
@@ -489,6 +527,13 @@ if __name__ == "__main__":
             print("\t".join(row))
     elif len(sys.argv) == 5 and sys.argv[1] == "deps":
         print("\n".join(sub_deps(*sys.argv[2:])))
+    elif len(sys.argv) == 4 and sys.argv[1] == "card-deps":
+        wp_path = os.path.join(sys.argv[2], "openspec", "workplan.yaml")
+        # 沒有 workplan 就沒有依賴
+        features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
+        prs = [pr for f in features for pr in f.get("prs") or []]
+        for d in card_deps(prs, features, sys.argv[3]):
+            print("%s\t%s" % (d, dep_state(sys.argv[2], prs, d)))
     elif len(sys.argv) == 4 and sys.argv[1] == "feature":
         for row in feature_plan(sys.argv[2], sys.argv[3]):
             print("\t".join(row))
@@ -499,4 +544,4 @@ if __name__ == "__main__":
         print(jsonfile.load(sys.argv[2])[os.environ["OPSX_KEY"]].get("mode"))
         jsonfile.update(sys.argv[2], register_fan_out)
     else:
-        sys.exit("用法：chain.py children|unclaimed <top> <repo> <父卡 slug> <dispatch.json> | chain.py feature <top> <feature> | chain.py deps <top> <主> <子> | chain.py siblings <top> <repo> <worktree> <dispatch.json> | chain.py continue|session|fan-out <dispatch.json>")
+        sys.exit("用法：chain.py children|unclaimed <top> <repo> <父卡 slug> <dispatch.json> | chain.py feature <top> <feature> | chain.py deps <top> <主> <子> | chain.py card-deps <top> <卡> | chain.py siblings <top> <repo> <worktree> <dispatch.json> | chain.py continue|session|fan-out <dispatch.json>")

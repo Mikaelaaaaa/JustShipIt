@@ -7,7 +7,7 @@ decide() { # <waiting 的 JSON，缺的欄位補成決定題的空值> → decid
   OPSX_W="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" python3 -I -c '
 import json, os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import gaterule
-w = {"gate_id": "g1", "type": "等待決定", "action": None, "question": "", "recommended": None, "options": [], "waits_on": None}
+w = {"gate_id": "g1", "type": "等待決定", "action": None, "question": "", "recommended": None, "options": [], "waits_on": None, "mode": None}
 w.update(json.loads(os.environ["OPSX_W"]))
 print(gaterule.decide(w))'
 }
@@ -20,6 +20,10 @@ print(list(inspect.signature(gaterule.decide).parameters), hasattr(gaterule, "AN
 
 assert_eq "$(decide '{"gate_id": "drive-apply-3", "recommended": "用 A"}')" "('human', 'stuck')" "卡住的 gate"
 assert_eq "$(decide '{"gate_id": "卡在接 /review #2", "recommended": "用 A"}')" "('human', 'stuck')" "Stop hook 卡住的 gate"
+# 協調者補的 drive 起不來、交接的子卡找不到時開的 gate 交人（D35、D36）
+assert_eq "$(decide '{"gate_id": "drive-down-20261129180000", "recommended": "用 A"}')" "('human', 'stuck')" "drive 起不來的 gate"
+assert_eq "$(decide '{"gate_id": "handed-missing", "recommended": "用 A"}')" "('human', 'stuck')" "交接子卡找不到的 gate"
+assert_eq "$(decide '{"gate_id": "handed-missing-20261129193000", "recommended": "用 A"}')" "('human', 'stuck')" "答過後另開的交接子卡找不到 gate"
 assert_eq "$(decide '{"needs": "run", "recommended": "用 A"}')" "('human', 'run')" "needs run"
 # 協調者代跑的題（Scenario Outline，正例）：by 排在 type、合併字與 hands 判斷前
 assert_eq "$(decide '{"needs": "run", "by": "coordinator", "recommended": "chmod +x hooks/reload.sh"}')" "('coordinator', 'run')" "代跑：決定題"
@@ -60,27 +64,45 @@ assert_eq "$(decide '{"question": "可以 push 嗎", "recommended": "用 A"}')" 
 # 所有 repo 的決定題照建議答（Scenario Outline，正例）：每列一個斷言，repo 欄不進 decide
 assert_eq "$(decide '{"gate_id": "g1", "question": "範圍要不要收窄？", "recommended": "A。收窄"}')" "('answer', 'A。收窄')" "opsx-workflow g1"
 assert_eq "$(decide '{"gate_id": "split", "recommended": "照這個拆法", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('answer', '照這個拆法')" "opsx-workflow split"
-assert_eq "$(decide '{"gate_id": "g1", "question": "範圍要不要收窄？", "recommended": "A。收窄"}')" "('answer', 'A。收窄')" "Agentory-AI g1"
-assert_eq "$(decide '{"gate_id": "split", "recommended": "照這個拆法", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('answer', '照這個拆法')" "Agentory-AI split"
-assert_eq "$(decide '{"gate_id": "logic-map-undecided-r1", "recommended": "1A 2A", "options": ["1A 2A", "1B 2B"]}')" "('answer', '1A 2A')" "Agentory-AI 邏輯表 ⚠"
-assert_eq "$(decide '{"gate_id": "0303-prompt", "question": "0303 刪 skills 時改過的 prompt 要不要留", "recommended": "照現在"}')" "('answer', '照現在')" "Agentory-CS 0303-prompt"
+assert_eq "$(decide '{"gate_id": "g1", "question": "範圍要不要收窄？", "recommended": "A。收窄"}')" "('answer', 'A。收窄')" "other-repo g1"
+assert_eq "$(decide '{"gate_id": "split", "recommended": "照這個拆法", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('answer', '照這個拆法')" "other-repo split"
+assert_eq "$(decide '{"gate_id": "logic-map-undecided-r1", "recommended": "1A 2A", "options": ["1A 2A", "1B 2B"]}')" "('answer', '1A 2A')" "other-repo 邏輯表 ⚠"
+assert_eq "$(decide '{"gate_id": "0303-prompt", "question": "0303 刪 skills 時改過的 prompt 要不要留", "recommended": "照現在"}')" "('answer', '照現在')" "other-repo-b 0303-prompt"
 assert_eq "$(decide '{"gate_id": "g1", "recommended": "用 A"}')" "('answer', '用 A')" "邊界：opsx-workflow-fork 不看 repo 名"
 assert_eq "$(decide '{"gate_id": "g2", "recommended": "等 CI 綠再重跑 review"}')" "('answer', '等 CI 綠再重跑 review')" "邊界：單獨的 CI 不算改 CI"
 assert_eq "$(decide '{"gate_id": "split", "recommended": "一張主 change", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('answer', '一張主 change')" "一張主 change 的 split gate 照建議答"
-# 留給人的題在每個 repo 都一樣（Scenario Outline，反例）：Agentory-AI 與 opsx-workflow 各列
-assert_eq "$(decide '{"gate_id": "drive-apply-3", "recommended": "用 A"}')" "('human', 'stuck')" "Agentory-AI drive-apply-3"
-assert_eq "$(decide '{"gate_id": "stale-wait-20261120101500", "recommended": "用 A"}')" "('human', 'stuck')" "Agentory-AI stale-wait"
-assert_eq "$(decide '{"question": "選哪個", "options": ["B", "C"]}')" "('human', 'no-rec')" "Agentory-AI 選項 B、C 沒有建議（no-pick 一類，理由代碼帶出有選項）"
-assert_eq "$(decide '{"needs": "run", "recommended": "用 A"}')" "('human', 'run')" "Agentory-AI needs run"
-assert_eq "$(decide '{"type": "等待授權", "action": "push", "recommended": "准"}')" "('human', 'approval')" "Agentory-AI 授權 push 建議准"
-assert_eq "$(decide '{"type": "等待授權", "action": "mr-merge"}')" "('human', 'merge-grant')" "Agentory-AI 授權 mr-merge"
-assert_eq "$(decide '{"type": "type 不明", "recommended": "用 A"}')" "('human', 'type')" "Agentory-AI type 不明"
-assert_eq "$(decide '{"waits_on": "card-x"}')" "('park', 'card-x')" "Agentory-AI waits_on"
-assert_eq "$(decide '{"recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "Agentory-AI 重試 glab mr merge"
-assert_eq "$(decide '{}')" "('human', 'no-pick')" "Agentory-AI 沒有建議也沒有選項"
-assert_eq "$(decide '{"recommended": "你在 sandbox 外跑"}')" "('human', 'hands')" "Agentory-AI 你在 sandbox 外跑"
+# 留給人的題在每個 repo 都一樣（Scenario Outline，反例）：other-repo 與 opsx-workflow 各列
+assert_eq "$(decide '{"gate_id": "drive-apply-3", "recommended": "用 A"}')" "('human', 'stuck')" "other-repo drive-apply-3"
+assert_eq "$(decide '{"gate_id": "stale-wait-20261120101500", "recommended": "用 A"}')" "('human', 'stuck')" "other-repo stale-wait"
+assert_eq "$(decide '{"question": "選哪個", "options": ["B", "C"]}')" "('human', 'no-rec')" "other-repo 選項 B、C 沒有建議（no-pick 一類，理由代碼帶出有選項）"
+assert_eq "$(decide '{"needs": "run", "recommended": "用 A"}')" "('human', 'run')" "other-repo needs run"
+assert_eq "$(decide '{"type": "等待授權", "action": "push", "recommended": "准"}')" "('human', 'approval')" "other-repo 授權 push 建議准"
+assert_eq "$(decide '{"type": "等待授權", "action": "mr-merge"}')" "('human', 'merge-grant')" "other-repo 授權 mr-merge"
+assert_eq "$(decide '{"type": "type 不明", "recommended": "用 A"}')" "('human', 'type')" "other-repo type 不明"
+assert_eq "$(decide '{"waits_on": "card-x"}')" "('park', 'card-x')" "other-repo waits_on"
+assert_eq "$(decide '{"recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "other-repo 重試 glab mr merge"
+assert_eq "$(decide '{}')" "('human', 'no-pick')" "other-repo 沒有建議也沒有選項"
+assert_eq "$(decide '{"recommended": "你在 sandbox 外跑"}')" "('human', 'hands')" "other-repo 你在 sandbox 外跑"
 assert_eq "$(decide '{"question": "選哪個", "options": ["B", "C"]}')" "('human', 'no-rec')" "opsx-workflow 選項 B、C 沒有建議"
 assert_eq "$(decide '{"type": "等待授權", "action": "push", "recommended": "准"}')" "('human', 'approval')" "opsx-workflow 授權 push 建議准"
+# 互動模式的 decision 交人（Scenario Outline，正例＋反例）：代答範圍跟卡的派工模式走，不看 repo（board-column-owners D7）
+assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "recommended": "用 A"}')" "('human', 'interactive')" "interactive q1 交人"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "用 A"}')" "('answer', '用 A')" "autopilot q1 照建議答"
+assert_eq "$(decide '{"gate_id": "q1", "mode": null, "recommended": "用 A"}')" "('answer', '用 A')" "沒派出的卡 q1 照建議答"
+assert_eq "$(decide '{"gate_id": "split", "mode": "interactive", "recommended": "照這個拆法", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('answer', '照這個拆法')" "interactive 單主 change 的 split 例外"
+assert_eq "$(decide '{"gate_id": "split", "mode": "interactive", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('human', 'no-rec')" "interactive 兩個主 change 的 split 沒有建議"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "autopilot 合併仍交人"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "interactive 合併照原理由"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "options": ["B", "C"]}')" "('human', 'no-rec')" "interactive 沒建議照原理由"
+# 沒給 mode 時不猜（反例）：缺 mode 鍵報錯，訊息帶欄位名
+NOMODE="$(OPSX_LIB="$OPSX_ROOT/bin/lib" python3 -I -c '
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import gaterule
+try:
+    gaterule.decide({"gate_id": "q1", "type": "等待決定", "action": None, "question": "", "recommended": "用 A", "options": [], "waits_on": None})
+except KeyError as e:
+    print("KeyError", e)' 2>&1)"
+case "$NOMODE" in "KeyError"*mode*) ;; *) fail "缺 mode 要 KeyError 並帶欄位名 mode：$NOMODE" ;; esac
 # 有第二張主 change 的 split gate 不寫建議、選項不標 Recommended（explore 拆卡段，me-20261122-1148 D9），協調者不代答
 assert_eq "$(decide '{"gate_id": "split", "options": ["照這個拆法", "改拆法", "不拆"]}')" "('human', 'no-rec')" "兩張主 change 的 split gate 交人"
 # 要人動手看片語（Scenario Outline，正例）：建議取自真實 gate
@@ -123,7 +145,8 @@ not_hands '附錄下方表格'
 # 要人動手的字只比建議：沒有建議時第一個選項不是建議（D4）
 assert_eq "$(decide '{"question": "怎麼拆", "options": ["你自己拆", "照 A 拆"]}')" "('human', 'no-rec')" "沒建議、第一個選項含你，不算要你動手"
 # 第三級、花錢、對外的決定題留給人（Scenario Outline，反例）
-assert_eq "$(decide '{"question": "下一步？", "recommended": "部署到 spark1"}')" "('human', 'level3')" "level3：部署"
+assert_eq "$(decide '{"question": "下一步？", "recommended": "部署到 host-a"}')" "('human', 'level3')" "level3：部署"
+assert_eq "$(decide '{"question": "下一步？", "recommended": "查看 host-a"}')" "('answer', '查看 host-a')" "level3：測資的主機名本身不觸發，部署才是觸發字"
 assert_eq "$(decide '{"question": "要不要現在 deploy？", "recommended": "deploy monitoring"}')" "('human', 'level3')" "level3：deploy"
 assert_eq "$(decide '{"question": "分支怎麼處理？", "recommended": "force-push 覆蓋"}')" "('human', 'level3')" "level3：force-push"
 assert_eq "$(decide '{"question": "舊資料怎麼辦？", "recommended": "drop table legacy_faq"}')" "('human', 'level3')" "level3：drop table"
@@ -162,9 +185,9 @@ assert_eq "$(decide '{"question": "要不要直接改 prod 的設定？", "recom
 assert_eq "$(decide '{"question": "下一步？", "recommended": "推到prod"}')" "('human', 'level3')" "level3 邊界：prod 前面接中文"
 assert_eq "$(decide '{"question": "product 欄位要不要改名？", "recommended": "改成 product_name"}')" "('answer', '改成 product_name')" "level3 邊界：product 不是 prod"
 # D10：建議是「選 X」時，被選的那個選項全文也比對 level3；沒被選的選項不算
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 A", "options": ["A 直接部署到 spark1", "B 先在 staging 試"]}')" "('human', 'level3')" "D10：被選的選項寫部署"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選A", "options": ["A. 直接部署到 spark1", "B. 先在 staging 試"]}')" "('human', 'level3')" "D10 邊界：選A 沒空格、選項用 A. 開頭"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 A", "options": ["A 改成兩欄", "B 部署到 spark1"]}')" "('answer', '選 A')" "D10：沒被選的選項寫部署不算"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 A", "options": ["A 直接部署到 host-a", "B 先在 staging 試"]}')" "('human', 'level3')" "D10：被選的選項寫部署"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選A", "options": ["A. 直接部署到 host-a", "B. 先在 staging 試"]}')" "('human', 'level3')" "D10 邊界：選A 沒空格、選項用 A. 開頭"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 A", "options": ["A 改成兩欄", "B 部署到 host-a"]}')" "('answer', '選 A')" "D10：沒被選的選項寫部署不算"
 assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 C", "options": ["A 部署", "B 不部署"]}')" "('answer', '選 C')" "D10 邊界：選的代號不在選項裡"
 # D11：英文字詞有字界，不比中更長的英文字
 assert_eq "$(decide '{"question": "secretary 欄位要不要拆？", "recommended": "拆"}')" "('answer', '拆')" "D11：secretary 不是 secret"
@@ -181,13 +204,13 @@ assert_eq "$(decide '{"question": "jwtSecret 換新的？", "recommended": "換"
 assert_eq "$(decide '{"question": "redeploy?", "recommended": "redeploy"}')" "('human', 'level3')" "level3：redeploy"
 assert_eq "$(decide '{"question": "awsCredentials 放哪？", "recommended": "放設定"}')" "('human', 'level3')" "level3：awsCredentials"
 # D10：建議開頭的代號指向的選項也比對 level3
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 A（最快）", "options": ["A 直接部署到 spark1", "B 不動"]}')" "('human', 'level3')" "D10：選 A 後面接理由"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 b", "options": ["A 不動", "B 部署到 spark1"]}')" "('human', 'level3')" "D10：代號大小寫不分"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "A", "options": ["A 直接部署到 spark1", "B 不動"]}')" "('human', 'level3')" "D10：建議只寫代號"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "建議選 A", "options": ["A 直接部署到 spark1", "B 不動"]}')" "('human', 'level3')" "D10：建議選 A"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "A", "options": ["(A) 直接部署到 spark1", "(B) 不動"]}')" "('human', 'level3')" "D10：選項用 (A) 開頭"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 A（最快）", "options": ["A 直接部署到 host-a", "B 不動"]}')" "('human', 'level3')" "D10：選 A 後面接理由"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 b", "options": ["A 不動", "B 部署到 host-a"]}')" "('human', 'level3')" "D10：代號大小寫不分"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "A", "options": ["A 直接部署到 host-a", "B 不動"]}')" "('human', 'level3')" "D10：建議只寫代號"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "建議選 A", "options": ["A 直接部署到 host-a", "B 不動"]}')" "('human', 'level3')" "D10：建議選 A"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "A", "options": ["(A) 直接部署到 host-a", "(B) 不動"]}')" "('human', 'level3')" "D10：選項用 (A) 開頭"
 assert_eq "$(decide '{"question": "怎麼做？", "recommended": "選 1。只會改行號", "options": ["1 直接部署", "2 不動"]}')" "('human', 'level3')" "D10：選 1。理由"
-assert_eq "$(decide '{"question": "怎麼做？", "recommended": "A", "options": ["A 改成兩欄", "B 部署到 spark1"]}')" "('answer', 'A')" "D10 邊界：選的是不碰部署的那個"
+assert_eq "$(decide '{"question": "怎麼做？", "recommended": "A", "options": ["A 改成兩欄", "B 部署到 host-a"]}')" "('answer', 'A')" "D10 邊界：選的是不碰部署的那個"
 assert_eq "$(decide '{"question": "怎麼做？", "recommended": "Approve 這個做法", "options": ["A 部署", "B 不動"]}')" "('answer', 'Approve 這個做法')" "D10 邊界：建議開頭的英文字不是代號 A"
 # 合併字與授權字同時出現是在問要不要合併，交人
 assert_eq "$(decide '{"question": "要授權合併嗎？", "recommended": "允許"}')" "('human', 'merge')" "合併加授權：要授權合併嗎"

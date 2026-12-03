@@ -24,7 +24,8 @@
     $OPSX_PY -I inboxmerge.py summary-check <來源 inbox 檔> <來源 slug>
         來源含 \r、內文有 `## 附件`、沒有 `## 一句話` 或那段沒有非空行就退出 1（opsx merge-card，捨棄來源之前；這樣的段拆不回來）。
     $OPSX_PY -I inboxmerge.py drop <卡目錄> <理由> -- <歸檔指令…>
-        卡鎖內重查併入段（有就退出 1）、寫 outcome: declined 與 ## 捨棄理由、跑歸檔指令，鎖到指令結束才放。指令失敗退出 3。
+        卡鎖內重查併入段（有就退出 1）、寫 outcome: declined 與 ## 捨棄理由、跑歸檔指令，鎖到指令結束才放。
+        指令跑完卡目錄還在時，.openspec.yaml、inbox.md、decisions.tsv 還原成開始前的內容，退出 3；卡目錄不在就算已歸檔，退出 0。
 兩個 agent 可能同時併進同一張卡：鎖在卡目錄上（inbox.md 會被原子替換換掉 inode，鎖它本身擋不住），鎖內重讀再改。
 一段併入從標題到下一個 `## ` 或檔尾為止。specs/card-auto-merge「同檔案併入」「拆出來」。
 """
@@ -43,7 +44,8 @@ import safefile  # noqa: E402
 
 HEAD = re.compile(r"^## ")
 FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.S)
-MERGED = re.compile(r"^## 併入：")
+# 手打的變體標題（半形冒號、︰、沒冒號）也算併入段，標題形狀交給 MERGED_HEAD 判格式錯，drop 才不會把它當成沒有併入段而歸檔
+MERGED = re.compile(r"^## 併入")
 MERGED_HEAD = re.compile(r"^## 併入：(\S+) (\S+)\s*$")
 ID_LINE = re.compile(r"^- id: (\S+)\s*$")
 FIELD = re.compile(r"^- (id|kind_of_work|evidence|type|area|carried): (.*)$")
@@ -210,6 +212,8 @@ def parse(block: list) -> dict:
         if "\r" in x:
             mid = next((m.group(1) for m in map(ID_LINE.match, block) if m), block[0])
             raise ValueError("併入段 %s 有一行含 \\r（寫入端不收 \\r，只認 \\n 換行）：%s" % (mid, x.replace("\r", "\\r")))
+    if block[0].startswith("## 併入:"):
+        raise ValueError("併入段標題的冒號是半形，請改成全形「## 併入：」：%s" % block[0])
     m = MERGED_HEAD.match(block[0])
     if not m:
         raise ValueError("併入段標題不是「## 併入：<時間> <來源>」：%s" % block[0])
@@ -280,7 +284,8 @@ def _card_unlocked(card_dir: str, mid: str) -> str:
     start, end = find(cur, mid)
     fields = parse([x.rstrip("\n") for x in LINE.findall(cur)[start:end]])
     # 附件跟來源卡一起歸檔了，新殼帶不回來；拆出來連結會斷，所以不拆
-    if "body" in fields and any(ATTACH_HEAD.match(x) for x in fields["body"].split("\n")):
+    # 跟 summary_check 一樣只看去掉 frontmatter 的內文：frontmatter 裡的 `## 附件` 是 YAML 註解
+    if "body" in fields and any(ATTACH_HEAD.match(x) for x in FRONTMATTER.sub("", fields["body"], count=1).split("\n")):
         raise ValueError("縮排的併入段有 ## 附件（id %s），附件隨來源卡歸檔在 %s/archive/*-%s/attachments/，拆出帶不回來，請手動處理"
                          % (mid, os.path.dirname(os.path.abspath(card_dir)), mid))
     return card_body(fields)
@@ -545,7 +550,8 @@ def remerged(text: str, slug: str, where: str, removed: dict) -> str:
     lines = [x.rstrip("\n") for x in LINE.findall(text)]
     heads = [i for i, x in enumerate(lines) if HEAD.match(x)] + [len(lines)]
     for a, b in zip(heads, heads[1:]):
-        if not MERGED.match(lines[a]):
+        # 標題不合格的段（手打的半形冒號）沒有 merge-card 寫的 - carried:，不參與補回；它只擋 drop，不擋拆別段
+        if not MERGED_HEAD.match(lines[a]):
             continue
         got = parse(lines[a:b])
         if "body" not in got or not got["body"].startswith("---") or "carried" not in got:
@@ -639,8 +645,37 @@ def refuse_unreadable(text: str) -> None:
         raise ValueError("還有讀不懂的併入段，先修好再捨棄：%s" % "；".join(bad))
 
 
+DROP_WRITES = (".openspec.yaml", "inbox.md", "decisions.tsv")
+
+
+def snapshot(card_dir: str) -> dict:
+    """drop 會寫的檔的現在內容，不存在的記成 None。"""
+    out = {}
+    for name in DROP_WRITES:
+        try:
+            with open(os.path.join(card_dir, name), encoding="utf-8", newline="") as f:
+                out[name] = f.read()
+        except FileNotFoundError:
+            out[name] = None
+    return out
+
+
+def restore(card_dir: str, kept: dict) -> None:
+    """把 snapshot 記下的檔寫回原內容，原本不存在的刪掉；沒變的檔不碰。"""
+    now = snapshot(card_dir)
+    for name, text in kept.items():
+        if now[name] == text:
+            continue
+        path = os.path.join(card_dir, name)
+        if text is None:
+            os.remove(path)
+        else:
+            safefile.write_atomic(path, text)
+
+
 def drop(card_dir: str, reason: str, argv: list) -> int:
-    """在卡鎖內重查併入段、寫 outcome 與捨棄理由、跑 argv（歸檔），到 argv 結束才放鎖。argv 失敗回 3。"""
+    """在卡鎖內重查併入段、寫 outcome 與捨棄理由、跑 argv（歸檔），到 argv 結束才放鎖。
+    argv 跑完卡目錄還在，就把卡還原成開始前的樣子，回 3；卡目錄不在就是已歸檔，不論退出碼都回 0。"""
     inbox = os.path.join(card_dir, "inbox.md")
     with safefile.CardLock(card_dir):
         if os.path.exists(inbox):
@@ -650,11 +685,21 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
             ids = sorted(merged_ids(text))
             if ids:
                 raise ValueError("還有併入的項目（%s），先用 opsx split-out 拆出來再捨棄" % " ".join(ids))
-        with safefile.open_append(os.path.join(card_dir, ".openspec.yaml")) as f:
-            f.write("outcome: declined\n")
-        with safefile.open_append(inbox) as f:
-            f.write("\n## 捨棄理由\n\n%s\n" % reason)
-        return 0 if subprocess.run(argv).returncode == 0 else 3
+        kept = snapshot(card_dir)
+        try:
+            with safefile.open_append(os.path.join(card_dir, ".openspec.yaml")) as f:
+                f.write("outcome: declined\n")
+            with safefile.open_append(inbox) as f:
+                f.write("\n## 捨棄理由\n\n%s\n" % reason)
+            subprocess.run(argv)
+        except OSError:
+            restore(card_dir, kept)
+            raise
+        # 卡目錄還在就是沒歸檔（openspec 驗證失敗時 exit 0）；不在就是已歸檔，搬完才報錯的退出碼不算數
+        if not os.path.isdir(card_dir):
+            return 0
+        restore(card_dir, kept)
+        return 3
 
 
 def main() -> None:
