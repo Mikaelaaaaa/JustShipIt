@@ -21,4 +21,6 @@ grep -qF 'When the list is not empty, interactive mode asks whether to add the s
 grep -qF 'You are in autopilot when the card'"'"'s dispatch mode is `autopilot` (the opsx router line in your context says so) or AskUserQuestion is not available to you.' "$S4" || fail "步驟 4 要寫明怎麼判斷 autopilot"
 # 主規格找不到同名需求（例如先 RENAMED）也要列進清單，不默默跳過（design D11）
 grep -qF 'A MODIFIED requirement with no requirement of the same name in the main spec (renamed in the same delta, say) is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario` in the same list.' "$S4" || fail "步驟 4 要列出主規格找不到同名的 MODIFIED 需求"
+# 選加回 delta 就停，改完重跑步驟 4 比對，清單空了才出同步選項（design D17）
+grep -qF 'When the user picks adding them back, stop here: once the delta has them, run this step'"'"'s comparison again, and offer the sync options only when the list is empty.' "$S4" || fail "步驟 4 要寫加回 delta 後重比、清單空才出同步選項"
 echo ok

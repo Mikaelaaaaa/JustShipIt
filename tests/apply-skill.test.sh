@@ -246,11 +246,15 @@ grep -qiE 'resolve|fix the conflict|衝突標記上手解' "$MM" && fail "merge 
 # 反例：不 rebase、不 force
 grep -qE 'git rebase|--force' "$MM" && fail "merge main 那一步不能有 git rebase 或 --force：$(cat "$MM")"
 # 反例：沒有依賴（opsx deps 印不出東西）跳過
-has 'prints nothing (the card has no depends-on): skip this step' "$MM"
+has 'exits 0 and prints nothing (the card has no depends-on): skip this step' "$MM"
 # 有 open 的依賴不 merge
 has 'Any line is `open`' "$MM"
 # 退出非 0（例如依賴成環）不當成沒有依賴：開 decision gate 停下（me-20261120-1138-2，specs/workplan-deps「apply 遇到 opsx deps 失敗就開 gate」）
 has 'It exits non-zero (a dependency cycle, for one): stdout is empty then too, so this is not "no dependencies". Write a `type: decision` gate with its stderr pasted in, then stop; do not start the card.' "$MM"
+# 非 0 那條排在「沒印東西」前面，agent 由上往下比對才不會先跳過（design D16）
+nz="$(grep -nF 'It exits non-zero (a dependency cycle' "$MM" | head -1 | cut -d: -f1)"
+e0="$(grep -nF 'exits 0 and prints nothing' "$MM" | head -1 | cut -d: -f1)"
+[ -n "$nz" ] && [ -n "$e0" ] && [ "$nz" -lt "$e0" ] || fail "step 2b 的非 0 規則要排在 exits 0 and prints nothing 前面"
 
 # --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：apply 開工第一步跑 opsx overlap ---
 OV="$FX/overlap"
