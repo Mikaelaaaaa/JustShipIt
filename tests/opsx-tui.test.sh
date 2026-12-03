@@ -12,6 +12,16 @@ out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 plugin pane open --plugin opsx-board --entrypoint board --placement split --direction right --target-pane w1:p3 --focus" "從 Codex pane 開看板"
 
+# Scenario 已開就 focus：本 tab 有 label 為 opsx、前景行程是看板的 pane，opsx tui 查它的前景行程後只 focus
+printf '{"result":{"panes":[{"agent":"codex","pane_id":"w1:p3","tab_id":"w1:t1","workspace_id":"w1"},{"label":"opsx","pane_id":"w1:p7","tab_id":"w1:t1","workspace_id":"w1"}]}}\n' > "$FX/panes.json"
+export OPSX_TEST_PROCESS_INFO="$OPSX_ROOT/tests/fakes/herdr-samples/process-info-board.json"
+: > "$OPSX_FAKE_LOG"
+out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui 已開: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p7
+plugin pane focus w1:p7" "已有看板 pane：查前景行程後只 focus"
+unset OPSX_TEST_PROCESS_INFO
+
 # 不接受參數
 : > "$OPSX_FAKE_LOG"
 out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui x 2>&1)" && fail "opsx tui x 要失敗"
