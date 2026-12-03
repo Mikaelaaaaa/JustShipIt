@@ -995,6 +995,8 @@ function removeChip(f,k,v){
   else throw new Error('不認得的篩選 chip：'+k);
   return o;
 }
+/* 側欄視圖只換 agent 條件；value 空字串是「全部」 */
+const agentView=(f,value)=>({...f,agent:value?[value]:[]});
 /* 篩選 end */
 let F=emptyF();let panelOpen=false;
 const known=()=>({repos:Object.keys(data.repo_paths||{}),wss:data.scopes.map(s=>s.workspace||''),kinds:Object.keys(KIND),pcs:Object.keys(PROGRESS_LABEL)});
@@ -1669,14 +1671,16 @@ function filterClick(e){
   if(col){e.preventDefault();const el=document.getElementById('col-'+col.dataset.col);if(el)el.scrollIntoView({behavior:'smooth',inline:'start',block:'nearest'});return true;}
   return false;
 }
+function agentViewClick(e){
+  const b=e.target.closest('[data-agent-view]');
+  if(!b)return false;
+  if(panelOpen)setPanel(false);
+  F=agentView(F,b.dataset.agentView);
+  applyF(true);
+  return true;
+}
 document.addEventListener('click',e=>{
-  const agentView=e.target.closest('[data-agent-view]');
-  if(agentView){
-    const value=agentView.dataset.agentView;
-    F.agent=value?[value]:[];
-    applyF(true);
-    return;
-  }
+  if(agentViewClick(e))return;
   if(filterClick(e))return;
   const btn=e.target.closest('[data-act]');
   const rowEl=e.target.closest('.card[data-key]');

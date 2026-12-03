@@ -12,16 +12,14 @@ const cut = name => { const s = html.indexOf(`/* ${name} start */`), e = html.in
   if (s < 0 || e < s) throw new Error(`index.html 找不到標記 ${name} start / end`); return html.slice(s, e); };
 const fn = name => { const a = html.indexOf(`function ${name}(`); if (a < 0) throw new Error(`index.html 找不到 function ${name}(`); return html.slice(a, html.indexOf('\n}', a) + 2); };
 const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const {emptyF, parseF, qs, matchF, facetOf} = new Function('esc', cut('篩選') + ';return {emptyF, parseF, qs, matchF, facetOf};')(esc);
+const {emptyF, parseF, qs, matchF, facetOf, agentView} = new Function('esc', cut('篩選') + ';return {emptyF, parseF, qs, matchF, facetOf, agentView};')(esc);
 
 // 側欄的三個按鈕與它們代表的 agent 篩選值
 const views = [...html.matchAll(/<button type="button" data-agent-view="([^"]*)"[^>]*>([^<]+)<\/button>/g)].map(m => [m[2], m[1]]);
 assert.deepStrictEqual(views, [['全部', ''], ['Claude', 'claude'], ['Codex', 'codex']], '側欄依序是全部、Claude、Codex');
-// 點側欄按鈕：全部清掉 agent 條件，其他只留那一個 agent，再照一般篩選寫回 hash
-assert.ok(html.includes('F.agent=value?[value]:[];\n    applyF(true);'), '點側欄改的是既有的 F.agent，經 applyF 寫回 hash');
-const pick = value => ({...emptyF(), agent: value ? [value] : []});
+const pick = value => agentView(emptyF(), value);
 
-const known = {repos: ['a', 'b'], wss: [], kinds: ['dev'], pcs: []};
+const known = {repos: ['a', 'b'], wss: ['w1', 'w2'], kinds: ['dev'], pcs: []};
 const scopes = [];
 const card = (repo, slug, agent) => ({repo, slug, title: slug, kind: 'dev', priority: null, dispatch: agent ? {agent} : null, waiting: null, progress_class: null});
 const shown = (f, cards) => cards.filter(c => matchF(f, facetOf(c), scopes)).map(c => c.slug);
@@ -35,6 +33,29 @@ for (const [view, value, want] of [['全部', '', ['cl', 'cx', 'none']], ['Claud
 }
 assert.strictEqual(qs(pick('')), '', '全部視圖的 hash 不帶 agent');
 assert.strictEqual(qs(pick('codex')), '?agent=codex');
+
+// 切視圖只換 agent：目前的 workspace 範圍與搜尋留著，看板只顯示這個 workspace 裡的卡
+const inWs = {...emptyF(), scope: 'ws', ws: 'w1', q: 'cx', agent: ['claude', 'codex']};
+const toCodex = agentView(inWs, 'codex');
+assert.deepStrictEqual([toCodex.scope, toCodex.ws, toCodex.q, toCodex.agent], ['ws', 'w1', 'cx', ['codex']], '切到 Codex 保留 workspace 與搜尋');
+assert.strictEqual(qs(toCodex), '?sc=ws%3Aw1&agent=codex&q=cx');
+assert.deepStrictEqual(agentView(inWs, '').agent, [], '切到全部清掉 agent 條件');
+assert.deepStrictEqual(inWs.agent, ['claude', 'codex'], '不改傳進來的篩選');
+const wsScopes = [{workspace: 'w1', repos: ['a']}, {workspace: 'w2', repos: ['b']}];
+const twoWs = [card('a', 'cx-a', 'codex'), card('b', 'cx-b', 'codex'), card('a', 'cl-a', 'claude')];
+assert.deepStrictEqual(twoWs.filter(c => matchF(roundTrip(toCodex), facetOf(c), wsScopes)).map(c => c.slug), ['cx-a'], 'Codex 視圖只顯示目前 workspace 的 Codex 卡');
+
+// 點側欄按鈕：篩選面板開著就先關，再換視圖寫回 hash；點到側欄以外不處理
+const clickCtx = {F: inWs, panelOpen: true, applied: 0};
+const agentViewClick = new Function('ctx', 'agentView',
+  'let F=ctx.F,panelOpen=ctx.panelOpen;const setPanel=o=>{panelOpen=o;};const applyF=full=>{ctx.applied++;ctx.full=full;};'
+  + fn('agentViewClick') + ';return e=>{const r=agentViewClick(e);ctx.F=F;ctx.panelOpen=panelOpen;return r;};')(clickCtx, agentView);
+const target = view => ({target: {closest: sel => sel === '[data-agent-view]' && view != null ? {dataset: {agentView: view}} : null}});
+assert.strictEqual(agentViewClick(target('codex')), true);
+assert.deepStrictEqual([clickCtx.panelOpen, clickCtx.F.agent, clickCtx.F.ws, clickCtx.applied, clickCtx.full], [false, ['codex'], 'w1', 1, true], '點 Codex 關面板、換視圖、整頁重畫');
+assert.strictEqual(agentViewClick(target(null)), false, '點到側欄以外交給其他點擊處理');
+assert.strictEqual(clickCtx.applied, 1);
+assert.ok(/agentViewClick\(e\)\)return;\s*if\(filterClick\(e\)\)return;/.test(html), '全域點擊先走側欄，再走篩選');
 
 // Scenario Codex 視圖沒有符合的卡：只有 Claude 與未指派卡
 const noCodex = [card('a', 'cl', 'claude'), card('b', 'none', null)];
