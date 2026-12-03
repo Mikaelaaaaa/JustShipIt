@@ -367,7 +367,8 @@ init_repo() {
   # symlink（含懸空的）也算被佔：寫進去會落到它指的地方
   if [ -z "$hooks_dir" ] || [ "${hooks_dir#"$common"/}" = "$hooks_dir" ] || [ -L "$slot" ] \
     || { [ -e "$slot" ] && ! grep -qxF '# opsx git-prepare-commit-msg' "$slot"; }; then
-    if [ "$(git -C "$top" config --get hook.opsx.event)" = prepare-commit-msg ] && [ "$(git -C "$top" config --get hook.opsx.command)" = "$hook_cmd" ]; then
+    # 只看 local：全域或 system 有同值時不歸這個 repo 管，可能隨時被拿掉
+    if [ "$(git -C "$top" config --local --get hook.opsx.event)" = prepare-commit-msg ] && [ "$(git -C "$top" config --local --get hook.opsx.command)" = "$hook_cmd" ]; then
       say "init: hook.opsx 已有"
     else
       git -C "$top" config hook.opsx.event prepare-commit-msg
@@ -403,6 +404,7 @@ init_repo() {
   fi
 
   register_source "$top" "$name"
+  [ -n "$(branch_user "$top")" ] || warn "init: 分支尾巴沒有名字：OPSX_USER 沒設，git config user.name 是空的或占位字，opsx dispatch 開不了分支。設 OPSX_USER，或在這個 repo git config user.name"
   register_orca "$top" "$name"
   merge_claude_settings "$OPSX_PY" --add-dir "$top"
   warn_untrusted "$top"
@@ -482,6 +484,16 @@ PY
 register_source() { # <top> <name>
   local top="$1" name="$2" f="$OPSX_STATE_DIR/sources.toml" url kind project
   if grep -qF "path = \"$top\"" "$f"; then say "init: sources.toml 已有 $name"; return; fi
+  # 卡與 dispatch.json 都用 repo 名當鍵，同名的第二個位置登記進去，兩邊的卡會混在一起
+  local other
+  # 同名條目的 path 是空白也算已有：印「有:<path>」，沒有同名印空字串
+  other="$("$OPSX_PY" -I -c 'import sys, tomllib
+d = tomllib.load(open(sys.argv[1], "rb"))
+print(next(("有:" + s.get("path", "") for s in d.get("source", []) if s.get("repo") == sys.argv[2]), ""))' "$f" "$name")" || die "init: 讀不懂 ${f}（上面是原因）"
+  if [ -n "$other" ]; then
+    other="${other#有:}"
+    warn "init: sources.toml 已有同名的 ${name}，登記在 ${other:-（path 空白）}；這個位置 ${top} 不登記。要換位置先改 ${f}"; return
+  fi
   # Acmecorp-AI / Infrastructure 的 origin 是 GitHub 鏡像，MR 在名為 gitlab 的 remote；有它就以它為準
   url="$(git -C "$top" remote get-url gitlab 2>/dev/null || true)"
   [ -z "$url" ] && url="$(git -C "$top" remote get-url origin 2>/dev/null || true)"

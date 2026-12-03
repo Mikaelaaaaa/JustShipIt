@@ -34,6 +34,23 @@ python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["permissions"];ass
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]=={"OPSX_CARD":"retry-backoff","VITEST_MAX_FORKS":"2","VITEST_MAX_THREADS":"1"},d' "$SI" || fail "interactive settings 要帶 env OPSX_CARD 與 vitest worker 上限"
 assert_file "$S"   # 另一個模式那份不被蓋掉
 
+# --- config.toml 的 vitest_queue_repos 列到的 repo 帶 OPSX_VITEST_QUEUE=1，沒列、沒有這個鍵都不帶 ---
+queue_env() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get("OPSX_VITEST_QUEUE","none"))' "$1"; }
+printf 'vitest_queue_repos = ["Acmecorp-AI"]\n' > "$SD/config.toml"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI q-card "$TOP"
+assert_eq "$(queue_env "$SD/settings/Acmecorp-AI-q-card-autopilot.json")" 1 "列在 vitest_queue_repos 的 repo 要排隊"
+launch_args claude claude-sonnet-5-5 interactive Acmecorp-AI q-card "$TOP"
+assert_eq "$(queue_env "$SD/settings/Acmecorp-AI-q-card-interactive.json")" none "interactive 沒有 allow 清單，不排隊"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS q-card "$TOP"
+assert_eq "$(queue_env "$SD/settings/Acmecorp-CS-q-card-autopilot.json")" none "沒列的 repo 不排隊"
+printf 'terminal_app = "Terminal"\n' > "$SD/config.toml"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI q-card "$TOP"
+assert_eq "$(queue_env "$SD/settings/Acmecorp-AI-q-card-autopilot.json")" none "沒有 vitest_queue_repos 鍵就不排隊"
+printf 'vitest_queue_repos = "Acmecorp-AI"\n' > "$SD/config.toml"
+write_settings "$FX/q.json" Acmecorp-AI "$TOP/openspec" autopilot q-card 2> "$FX/q.err" && fail "vitest_queue_repos 不是清單要報錯"
+assert_grep 'vitest_queue_repos' "$FX/q.err"
+rm -f "$SD/config.toml"
+
 # --- codex：不寫 settings ---
 # codex 沒有 --settings 的 env：OPSX_CARD 用 shell_environment_policy 帶進它執行的指令（git 端 commit 閘門靠它認出 agent）
 launch_args codex gpt-5-codex autopilot Acmecorp-CS codex-card "$TOP"
@@ -125,6 +142,22 @@ push = true|g-port|gitlab=https://gitlab.example.com:8443/acme/app.git|gitlab.ex
 mr = true|g-user|gitlab=https://user@gitlab.example.com/acme/app.git|gitlab.example.com
 ROWS
 rm -f "$SD/grants.toml"
+
+# 卡層 push／mr 授權（受保護位置 authz.json 這張卡的 grants）也寫 sandbox 區塊，只開主要 remote 的主機（gate card-grant-sandbox）
+PD="${SD}-protected"; mkdir -p "$PD"
+printf '{"Forge/c-mr":{"grants":["mr"]},"Forge/c-push":{"grants":["push"]},"Forge/c-env":{"grants":["env"]},"Other/c-other":{"grants":["mr"]}}' > "$PD/authz.json"
+forge_repo "$FX/forge-card" gitlab=https://gitlab.example.com/acme/app.git origin=https://github.com/acme/app.git
+for card in c-mr c-push; do
+  launch_args claude claude-sonnet-5-5 autopilot Forge "$card" "$FX/forge-card"
+  assert_eq "$(sandbox_of "$SD/settings/Forge-$card-autopilot.json")" "{\"excludedCommands\": $GLAB_EXCLUDED, \"network\": {\"allowedDomains\": [\"gitlab.example.com\"]}}" "${card}：卡層授權放行主要 remote 的主機與 glab 沙盒外"
+done
+launch_args claude claude-sonnet-5-5 autopilot Forge c-env "$FX/forge-card"
+assert_eq "$(sandbox_of "$SD/settings/Forge-c-env-autopilot.json")" '"MISSING"' "卡層只有 env 授權不寫 sandbox"
+launch_args claude claude-sonnet-5-5 autopilot Forge c-other "$FX/forge-card"
+assert_eq "$(sandbox_of "$SD/settings/Forge-c-other-autopilot.json")" '"MISSING"' "別的 repo 同名卡的授權不算"
+launch_args claude claude-sonnet-5-5 autopilot Forge c-none "$FX/forge-card"
+assert_eq "$(sandbox_of "$SD/settings/Forge-c-none-autopilot.json")" '"MISSING"' "卡層沒有授權不寫 sandbox"
+rm -f "$PD/authz.json"
 
 # Scenario：沒有授權時不排除（反例）：grants.toml 沒有這個 repo 就沒有 sandbox 區塊
 launch_args claude claude-sonnet-5-5 autopilot Forge g-none "$FX/forge-g-mr"

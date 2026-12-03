@@ -101,13 +101,14 @@ design.md numbers its decisions D1, D2, and so on, the same letters as the chart
 
 - `照 design Dn`: the code does what Dn says, and Dn's 理由 line names the user or cites grill.md or explore.md.
 - `照 design Dn（agent 自定）`: the code does what Dn says, and its 理由 line names neither 使用者 nor grill.md or explore.md. Judge from Dn alone; do not open grill.md.
+- `協調者代決：design Dn`: the code does what Dn says, and its 理由 line says the coordinator decided it (協調者代決 or 協調者代答, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決). The user has not seen this decision; the coordinator answered for them.
 - `bug：違反 design Dn`: the code does the opposite of what Dn says.
 - `沒經過決定`: no D speaks to this behavior.
 - `程式整理`: the branch cannot be reached, for example the type is wider than the schema allows. It is cleanup, not a risk.
 
 Two boundary cases. A ⚠ that matches a D only in part is `沒經過決定`: the part no D covers is still for the user to look at. An unreachable branch is `程式整理` even when it contradicts a D, because it never runs.
 
-A `照 design Dn` item leaves the ⚠ list. Record it in one line after the condition table, `照 design D：D2 照 design D6；D4 照 design D7（agent 自定）`; leave the line out when nothing goes there. The other three classes stay in the list, each item starting with its label: `- bug：違反 design D8。D3：…`.
+A `照 design Dn` item leaves the ⚠ list. Record it in one line after the condition table, `照 design D：D2 照 design D6；D4 照 design D7（agent 自定）`; leave the line out when nothing goes there. The other four classes stay in the list, each item starting with its label: `- bug：違反 design D8。D3：…`. `協調者代決：design Dn` items stay in the list so the user sees the coordinator's answer on the same map before merge; they are already decided, so they are for reading, not a question.
 
 With no `design:` line, or a file that does not exist, the items keep no label and the first line under `### ⚠ 要看的地方` is 沒有 design.md，未分類.
 
@@ -127,7 +128,7 @@ Answer in 繁體中文, in four parts, in this order:
 
 1. A table `| 程式名 | 誰設定 | 業務上是什麼 | 被擋時記成 |`. Add one row per function or constant the question touches. 誰設定 says who controls the value. 業務上是什麼 says what it means for a person. 被擋時記成 is what the system records or shows when it blocks.
 2. One concrete setting, such as what an admin configured, and a table `| 你是誰 | 結果 |`. Give every gate on the path at least one row that reaches it.
-3. The ⚠ items of the map, numbered. A `沒經過決定` item whose node is marked （既有）, or whose scenario happens on main too, is out of this card's scope: mark it 「範圍外，review 會開卡」 and do not list it as the user's product decision; unclassified items are scoped the same way, so an item of a map marked 沒有 design.md，未分類 on a （既有） node, or whose scenario happens on main too, is also marked 「範圍外，review 會開卡」. Mark every other `沒經過決定` item, and every other item of a map marked 沒有 design.md，未分類, as the user's product decision and give 2 to 4 options. For a `bug：違反 design Dn` item, say which design Dn it contradicts and what the code does instead. A `程式整理` item gets one sentence on why the branch cannot run. Do not list what the map records under 照 design D. You never decide for the user. Do not mark any option as settled.
+3. The ⚠ items of the map, numbered. A `沒經過決定` item whose node is marked （既有）, or whose scenario happens on main too, is out of this card's scope: mark it 「範圍外，review 會開卡」 and do not list it as the user's product decision; unclassified items are scoped the same way, so an item of a map marked 沒有 design.md，未分類 on a （既有） node, or whose scenario happens on main too, is also marked 「範圍外，review 會開卡」. Mark every other `沒經過決定` item, and every other item of a map marked 沒有 design.md，未分類, as the user's product decision and give 2 to 4 options. For a `bug：違反 design Dn` item, say which design Dn it contradicts and what the code does instead. A `程式整理` item gets one sentence on why the branch cannot run. A `協調者代決：design Dn` item gets one sentence on what the coordinator chose; it is not a question for the user. Do not list what the map records under 照 design D. You never decide for the user. Do not mark any option as settled.
 4. Sources as `path:line`. For each behavior, give one of three sources: the discussion record (`explore.md`, `grill.md`) decided it; the agent added it on its own in `design.md` (design.md mentions it, explore.md and grill.md do not); or, when only the map shows it and neither explore.md, grill.md nor design.md mentions it, write 「文件都沒寫，只有程式這樣做」 and cite the map's 位置 cell. Put each path outside the table, on its own line. A terminal does not make a path inside a table cell clickable.
 
 **Example.** The map shows 下載檢查 with D1 帳號鎖定?, D2 等級在 `PLAN_TIERS`?, D3 用量 < `MAX_JOBS`?. Its 條件表 has `PLAN_TIERS = ["pro"]`, explore.md says only pro can download, and design.md says an admin sets `MAX_JOBS`. The concrete setting: the admin set `MAX_JOBS` to 5.

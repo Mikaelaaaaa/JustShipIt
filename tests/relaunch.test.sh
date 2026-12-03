@@ -199,7 +199,7 @@ assert_eq "$(cat "$FX/drive-at-esc")" dead "送 esc 之前 drive 要已經被 ki
 n=0; until grep -q '跑滿 0 輪' "$DL" 2>/dev/null; do n=$((n+1)); [ $n -lt 50 ] || fail "relaunch 成功後要在背景起 drive：$(cat "$DL" 2>&1)"; sleep 0.1; done
 python3 -I -c 'import json,sys;e=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert e["drive_pid"]!=int(sys.argv[2]),e' "$J" "$OLD" || fail "被 kill 的 drive pid 不能留在條目上"
 # pid 被別的行程重用：command 不是這張卡的 drive 就不 kill（spec 的 Scenario Outline 四列），relaunch 照樣接回 session 並起 drive
-for row in "bash /x/bin/opsx drive retry-backoff --repo $R|dead" "bash /x/bin/opsx drive retry-backoff|dead" "/usr/bin/vim notes.md|alive" "bash /x/bin/opsx drive retry --repo $R|alive" "bash /x/bin/opsx drive retry-backoff-2 --repo $R|alive"; do
+for row in "bash /x/bin/opsx drive retry-backoff --repo $R|dead" "bash /x/bin/opsx drive retry-backoff|dead" "/usr/bin/vim notes.md|alive" "bash /x/bin/opsx drive retry --repo $R|alive" "bash /x/bin/opsx drive retry-backoff-2 --repo $R|alive" "bash /x/bin/opsx drive retry-backoff --repo /w/Other-Repo|alive"; do
   ( sleep 300 < /dev/null > /dev/null 2>&1 & echo $! > "$FX/row.pid" ); ROWPID="$(cat "$FX/row.pid")"
   export OPSX_TEST_PS_CMD="${row%|*}"; want="${row##*|}"
   put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed "s/\"drive_pid\":null/\"drive_pid\":$ROWPID/")"
@@ -211,6 +211,10 @@ for row in "bash /x/bin/opsx drive retry-backoff --repo $R|dead" "bash /x/bin/op
   assert_eq "$got" "$want" "command「${row%|*}」"
   [ "$want" = dead ] || case "$out" in *"$ROWPID"*) ;; *) fail "不 kill 時訊息要含 pid $ROWPID: $out" ;; esac
   assert_grep '^agent start retry-backoff ' "$OPSX_FAKE_LOG"
+  # 這列起的 drive 寫完 dispatch.json 才結束；不等它，它最後那次寫入會蓋掉下一列 put_entry 放的 drive_pid
+  dp="${out##*drive 跑起來了（pid }"; dp="${dp%%）*}"
+  case "$dp" in ''|*[!0-9]*) fail "relaunch 的訊息裡讀不到 drive pid：$out" ;; esac
+  n=0; while kill -0 "$dp" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || fail "drive pid $dp 30 秒內沒結束"; sleep 0.1; done
 done
 export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive retry-backoff --repo $R"
 # interactive 單卡：不起 drive
@@ -341,5 +345,32 @@ out="$(opsx relaunch retry-backoff 2>&1)"; [ $? -ne 0 ] || fail "drive log 是 s
 case "$out" in *'refuse to write through symlink'*w1:pE*) ;; *) fail "要寫出 symlink 原因與 pane: $out" ;; esac
 assert_grep '^agent prompt retry-backoff ' "$OPSX_FAKE_LOG"
 rm -f "$DL"
+
+# --- opsx answer 給 push／mr 的卡層授權（card、this）：重寫 settings 帶主要 remote 主機的 sandbox，relaunch 接回同一 session（D35）---
+git -C "$R" remote add gitlab git@gitlab.example.com:acmecorp/Acmecorp-CS.git
+SET="$OPSX_STATE_DIR/settings/Acmecorp-CS-retry-backoff-autopilot.json"
+sandbox_hosts() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("sandbox",{}).get("network",{}).get("allowedDomains","MISSING"))' "$SET"; }
+gate() { # <id> <action>
+  printf '## %s\nstatus: open\ntype: approval\naction: %s\nquestion: q\n\n' "$1" "$2" >> "$R/openspec/changes/retry-backoff/gates.md"
+}
+fresh() { rm -f "$(dirname "$OPSX_STATE_DIR")/$(basename "$OPSX_STATE_DIR")-protected/authz.json"; put_entry Acmecorp-CS/retry-backoff "$CARD"; mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; }
+fresh; opsx relaunch retry-backoff >/dev/null 2>&1 || fail "先派好的 settings"
+assert_eq "$(sandbox_hosts)" MISSING "還沒授權時 settings 沒有 sandbox"
+for row in 'g-mr|mr|card' 'g-push|push|this'; do
+  IFS='|' read -r g a how <<< "$row"
+  fresh; gate "$g" "$a"; : > "$OPSX_FAKE_LOG"
+  out="$(opsx answer retry-backoff --gate "$g" --grant "$how" ok 2>&1)" || fail "answer --grant ${how}（${a}）: $out"
+  assert_eq "$(sandbox_hosts)" "['gitlab.example.com']" "--grant ${how}（${a}）後 settings 放行主要 remote 主機"
+  assert_eq "$(grep -c "^agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG")" 1 "--grant ${how}（${a}）relaunch 一次、接回原 session：$(cat "$OPSX_FAKE_LOG")"
+  assert_grep '^agent prompt retry-backoff ok' "$OPSX_FAKE_LOG"
+done
+# 別的 action 的卡層授權、repo 層授權：不 relaunch
+fresh; opsx relaunch retry-backoff >/dev/null 2>&1 || fail "重派 settings"
+for row in 'g-env|env|card' 'g-repo|push|repo'; do
+  IFS='|' read -r g a how <<< "$row"
+  gate "$g" "$a"; : > "$OPSX_FAKE_LOG"
+  out="$(opsx answer retry-backoff --gate "$g" --grant "$how" ok 2>&1)" || fail "answer --grant ${how}（${a}）: $out"
+  assert_not_grep '^agent start' "$OPSX_FAKE_LOG"
+done
 
 echo ok

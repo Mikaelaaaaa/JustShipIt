@@ -6,7 +6,7 @@
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
-#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期或沒有結束列時 true；沒有檔時 null）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
+#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch, status, agent_status, mr,
@@ -19,11 +19,14 @@
 #        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
+#        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
+#          跟 sessions[] 同鍵同算法；不在任何 feature 底下時自成一個：feature 是 slug、主 change 是卡自己、子 change 0/0、standalone true，
+#          看板照它把 current null 寫成「已封存」而不是「已合併」）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
 #   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
-#   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝apply 之後、pane 在工作；等待中＝apply 之後、pane 沒在工作；
-#   apply 之前有 pane 的算待指派；收件匣＝沒派出、stage 還是 explore）；
+#   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝pane 在工作，不分站別；apply 之後 herdr 讀不到也算、apply 之前 blocked 也算；
+#   等待中＝apply 之後、pane 沒在工作；apply 之前 pane 閒著或 herdr 讀不到的算待指派；收件匣＝沒派出、stage 還是 explore）；
 #   waiting.type ∈ 等待授權 | 等待決定 | type 不明 | 可以合併 | 終端機等待輸入 | report 待你決定；waiting.needs ∈ run | null；waiting.by ∈ coordinator | null
 #
 # gates.md 的格式（apply 步 5 寫、answer 改）：每個 gate 一段
@@ -208,24 +211,27 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
 
 FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
 
-# explore 的 split gate 在 `拆法:` 底下每個 PR 寫一行 `- main change`；兩行以上要人看拆的理由
-SPLIT_MAIN = re.compile(r"^\s*- main change ")
-# 邏輯表 ⚠ gate 在 `選項:` 底下逐項寫「<題號> … A … | B …」
-OPTION_ITEM = re.compile(r"^\s*[0-9]+\s")
+# explore 的 split gate 在 `拆法:`（全形冒號也收）底下每個 PR 寫一行 `- main change`（或 `- 主 change`）；兩行以上要人看拆的理由。
+# 證據、問題這些欄位引用到同樣字樣的行不算
+SPLIT_HEAD = re.compile(r"^拆法[:：]")
+SPLIT_MAIN = re.compile(r"^\s*- (main|主) change ")
+# 邏輯表 ⚠ gate 在 `選項:` 底下逐項寫「<題號> … A … | B …」，題號後接空白、.、) 或 、
+OPTION_ITEM = re.compile(r"^\s*[0-9]+[\s.)、]")
 
 def parse_gates(text):
-    gates, cur, key, in_split = [], None, None, False
+    gates, cur, key = [], None, None
     for line in text.split("\n"):
         if line.startswith("## "):
-            cur = {"id": line[3:].strip(), "main_changes": 0, "items": []}; gates.append(cur); key = None; in_split = False; continue
+            cur = {"id": line[3:].strip(), "main_changes": 0, "items": []}; gates.append(cur); key = None; continue
         if cur is None: continue
         m = FIELD.match(line)
         if m:
-            key = m.group(1); cur[key] = m.group(2).strip(); in_split = False
+            key = m.group(1); cur[key] = m.group(2).strip()
             continue
-        if line.startswith("拆法:"):
-            in_split = True
-        elif in_split and SPLIT_MAIN.match(line):
+        if SPLIT_HEAD.match(line):
+            key = "拆法"
+            continue
+        if key == "拆法" and SPLIT_MAIN.match(line):
             cur["main_changes"] += 1
         elif key == "選項" and OPTION_ITEM.match(line):
             cur["items"].append(line.strip())
@@ -405,13 +411,13 @@ def waiting_of(card, gates, agent_status):
     return None
 
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
-# MR 可合併、沒有 open gate 的終端機等輸入，一律要人。
+# 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判，只有等別張卡的 gate 照舊要人：MR 已經可以合。
 # 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
 # 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
-    if card["mr"] and card["mr"].get("state") == "ready": return True
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
+    ready = bool(card["mr"]) and card["mr"].get("state") == "ready"
     verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
     # 協調者每輪只答一題，同時開 n 題時最後一題要等 n 個週期
     grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v[0] == "answer")
@@ -424,7 +430,7 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
             if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
             continue
-        if verdict[0] != "park" or chain.merged_into_main(top, prs, verdict[1]): return True
+        if verdict[0] != "park" or ready or chain.merged_into_main(top, prs, verdict[1]): return True
     return False
 
 PRE_APPLY = ("explore", "grill", "propose")
@@ -522,7 +528,9 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     # 人停就是往後排：有 open gate 也不進待處理，gate 照樣列在 open_gates，重新派時還在
     elif human_stopped(key): section, hold = "等待中", DEFERRED
     elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
-    elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "待指派"
+    # apply 之前的卡大多做到 propose 就停，herdr 讀不到時當成沒在動，不把進行中算多
+    # blocked 是 pane 停在終端機提示上、仍佔著 pane，跟 working 一起算
+    elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "進行中" if agent_status in ("working", "blocked") else "待指派"
     elif disp or waiting:
         hold = hold_of(c, waiting, agent_status, stopped, answered)
         section = "等待中" if hold else "進行中"
@@ -586,10 +594,20 @@ def main_node(repo, pr, by_key):
     return {"slug": pr["name"], "pr_status": pr.get("status"), **vals,
             "subs": [sub_node(main_dir, ch, mode_of(repo, pr["name"])) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
 
+def counted_subs(repo, m, by_key):
+    """算進子 change 數的 changes[]：PR 的殼有 subs/ 時全算；殼在但沒有 subs/ 是平放的 change，不算；
+    殼不在（超出 archive cap 或還沒建卡）看不出來，照 workplan 算，只扣掉列 PR 自己的那項。"""
+    c = by_key.get((repo, m["slug"]))
+    d = c["path"] if c else os.path.join(repo_paths[repo], "openspec", "changes", m["slug"])
+    if os.path.isdir(os.path.join(d, "subs")): return m["subs"]
+    if os.path.isdir(d): return []
+    return [s for s in m["subs"] if s["slug"] != m["slug"]]
+
 def session_of(repo, f, by_key):
     prs = wp_list(f, "prs", "feature %s" % f["name"])
     mains = [main_node(repo, pr, by_key) for pr in prs]
     subs = [s for m in mains for s in m["subs"]]
+    counted = [s for m in mains for s in counted_subs(repo, m, by_key)]
     cur = next((m for m in mains if m["pr_status"] != "merged"), None)
     live = [m for m in mains if m["section"] != "已完成"]
     if not live: section = "已完成"
@@ -598,10 +616,12 @@ def session_of(repo, f, by_key):
     else: section = min((m["section"] or "待指派" for m in live), key=order.__getitem__)
     return {"repo": repo, "feature": f["name"], "section": section,
             "main_done": sum(1 for m in mains if m["pr_status"] == "merged"), "main_total": len(mains),
-            "sub_done": sum(1 for s in subs if s["status"] == "done"), "sub_total": len(subs),
+            "sub_done": sum(1 for s in counted if s["status"] == "done"), "sub_total": len(counted),
             "current": {"slug": cur["slug"], "stage": cur["stage"]} if cur else None, "mains": mains}
 
-# sessions（board-tree D4）：feature 底下有 PR 掛子殼（changes/<PR>/subs/）才收；舊寫法一個 PR 掛多個平放殼的不收
+# 每張卡的 feature 摘要跟 session 行同一個算法（session_of）：卡名是 feature 某個 PR 名或列在某個 PR 的 changes[] 就屬於它，
+# 同時在兩個 feature 取先出現的。sessions（board-tree D4）只收 feature 底下有 PR 掛子殼（changes/<PR>/subs/）的
+FEATURE_KEYS = ("feature", "main_done", "main_total", "sub_done", "sub_total", "current")
 by_key = {}
 for c in cards: by_key.setdefault((c["repo"], c["slug"]), c)
 sessions = []
@@ -610,22 +630,36 @@ for repo in repos:
     if not os.path.exists(wp_path): continue
     try:
         features = wp_list(chain.load_workplan(wp_path), "features", "workplan")
-        mine = []
-        for f in features:
-            prs = wp_list(f, "prs", "feature %s" % f["name"])
-            if any(os.path.isdir(os.path.join(repo_paths[repo], "openspec", "changes", pr["name"], "subs")) for pr in prs):
-                mine.append(session_of(repo, f, by_key))
     except ValueError as e:   # UnicodeDecodeError 也是 ValueError
         errors.append({"source": wp_path, "message": "workplan 讀不懂：%s" % e}); continue
-    for s in mine:
+    # 一個 feature 的 prs／changes 形狀不對只略過它：它的卡落到下面自成一個 feature，其他 feature 照算
+    summed = []
+    for f in features:
+        try:
+            summed.append((f, session_of(repo, f, by_key)))
+        except ValueError as e:
+            errors.append({"source": wp_path, "message": "feature %s 讀不懂：%s" % (f["name"], e)})
+    for f, s in summed:
+        prs = f.get("prs") or []
+        names = dict.fromkeys([pr["name"] for pr in prs] + [ch["name"] for pr in prs for ch in pr.get("changes") or []])
+        for name in names:
+            c = by_key.get((repo, name))
+            if not c: continue
+            if "feature" in c:
+                errors.append({"source": wp_path, "message": "%s 同時在 feature %s 與 %s，卡的 feature 與 session 取前者" % (name, c["feature"]["feature"], f["name"])})
+            else:
+                c["feature"] = dict({k: s[k] for k in FEATURE_KEYS}, standalone=False)
+        if not any(os.path.isdir(os.path.join(repo_paths[repo], "openspec", "changes", pr["name"], "subs")) for pr in prs): continue
         for m in s["mains"]:
             c = by_key.get((repo, m["slug"]))
-            if not c: continue
-            if "session" in c:
-                errors.append({"source": wp_path, "message": "%s 同時在 %s 與 %s，卡的 session 取前者" % (m["slug"], c["session"], "%s/%s" % (repo, s["feature"]))})
-            else:
-                c["session"] = "%s/%s" % (repo, s["feature"])
-    sessions.extend(mine)
+            # 卡的 feature 已取了前一個 feature 時不歸這個 session，session 跟進度行才是同一個 feature
+            if c and "session" not in c and c["feature"]["feature"] == s["feature"]: c["session"] = "%s/%s" % (repo, s["feature"])
+        sessions.append(s)
+# 不在任何 feature 底下（含沒有 workplan 或 workplan 讀不懂的 repo）：自成一個 feature，主 change 是卡自己
+for c in cards:
+    if "feature" not in c:
+        c["feature"] = {"feature": c["slug"], "main_done": 1 if c["archived"] else 0, "main_total": 1, "sub_done": 0, "sub_total": 0,
+                        "current": None if c["archived"] else {"slug": c["slug"], "stage": c["stage"]}, "standalone": True}
 
 PROGRESS_CLASSES = ("mergeable", "waiting_on_you", "testing", "developing", "not_dispatched")
 ARCHIVED_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-(.+)$")
@@ -690,9 +724,9 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
         break
 
 # 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
-# 沒有檔是沒跑過協調者，null；有檔沒有結束列也算停了（--dry 不寫結束列）。log 會一直長，只讀檔尾 64KB
+# 沒有檔、有檔沒有結束列（--dry 不寫結束列）都算停了。log 會一直長，只讀檔尾 64KB
 coord_log = os.path.join(state, "coordinator.log")
-coordinator_stale = None
+coordinator_stale = True
 coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
 if os.path.isfile(coord_log):
     with open(coord_log, "rb") as f:

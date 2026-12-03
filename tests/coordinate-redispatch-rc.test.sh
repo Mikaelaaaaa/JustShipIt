@@ -153,7 +153,7 @@ cards '[{"slug":"u","section":"等待中","hold":"等協調者","dispatch":'"${D
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 1 "drive 已拆卡收工的卡照常重開：$(cat "$OPSX_FAKE_LOG")"
 
-# 派出去還在 explore／grill／propose 的 autopilot 卡在待指派、hold 是 null，agent 閒著滿 10 分鐘照樣重開（R6.2）；agent 在工作不重開
+# 派出去還在 explore／grill／propose 的 autopilot 卡閒著時在待指派、hold 是 null，滿 10 分鐘照樣重開（R6.2）；agent 在工作（進行中）不重開
 # 重開走 relaunch 接回原 session，不開新 session 丟 context（D40）
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$DE"',"agent_status":"idle"}]'
@@ -173,7 +173,7 @@ assert_eq "$(count '^notification show .*relaunch 失敗')" 0 "relaunch 同一�
 # 失敗後 RELAUNCH_MINUTES 內不再試（D2）
 assert_eq "$(count '^opsx relaunch u ')" 0 "relaunch 失敗後節流內不再試：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
-cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
+cards '[{"slug":"u","section":"進行中","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "grill 站在工作不重開：$(cat "$OPSX_FAKE_LOG")"
 
@@ -190,5 +190,85 @@ rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"等待中","hold":"等協調者","open_gates":[{"id":"g1","opened_at":null}],"dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "有 open gate 不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+
+# --- coordinate-redispatch：派失敗記時刻與次數、第一次通知、REVIVE_LIMIT 次停派（Scenario Outline，正例＋反例）---
+mkcard c1 n1 m1 m2 r1 r2
+FAILN='^(agent prompt|notification show) .*派不出去'
+LIMITN='^(agent prompt|notification show) .*派了 2 次都失敗，要人看'
+fails_n() { jq -r --arg k "demo/$1" '._dispatch_fails[$k] // ""' "$MEMO"; }
+failed_at() { jq -r --arg k "demo/$1" '._redispatch_failed[$k] // ""' "$MEMO"; }
+fail_memo() { printf '{"_redispatch_failed":{"demo/%s":"%s"},"_dispatch_fails":{"demo/%s":%s}}' "$1" "$(ago "$2")" "$1" "$3"; }
+CS='{"demo/c1":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p5"}}'
+c1_round() { # <memo JSON> [這輪 opsx dispatch 的失敗訊息]
+  printf '%s' "$1" > "$MEMO"; printf '%s' "$CS" > "$DISP"
+  cards '[{"slug":"c1","section":"待指派"}]'
+  if [ -n "${2:-}" ]; then OPSX_TEST_FAIL_dispatch="$2" round || fail "rc: $(cat "$FX/out")"; else round || fail "rc: $(cat "$FX/out")"; fi
+}
+c1_round '{}' 'herdr tab create 失敗'
+assert_eq "$(count '^opsx dispatch c1 ')" 1 "沒有失敗紀錄：派一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(fails_n c1)" 1 "失敗記次數 1：$(cat "$MEMO")"
+[ -n "$(failed_at c1)" ] || fail "失敗記時刻：$(cat "$MEMO")"
+assert_eq "$(count "$FAILN")" 1 "第一次失敗通知派不出去：$(cat "$OPSX_FAKE_LOG")"
+c1_round "$(fail_memo c1 3 1)"
+assert_eq "$(count '^opsx dispatch c1 ')" 0 "3 分鐘前失敗不派：$(cat "$OPSX_FAKE_LOG")"
+grep 'demo/c1' "$LOG" | grep -q '重派失敗，10 分鐘後再試' || fail "要記 10 分鐘後再試：$(cat "$LOG")"
+c1_round "$(fail_memo c1 12 1)"
+assert_eq "$(count '^opsx dispatch c1 ')" 1 "12 分鐘前失敗：派一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(fails_n c1) $(failed_at c1)" " " "派成功清掉時刻與次數：$(cat "$MEMO")"
+c1_round "$(fail_memo c1 10 1)" '又失敗'
+assert_eq "$(count '^opsx dispatch c1 ')" 1 "剛好 10 分鐘：再派一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(fails_n c1)" 2 "次數記成 2：$(cat "$MEMO")"
+assert_eq "$(count "$LIMITN") $(count "$FAILN")" "1 0" "到上限通知要人看一次、不再通知派不出去：$(cat "$OPSX_FAKE_LOG")"
+c1_round "$(fail_memo c1 30 2)" '又失敗'
+assert_eq "$(count '^opsx dispatch c1 ') $(count "$LIMITN")" "0 0" "到上限停派、不再通知：$(cat "$OPSX_FAKE_LOG")"
+# 到上限後人在看板重派過（條目的 started_at 跟失敗時記下的不同）：歸零，協調者照常重派（R6.3）
+c1_round "$(fail_memo c1 30 1)" '又失敗'
+assert_eq "$(fails_n c1) $(jq -r '._fail_start | has("demo/c1")' "$MEMO")" "2 true" "到上限時記下條目的 started_at：$(cat "$MEMO")"
+HUMAN='{"demo/c1":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p5","started_at":"2026-12-03T10:00:00+08:00"}}'
+printf '%s' "$(jq -c '._fail_start["demo/c1"] = null' "$MEMO")" > "$MEMO.new"
+printf '%s' "$HUMAN" > "$DISP"; cards '[{"slug":"c1","section":"待指派"}]'; mv "$MEMO.new" "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch c1 ')" 1 "人重派過、started_at 換了：照常重派：$(cat "$LOG")"
+assert_eq "$(fails_n c1) $(failed_at c1)" " " "人重派過清掉次數與時刻：$(cat "$MEMO")"
+# started_at 跟失敗時一樣（人沒重派）：照舊停派
+printf '{"_redispatch_failed":{"demo/c1":"%s"},"_dispatch_fails":{"demo/c1":2},"_fail_start":{"demo/c1":"2026-12-03T10:00:00+08:00"}}' "$(ago 30)" > "$MEMO"
+printf '%s' "$HUMAN" > "$DISP"; cards '[{"slug":"c1","section":"待指派"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch c1 ')" 0 "started_at 沒變：照舊停派：$(cat "$OPSX_FAKE_LOG")"
+
+# 第一次派失敗就通知；同一張卡再失敗不重複通知
+rm -f "$MEMO"; printf '{}' > "$DISP"
+cards '[{"slug":"n1","section":"待指派"}]'
+OPSX_TEST_FAIL_dispatch='worktree add 失敗' round || fail "rc: $(cat "$FX/out")"
+grep -E "$FAILN" "$OPSX_FAKE_LOG" | grep -q 'worktree add 失敗' || fail "通知內文要含錯誤第一行：$(cat "$OPSX_FAKE_LOG")"
+grep -q '?? demo/n1 派不出去' "$LOG" || fail "要記 ?? demo/n1 派不出去：$(cat "$LOG")"
+jq --arg t "$(ago 12)" '._redispatch_failed["demo/n1"] = $t' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"
+OPSX_TEST_FAIL_dispatch='worktree add 失敗' round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count "$FAILN") $(count "$LIMITN")" "0 1" "再失敗只送要人看那則：$(cat "$OPSX_FAKE_LOG")"
+
+# 協調者停的卡有 MR 也照重派；人停的卡有 MR 照舊不派
+MR='{"iid":12,"url":"https://gitlab.example/demo/-/merge_requests/12","state":"opened","merged_at":null,"stuck":null,"error":null}'
+printf '%s' "$(fail_memo m1 15 1)" > "$MEMO"
+printf '{"demo/m1":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p6"},"demo/m2":{"mode":"stopped","stopped_by":"human","agent":"claude","pane":"w1:p7"}}' > "$DISP"
+cards '[{"slug":"m1","section":"待指派","stage":"review","mr":'"$MR"'},{"slug":"m2","section":"待指派","stage":"review","mr":'"$MR"'}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch m1 ') $(count '^opsx dispatch m2 ')" "1 0" "協調者停有 MR 照派、人停不派：$(cat "$OPSX_FAKE_LOG")"
+
+# 人重派後重開次數從 0 算；協調者自己重派不歸零（started_at 對照 _revived 記下的 start）
+rm -f "$MEMO"; printf '{}' > "$DISP"
+R1D='{"mode":"autopilot","agent":"claude","pane":"w1:p8","drive_pid":null,"drive_ended":"已拆卡","started_at":"2026-12-01T11:00:00+08:00"}'
+printf '{"_stuck":{"demo/r1":"%s"},"_revived":{"demo/r1":{"n":2,"stage":"apply","start":"2026-12-01T10:00:00+08:00"}}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"r1","section":"等待中","hold":"等協調者","dispatch":'"$R1D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch r1 ')" 1 "人重派後重開一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(jq -r '._revived["demo/r1"].n' "$MEMO") $(jq -r '._revived["demo/r1"].start' "$MEMO")" "1 null" "次數從 0 算記 1、協調者重派留 start null：$(cat "$MEMO")"
+R2D='{"mode":"autopilot","agent":"claude","pane":"w1:p9","drive_pid":null,"drive_ended":"已拆卡","started_at":"2026-12-01T12:00:00+08:00"}'
+printf '{"_revived":{"demo/r2":{"n":1,"stage":"apply","start":null}}}' > "$MEMO"
+cards '[{"slug":"r2","section":"進行中","hold":null,"dispatch":'"$R2D"',"agent_status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(jq -r '._revived["demo/r2"].n' "$MEMO") $(jq -r '._revived["demo/r2"].start' "$MEMO")" "1 2026-12-01T12:00:00+08:00" "協調者自己重派不歸零、記下看到的 started_at：$(cat "$MEMO")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(jq -r '._revived["demo/r2"].n' "$MEMO")" 1 "下一輪仍是 1：$(cat "$MEMO")"
 rm -f "$MEMO"
 echo "coordinate-redispatch-rc ok"

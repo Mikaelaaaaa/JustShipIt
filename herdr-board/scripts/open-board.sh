@@ -35,15 +35,53 @@ noanswer_exit() { # 有人在聽卻不回 healthz：可能是卡住的自家 ser
   fail_log "server 起不來（port ${port} 有程式在聽但 healthz 沒回應）"
 }
 
-alive() { # 回 healthz 的是 pidfile 那支、token 檔還在（token 被刪就重起，不然新 tab 永遠 401）
+alive() { # 回 healthz 的是 pidfile 那支、token 指紋跟 board-token 檔一致（token 被刪或換過就重起，不然新 tab 永遠 401）
   local pid; pid="$(cat "$pidfile" 2>/dev/null || true)"
-  [ -n "$pid" ] && [ -s "$state/board-token" ] && [ "$(health)" = "$pid" ]
+  [ -n "$pid" ] && [ -s "$state/board-token" ] && [ "$(python3 -I "$root/herdr-board/scripts/health.py" "${url}healthz" "$state/board-token")" = "$pid" ]
 }
 
+open_with() { # open_with <opener>：沒有 GUI session 的 macOS、無頭 Linux 開不了；server 已起好，留著給使用者照網址開
+  local rc=0
+  "$1" "$open_url" || rc=$?
+  [ "$rc" -eq 0 ] || { echo "opsx board: $1 開不了瀏覽器（退出碼 ${rc}），自己開 $open_url" >&2; exit 1; }
+}
+
+# 等鎖要比拿著鎖的人停舊 server 加等新 server 的 healthz 還久，不然它還在正常起 server 時這邊就逾時了
+stop_wait=5; health_wait=10; lock_wait=$((stop_wait + health_wait + 5)); empty_grace=2
 # 兩個 workspace 同時按 open-board：只有一個能進啟動段（mkdir 是原子的）；另一個等它起好
 lock="$state/board.lock"
-for _ in $(seq 1 100); do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
-trap 'rmdir "$lock" 2>/dev/null' EXIT
+lock_deadline=$((SECONDS + lock_wait)); empty_since=""
+until mkdir "$lock" 2>/dev/null; do
+  if [ "$SECONDS" -ge "$lock_deadline" ]; then
+    holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    # 空 pid 可能是別人剛 mkdir 還沒寫 pid：先回去重搶，同一段空了 empty_grace 秒仍是空才當舊版留下的鎖。
+    # 每段空 pid 各自計時：讀到非空 pid 或拆完一個鎖就歸零
+    if [ -z "$holder" ]; then
+      empty_since="${empty_since:-$SECONDS}"
+      if [ $((SECONDS - empty_since)) -lt "$empty_grace" ]; then sleep 0.1; continue; fi
+    fi
+    empty_since=""
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+      echo "opsx board: 啟動鎖 ${lock} 被 pid ${holder} 拿著，${lock_wait} 秒還沒放，等它結束再開一次" >&2; exit 1
+    fi
+    # 持有者已經不在（沒寫 pid 的是舊版留下的鎖）：拆掉再搶一次。
+    # 判死到拆鎖之間別人可能已接手並寫進自己的 pid，鎖裡的 pid 不再是判死的那個就不拆，回頭重新判斷新持有者
+    [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$holder" ] || continue
+    # 整個目錄改名是原子的，兩支同時接手只有一支改得到。改到的若已是別支剛建的新鎖（pid 不是判死的那個），改回去重新判斷
+    stale="$lock.stale.$$"
+    mv "$lock" "$stale" 2>/dev/null || continue
+    if [ "$(cat "$stale/pid" 2>/dev/null || true)" != "$holder" ]; then
+      mv "$stale" "$lock" || { echo "opsx board: 接手啟動鎖時改到別支的新鎖，改不回 ${lock}，留在 ${stale}" >&2; exit 1; }
+      continue
+    fi
+    rm -f "$stale/pid"
+    rmdir "$stale" || { echo "opsx board: 接手啟動鎖失敗，${stale} 刪不掉" >&2; exit 1; }
+    continue
+  fi
+  sleep 0.1
+done
+trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null' EXIT
+printf '%s\n' "$$" > "$lock/pid"
 if ! alive; then
   # 下面的判斷都用這一次的答案，前後才不會矛盾
   other="$(health)"
@@ -58,17 +96,18 @@ if ! alive; then
   # port 上的 opsx server（pidfile 記的，或沒記到的別支）：停掉它，新 server 才綁得到 port、token 也跟檔案一致
   rm -f "$pidfile"
   if [[ "$other" =~ ^[0-9]+$ ]]; then kill "$other" || fail_log "停不掉 port ${port} 上的 opsx server（pid ${other}）"; fi
-  for _ in $(seq 1 50); do [ -z "$(health)" ] && break; sleep 0.1; done
-  [ -z "$(health)" ] || fail_log "port ${port} 上的 opsx server 5 秒內沒停"
+  stop_deadline=$((SECONDS + stop_wait))
+  until [ -z "$(health)" ] || [ "$SECONDS" -ge "$stop_deadline" ]; do sleep 0.1; done
+  [ -z "$(health)" ] || fail_log "port ${port} 上的 opsx server ${stop_wait} 秒內沒停"
   ( trap '' HUP; exec python3 -I "$root/herdr-board/server.py" --port "$port" --state "$state" ) </dev/null >>"$logfile" 2>&1 &
   new=$!
   printf '%s\n' "$new" > "$pidfile"
-  for _ in $(seq 1 50); do
-    [ "$(health)" = "$new" ] && break
+  health_deadline=$((SECONDS + health_wait))
+  until [ "$(health)" = "$new" ]; do
     kill -0 "$new" 2>/dev/null || { rm -f "$pidfile"; fail_log "server 起不來"; }
+    [ "$SECONDS" -lt "$health_deadline" ] || fail_log "server ${health_wait} 秒內沒回應"
     sleep 0.1
   done
-  [ "$(health)" = "$new" ] || fail_log "server 10 秒內沒回應"
 fi
 
 token="$(cat "$state/board-token" 2>/dev/null || true)"
@@ -105,7 +144,7 @@ print(page)
 ' "$created")" || orca_fail "tab create" "$created"
   switched="$(orca tab switch --page "$page" --focus 2>"$orca_err")" || orca_fail "tab switch" "$switched"
   rm -f "$orca_err"
-elif command -v open >/dev/null 2>&1; then open "$open_url"
-elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$open_url"
+elif command -v open >/dev/null 2>&1; then open_with open
+elif command -v xdg-open >/dev/null 2>&1; then open_with xdg-open
 else echo "opsx board: 沒有 open 或 xdg-open，自己開 $open_url" >&2; exit 1; fi
 echo "opsx 看板：${url}（server pid $(cat "$pidfile")，log ${logfile}）"

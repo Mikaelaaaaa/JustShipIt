@@ -137,30 +137,29 @@ bad_mode --wait --wait
 bad_mode Wait Wait
 bad_mode wait ""
 
-# --- 回報協調者：先看輸入框，空的才送；有字排進佇列也回 0；送不出去記 coordinator.log、回 1 ---
-reset; OPSX_TEST_COORDINATOR_UP=1 coordinator_say "[c] 停住" || fail "協調者在時要回 0"
-assert_eq "$(calls)" "agent get opsx-coordinator
-agent read w3:p7 --source visible --format ansi
-agent prompt opsx-coordinator [c] 停住" "coordinator_say 先讀輸入框再送"
-sed 's/^❯$/❯ 打到一半/' "$OPSX_ROOT/tests/fakes/herdr-samples/agent-read.txt" > "$FX/typed-screen"
-reset; OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_AGENT_READ="$FX/typed-screen" coordinator_say "[c] 停住" || fail "輸入框有字排隊要回 0"
-assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
-assert_eq "$(cat "$OPSX_STATE_DIR/coordinator-queue")" "[c] 停住" "輸入框有字排進佇列"
-rm -f "$OPSX_STATE_DIR/coordinator-queue"
-# 對不到協調者：發桌面錯誤算送過、回 0，照樣記 coordinator.log
-reset; coordinator_say "[c] 停住" || fail "對不到協調者、桌面錯誤發出時要回 0"
+# --- 回報協調者：經 channel 送，不讀輸入框、不叫 herdr；送不出去記 coordinator.log ---
+CHAN="$OPSX_STATE_DIR/coordinator-channel.json"
+fake_channel "$FX/chan.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
+reset; cp "$FX/chan.json" "$CHAN"; coordinator_say "[c] 停住" || fail "channel 收下要回 0"
+assert_eq "$(grep -vc '^channel' "$OPSX_FAKE_LOG" || true)" 0 "coordinator_say 不叫 herdr：$(calls)"
+assert_grep '^channel t1 \[c\] 停住$' "$OPSX_FAKE_LOG"
+assert_no_file "$OPSX_STATE_DIR/coordinator-queue"
+# channel 收不到（沒有連線檔）：發桌面錯誤算送過、回 0，照樣記 coordinator.log
+reset; rm -f "$CHAN"; coordinator_say "[c] 停住" || fail "channel 收不到、桌面錯誤發出時要回 0"
 assert_grep '^notification show \[opsx\] 協調者 opsx-coordinator 對不到活著的 pane（.*opsx lead） --body \[c\] 停住 --sound request$' "$OPSX_FAKE_LOG"
 assert_grep 'opsx-coordinator' "$OPSX_STATE_DIR/coordinator.log"
-assert_grep 'agent_not_found' "$OPSX_STATE_DIR/coordinator.log"
+assert_grep 'coordinator-channel.json' "$OPSX_STATE_DIR/coordinator.log"
 assert_no_file "$OPSX_STATE_DIR/coordinator-queue"
 # 桌面錯誤也發不出去：回 1，下次再試
 printf 'boom\n' > "$FX/nerr"
 reset; OPSX_TEST_NOTIFY_ERR="$FX/nerr" coordinator_say "[c] 停住" && fail "桌面錯誤發不出去要回 1"
-# herdr 別的錯：不發桌面通知、回 1
+# channel 逾時：不發桌面通知、回 1
 rm -f "$OPSX_STATE_DIR/coordinator.log"
-reset; OPSX_TEST_AGENT_GET_ERR=boom coordinator_say "[c] 停住" && fail "別的錯要回 1"
+reset; cp "$FX/chan.json" "$CHAN"; printf 'silent\n' > "$FX/chan-mode"
+coordinator_say "[c] 停住" && fail "channel 逾時要回 1"
 assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
-assert_grep 'boom' "$OPSX_STATE_DIR/coordinator.log"
+assert_grep '逾時' "$OPSX_STATE_DIR/coordinator.log"
+rm -f "$CHAN"
 
 # --- 開 agent ---
 open_card() { # 在子 shell 開 r/card-a，印 rc 與交出的 pane / tab / workspace
@@ -195,6 +194,65 @@ grep -E '^(pane send-keys|agent wait)' "$OPSX_FAKE_LOG" > "$FX/trust"
 assert_eq "$(cat "$FX/trust")" "pane send-keys w1:pE down enter
 agent wait card-a --until idle --timeout 60000" "trust 之後的 argv"
 assert_not_grep '^tab close' "$OPSX_FAKE_LOG"
+
+# 開發旗標的 channels 警告：選第一項（預設選中）再等 idle
+DEV='WARNING: Loading development channels
+ ❯ 1. I am using this for local development
+   2. Exit'
+open_coord() { # 在子 shell 開協調者，印 rc
+  ( runtime_open --agent opsx-coordinator --kind claude --workspace-id w5 --cwd /top --label opsx-coordinator -- --settings s
+    printf 'rc=%s\n' "$?" ) 2>&1
+}
+: > "$FX/not-ready"; reset
+out="$(OPSX_TEST_NOT_READY_ONCE="$FX/not-ready" OPSX_TEST_PANE_TEXT="$DEV" open_coord)"
+case "$out" in *rc=0*) ;; *) fail "channels 警告要成功：$out" ;; esac
+grep -E '^(pane send-keys|agent wait)' "$OPSX_FAKE_LOG" > "$FX/dev"
+assert_eq "$(cat "$FX/dev")" "pane send-keys w1:pE enter
+agent wait opsx-coordinator --until idle --timeout 60000" "channels 警告之後的 argv"
+assert_not_grep '^tab close' "$OPSX_FAKE_LOG"
+rm -f "$OPSX_FAKE_LOG.coordinator-up"
+
+# trust 之後接著出警告：按完 trust 沒到 idle，再看一次畫面，不再按 trust
+printf 'timeout\nok\n' > "$FX/wait-err"
+: > "$FX/not-ready"; reset
+out="$(OPSX_TEST_WAIT_ERR="$FX/wait-err" OPSX_TEST_NOT_READY_ONCE="$FX/not-ready" OPSX_TEST_PANE_TEXT="Yes, I trust this folder
+$DEV" open_coord)"
+case "$out" in *rc=0*) ;; *) fail "trust 接著警告要成功：$out" ;; esac
+grep -E '^(pane send-keys|agent wait)' "$OPSX_FAKE_LOG" > "$FX/both"
+assert_eq "$(cat "$FX/both")" "pane send-keys w1:pE down enter
+agent wait opsx-coordinator --until idle --timeout 60000
+pane send-keys w1:pE enter
+agent wait opsx-coordinator --until idle --timeout 60000" "兩個對話框接連的 argv"
+assert_not_grep '^tab close' "$OPSX_FAKE_LOG"
+rm -f "$OPSX_FAKE_LOG.coordinator-up"
+
+# 按完一個沒到 idle，第二次看畫面不認得：關 tab、印畫面，最多看兩次
+printf 'timeout\ntimeout\ntimeout\n' > "$FX/wait-err"
+: > "$FX/not-ready"; reset
+out="$(OPSX_TEST_WAIT_ERR="$FX/wait-err" OPSX_TEST_NOT_READY_ONCE="$FX/not-ready" OPSX_TEST_PANE_TEXT='Yes, I trust this folder' open_card)"
+case "$out" in *rc=0*) fail "按完 trust 沒到 idle 要失敗：$out" ;; esac
+case "$out" in *"trust this folder"*) ;; *) fail "失敗訊息要有畫面：$out" ;; esac
+assert_eq "$(grep -c '^pane send-keys' "$OPSX_FAKE_LOG")" 1 "trust 只按一次"
+assert_eq "$(grep -c '^agent wait' "$OPSX_FAKE_LOG")" 1 "沒有新畫面就不再等"
+assert_eq "$(tail -1 "$OPSX_FAKE_LOG")" "tab close w1:tB" "失敗時收掉剛開的 tab"
+# 兩個都按了還沒到 idle：失敗，不看第三次
+: > "$FX/not-ready"; reset
+out="$(OPSX_TEST_WAIT_ERR="$FX/wait-err" OPSX_TEST_NOT_READY_ONCE="$FX/not-ready" OPSX_TEST_PANE_TEXT="Yes, I trust this folder
+$DEV" open_coord)"
+case "$out" in *rc=0*) fail "兩個都按了沒到 idle 要失敗：$out" ;; esac
+case "$out" in *"local development"*) ;; *) fail "失敗訊息要有畫面：$out" ;; esac
+assert_eq "$(grep -c '^pane send-keys' "$OPSX_FAKE_LOG")" 2 "兩個對話框各按一次"
+assert_eq "$(grep -c '^pane wait-output' "$OPSX_FAKE_LOG")" 2 "畫面最多看兩次"
+assert_eq "$(tail -1 "$OPSX_FAKE_LOG")" "tab close w1:tB" "失敗時收掉剛開的 tab"
+rm -f "$FX/wait-err"
+
+# 不認得的畫面：不按鍵，關 tab，印畫面與 herdr 原文
+: > "$FX/not-ready"; reset
+out="$(OPSX_TEST_NOT_READY_ONCE="$FX/not-ready" OPSX_TEST_PANE_TEXT='Please log in to continue' open_card)"
+case "$out" in *rc=0*) fail "不認得的畫面要失敗：$out" ;; esac
+case "$out" in *agent_not_ready*"Please log in"*) ;; *) fail "失敗訊息要有 herdr 原文與畫面：$out" ;; esac
+assert_not_grep '^pane send-keys' "$OPSX_FAKE_LOG"
+assert_eq "$(tail -1 "$OPSX_FAKE_LOG")" "tab close w1:tB" "失敗時收掉剛開的 tab"
 
 # 名字被占用：回 3，收 tab，HERDR_TAKEN_AT 是占用者的位置
 reset

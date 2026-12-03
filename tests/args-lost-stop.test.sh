@@ -28,6 +28,8 @@ export OPSX_FAKE_PS_PID="$FX/hook-parent"
 printf '#!/usr/bin/env bash\n[ "$*" = "-o args= -p $(cat "$OPSX_FAKE_PS_PID")" ] || { echo "fake ps: 不是問 hook 的 parent：$*" >&2; exit 1; }\nprintf "%%s\\n" "${OPSX_FAKE_PS:-}"\nexit "${OPSX_FAKE_PS_RC:-0}"\n' > "$FX/cbin/ps"; chmod +x "$FX/cbin/ps"
 printf '#!/usr/bin/env bash\nexec bash "%s/tests/fakes/herdr" "$@"\n' "$OPSX_ROOT" > "$FX/cbin/herdr"; chmod +x "$FX/cbin/herdr"
 CL="$FX/coord.log"
+# 協調者的 channel 在：連線檔指向 fake channel，收到的行記成 `channel t1 <一行>` 進 $CL（tests/fake_channel.py）
+fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$CL" "$FX/chan-mode"
 stop() { # 狀態（擋的次數）跨呼叫保留；要重來自己 rm -rf stop-chain。hook 的 PPID 就是這個 bash -c 的 $$
   PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_COORDINATOR_UP=1 bash -c \
     'echo $$ > "$OPSX_FAKE_PS_PID"; printf "{\"cwd\":\"%s\",\"stop_hook_active\":false}" "$0" | bash "$1/openspec-stop-gate.sh" 2>/dev/null; true' "$R" "$H"
@@ -49,6 +51,8 @@ for i in 1 2 3 4 5; do
 done
 assert_no_file "$C/gates.md"
 assert_grep "參數遺失" "$CL"
+assert_eq "$(grep -cx 'channel t1 \[eval-core\] 停住：參數遺失，跑 opsx relaunch eval-core' "$CL")" 1 "參數遺失經 channel 送一次：$(cat "$CL")"
+assert_eq "$(grep -c '^notification show' "$CL" || true)" 0 "參數遺失不發桌面通知"
 assert_file "$OPSX_STATE_DIR/args-lost/Acmecorp-AI-eval-core"   # drive 靠這個標記知道參數遺失
 
 # 父行程沒帶，但 pane 的 claude 有帶：不是遺失，照既有規則擋（還有沒勾的 task），不回報、不留標記
@@ -76,6 +80,8 @@ fresh
 OPSX_TEST_PROCESS_INFO_ERR=1 OPSX_FAKE_PS="claude --model m" stop >/dev/null
 OPSX_TEST_PROCESS_INFO_ERR=1 OPSX_FAKE_PS="claude --model m" stop >/dev/null
 assert_eq "$(grep -c '無法判斷啟動參數' "$CL")" 1 "判不了又被擋：只送一次"
+assert_eq "$(grep -c '^channel t1 \[eval-core\] 無法判斷啟動參數：' "$CL")" 1 "判不了經 channel 送一次：$(cat "$CL")"
+assert_eq "$(grep -c '^notification show' "$CL" || true)" 0 "判不了不發桌面通知"
 printf '## g\nstatus: open\n' > "$C/gates.md"
 OPSX_TEST_PROCESS_INFO_ERR=1 OPSX_FAKE_PS="claude --model m" stop >/dev/null
 OPSX_TEST_PROCESS_INFO_ERR=1 OPSX_FAKE_PS="claude --model m" stop >/dev/null

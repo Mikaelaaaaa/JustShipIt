@@ -39,7 +39,7 @@
 
 - **固定流程。** 每一站一個 skill，每一站留下文件，事後查得到每個決定的來源。
 - **先寫測試。** apply 每條 task 先寫測試、看它紅，再寫 code。review 在測試沒綠時拒絕開始。
-- **三位 reviewer。** spec 對照、程式品質、對抗式審查平行跑，範圍內的問題退回 apply，範圍外的開成新卡。
+- **三位 reviewer。** spec 對照、程式品質、對抗式審查平行跑；chore 與 bug-fix 的小卡只跑一位合併 reviewer、不跑對抗式審查。範圍內的問題退回 apply，範圍外的開成新卡。
 - **邏輯表。** 從 diff 畫出功能清單、流程圖與條件表，只看 code，不看說明。
 - **大卡自動拆。** 太大的卡拆成 session、主 change、子 change，確認一次後照 workplan 做，見 [references/work-split.md](references/work-split.md)。
 - **授權閘門。** 沒給過授權的動作一律寫成 gate，agent 不在終端機乾等。

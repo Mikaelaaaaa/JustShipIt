@@ -28,7 +28,7 @@ launch_args() { # <agent> <model> <mode> <repo> <herdr 名> <主 repo>
 write_settings() { # <file> <repo> <主 repo openspec 目錄> <mode> <herdr 名>：autopilot 直接做那級 allow，永遠要人那級 deny；repo 永遠的授權也進 allow。interactive 只寫可寫目錄。兩種模式都寫 env OPSX_CARD（opsx new 靠它認出 dispatch 的 agent）與 vitest worker 上限
   OPSX_REPO="$2" OPSX_SD="$OPSX_STATE_DIR" OPSX_MODE="$4" OPSX_NAME="$5" "$OPSX_PY" -I - "$1" "$3" <<'PY'
 import json,os,subprocess,sys,tomllib,urllib.parse
-sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib")); import safefile
+sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib")); import authz, safefile
 
 def remote_host(top):
     """主要 remote（gitlab，沒有就 origin）的主機名；兩個都沒有，或主要 remote 是 file:// 或本機路徑時回 None。"""
@@ -45,9 +45,18 @@ sd=os.environ["OPSX_SD"]; repo=os.environ["OPSX_REPO"]
 dirs=[sys.argv[2],sd]
 # vitest 的 worker 上限：多張卡同時跑測試時，每個 worker 約 4GB，不設上限會把記憶體吃滿
 env={"OPSX_CARD":os.environ["OPSX_NAME"],"VITEST_MAX_FORKS":"2","VITEST_MAX_THREADS":"1"}
+# config.toml 的 vitest_queue_repos 列到的 repo，vitest 整台機器排隊跑（hooks/vitest-queue.sh 看這個 env 改寫指令）
+cfg=os.path.join(sd,"config.toml")
+try:
+    queue=tomllib.load(open(cfg,"rb")).get("vitest_queue_repos",[])
+except FileNotFoundError: queue=[]
+except tomllib.TOMLDecodeError as e: raise SystemExit(f"{cfg}: TOML 壞了：{e}") from e
+if not isinstance(queue,list) or not all(isinstance(r,str) for r in queue): raise SystemExit(f"{cfg}: vitest_queue_repos 要是 repo 名字的清單，拿到 {queue!r}")
 if os.environ["OPSX_MODE"]=="interactive":
     safefile.write_atomic(sys.argv[1], json.dumps({"env":env,"permissions":{"additionalDirectories":dirs}},indent=2))
     sys.exit(0)
+# 排隊改寫的是 allow 清單放行的形狀；互動卡沒有這份清單，pnpm test 照舊跳權限框，不排隊
+if repo in queue: env["OPSX_VITEST_QUEUE"]="1"
 allow=["Read","Edit","Write","Glob","Grep","Bash(git status:*)","Bash(git diff:*)","Bash(git log:*)","Bash(git add:*)","Bash(git commit:*)","Bash(git checkout:*)","Bash(git worktree:*)",
        "Bash(pnpm test:*)","Bash(pnpm vitest:*)","Bash(TEST_DATABASE_URL=* pnpm vitest:*)","Bash(TEST_DATABASE_URL=* pnpm test:*)","Bash(pnpm build:*)","Bash(pnpm lint:*)","Bash(pnpm typecheck:*)","Bash(npx vitest:*)","Bash(pytest:*)","Bash(uv run:*)","Bash(ruff:*)","Bash(go test:*)",
        "Bash(openspec:*)","Bash(opsx:*)","Bash(ls:*)","Bash(cat:*)","Bash(grep:*)","Bash(rg:*)","Bash(find:*)","Bash(node:*)","Bash(python3:*)",
@@ -83,9 +92,13 @@ if g.get("migrate"): allow+=["Bash(pnpm db:migrate:*)","Bash(pnpm --filter * run
 settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirectories":dirs}}
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；
 # glab 是 Go，沙盒內驗不過 TLS 憑證（gh 撞過 x509 -26276），放沙盒外跑，能不能跑仍由 allow 與 grant hook 決定
-host=remote_host(os.path.dirname(sys.argv[2])) if g.get("push") or g.get("mr") else None
-# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外；能不能跑由 grant hook 判（卡層 mr 授權也算）。
-# repo 在 grants.toml 沒有 push 也沒有 mr 時沒有 sandbox 區塊，只有卡層授權的卡兩者都留在沙盒內
+# 卡層授權（受保護位置這張卡的 grants）准了 push／mr 也要開：准了卻連不到主機等於沒准。範圍跟 repo 層一樣只開主要 remote 一台。
+# 授權是開 pane 時讀的，pane 開著時才給或撤回的卡層授權要重開 pane 才生效
+card=authz.load(sd).get(f"{repo}/{os.environ['OPSX_NAME']}",{})
+card_grants=card.get("grants",[])+card.get("once",[])
+forge=bool(g.get("push") or g.get("mr")) or "push" in card_grants or "mr" in card_grants
+host=remote_host(os.path.dirname(sys.argv[2])) if forge else None
+# opsx mr-update 在裡面跑 glab，跟 glab mr * 同條件放沙盒外；能不能跑由 grant hook 判
 if host: settings["sandbox"]={"network":{"allowedDomains":[host]},"excludedCommands":["glab mr *","glab ci *","glab issue *","opsx mr-update *"]}
 safefile.write_atomic(sys.argv[1], json.dumps(settings,indent=2))
 PY

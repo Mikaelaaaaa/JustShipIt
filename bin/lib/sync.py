@@ -109,7 +109,12 @@ def source_paths(state: pathlib.Path) -> list[pathlib.Path]:
 
 def has_customer(state: pathlib.Path) -> bool:
     f = state / "sources.toml"
-    return f.exists() and "customer" in tomllib.loads(f.read_text(encoding="utf-8"))
+    if not f.exists():
+        return False
+    try:
+        return "customer" in tomllib.loads(f.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError("%s TOML 壞了：%s" % (f, " ".join(str(e).split()))) from e
 
 
 def log_sync_row(opsx_root: pathlib.Path, state: pathlib.Path, source: str, created: int, text: str) -> subprocess.CompletedProcess:
@@ -316,7 +321,9 @@ def file_unfiled(state: pathlib.Path, item: dict, today: str) -> pathlib.Path:
             return path
         except FileExistsError:
             n += 1
-            path = unfiled / ("%s-%d.md" % (item["slug"], n))
+            # 卡名上限 32 字：先截 slug 再加後綴，截完尾端的 - 去掉
+            sfx = "-%d" % n
+            path = unfiled / ("%s%s.md" % (item["slug"][:32 - len(sfx)].rstrip("-"), sfx))
 
 
 def update_issue(entry: dict, item: dict) -> bool:
@@ -460,14 +467,22 @@ def main() -> int:
 
     # 一次同步一列，source 是 sync；customer 的提示是另一列，collect 只認 sync 那列
     rows = [("sync", tally.created, tally.summary())]
-    if has_customer(a.state):
-        print("opsx sync: " + CUSTOMER_NOTICE)
-        rows.insert(0, ("customer", 0, CUSTOMER_NOTICE))
+    # sources.toml 壞了照樣先寫這次的 sync 列：卡已經建了，collect 的 last_sync 要算得到
+    broken = None
+    try:
+        if has_customer(a.state):
+            print("opsx sync: " + CUSTOMER_NOTICE)
+            rows.insert(0, ("customer", 0, CUSTOMER_NOTICE))
+    except ValueError as e:
+        broken = e
     for source, created, text in rows:
         p = log_sync_row(a.opsx_root, a.state, source, created, text)
         if p.returncode != 0:
             print("opsx sync: 寫 sync.log 失敗：%s" % p.stderr.strip(), file=sys.stderr)
             return 1
+    if broken is not None:
+        print("opsx sync: %s" % broken, file=sys.stderr)
+        return 1
     print("opsx sync: 新建 %d · 更新 %d · 沒變 %d · 錯誤 %d%s" % (
         tally.created, tally.updated, tally.unchanged, tally.errors, "（%s）" % tally.first_error if tally.first_error else ""))
     return 0

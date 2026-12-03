@@ -44,9 +44,8 @@ printf '寫回: 2026-11-23 · D10\n' >> "$C/gates.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "標記過、gate 已寫回的項不擋"
 # gates.md 寫到一半、結尾切在中文字中間：當沒有 gates.md，標記不算處理過，照樣推
-# LC_ALL=C：UTF-8 locale 下 macOS awk 數 open gate 時就先失敗，到不了這段
 printf '\xe4\xbd' >> "$C/gates.md"
-rm -rf "$STOP_STATE"; LC_ALL=C sg >/dev/null
+rm -rf "$STOP_STATE"; LC_ALL=en_US.UTF-8 sg >/dev/null
 assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "讀不了的 gates.md 當沒有 gates.md"
 rm -f "$C/gates.md"
 # 表寫到一半、結尾切在中文字中間：跟 collect 一樣當沒有表，推表過期，不吞掉
@@ -63,5 +62,13 @@ assert_eq "$(said)" "babysit 做完，全套沒跑完、沒過或不是 MR 最�
 printf "$SUITE_REPORT" '全套：pass=140 fail=0 · abc1234' > "$C/report.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "全套行對到 head 且通過不推"
+
+# mr_json 失敗的訊息：兩者皆空寫退出碼與沒有輸出；有錯誤文字照印（hook 的 babysit 站用這一句）
+source "$OPSX_ROOT/bin/lib/mr.sh"
+assert_eq "$(mr_fail_text 3 '' '')" "mr_json 退出碼 3，沒有輸出" "失敗又沒輸出要寫明原因"
+assert_eq "$(mr_fail_text 1 'glab: 401' '')" "mr_json 失敗：glab: 401" "有 stderr 照印"
+case "$(mr_fail_text 1 'glab: 401' '')" in *沒有輸出*) fail "有錯誤文字時不寫沒有輸出" ;; esac
+assert_eq "$(mr_fail_text 1 '' 'partial')" "mr_json 失敗：partial" "stderr 空時印 stdout"
+grep -q 'mr_err="$(mr_fail_text "$mr_rc" "$mr_stderr" "$mr_out")"' "$H/openspec-stop-gate.sh" || fail "hook 的 babysit 站要用 mr_fail_text"
 
 echo "stop-gate-merge ok"

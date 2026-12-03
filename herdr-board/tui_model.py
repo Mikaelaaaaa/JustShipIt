@@ -49,8 +49,15 @@ def _line(card: dict) -> str:
     if not w and stopped and card.get("agent_status") != "working":
         at = datetime.fromisoformat(stopped["at"])
         detail += " · 停住：%s %s" % (stopped["reason"], at.strftime("%H:%M" if at.date() == datetime.now(at.tzinfo).date() else "%m/%d %H:%M"))
-    feature = "%s · " % card["session"].split("/")[-1] if card.get("session") else ""
-    return "%s%s  %s  %s  %s" % (feature, card.get("repo", ""), card.get("title") or card.get("slug"), detail, card.get("since") or "")
+    return "%s  %s  %s  %s  %s" % (_session_line(card["feature"]), card.get("repo", ""), card.get("title") or card.get("slug"), detail, card.get("since") or "")
+
+
+def _session_line(s: dict) -> str:
+    """與網頁 sessionLine 同一格式；目前站沒有 stage 就只寫 slug。自成 feature 的卡封存後不一定是合併（捨棄、併入也算），寫已封存。"""
+    cur = s["current"]
+    here = ("已封存" if s.get("standalone") else "已合併") if cur is None else " ".join(x for x in (cur["slug"], cur["stage"]) if x)
+    return "%s · 主 change %s/%s · 子 change %s/%s · %s" % (
+        s["feature"], s["main_done"], s["main_total"], s["sub_done"], s["sub_total"], here)
 
 
 def _waiting_subs(card: dict, sessions: list[dict]) -> list[str]:

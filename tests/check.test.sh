@@ -136,6 +136,23 @@ printf '%s' "$out" | grep -q 'lib.sh.*user.sh' || fail "候選要點名被引用
 printf '%s' "$out" | grep -q 'alone.sh' && fail "沒被別處引用的 alone.sh 不該列: $out"
 mk_blast "已知：沒有別的引用"
 out="$(cd "$B" && opsx check blast 2>&1)" || fail "步驟 3 不是 skip 不跑對照: $out"
+# status-router-check：有 remote 時比主要 remote 的 main；本地 main 落後時照 remote 的範圍點名
+B="$(mk_repo blast-remote)"; git -C "$B" branch -M main
+printf 'echo lib\n' > "$B/lib.sh"; printf 'source lib.sh\n' > "$B/user.sh"; printf 'echo util\n' > "$B/util.sh"; printf 'source util.sh\n' > "$B/run.sh"
+git -C "$B" add . && git -C "$B" commit -qm base
+git -C "$B" remote add origin "$FX/no-such-remote.git"
+git -C "$B" checkout -q -b up; printf 'echo lib2\n' > "$B/lib.sh"; git -C "$B" commit -qam upstream
+git -C "$B" update-ref refs/remotes/origin/main HEAD
+git -C "$B" checkout -q -b feat/blast/mikaela; printf 'echo util2\n' > "$B/util.sh"; git -C "$B" commit -qam mine
+mkdir -p "$B/openspec/changes/blast"; printf 'schema: opsx\nkind: bug-fix\n' > "$B/openspec/changes/blast/.openspec.yaml"
+mk_blast "skip：沒有符號被別處引用"
+out="$(cd "$B" && opsx check blast 2>&1)" || fail "remote 範圍只有候選時退出 0: $out"
+printf '%s' "$out" | grep -q 'skip 但 util.sh 被 run.sh 引用' || fail "要照 origin/main 的範圍點名 util.sh: $out"
+printf '%s' "$out" | grep -q 'lib.sh 被' && fail "本地 main 落後帶進來的 lib.sh 不該列: $out"
+# remote 的 main 不存在時點名要 fetch
+git -C "$B" update-ref -d refs/remotes/origin/main
+err="$(cd "$B" && opsx check blast 2>&1 >/dev/null)" && fail "沒有 origin/main 要退出非零: $err"
+case "$err" in *"先 git fetch origin main"*) ;; *) fail "stderr 要寫先 git fetch origin main: $err" ;; esac
 
 # --- Scenario：agent 開的卡要有事實欄位（board-actions「agent 開的卡要帶事實欄位」）---
 mk_inbox() { # <slug> <frontmatter 內容>；source 寫在內容裡
@@ -270,6 +287,17 @@ sed -i.bak 's/^## 併入：2026/## 併入 ：2026/' "$R/openspec/changes/mg-vari
 grep -q '^## 併入 ：2026' "$R/openspec/changes/mg-variant/inbox.md" || fail "fixture 沒改成變體標題"
 out="$(chk mg-variant)" && fail "變體標題段的 id 沒有去處也要退出 1：$out"
 case "$out" in *mg-variant-m1*split-out*) ;; *) fail "要列出變體段的 id 並提示 split-out：$out" ;; esac
+# 標題寫錯的段就算 id 有去處也點名；寫對且有去處時不印（gaterule-merge-heading）
+mk_merged mg-twosp '- [ ] 1.1 修別人的問題（併入 mg-twosp-m1）'
+sed -i.bak 's/^## 併入：2026/##  併入：2026/' "$R/openspec/changes/mg-twosp/inbox.md"; rm "$R/openspec/changes/mg-twosp/inbox.md.bak"
+out="$(chk mg-twosp)" && fail "標題寫錯的併入段要退出 1：$out"
+case "$out" in *"inbox.md: 併入段標題寫錯：##  併入：2026-11-11T10:40:00+08:00 agent:foo"*) ;; *) fail "要點名寫錯的標題：$out" ;; esac
+mk_merged mg-nosp '- [ ] 1.1 修別人的問題（併入 mg-nosp-m1）'
+sed -i.bak 's/^## 併入：2026/##併入：2026/' "$R/openspec/changes/mg-nosp/inbox.md"; rm "$R/openspec/changes/mg-nosp/inbox.md.bak"
+out="$(chk mg-nosp)" && fail "## 後沒空白的併入段要退出 1：$out"
+case "$out" in *"併入段標題寫錯：##併入："*) ;; *) fail "要點名沒空白的標題：$out" ;; esac
+out="$(chk mg-ok)"
+case "$out" in *併入*) fail "標題寫對且有去處時不印併入：$out" ;; esac
 
 # --- gherkin-check：spec 的 Gherkin 四條（驗收：openspec/changes/gherkin-check/subs/check-rules/specs/spec-gherkin-check/spec.md）---
 G="$(mk_repo gh)"

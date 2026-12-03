@@ -36,7 +36,7 @@ done
 # 只看職責 4 那一段（從「4. 」到「5. 」），表格註解裡的字不算
 D4="$(sed -n '/^4\. /,/^5\. /p' "$F")"
 [ -n "$D4" ] || fail "找不到職責 4"
-for s in 'reports review done' 'Do not rerun the suite yourself' 'git merge-tree --write-tree' 'git commit-tree'; do
+for s in '`progress_class` is `mergeable`' 'Do not rerun the suite yourself' 'git merge-tree --write-tree' 'git commit-tree'; do
   case "$D4" in *"$s"*) ;; *) fail "職責 4 缺：$s" ;; esac
 done
 case "$D4" in *"run the full suite"*|*"rerun the suite against"*) fail "職責 4 不能叫協調者自己重跑全套：$D4" ;; esac
@@ -115,7 +115,7 @@ for s in \
   'Any other flag (such as `-X`, `-d`, `-F`, `-T`, `-L`, `-o` or `--json`), another host or another endpoint makes it not one command' \
   'with the GitLab host in `allowed_domains`' \
   'When the first step returns something other than a JSON array, or no job with `status=failed`, treat it like a non-zero exit' \
-  'paste back each failed job'"'"'s name, the failing test'"'"'s name and its assertion block, or the first error block for a job with no test assertion, not the tail of the output' \
+  'paste back each failed job'"'"'s name, the failing test'"'"'s name and its assertion block, or the first error block (the first `FAIL`, `AssertionError`, `Failed to compile`, `error TS` or ESLint'"'"'s `  error  ` and the lines after it) for a job with no test assertion, not the tail of the output' \
   'Never put the 建議'"'"'s command text into the answer' \
   '"協調者代跑：兩步 curl（jobs、trace）→ exit 0；$(cat <file>)"' \
   'Never echo the token, never use curl'"'"'s `-v` or `--trace`, and never write the token'"'"'s value into an answer, a gate or a file' \
@@ -140,7 +140,7 @@ case "$RUN" in *'"協調者代跑：<steps> → exit 0；<that text>"'*) fail "�
 case "$RUN" in *'When either step carries `-X`, `--request`, `-d` or `--data`'*) fail "讀 log 例外要用允許清單，不是禁止清單" ;; esac
 MR17="$(printf '%s\n' "$DUTIES" | grep -F '17. **Mergeable report.**')"
 case "$MR17" in *'Never set auto-merge on your own'*) ;; *) fail "職責 17 要寫協調者不自己發起設 auto-merge：$MR17" ;; esac
-FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Forward gates')"
+FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Forward the gates')"
 case "$FG" in *'`by: coordinator`'*) ;; *) fail "duty 2 開頭要寫明代跑結果是例外：$FG" ;; esac
 # 跳卡回來後重讀 open gate：只問能進跳卡的（不是 needs: run、不是 waits-on），子 change 的 gate 也讀、用 --sub 回
 RR="$(printf '%s\n' "$ASK" | grep -F 'status: open')"
@@ -200,26 +200,29 @@ case "$D18" in *'coordinate 不會派這張'*) ;; *) fail "職責 18 要寫明 -
 # 名額空出不發事件，lead 不巡檢（職責 19）：退出 4 的卡記進回報 ①、每次回報前重跑
 case "$D18" in *'名額滿沒派'*'Before each report'*) ;; *) fail "職責 18 要寫明退出 4 的卡記進 ①「名額滿沒派」、每次回報前重跑 — $D18" ;; esac
 case "$D18" in *'once a slot frees up'*) fail "職責 18 不能叫 lead 等名額空了再跑：名額空出沒有事件 — $D18" ;; esac
-# 收件匣交給 coordinate 補卡，協調者只判重複、蓋記號（specs/opsx-lead「收件匣那條職責寫明交給 coordinate、只判重複」
-# 「協調者不自己派收件匣卡」「P2 收件匣卡不派」）
+# 收件匣交給 coordinate 補卡、explore 判重複；lead 不判重複、不蓋章、不列 P2 收件匣卡
+# （inbox-owner specs/opsx-lead「lead 不蓋章」「收件匣的說明還在」）
 D6="$(duty 6)"
-for s in 'Before each report, start from `opsx dedup --candidates --repo <top>`' \
-  'fold the cards you judge 同一件事 with `opsx merge-card` as above' \
-  'stamp every remaining card you inspected with `opsx dedup <slug>… --repo <top>`' \
-  '`opsx coordinate` fills only stamped cards' \
-  'it prints each unstamped inbox card, P2 included' \
-  'Stamp P2 cards too'; do
+for s in 'Explore'"'"'s step 1' 'opsx merge-card' 'Do not judge inbox duplicates'; do
   case "$D6" in *"$s"*) ;; *) fail "職責 6 缺：$s — $D6" ;; esac
+done
+for s in 'opsx dedup <slug>' 'Leave P2 cards unstamped' 'Stamp P2 cards too' 'stamp every remaining card' '沒蓋章'; do
+  case "$DUTIES" in *"$s"*) fail "Duties 不能有：$s" ;; esac
 done
 for s in 'Inbox cards are filled by `opsx coordinate`' \
   'Do not dispatch inbox cards with `opsx dispatch` yourself' \
-  'your part is duty 6: judge duplicates and stamp the rest with `opsx dedup`' \
-  'Leave P2 收件匣 cards undispatched and list them in block ③' \
+  'P2 after P0/P1' \
   'A `dispatch-<main>` gate left by a split stays the user'"'"'s' \
   'do not dispatch that main change yourself'; do
   case "$D10" in *"$s"*) ;; *) fail "職責 10 缺：$s — $D10" ;; esac
 done
-for s in 'dispatch each remaining P0/P1 收件匣 card' 'slots left after 待指派' 'a P0 card ignores max-working' 'P2 included'; do
+# intake 開的殼與總說明卡 coordinate 不補，批次由 lead 派（D90）
+for s in '`## 大功能 intake`' '`intake：總說明卡`' 'coordinate 不補' '每一批都由你照那一段派'; do
+  case "$D10" in *"$s"*) ;; *) fail "職責 10 缺 intake 例外：$s — $D10" ;; esac
+done
+case "$D10" in *'coordinate 不補 P2 收件匣卡'*) fail "職責 10 不能說 coordinate 不補 P2 收件匣卡（D9 照補）— $D10" ;; esac
+for s in 'dispatch each remaining P0/P1 收件匣 card' 'slots left after 待指派' 'a P0 card ignores max-working' \
+  'stamped P0/P1' 'Leave P2 收件匣 cards undispatched'; do
   case "$D10" in *"$s"*) fail "職責 10 不能有：$s — $D10" ;; esac
 done
 for s in 'skill-creator' '--note' '依 skill-creator 撰寫' 'design.md' 'decisions.tsv' 'agents/*.md' \
@@ -227,7 +230,7 @@ for s in 'skill-creator' '--note' '依 skill-creator 撰寫' 'design.md' 'decisi
   case "$D11" in *"$s"*) ;; *) fail "職責 11 缺：$s — $D11" ;; esac
 done
 # 授權指令由使用者自己答：職責 2 的不代答不變，Duties 裡沒有自動採用
-duty 2 | grep -qF 'answer none yourself' || fail "職責 2 要保留 answer none yourself"
+duty 2 | grep -qF 'answer none on your own judgment' || fail "職責 2 要保留 answer none on your own judgment"
 case "$DUTIES" in *自動採用*) fail "Duties 不能有「自動採用」" ;; esac
 
 # lead 只處理例外（board-column-owners lead-exceptions-only D8）：不起定時巡檢，只接事件與使用者的訊息；
@@ -335,19 +338,29 @@ case "$D2" in *'on a card that is not interactive; an approval gate, and every g
 # 規則答的範圍跟協調者代答一樣：協調者不答的那幾類，規則也不答（D37）
 case "$D2" in *'Nor do the rules answer a gate `opsx coordinate` leaves open: one that needs your hands, a merge, has no recommendation, is a stuck gate, deploys, changes CI, touches secrets, spends money or speaks outside the team'*) ;; *) fail "職責 2 要寫規則不答協調者也不答的題（含沒有建議、卡住類）" ;; esac
 case "$D2" in *'The rules answer only a decision gate that has options and a recommendation, on a card that is not interactive'*) ;; *) fail "職責 2 要寫規則只答有選項、有建議的 decision 題（D42）" ;; esac
-# 收件匣沒蓋章的通知觸發職責 6（R1.8）：lead 沒有巡檢，靠 coordinate 的事件去蓋章
-case "$D6" in *'When `收件匣有 N 張沒蓋章：<卡名…>` arrives from `opsx coordinate`, do this duty for those cards right away'*) ;; *) fail "職責 6 要寫收件匣沒蓋章的事件觸發：$D6" ;; esac
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
 D17="$(duty 17)"; [ -n "$D17" ] || fail "缺職責 17"
 R2="$(awk '/^### ② /{f=1;next} f&&/^### /{exit} f' "$F")"; [ -n "$R2" ] || fail "找不到報告 ②"
-for k in 'file:///' '代決' 'opsx-workflow'; do
+for k in '(file://<絕對路徑>)' '代決' 'opsx-workflow'; do
   case "$D17" in *"$k"*) ;; *) fail "職責 17 缺 [$k]" ;; esac
 done
 case "$D17" in *'logic graph pasted inline'*) ;; *) fail "職責 17 要保留 logic graph pasted inline" ;; esac
 case "$D17" in *'one line saying it is ready is enough'*) fail "職責 17 不該再說 opsx-workflow 一行即可" ;; esac
-for k in 'file:///' '代決：' '代決：無'; do
+for k in '(file://<絕對路徑>)' '代決：' '代決：無'; do
   case "$R2" in *"$k"*) ;; *) fail "報告 ② 缺 [$k]" ;; esac
 done
+
+# --- board-driven-automation/subs/docs-lead-reflect-text specs/opsx-lead ---
+# Scenario：職責 4 寫明看 progress_class；不再照 agent 自報
+case "$D4" in *'when its agent reports review done'*) fail "職責 4 不能再照 agent 自報 review 做完" ;; esac
+# Scenario：職責 2 列出每個起始標記；標記清單跟 babysit 同一串
+MARKS='(the first `FAIL`, `AssertionError`, `Failed to compile`, `error TS` or ESLint'"'"'s `  error  ` and the lines after it)'
+sed -n '/^2\. /,/^3\. /p' "$F" | grep -qF -- "$MARKS" || fail "職責 2 的 CI log 例外要列出錯誤區塊起始標記"
+grep -E '^7\. ' "$OPSX_ROOT/skills/babysit/SKILL.md" | grep -qF -- "$MARKS" || fail "babysit 第 7 步要是同一串標記"
+# Scenario：標題與連結範本；舊標題與四條斜線的範本不在了
+duty 2 | grep -qF '**Forward the gates coordinate leaves open; answer none on your own judgment.**' || fail "職責 2 標題要照實寫"
+grep -qF 'answer none yourself' "$F" && fail "lead 不能再有舊標題 answer none yourself"
+grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四條斜線"
 echo ok

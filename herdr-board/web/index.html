@@ -163,6 +163,7 @@ main{min-width:0;padding:var(--sp-4) max(16px,env(safe-area-inset-right,0px)) 48
 .c-ttl{min-width:0;flex:1}
 .c-ttl .t{font-size:var(--fs-md);font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .c-ttl .m{font-family:var(--mono);font-size:11px;color:var(--fg-3);margin-top:2px}
+.card .feat{font-family:var(--mono);font-size:11px;color:var(--fg-3);overflow-wrap:anywhere}
 .nw{white-space:nowrap}
 .st{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:var(--fs-sm);line-height:1.45;color:var(--fg-2);min-width:0}
 .st>.prog,.st>.l2{flex-basis:100%}
@@ -684,7 +685,7 @@ function rowAttn(c){
   const sending=w&&w.sending;if(sending)act=act.replace(/<button /g,'<button disabled ');
   const badge=!w?'<span class="badge ok">已回答</span>':`<span class="badge ${WAIT_BADGE[w.type]}">${esc(w.type)}</span>${sending?'<span class="badge line">送出中</span>':''}`;
   return `<div class="card${w?' you':''}${sending?' sending':''}" data-key="${esc(key(c))}" role="link" tabindex="0" aria-selected="${ui.sel===key(c)}">
-    <div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
+    ${cardFeatureLine(c)}<div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
     <div class="st">${badge}${pendBadge(c)}</div>${q?`<div class="q">${q}</div>`:''}${note?`<div class="l2">${note}</div>`:''}
     <div class="c-act">${act}</div></div>`;
 }
@@ -697,7 +698,7 @@ function rowRunning(c){
   const st=c.agent_status;
   const badge=st==='working'?'<span class="badge ok"><span class="dot live"></span>執行中</span>':st==='done'?'<span class="badge line">完成</span>':st==='idle'?'<span class="badge line">閒置</span>':st==null?`<span class="badge line" title="${esc(herdrWhy(data.errors))}">herdr —</span>`:st==='unknown'?'<span class="badge line" title="herdr agent list 找不到這個 agent">agent 不在</span>':st==='blocked'?'<span class="badge warn">卡在終端機</span>':`<span class="badge line">${esc(st)}</span>`;
   return `<div class="card" data-key="${esc(key(c))}" role="link" tabindex="0" aria-selected="${ui.sel===key(c)}">
-    <div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
+    ${cardFeatureLine(c)}<div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
     <div class="st">${holdBadge(c)}${prog}${mrNote}${stoppedNote(c)}</div>
     <div class="c-act">${badge}</div></div>`;
 }
@@ -726,13 +727,13 @@ function paneStage(c){return c.dispatch?` · pane 在 ${esc(c.stage)}`:'';}
 /* 等待中 end */
 function rowReady(c){
   return `<div class="card" data-key="${esc(key(c))}" role="link" tabindex="0" aria-selected="${ui.sel===key(c)}">
-    <div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
+    ${cardFeatureLine(c)}<div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
     <div class="st"><span class="badge line">${esc(KIND[c.kind]||c.kind)}</span>${pendBadge(c)}<span>階段 ${esc(c.stage)}${paneStage(c)}</span></div>${stoppedLine(c)}
     <div class="c-act">${c.dispatch?'<button class="sm" data-act="pane">開啟 pane</button>':'<button class="primary sm" data-act="dispatch">指派</button>'}</div></div>`;
 }
 function rowDone(c){
   return `<div class="card" data-key="${esc(key(c))}" role="link" tabindex="0" aria-selected="${ui.sel===key(c)}">
-    <div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(c.mr&&c.mr.url?esc(c.mr.url.split('/').pop()):'')])}</div></div></div>
+    ${cardFeatureLine(c)}<div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(c.mr&&c.mr.url?esc(c.mr.url.split('/').pop()):'')])}</div></div></div>
     <div class="st">${c.stage==='split'?'已拆開':c.mr&&c.mr.merged_at?'MR 已合併':'做完了'}</div>
     <div class="c-act">${archiveCtl(c,subWaiting(c,data.sessions).length>0)}</div></div>`;
 }
@@ -754,8 +755,10 @@ function strayHtml(un,orph){
 /* session 樹 start */
 function sessionLine(s){
   const c=s.current;
-  return `${s.feature} · 主 change ${s.main_done}/${s.main_total} · 子 change ${s.sub_done}/${s.sub_total} · ${c?[c.slug,c.stage].filter(Boolean).join(' '):'已合併'}`;
+  return `${s.feature} · 主 change ${s.main_done}/${s.main_total} · 子 change ${s.sub_done}/${s.sub_total} · ${c?[c.slug,c.stage].filter(Boolean).join(' '):s.standalone?'已封存':'已合併'}`;
 }
+/* 每張卡的第一行：卡所屬 feature 的摘要（collect 的 card.feature，跟 session 同鍵），用 session 行同一個格式 */
+function cardFeatureLine(c){return `<div class="feat">${esc(sessionLine(c.feature))}</div>`;}
 function treeRows(s){
   const gate=x=>x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
   const stage=x=>x.stage||'—';
@@ -802,7 +805,7 @@ function rowInbox(c){
   const editing=ui.prio===k?prioCtl(c):ui.merge===k?mergeCtl(c,data.cards):ui.drop===k?dropCtl(k):'';
   const menu=`<details class="more" data-more="${esc(k)}"${ui.more===k?' open':''}><summary aria-label="更多動作" title="改等級、先 explore、併進、捨棄">⋯</summary><div class="menu">${prioCtl(c)}<button class="sm" data-act="explore">先 explore</button>${mergeCtl(c,data.cards)}${dropCtl(k)}</div></details>`;
   return `<div class="card${gone?' gone':''}" data-key="${esc(k)}" role="link" tabindex="0" aria-selected="${ui.sel===k}">
-    <div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(c.source||'沒有 source')),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
+    ${cardFeatureLine(c)}<div class="c-top">${bot(c,28)}<div class="c-ttl"><div class="t">${esc(c.title)}</div><div class="m">${joinDot([nw(esc(c.repo)),nw(esc(c.source||'沒有 source')),nw(esc(since(c)))])}</div></div>${priorityBadge(c)}</div>
     <div class="st"><span class="badge line">${esc(KIND[c.kind]||c.kind)}</span>${gone?`<span class="badge line">${gone}</span>`:''}${pendBadge(c)}</div>${stoppedLine(c)}
     <div class="c-act">${editing||`<button class="primary sm" data-act="dispatch">指派</button>${menu}`}</div></div>`;
 }

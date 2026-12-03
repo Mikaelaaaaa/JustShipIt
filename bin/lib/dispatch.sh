@@ -183,7 +183,8 @@ PY
   if [ ! -d "$wt" ]; then
     fresh=1
     ensure_dir "$top/.claude/worktrees"
-    if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch"
+    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去，到一般 terminal 跑 opsx dispatch ${slug}"
+    if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch" || die "$wt_fail"
     else
       # 主 checkout 可能不在 main、或還沒 pull 剛合併的依賴：有 remote 的 main 就從 fetch 後的它開。
       # 沒有 remote 追蹤分支的（本機 repo、測試）只能從主 checkout 的 HEAD 開
@@ -192,7 +193,7 @@ PY
         git -C "$top" fetch -q "$remote" || die "dispatch: $top 的 git fetch $remote 失敗，不從舊的 $remote/main 開分支"
         start="$remote/main"
       fi
-      git -C "$top" worktree add -q --no-track "$wt" -b "$branch" "$start"
+      git -C "$top" worktree add -q --no-track "$wt" -b "$branch" "$start" || die "$wt_fail"
     fi
   fi
   # 依賴沒裝好的標記放在 worktree 的 git-dir，跟著樹走：上次派工裝失敗或被殺在半路、卡又沒派出去時，重派看得到。卡派出去、gate 開好才刪
@@ -289,11 +290,8 @@ PY
     # drive 對 herdr agent 名 = 卡名送話；session 代管多張卡，跟 fan-out 的代管卡一樣不起 drive
     say "dispatch: session $feature 代管 $(printf '%s\n' "$written" | tr '\n' ' ')；不起 drive"
   elif [ "$mode" = autopilot ]; then
-    # pid 由 drive 自己寫進 dispatch.json（手動 opsx drive 也一樣），這裡只負責起
-    local drivelog="$OPSX_STATE_DIR/drive-$repo-$slug.log"
-    : | opsx_append "$drivelog" 2>/dev/null || die "dispatch: refuse to write through symlink: ${drivelog}（卡已派出，drive 沒起）"
-    ( trap '' HUP; exec "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/safefile.py" exec-append "$drivelog" bash "$OPSX_ROOT/bin/opsx" drive "$slug" --repo "$top" ) < /dev/null > /dev/null 2>&1 &
-    say "dispatch: drive 跑起來了（pid $!），log 在 $drivelog"
+    # pid 由 drive 自己寫進 dispatch.json（手動 opsx drive 也一樣）；log 路徑、symlink 檢查與背景啟動都在 drive --bg
+    bash "$OPSX_ROOT/bin/opsx" drive "$slug" --repo "$top" --bg || die "dispatch: 卡已派出，drive 沒起"
   fi
 }
 

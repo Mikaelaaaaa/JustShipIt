@@ -76,7 +76,7 @@ assert_grep "without CI, run the full suite and that typecheck" "$FX/step5"
 assert_not_grep "the repo's \`typecheck\` script, else" "$FX/step5"
 assert_not_grep "found the way apply finds its test command" "$FX/step5"
 # 空檢查照推、report 寫明（D8）
-assert_grep "When the checks come out empty (with CI, no typecheck or build and no related test), push and write \`沒有可跑的推送前檢查\` in report.md" "$FX/step5"
+assert_grep "When the checks come out empty (with CI, no typecheck or build and no related test; without CI, no test command found the way apply finds it), push and write \`沒有可跑的推送前檢查\` in report.md" "$FX/step5"
 # 跑不了就開 gate、不推
 assert_grep "When a pre-push check cannot run here (dontAsk denies it, the sandbox blocks it), do not push: write a \`type: decision\` gate with \`needs: run\` and \`by: coordinator\`" "$FX/step5"
 # 每項跑不了的檢查各一個 gate，建議帶當時的 HEAD（D12、R4.1）

@@ -69,13 +69,28 @@ printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","herdr_name":"p","via":
 out="$(opsx note x "先跑 lint" 2>&1)"; assert_eq "$?" 0 "note hosted: $out"
 assert_grep '^agent prompt p \[x\] 有新的派工指示，Read inbox.md 的 ## 派工指示$' "$OPSX_FAKE_LOG"
 
-# --- 已交接的卡：拒絕，不寫不送 ---
-: > "$OPSX_FAKE_LOG"; cp "$I" "$FX/before.md"
-printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","handed_to":["y"],"handed_at":"2026-11-10T12:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
-out="$(opsx note x "先跑 lint" 2>&1)"; [ $? -ne 0 ] || fail "已交接要拒絕: $out"
-echo "$out" | grep -q 'y' || fail "訊息要含交接對象: $out"
-cmp -s "$I" "$FX/before.md" || fail "已交接不該寫 inbox.md"
-assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "已交接不碰 herdr"
+# --- 已交接的卡（handed-parent-answer）：note 照寫派工指示、退出 0、不送話；merge / relaunch / stop 照舊拒絕 ---
+: > "$OPSX_FAKE_LOG"
+printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","herdr_name":"y","handed_to":["y"],"handed_at":"2026-11-10T12:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+n="$(notes | wc -l | tr -d ' ')"
+out="$(opsx note x "補一條" 2>&1)"; assert_eq "$?" 0 "已交接 note: $out"
+assert_eq "$(notes | wc -l | tr -d ' ')" "$((n + 1))" "已交接也要寫進派工指示"
+notes | tail -1 | grep -q ' 補一條$' || fail "最後一條：$(notes)"
+echo "$out" | grep -qF '已寫入，x 的 pane 已歸 y，沒有送進 agent' || fail "要說 pane 已歸 y、沒有送進 agent: $out"
+assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
+printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n' > "$C/report.md"
+printf '## g1\ntype: decision\nstatus: open\n問題: q\n' > "$C/gates.md"
+cp "$I" "$FX/before.md"; cp "$C/gates.md" "$FX/gates.before"; cp "$OPSX_STATE_DIR/dispatch.json" "$FX/disp.before"
+for cmd in merge relaunch stop; do
+  : > "$OPSX_FAKE_LOG"
+  out="$(opsx "$cmd" x 2>&1)"; assert_eq "$?" 2 "已交接 $cmd 要拒絕: $out"
+  echo "$out" | grep -q '交接給 y' || fail "$cmd 的訊息要說交接給 y: $out"
+  assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"; assert_not_grep '^pane close' "$OPSX_FAKE_LOG"
+  cmp -s "$I" "$FX/before.md" || fail "$cmd 不該動 inbox.md"
+  cmp -s "$C/gates.md" "$FX/gates.before" || fail "$cmd 不該動 gates.md"
+  cmp -s "$OPSX_STATE_DIR/dispatch.json" "$FX/disp.before" || fail "$cmd 不該動 dispatch.json"
+done
+rm -f "$C/report.md" "$C/gates.md"
 
 # --- herdr 送不出去：檔已寫，退出非零並說明 ---
 printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4"}}' > "$OPSX_STATE_DIR/dispatch.json"

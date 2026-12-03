@@ -139,17 +139,19 @@ assert_eq "$(count < "$FX/cat.calls")" 1 "寫入失敗不能換號重試"
 # --- mkdir 因撞名以外的原因一直失敗（磁碟滿之類）而 openspec/ 可寫：換號有上限，要 die，不能無限換（review R2.1）---
 export OPSX_TEST_NOW="2026-11-06 16:10"
 mkdir -p "$FX/enospc"
-printf '#!/usr/bin/env bash\ncase "$*" in *.reserve-*) echo x >> "%s/mkdir.calls"; echo "mkdir: No space left on device" >&2; exit 1;; esac\nexec /bin/mkdir "$@"\n' "$FX" > "$FX/enospc/mkdir"; chmod +x "$FX/enospc/mkdir"
+# 假 mkdir 第 1101 次寫 runaway 檔並停掉呼叫它的 opsx new：上限靠呼叫次數判斷，不靠計時；600 秒只防掛死
+printf '#!/usr/bin/env bash\ncase "$*" in *.reserve-*) echo x >> "%s/mkdir.calls"\n  if [ "$(wc -l < "%s/mkdir.calls")" -gt 1100 ]; then : > "%s/mkdir.runaway"; kill "$PPID"; fi\n  echo "mkdir: No space left on device" >&2; exit 1;; esac\nexec /bin/mkdir "$@"\n' "$FX" "$FX" "$FX" > "$FX/enospc/mkdir"; chmod +x "$FX/enospc/mkdir"
 before="$(snap)"
 PATH="$FX/enospc:$PATH" opsx new --name no-space --repo "$A" -- 磁碟滿 > /dev/null 2> "$FX/enospc.err" &
 pid=$!
-( sleep 60; kill "$pid" 2>/dev/null ) &
+# 防掛死的 sleep 不接著測試的 stdout：接著的話 run.sh 要等它睡完才收得到結尾
+( sleep 600; kill "$pid" 2>/dev/null ) > /dev/null 2>&1 &
 killer=$!
 wait "$pid"; rc=$?
 kill "$killer" 2>/dev/null
-[ "$rc" -ne 0 ] && [ "$rc" -ne 143 ] || fail "mkdir 一直失敗時 opsx new 要自己退出非零（rc=${rc}；143 是被測試的逾時保護殺掉）"
+[ ! -e "$FX/mkdir.runaway" ] || fail "換號沒有上限：mkdir 被呼叫超過 1100 次"
+[ "$rc" -ne 0 ] && [ "$rc" -ne 143 ] || fail "mkdir 一直失敗時 opsx new 要自己退出非零（rc=${rc}；143 是被停掉：換號沒有上限，或 600 秒的防掛死）"
 assert_grep 'No space left' "$FX/enospc.err"
-[ "$(count < "$FX/mkdir.calls")" -le 1100 ] || fail "換號沒有上限：mkdir 被呼叫 $(count < "$FX/mkdir.calls") 次"
 assert_eq "$(snap)" "$before"
 
 # --- 附檔（新增時附檔）---
@@ -253,6 +255,12 @@ assert_eq "$(cat "$A/openspec/changes/$out/attachments/shot.png")" png-bytes
 assert_grep '^- attachments/shot.png$' "$A/openspec/changes/$out/inbox.md"
 # agent 沒給 repo：進待分類，來源一樣
 out="$(cd "$W" && opsx new --name no-repo --kind-of-work planned -- 沒指定 repo)"; assert_grep '^source: agent:foo$' "$OPSX_STATE_DIR/unfiled/$out.md"
+# status-router-check：分支推出的卡跟 pane 的卡不同時在 stderr 警告，來源照用分支卡
+mkdir -p "$A/openspec/changes/pa" "$A/openspec/changes/pb"
+git -C "$A" worktree add -q -b feat/pb/x "$A/.claude/worktrees/pa" || fail "worktree pa 建不起來"
+out="$(cd "$A/.claude/worktrees/pa" && opsx new --name branch-swap --type 功能 --kind-of-work planned --repo "$A" -- 分支被換掉時開的卡 2>"$FX/swap.err")"; assert_eq "$?" 0 "分支換掉的 new: $out $(cat "$FX/swap.err")"
+grep -q '分支推出 pb，pane 的卡是 pa' "$FX/swap.err" || fail "stderr 要警告兩個卡名：$(cat "$FX/swap.err")"
+assert_eq "$(src "$out")" agent:pb "來源照用分支卡"
 # 不合格的 --source：退出非零、stderr 含該值、什麼都不寫
 before="$(snap)"; ub="$(find "$OPSX_STATE_DIR/unfiled" | sort)"
 err="$(opsx new --name x --source robot --repo "$A" -- x 2>&1 >/dev/null)"; assert_eq "$?" 2 "robot: $err"
@@ -536,4 +544,29 @@ assert_eq "$(opsx new --name arc-both --repo "$AR" -- 兩邊都占用)" arc-both
 assert_file "$AR/openspec/changes/arc-both-3/inbox.md"
 rm -rf "$ARC"
 assert_eq "$(opsx new --name arc-none --repo "$AR" -- 沒有歸檔目錄)" arc-none "沒有 archive/ 時照原名"
+
+# 撞名換號時 stderr 說原名與新名，stdout 只有新名；沒撞名不提示
+RN1="$(mk_opsx_repo rn1)"; mkdir -p "$RN1/openspec/changes/x"
+RN2="$(mk_opsx_repo rn2)"; mkdir -p "$RN2/openspec/changes/archive/2026-11-01-x"
+RN3="$(mk_opsx_repo rn3)"; mkdir -p "$RN3/openspec/changes/x" "$RN3/openspec/changes/x-2"
+RN4="$(mk_opsx_repo rn4)"
+printf 'features:\n  - name: f\n    status: active\n    prs:\n      - name: x\n        branch: feat/x/t\n        status: pending\n' > "$RN4/openspec/workplan.yaml"
+for row in "$RN1|x-2" "$RN2|x-2" "$RN3|x-3" "$RN4|x-2"; do
+  out="$(opsx new --name x --type 功能 --repo "${row%|*}" -- 撞名 2> "$FX/rn.err")"
+  assert_eq "$out" "${row##*|}" "stdout 只有新名（${row%|*}）：$(cat "$FX/rn.err")"
+  assert_grep '已有同名卡 x' "$FX/rn.err"; assert_grep "${row##*|}" "$FX/rn.err"
+done
+RN5="$(mk_opsx_repo rn5)"
+assert_eq "$(opsx new --name x --type 功能 --repo "$RN5" -- 沒撞名 2> "$FX/rn.err")" x
+assert_not_grep '已有同名卡' "$FX/rn.err"
+
+# repo 路徑含 glob 字元：日期當樣式，路徑照字面比
+for p in 'c[1]/repo' 'a*b/repo' 'q?/repo'; do
+  GR="$(mk_opsx_repo "$p")"; mkdir -p "$GR/openspec/changes/archive/2026-11-01-x"
+  assert_eq "$(opsx new --name x --repo "$GR" -- 路徑含 glob)" x-2 "repo 在 ${p}，archive 有 x"
+done
+# 鄰居 c1/repo 有 x 的歸檔，c[1]/repo 的 glob 不能配到它
+NB="$(mk_opsx_repo 'n1/repo')"; mkdir -p "$NB/openspec/changes/archive/2026-11-01-x"
+GN="$(mk_opsx_repo 'n[1]/repo')"
+assert_eq "$(opsx new --name x --repo "$GN" -- 鄰居有歸檔)" x "n[1]/repo 沒有 x 的歸檔"
 echo ok

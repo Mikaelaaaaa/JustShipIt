@@ -2,6 +2,7 @@
 # opsx lead：用假 herdr 驗開協調者的呼叫與參數。specs/opsx-lead/spec.md。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes herdr
+use_herdr_argv_log
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_DISPATCH_RETRY_SLEEP=0
 S="$OPSX_STATE_DIR/coordinator-settings.json"
@@ -24,7 +25,7 @@ assert_rc 2 opsx lead "$FX/repo" extra
 
 # --- 設定檔不存在：叫人跑 init --global，不開 tab ---
 out="$(opsx lead 2>&1)"; [ $? -ne 0 ] || fail "沒有設定檔要非 0：$out"
-case "$out" in *"opsx init --global"*) ;; *) fail "要叫人跑 opsx init --global：$out" ;; esac
+case "$out" in *"先在沙盒外（你的終端機）跑 opsx init --global"*) ;; *) fail "要叫人跑 opsx init --global：$out" ;; esac
 assert_not_grep '^tab create' "$OPSX_FAKE_LOG"
 
 printf '{"sandbox":{}}\n' > "$S"
@@ -33,8 +34,18 @@ printf '{"sandbox":{}}\n' > "$S"
 : > "$OPSX_FAKE_LOG"; rm -f "$OPSX_FAKE_LOG.coordinator-up"
 out="$(opsx lead 2>&1)"; assert_eq "$?" 0 "lead rc：$out"
 assert_grep "^tab create --workspace w5 --cwd $(pwd -P) --label opsx-coordinator" "$OPSX_FAKE_LOG"
-assert_grep "^agent start opsx-coordinator --kind claude --pane w1:pE -- --settings $S --add-dir $OPSX_STATE_DIR --autocompact 400k\$" "$OPSX_FAKE_LOG"
+assert_grep "^agent start opsx-coordinator --kind claude --pane w1:pE -- --settings $S --add-dir $OPSX_STATE_DIR --autocompact 400k --mcp-config [^ ]* --dangerously-load-development-channels server:opsx-coordinator\$" "$OPSX_FAKE_LOG"
 assert_not_grep 'permission-mode' "$OPSX_FAKE_LOG"
+assert_not_grep ' --channels' "$OPSX_FAKE_LOG"
+# --mcp-config 的內容照參數邊界取出來，用 python 解開比
+grep -a '^agent' "$OPSX_FAKE_LOG.sep" | grep -a $'^agent\x1fstart\x1fopsx-coordinator' > "$FX/start-argv"
+python3 -I - "$FX/start-argv" "$(cat "$OPSX_STATE_DIR/python")" "$OPSX_ROOT/bin/lib/channelserver.py" "$OPSX_STATE_DIR/coordinator-channel.json" <<'PY' || fail "--mcp-config 的內容不對"
+import json, sys
+argv = open(sys.argv[1]).read().rstrip("\n").split("\x1f")
+cfg = json.loads(argv[argv.index("--mcp-config") + 1])
+want = {"mcpServers": {"opsx-coordinator": {"command": sys.argv[2], "args": ["-I", sys.argv[3], sys.argv[4]]}}}
+assert cfg == want, (cfg, want)
+PY
 assert_grep '^agent prompt opsx-coordinator /opsx-workflow:lead$' "$OPSX_FAKE_LOG"
 assert_grep '^agent focus opsx-coordinator$' "$OPSX_FAKE_LOG"
 assert_eq "$(grep -c '^agent focus' "$OPSX_FAKE_LOG")" 1 "焦點只切一次"
@@ -132,6 +143,23 @@ chmod 644 "$S"
 assert_eq "$rc" 0 "已在跑、讀不出設定仍要 0：$out"
 case "$out" in *"讀不出 coordinator-settings.json"*) ;; *) fail "讀不出設定要說看不出是不是舊的：$out" ;; esac
 assert_not_grep '^agent start' "$OPSX_FAKE_LOG"
+# 已在跑、啟動記錄讀不到：說讀不出，不說改過
+cp "$FX/launch.orig" "$F"; chmod 000 "$F"
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"; rc=$?
+chmod 644 "$F"
+assert_eq "$rc" 0 "啟動記錄讀不到仍要 0：$out"
+case "$out" in *"讀不出啟動記錄"*) ;; *) fail "啟動記錄讀不到要說讀不出：$out" ;; esac
+case "$out" in *改過*) fail "啟動記錄讀不到不能說改過：$out" ;; esac
+# 啟動記錄與現在一致：兩樣都不說
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"
+case "$out" in *改過*|*"讀不出啟動記錄"*) fail "啟動記錄一致不該報：$out" ;; esac
+# 沒有設定檔但協調者在跑：照報位置，說看不出是不是舊的
+mv "$S" "$FX/settings.away"
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"; rc=$?
+mv "$FX/settings.away" "$S"
+assert_eq "$rc" 0 "沒有設定檔但在跑要 0：$out"
+case "$out" in *"協調者已在跑（workspace w3 · tab w3:t2 · pane w3:p7）"*) ;; *) fail "沒有設定檔也要報位置：$out" ;; esac
+case "$out" in *"沒有 coordinator-settings.json，看不出協調者是不是舊的"*) ;; *) fail "沒有設定檔要說看不出是不是舊的：$out" ;; esac
 
 # --- start 回 agent_name_taken（兩個 lead 同時跑；或 get 查不到但其實在跑）：已在跑不是錯誤 ---
 # 關掉剛開的 tab、印出另一個在哪、退出 0；不能叫人關掉那個 pane（那就是正在跑的協調者）
@@ -169,5 +197,22 @@ assert_not_grep '^agent start' "$OPSX_FAKE_LOG"
 echo agent_not_ready > "$FX/coord-err"
 out="$(OPSX_TEST_COORD_ERR="$FX/coord-err" opsx lead 2>&1)"; [ $? -ne 0 ] || fail "第一句送不進去要非 0：$out"
 case "$out" in *"/opsx-workflow:lead"*w1:pE*|*w1:pE*"/opsx-workflow:lead"*) ;; *) fail "要叫人在 pane w1:pE 打 /opsx-workflow:lead：$out" ;; esac
+
+# --- opsx lead 在背景起 pane 監看（opsx-pane-watch「opsx lead 起 watcher，coordinate 補起」） ---
+# 測試的 watcher 連不上 herdr（lib.sh 的 HERDR_SOCKET_PATH），一起來就記斷線行結束：看到那行就是背景真的起了一個
+WLOG="$OPSX_STATE_DIR/coordinator.log"
+watcher_ran() { # <情境>
+  local n=0; until grep -qF 'pane-watch：herdr 連線斷了' "$WLOG" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  grep -qF 'pane-watch：herdr 連線斷了' "$WLOG" 2>/dev/null || fail "$1：背景沒起 watcher"
+}
+release_pane_watch
+: > "$WLOG"; : > "$OPSX_FAKE_LOG"; rm -f "$OPSX_FAKE_LOG.coordinator-up"
+out="$(opsx lead 2>&1)"; assert_eq "$?" 0 "lead rc：$out"
+assert_grep '^agent start opsx-coordinator ' "$OPSX_FAKE_LOG"
+watcher_ran "協調者沒在跑"
+: > "$WLOG"; : > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_COORDINATOR_UP=1 opsx lead 2>&1)"; assert_eq "$?" 0 "已在跑 rc：$out"
+case "$out" in *已在跑*) ;; *) fail "要說協調者已在跑：$out" ;; esac
+watcher_ran "協調者已在跑"
 
 echo ok

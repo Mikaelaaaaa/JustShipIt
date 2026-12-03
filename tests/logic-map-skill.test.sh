@@ -41,6 +41,11 @@ for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 de
   'its 理由 line names neither 使用者 nor grill.md or explore.md'; do
   assert_fixed "$k" "$WARN"
 done
+# 協調者代答的 D 照樣標 ⚠、註明協調者代決，留在清單給人看（gate logic-map-proxy-warn）
+# 理由寫「代答」也算（D82）
+for k in '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '`協調者代決：design Dn` items stay in the list' '協調者代決 or 協調者代答' '代答 means the same as 代決'; do
+  assert_fixed "$k" "$WARN"
+done
 assert_fixed '照 design D：' "$TPL"
 # 標籤帶 design，不跟流程圖的 D 節點撞名
 ! grep -qE '(照|違反) D[0-9n]' "$SK" "$EX" || fail "分類標籤要寫 design Dn：$(grep -nE '(照|違反) D[0-9n]' "$SK" "$EX")"

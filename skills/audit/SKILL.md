@@ -98,7 +98,7 @@ For each finding, run 收 once, in the audited repo:
    or whose 一句話 is the same finding, already exists. Append one line to
    that card's 證據 (`<today> audit:<repo>@<commit>: still present` or
    `: moved to <path:Lstart-end>`) and do not create a new change.
-2. Otherwise `openspec new change <slug> --schema opsx --description "<finding title>"`.
+2. Otherwise first look in `openspec/changes/archive/`: when `changes/archive/<YYYY-MM-DD>-<slug>` exists, or `changes/<slug>` already does, use `<slug>-2`, then `<slug>-3`; a name that only contains `<slug>` does not count. Then `openspec new change <slug> --schema opsx --description "<finding title>"`.
    The slug is kebab-case from the finding title.
 3. Write `openspec/changes/<slug>/inbox.md` from the template at
    `schemas/opsx/templates/inbox.md`:

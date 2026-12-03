@@ -65,7 +65,7 @@ printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatu
 assert_eq "$(field "$j" state)" ready "github ready: $j"; assert_eq "$(field "$j" head_sha)" 9c1f3a
 assert_grep '^pr view 33 -R Mikaelaaaaa/scam-guard --json ' "$OPSX_FAKE_LOG"
 printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}]}' > "$OPSX_TEST_GH_JSON"
-assert_eq "$(mr_state "$C2")" "pipeline:failed" "check 還在跑不算過"
+assert_eq "$(mr_state "$C2")" "pipeline:pending" "check 還在跑不算過，短字串跟 pipeline_status 同一個值"
 assert_eq "$(field "$(mr_json "$C2")" pipeline_status)" pending "check 還在跑的 pipeline_status 是 pending，不是 failed"
 printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]}' > "$OPSX_TEST_GH_JSON"
 assert_eq "$(field "$(mr_json "$C2")" pipeline_status)" pending "還有 check 在跑時，另一個失敗也先是 pending"
@@ -86,6 +86,36 @@ assert_eq "$(mr_state "$C2")" "threads:1" "CHANGES_REQUESTED 當未解"
 printf '{"state":"MERGED","isDraft":false,"mergeable":"UNKNOWN","mergeStateStatus":"CLEAN","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[],"createdAt":"2026-11-05T02:00:00Z","mergedAt":null}' > "$OPSX_TEST_GH_JSON"
 assert_eq "$(mr_state "$C2")" "state:MERGED"
 assert_eq "$(field "$(mr_json "$C2")" created_at)" "2026-11-05T02:00:00Z"; assert_eq "$(field "$(mr_json "$C2")" merged_at)" null
+
+# GitHub checks 對到的 CI 狀態（Scenario Outline）：短字串的 pipeline:<狀態> 與 pipeline_status 相同；沒有 check 是 null、條件算過
+OK_RUN='{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}'
+ghpr() { # <checks JSON 陣列內容> [mergeable] [mergeStateStatus]
+  printf '{"state":"OPEN","isDraft":false,"mergeable":"%s","mergeStateStatus":"%s","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[%s]}' "${2:-MERGEABLE}" "${3:-CLEAN}" "$1" > "$OPSX_TEST_GH_JSON"
+}
+ci_row() { # <checks> <pipeline_status> <短字串>
+  ghpr "$1"; j="$(mr_json "$C2")"
+  assert_eq "$(field "$j" pipeline_status) $(field "$j" state)" "$2 $3" "checks [$1]：$j"
+}
+ci_row "$OK_RUN,$OK_RUN" success ready
+ci_row "$OK_RUN,{\"__typename\":\"CheckRun\",\"status\":\"IN_PROGRESS\",\"conclusion\":null}" pending pipeline:pending
+ci_row "$OK_RUN,{\"__typename\":\"CheckRun\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}" failed pipeline:failed
+ci_row "" null ready
+ci_row '{"__typename":"CheckRun","status":"COMPLETED","conclusion":"CANCELLED"}' canceled pipeline:canceled
+ci_row '{"__typename":"CheckRun","status":"COMPLETED","conclusion":"TIMED_OUT"}' timed_out pipeline:timed_out
+ci_row '{"__typename":"CheckRun","status":"COMPLETED","conclusion":"ACTION_REQUIRED"}' manual pipeline:manual
+# CI 在跑時不說紅
+ghpr '{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}'; j="$(mr_json "$C2")"
+[ "$(field "$j" state)" != pipeline:failed ] || fail "CI 在跑時短字串不是 pipeline:failed：$j"
+[ "$(field "$j" stuck)" != "CI 紅" ] || fail "CI 在跑時 stuck 不是 CI 紅：$j"
+# mergeable 對到的衝突條件（Scenario Outline）
+merge_row() { # <mergeable> <mergeStateStatus> <no_conflicts> <短字串> <stuck>
+  ghpr "$OK_RUN" "$1" "$2"; j="$(mr_json "$C2")"
+  assert_eq "$(field "$j" conditions.no_conflicts) $(field "$j" state) $(field "$j" stuck)" "$3 $4 $5" "mergeable $1 / $2：$j"
+}
+merge_row MERGEABLE CLEAN true ready null
+merge_row CONFLICTING DIRTY false conflicts 衝突
+merge_row UNKNOWN UNKNOWN false mergeable:unknown null
+merge_row MERGEABLE DIRTY false conflicts 衝突
 
 # --- stuck：MR 合不了的第一個原因；ready、CI 還在跑、查不到是 null（agent-20261117-1122）---
 stuck_is() { # <MR JSON> <卡片目錄> <預期> <說明>
@@ -166,7 +196,9 @@ OLD='{"url": "x", "state": "ready", "head_sha": "old111"}'
 SLOWBIN="$FX/slow-glab"; mkdir -p "$SLOWBIN"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "mr view" ] && sleep 2\nexec bash "%s/tests/fakes/glab" "$@"\n' "$OPSX_ROOT" > "$SLOWBIN/glab"; chmod +x "$SLOWBIN/glab"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"new222","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
-stale_cache() { printf '%s\n' "$OLD" > "$CACHE"; touch -t 202601010000 "$CACHE"; : > "$OPSX_FAKE_LOG"; }
+aged() { perl -e 'my $t = time - $ARGV[0]; utime($t, $t, $ARGV[1]) or die' "$1" "$2"; } # <秒> <檔>
+# 過期但還沒到 10 倍 TTL：回的內容就是快取原文
+stale_cache() { printf '%s\n' "$OLD" > "$CACHE"; aged 120 "$CACHE"; : > "$OPSX_FAKE_LOG"; }
 
 # 過期：1 秒內回舊內容；連叫兩次只重抓一次；重抓完快取換成新的
 stale_cache
@@ -218,6 +250,25 @@ kill "$LIVE"
 stale_cache
 PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
 [ -s "$CACHE.lock/pid" ] || fail "背景重抓要把 pid 寫進 lock 目錄"
+wait_unlock "$CACHE.lock"
+# 快取年紀對到的錯誤欄位（Scenario Outline）：超過 10 倍 TTL 時 error 寫秒數與重抓一直沒成功，其餘欄位照快取
+# 599 那列用 598：設 mtime 到 mr_age 讀之間可能跨過一秒
+age_row() { # <秒> <error 要不要有>
+  wait_unlock "$CACHE.lock"
+  printf '%s\n' '{"url": "x", "state": "ready", "head_sha": "old111", "error": null}' > "$CACHE"; aged "$1" "$CACHE"
+  j="$(OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"
+  assert_eq "$(field "$j" head_sha)" old111 "$1 秒的快取照回 head_sha：$j"
+  if [ "$2" = null ]; then assert_eq "$(field "$j" error)" null "$1 秒還沒到 10 倍 TTL：$j"
+  else field "$j" error | grep -q "$1 秒" || fail "$1 秒的 error 要寫秒數：$j"
+    field "$j" error | grep -q '重抓一直沒成功' || fail "$1 秒的 error 要說重抓一直沒成功：$j"; fi
+}
+age_row 30 null; age_row 120 null; age_row 598 null; age_row 600 err; age_row 3600 err
+# 重抓一直失敗時錯誤不會消失：連跑兩次都帶 error
+wait_unlock "$CACHE.lock"
+printf '%s\n' '{"url": "x", "state": "ready", "head_sha": "old111", "error": null}' > "$CACHE"; aged 3600 "$CACHE"
+OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null; wait_unlock "$CACHE.lock"
+j="$(OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"
+field "$j" error | grep -q '重抓一直沒成功' || fail "重抓失敗後第二次也要帶 error：$j"
 wait_unlock "$CACHE.lock"
 # 沒帶 STALE_OK：過期照舊同步抓、回新內容
 stale_cache

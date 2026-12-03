@@ -49,4 +49,23 @@ assert_fixed 'Base-merge confirm pass' "$RV"
 assert_fixed 'merged the base branch' "$RV"
 assert_fixed 'does not count as a round' "$RV"
 assert_fixed 'first-parent' "$RV"
+
+# --- board-driven-automation/subs/plan-skill-text specs/skill-step-guards：tdd 紅燈時點 ---
+grep -E '^4\. \*\*Run the new test before fixing' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd4"
+for k in 'before the first implementation edit' 'WIP commit or save a patch' 'never revert the working files' '沒看到紅'; do assert_fixed "$k" "$FX/tdd4"; done
+
+# --- specs/slug-archive-unique：四處建殼都先查歸檔；只含 slug 的歸檔不算占用 ---
+awk '/^2\. Otherwise/{on=1} on && /^3\. /{on=0} on' "$OPSX_ROOT/skills/audit/SKILL.md" > "$FX/arch-audit"
+awk '/^### 4\. Open the change/{on=1;next} on && /^#/{on=0} on' "$OPSX_ROOT/skills/deepen/SKILL.md" > "$FX/arch-deepen"
+grep -E '^2\. Each new main change' "$OPSX_ROOT/skills/explore/SKILL.md" > "$FX/arch-explore"
+awk '/^### 2\. Create the change directory/{on=1;next} on && /^### /{on=0} on' "$OPSX_ROOT/skills/propose/SKILL.md" > "$FX/arch-propose"
+for f in audit deepen explore propose; do
+  python3 -I - "$FX/arch-$f" <<'PY' || fail "skills/$f 建殼前要先查 changes/archive/<YYYY-MM-DD>-<slug>，且只含 slug 的歸檔不算占用"
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+a, n = t.find("changes/archive/<YYYY-MM-DD>-<slug>"), t.find("openspec new change")
+if a < 0 or n < 0 or a > n or "a name that only contains `<slug>` does not count" not in t:
+    sys.exit(1)
+PY
+done
 echo "skill-step-guards ok"

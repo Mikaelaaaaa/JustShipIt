@@ -38,7 +38,7 @@ MERGE_AUTH = re.compile(r"授權|允許|可以|同意|批准|(?<![a-z])(ready|no
 # 英文字詞只有右字界，不比中更長的英文字（secretary、process.env、動 circuit），但 camelCase 的 clientSecret、redeploy 照比中
 LEVEL3 = re.compile(
     r"deploy|部署"
-    r"|force-push|push --force|push -f|強推|drop table|(?<![a-z])truncate(?![a-z])|刪資料|刪除資料"
+    r"|force[- ]?push|push --force|push -f|強推|drop table|(?<![a-z])truncate(?![a-z])|刪資料|刪除資料"
     r"|drop (column|database|schema)|delete from|rm -rf|reset --hard|刪除?(欄位|表|分支)|git tag|打 ?tag|push --tags"
     r"|(?<![a-z0-9])prod(uction)?(?![a-z0-9])"
     r"|\.gitlab-ci|\.github/workflows|[改動] ?ci(?![a-z])|(?<![a-z])ci ?[設檔]"
@@ -47,8 +47,8 @@ LEVEL3 = re.compile(
     r"|secrets?(?![a-z])|(?<![a-z])sops(?![a-z])|(?<![a-z0-9_])\.env(?![a-z])|金鑰|憑證|api key|credentials?(?![a-z])"
     r"|花錢|付費|費用|購買|訂閱|(?<![a-z])billing(?![a-z])|對外|對客戶|發信|寄信|send email|發公告|issue 留言|issue comment",
     re.IGNORECASE)
-# 建議開頭的選項代號（「A」「選 A（最快）」「建議選 b」「選 1。理由」），它指向的選項全文也要比 LEVEL3
-CHOICE = re.compile(r"\s*(?:建議)?\s*(?:選項?)?\s*[(（]?([A-Za-z0-9]+)(?![A-Za-z0-9])")
+# 建議開頭的選項代號（「A」「選 A（最快）」「建議選 b」「選 1。理由」「照 B」），它指向的選項全文也要比 LEVEL3、合併與要人動手
+CHOICE = re.compile(r"\s*(?:照)?\s*(?:建議)?\s*(?:選項?)?\s*[(（]?([A-Za-z0-9]+)(?![A-Za-z0-9])")
 # 邏輯表 ⚠ gate 的建議「1A 2B」是逐項選擇；ITEM 是 waiting.items 裡一項的題號
 ITEM_PICK = re.compile(r"([0-9]+)\s*([A-Za-z])(?![A-Za-z0-9])")
 ITEM = re.compile(r"\s*([0-9]+)\s")
@@ -57,6 +57,8 @@ LOGIC_MAP_FAILED = re.compile(r"logic-map-failed-([0-9]+)")
 LOGIC_MAP_FAILED_LIMIT = 3
 # explore 寫的拆法確認 gate 的 id
 SPLIT_GATE = "split"
+# explore 拆卡後問要不要派子卡的 gate id 開頭：派卡是使用者與 coordinate 的派工上限的事，有建議也不代答
+DISPATCH_GATE = "dispatch-"
 # 協調者一個週期的分鐘數：coordinate 每輪照建議答一題、等協調者滿這麼久重開；collect 用它算照建議答的題多久沒答算等人
 REDISPATCH_MINUTES = 10
 # drive、Stop hook 卡住，協調者等背景工作太久、補的 drive 起不來、交接的子卡找不到時寫的 gate 標題
@@ -101,11 +103,15 @@ def decide(w):
     failed = LOGIC_MAP_FAILED.fullmatch(w["gate_id"] or "")
     if failed and int(failed.group(1)) >= LOGIC_MAP_FAILED_LIMIT:
         return ("human", "stuck")
+    if (w["gate_id"] or "").startswith(DISPATCH_GATE):
+        return ("human", "dispatch")
     # 排在 type 前：approval 型的 push 題也交協調者，使用者在協調者 pane 按權限提示。
     # 合併類、等別張卡、type 不明、split 不交，往下照原規則
     merge_text = ((w.get("action") or "") + " " + (w.get("question") or "")).lower()
     # 協調者跑的就是建議欄，所以這裡連建議也比
     run_text = merge_text + " " + (w.get("recommended") or "").lower()
+    if w.get("needs") == "run" and w.get("by") == "coordinator" and LEVEL3.search(run_text):
+        return ("human", "level3")
     if (w.get("needs") == "run" and w.get("by") == "coordinator" and not w.get("waits_on")
             and w["type"] != "type 不明" and w["gate_id"] != SPLIT_GATE
             and not any(k in run_text for k in MERGE_WORDS)):
@@ -126,15 +132,17 @@ def decide(w):
     # gate 明寫 waits-on 才算等別張卡。要排在合併類規則前，不然會被它吃掉
     if w.get("waits_on"):
         return ("park", w["waits_on"])
-    decision_text = q + " " + (pick or "")
+    rec = w.get("recommended") or ""
+    picked = chosen_option(rec, w.get("options") or []) + " " + item_choices(rec, w.get("items") or [])
+    decision_text = " ".join((q, pick or "", picked))
     if is_mr_merge(decision_text) or (MERGE_WORD.search(decision_text) and MERGE_AUTH.search(decision_text)):
         return ("human", "merge")
-    rec = w.get("recommended") or ""
-    if LEVEL3.search(" ".join((q, rec, chosen_option(rec, w.get("options") or []), item_choices(rec, w.get("items") or [])))):
+    if LEVEL3.search(" ".join((q, rec, picked))):
         return ("human", "level3")
     if not pick:
         return ("human", "no-pick")
-    if any(k in rec for k in HUMAN_WORDS) or HUMAN_RECORD.search(rec) or any(k in q for k in HUMAN_QUESTION):
+    hands_text = rec + " " + picked
+    if any(k in hands_text for k in HUMAN_WORDS) or HUMAN_RECORD.search(hands_text) or any(k in q for k in HUMAN_QUESTION):
         return ("human", "hands")
     if not w.get("recommended"):
         return ("human", "no-rec")

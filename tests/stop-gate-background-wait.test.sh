@@ -160,4 +160,55 @@ out="$(sg "$T")"; assert_eq "$out" "" "答覆後擋滿再開 gate 放行"
 assert_eq "$(stuck_gates)" 2 "答覆後仍不接站要開第二張"
 assert_grep '^## 卡在接 /apply #2' "$C/gates.md"
 
+# --- 只有續跑的 subagent 比終態通知的時間（Scenario Outline）---
+# t1 最後一次啟動在 10:00:00.500，now 是 10:10
+E10="$(python3 -I -c 'import datetime; print(int(datetime.datetime(2026, 11, 12, 10, 10, tzinfo=datetime.timezone.utc).timestamp()))')"
+launch() { # <taskId|backgroundTaskId|resumedAgentId>
+  printf '{"type":"user","timestamp":"2026-11-12T10:00:00.500Z","toolUseResult":{"%s":"t1"}}\n' "$1"
+}
+done_at() { # <通知時間，空就不帶 timestamp>
+  local ts=""; [ -z "$1" ] || ts="\"timestamp\":\"2026-11-12T$1Z\","
+  printf '{"type":"queue-operation",%s"content":"<task-notification>\\n<task-id>t1</task-id>\\n<status>completed</status>\\n</task-notification>"}\n' "$ts"
+}
+src_row() { # <啟動來源> <通知時間> <rc：0 在跑、1 不在跑>
+  { launch "$1"; done_at "$2"; } > "$T"
+  assert_rc "$3" running "$E10"
+}
+src_row taskId 10:05:00.000 1
+src_row resumedAgentId 10:05:00.000 1
+src_row resumedAgentId 09:50:00.000 0
+src_row taskId 10:00:00.200 1
+src_row backgroundTaskId 09:59:59.000 1
+src_row resumedAgentId "" 1
+
+# --- babysit 站：先判背景工作，在跑就不查 forge；慢 forge 加大 transcript 也在時限內 ---
+RB="$(mk_repo Acmecorp-BS git@gitlab.example.com:acmecorp/Acmecorp-BS.git)"
+CB="$RB/openspec/changes/bs-card"; mk_change "$RB" bs-card
+printf 'schema: opsx\ncreated: 2026-11-05\nkind: bug-fix\n' > "$CB/.openspec.yaml"
+printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$CB/explore.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R\n  - 測試：tests/a.test.sh\n' > "$CB/tasks.md"
+printf '{"phase":"apply","step":1,"total":1,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$CB/status.json"
+printf -- '---\nsource: me\nkind_of_work: planned\n---\n\n## 一句話\n\nx\n' > "$CB/inbox.md"
+printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-BS/-/merge_requests/9\n' > "$CB/report.md"
+use_fakes glab
+GL="$FX/glab-bs.log"; printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$FX/mr-bs.json"
+sgb() { printf '{"cwd":"%s","stop_hook_active":false,"transcript_path":"%s"}' "$RB" "$T" | OPSX_FAKE_LOG="$GL" OPSX_TEST_GLAB_JSON="$FX/mr-bs.json" OPSX_MR_CACHE_TTL=0 OPSX_TEST_GLAB_SLEEP="${1:-}" bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
+# 背景 Monitor 在跑：放行、停住紀錄是等背景工作、沒有查 MR
+rm -rf "$STOP_STATE"; : > "$GL"; start_monitor job1 > "$T"
+out="$(sgb)"; assert_eq "$(decision "$out")" allow "babysit 站背景工作在跑要放行：$out"
+assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-BS-bs-card")" "等背景工作（babysit 站）" "babysit 站停住紀錄是等背景工作"
+assert_eq "$(grep -c 'mr view' "$GL")" 0 "背景工作在跑時不查 forge：$(cat "$GL")"
+# 沒有背景工作、forge 等滿 OPSX_MR_TIMEOUT、20 MB 接近真實的對話行：8 秒內結束
+python3 -I -c '
+import json, sys
+line = json.dumps({"type": "assistant", "timestamp": "2026-11-12T10:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "說明 " * 1500}]}}, ensure_ascii=False) + "\n"
+n = 20000000 // len(line.encode()) + 1
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.write(line * n)
+' "$T"
+rm -rf "$STOP_STATE"; : > "$GL"
+SECONDS=0; out="$(sgb 30)"
+[ "$SECONDS" -le 8 ] || fail "babysit 站慢 forge 加大 transcript 花了 ${SECONDS} 秒，上限 8 秒"
+assert_eq "$(grep -c 'mr view' "$GL")" 1 "沒有背景工作時照查 forge：$(cat "$GL")"
+
 echo "stop-gate-background-wait ok"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsx drop <slug> [--repo <path>] -- <理由>：捨棄一張卡，理由必填單行。
 # 給 repo：.openspec.yaml 寫 outcome: declined、inbox.md 尾端加 ## 捨棄理由、decisions.tsv 記一行，再 openspec archive。
-#   收件卡沒有 explore.md，所以 archive 要的「不做」就寫在 ## 捨棄理由。還派著（dispatch.json 有、不是 stopped）的卡要先停止。
+#   收件卡沒有 explore.md，所以 archive 要的「不做」就寫在 ## 捨棄理由。還派著（dispatch.json 有、不是 stopped）的卡要先停止，派在當前 pane 的除外。
 # 不給 repo：對象是待分類 <state>/unfiled/<slug>.md，移到 unfiled/dropped/，不刪，誤按還找得回來；
 #   附件資料夾 unfiled/<slug>/ 一起移成 dropped/ 裡跟 .md 同名的資料夾。
 # specs/board-actions「捨棄」。
@@ -39,7 +39,15 @@ opsx_drop() {
   [ -d "$d" ] || die "drop: 沒有這張卡：$d"
   local f="$OPSX_STATE_DIR/dispatch.json" mode=""
   [ -f "$f" ] && mode="$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;e=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]);print("" if e is None else e.get("mode") or "running")' "$f")"
-  [ -z "$mode" ] || [ "$mode" = stopped ] || die "drop: $repo/$slug 還派著（${mode}），先在板上按停止或 opsx stop $slug"
+  # 例外：卡派在當前 pane（explore 判重複、merge-card 併掉自己）。opsx stop 會關掉自己的 pane，所以放行，
+  # 歸檔後條目才標 stopped、pane 不關，由 reap 收。已交接的母卡（handed_to）與代管的子卡（via）的 pane 屬於別的卡或 session，不算自己。
+  # slug 已驗過以小寫字母開頭，key 不會是 @ session
+  local self=""
+  if [ -n "$mode" ] && [ "$mode" != stopped ]; then
+    [ -n "${HERDR_PANE_ID:-}" ] && [ "$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;e=json.load(open(sys.argv[1]))[os.environ["OPSX_KEY"]];print("" if e.get("handed_to") or e.get("via") else e.get("pane") or "")' "$f")" = "$HERDR_PANE_ID" ] \
+      || die "drop: $repo/$slug 還派著（${mode}），先在板上按停止或 opsx stop $slug"
+    self=1
+  fi
   # 併入的項目只活在這張卡的 inbox.md：歸檔之後 split-out 找不到，等於跟著一起丟掉。舊卡可能沒有 inbox.md。
   local ids=""
   [ ! -f "$d/inbox.md" ] || ids="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" ids "$d")" || die "drop: 讀不了 $d/inbox.md 的併入段（上面是原因）"
@@ -69,5 +77,17 @@ opsx_drop() {
       die "drop: openspec archive $slug 沒把卡搬走（上面是原因）；drop 寫的 .openspec.yaml、inbox.md、decisions.tsv 已還原，但歸檔區留有副本；歸檔指令可能已刪掉卡目錄裡的其他檔，先把 $d 缺的檔從副本搬回來，再手動刪副本，不刪的話今天再捨棄會撞名：${left# }" ;;
     *) die "drop: 沒有捨棄 $repo/${slug}（上面是原因）" ;;
   esac
+  if [ -n "$self" ]; then
+    # stopped_by 不記 coordinate：那是 coordinate 會重派的停法
+    OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY' || die "drop: $repo/$slug 已捨棄並歸檔，但 dispatch.json 沒標成 stopped（上面是原因）；pane 照舊由 reap 收"
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+def put(d):
+    e = d[os.environ["OPSX_KEY"]]
+    e["stopped_mode"] = e["mode"]; e["stopped_by"] = "self"
+    e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
+jsonfile.update(sys.argv[1], put)
+PY
+  fi
   say "drop: $repo/$slug 已捨棄並歸檔"
 }

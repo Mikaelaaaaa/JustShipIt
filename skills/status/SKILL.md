@@ -22,7 +22,7 @@ If `openspec/workplan.yaml` exists, silently verify it matches reality:
    - If the list is not empty (merged on the forge) but workplan says `pending`/`in-progress` → auto-update to `merged`
 2. For each change where status ≠ `done`:
    - Check if `openspec/changes/<name>/` still exists
-   - If missing (archived or deleted) → auto-update to `done`
+   - If missing: update it to `done` only when `openspec/changes/archive/` has `<YYYY-MM-DD>-<name>`, or the shell of the PR it belongs to is archived; otherwise the change has no shell yet: leave its status
 
 This is the **only** mutation `/status` makes — keeping the cache in sync with reality.
 

@@ -22,6 +22,23 @@ err="$(opsx drop "$Y" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
 [ $rc -ne 0 ] || fail "還在跑的卡不能捨棄"
 case "$err" in *停止*) ;; *) fail "stderr 要提示先停止：$err" ;; esac
 assert_dir "$CH/$Y"
+HERDR_PANE_ID=p9 assert_rc 2 opsx drop "$Y" --repo "$A" -- 別人的 pane
+HERDR_PANE_ID= assert_rc 2 opsx drop "$Y" --repo "$A" -- 沒有 pane id
+assert_dir "$CH/$Y"
+# 同 pane 但條目已交出去（handed_to 的母卡）或是 chain 派下的子卡（via）：不是自己併掉自己，照舊拒絕（D18）
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","handed_to":["other"]}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
+HERDR_PANE_ID=p4 assert_rc 2 opsx drop "$Y" --repo "$A" -- 交出去的母卡
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","via":"@feat"}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
+HERDR_PANE_ID=p4 assert_rc 2 opsx drop "$Y" --repo "$A" -- 母卡派下的子卡
+assert_dir "$CH/$Y"
+
+# --- 派在自己 pane 的卡（explore 判重複併掉自己）：放行，條目標 stopped，pane 不關 ---
+SELF="$(opsx new --name self-drop --repo "$A" -- 自己捨棄自己)"
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","drive_pid":null}}' "$SELF" > "$OPSX_STATE_DIR/dispatch.json"
+out="$(HERDR_PANE_ID=p4 opsx drop "$SELF" --repo "$A" -- 重複 2>&1)"; assert_eq "$?" 0 "drop 自己的 pane: $out"
+assert_no_file "$CH/$SELF"
+arch=("$CH"/archive/*-"$SELF"); assert_dir "${arch[0]}"
+assert_eq "$(jq -r --arg k "a/$SELF" '.[$k] | "\(.mode) \(.stopped_mode) \(.pane) \(.pane_closed_at)"' "$OPSX_STATE_DIR/dispatch.json")" "stopped autopilot p4 null"
 
 # --- 捨棄收件卡 ---
 out="$(opsx drop "$X" --repo "$A" -- 跟 y 重複 2>&1)"; assert_eq "$?" 0 "drop: $out"
@@ -102,7 +119,8 @@ rm -rf "$CH/$M3"
 M4="$(opsx new --name merge-variant --repo "$A" -- 併入段標題是變體)"
 cp "$CH/$M4/inbox.md" "$FX/variant-base.md"
 for head in '## 併入 ：2026-11-06T16:01:00+08:00 agent:foo' '## 併入 2026-11-06T16:01:00+08:00 agent:foo' \
-  '## 併入︰2026-11-06T16:01:00+08:00 agent:foo' '## 併入:2026-11-06T16:01:00+08:00 agent:foo' '## 併入2026-11-06T16:01:00+08:00 agent:foo'; do
+  '## 併入︰2026-11-06T16:01:00+08:00 agent:foo' '## 併入:2026-11-06T16:01:00+08:00 agent:foo' '## 併入2026-11-06T16:01:00+08:00 agent:foo' \
+  '##  併入：2026-11-06T16:01:00+08:00 agent:foo' '##併入：2026-11-06T16:01:00+08:00 agent:foo'; do
   cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
   printf '\n%s\n\n- id: a\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' "$head" >> "$CH/$M4/inbox.md"
   before="$(snap)"
@@ -119,6 +137,8 @@ assert_eq "$("$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/inboxmerge
 cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
 tail -n 3 "$CH/$M4/inbox.md" | grep -q '^## 證據$' || fail "opsx new 的卡要以 ## 證據 段結尾：$(cat "$CH/$M4/inbox.md")"
 printf -- '- id: a\n' >> "$CH/$M4/inbox.md"
+# 三個 # 是別的層級，不算併入段（gaterule-merge-heading）
+printf '\n### 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: a\n' >> "$CH/$M4/inbox.md"
 assert_rc 0 opsx drop "$M4" --repo "$A" -- 不要了
 assert_no_file "$CH/$M4"
 export OPSX_TEST_NOW="2026-11-06 16:00"   # 後面的案例沿用上面那段的時間

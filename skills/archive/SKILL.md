@@ -27,7 +27,7 @@ If `openspec/workplan.yaml` exists, silently verify it matches reality before pr
    - If the list is not empty (merged on the forge) but workplan says `pending`/`in-progress` → auto-update to `merged`, except the PR that holds the change you are archiving: step 6 marks that one, after step 4b's `opsx late` has passed (marking it here would release the cards that depend on it while commits pushed after the merge are still not in main)
 2. For each change where status ≠ `done`:
    - Check if `openspec/changes/<name>/` still exists
-   - If missing (archived or deleted) → auto-update to `done`
+   - If missing: update it to `done` only when `openspec/changes/archive/` has `<YYYY-MM-DD>-<name>`, or the shell of the PR it belongs to is archived; otherwise the change has no shell yet: leave its status
 3. Only report drift to the user if something needs a decision
 
 ### 1. If no change name provided, prompt for selection

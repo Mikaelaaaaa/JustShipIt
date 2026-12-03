@@ -168,6 +168,16 @@ awk -F'|' '/^\| [0-9]+ /{gsub(/^ *[0-9]+ *| +$/,"",$2); print $2}' "$FX/req-expl
 cmp -s "$FX/skill-names" "$FX/req-names" || fail "§8.3 explore 子表與 SKILL.md 步驟名或順序不一致。SKILL.md: $(tr '\n' ' ' < "$FX/skill-names")／§8.3: $(tr '\n' ' ' < "$FX/req-names")"
 SUMMARY_ROW="$(grep -F '| **explore** | 讀檔' "$REQ")"
 for k in '查資料' 'unslop'; do printf '%s' "$SUMMARY_ROW" | grep -qF -- "$k" || fail "§8.3 主表 explore 摘要列沒有 $k"; done
+# --- inbox-owner specs/explore-dedup：第 1 步比對未封存的卡，同一件事就 merge-card 併進較舊的卡並停下；不是就照常往下 ---
+has 'unarchived card' "$STEPS"
+has 'opsx merge-card <slug> --into <older card> --repo <top>' "$STEPS"
+has 'stop: do not run steps 2 to 9' "$STEPS"
+has 'not the same thing, carry on with step 2' "$STEPS"
+has 'opsx priority <slug> --set' "$STEPS"
+# D90 延伸：intake 殼與總說明卡不把自己併進別張卡，反過來把較新的那張併進殼
+has '`## 來源` 第一行是 `intake：總說明卡`' "$STEPS"
+has 'opsx merge-card <other card> --into <slug> --repo <top>' "$STEPS"
+assert_eq "$(wc -l < "$FX/skill-names" | tr -d ' ')" 9 "第 2 步之後的步驟不能被拿掉"
 # 步驟 1、8、9 沒有已知區塊可指，要有合法寫法與例子
 for k in '- 1 讀卡：done' '- 8 待決：待決' '- 9 unslop：done'; do
   has "$k" "$ENDING"
@@ -196,4 +206,15 @@ has '判斷以 `bin/lib/gaterule.py` 的 `decide()` 為準' "$CONFIRM"
 has 'Splitting a big card' "$CONFIRM"
 has '答成改拆法或不拆時，照答覆改 explore.md，不建殼' "$CONFIRM"
 awk '/答成照這個拆法後/{a=NR} /^1\. 原卡就是主 change/{b=NR} END{exit !(a && b && a<b)}' "$CONFIRM" || fail "建殼四步要接在「答成照這個拆法後」之後"
+
+# --- board-driven-automation/subs/plan-skill-text specs/work-split「拆法 gate 的答覆決定建不建殼」---
+section "Splitting a big card" > "$FX/split2"
+# docs-lead-reflect-text specs/work-split「拆法段列出第三級」「不答清單不再只有五種」
+grep -F 'one with a single main change the coordinator answers' "$FX/split2" > "$FX/split-coord"
+[ -s "$FX/split-coord" ] || fail "拆法段找不到協調者答拆法 gate 那一句"
+has 'carries `needs: run`' "$FX/split-coord"
+has 'deploys, changes CI, touches secrets, spends money or speaks outside the team' "$FX/split-coord"
+for k in 'Once confirmed, in this order' 'answered 不拆: record 不拆 in explore.md, create no shell' 'answered 改拆法 or accepts only part of it: create no shell' 'rewrite the same `## split` gate with the revised split'; do
+  has "$k" "$FX/split2"
+done
 echo ok

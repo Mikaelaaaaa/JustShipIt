@@ -53,6 +53,17 @@ card_slug() {
   [ -n "$w" ] && [ -d "$(st_card_dir "$t" "$w")" ] && { printf '%s' "$w"; return 0; }
   printf '%s' "$s"
 }
+# 分支推出的卡跟這個 pane 的卡不同時印「分支推出 <b>，pane 的卡是 <p>」回 0（stage.sh 的 st_slug_conflict）。
+# pane 的卡是 dispatch worktree 名；在主 checkout 是 OPSX_CARD；subagent 的 isolation worktree 不在兩者，沒有 pane 的卡。card_slug 不變
+card_conflict() {
+  local t b p; t="$(repo_top)"; [ -n "$t" ] || return 1
+  b="$(branch)"; case "$b" in */*/*) b="$(printf '%s' "$b" | cut -d/ -f2)" ;; *) b='' ;; esac
+  p="$(wt_name)"
+  if [ -z "$p" ] && [ "$(git -C "$(hook_cwd)" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git -C "$(hook_cwd)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
+    p="${OPSX_CARD:-}"
+  fi
+  st_slug_conflict "$t" "$b" "$p"
+}
 card_dir() { local t s d; t="$(repo_top)"; s="$(card_slug)"; [ -n "$t" ] && [ -n "$s" ] && d="$(st_card_dir "$t" "$s")" && [ -d "$d" ] && printf '%s' "$d" || printf ''; }
 card_kind() { st_card_kind "$1"; }
 status_tests() { st_status_tests "$1"; }
@@ -109,6 +120,19 @@ card_mode() { # <repo> <slug>：印 interactive、autopilot、drive、stopped，
   local f="$OPSX_STATE_DIR/dispatch.json"
   [ -f "$f" ] || return 0
   jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null
+}
+# 人按了停止：卡名條目、卡條目所屬 session 的 <repo>/@<feature> 條目、或 worktree 名（跟卡名不同時）的條目任一是 stopped
+card_stopped() { # <repo> <slug> <worktree 名，可空>
+  local f="$OPSX_STATE_DIR/dispatch.json"
+  [ -f "$f" ] || return 1
+  jq -e --arg r "$1" --arg s "$2" --arg w "$3" '
+    . as $d
+    | def stopped(k): ($d[k] | type == "object") and $d[k].mode == "stopped";
+    ($d[$r + "/" + $s]) as $e
+    | stopped($r + "/" + $s)
+      or (($e | type == "object") and ($e.feature | type == "string") and stopped($r + "/@" + $e.feature))
+      or ($w != "" and $w != $s and stopped($r + "/" + $w))
+  ' "$f" >/dev/null 2>&1
 }
 # 這個 claude 有沒有帶 dispatch 給這張卡的 --settings（沒帶就寫不了主 repo 的 openspec/）。
 # 回 0：有帶，或不判定（mode 不是 autopilot / drive、沒 python、settings 檔不存在表示沒派過）；回 1：遺失；

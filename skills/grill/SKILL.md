@@ -50,6 +50,7 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 - `openspec/rules.md`: the rules the user has already settled for this repo, one per line. A branch a rule answers is not asked: write it as a D that cites the rule, and log it with `opsx log` tagged 已決定 and the text 「依使用者既定規則：<規則>」. When the file does not exist, there are no settled rules; go on without it. On an interactive card (dispatch mode `interactive`) the rules do not apply: the user kept every choice on that card, so ask a branch a rule answers like any other, as lead does with its gates. Nor do the rules answer a branch that deploys, changes CI, touches secrets, spends money, speaks outside the team or merges: those stay the user's in both modes, so ask them even when a rule seems to fit.
 - The parent card, when there is one. A card split out of a bigger one is listed in the parent's `inbox.md` frontmatter as `split_off:` (or `split_into:` on a card split before `split_off` existed); find it with `grep -l '<slug>' <main checkout>/openspec/changes/*/inbox.md` and keep only the hit where the slug is a whole item of the `split_into:` or `split_off:` list (`kb-export` does not match `kb-export-csv`). A sub-change (`openspec/changes/<main>/subs/<sub>/`) names its main change as `parent:` in its own `inbox.md` frontmatter. Read the parent's `explore.md` and `grill.md`. A D the parent card already decided is not asked again; cite it by the parent's slug and D-id where it matters.
 - No parent card: do not look further and do not ask about it.
+- A branch whose basis is a quoted memory or CLAUDE.md rule: re-read the original when you decide it. When the original conflicts with the card's `## 派工指示`, the branch is bucket 3 and gets a gate; do not pick one yourself.
 - The card's own `grill.md` and `gates.md`, when grill ran on this card before (a gate answer came back, or the pane was relaunched). The Ds already written stay as they are: continue numbering after the last D, and handle only the branches still open in 待決 or waiting on a gate.
 
 ## Reopen 已知 and 不做
@@ -85,7 +86,7 @@ Every branch goes into exactly one bucket. Only the third bucket reaches the use
 
 A branch `openspec/rules.md` answers goes in no bucket, except on an interactive card: it is decided already, as `## What to read` says.
 
-1. **The code answers it.** Current behavior, what calls what, which table holds it, whether a helper already exists. Go look. Write the answer into explore.md's `## 已知` with the file path, and remove the item from 待決.
+1. **The code answers it.** Current behavior, what calls what, which table holds it, whether a helper already exists. Go look, and besides the code, grep `openspec/specs/` and the tests for the behavior. Write the answer into explore.md's `## 已知` with the file path, and remove the item from 待決.
 2. **Running it once answers it.** Timing, layout, actual output, how a library behaves on this input, whether approach A or B is faster. Build the smallest throwaway that observes the thing, in a scratch directory outside the source tree, following `skills/explore/references/prototype.md`. The observation is the answer. Record it in 已知 with what you ran and what you saw, and remove the item from 待決. Do not ask the user to guess something you can measure.
 3. **Only the user can answer it.** Product choice, preference, risk appetite, priority between two valid designs, anything that depends on what they want rather than what is true. These are the questions you ask.
 
@@ -106,7 +107,7 @@ A problem you find while grilling that is outside this card's scope (`../review/
 
 When the router line carries `autopilot：`, nobody is watching the pane. AskUserQuestion there makes herdr mark the agent blocked, and the drive loop cannot send the next command. So in autopilot you never call it. Buckets 1 and 2 work the same as always. Every 不做 item and every 已知 entry that hides a choice is a product choice, so it is a gate below, except a 不做 item carried over from the parent card, which follows `## Reopen 已知 and 不做`; the user's answer becomes a D whether it keeps the item as it is or changes it. Each bucket-3 branch goes one of two ways:
 
-- **It is a product choice, or the decision is hard to undo** (a data shape that gets migrated, a public interface, anything the user would have to unpick after merge). Write it as a gate in `gates.md` and leave the item in explore.md's 待決 (add it there when it came from 已知 or 不做):
+- **It is a product choice, or the decision is hard to undo** (a data shape that gets migrated, a public interface, behavior pinned by `openspec/specs/` or an existing test, anything the user would have to unpick after merge). Write it as a gate in `gates.md` and leave the item in explore.md's 待決 (add it there when it came from 已知 or 不做):
   ```
   ## <short-id>
   type: decision

@@ -57,8 +57,8 @@ printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/m2/tasks.md"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/m3/tasks.md"
 printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/o1/tasks.md"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/o2/tasks.md"
-printf '# report\n\nhttps://github.com/o/r/pull/7\n' > "$R/openspec/changes/m1/report.md"
-printf '# report\n\nhttps://github.com/o/r/pull/9\n' > "$R/openspec/changes/o1/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/7\n' > "$R/openspec/changes/m1/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/9\n' > "$R/openspec/changes/o1/report.md"
 # session 的 worktree 叫 feature 名，checkout 目前主 change 的 branch
 git -C "$R" worktree add -q "$R/.claude/worktrees/fs" feat/m1/mikaela
 git -C "$R" worktree add -q -b feat/p1/mikaela "$R/.claude/worktrees/old"
@@ -73,11 +73,11 @@ printf '{%s,%s,%s,%s}' "$(session fs)" "$(entry m3 fs)" "$(entry m1 fs)" "$(entr
 assert_eq "$(opsx next)" "/opsx-workflow:apply m2" "m1 等合併，接 m2"
 
 # --- 三個兄弟：m2 也開了 MR，接 m3 ---
-printf '# report\n\nhttps://github.com/o/r/pull/8\n' > "$R/openspec/changes/m2/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/8\n' > "$R/openspec/changes/m2/report.md"
 assert_eq "$(opsx next)" "/opsx-workflow:apply m3" "m1、m2 等合併，接 m3"
 
 # --- Scenario：沒有下一個（全部都開了 MR）---
-printf '# report\n\nhttps://github.com/o/r/pull/10\n' > "$R/openspec/changes/m3/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/10\n' > "$R/openspec/changes/m3/report.md"
 assert_eq "$(opsx next)" "none" "全部都開了 MR"
 rm "$R/openspec/changes/m2/report.md" "$R/openspec/changes/m3/report.md"
 

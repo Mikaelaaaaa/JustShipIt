@@ -25,7 +25,8 @@ tui_spec.loader.exec_module(tui)
 def card(slug, section, pane=None, waiting=None, status=None, repo="a"):
     return {"repo": repo, "slug": slug, "title": slug + " 標題", "section": section, "stage": "apply", "since": "2026-11-05",
             "waiting": waiting, "dispatch": {"pane": pane, "agent": slug} if pane else None, "status": status,
-            "agent_status": "working" if pane else None, "mr": None}
+            "agent_status": "working" if pane else None, "mr": None,
+            "feature": {"feature": slug, "main_done": 0, "main_total": 1, "sub_done": 0, "sub_total": 0, "current": {"slug": slug, "stage": "apply"}}}
 
 
 def in_progress_header(data):
@@ -142,6 +143,10 @@ SESSION = {"repo": "a", "feature": "fb", "section": "進行中", "main_done": 1,
            "mains": [{"slug": "bt", "pr_status": "in-progress", "stage": "review", "section": "進行中",
                       "dispatch": {"pane": "p9", "agent": "claude", "herdr_name": "fb"}, "agent_status": "working",
                       "open_gates": [], "waiting": None, "subs": []}]}
+def feat(feature, md, mt, sd, st, current):
+    return {"feature": feature, "main_done": md, "main_total": mt, "sub_done": sd, "sub_total": st, "current": current}
+
+
 SDATA = {"cards": [dict(card("bt", "進行中", pane="p9"), session="a/fb"), card("solo", "進行中")],
          "sessions": [SESSION], "unmatched_agents": [], "errors": []}
 
@@ -151,6 +156,25 @@ def section_rows(rows, section):
     i = next(i for i, r in enumerate(rows) if r["kind"] == "header" and r["section"] == section)
     j = next((k for k in range(i + 1, len(rows)) if rows[k]["kind"] == "header"), len(rows))
     return rows[i], rows[i + 1:j]
+
+class CardFeatureLineTest(unittest.TestCase):
+    def test_card_line_starts_with_feature(self):
+        """card-feature-line specs/board-plugin「卡片行開頭的文字」：預期字串跟 tests/board-tree.test.sh 同一組。"""
+        cases = [
+            (feat("fb", 1, 2, 1, 3, {"slug": "pb", "stage": "apply"}), "fb · 主 change 1/2 · 子 change 1/3 · pb apply"),
+            (feat("lone", 0, 1, 0, 0, {"slug": "lone", "stage": "grill"}), "lone · 主 change 0/1 · 子 change 0/0 · lone grill"),
+            (feat("ff", 1, 1, 0, 0, None), "ff · 主 change 1/1 · 子 change 0/0 · 已合併"),
+            (feat("fb", 1, 2, 1, 3, {"slug": "pb", "stage": None}), "fb · 主 change 1/2 · 子 change 1/3 · pb"),
+            (dict(feat("gone", 1, 1, 0, 0, None), standalone=True), "gone · 主 change 1/1 · 子 change 0/0 · 已封存"),
+            (dict(feat("ff", 1, 1, 0, 0, None), standalone=False), "ff · 主 change 1/1 · 子 change 0/0 · 已合併"),
+        ]
+        for f, want in cases:
+            c = dict(card("pb", "進行中", pane="p1", status={"phase": "apply", "step": "3", "total": "8", "label": "x"}), feature=f)
+            line = tm._line(c)
+            self.assertTrue(line.startswith(want + "  "), line)
+            self.assertIn("apply 3/8 · x", line, "原本的階段進度接在摘要後面")
+        row = next(r for r in tm.rows(SDATA, done_open=False) if r["kind"] == "card" and r["card"]["slug"] == "solo")
+        self.assertTrue(row["text"].startswith("solo · 主 change 0/1 · 子 change 0/0 · solo apply  "), row["text"])
 
 
 def sub_of(slug, waiting):
@@ -169,7 +193,8 @@ class SessionMainRowsTest(unittest.TestCase):
     def test_main_card_sits_in_its_own_section(self):
         # Scenario Outline「主卡照自己的 section 出現」：session 是待處理，主卡各在自己的區
         examples = [("spaces", "進行中"), ("versions", "等待中"), ("read", "待指派"), ("r2-trash", "收件匣"), ("merged-one", "已完成")]
-        cards = [dict(card(slug, sec), session="a/knowledge") for slug, sec in examples]
+        cards = [dict(card(slug, sec), session="a/knowledge", feature=feat("knowledge", 0, 5, 0, 0, {"slug": slug, "stage": "apply"}))
+                 for slug, sec in examples]
         data = {"cards": cards, "sessions": [dict(SESSION, feature="knowledge", section="待處理", mains=[main_of(s) for s, _ in examples])],
                 "unmatched_agents": [], "errors": []}
         rows = tm.rows(data, done_open=True, inbox_open=True)
@@ -188,12 +213,6 @@ class SessionMainRowsTest(unittest.TestCase):
         self.assertEqual([(r["kind"], r["card"]["slug"]) for r in body], [("card", "bt"), ("card", "solo")])
         self.assertEqual(head["count"], 2)
         self.assertFalse(any(r["kind"] == "session" for r in tm.rows(SDATA, done_open=True, inbox_open=True)))
-
-    def test_card_without_session_has_no_feature_prefix(self):
-        rows = tm.rows(SDATA, done_open=False)
-        solo = next(r for r in rows if r["kind"] == "card" and r["card"]["slug"] == "solo")
-        self.assertTrue(solo["text"].startswith("a  "), solo["text"])
-        self.assertNotIn(" · ", solo["text"].split("  ")[0])
 
 
 class SubWaitingRowTest(unittest.TestCase):

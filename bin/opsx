@@ -44,7 +44,7 @@ opsx <command> [args]
   split-out [--repo <path>] <目標> <id>   把目標 inbox.md 裡 id 那段 ## 併入 拆回獨立的殼、刪掉那段，印新 slug
   backfill [--repo <path>] [--write]   不在 workplan 的卡照建卡的規則補掛：預設只印預覽（repo、卡、動作、原因），--write 才寫；不給 repo 掃全部
   merge-card <來源> --into <目標> --repo <path>   併進：捨棄來源（理由「併入 <repo>/<目標>」），目標 ## 證據 追加一行來源 id 與連結
-  dedup <slug>… --repo <path>          判過重複的收件匣卡蓋 dedup_checked 記號（coordinate 只補有記號的卡）；有一張不合格就一張都不寫
+  dedup <slug>… --repo <path>          判過重複的收件匣卡蓋 dedup_checked 記號（只是紀錄，coordinate 補卡不看它）；有一張不合格就一張都不寫
   dedup --candidates --repo <path>     列出沒記號的收件匣卡（P0、P1、P2 都算）：<slug><TAB><提到同一個檔案的其他收件匣卡，逗號分隔>
   sync [--source gitlab|github|debt|obsidian]   撈 sources.toml 的 issue、shortcut: 註解與 obsidian 收件夾進收件匣，去重；每次在 <state>/sync.log 記一行
   mr <card dir> [--refresh]            印卡的 MR 狀態（mr_json）；--refresh 跳過快取重抓並寫快取（collect 的背景重抓用）
@@ -54,6 +54,7 @@ opsx <command> [args]
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 已指派 已停止 已合併 同步 驗證）
   log --sync <source> <新卡數> <文字>   在 <state>/sync.log 記一次同步
   timeline [--root ~/code] [--state …] [--since <iso>]   跨卡時間軸：所有卡的 decisions.tsv，印一份 JSON（不寫檔）
+  vitest-queue '<指令>'                 拿到整台機器的 vitest 排隊鎖才跑指令，拿不到先印在等誰；退出碼照指令（hooks/vitest-queue.sh 改寫出來的）
 EOF
 }
 

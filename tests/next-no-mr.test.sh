@@ -19,7 +19,7 @@ printf 'schema: opsx\nkind: chore\n' > "$R/openspec/changes/m2/.openspec.yaml"
 printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/m1/tasks.md"
 printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/m2/tasks.md"
 printf '{"tests":"green"}' > "$R/openspec/changes/m2/status.json"
-printf '# report\n\nhttps://github.com/o/r/pull/7\n' > "$R/openspec/changes/m1/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/7\n' > "$R/openspec/changes/m1/report.md"
 printf '# report\n' > "$R/openspec/changes/m2/report.md"
 git -C "$R" worktree add -q "$R/.claude/worktrees/fs" feat/m1/mikaela
 J="$OPSX_STATE_DIR/dispatch.json"

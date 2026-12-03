@@ -134,6 +134,42 @@ printf '{"demo/c1":%s}' "$E" > "$DISP"
 MS='{"url":"https://forge.example/mr/1","head_sha":"abc1234def","state":"open","stuck":"pipeline 紅","error":null,"merged_at":null}'
 idle_memo 10; cards "[$(c1 ',"stage":"pr","mr":'"$MS")]"
 expect_still "MR 卡住、pr 站停在空提示滿 10 分鐘"
+# drive 收工的任何原因都不重派：收工就是 drive 已經判過這張卡不該再推
+ended_still() {
+  EE='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":null,"drive_ended":"'"$1"'"}'
+  printf '{"demo/c1":%s}' "$EE" > "$DISP"
+  idle_memo 10; cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$EE,\"agent_status\":\"idle\"}]"
+  expect_still "drive_ended $1、apply 站停在空提示滿 10 分鐘"
+}
+ended_still 交回人
+ended_still 已合併
+ended_still 已拆卡
+ended_still 可以合併
+ended_still 卡目錄不在
+ended_still 不是自己的 agent
+ended_still 人手動停
+printf '{"demo/c1":%s}' "$E" > "$DISP"
+# MR 狀態查不到（error 或升級前沒有 stuck 欄位）：分不出卡住沒有，revive 與重派這輪都不動
+stuck_memo() { idle_memo 10 ',"_stuck":{"demo/c1":"'"$(ago 11)"'"}'; }
+MQ='{"url":"https://forge.example/mr/1","head_sha":"abc1234def","state":"open","stuck":null,"error":"glab: timeout","merged_at":null}'
+stuck_memo; cards "[$(c1 ',"mr":'"$MQ")]"
+expect_still "MR 快取帶 error"
+assert_eq "$(count '^opsx relaunch c1')" 0 "MR 查不到不 relaunch：$(cat "$OPSX_FAKE_LOG")"
+grep 'demo/c1' "$LOG" | grep -qF 'MR 狀態查不到' || fail "log 要記 MR 狀態查不到：$(cat "$LOG")"
+# 連續查不到滿 REDISPATCH_MINUTES：通知人一次，再一輪不重送，卡照舊不重開
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); m["_mr_unknown"]["demo/c1"]=sys.argv[2]; json.dump(m,open(sys.argv[1],"w"))' "$MEMO" "$(ago 11)"
+: > "$OPSX_FAKE_LOG"; round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^notification show \[demo/c1\]' "$OPSX_FAKE_LOG")" 1 "連續查不到要通知一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx relaunch c1')" 0 "通知後照舊不 relaunch"
+: > "$OPSX_FAKE_LOG"; round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^notification show \[demo/c1\]' "$OPSX_FAKE_LOG")" 0 "同一個原因不重複通知：$(cat "$OPSX_FAKE_LOG")"
+MO='{"url":"https://forge.example/mr/1","head_sha":"abc1234def","state":"open","error":null,"merged_at":null}'
+stuck_memo; cards "[$(c1 ',"mr":'"$MO")]"
+expect_still "MR 快取沒有 stuck 欄位"
+MN='{"url":"https://forge.example/mr/1","head_sha":"abc1234def","state":"open","stuck":null,"error":null,"merged_at":null}'
+stuck_memo; cards "[$(c1 ',"mr":'"$MN")]"
+expect_redispatch "MR 查得到、沒卡住" "停在空提示"
+rm -f "$MEMO"
 cards "[$(c1)]"
 # drive 還活著：可能正睡著等下一次輪詢，停在空提示不算死（D35）；login changed 照舊重派
 use_fakes ps

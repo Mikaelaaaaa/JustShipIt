@@ -35,7 +35,7 @@ If `openspec/workplan.yaml` exists, silently verify it matches reality before pr
    - If the list is not empty (merged on the forge) but workplan says `pending`/`in-progress` → auto-update to `merged`
 2. For each change where status ≠ `done`:
    - Check if `openspec/changes/<name>/` still exists
-   - If missing (archived or deleted) → auto-update to `done`
+   - If missing: update it to `done` only when `openspec/changes/archive/` has `<YYYY-MM-DD>-<name>`, or the shell of the PR it belongs to is archived; otherwise the change has no shell yet: leave its status
 3. Only report drift to the user if something needs a decision
 
 ### 1. If no clear input provided, ask what they want to build
@@ -49,6 +49,8 @@ Do NOT proceed without understanding what the user wants to build.
 ### 2. Create the change directory (if it does not exist yet)
 
 A dispatch worktree has no `openspec/` (it is not in git). Run every `openspec` command here as `cd <主 checkout absolute path> && openspec …` and `cd <worktree root>` back in the next command (the `cd` stays for every later Bash call, and tests, `opsx`, git and the router all read the cwd), and read and write the card's files at the 主 checkout's `openspec/changes/<name>/`. When the repo has `tests/run.sh` (only the file name counts, not its content), run tests only as `bash tests/run.sh <file-name filter>`, with no `VAR=…` or `export` in front of the command; without it, use the repo's own test command (CLAUDE.md first, then package.json / pyproject, then the usual `pnpm test`, `pytest`, `go test ./...`).
+
+Before creating it, look in `openspec/changes/archive/`: when `changes/archive/<YYYY-MM-DD>-<slug>` exists for the name, or `changes/<slug>` already does, use `<slug>-2`, then `<slug>-3`; a name that only contains `<slug>` does not count.
 
 ```bash
 openspec new change "<name>" --schema opsx
@@ -89,10 +91,10 @@ a. **For each artifact that is `ready` (dependencies satisfied)**:
    - Read any completed dependency files for context
    - Create the artifact file using `template` as the structure
    - Apply `context` and `rules` as constraints — but do NOT copy them into the file
-   - Show brief progress: "Created <artifact-id>"; `opsx status propose <n>/<total> "<artifact-id>"`
+   - Show brief progress: "Created <artifact-id>"; `opsx status propose <n>/<total> "<artifact-id>" --change <name>`
 
    Rules specific to opsx:
-   - **proposal.md uses the opsx template's sections, not the fork's instruction text.** The `instruction` JSON still lists the four stock sections; the template on disk adds `Acceptance`, `Testing Decisions`, `Out of Scope`, and all three are filled, never left as comments. Write it as a brief that survives the card sitting unpicked for weeks: interfaces, types and behavior, not file paths or line numbers; what the system should do, not which function to edit. `Acceptance` lines are each independently runnable (command + expected output, or a spec Scenario name) and are what tasks.md's `驗收：` lines point at. `Out of Scope` carries explore.md's 不做 plus anything excluded in this round, so the agent that picks the card up does not gold-plate the neighbors.
+   - **proposal.md uses the opsx template's sections, not the fork's instruction text.** The `instruction` JSON still lists the four stock sections; the template on disk adds `Acceptance`, `Testing Decisions`, `Out of Scope`, and all three are filled, never left as comments. Write it as a brief that survives the card sitting unpicked for weeks: interfaces, types and behavior, not file paths or line numbers; what the system should do, not which function to edit. `Acceptance` lines are each independently runnable (command + expected output, or a spec Scenario name) and are what tasks.md's `驗收：` lines point at. An Acceptance line for text being removed asserts what the file says now, not that a grep for the old text prints nothing. `Out of Scope` carries explore.md's 不做 plus anything excluded in this round, so the agent that picks the card up does not gold-plate the neighbors.
    - **design.md Decisions = grill.md's D-ids, verbatim and in order.** Copy `D1 … Dn` with their 理由 / 否決 lines; never renumber, never merge two Ds, never add a D the user did not decide (an implementation choice you make goes in the prose, not as a D). Review checks each D by id.
    - **tasks.md: every task carries two sub-lines**, in the template's shape:
      ```

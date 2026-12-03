@@ -19,7 +19,7 @@ rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"; stuck_card; seed_chain
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "暫停期間不代答：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(gate_notes)" 0 "暫停期間不為 gate 通知：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(grep '^agent read' "$OPSX_FAKE_LOG")" "agent read w1:p1 --lines 10 --format text" "pane 從 dispatch.json 的 demo/r1 條目來"
+assert_eq "$(grep '^agent read' "$OPSX_FAKE_LOG")" "agent read w1:p1 --lines 30 --format text" "pane 從 dispatch.json 的 demo/r1 條目來"
 assert_file "$CHAIN"
 
 # 恢復後通知不答（正例）：重置時刻已過、畫面乾淨、gate 仍 open

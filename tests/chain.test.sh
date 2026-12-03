@@ -9,14 +9,14 @@ export OPSX_TEST_GLAB_JSON="$FX/mr.json"
 R="$(mk_repo Acmecorp-AI)"; mk_change "$R" p; mkdir -p "$OPSX_STATE_DIR"
 cd "$R"
 
-# --- 已交接的父卡：merge / answer / stop 都拒絕，訊息說交給誰，不碰 herdr 也不動檔 ---
+# --- 已交接的父卡：merge / stop 都拒絕，訊息說交給誰，不碰 herdr 也不動檔（answer 只寫檔不送話，見 answer.test.sh）---
 P="$R/openspec/changes/p"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n' > "$P/report.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: q\n選項: a | b\n' > "$P/gates.md"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc123","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 printf '{"Acmecorp-AI/p":{"mode":"autopilot","pane":"w5:pQ","agent":"claude","grants":[],"herdr_name":"p","handed_to":["c"],"handed_at":"2026-11-06T15:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
 cp "$OPSX_STATE_DIR/dispatch.json" "$FX/disp.before"; cp "$P/gates.md" "$FX/gates.before"
-for cmd in "stop p" "merge p" "answer p --gate g1 a"; do
+for cmd in "stop p" "merge p"; do
   : > "$OPSX_FAKE_LOG"
   out="$(opsx $cmd 2>&1)"; rc=$?
   [ $rc -ne 0 ] || fail "已交接的卡 opsx $cmd 要拒絕: $out"
@@ -905,4 +905,21 @@ assert_eq "$got" "skip	沒有可以接的子卡" "壞名稱 feature 的依賴 d 
 sed -i.bak '/- name: d$/,/status:/ s/status: pending/status: merged/' "$R7/openspec/workplan.yaml"
 got="$(python3 -I -B "$OPSX_ROOT/bin/lib/chain.py" children "$R7" root m1 "$FX/disp7.json")"
 assert_eq "$got" "$(printf 'child\tb1\tfeat/b1/u\tdev')" "壞名稱 feature 的依賴 d 合了：b1 照單卡接"
+
+# --- feature_plan：PR 的 depends-on 用 dep_state 判，已歸檔（非捨棄）視同已合 ---
+R8="$(mk_repo fplan)"; mkdir -p "$R8/openspec/changes/pb"
+printf 'schema: opsx\nkind: dev\n' > "$R8/openspec/changes/pb/.openspec.yaml"; printf -- '- [ ] 1.1 x\n' > "$R8/openspec/changes/pb/tasks.md"
+fp_wp() { printf 'features:\n  - name: f\n    prs:\n      - name: pa\n        branch: feat/pa/m\n        status: %s\n        changes:\n          - name: pa\n            status: pending\n      - name: pb\n        branch: feat/pb/m\n        status: pending\n        depends-on: [%s]\n        changes:\n          - name: pb\n            status: pending\n' "$1" "$2" > "$R8/openspec/workplan.yaml"; }
+fp() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain
+print(" ".join(r[0] for r in chain.feature_plan(sys.argv[2], "f")))' "$OPSX_ROOT/bin/lib" "$R8" 2>/dev/null; }
+fp_wp merged pa
+assert_eq "$(fp)" "pb" "pa workplan 標 merged：pb 能開工"
+fp_wp pending pa; mkdir -p "$R8/openspec/changes/archive/2026-11-01-pa"; printf 'schema: opsx\n' > "$R8/openspec/changes/archive/2026-11-01-pa/.openspec.yaml"
+assert_eq "$(fp)" "pb" "pa 沒標 merged、卡已歸檔：pb 能開工"
+printf 'schema: opsx\noutcome: declined\n' > "$R8/openspec/changes/archive/2026-11-01-pa/.openspec.yaml"
+assert_eq "$(fp)" "" "pa 歸檔紀錄是捨棄：pb 不能開工"
+rm -rf "$R8/openspec/changes/archive/2026-11-01-pa"; mkdir -p "$R8/openspec/changes/pa"
+assert_eq "$(fp)" "" "pa 還在 changes/：pb 不能開工"
+fp_wp pending zz
+assert_eq "$(fp)" "" "workplan 與 archive 都找不到依賴：pb 不能開工"
 echo ok

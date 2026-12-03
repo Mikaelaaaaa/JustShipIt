@@ -42,13 +42,20 @@ out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "修正這個 bug")")"; rea
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "/opsx-workflow:babysit 看一下 MR")")"; reason "$out" | grep -q '平行流程：babysit' || fail "router: 帶前綴的平行流程關鍵詞: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "/opsx-workflow:pickup")")"; reason "$out" | grep -q '平行流程：pickup' || fail "router: 帶前綴、後面沒有空白: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "為什麼 Foo::pause() 和 EventBus::dispatch 沒被呼叫")")"; reason "$out" | grep -q '平行流程' && fail "router: 程式碼裡的 ::kw 不該進平行流程: $(reason "$out")"
+# status-router-check：背景通知內文有關鍵字不觸發平行流程與 tdd；使用者打的照舊觸發
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "<task-notification>agent reflect done</task-notification>")")"
+reason "$out" | grep -q '平行流程' && fail "router: 背景通知不觸發平行流程: $(reason "$out")"
+case "$(reason "$out")" in "opsx："*) ;; *) fail "router: 背景通知照一般階段注入: $(reason "$out")" ;; esac
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "  <task-notification>tdd 跑完</task-notification>")")"
+reason "$out" | grep -q 'opsx：tdd' && fail "router: 背景通知不觸發 tdd: $(reason "$out")"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"; reason "$out" | grep -q '平行流程：reflect' || fail "router: 使用者打 reflect 照舊觸發: $(reason "$out")"
 printf '## 1. x\n\n- [x] 1.1 a\n- [x] 1.2 b\n' > "$C/tasks.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'tests 不是 green' || fail "router: 全勾但沒 tests: $(reason "$out")"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：review · eval-core' || fail "router: review: $(reason "$out")"
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：pr · eval-core' || fail "router: pr: $(reason "$out")"
-printf '# report\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n' > "$C/report.md"
+printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：babysit · eval-core' || fail "router: MR 已開 → babysit: $(reason "$out")"
 # 模式規則：照 dispatch.json 該卡的 mode 附在那行後面；drive 讀成 autopilot；沒派過不附
 mkdir -p "$OPSX_STATE_DIR"
@@ -140,6 +147,12 @@ out="$(cg 'git commit -m "feat: x" -- a.ts')"; assert_eq "$(decision "$out")" de
 printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/tasks.md"
 out="$(cg 'git commit -m "feat: x" -- a.ts')"; assert_eq "$(decision "$out")" allow "commit: 有勾放行"
 out="$(cg 'git -C /x commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: git -C 也認得"
+# gate-env-other-cmd：只對前一個指令生效的前綴賦值不擋；直接接 git commit、經 env、export 這類留在 shell 裡的照舊擋
+for row in 'GIT_DIR=x true; git commit -m "feat: x"|allow' 'GIT_DIR=x git commit -m "feat: x"|deny' 'export GIT_DIR=x; git commit -m "feat: x"|deny' \
+  'CDPATH=/tmp true && git commit -m "feat: x"|allow' 'env GIT_DIR=x git commit -m "feat: x"|deny' 'GIT_DIR=x true; export GIT_WORK_TREE=y; git commit -m "feat: x"|deny'; do
+  out="$(cg "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "commit: ${row%|*}：$(reason "$out")"
+done
+out="$(cg 'export GIT_DIR=x; git commit -m "feat: x"')"; reason "$out" | grep -qF GIT_DIR || fail "commit: 擋下時點名變數: $(reason "$out")"
 # gate-bypass-closure：所有會執行 git commit 的寫法都要走同一道閘門（tasks 全未勾時擋）
 printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
 for c in 'git commit -m x' 'echo `git commit -m x`' 'echo $(git commit -m x)' '\git commit -m x' '/usr/bin/git commit -m x' 'git -c alias.ci=commit ci -m x' 'git -c user.name=a commit -m x' 'git --no-pager commit -m x' 'git push gitlab feat/a/b && echo `git commit -m x`' 'git -p commit -m x' 'git -P commit -m x' 'git --git-dir .git commit -m x' 'git --work-tree . commit -m x' 'git --namespace ns commit -m x'; do
@@ -573,7 +586,7 @@ printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
 FAKES="$OPSX_ROOT/tests/fakes"; mkdir -p "$FX/fakebin"
 printf '#!/usr/bin/env bash\nexec bash "%s/glab" "$@"\n' "$FAKES" > "$FX/fakebin/glab"; chmod +x "$FX/fakebin/glab"
 export PATH="$FX/fakebin:$PATH" OPSX_FAKE_LOG="$FX/fake.log" OPSX_TEST_GLAB_JSON="$FX/mr.json"; : > "$OPSX_FAKE_LOG"
-printf '# report\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n' > "$C/report.md"
+printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n' > "$C/report.md"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc123","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 # 核准相符，單一指令，MR 號碼對：放行；核准綁 sha 不刪，同一個 sha 再合一次還是放行（合併過的 MR 第二次 glab 自己會拒）
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -756,9 +769,19 @@ printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "
 mg() { run_hook mr-format-gate.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 out="$(mg 'glab mr create --fill')"; assert_eq "$(decision "$out")" deny "mr: --fill 沒 description"
 reason "$out" | grep -qF -- '-F <file>' && fail "mr: deny 不能叫人用 glab 沒有的 -F <file>: $(reason "$out")"
-out="$(mg 'glab mr update 431 --yes')"; assert_eq "$(decision "$out")" deny "mr: update 沒 description"
 reason "$out" | grep -qF 'opsx mr-update' || fail "mr: deny 要指向 opsx mr-update: $(reason "$out")"
+# update／edit 只在帶描述參數時檢查（Scenario Outline）
+out="$(mg 'glab mr update 7 --label ready')"; assert_eq "$(decision "$out")" allow "mr: update 沒帶描述放行"
+out="$(mg 'gh pr edit 12 --add-reviewer bob')"; assert_eq "$(decision "$out")" allow "mr: edit 沒帶描述放行"
+out="$(mg 'glab mr update 7 --description "隨便寫"')"; assert_eq "$(decision "$out")" deny "mr: update 帶不合格描述"
+reason "$out" | grep -qF '## Changes' || fail "mr: 不合格描述要說缺 ## Changes: $(reason "$out")"
+out="$(mg 'glab mr create --title t')"; assert_eq "$(decision "$out")" deny "mr: create 一定檢查"
+reason "$out" | grep -qF '沒看到 description' || fail "mr: create 沒描述要說沒看到 description: $(reason "$out")"
+out="$(mg 'glab mr update 7 --title "新標題"')"; assert_eq "$(decision "$out")" allow "mr: 只改標題放行"
 printf '# t\n\n## Summary\nx\n\n## Changes\n\n| 編號 | 程式碼改動 | 業務層邏輯 | 對應測試 |\n|---|---|---|---|\n| 1 | a | b | c |\n' > "$R/desc.md"
+out="$(mg 'gh pr edit 12 --body-file desc.md')"; assert_eq "$(decision "$out")" allow "mr: edit 帶合格描述檔"
+out="$(mg 'gh pr edit 12 --body-file missing.md')"; assert_eq "$(decision "$out")" deny "mr: edit 帶的描述檔讀不到"
+reason "$out" | grep -qF '沒看到 description' || fail "mr: 讀不到描述檔要說沒看到 description: $(reason "$out")"
 out="$(mg 'glab mr create -F desc.md --title "feat: x"')"; assert_eq "$(decision "$out")" allow "mr: 合格檔案"
 printf '# t\n\n## Summary\nx\n' > "$R/bad.md"
 out="$(mg 'glab mr create -F bad.md')"; assert_eq "$(decision "$out")" deny "mr: 缺 Changes"
@@ -944,7 +967,8 @@ sd() { run_hook security-guard.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 out="$(sd 'cd /private/tmp/claude-502/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
 out="$(sd 'cd .claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
 out="$(sd 'cd claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
-out="$(sd 'git -C claude-wt commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
+CWT="$(mk_repo claude-wt)"
+out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
 out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
 # 署名寫法 → 擋（舊版擋得到的都要擋得到）
@@ -1026,10 +1050,13 @@ STOP_STATE="$OPSX_STATE_DIR/stop-chain"
 sg() { [ -n "${KEEP:-}" ] || rm -rf "$STOP_STATE"; printf '{"cwd":"%s","stop_hook_active":%s}' "$R" "${1:-false}" | bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
 done_report() { printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n' > "$C/report.md"; }
 logic_report() { done_report; printf '\n## 邏輯表\n%s\n' "$1" >> "$C/report.md"; printf '# 邏輯表\n' > "$C/logic-map.md"; }   # <邏輯表那一行>：卡目錄也放 logic-map.md
-# 放行時回報協調者：fake herdr 只在這個 PATH 前綴下才有，opsx-coordinator 在（OPSX_TEST_COORDINATOR_UP）
+# 放行時回報協調者：fake herdr（桌面通知）只在這個 PATH 前綴下才有；sgc 時協調者的 channel 在，連線檔指向 fake channel，
+# fake channel 收到的行記成 `channel t1 <一行>` 進 $CL。$FX/chan-mode 決定它回什麼（tests/fake_channel.py）
 CL="$FX/coord.log"; mkdir -p "$FX/cbin"
 printf '#!/usr/bin/env bash\nexec bash "%s/tests/fakes/herdr" "$@"\n' "$OPSX_ROOT" > "$FX/cbin/herdr"; chmod +x "$FX/cbin/herdr"
-sgc() { : > "$CL"; [ -n "${KEEP_SAID:-}" ] || rm -rf "$OPSX_STATE_DIR/stop-said"; PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_COORDINATOR_UP=1 sg; }
+CHAN="$OPSX_STATE_DIR/coordinator-channel.json"
+fake_channel "$FX/chan.json" "$CL" "$FX/chan-mode"
+sgc() { : > "$CL"; [ -n "${KEEP_SAID:-}" ] || rm -rf "$OPSX_STATE_DIR/stop-said"; cp "$FX/chan.json" "$CHAN"; PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_COORDINATOR_UP=1 sg; rm -f "$CHAN"; }
 # 停住紀錄（看板讀）：第一行原因、第二行放行時間；推給協調者的去重另記在 .sent
 SAID="$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core"
 said() { sed -n "${1}p" "$SAID"; }
@@ -1043,7 +1070,7 @@ printf '## real-herdr\nstatus: open\n' > "$C/gates.md"
 out="$(sg)"; assert_eq "$out" "" "stop: 有未勾但有 open gate 放行"
 # 等人答 gate：coordinate 另送 gate 事件，這裡只記不推
 out="$(sgc)"; assert_eq "$out" "" "stop: open gate 放行（回報版）"
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 assert_eq "$(said 1)" "等人答 gate（apply 站）" "stop: open gate 放行記下原因"; said_fresh
 printf '## real-herdr\nstatus: answered\n' > "$C/gates.md"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: gate 都 answered 仍擋未勾"; reason "$out" | grep -q '1 個 task 沒勾' || fail "stop: answered gate 要說幾個 task 沒勾"
@@ -1066,19 +1093,8 @@ logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'; sleep 1
 out="$(sg)"; assert_eq "$out" "" "stop: 全齊放行"
 out="$(sgc)"; assert_eq "$out" "" "stop: 全齊放行（回報版）"
 # babysit 做完：coordinate 另送「可以合併」，這裡只記不推
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: babysit 做完記下原因"; said_fresh
-# 不推的等待，協調者輸入框有字時也不排進佇列
-QUEUE="$OPSX_STATE_DIR/coordinator-queue"; rm -f "$QUEUE"
-sed 's/^❯$/❯ 幫我看一下/' "$OPSX_ROOT/tests/fakes/herdr-samples/agent-read.txt" > "$FX/typed-screen"
-printf '## real-herdr\nstatus: open\n' > "$C/gates.md"
-: > "$CL"; rm -rf "$OPSX_STATE_DIR/stop-said"
-out="$(printf '{"cwd":"%s"}' "$R" | PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_AGENT_READ="$FX/typed-screen" bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
-assert_eq "$?" 0 "stop: 不推的等待在輸入框有字時 hook 以 0 結束"; assert_eq "$out" "" "stop: 不推的等待在輸入框有字時放行"
-assert_not_grep '^agent prompt' "$CL"
-assert_no_file "$QUEUE"
-assert_eq "$(said 1)" "等人答 gate（babysit 站）" "stop: 輸入框有字照樣記下原因"
-rm -f "$C/gates.md"
 # 停住紀錄寫不進去（symlink 指向不存在的位置）：hook 仍以 0 放行，沒有擋停理由
 rm -rf "$OPSX_STATE_DIR/stop-said"; mkdir -p "$OPSX_STATE_DIR/stop-said"; ln -s "$FX/nowhere" "$SAID"
 out="$(printf '{"cwd":"%s"}' "$R" | PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_COORDINATOR_UP=1 bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
@@ -1095,7 +1111,7 @@ out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: report 後有新 commit 擋滿後
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
 out="$(KEEP=1 sgc)"; assert_eq "$out" "" "stop: 擋滿放行（回報版）"
-assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：連續 3 次沒接 review' "$CL"
+assert_grep '^channel t1 \[eval-core\] 停住：連續 3 次沒接 review' "$CL"
 assert_eq "$(said 1)" "連續 3 次沒接 review，已開「卡在接」gate" "stop: 擋滿放行記下原因"; said_fresh
 assert_grep '^## 卡在接 /review' "$C/gates.md"; assert_not_grep '卡在接 /babysit' "$C/gates.md"
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
@@ -1106,7 +1122,7 @@ assert_eq "$out" "" "stop: reviewer 在跑連停五次都放行"
 # 還沒有 report.md 時卡在 review 站
 mv "$C/report.md" "$C/report.md.keep"
 out="$(sgc)"; assert_eq "$out" "" "stop: reviewer 在跑放行（回報版）"
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 assert_eq "$(said 1)" "等 reviewer（review 站）" "stop: reviewer 在跑記下原因"; said_fresh
 assert_eq "$([ -e "$C/gates.md" ] && echo y || echo n)" n "stop: reviewer 在跑不寫「卡在接 /review」gate"
 assert_eq "$([ -e "$STOP_STATE/Acmecorp-AI-eval-core" ] && echo y || echo n)" n "stop: reviewer 在跑不留擋的次數"
@@ -1138,7 +1154,7 @@ mk_sub attach-cli subagent-attach-cli "$FRESH"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
 assert_eq "$out" "" "stop: subagent 在做未疊的子 change，連停五次都放行"
 out="$(sgc)"; assert_eq "$out" "" "stop: subagent 在做放行（回報版）"
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 case "$(said 1)" in 等背景\ subagent（*站）) ;; *) fail "stop: subagent 在做要記下等背景 subagent：$(said 1)" ;; esac
 assert_eq "$([ -e "$C/gates.md" ] && echo y || echo n)" n "stop: subagent 在做不寫「卡在接 /apply」gate"
 assert_eq "$([ -e "$STOP_STATE/Acmecorp-AI-eval-core" ] && echo y || echo n)" n "stop: subagent 在做不留擋的次數"
@@ -1205,13 +1221,9 @@ assert_eq "$( source "$OPSX_ROOT/bin/lib/stage.sh"; st_open_gates "$C" )" 0 "sto
 # hook 自己寫的「卡在接」gate：建議是選項之一，不是 hook 內部說明
 printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
-# 第 4 次放行時協調者輸入框有字：要推的回報排進佇列，不打進輸入框
-rm -f "$QUEUE"
-out="$(KEEP=1 OPSX_TEST_AGENT_READ="$FX/typed-screen" sgc)"; assert_eq "$out" "" "stop: 擋滿放行（輸入框有字）"
-assert_not_grep '^agent prompt' "$CL"
-assert_grep '^\[eval-core\] 停住：連續 3 次沒接 apply' "$QUEUE"
+out="$(KEEP=1 sgc)"; assert_eq "$out" "" "stop: apply 擋滿放行"
+assert_grep '^channel t1 \[eval-core\] 停住：連續 3 次沒接 apply' "$CL"
 assert_eq "$(said 1)" "連續 3 次沒接 apply，已開「卡在接」gate" "stop: apply 擋滿放行記下原因"
-rm -f "$QUEUE"
 assert_grep '^建議: 重做 /opsx-workflow:apply 一次，做不完就把卡在哪寫進 gates.md$' "$C/gates.md"
 assert_grep '^選項: 重做 /opsx-workflow:apply 一次' "$C/gates.md"
 assert_not_grep '先看 pane' "$C/gates.md"
@@ -1246,34 +1258,39 @@ reason "$out" | grep -q '/opsx-workflow:grill' && fail "stop: bug-fix 不提 /gr
 mv "$C/explore.md" "$C/explore.md.bak"; out="$(sg)"; assert_eq "$out" "" "stop: 沒 explore.md 不擋"
 # 站放行、沒有要擋的條件：沒有別的通知蓋得到，推給協調者
 out="$(sgc)"; assert_eq "$out" "" "stop: explore 站放行（回報版）"
-assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：explore 站放行，沒有要擋的條件' "$CL"
+assert_grep '^channel t1 \[eval-core\] 停住：explore 站放行，沒有要擋的條件' "$CL"
 assert_eq "$(said 1)" "explore 站放行，沒有要擋的條件" "stop: explore 站放行記下原因"; said_fresh
 # 同一行不重送
 out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: 同一行放行（去重）"; assert_eq "$(cat "$CL")" "" "stop: 同一行不重送"
 # 中間有一次不推的放行就不算連續：之後再停成同一行要再推
 printf '## real-herdr\nstatus: open\n' > "$C/gates.md"
-out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: 開 gate 放行"; assert_not_grep '^agent prompt' "$CL"
+out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: 開 gate 放行"; assert_not_grep '^channel' "$CL"
 rm -f "$C/gates.md"
 out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: gate 答覆後再放行"
-assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：explore 站放行，沒有要擋的條件' "$CL"
-# 協調者對不到：照常放行，發一次桌面錯誤、coordinator.log 記一行；發出就算送過，下次放行同一行不再發
-rm -rf "$OPSX_STATE_DIR/stop-said"; : > "$OPSX_STATE_DIR/coordinator.log"; : > "$CL"
+assert_grep '^channel t1 \[eval-core\] 停住：explore 站放行，沒有要擋的條件' "$CL"
+# 協調者對不到（state 目錄沒有連線檔）：照常放行，發一次桌面錯誤、coordinator.log 記一行；發出就算送過，下次放行同一行不再發
+rm -rf "$OPSX_STATE_DIR/stop-said"; : > "$OPSX_STATE_DIR/coordinator.log"; : > "$CL"; rm -f "$CHAN"
 out="$(PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" sg)"; assert_eq "$out" "" "stop: 協調者不在照常放行"
 assert_grep 'opsx-coordinator' "$OPSX_STATE_DIR/coordinator.log"
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 assert_grep '^notification show \[opsx\] 協調者 opsx-coordinator 對不到活著的 pane（.*） --body \[eval-core\] 停住：explore 站放行' "$CL"
 assert_file "$SAID.sent"
 assert_eq "$(said 1)" "explore 站放行，沒有要擋的條件" "stop: 送不出去照樣記下原因"
 : > "$CL"; out="$(KEEP_SAID=1 PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" sg)"; assert_eq "$out" "" "stop: 協調者還是對不到，第二次放行"
 assert_eq "$(grep -c '^notification show' "$CL" || true)" 0 "stop: 同一行桌面錯誤只發一次"
-# herdr 別的錯：不發桌面通知、不算送過，協調者回來後下一次放行再送
-rm -rf "$OPSX_STATE_DIR/stop-said"; : > "$OPSX_STATE_DIR/coordinator.log"; : > "$CL"
-out="$(PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_AGENT_GET_ERR=boom sg)"; assert_eq "$out" "" "stop: herdr 別的錯照常放行"
+# 協調者的 channel 不在時不寫佇列（opsx-coordinate REMOVED「不再寫出佇列檔」）
+assert_no_file "$OPSX_STATE_DIR/coordinator-queue"
+assert_eq "$(ls "$OPSX_STATE_DIR" | grep -c 'coordinator-queue' || true)" 0 "stop: 不寫佇列也不寫補送批次"
+# channel 連上但逾時沒回：不發桌面通知、不算送過，下一次放行 channel 回 ok 時再送
+rm -rf "$OPSX_STATE_DIR/stop-said"; : > "$OPSX_STATE_DIR/coordinator.log"; printf 'silent\n' > "$FX/chan-mode"
+out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: channel 逾時照常放行"
 assert_not_grep '^notification show' "$CL"
-assert_grep 'boom' "$OPSX_STATE_DIR/coordinator.log"
+assert_grep '^channel t1 \[eval-core\] 停住：explore 站放行' "$CL"
+assert_grep '逾時' "$OPSX_STATE_DIR/coordinator.log"
 assert_no_file "$SAID.sent"
-out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: 協調者回來後放行"
-assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：explore 站放行' "$CL"
+out="$(KEEP_SAID=1 sgc)"; assert_eq "$out" "" "stop: channel 回來後放行"
+assert_grep '^channel t1 \[eval-core\] 停住：explore 站放行' "$CL"
+assert_file "$SAID.sent"
 mv "$C/explore.md.bak" "$C/explore.md"
 # 被擋：停住紀錄與推送去重都清掉
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: explore.md 寫好後擋"
@@ -1471,27 +1488,28 @@ printf '{"state":"closed","draft":false,"has_conflicts":false,"sha":"abc123","me
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: MR 已關閉未合併 → 擋"
 reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 已關閉未合併要叫 /babysit: $(reason "$out")"
 reason "$out" | grep -q '/opsx-workflow:archive' && fail "stop: 已關閉未合併不能叫 /archive: $(reason "$out")"
-# forge 查詢掛住：在 hook 的 10 秒之內放棄，仍 block 並帶錯誤文字
+# forge 查詢掛住：在 hook 的 10 秒之內放棄，仍 block 並帶錯誤文字。看 reason 寫的時限，不看牆鐘
 printf '%s' "$MERGED_MR" > "$OPSX_TEST_GLAB_JSON"
-t0="$(date +%s)"; out="$(OPSX_TEST_GLAB_SLEEP=6 OPSX_MR_TIMEOUT=1 sg)"; elapsed=$(( $(date +%s) - t0 ))
-[ "$elapsed" -lt 4 ] || fail "stop: 查詢要在時限內放棄，花了 ${elapsed} 秒"
+out="$(OPSX_TEST_GLAB_SLEEP=6 OPSX_MR_TIMEOUT=1 sg)"
+reason "$out" | grep -qF '逾時（1 秒）' || fail "stop: 查詢要在設的 1 秒時限放棄，reason 要寫逾時（1 秒）: $(reason "$out")"
 assert_eq "$(decision "$out")" block "stop: 查詢逾時 → 擋"
 reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 逾時要叫 /babysit: $(reason "$out")"
 reason "$out" | grep -q 'glab mr view 212' || fail "stop: 逾時要帶錯誤文字: $(reason "$out")"
-# 不設 OPSX_MR_TIMEOUT：hook 自己的預設要在 10 秒內放棄
-t0="$(date +%s)"; out="$(unset OPSX_MR_TIMEOUT; OPSX_TEST_GLAB_SLEEP=9 sg)"; elapsed=$(( $(date +%s) - t0 ))
-[ "$elapsed" -lt 8 ] || fail "stop: 預設時限要小於 hook 的 10 秒，花了 ${elapsed} 秒"
+# 不設 OPSX_MR_TIMEOUT：hook 自己的預設要在 10 秒內放棄。假 glab 睡 30 秒：時限失效時它睡完沒輸出，reason 會是沒回東西、不是逾時
+out="$(unset OPSX_MR_TIMEOUT; OPSX_TEST_GLAB_SLEEP=30 sg)"
 assert_eq "$(decision "$out")" block "stop: 預設時限逾時 → 擋"
 reason "$out" | grep -q '逾時' || fail "stop: 要說逾時: $(reason "$out")"
+secs="$(reason "$out" | sed -nE 's/.*逾時（([0-9]+) 秒）.*/\1/p' | head -n 1)"
+[ -n "$secs" ] && [ "$secs" -lt 10 ] || fail "stop: 預設時限要小於 hook 的 10 秒: $(reason "$out")"
 printf '%s' "$OPEN_MR" > "$OPSX_TEST_GLAB_JSON"; done_report
 # babysit 做完、MR 卡住：MR 卡住由 coordinate 推，這裡只記停住紀錄
 printf '%s' "${OPEN_MR/\"has_conflicts\":false/\"has_conflicts\":true}" > "$OPSX_TEST_GLAB_JSON"
 out="$(sgc)"; assert_eq "$out" "" "stop: babysit 做完 MR 衝突放行"
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 assert_eq "$(said 1)" "babysit 做完，MR 卡在衝突" "stop: MR 衝突記下原因"
 printf '%s' "${OPEN_MR/\"success\"/\"failed\"}" > "$OPSX_TEST_GLAB_JSON"
 out="$(sgc)"; assert_eq "$out" "" "stop: babysit 做完 CI 紅放行"
-assert_not_grep '^agent prompt' "$CL"
+assert_not_grep '^channel' "$CL"
 assert_eq "$(said 1)" "babysit 做完，MR 卡在 CI 紅" "stop: CI 紅記下原因"
 # 快取目錄寫不進去：mkdir、mktemp 的錯誤印到 stderr，不能混進 MR 狀態
 printf '%s' "${OPEN_MR/\"has_conflicts\":false/\"has_conflicts\":true}" > "$OPSX_TEST_GLAB_JSON"
@@ -1501,54 +1519,54 @@ assert_eq "$(said 1)" "babysit 做完，MR 卡在衝突" "stop: 快取寫不進�
 rm -f "$OPSX_STATE_DIR/cache"
 # CI 還在跑、MR ready、查不到：都不推
 printf '%s' "${OPEN_MR/\"success\"/\"running\"}" > "$OPSX_TEST_GLAB_JSON"
-out="$(sgc)"; assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: CI 在跑不推"
+out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: CI 在跑不推"
 # MR ready 而且邏輯表對應 MR head：不推（coordinate 送「可以合併」）
 printf '%s' "${OPEN_MR/abc123/abc1234def}" > "$OPSX_TEST_GLAB_JSON"
 logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
-out="$(sgc)"; assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: MR ready 不推"
+out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: MR ready 不推"
 assert_eq "$(grep -c '^mr view' "$CL")" 1 "stop: 同一次 Stop 只查一次 forge"
 # MR ready 但邏輯表不是 MR 最新 head：推，不然卡停在進行中沒人知道（specs/opsx-coordinate「babysit 做完、MR 全綠但邏輯表舊時推」）
 logic_report 'openspec/changes/eval-core/logic-map.md · 9f8e7d6'
 out="$(sgc)"; assert_eq "$out" "" "stop: 邏輯表舊照樣放行"
-assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
+assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
 logic_report '產表失敗：fetch 失敗'
-out="$(sgc)"; assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
+out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
 done_report
-out="$(sgc)"; assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
+out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
 logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'; rm "$C/logic-map.md"
-out="$(sgc)"; assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
+out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
 # 邏輯表對了，但 report.md 有 review 留給人決定、沒處理的項：推
 logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
 printf '\n## 四桶\n### Consider\n- a.ts:3 測試沒蓋到空字串\n' >> "$C/report.md"
-out="$(sgc)"; assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
+out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
 logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
 printf '\n## 四桶\n### Consider\n- x.py:3 使用者可能不接受 2 秒延遲\n' >> "$C/report.md"
-out="$(sgc)"; assert_grep '^agent prompt opsx-coordinator \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
+out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
 # 待修有項目：既有的檢查先擋下、叫 /apply，輪不到這裡推
 printf '\n## 四桶\n### 待修（範圍內）\n- a.ts:9 漏判 null · task R1.1\n' >> "$C/report.md"
 out="$(sgc)"; assert_eq "$(decision "$out")" block "stop: 待修有項目擋"; reason "$out" | grep -q '/opsx-workflow:apply' || fail "stop: 待修有項目要叫 /apply: $(reason "$out")"
 # Consider 每項行尾都標了接受或開卡：不推
 logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
 printf '\n## 四桶\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 接受\n- b.ts:1 不接受空 sha · 開卡 me-20261117-1500\n' >> "$C/report.md"
-out="$(sgc)"; assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: Consider 都處理過不推"
+out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: Consider 都處理過不推"
 rm -f "$C/logic-map.md"
 printf '' > "$OPSX_TEST_GLAB_JSON"
 out="$(sgc)"; assert_eq "$out" "" "stop: 查不到 MR 時有 babysit: 行照樣放行"
-assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: 查不到 MR 不推，紀錄寫查不到"
+assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: 查不到 MR 不推，紀錄寫查不到"
 # 升級前寫的快取沒有 stuck：分不出卡住沒有，當查不到
 OLD_CACHE="$OPSX_STATE_DIR/cache/mr-$(printf '%s' 'https://gitlab.example.com/a/b/-/merge_requests/212' | shasum | cut -c1-12).json"
 mkdir -p "$OPSX_STATE_DIR/cache"
 printf '{"url": "https://gitlab.example.com/a/b/-/merge_requests/212", "state": "pipeline:running", "head_sha": "abc123", "conditions": {"opened": true, "not_draft": true, "no_conflicts": true, "pipeline": false, "threads": true}, "blocked_on": "pipeline", "error": null, "created_at": null, "merged_at": null}\n' > "$OLD_CACHE"
 out="$(OPSX_MR_CACHE_TTL=600 sgc)"; assert_eq "$out" "" "stop: 舊快取放行"
-assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: 舊快取沒有 stuck 當查不到"
+assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: 舊快取沒有 stuck 當查不到"
 printf '{"url": "https://gitlab.example.com/a/b/-/merge_requests/212", "state": "conflicts", "head_sha": "abc123", "conditions": {"opened": true, "not_draft": true, "no_conflicts": false, "pipeline": true, "threads": true}, "blocked_on": "no_conflicts", "error": null, "created_at": null, "merged_at": null}\n' > "$OLD_CACHE"
 out="$(OPSX_MR_CACHE_TTL=600 sgc)"; assert_eq "$out" "" "stop: 舊快取有衝突放行"
-assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: 舊快取有衝突沒有 stuck 當查不到"
+assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: 舊快取有衝突沒有 stuck 當查不到"
 rm -f "$OLD_CACHE"
 # 合不了的一律只記不推：MR 卡住由 coordinate 送
 bs_push() { # <MR JSON> <原因> <說明>
   printf '%s' "$1" > "$OPSX_TEST_GLAB_JSON"; out="$(sgc)"; assert_eq "$out" "" "stop: $3 放行"
-  assert_not_grep '^agent prompt' "$CL"
+  assert_not_grep '^channel' "$CL"
   assert_eq "$(said 1)" "babysit 做完，MR 卡在$2" "stop: $3 記下原因"
 }
 bs_push "${OPEN_MR/\"success\"/\"canceled\"}" " canceled" "pipeline canceled"
@@ -1569,12 +1587,12 @@ printf '# report\n\n## MR\nhttps://github.com/a/b/pull/33 · opened 2026-11-10 �
 GH_PR='{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}]}'
 printf '%s' "$GH_PR" > "$OPSX_TEST_GH_JSON"
 out="$(sgc)"; assert_eq "$out" "" "stop: GitHub check 在跑放行"
-assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: GitHub check 在跑不推"
+assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: GitHub check 在跑不推"
 GH_RED="${GH_PR/\"IN_PROGRESS\",\"conclusion\":null/\"COMPLETED\",\"conclusion\":\"FAILURE\"}"
 printf '%s' "$GH_RED" > "$OPSX_TEST_GH_JSON"
-out="$(sgc)"; assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 做完，MR 卡在 CI 紅" "stop: GitHub check 跑完 FAILURE 記 CI 紅"
+out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 做完，MR 卡在 CI 紅" "stop: GitHub check 跑完 FAILURE 記 CI 紅"
 printf '%s' "${GH_PR/\"IN_PROGRESS\",\"conclusion\":null/\"COMPLETED\",\"conclusion\":\"CANCELLED\"}" > "$OPSX_TEST_GH_JSON"
-out="$(sgc)"; assert_not_grep '^agent prompt' "$CL"; assert_eq "$(said 1)" "babysit 做完，MR 卡在 canceled" "stop: GitHub check 被取消記 canceled"
+out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 做完，MR 卡在 canceled" "stop: GitHub check 被取消記 canceled"
 printf '%s' "$OPEN_MR" > "$OPSX_TEST_GLAB_JSON"; done_report
 # 沒有卡的 branch 不擋
 git -C "$R" checkout -q -b scratch-x; out="$(sg)"; assert_eq "$out" "" "stop: branch 對不到卡不擋"
@@ -1639,6 +1657,7 @@ kg() { decision "$(run_hook opsx-grant-gate.sh "$(j "$1" Bash "$(cmdj 'glab mr c
 r="$(rt "$KW")"
 case "$r" in "opsx："*"· eval-core"*) ;; *) fail "card: worktree 名是卡、branch 第二段不是 → 對到 worktree 的卡: $r" ;; esac
 case "$r" in *core-pr*) fail "card: 不該用 branch 第二段 core-pr: $r" ;; esac
+case "$r" in *分支推出*) fail "router: 分支卡不是卡時不警告: $r" ;; esac
 mkdir -p "$KW/hooks"
 r="$(rt "$KW/hooks")"; case "$r" in "opsx："*"· eval-core"*) ;; *) fail "card: cwd 在 worktree 子目錄: $r" ;; esac
 printf '{"Cards/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -1647,6 +1666,13 @@ git -C "$KW" checkout -q feat/other-card/mikaela
 printf '{"Cards/eval-core":{"mode":"autopilot","grants":[]},"Cards/other-card":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 # feature session 的形狀：worktree 名是一張卡，branch 已切到另一張卡
 r="$(rt "$KW")"; case "$r" in "opsx："*"· other-card"*) ;; *) fail "card: worktree 與 branch 指向不同卡 → 聽 branch: $r" ;; esac
+# status-router-check：router 在那一行加警告；commit 閘門擋下並寫兩個卡名
+case "$r" in *"分支推出 other-card"*"pane 的卡是 eval-core"*) ;; *) fail "router: 分支與 pane 的卡不同要警告: $r" ;; esac
+printf 'prs: []\n' > "$K/openspec/workplan.yaml"; printf '## 1. x\n\n- [x] 1.1 a\n' > "$K/openspec/changes/other-card/tasks.md"
+out="$(run_hook openspec-commit-gate.sh "$(j "$KW" Bash "$(cmdj 'git commit -m "feat: x"')")")"
+assert_eq "$(decision "$out")" deny "commit: 分支卡與 pane 卡不同要擋"
+reason "$out" | grep -q '分支推出 other-card，pane 的卡是 eval-core' || fail "commit: deny 要寫兩個卡名: $(reason "$out")"
+rm "$K/openspec/workplan.yaml" "$K/openspec/changes/other-card/tasks.md"
 assert_eq "$(kg "$KW")" deny "card: 授權閘門取兩張卡裡受管的那個（worktree autopilot、branch interactive）"
 printf '{"Cards/eval-core":{"mode":"interactive","grants":[]},"Cards/other-card":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 assert_eq "$(kg "$KW")" deny "card: 授權閘門取兩張卡裡受管的那個（worktree interactive、branch autopilot）"
@@ -1661,5 +1687,70 @@ r="$(rt "$K/.claude/worktrees/agent-x")"; case "$r" in *"$SUBNOTE"*) ;; *) fail 
 assert_eq "$(kg "$K/.claude/worktrees/agent-x")" deny "card: 子殼照主殼的 autopilot"
 git -C "$K" worktree add -q "$KW/.claude/worktrees/agent-y" -b feat/eval-core--api/nested
 r="$(rt "$KW/.claude/worktrees/agent-y")"; case "$r" in *"$SUBNOTE"*) ;; *) fail "card: 巢狀 subagent worktree 是子殼不是主殼: $r" ;; esac
+rm -f "$OPSX_STATE_DIR/dispatch.json"
+
+# --- vitest 排隊：OPSX_VITEST_QUEUE=1 的 session，allow 清單本來就放行的 vitest 指令改寫成 opsx vitest-queue ---
+vq() { printf '%s' "$(j "$R" Bash "{\"command\":$(printf '%s' "$2" | jq -Rs .),\"description\":\"d\",\"timeout\":5000}")" | OPSX_VITEST_QUEUE="$1" bash "$H/vitest-queue.sh"; }
+for c in 'pnpm vitest run' 'TEST_DATABASE_URL=x pnpm test' 'npx vitest run src/a.test.ts' 'pnpm test -- -t "name x"' 'pnpm test:ring0' 'pnpm test:merge-gate --x' 'TEST_DATABASE_URL=x pnpm test:ring3'; do
+  out="$(vq 1 "$c")" || fail "vitest-queue.sh 退出非零（${c}）"
+  assert_eq "$(printf '%s' "$out" | jq -r .hookSpecificOutput.permissionDecision)" allow "改寫要放行（${c}）"
+  new="$(printf '%s' "$out" | jq -r .hookSpecificOutput.updatedInput.command)"
+  case "$new" in "opsx vitest-queue "*) ;; *) fail "要包進 opsx vitest-queue（${c}）：$new" ;; esac
+  eval "set -- $new"; assert_eq "$#|$3" "3|$c" "包進去的指令要原樣、是一個參數（${c}）"
+  # 排隊等鎖加上跑測試常超過 Bash 預設的 2 分鐘：timeout 設到上限
+  assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.updatedInput | "\(.description) \(.timeout)"')" "d 600000" "description 留著、timeout 設成 600000（${c}）"
+done
+# 不是 vitest、或 allow 清單本來不放行的形狀（串接、其他前綴、--filter）照原樣跑；沒帶 env 的 session 一律不改
+for row in '1|pnpm typecheck' '1|pnpm test && curl x' '1|FOO=1 pnpm test' '1|pnpm --filter web test' '1|pnpm test; rm x' "1|pnpm test"$'\n'"rm x" '1|opsx vitest-queue x' '1|pnpm test:ring0 && rm x' '1|pnpm testfoo' '1|pnpm test:' '|pnpm vitest run' '0|pnpm vitest run'; do
+  out="$(vq "${row%%|*}" "${row#*|}")" || fail "vitest-queue.sh 退出非零（${row}）"
+  assert_eq "$out" "" "不改寫（${row}）"
+done
+# 第二支等第一支結束才跑，輸出說在等誰
+VQ="$FX/vq"; mkdir -p "$VQ"
+( OPSX_CARD=first-card opsx vitest-queue "touch $VQ/first.start; while [ ! -e $VQ/first.go ]; do sleep 0.1; done; touch $VQ/first.end" > /dev/null 2>&1 & )
+n=0; until [ -e "$VQ/first.start" ]; do n=$((n+1)); [ $n -lt 300 ] || fail "第一支 vitest 沒開始"; sleep 0.1; done
+( OPSX_CARD=second-card opsx vitest-queue "[ -e $VQ/first.end ] && touch $VQ/second.after || touch $VQ/second.before" > "$VQ/second.out" 2>&1 & )
+n=0; until grep -q '排隊等' "$VQ/second.out" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || fail "第二支要說在排隊：$(cat "$VQ/second.out")"; sleep 0.1; done
+assert_grep 'first-card' "$VQ/second.out"
+assert_no_file "$VQ/second.before"; assert_no_file "$VQ/second.after"
+touch "$VQ/first.go"
+n=0; until [ -e "$VQ/second.after" ] || [ -e "$VQ/second.before" ]; do n=$((n+1)); [ $n -lt 300 ] || fail "第二支沒跑"; sleep 0.1; done
+assert_file "$VQ/second.after"
+OPSX_CARD=q opsx vitest-queue 'exit 3'; assert_eq "$?" 3 "退出碼照被包的指令"
+
+# --- hook 起 python 的次數跟卡數無關：python 換成計數 shim，1／10／60 張卡（dispatch.json 同數 autopilot 條目）各量一次 ---
+HC="$(mk_repo Hcount)"; mk_change "$HC" hc; printf -- '- [x] 1.1 a\n' > "$HC/openspec/changes/hc/tasks.md"
+PY_REAL="$(cat "$OPSX_STATE_DIR/python")"; mkdir -p "$FX/countbin"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec %s "$@"\n' "$FX/py-count.log" "$PY_REAL" > "$FX/countbin/python3"; chmod +x "$FX/countbin/python3"
+hc_cards() { # <張數>：hc 之外再建 <張數 - 1> 張卡，dispatch.json 每張一筆 autopilot
+  local i entries='"Hcount/hc":{"mode":"autopilot","grants":[]}'
+  rm -rf "$HC/openspec/changes"/n*
+  for i in $(seq 2 "$1"); do
+    mkdir -p "$HC/openspec/changes/n$i"; printf 'schema: opsx\ncreated: 2026-11-05\n' > "$HC/openspec/changes/n$i/.openspec.yaml"
+    printf -- '- [ ] 1.1 a\n' > "$HC/openspec/changes/n$i/tasks.md"
+    entries="$entries,\"Hcount/n$i\":{\"mode\":\"autopilot\",\"grants\":[],\"pane\":\"w1:p$i\"}"
+  done
+  printf '{%s}' "$entries" > "$OPSX_STATE_DIR/dispatch.json"
+}
+hc_count() { # <hook…> 跟著 stdin 的輸入：印這幾支 hook 各處理一次起了幾次 python
+  local in h; in="$(cat)"; : > "$FX/py-count.log"
+  printf '%s\n' "$FX/countbin/python3" > "$OPSX_STATE_DIR/python"
+  for h in "$@"; do printf '%s' "$in" | PATH="$FX/countbin:$PATH" bash "$H/$h" > /dev/null 2>&1; done
+  printf '%s\n' "$PY_REAL" > "$OPSX_STATE_DIR/python"
+  wc -l < "$FX/py-count.log" | tr -d ' '
+}
+BASH_HOOKS=(security-guard.sh openspec-commit-gate.sh mr-format-gate.sh opsx-grant-gate.sh vitest-queue.sh)
+hc_all() { # 印 router、Bash 閘門、Stop gate 三個數字；Stop gate 連續停住的計數每次歸零，量的才是同一個情況
+  rm -rf "$OPSX_STATE_DIR/stop-chain" "$OPSX_STATE_DIR/stop-said" "$HC/openspec/changes/hc/gates.md"
+  printf '%s %s %s' "$(j "$HC" "" '{}' "hi" | hc_count openspec-router.sh)" \
+    "$(j "$HC" Bash "$(cmdj 'git status')" "" PreToolUse | hc_count "${BASH_HOOKS[@]}")" \
+    "$(printf '{"cwd":"%s","stop_hook_active":false}' "$HC" | hc_count openspec-stop-gate.sh)"
+}
+hc_cards 10; base="$(hc_all)"
+hc_cards 60; assert_eq "$(hc_all)" "$base" "60 張卡時 router／Bash 閘門／Stop gate 起 python 的次數要跟 10 張相同；Stop gate 最後一次起的：$(cut -c1-200 "$FX/py-count.log")"
+hc_cards 1; assert_eq "$(hc_all | cut -d' ' -f2)" "$(printf '%s' "$base" | cut -d' ' -f2)" "1 張卡時 Bash 閘門起 python 的次數要跟 10 張相同"
+hc_cards 60
+out="$(run_hook opsx-grant-gate.sh "$(j "$HC" Bash "$(cmdj 'glab mr merge 12')")")"
+assert_eq "$(decision "$out")" deny "60 張卡時 merge 照樣 deny"; reason "$out" | grep -qF '第三級' || fail "60 張卡時 merge 的原因要含第三級: $(reason "$out")"
 rm -f "$OPSX_STATE_DIR/dispatch.json"
 echo ok

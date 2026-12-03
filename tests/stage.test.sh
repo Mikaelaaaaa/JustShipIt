@@ -40,8 +40,8 @@ card review-green perf; tasks_done review-green; tests_is review-green green
 card pr-ready dev; tasks_done pr-ready; printf '# report\n沒有 MR\n' > "$C/pr-ready/report.md"
 card pr-notasks dev; printf '# report\n' > "$C/pr-notasks/report.md"
 card apply-back dev; tasks_open apply-back; printf '# report\n' > "$C/apply-back/report.md"
-card babysit-gl dev; tasks_open babysit-gl; printf '# report\n\nMR: https://gitlab.example.com/g/p/-/merge_requests/42 (draft)\n' > "$C/babysit-gl/report.md"
-card babysit-gh chore; printf 'see (https://github.com/o/r/pull/7) and https://github.com/o/r/pull/8\nhttps://github.com/o/r/pull/9\n' > "$C/babysit-gh/report.md"
+card babysit-gl dev; tasks_open babysit-gl; printf '# report\n\n## MR\nMR: https://gitlab.example.com/g/p/-/merge_requests/42 (draft)\n' > "$C/babysit-gl/report.md"
+card babysit-gh chore; printf '## MR\nsee (https://github.com/o/r/pull/7) and https://github.com/o/r/pull/8\nhttps://github.com/o/r/pull/9\n' > "$C/babysit-gh/report.md"
 card archive-pr dev; tasks_open archive-pr
 card archive-child dev
 card notmerged dev; tasks_open notmerged
@@ -176,12 +176,26 @@ assert_bytes 'https://github.com/o/r/pull/7\n' st_mr_url "$C/babysit-gh"
 assert_bytes '' st_mr_url "$C/pr-ready"
 assert_bytes '' st_mr_url "$C/no-yaml"
 M="$FX/mr"; mkdir -p "$M"
-printf 'x https://h/merge_requests/1/pull/2 y\n' > "$M/report.md"
+printf '## MR\nx https://h/merge_requests/1/pull/2 y\n' > "$M/report.md"
 assert_bytes 'https://h/merge_requests/1/pull/2\n' st_mr_url "$M"
-printf 'no\r\nhttp://a.b/c/pull/33\r\n' > "$M/report.md"
+printf '## MR\r\nno\r\nhttp://a.b/c/pull/33\r\n' > "$M/report.md"
 assert_bytes 'http://a.b/c/pull/33\n' st_mr_url "$M"
-printf 'https://a/pull/x\nhttps://b/pull/4' > "$M/report.md"
+printf '## MR\nhttps://a/pull/x\nhttps://b/pull/4' > "$M/report.md"
 assert_bytes 'https://b/pull/4\n' st_mr_url "$M"
+# 標題行尾端有空白或 tab 照樣認得
+printf '# r\n\n## MR \t\nhttps://g/a/-/merge_requests/8\n' > "$M/report.md"
+assert_bytes 'https://g/a/-/merge_requests/8\n' st_mr_url "$M"
+printf '# r\n\n## MRX\nhttps://g/a/-/merge_requests/9\n' > "$M/report.md"
+assert_bytes '' st_mr_url "$M"
+# 只取 ## MR 段的第一個 MR 網址（Scenario Outline）
+printf '# r\n\n## MR\nhttps://g/a/-/merge_requests/7\n' > "$M/report.md"
+assert_bytes 'https://g/a/-/merge_requests/7\n' st_mr_url "$M"
+printf '# r\n\n## Consider\n- 見 https://g/a/-/merge_requests/3\n\n## MR\nhttps://g/a/-/merge_requests/7\n' > "$M/report.md"
+assert_bytes 'https://g/a/-/merge_requests/7\n' st_mr_url "$M"
+printf '# r\n\n## Consider\n- 見 https://g/a/-/merge_requests/3\n' > "$M/report.md"
+assert_bytes '' st_mr_url "$M"
+printf '# r\n\n## MR\n還沒開\n\n## Notes\nhttps://github.com/o/r/pull/9\n' > "$M/report.md"
+assert_bytes '' st_mr_url "$M"
 # bin/opsx 是 set -e：helper 直接呼叫（不在 $() 或條件裡）也不能讓呼叫端結束
 for f in st_mr_url st_card_kind st_split_into; do
   assert_eq "$(set -e; source "$OPSX_ROOT/bin/lib/stage.sh"; "$f" "$C/babysit-gl" >/dev/null; "$f" "$C/no-yaml" >/dev/null; echo after)" after "$f 在 set -e 下"
@@ -375,4 +389,12 @@ assert_bytes '2' st_open_gates_blocking "$DG"
 # 只擋 apply 的那題答完了：有 tasks.md 也不算
 printf '## install-deps\ntype: decision\nstatus: answered\nblocks-from: apply\n' > "$DG/gates.md"
 assert_bytes '0' st_open_gates "$DG"
+# gates.md 切在多位元組字中間：UTF-8 locale 下也照常計數、結束碼 0
+DU="$FX/utf8-card"; mkdir -p "$DU"
+printf '## g1\ntype: decision\nstatus: open\n問題: 選哪個\xe4\xbd' > "$DU/gates.md"
+got="$(LC_ALL=en_US.UTF-8 bash_fn st_gates_file_count "$DU/gates.md" all)"; assert_eq "$?" 0 "切半的字不讓計數失敗"
+assert_eq "$got" 1 "切半的字照常計 1 題"
+# 完整的 gates.md 計數不變：問接站的那題不算 blocking
+printf '## g1\ntype: decision\nstatus: open\n問題: 選哪個？\n\n## g2\ntype: decision\nstatus: open\n問題: 要不要接 /apply？\n' > "$DU/gates.md"
+assert_eq "$(LC_ALL=en_US.UTF-8 bash_fn st_gates_file_count "$DU/gates.md" blocking)" 1 "問接站的那題不算"
 echo "ok stage"

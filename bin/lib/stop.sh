@@ -31,7 +31,7 @@ opsx_stop() {
     else say "stop: 送不到 ${name}，$slug 照樣標 stopped；它的 subagent 可能還在跑，到 pane $pane 看"; fi
   else
     if [ -n "$pid" ]; then
-      local state=0; drive_pid_state "$pid" "$slug" || state=$?
+      local state=0; drive_pid_state "$pid" "$repo" "$slug" || state=$?
       case "$state" in
         0) kill "$pid" 2>/dev/null || true; say "stop: drive pid $pid 已 kill" ;;
         2) say "stop: pid $pid 還活著但不是 $slug 的 drive（${DRIVE_PID_CMD}），不 kill" ;;
@@ -66,22 +66,39 @@ PY
 }
 
 # opsx stop --board：關看板 server（open-board.sh 起的，pid 在 board-<port>.pid，port 取 OPSX_BOARD_PORT，預設 8791）。
-# 只在本 port 的 healthz 回的 pid 等於 pid 檔時才 kill，pid 被別的程式重用時不殺；判讀跟 open-board 共用 health.py。
-# 舊版的單一 board.pid 沒有 port 可驗，只刪檔。
+# kill 的是本 port 的 healthz 回的 pid，而且 token 指紋對上本 state 目錄的 board-token，跟 open-board 同一規則；
+# pid 檔那支只在它就是 healthz 回的那支時才被殺，被別的程式重用時不殺。
+# 判讀跟 open-board 共用 health.py。舊版的單一 board.pid 沒有 port 可驗，只刪檔。
 stop_board() {
-  local port="${OPSX_BOARD_PORT:-8791}" pidfile legacy="$OPSX_STATE_DIR/board.pid" pid health
+  local port="${OPSX_BOARD_PORT:-8791}" pidfile legacy="$OPSX_STATE_DIR/board.pid" pid="" health err tokf="$OPSX_STATE_DIR/board-token"
   pidfile="$OPSX_STATE_DIR/board-${port}.pid"
-  [ -f "$pidfile" ] || [ -f "$legacy" ] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
-  if [ -f "$pidfile" ]; then
-    pid="$(cat "$pidfile")"
+  # 跟 open-board 的 alive 一樣比 token 指紋：同 port 上別的 state 目錄起的看板不是我們的
+  if [ -s "$tokf" ]; then
+    health="$("$OPSX_PY" -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port}/healthz" "$tokf")"
+  else
     health="$("$OPSX_PY" -I "$OPSX_ROOT/herdr-board/scripts/health.py" "http://127.0.0.1:${port}/healthz")"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && [ "$health" = "$pid" ]; then
-      kill "$pid" && say "stop --board: server pid ${pid} 已 kill（${pidfile##*/}）"; rm -f "$pidfile"
-    elif [ "$health" = noanswer ]; then
+    [[ ! "$health" =~ ^[0-9]+$ ]] || health=token-mismatch
+  fi
+  [ -f "$pidfile" ] || [ -f "$legacy" ] || [[ "$health" =~ ^[0-9]+$ ]] || [ "$health" = token-mismatch ] || { say "stop --board: 沒有 ${pidfile}，server 沒在跑"; return 0; }
+  [ ! -f "$pidfile" ] || pid="$(cat "$pidfile")"
+  if [ "$health" = token-mismatch ]; then
+    say "stop --board: port ${port} 上的看板 server 不是這個 state 目錄起的（token 指紋對不上 ${tokf}），沒有 kill"
+    [ ! -f "$pidfile" ] || { rm -f "$pidfile"; say "stop --board: 只清 ${pidfile##*/}"; }
+  elif [[ "$health" =~ ^[0-9]+$ ]]; then
+    [ -z "$pid" ] || [ "$pid" = "$health" ] || say "stop --board: pid 檔的 ${pid} 不是本 port 的看板 server，沒有 kill 它"
+    # kill 失敗時分兩種：已經不在（kill 之前自己結束）照樣清 pid 檔；還在（沒有權限）留著 pid 檔，之後還找得到它
+    if err="$(kill "$health" 2>&1)"; then say "stop --board: 看板 server pid ${health} 已 kill（${pidfile##*/}）"
+    else
+      case "$err" in
+        *"No such process"*) say "stop --board: 看板 server pid ${health} 在 kill 之前已經結束" ;;
+        *) warn "stop --board: kill pid ${health} 失敗（${err}），pid 檔留著（${pidfile##*/}）"; return 1 ;;
+      esac
+    fi
+    rm -f "$pidfile"
+  elif [ -f "$pidfile" ]; then
+    if [ "$health" = noanswer ]; then
       # 可能是卡住的自家 server：pid 檔留著，之後還找得到它
       say "stop --board: healthz 沒回應，沒有 kill pid ${pid}，pid 檔留著（${pidfile##*/}）"
-    elif [[ "$health" =~ ^[0-9]+$ ]]; then
-      say "stop --board: port 上的看板 server 是 pid ${health}，不是 pid 檔的 ${pid:-?}，沒有 kill，只清 ${pidfile##*/}"; rm -f "$pidfile"
     elif [ "$health" = legacy ]; then
       say "stop --board: port ${port} 上是不回 pid 的舊版 opsx server，沒有 kill，要停它：kill \$(lsof -tiTCP:${port} -sTCP:LISTEN)；只清 ${pidfile##*/}"; rm -f "$pidfile"
     else

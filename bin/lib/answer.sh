@@ -2,7 +2,8 @@
 # opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
 # --by coordinator：協調者照建議代答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
-# 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。卡沒派出就不送，agent 派出時會讀 gates.md。
+# 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
+# claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
 # --sub：gates.md 與 decisions.tsv 換成 changes/<slug>/subs/<子>/ 的；子 change 跑在主 change 的 session、不在 dispatch.json，
 # 所以授權、派出判斷與送話對象都照主 change，送話一律帶 [<slug>/<子>] 讓 session 轉給對的 subagent。
 # 看板的「回它」按鈕背後就是這支；終端機打也一樣。specs/board-actions/spec.md、要求檔 §3.6 授權三級。
@@ -37,7 +38,7 @@ opsx_answer() {
     [ -d "$d" ] || die "answer: $slug 底下沒有子 change：$d"
   fi
   [ -f "$d/gates.md" ] || die "answer: $slug${sub:+/$sub} 沒有 gates.md，沒有 gate 可回"
-  refuse_if_handed "$repo" "$slug" answer
+  local handed; handed="$(card_handed "$repo" "$slug")" || die "answer: 讀不懂 dispatch.json"
   mkdir -p "$OPSX_STATE_DIR"
 
   # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2；成功印 "dispatched" 或 "undispatched"
@@ -133,14 +134,24 @@ if idx + 1 < len(parts): sec2 += "\n"
 parts[idx] = sec2
 safefile.write_atomic(gates_path, "".join(parts))
 
-print("dispatched" if dispatched else "undispatched")
+# push／mr 的卡層授權要 settings 的 sandbox 區塊放行 remote 主機，跑中的 pane 讀不到新 settings，要 relaunch（D35）；
+# settings 只有 claude 讀
+relaunch = dispatched and grant in ("card", "this") and action in ("push", "mr") and dispatch[key].get("agent") == "claude"
+print(("dispatched" if dispatched else "undispatched") + (" relaunch" if relaunch else ""))
 PY
 )" || exit 2
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
   elif [ -n "$by" ]; then log_row "$d" 協調者 已決定 "自動採用：$answer" "$gate"
   else log_row "$d" 你 已決定 "$answer" "$gate"; fi
 
-  if [ "$result" = dispatched ]; then
+  if [ -n "$handed" ]; then
+    # pane 已歸子卡，送話會打到子卡的 agent
+    say "已寫入，$slug 的 pane 已歸 ${handed#*$'\t'}，沒有送進 agent"
+  elif [ "${result%% *}" = dispatched ]; then
+    if [ "$result" = "dispatched relaunch" ]; then
+      bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" \
+        || die "answer: 授權已寫，但 relaunch 失敗，pane 讀不到新的 sandbox 設定；pane 停下後跑 opsx relaunch $slug --repo $top"
+    fi
     local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
     local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
     runtime_prompt "$repo/$slug" "$prefix$answer" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"

@@ -29,6 +29,11 @@ opsx_drive() {
   fi
   drive_register "$repo/$slug" || exit 2
   trap "drive_unregister $(printf '%q' "$repo/$slug")" EXIT   # 展開在設 trap 時：EXIT 跑時 local 已經沒了
+  # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。
+  # 等待都經 drive_bg 背景跑再 wait，trap 才不用等前景子程序結束；結束前把那個子程序一起停掉
+  DRIVE_CHILD=""
+  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 143' TERM
+  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 130' INT
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
   DRIVE_REPO="$repo"
   # 刻意收工時設成原因，drive_unregister 寫進 dispatch.json 的 drive_ended，協調者看到就不補 drive；pane 沒了、跑滿這類沒寫的結束照補
@@ -48,7 +53,7 @@ opsx_drive() {
     fi
     # 啟動時目錄在，所以現在不在只會是歸檔或被刪；stage_of 分不出這兩種和「還沒建殼」，不能靠它。放在 settle 之後：agent 跑 /archive 的那一輪也要看得到
     if [ ! -d "$d" ]; then
-      if compgen -G "$top/openspec/changes/archive/????-??-??-$slug" >/dev/null; then say "drive: $slug 已歸檔，結束"
+      if card_archived "$top" "$slug"; then say "drive: $slug 已歸檔，結束"
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
       DRIVE_ENDED="卡目錄不在"; return 0
     fi
@@ -90,21 +95,29 @@ opsx_drive() {
       split)
         say "drive: $slug 已拆成別的卡，結束"; DRIVE_ENDED="已拆卡"; return 0 ;;
       babysit)
-        local mr; mr="$(OPSX_MR_CACHE_TTL=0 mr_state "$d")"   # 剛 /babysit 過，要看新值，不吃看板的 60 秒快取
+        local mrj mr blocker
+        mrj="$(OPSX_MR_CACHE_TTL=0 mr_json "$d")"   # 剛 /babysit 過，要看新值，不吃看板的 60 秒快取
+        mr="$(printf '%s' "$mrj" | "$OPSX_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
         case "$mr" in
-          ready) say "drive: $slug MR 五條件全綠，可以合併，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "可以合併"; DRIVE_ENDED="可以合併"; coordinate_kick "$slug"; return 0 ;;
-          none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; sleep "$poll"; settled=0 ;;
+          ready)
+            # 跟看板的「可以合併」同一套判斷：卡還有擋的條件就寫第一個，不寫可以合併；查本身失敗時不當成沒擋
+            blocker="$(printf '%s' "$mrj" | mr_card_blocker "$d" "$slug")" || blocker="查不到擋的條件"
+            say "drive: $slug MR 五條件全綠，${blocker:-可以合併}，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "${blocker:-可以合併}"
+            DRIVE_ENDED="${blocker:-可以合併}"; coordinate_kick "$slug"; return 0 ;;
+          none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; drive_sleep "$poll"; settled=0 ;;
           *)     say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
-             if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then sleep "$poll"; fi
+             if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then drive_sleep "$poll"; fi
              settled=0 ;;
         esac ;;
       explore|grill|propose|apply|review|pr|archive)
         # 上一輪送出後 pane 有背景工作：不重送。指紋動了就照常往下；還在跑就再等；不跑了指紋仍沒動才算卡住
         if [ -n "$bg_fp" ]; then
           if [ "$(stage_fingerprint "$top" "$slug")" != "$bg_fp" ]; then bg_fp=""
+          elif [ -n "$(pane_dialog "$repo" "$slug")" ]; then
+            bg_fp=""; write_stuck_gate "$d" "$stage" "$repo" "$slug"; coordinate_kick "$slug"; continue
           elif [ "$(pane_state "$repo" "$slug")" = busy ]; then
-            say "drive: $slug 的 pane 還有背景工作或 subagent 在跑，不重送 /opsx-workflow:${stage}，等 $poll 秒"; sleep "$poll"; settled=0; continue
+            say "drive: $slug 的 pane 還有背景工作或 subagent 在跑，不重送 /opsx-workflow:${stage}，等 $poll 秒"; drive_sleep "$poll"; settled=0; continue
           else
             if drive_args_lost "$repo" "$slug"; then return 0; fi
             bg_fp=""; write_stuck_gate "$d" "$stage" "$repo" "$slug"; say "drive: $slug 背景工作結束後階段還是沒動，寫了 gate 等人"
@@ -116,7 +129,7 @@ opsx_drive() {
         if [ "$stage" = "$last_stage" ]; then
           gap=$((poll - ($(date +%s) - last_at)))
           # 睡醒後 agent 的 turn 可能還在跑、階段、gate、歸檔也可能變了：重等 agent 閒下來，回迴圈頂端重算，不送睡前算的站
-          if [ "$gap" -gt 0 ]; then sleep "$gap"; last_at=$(($(date +%s) - poll)); settled=0; continue; fi
+          if [ "$gap" -gt 0 ]; then drive_sleep "$gap"; last_at=$(($(date +%s) - poll)); settled=0; continue; fi
         fi
         say "drive: $slug → /opsx-workflow:$stage"
         local before sent_at; before="$(stage_fingerprint "$top" "$slug")"; sent_at="$(date +%s)"
@@ -125,17 +138,20 @@ opsx_drive() {
         if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then last_stage="$stage"; last_at="$sent_at"; fi
         [ "$HERDR_STEP_OK" = 1 ] || continue   # 沒送進去的不驗、不算一次送出（herdr_step 已經退避過）
         if [ "$(stage_fingerprint "$top" "$slug")" != "$before" ]; then backoff=0
+        elif [ -n "$(pane_dialog "$repo" "$slug")" ]; then
+          # 對話框裡的 diff 或指令會帶 API 錯誤、still running 這類字樣，先判對話框，不當成錯誤退避或背景工作
+          write_stuck_gate "$d" "$stage" "$repo" "$slug"; coordinate_kick "$slug"
         else
           case "$(pane_state "$repo" "$slug")" in
             error)
               # shortcut: [已評估] 沒有 usage-limit-pause 的重置時間，從 poll 秒起每次翻倍、上限 3600 秒；有那張卡之後改等重置時間
               if [ "$backoff" -eq 0 ]; then backoff="$poll"; else backoff=$((backoff * 2 > 3600 ? 3600 : backoff * 2)); fi
               say "drive: $slug 送了 /opsx-workflow:$stage 之後 agent 立刻失敗（pane 尾巴有 API 錯誤），不重送、不寫 gate，退避 $backoff 秒"
-              sleep "$backoff"; settled=0 ;;
+              drive_sleep "$backoff"; settled=0 ;;
             busy)
               bg_fp="$before"
               say "drive: $slug 送了 /opsx-workflow:$stage 之後階段沒動，但 pane 有背景工作或 subagent 在跑，不寫 gate、不重送，等 $poll 秒"
-              sleep "$poll"; settled=0 ;;
+              drive_sleep "$poll"; settled=0 ;;
             *)
               if drive_args_lost "$repo" "$slug"; then return 0; fi
               write_stuck_gate "$d" "$stage" "$repo" "$slug"; say "drive: $slug 送了 /opsx-workflow:$stage 之後階段沒動，寫了 gate 等人"
@@ -148,13 +164,28 @@ opsx_drive() {
   say "drive: 跑滿 $max 輪，結束"
 }
 
+# 在背景跑一個指令再 wait：前景子程序跑著時 bash 要等它結束才執行 TERM 的 trap，wait 則會被打斷。stdout 丟掉，stderr 寫進 <檔>
+drive_bg() { # <stderr 檔> <指令…>
+  local errf="$1" rc=0; shift
+  "$@" 2>"$errf" >/dev/null & DRIVE_CHILD=$!
+  wait "$DRIVE_CHILD" || rc=$?
+  DRIVE_CHILD=""
+  return "$rc"
+}
+drive_sleep() { # <秒>
+  drive_bg /dev/null sleep "$1"
+}
+
 # 跑一個 runtime 呼叫（stderr 就是 herdr 的）。回 1 表示 pane 沒了、drive 該結束；其他情況回 0，HERDR_STEP_OK 說這次呼叫本身成不成功。
 # 錯誤一律先等過再回，迴圈才不會在同一個錯誤上空轉。
 # 睡過就把呼叫者 opsx_drive 的 local settled 設回 0（bash 動態作用域，跟讀 $poll 一樣）：睡的時候 agent 可能起了新 turn，回迴圈頂端要重等。
 herdr_step() { # <slug> <runtime 函式> <參數…>
-  local slug="$1" err code; shift
+  local slug="$1" err code errf rc=0; shift
   HERDR_STEP_OK=0; HERDR_STEP_TIMEOUT=0
-  if err="$("$@" 2>&1 >/dev/null)"; then HERDR_STEP_OK=1; return 0; fi
+  errf="$(mktemp "${TMPDIR:-/tmp}/drive-herdr.XXXXXX")"
+  drive_bg "$errf" "$@" || rc=$?
+  err="$(cat "$errf")"; rm -f "$errf"
+  if [ "$rc" = 0 ]; then HERDR_STEP_OK=1; return 0; fi
   code="$(printf '%s' "$err" | jq -r '.error.code // empty' 2>/dev/null || true)"
   case "$code" in
     timeout)
@@ -170,14 +201,14 @@ herdr_step() { # <slug> <runtime 函式> <參數…>
     agent_blocked)
       say "drive: $slug 在終端機等待輸入，等人在 pane 處理完"
       coordinate_kick "$slug"
-      runtime_wait "$DRIVE_REPO/$slug" --until working >/dev/null 2>&1 && runtime_wait "$DRIVE_REPO/$slug" >/dev/null 2>&1 || { sleep "$poll"; settled=0; }
+      drive_bg /dev/null runtime_wait "$DRIVE_REPO/$slug" --until working && drive_bg /dev/null runtime_wait "$DRIVE_REPO/$slug" || { drive_sleep "$poll"; settled=0; }
       return 0 ;;
     *)
       # relaunch 讓 claude /exit 的空窗：結束，relaunch 結束時會起新的 drive，不睡完再送階段指令
       if [ "$code" = agent_not_running ] && drive_relaunching "$DRIVE_REPO" "$slug"; then
         say "drive: $slug 的 claude 在 relaunch 空窗（agent_not_running，relaunching_at 未過期），結束，relaunch 會起新的 drive"; return 1
       fi
-      say "drive: $1 回 ${code:-$err}，等 $poll 秒"; sleep "$poll"; settled=0; return 0 ;;
+      say "drive: $1 回 ${code:-$err}，等 $poll 秒"; drive_sleep "$poll"; settled=0; return 0 ;;
   esac
 }
 
@@ -211,6 +242,9 @@ pane_lines() { # <repo> <slug>：pane 最後 20 行原文；pane 讀不到印空
 }
 pane_tail() { # <repo> <slug>：pane 最後 20 行壓成一行；pane 讀不到印空
   pane_lines "$1" "$2" | tr '\n' ' '
+}
+pane_dialog() { # <repo> <slug>：pane 停在的對話框種類（信任、權限），不是對話框印空
+  dialog_kind "$(pane_lines "$1" "$2")"
 }
 pane_state() { # <repo> <slug>：pane 尾巴是 API 錯誤（error）、有背景工作或 subagent 在跑（busy），或都不是（idle）
   # shortcut: [已評估] busy 只認 inbox 證據裡見過的兩種畫面，沒在真 pane 上校正過，漏掉的樣式會退回開 gate，有需要再補
@@ -296,8 +330,11 @@ def put(d):
         return
     other = card.get("drive_pid")
     # 舊 pid 被別的程序用了就覆寫；讀不到命令列時分不出來，當成還有一支在跑
-    if other and other != me and drivepid.state(other, key.split("/", 1)[1])[0] in (drivepid.MINE, drivepid.UNKNOWN):
+    st = drivepid.state(other, *key.split("/", 1))[0] if other and other != me else None
+    if st == drivepid.MINE:
         sys.exit("drive: %s 已經有一支 drive 在跑（pid %d）。要換就先 kill %d 或 opsx stop" % (key, other, other))
+    if st == drivepid.UNKNOWN:
+        sys.exit("drive: %s 的 drive_pid %d 還活著，但讀不到它的命令列，分不出是不是這張卡的 drive。要換就先 opsx stop" % (key, other))
     card["drive_pid"] = me
     card.pop("drive_ended", None)
     if card.get("mode") == "drive":

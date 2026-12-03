@@ -44,16 +44,22 @@ has_commit "$(printf 'x=$((1)); cat <<EOF\ngit commit -m x\nEOF')" && fail "算�
 has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail "引號內的 << 之後的真 heredoc 本體要去掉"
 # --- R1.1：$'…\'…' 裡的 \' 是字面引號，<<EOF 還在字串裡，後一行的 commit 仍在骨架 ---
 has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
-# --- R1.1：一串沒有結尾的 <<a 不能讓骨架變慢（hook 逾時等於放行）---
-big="$(perl -e 'print "git commit -m x; :\n", "<<a\n" x 8000')"   # 換行讓每個開頭都走到 code_mask 查表
-t0=$SECONDS; skel "$big" >/dev/null; elapsed=$((SECONDS - t0))
-[ "$elapsed" -le 3 ] || fail "32KB 的一串 <<a 骨架花了 ${elapsed} 秒（要線性）"
-has_commit "$big" || fail "那串 <<a 之前的 git commit 不能不見"
-# 一串沒結尾的 "$( 也要線性；有結尾的雙引號字串照舊換成空字串
-big="$(perl -e 'print "git commit -m x; ", q{"$(} x 10900')"
-t0=$SECONDS; skel "$big" >/dev/null 2>&1; elapsed=$((SECONDS - t0))
-[ "$elapsed" -le 3 ] || fail "32KB 的一串沒結尾 \"\$( 骨架花了 ${elapsed} 秒（要線性）"
-has_commit "$big" 2>/dev/null || fail "那串 \"\$( 之前的 git commit 不能不見"
+# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：每個 CPU 都忙的時候，2n 的最短耗時 < n 的 3 倍 + 0.2 秒 ---
+# 比例斷言不看絕對秒數，機器忙不忙都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
+burners=()
+cpus="$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
+for _ in $(seq "$cpus"); do yes > /dev/null 2>&1 & burners+=("$!"); done
+for kind in heredoc dollar arith distinct; do
+  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || { kill "${burners[@]}"; fail "skeleton-ratio.pl ${kind} 沒跑完"; }
+  case "$got" in
+    *" ok both") ;;
+    *) kill "${burners[@]}"; fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
+  esac
+done
+kill "${burners[@]}"
+# 前面 4000 個沒結尾的 <<a 之後，真的 heredoc 本體照舊去掉
+big="$(perl -e 'print "<<a\n" x 4000, "cat <<EOF\ngit commit -m x\nEOF"')"
+has_commit "$big" && fail "4000 個沒結尾的 <<a 之後，真 heredoc 的本體要去掉"
 has_commit 'echo "git commit -m x"' && fail "有結尾的雙引號字串要換成空字串：$(skel 'echo "git commit -m x"')"
 
 # --- R1.2：指令位置的 \<字母> 還原，含 ; && 之後與絕對路徑的 git；參數位置的路徑字保留跳脫 ---
@@ -89,9 +95,21 @@ has_commit $'# it\'s\necho \'x \' ; git commit -m x ; echo \' y\'' || fail "註�
 has_commit $'echo "$(echo "$(echo "$(bash -c x\'; g\\it commit -m x\')")")"' || fail "第 3 層緊貼字片段的 g\\it：$(skel $'echo "$(echo "$(echo "$(bash -c x\'; g\\it commit -m x\')")")"')"
 # $$ 後面的 ' 是一般單引號
 has_commit $'echo $$\'\\\' ; g\\it commit -m x ; echo \'y\'' || fail "\$\$' 被當成 \$'…'：$(skel $'echo $$\'\\\' ; g\\it commit -m x ; echo \'y\'')"
-# (( 之後一行很多 << 也要線性
-big="$(perl -e 'print "git commit -m x; (( ", "<<a" x 10900, "\n"')"
-t0=$SECONDS; skel "$big" >/dev/null; elapsed=$((SECONDS - t0))
-[ "$elapsed" -le 3 ] || fail "(( 之後 10900 個 <<a 骨架花了 ${elapsed} 秒（要線性）"
-has_commit "$big" || fail "(( 之後那串 <<a 之前的 git commit 不能不見"
+
+# --- 註解裡的撇號不開單引號，註解之後的 commit 留在骨架 ---
+has_commit $'# a \'b\ngit commit -m \'x\'' || fail "註解撇號之後的 commit：$(skel $'# a \'b\ngit commit -m \'x\'')"
+has_commit $'true # it\'s\ngit commit -m \'x\'' || fail "行尾註解撇號之後的 commit：$(skel $'true # it\'s\ngit commit -m \'x\'')"
+has_commit $'#\'b\ngit commit -m \'x\'' || fail "緊接在 # 後的撇號之後的 commit：$(skel $'#\'b\ngit commit -m \'x\'')"
+has_commit $'echo "a" # x \'y\ngit commit -m \'z\'' || fail "雙引號字串後的註解撇號之後的 commit：$(skel $'echo "a" # x \'y\ngit commit -m \'z\'')"
+
+# --- \<字母> 不管前綴一律還原；只有 commit 閘門讀的目錄保留跳脫 ---
+for c in 'FOO=1 /usr/bin/g\it commit -m x' 'sudo /usr/bin/g\it commit -m x' 'nohup /usr/bin/g\it commit -m x' 'env -i /usr/bin/g\it commit -m x' \
+  'timeout 5 /usr/bin/g\it commit -m x' 'if true; then /usr/bin/g\it commit -m x; fi' 'echo x | xargs /usr/bin/g\it commit -m'; do
+  has_commit "$c" || fail "前綴之後的 g\\it 要還原（${c}）：$(skel "$c")"
+done
+for row in 'git -C /tmp/a\b commit -m x|/tmp/a\b' 'cd /tmp/a\b && git commit -m x|/tmp/a\b' 'git --git-dir=/tmp/a\b/.git commit -m x|/tmp/a\b/.git' \
+  'git -C /tmp/env\b commit -m x|/tmp/env\b' 'pushd /tmp/a\b && git commit -m x|/tmp/a\b' 'cd -P /tmp/a\b && git commit -m x|/tmp/a\b' \
+  'git --work-tree /tmp/a\b commit -m x|/tmp/a\b'; do
+  case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "讀目錄的位置要保留跳脫（${row%|*}）：$(skel "${row%|*}")" ;; esac
+done
 echo "cmd-skeleton ok"

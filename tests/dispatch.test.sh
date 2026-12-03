@@ -49,11 +49,15 @@ out="$(OPSX_DRIVE_MAX=1 OPSX_TEST_ON_WAIT="$FX/snap-wait.sh" opsx dispatch retry
 assert_eq "$rc" 0 "dispatch rc: $out"
 case "$out" in *還沒信任*) ;; *) fail "沒信任過的 repo，dispatch 要警告：$out" ;; esac   # fixture 沒有 .claude.json
 wait_drive Acmecorp-CS retry-backoff   # autopilot 一律起 drive
+# 起 drive 走 opsx drive --bg：印的是 --bg 那行，log 路徑同一個
+echo "$out" | grep "在背景跑起來了" | grep -qF "$OPSX_STATE_DIR/drive-Acmecorp-CS-retry-backoff.log" || fail "dispatch 要經 opsx drive --bg 起 drive：$out"
 # 這一輪送了 propose 但 fixture 的階段不會動，drive 寫 gate 後 kick 一次
 assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 1 "drive 的 kick 要進假 coordinate: $(cat "$KL")"
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_pid | type' "$FX/drive-snap.json")" number "drive 跑的時候 drive_pid 要登記在 dispatch 寫的 key 下"
 assert_grep '^kind: bug-fix$' "$R/openspec/changes/retry-backoff/.openspec.yaml"
 [ -d "$R/.claude/worktrees/retry-backoff" ] || fail "worktree 沒開"
+git -C "$R/.claude/worktrees/retry-backoff" rev-parse --is-inside-work-tree >/dev/null || fail "worktree 要是一棵 git worktree"
+case "$out" in *"到一般 terminal 跑"*) fail "worktree add 成功時不說到一般 terminal 跑：$out" ;; esac
 assert_eq "$(git -C "$R/.claude/worktrees/retry-backoff" rev-parse --abbrev-ref HEAD)" "fix/retry-backoff/mikaela" "branch 命名"
 # herdr 呼叫順序：tab create（在 w1）→ agent start（帶 model + settings）→ agent prompt /propose（explore 待決空 → propose）
 assert_grep '^tab create --workspace w1 --cwd .*retry-backoff --label retry-backoff' "$OPSX_FAKE_LOG"
@@ -193,6 +197,7 @@ opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before drive-log symlink c
 DL="$OPSX_STATE_DIR/drive-Acmecorp-CS-retry-backoff.log"; rm -f "$DL"; printf 'keep me\n' > "$FX/victim"; ln -s "$FX/victim" "$DL"
 out="$(opsx dispatch retry-backoff --agent claude --mode autopilot 2>&1)"; [ $? -ne 0 ] || fail "drive log 是 symlink 要失敗：$out"
 case "$out" in *drive-Acmecorp-CS-retry-backoff.log*) ;; *) fail "訊息要含 drive log 路徑：$out" ;; esac
+case "$out" in *卡已派出，drive\ 沒起*) ;; *) fail "訊息要說卡已派出、drive 沒起：$out" ;; esac
 sleep 1
 assert_eq "$(cat "$FX/victim")" "keep me" "drive log 不能附加到 symlink 的目標"
 rm -f "$DL"
@@ -846,7 +851,7 @@ q_queued() {
 mkdir -p "$R/openspec/changes/cap-mr" "$R/openspec/changes/cap-hs" "$R/openspec/changes/cap-old" "$R/openspec/changes/cap-pk" "$R/openspec/changes/cap-cs" "$R/openspec/changes/cap-gr" "$R/openspec/changes/cap-dn" "$R/openspec/changes/cap-di"
 for c in cap-mr cap-hs cap-old cap-pk cap-cs cap-gr cap-dn cap-di; do printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/$c/.openspec.yaml"; done
 for c in cap-mr cap-hs cap-old cap-pk; do printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$c/tasks.md"; done
-printf '# report\n\nMR: https://gitlab.example.invalid/g/p/-/merge_requests/1\n' > "$R/openspec/changes/cap-mr/report.md"
+printf '# report\n\n## MR\nMR: https://gitlab.example.invalid/g/p/-/merge_requests/1\n' > "$R/openspec/changes/cap-mr/report.md"
 cap_state 8
 q_refused cap-mr "有 MR 的卡"
 cap_add '{"Acmecorp-CS/cap-hs":{"mode":"stopped","stopped_by":"human","agent":"claude","pane":"w9:hs"},"Acmecorp-CS/cap-old":{"mode":"stopped","agent":"claude","pane":"w9:old"},"Acmecorp-CS/cap-pk":{"mode":"stopped","agent":"claude","pane":"w9:pk"},"Acmecorp-CS/cap-cs":{"mode":"stopped","stopped_by":"coordinate","agent":"claude","pane":"w9:cs"}}' '[]'
@@ -895,4 +900,16 @@ rm -f "$OPSX_STATE_DIR/coordinator-memo.json"
 
 assert_not_grep 'gitlab\.example\.com' "$OPSX_FAKE_LOG"
 assert_not_grep 'gitlab\.example\.com' "$FX/glab-all.log"
+
+# --- git worktree add 失敗（沙盒裡 .git/worktrees 寫不進去）：退出非零，說到一般 terminal 跑，不開 pane ---
+WR="$(mk_repo Wt-Ro)"; mkdir -p "$WR/openspec/changes/c" "$WR/.git/worktrees"
+printf 'schema: opsx\ncreated: 2026-11-05\nkind: chore\n' > "$WR/openspec/changes/c/.openspec.yaml"
+printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$WR/openspec/changes/c/explore.md"
+chmod 555 "$WR/.git/worktrees"; : > "$OPSX_FAKE_LOG"
+out="$(cd "$WR" && opsx dispatch c --agent claude --mode interactive --kind chore 2>"$FX/wt.err")"; rc=$?
+chmod 755 "$WR/.git/worktrees"
+[ "$rc" -ne 0 ] || fail "worktree add 失敗要退出非零：$out $(cat "$FX/wt.err")"
+assert_grep 'git worktree add 失敗' "$FX/wt.err"
+assert_grep '到一般 terminal 跑' "$FX/wt.err"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
 echo ok

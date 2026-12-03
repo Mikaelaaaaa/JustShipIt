@@ -414,4 +414,19 @@ err="$(TZ=Etc/GMT-14 opsx merge-card arch-src --into arch-dst --repo "$A" 2>&1)"
 case "$err" in *"archive/$TODAY-arch-src"*) ;; *) fail "stderr 要指出撞名的歸檔路徑：$err" ;; esac
 assert_eq "$(snap)" "$before" "撞名時兩張卡都不能動"
 assert_dir "$CH/arch-src"
+
+# ========== explore 判重複併掉自己：來源派在當前 pane 才放行（inbox-owner 1.4）==========
+export OPSX_TEST_NOW="2026-11-10 12:00"; OLD="$(opsx new --name self-old --repo "$A" -- 較舊的卡)"
+export OPSX_TEST_NOW="2026-11-10 12:01"; NEW="$(opsx new --name self-new --repo "$A" -- 同一件事的新卡)"
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","drive_pid":null}}' "$NEW" > "$OPSX_STATE_DIR/dispatch.json"
+before="$(snap)"
+err="$(HERDR_PANE_ID=p9 opsx merge-card "$NEW" --into "$OLD" --repo "$A" 2>&1)" && fail "別人的 pane 派著要退出非零"
+case "$err" in *停止*) ;; *) fail "stderr 要提示先停止：$err" ;; esac
+HERDR_PANE_ID= opsx merge-card "$NEW" --into "$OLD" --repo "$A" >/dev/null 2>&1 && fail "沒有 pane id 要退出非零"
+assert_eq "$(snap)" "$before"
+out="$(HERDR_PANE_ID=p4 opsx merge-card "$NEW" --into "$OLD" --repo "$A" 2>&1)"; assert_eq "$?" 0 "merge-card 自己的 pane: $out"
+assert_no_file "$CH/$NEW"; archived "$NEW" >/dev/null
+assert_eq "$(last_evidence "$CH/$OLD/inbox.md")" "- 併進：a/$NEW · source: me"
+assert_eq "$(jq -r --arg k "a/$NEW" '.[$k] | "\(.mode) \(.pane) \(.pane_closed_at)"' "$OPSX_STATE_DIR/dispatch.json")" "stopped p4 null"
+rm "$OPSX_STATE_DIR/dispatch.json"
 echo ok

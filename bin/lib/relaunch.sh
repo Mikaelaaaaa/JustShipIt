@@ -109,7 +109,7 @@ PY
   for m in $members; do
     if [ ! -d "$top/openspec/changes/$m" ]; then
       # session 自己 /archive 的成員條目不會被標 stopped，略過；不在也沒歸檔才停，否則 stage_name 印 explore，等於對它送 /explore
-      if compgen -G "$top/openspec/changes/archive/????-??-??-$m" >/dev/null; then continue; fi
+      if card_archived "$top" "$m"; then continue; fi
       die "relaunch: $key 代管的 $repo/$m 沒有卡目錄、也不在 archive/，dispatch.json 還記著它沒停"
     fi
     stage="$(stage_name "$top" "$m")"
@@ -128,7 +128,7 @@ PY
 
   # drive 在 claude 退出的空窗收到 agent_not_found 會叫 coordinate，coordinate 就把 pane 收掉重派：/exit 前先停它
   if [ -n "$drive_pid" ]; then
-    local state=0; drive_pid_state "$drive_pid" "$slug" || state=$?
+    local state=0; drive_pid_state "$drive_pid" "$repo" "$slug" || state=$?
     case "$state" in
       0) kill "$drive_pid" || die "relaunch: drive pid $drive_pid kill 不掉，沒送任何鍵"
          say "relaunch: drive pid $drive_pid 已 kill" ;;

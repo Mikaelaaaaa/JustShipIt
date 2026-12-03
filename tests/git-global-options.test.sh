@@ -12,7 +12,8 @@ done
 for c in "git -C '/tmp/a b' push -f origin feat" 'git -C "/tmp/a b" push origin main' 'git push -o "merge_request.title=A & B" --force origin feat' '"git" push --force origin feat' 'g\it push -f origin feat' 'git push origin feat 2>&1 --force' 'git push 2>&1 --force origin feat' 'git push origin feat >/dev/null 2>&1 -f' 'bash -c "git push -f origin feat"'; do
   out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "guard 要擋（${c}）"
 done
-for c in 'git -C /tmp/r push origin feat/x' 'git -C claude-wt commit -m "fix: clean"' 'git -C /tmp/r log --oneline' 'echo "git -C x push origin main"' 'git push gitlab feat/x-main' 'git push origin feat && rm -f x' 'git commit -m "git push -f origin main" && git push origin feat'; do
+CWT="$(mk_repo claude-wt)"; git -C "$CWT" checkout -q -b feat/x
+for c in "git -C $CWT push origin feat/x" "git -C $CWT commit -m \"fix: clean\"" 'git -C /tmp/r log --oneline' 'echo "git -C x push origin main"' 'git push gitlab feat/x-main' 'git push origin feat && rm -f x' 'git commit -m "git push -f origin main" && git push origin feat'; do
   out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "guard 要放行（${c}）: $(reason "$out")"
 done
 
@@ -31,3 +32,36 @@ for c in "git -C '/tmp/a b' push -f origin feat" 'git -C "/tmp/a b" push origin 
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "含空白的選項值也要認得（${c}）"
 done
 out="$(gg "git -C '/tmp/a main' push origin feat")"; assert_eq "$(decision "$out")" allow "引號內的 main 不是 refspec: $(reason "$out")"
+
+# security guard 照 -C 的目標 repo 檢查：cwd 是停在 feature 分支、沒有暫存的 repo
+T="$FX/t"; mkdir -p "$T"
+CW="$(mk_repo cwrepo)"; git -C "$CW" checkout -q -b feat/cw
+MAINR="$(mk_repo t/main-repo)"; git -C "$MAINR" checkout -q -B main
+FEATR="$(mk_repo t/feat-repo)"; git -C "$FEATR" checkout -q -b feat/x
+SECR="$(mk_repo t/secret-repo)"; git -C "$SECR" checkout -q -b feat/s
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$SECR/k.txt"; git -C "$SECR" add k.txt
+CLEANR="$(mk_repo t/clean-repo)"; git -C "$CLEANR" checkout -q -b feat/c
+sdc() { ( cd "$CW" && sd "$1" ); }
+for row in "git -C $MAINR push gitlab HEAD|deny" "git -C $FEATR push gitlab HEAD|allow" "git -C $SECR commit -m x|deny" \
+  "git -C $T -C main-repo push gitlab HEAD|deny" "git -C '$MAINR' push gitlab HEAD|deny"; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 照 -C 的 repo（${row%|*}）: $(reason "$out")"
+done
+# -C 的目標讀不出是哪個 repo（變數、命令替換、~、不是 repo 的目錄）：deny 並點名那個值，不默默跳過檢查
+for row in 'git -C "$WT" commit -m x|$WT' 'git -C `pwd` commit -m x|`pwd`' 'git -C ~/x commit -m x|~/x' "git -C $T/none push gitlab HEAD|$T/none"; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 讀不出 -C 目標要擋（${row%|*}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 -C 的值 ${row##*|}: $(reason "$out")"
+done
+# cwd 的暫存不算目標 repo 的
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt
+out="$(sdc "git -C $CLEANR commit -m x")"; assert_eq "$(decision "$out")" allow "cwd 的暫存不算 -C 目標的: $(reason "$out")"
+out="$(sdc "git commit -m x")"; assert_eq "$(decision "$out")" deny "沒有 -C 照舊看 cwd 的暫存"
+git -C "$CW" rm -q --cached k.txt
+
+# 強制推送：含 f 的短選項組合與 + 開頭的 refspec 擋，force-with-lease、force-if-includes 放行
+for row in 'git push --force origin feat|deny' 'git push -f origin feat|deny' 'git push -uf origin feat|deny' 'git push origin +feat|deny' 'git push -fu origin feat|deny' \
+  'git push --force-with-lease origin feat|allow' 'git push origin feat:+x|allow' 'git push --force-with-lease=feat:abc123 origin feat|allow' \
+  'git push --force-with-lease --force-if-includes origin feat|allow' 'git push origin feat && rm -f x|allow'; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 強制推送（${row%|*}）: $(reason "$out")"
+done
+out="$(sdc 'git push --force-with-lease origin feat')"
+if reason "$out" | grep -qF 'Force push is blocked'; then fail "force-with-lease 不能回 Force push is blocked"; fi

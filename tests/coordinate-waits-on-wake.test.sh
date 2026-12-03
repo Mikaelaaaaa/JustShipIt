@@ -159,13 +159,13 @@ round || fail "rc: $(cat "$FX/out")"
 assert_grep '^notification show \[demo/card-a\] report 待你決定 .*--body report.md 有留給人決定的項目：' "$OPSX_FAKE_LOG"
 printf '{"demo/card-a":{"mode":"stopped","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
 
-# apply 前有活 pane 的卡在待指派：沒有 tasks.md，協調者不派（design D10）
+# apply 前 pane 在工作的卡在進行中：沒有 tasks.md，協調者不派（design D10）
 wp pending pending; rm -f "$MEMO"
 mkdir -p "$R/openspec/changes/card-g"
 printf '{"demo/card-g":{"mode":"autopilot","agent":"claude","pane":"w1:p7","drive_pid":null}}' > "$DISP"
-cards '[{"slug":"card-g","stage":"grill","section":"待指派","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p7"},"agent_status":"working"}]'
+cards '[{"slug":"card-g","stage":"grill","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p7"},"agent_status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "有活 pane 的 grill 卡在待指派不派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch')" 0 "pane 在工作的 grill 卡不派：$(cat "$OPSX_FAKE_LOG")"
 printf '{"demo/card-a":{"mode":"stopped","agent":"claude","pane":"w1:p9","drive_pid":null}}' > "$DISP"
 
 # 沒有 parked 記錄的進行中卡不派
@@ -173,4 +173,18 @@ wp merged merged; rm -f "$MEMO"
 cards '[{"slug":"card-a","section":"進行中"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "沒 parked 的進行中卡不派：$(cat "$OPSX_FAKE_LOG")"
+
+# propose 前被 park（沒有 tasks.md、collect 分到收件匣）：gate 答了照派卡規則重派，mode 照 parked 紀錄；還沒答不派
+rm -f "$R/openspec/changes/card-a/tasks.md"
+wp merged pending
+parked ',"waits_on":"x-pr","mode":"interactive","answered":"2026-11-10T11:00:00+08:00"'
+cards '[{"slug":"card-a","section":"收件匣","stage":"grill"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch card-a .*--mode interactive')" 1 "propose 前被 park、gate 答了要重派：$(cat "$OPSX_FAKE_LOG")"
+wp pending pending
+parked ',"waits_on":"x-pr","mode":"autopilot"'
+cards '[{"slug":"card-a","section":"收件匣","stage":"grill","open_gates":[{"id":"g9","opened_at":null}]}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "gate 還沒答的 parked 卡不派：$(cat "$OPSX_FAKE_LOG")"
+mkcard card-a
 echo "coordinate-waits-on-wake ok"

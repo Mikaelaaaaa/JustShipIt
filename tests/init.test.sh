@@ -139,6 +139,32 @@ assert_eq "$(cat "$FX/gitconfig-opsx")" "$gbefore" "init 不動全域設定檔"
 assert_grep "# opsx git-prepare-commit-msg" "$GO/.git/hooks/prepare-commit-msg"
 case "$out" in *"跑兩次"*"--show-origin"*) ;; *) fail "其他層級還有 hook.opsx 時要警告跑兩次並附查來源的指令：$out" ;; esac
 
+# --- 同名 repo 不重複登記：路徑不同時不登記、印已登記的路徑；同一個路徑重跑照舊 ---
+DA="$(mk_repo a/dupname https://github.com/x/dupname.git)"; DB="$(mk_repo b/dupname https://github.com/y/dupname.git)"
+out="$(cd "$DA" && opsx init 2>&1)" || fail "a/dupname init 失敗：$out"
+out="$(cd "$DB" && opsx init 2>"$FX/dup.err")" || fail "b/dupname init 失敗：$out $(cat "$FX/dup.err")"
+assert_eq "$(grep -c 'repo = "dupname"' "$OPSX_STATE_DIR/sources.toml")" 1 "同名只登記一筆"
+assert_grep "path = \"$DA\"" "$OPSX_STATE_DIR/sources.toml"
+assert_not_grep "path = \"$DB\"" "$OPSX_STATE_DIR/sources.toml"
+assert_grep "$DA" "$FX/dup.err"
+out="$(cd "$DA" && opsx init 2>&1)" || fail "a/dupname 重跑 init 失敗：$out"
+case "$out" in *"init: sources.toml 已有 dupname"*) ;; *) fail "同一個路徑重跑要說已有：$out" ;; esac
+# 同名條目的 path 是空白：也當作已有，第二個位置被拒並說明
+printf '\n[[source]]\nkind = "github"\nrepo = "blankpath"\nproject = "x/blankpath"\npath = ""\n' >> "$OPSX_STATE_DIR/sources.toml"
+BP="$(mk_repo c/blankpath https://github.com/x/blankpath.git)"
+out="$(cd "$BP" && opsx init 2>"$FX/blank.err")" || fail "c/blankpath init 失敗：$out $(cat "$FX/blank.err")"
+assert_eq "$(grep -c 'repo = "blankpath"' "$OPSX_STATE_DIR/sources.toml")" 1 "path 空白的同名不再登記第二筆"
+assert_not_grep "path = \"$BP\"" "$OPSX_STATE_DIR/sources.toml"
+assert_grep 'path 空白' "$FX/blank.err"
+
+# --- git 身分：拿不到分支尾巴的名字時警告，init 照樣完成；有 user.name 時不警告 ---
+NI="$(mk_repo noident)"; git -C "$NI" config --unset user.name
+out="$(cd "$NI" && env -u OPSX_USER GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 opsx init 2>&1)"; assert_eq "$?" 0 "沒有身分時 init 照樣完成：$out"
+case "$out" in *"分支尾巴沒有名字"*) ;; *) fail "沒有身分時要警告：$out" ;; esac
+git -C "$NI" config user.name mika
+out="$(cd "$NI" && env -u OPSX_USER GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 opsx init 2>&1)"; assert_eq "$?" 0 "有身分時 init：$out"
+case "$out" in *"分支尾巴沒有名字"*) fail "有身分時不警告：$out" ;; esac
+
 # --- git 端閘門：core.hooksPath 是相對路徑 → 當被佔；從 linked worktree 跑 init 也不中止 ---
 RL="$(mk_repo relhooks)"; git -C "$RL" config core.hooksPath .git/hooks
 out="$(cd "$RL" && opsx init 2>&1)" || fail "relhooks repo init 失敗：$out"
@@ -163,6 +189,15 @@ out="$(cd "$FO" && opsx init 2>&1)" || fail "foreignslot repo init 失敗：$out
 assert_eq "$(cat "$FO/.git/hooks/prepare-commit-msg")" "$fbefore" ".git/hooks 裡別人的 prepare-commit-msg 不能動"
 assert_eq "$(git -C "$FO" config --get hook.opsx.event)" prepare-commit-msg ".git/hooks 位置被佔時要寫 hook.opsx.event"
 case "$out" in *"git 2.54 以下不會跑"*) ;; *) fail ".git/hooks 位置被佔時要警告舊版 git 不跑：$out" ;; esac
+# 全域已有同值：判斷已有只看 local，照樣寫進 local
+FG="$(mk_repo foreignglobal)"; printf '#!/bin/sh\necho mine\n' > "$FG/.git/hooks/prepare-commit-msg"
+printf "[hook \"opsx\"]\n\tevent = prepare-commit-msg\n\tcommand = bash '%s/hooks/git-prepare-commit-msg.sh'\n" "$OPSX_ROOT" > "$FX/gitconfig-same"
+out="$(cd "$FG" && GIT_CONFIG_GLOBAL="$FX/gitconfig-same" opsx init 2>&1)" || fail "foreignglobal repo init 失敗：$out"
+assert_eq "$(git -C "$FG" config --local --get hook.opsx.command)" "bash '$OPSX_ROOT/hooks/git-prepare-commit-msg.sh'" "全域已有同值時照樣寫進 local"
+case "$out" in *"init: hook.opsx 已有"*) fail "全域有同值不算已有：$out" ;; esac
+# local 已有同值：不重寫
+out="$(cd "$FG" && GIT_CONFIG_GLOBAL="$FX/gitconfig-same" opsx init 2>&1)" || fail "foreignglobal 重跑 init 失敗：$out"
+case "$out" in *"init: hook.opsx 已有"*) ;; *) fail "local 已有同值時要說已有：$out" ;; esac
 
 # --- git 端閘門：舊的 hook.opsx 設定遷移成 hook 檔 ---
 MG="$(mk_repo hookmigrate)"

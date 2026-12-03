@@ -142,6 +142,7 @@ artifacts:
       3. 一個 Scenario 只驗證一件事；複雜邏輯拆成多個 Rule。
       4. 善用參數化：相似場景用 Scenario Outline。
       5. 保持 Step 的原子性：每個步驟做一件事。
+      6. 每個 THEN 只寫它的 測試： 檔會斷言的事，並寫出斷言的值。
       禁用模糊詞：正確的、適當的、合理的、正常、良好、妥善、等等、相關的、appropriate、properly、correctly、reasonable、etc.
 
       寫完用常見陷阱自檢：

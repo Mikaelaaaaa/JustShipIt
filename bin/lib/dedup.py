@@ -1,4 +1,4 @@
-"""收件匣判過重複的記號：lead 判完的卡蓋 dedup_checked，coordinate 只補有記號的卡。specs/inbox-dedup-stamp。
+"""收件匣判過重複的記號與疑似重複的比對：dedup_checked 只是紀錄，coordinate 補卡不看它，但同一輪用 card_files 跳過疑似重複。specs/inbox-dedup-stamp。
 
 用法：
     $OPSX_PY -I dedup.py stamp <top> <ISO 時間> <slug>…
@@ -55,14 +55,21 @@ def stamp(top: str, when: str, slugs: list) -> None:
             safefile.write_atomic(inbox, inboxmerge.rewrite_frontmatter(text, {KEY: when}, inbox))
 
 
+def card_files(top: str, card_dir: str) -> set:
+    """卡的 inbox.md 提到、在 <top> 底下存在的檔案。兩張卡的集合有交集，就是 candidates 互列的疑似重複。
+    openspec new 建的卡可能沒有 inbox.md，那就沒提到任何檔案。"""
+    path = os.path.join(card_dir, "inbox.md")
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding="utf-8") as f:
+        return mergematch.files_in(top, mergematch.card_text(f.read()))
+
+
 def candidates(top: str, data: dict) -> list:
     real = os.path.realpath(top)
     repos = [r for r, p in data["repo_paths"].items() if os.path.realpath(p) == real]
     inbox = [c for c in data["cards"] if c["repo"] in repos and c["section"] == "收件匣"]
-    files = {}
-    for c in inbox:
-        with open(os.path.join(c["path"], "inbox.md"), encoding="utf-8") as f:
-            files[c["slug"]] = mergematch.files_in(top, mergematch.card_text(f.read()))
+    files = {c["slug"]: card_files(top, c["path"]) for c in inbox}
     lines = []
     for c in sorted(inbox, key=operator.itemgetter("slug")):
         if c["dedup_checked"]:

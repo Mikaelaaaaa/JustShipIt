@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# coordinate 補收件匣卡：可派存量低於下限、還有名額時，照（等級、since、slug）派判過重複的 P0/P1 收件匣卡去做到 propose。
-# 驗收：openspec/changes/inbox-autofill/subs/autofill-coordinate/specs/coordinate-inbox-autofill/spec.md
+# coordinate 補收件匣卡：可派存量低於下限、還有名額時，照（等級、since、slug）派沒派過的收件匣卡去做到 propose，P2 排最後。
+# 驗收：openspec/changes/inbox-autofill/subs/autofill-coordinate/specs/coordinate-inbox-autofill/spec.md、
+#       openspec/changes/board-driven-automation/subs/inbox-owner/specs/coordinate-inbox-autofill/spec.md
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 CH="$R/openspec/changes"
 FLOOR="$OPSX_STATE_DIR/inbox-floor"
@@ -41,10 +42,10 @@ ready() { local s out=""; for s in "$@"; do pdir "$s" P1 t; out="$out${out:+,}{\
 # stock <slug>…：這些待指派卡這輪 opsx dispatch 會失敗，派完還留在可派存量裡。卡本身照樣用 ready 寫；要在主 shell 呼叫，export 才留得住
 stock() { local s; for s in "$@"; do export "OPSX_TEST_FAIL_dispatch_$s=fake fail"; done; }
 unstock() { local v; for v in $(compgen -v OPSX_TEST_FAIL_dispatch_); do unset "$v"; done; }
-# inbox <slug> <P0|P1|P2> [since] [dedup_checked JSON]：收件匣卡；預設判過重複、since 2026-11-20
+# inbox <slug> <P0|P1|P2> [since] [dedup_checked JSON]：收件匣卡；預設沒蓋章、since 2026-11-20
 inbox() {
   pdir "$1" "$2"
-  printf '{"slug":"%s","section":"收件匣","stage":"explore","since":"%s","dedup_checked":%s}' "$1" "${3:-2026-11-20}" "${4:-$STAMP}"
+  printf '{"slug":"%s","section":"收件匣","stage":"explore","since":"%s","dedup_checked":%s}' "$1" "${3:-2026-11-20}" "${4:-null}"
 }
 inboxes() { local s out=""; for s in "$@"; do out="$out${out:+,}$(inbox "$s" P1)"; done; printf '%s' "$out"; }
 filled() { count '^opsx dispatch i[a-z0-9]* .*協調者補卡'; }
@@ -162,54 +163,59 @@ for bad in abc 0 -1 empty; do
   assert_eq "$(count '^opsx dispatch')" 0 "下限 $bad 不派任何卡：$(cat "$OPSX_FAKE_LOG")"
 done
 
-# ========== 符合條件的卡被補 ==========
+# ========== 沒蓋章的卡也補 ==========
 reset
 cards "[$(inbox ia P1)]"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch ia ')" 1 "判過重複的 P1 收件匣卡派一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ia ')" 1 "沒蓋章的 P1 收件匣卡派一次：$(cat "$OPSX_FAKE_LOG")"
 
-# ========== 不符條件的卡不補（Scenario Outline）==========
-reset
-cards "[$(inbox ia P1 2026-11-20 null)]"
-round || fail "沒記號 rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "沒記號的卡不補：$(cat "$OPSX_FAKE_LOG")"
-reset
-cards "[$(inbox ia P1 2026-11-20 '""')]"
-round || fail "記號空字串 rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "記號是空字串的卡不補：$(cat "$OPSX_FAKE_LOG")"
-# 沒蓋章的收件匣卡通知 lead 去蓋（lead 職責 6）：P0、P1、P2 都算，蓋過的不算，同一組卡只通知一次，多一張再通知
-# （propose-done-to-queue/subs/dedup-merged-scope：去重候選含 P2，通知跟著涵蓋 P2）
-reset
-cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ic P2 2026-11-20 null),$(inbox id P1)]"
-round || fail "沒蓋章 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 3 張沒蓋章')" 1 "沒蓋章的 P0/P1/P2 通知 lead 一次：$(cat "$OPSX_FAKE_LOG")"
-grep '收件匣有 3 張沒蓋章' "$OPSX_FAKE_LOG" | grep 'demo/ia' | grep 'demo/ib' | grep -q 'demo/ic' || fail "通知要列出卡名，P2 也列：$(cat "$OPSX_FAKE_LOG")"
-grep '收件匣有' "$OPSX_FAKE_LOG" | grep -q 'demo/id' && fail "蓋過的不列：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx dispatch ic ')" 0 "沒蓋章的 P2 只通知、不補：$(cat "$OPSX_FAKE_LOG")"
-round || fail "沒蓋章第二輪 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有')" 0 "同一組卡不再通知：$(cat "$OPSX_FAKE_LOG")"
-cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ic P2 2026-11-20 null),$(inbox ie P1 2026-11-21 null)]"
-round || fail "多一張 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 4 張沒蓋章')" 1 "多一張沒蓋章再通知：$(cat "$OPSX_FAKE_LOG")"
-# 變回先前送過的那一組：組合又變了，再通知（D50）
-cards "[$(inbox ia P1 2026-11-20 null),$(inbox ib P0 2026-11-20 '""'),$(inbox ic P2 2026-11-20 null),$(inbox id P1)]"
-round || fail "變回舊組合 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 3 張沒蓋章')" 1 "變回先前的組合也要再通知：$(cat "$OPSX_FAKE_LOG")"
-# 卡名不是合法 agent 名的卡蓋了章也補不了，不列進沒蓋章，只記 log（D18）
-reset
-cards "[$(inbox ia P1 2026-11-20 null),$(inbox Rbad P1 2026-11-20 null)]"
-round || fail "不合法卡名 rc: $(cat "$FX/out")"
-assert_eq "$(count '收件匣有 1 張沒蓋章')" 1 "不合法卡名不列進沒蓋章：$(cat "$OPSX_FAKE_LOG")"
-grep -q 'demo/Rbad 不是合法的 agent 名' "$LOG" || fail "不合法卡名要記 log：$(cat "$LOG")"
+# ========== 不再只補蓋過章的 P0/P1 卡：沒蓋章的 P2 也補，不通知 lead 去蓋章 ==========
 reset
 cards "[$(inbox ia P2)]"
 round || fail "P2 rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "P2 不補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ia .*協調者補卡')" 1 "沒蓋章的 P2 補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '蓋章')" 0 "不通知 lead 去蓋章：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '蓋章\|P2' "$LOG" || true)" 0 "log 沒有因沒蓋章或 P2 跳過的紀錄：$(cat "$LOG")"
+
+# ========== lead 大功能 intake 開的殼與總說明卡不補：後面批次等使用者說開才派（D90） ==========
+# intake <slug> <P0|P1|P2> <來源第一行>：收件匣卡，inbox.md 帶 ## 來源 段
+intake() { inbox "$1" "$2"; printf -- '\n## 來源\n\n%s\n\n## 原始需求\n\nx\n' "$3" >> "$CH/$1/inbox.md"; }
 reset
-printf '{"demo/ia":{"mode":"stopped","agent":"claude","pane":"w1:p1","drive_pid":null}}' > "$DISP"
-cards "[$(inbox ia P1)]"
-round || fail "stopped rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "人停掉的卡不補：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(intake ia P2 'intake：總說明卡 knowledge'),$(intake ib P2 'intake：總說明卡 ib'),$(intake ic P2 '客戶來信 2026-12-01'),$(inbox id P2)]"
+round || fail "intake rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch i[ab] ')" 0 "intake 的殼與總說明卡不補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ic .*協調者補卡')" 1 "來源不是 intake 的 P2 照補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch id .*協調者補卡')" 1 "沒有來源段的 P2 照補：$(cat "$OPSX_FAKE_LOG")"
+# 殼是 P1 也不補（intake 的批次由 lead 派，不看等級）
+reset
+cards "[$(intake ia P1 'intake：總說明卡 knowledge')]"
+round || fail "intake P1 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "intake 的 P1 殼也不補：$(cat "$OPSX_FAKE_LOG")"
+
+# ========== 哪些收件匣卡補（Scenario Outline）==========
+# <等級> <記號> <dispatch 條目> <派出張數>
+for row in "P1 none none 1" "P2 none none 1" "P2 stamp none 1" "P1 stamp stopped 0" "P2 none stopped 0"; do
+  set -- $row
+  reset
+  m=null; [ "$2" = none ] || m="$STAMP"
+  [ "$3" = none ] || printf '{"demo/ia":{"mode":"stopped","agent":"claude","pane":"w1:p1","drive_pid":null}}' > "$DISP"
+  cards "[$(inbox ia "$1" 2026-11-20 "$m")]"
+  round || fail "$row rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch ia ')" "$4" "$row 要派 $4 次：$(cat "$OPSX_FAKE_LOG")"
+done
+# 卡名不是合法 agent 名的卡補不了，只記 log（D18）
+reset
+cards "[$(inbox ia P1 2026-11-20 null),$(inbox Rbad P1 2026-11-20 null)]"
+round || fail "不合法卡名 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch Rbad ')" 0 "不合法卡名不補：$(cat "$OPSX_FAKE_LOG")"
+grep -q 'demo/Rbad 不是合法的 agent 名' "$LOG" || fail "不合法卡名要記 log：$(cat "$LOG")"
+
+# ========== P2 排在 P1 之後 ==========
+reset; printf '1' > "$FLOOR"
+cards "[$(inbox ia P2 2026-11-19),$(inbox ib P1 2026-11-21)]"
+round || fail "P2 排後 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ib .*協調者補卡')" 1 "P1 先補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "較早的 P2 留到下一輪：$(cat "$OPSX_FAKE_LOG")"
 # 補過一次的卡有活的條目，下一輪不再補
 reset
 printf '{"demo/ia":%s}' "$D" > "$DISP"
@@ -278,5 +284,40 @@ cards "[$(inbox ia P1 2026-11-20),$(inbox ib P1 2026-11-21)]"
 round || fail "rc: $(cat "$FX/out")"
 grep -q '^.*?? .*ia' "$LOG" || fail "派失敗要記 ?? 含 ia：$(cat "$LOG")"
 assert_eq "$(count '^opsx dispatch ib .*協調者補卡')" 1 "第二張照樣補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _dispatch_fails demo/ia)" 1 "補卡派失敗要計次"
+# 冷卻內下一輪不再派、不再記 ??
+printf '{}' > "$DISP"; : > "$LOG"
+cards "[$(inbox ia P1 2026-11-20)]"
+round || fail "冷卻 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "冷卻內不再補：$(cat "$OPSX_FAKE_LOG")"
+! grep -q '?? .*ia' "$LOG" || fail "冷卻內不再記 ??：$(cat "$LOG")"
+# 累計到上限：過了冷卻也停派
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); m["_dispatch_fails"]["demo/ia"]=2; m["_redispatch_failed"]["demo/ia"]="2026-01-01T00:00:00+08:00"; json.dump(m,open(sys.argv[1],"w"))' "$MEMO"
+round || fail "上限 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia ')" 0 "累計到上限停派：$(cat "$OPSX_FAKE_LOG")"
 unstock
+
+# ========== 同一輪不補疑似重複的兩張：opsx dedup --candidates 互列的只補較舊的 ==========
+mkdir -p "$R/bin/lib"; : > "$R/bin/lib/x.py"; : > "$R/bin/lib/y.py"
+# dup <slug> <P0|P1|P2> <since> <一句話>：收件匣卡，inbox.md 帶一句話段
+dup() { inbox "$1" "$2" "$3"; printf -- '\n## 一句話\n\n%s\n' "$4" >> "$CH/$1/inbox.md"; }
+reset; printf '5' > "$FLOOR"
+cards "[$(dup ib P1 2026-11-21 'bin/lib/x.py:3 也壞'),$(dup ia P1 2026-11-20 '改 bin/lib/x.py:10 的判斷'),$(dup ic P1 2026-11-22 'bin/lib/y.py 要拆')]"
+round || fail "疑似重複 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia .*協調者補卡')" 1 "較舊的 a 補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ib ')" 0 "跟 a 互列的 b 不補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ic .*協調者補卡')" 1 "提到別的檔案的 c 照補：$(cat "$OPSX_FAKE_LOG")"
+# 較舊的那張派失敗，較新的那張這輪也不補：下一輪 a 還沒有條目會再補，兩張不會都開 pane
+reset; printf '5' > "$FLOOR"; export OPSX_TEST_FAIL_dispatch_ia="fake fail"
+cards "[$(dup ib P1 2026-11-21 'bin/lib/x.py:3 也壞'),$(dup ia P1 2026-11-20 '改 bin/lib/x.py:10 的判斷')]"
+round || fail "較舊的派失敗 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ib ')" 0 "較舊的派失敗，b 這輪也不補：$(cat "$OPSX_FAKE_LOG")"
+unstock
+# 沒有 inbox.md 的收件匣卡不提到任何檔案：照補，比對疑似重複時不讓整輪失敗
+reset; printf '5' > "$FLOOR"
+cards "[$(inbox ia P1 2026-11-20),$(inbox ib P1 2026-11-21)]"
+rm "$CH/ia/inbox.md"
+round || fail "沒有 inbox.md rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch ia .*協調者補卡')" 1 "沒有 inbox.md 的卡照補：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch ib .*協調者補卡')" 1 "下一張照補：$(cat "$OPSX_FAKE_LOG")"
 echo "coordinate-inbox-autofill ok"

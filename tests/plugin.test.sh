@@ -193,7 +193,7 @@ assert_grep "^tab switch --page page-9 --focus\$" "$OPSX_TEST_ORCA_LOG"
 rmdir "$OPSX_STATE_DIR/orca-tab.err"
 # --- 沒有 open / xdg-open：非零結束、網址寫到 stderr，呼叫的人（TUI 的 o）才不會當成開好了 ---
 mkdir -p "$FX/noopen"
-for t in bash dirname cat mkdir seq sleep rmdir curl grep tail nohup; do ln -sf "$(command -v "$t")" "$FX/noopen/$t"; done
+for t in bash dirname cat mkdir seq sleep rm rmdir curl grep tail nohup; do ln -sf "$(command -v "$t")" "$FX/noopen/$t"; done
 ln -sf "$(python3 -I -c 'import sys; print(sys.executable)')" "$FX/noopen/python3"
 : > "$FX/open.log"
 err="$(PATH="$FX/noopen" "$FX/noopen/bash" "$OPSX_ROOT/herdr-board/scripts/open-board.sh" opsx-workflow/tui-keys 2>&1 >/dev/null)"; rc=$?
@@ -242,13 +242,14 @@ out="$(OPSX_BOARD_PORT="$port4" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "stop --board 殺了 pid 檔裡的無關程式（pid ${stray}）"
 assert_no_file "$OPSX_STATE_DIR/board-$port4.pid"
 case "$out" in *"沒有 kill pid $stray"*) ;; *) fail "stop --board 要說沒有 kill pid ${stray}：$out";; esac
-# --- stop --board：本 port 的 server 在跑，但 pid 檔被改成別的程式 → 那支程式不殺 ---
+# --- stop --board：本 port 的 server 在跑，但 pid 檔被改成別的程式 → 停 port 上那支（跟 open-board 同一規則），pid 檔那支不殺 ---
 printf '%s\n' "$stray" > "$pidf3"
 out="$(OPSX_BOARD_PORT="$port3" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
 sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "pid 不符時 stop --board 殺了無關程式（pid ${stray}）"
+kill -0 "$pidC" 2>/dev/null && fail "pid 不符時 stop --board 要停 port 上的看板 server（pid ${pidC}）：$out"
 assert_no_file "$pidf3"
-case "$out" in *"port 上的看板 server 是 pid ${pidC}，不是 pid 檔的 ${stray}，沒有 kill"*) ;; *) fail "pid 不符時要說 port 上的看板是 pid ${pidC}（design D15）：$out";; esac
-kill "$stray" "$pidC"
+case "$out" in *"pid ${pidC}"*"已 kill"*) ;; *) fail "pid 不符時要說停了 port 上的 pid ${pidC}：$out";; esac
+kill "$stray"
 # --- stop --board：port 上有程式接連線但 healthz 逾時沒回 → 不殺、pid 檔留著（design D10）---
 port9=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 mute="$(python3 -I -c '
@@ -303,11 +304,14 @@ sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "空回應時 stop --board 不�
 assert_file "$OPSX_STATE_DIR/board-$port11.pid"
 case "$out" in *"healthz 沒回應，沒有 kill pid $stray"*) ;; *) fail "空回應時 stop --board 要說 healthz 沒回應：$out";; esac
 kill "$hangup"; rm -f "$OPSX_STATE_DIR/board-$port11.pid"
-# --- stop --board 的身分判讀：healthz 的 pid 只是 pid 檔號碼的延長、或 app 不是 opsx-board，都不殺 ---
+# --- stop --board 的身分判讀：healthz 回的 pid 跟 pid 檔不同時停回 healthz 的那支、pid 檔那支不殺；app 不是 opsx-board 都不殺 ---
+# token_fp 照本 state 目錄的 board-token 算；第四個參數給 other 時回別的 state 目錄的指紋
 cat > "$FX/fakehealth.py" <<'PY'
-import sys
+import hashlib, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
-body = ('{"ok": true, "app": "%s", "pid": %s}' % (sys.argv[2], sys.argv[3])).encode()
+token = "other" if sys.argv[4:] == ["other"] else open(os.path.join(os.environ["OPSX_STATE_DIR"], "board-token")).read().strip()
+fp = hashlib.sha256(token.encode()).hexdigest()[:12]
+body = ('{"ok": true, "app": "%s", "pid": %s, "token_fp": "%s"}' % (sys.argv[2], os.getpid() if sys.argv[3] == "self" else sys.argv[3], fp)).encode()
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -316,12 +320,49 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 port12=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
-fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board "${stray}7" >/dev/null 2>&1 & echo $!)"
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board self >/dev/null 2>&1 & echo $!)"
 echo "$fake" > "$FX/kill-fake.pid"
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
 printf '%s\n' "$stray" > "$OPSX_STATE_DIR/board-$port12.pid"
-out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 前綴: $out"
-sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 回 ${stray}7 時不該 kill pid ${stray}"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board pid 不符: $out"
+sleep 0.3; kill -0 "$stray" 2>/dev/null || fail "healthz 回 ${fake} 時不該 kill pid 檔的 ${stray}"
+kill -0 "$fake" 2>/dev/null && fail "healthz 回 ${fake} 時要 kill 它：$out"
+assert_no_file "$OPSX_STATE_DIR/board-$port12.pid"
+# 沒有 pid 檔：port 上有看板 server 照樣停
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board self >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 沒有 pid 檔: $out"
+sleep 0.3; kill -0 "$fake" 2>/dev/null && fail "沒有 pid 檔、port 上有看板 server 時要 kill 它：$out"
+# 同 port 是別的 state 目錄起的看板（token 指紋對不上）：不 kill，說明
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board self other >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "stop --board 指紋不符: $out"
+sleep 0.3; kill -0 "$fake" 2>/dev/null || fail "別的 state 目錄的看板不該被 kill：$out"
+case "$out" in *"不是這個 state 目錄起的"*) ;; *) fail "指紋不符要說明：$out";; esac
+kill "$fake"; sleep 0.3
+# kill 失敗、pid 已經不在：說在 kill 之前已經結束，刪 pid 檔，退出 0
+dead="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board "$dead" >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+printf '%s\n' "$dead" > "$OPSX_STATE_DIR/board-$port12.pid"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 0 "kill 前已結束: $out"
+case "$out" in *"在 kill 之前已經結束"*) ;; *) fail "kill 前已結束要說明：$out";; esac
+case "$out" in *"已 kill"*) fail "kill 失敗不能說已 kill：$out";; esac
+assert_no_file "$OPSX_STATE_DIR/board-$port12.pid"
+kill "$fake"
+# kill 失敗、pid 還在（沒有權限）：說 kill pid 失敗，pid 檔留著，退出 1
+fake="$(python3 -I "$FX/fakehealth.py" "$port12" opsx-board 1 >/dev/null 2>&1 & echo $!)"
+echo "$fake" > "$FX/kill-fake.pid"
+for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port12") 2>/dev/null && break; sleep 0.1; done
+printf '1\n' > "$OPSX_STATE_DIR/board-$port12.pid"
+out="$(OPSX_BOARD_PORT="$port12" opsx stop --board 2>&1)"; assert_eq "$?" 1 "kill 不掉要退出 1: $out"
+case "$out" in *"kill pid 1 失敗"*) ;; *) fail "kill 不掉要說 kill pid 失敗：$out";; esac
+case "$out" in *"已 kill"*) fail "kill 不掉不能說已 kill：$out";; esac
+assert_file "$OPSX_STATE_DIR/board-$port12.pid"
+rm -f "$OPSX_STATE_DIR/board-$port12.pid"
 kill "$fake"
 port13=$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 fake="$(python3 -I "$FX/fakehealth.py" "$port13" other "$stray" >/dev/null 2>&1 & echo $!)"
@@ -506,6 +547,170 @@ case "$err" in *"opsx board: server 起不來"*"board-log-tail-marker"*) ;; *) f
 kill -0 "$raw" 2>/dev/null || fail "不是 opsx 的程式不能被停掉（pid ${raw}）"
 assert_eq "$(cat "$FX/open.log")" "" "不說 HTTP 的程式占著不開瀏覽器"
 kill -9 "$raw"
+
+# --- open-board 探活比對 token 指紋：一致就沿用，board-token 換了就重起（specs/board-plugin「open-board 探活比對 token 指紋」）---
+listening() { grep -c '^listening' "$OPSX_STATE_DIR/board.log" || true; }
+port15="$(free_port)"; pidf15="$OPSX_STATE_DIR/board-$port15.pid"
+out="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "指紋段先起 server: $out"
+pid15="$(cat "$pidf15")"; n15="$(listening)"
+out="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "token 一致再按一次: $out"
+assert_eq "$(cat "$pidf15")" "$pid15" "token 一致時不該換 pid"
+assert_eq "$(listening)" "$n15" "token 一致時不該再起 server"
+t2="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+printf '%s\n' "$t2" > "$OPSX_STATE_DIR/board-token"
+: > "$FX/open.log"
+out="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "board-token 換了: $out"
+[ "$(cat "$pidf15")" != "$pid15" ] || fail "server 的 token 跟檔案不同要重起：$out"
+sleep 0.3; kill -0 "$pid15" 2>/dev/null && fail "token 不一致時舊 server 要被停掉（pid ${pid15}）"
+assert_eq "$(listening)" "$((n15 + 1))" "token 不一致時要多起一支 server"
+assert_eq "$(cat "$FX/open.log")" "open http://127.0.0.1:$port15/#token=$t2" "網址要帶新 token"
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "X-Opsx-Token: $t2" "http://127.0.0.1:$port15/api/collect")"
+case "$code" in 401|000) fail "新 token 讀 /api/collect 不該回 ${code}";; esac
+# --- 瀏覽器開不起來：stderr 說明、退出 1、server 留著（主 change D5）---
+mkdir -p "$FX/badopen"; printf '#!/usr/bin/env bash\nexit 3\n' > "$FX/badopen/open"; chmod +x "$FX/badopen/open"
+err="$(PATH="$FX/badopen:$PATH" OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "open 回 3 要退出 1: $err"
+case "$err" in *"opsx board: open 開不了瀏覽器（退出碼 3），自己開 http://127.0.0.1:$port15/#token=$t2"*) ;; *) fail "open 失敗要說退出碼與網址：$err";; esac
+kill -0 "$(cat "$pidf15")" 2>/dev/null || fail "open 失敗時 server 要留著"
+curl -sf --max-time 1 "http://127.0.0.1:$port15/healthz" | grep -q '"ok": *true' || fail "open 失敗後 healthz 要回 ok"
+mkdir -p "$FX/badxdg"; printf '#!/usr/bin/env bash\nexit 3\n' > "$FX/badxdg/xdg-open"; chmod +x "$FX/badxdg/xdg-open"
+err="$(PATH="$FX/noopen:$FX/badxdg" OPSX_BOARD_PORT="$port15" "$FX/noopen/bash" "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "xdg-open 回 3 要退出 1: $err"
+case "$err" in *"opsx board: xdg-open 開不了瀏覽器（退出碼 3），自己開 http://127.0.0.1:$port15/"*) ;; *) fail "xdg-open 失敗要說退出碼與網址：$err";; esac
+err="$(OPSX_BOARD_PORT="$port15" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >"$FX/ok.out")"; assert_eq "$?" 0 "open 成功: $err"
+case "$err" in *"opsx board:"*) fail "open 成功時 stderr 不該有 opsx board:：$err";; esac
+assert_grep "opsx 看板：http://127.0.0.1:$port15/" "$FX/ok.out"
+kill "$(cat "$pidf15")"; rm -f "$pidf15"
+# --- 啟動鎖：逾時後持有者活著就退出 1 且不刪它的鎖，死了就接手（specs/board-plugin「open-board 的啟動鎖」）---
+lockd="$OPSX_STATE_DIR/board.lock"
+port16="$(free_port)"
+holder16="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$holder16" > "$FX/kill-holder16.pid"
+mkdir "$lockd"; printf '%s\n' "$holder16" > "$lockd/pid"
+: > "$FX/open.log"
+err="$(OPSX_BOARD_PORT="$port16" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+assert_eq "$rc" 1 "鎖的持有者還活著要退出 1: $err"
+case "$err" in *"$holder16"*) ;; *) fail "stderr 要寫出持有者 pid ${holder16}：$err";; esac
+assert_eq "$(cat "$lockd/pid")" "$holder16" "逾時退出不該刪別人的鎖"
+assert_no_file "$OPSX_STATE_DIR/board-$port16.pid"
+assert_eq "$(cat "$FX/open.log")" "" "沒拿到鎖不開瀏覽器"
+kill "$holder16"
+dead16="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+printf '%s\n' "$dead16" > "$lockd/pid"
+out="$(OPSX_BOARD_PORT="$port16" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "鎖的持有者已死要接手: $out"
+case "$out" in *"opsx 看板：http://127.0.0.1:$port16/"*) ;; *) fail "接手後要起 server 並印網址：$out";; esac
+[ -d "$lockd" ] && fail "接手的鎖用完要刪掉"
+kill "$(cat "$OPSX_STATE_DIR/board-$port16.pid")"; rm -f "$OPSX_STATE_DIR/board-$port16.pid"
+# 判定持有者已死之後、拆鎖之前，鎖被別人接手（pid 換成活的）：不拆，回頭重搶，看到新持有者活著就退出 1（D23）
+# 假 cat 在第一次讀鎖的 pid 時印出死掉的 pid，接著把檔換成活著的 pid，模擬那段空檔裡別人接手
+live16="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16" > "$FX/kill-live16.pid"
+mkdir -p "$FX/swapcat"
+cat > "$FX/swapcat/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd/pid" ] && [ ! -e "$FX/swapcat/done" ]; then
+  /bin/cat "\$1"; printf '%s\n' "$live16" > "\$1"; : > "$FX/swapcat/done"; exit 0
+fi
+exec /bin/cat "\$@"
+SH
+chmod +x "$FX/swapcat/cat"
+dead16b="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+mkdir "$lockd"; printf '%s\n' "$dead16b" > "$lockd/pid"
+port16b="$(free_port)"
+err="$(PATH="$FX/swapcat:$PATH" OPSX_BOARD_PORT="$port16b" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16b.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16b.pid")"
+assert_eq "$rc" 1 "判死後鎖已換成活的持有者要退出 1: $err"
+case "$err" in *"$live16"*) ;; *) fail "stderr 要寫出新持有者 pid ${live16}：$err";; esac
+assert_eq "$(cat "$lockd/pid" 2>/dev/null)" "$live16" "鎖已換人時不該拆掉新持有者的鎖"
+kill "$live16"; rm -f "$lockd/pid"; rmdir "$lockd"
+# 逾時時鎖目錄在、pid 檔還沒寫：可能是別人剛 mkdir 還沒寫 pid，不拆，回頭重搶；稍後寫進活的 pid 就以「被 pid 拿著」退出（D29）
+# 假 cat 前兩次讀鎖的 pid 都印空，第二次讀完才把活的 pid 寫進去，模擬兩次讀之間都還沒寫、拆鎖前才寫入
+live16c="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16c" > "$FX/kill-live16c.pid"
+mkdir -p "$FX/latecat"
+cat > "$FX/latecat/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd/pid" ] && [ ! -e "$FX/latecat/second" ]; then
+  if [ -e "$FX/latecat/first" ]; then printf '%s\n' "$live16c" > "\$1"; : > "$FX/latecat/second"; else : > "$FX/latecat/first"; fi
+  exit 0
+fi
+exec /bin/cat "\$@"
+SH
+chmod +x "$FX/latecat/cat"
+mkdir "$lockd"
+port16c="$(free_port)"
+err="$(PATH="$FX/latecat:$PATH" OPSX_BOARD_PORT="$port16c" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16c.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16c.pid")"
+assert_eq "$rc" 1 "空 pid 稍後寫進活的持有者要退出 1: $err"
+case "$err" in *"被 pid $live16c 拿著"*) ;; *) fail "stderr 要寫出新持有者 pid ${live16c}：$err";; esac
+assert_eq "$(/bin/cat "$lockd/pid" 2>/dev/null)" "$live16c" "pid 稍後才寫入時不該拆掉持有者的鎖"
+kill "$live16c"; rm -f "$lockd/pid"; rmdir "$lockd"
+# pid 檔一直沒寫：等過一小段時間當舊版留下的鎖拆掉接手
+mkdir "$lockd"
+out="$(OPSX_BOARD_PORT="$port16c" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1)"; assert_eq "$?" 0 "空 pid 的舊版鎖要接手: $out"
+case "$out" in *"opsx 看板：http://127.0.0.1:$port16c/"*) ;; *) fail "接手舊版鎖後要起 server 並印網址：$out";; esac
+[ -d "$lockd" ] && fail "接手的舊版鎖用完要刪掉"
+kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16c.pid")"; rm -f "$OPSX_STATE_DIR/board-$port16c.pid"
+# 拆掉一個空 pid 舊鎖後，重搶時別支剛 mkdir 還沒寫 pid：第二段空 pid 也要等滿寬限，不立刻拆（D29）
+# 假 mkdir 在舊鎖拆掉後第一次被叫時替「別支」建鎖、回失敗，0.5 秒後才寫進活的 pid
+live16d="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16d" > "$FX/kill-live16d.pid"
+mkdir -p "$FX/latemkdir"
+cat > "$FX/latemkdir/mkdir" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd" ] && [ ! -e "$FX/latemkdir/done" ] && [ ! -d "$lockd" ]; then
+  /bin/mkdir "$lockd"; : > "$FX/latemkdir/done"
+  ( sleep 0.5; printf '%s\n' "$live16d" > "$lockd/pid" ) >/dev/null 2>&1 &
+  exit 1
+fi
+exec /bin/mkdir "\$@"
+SH
+chmod +x "$FX/latemkdir/mkdir"
+mkdir "$lockd"
+port16d="$(free_port)"
+err="$(PATH="$FX/latemkdir:$PATH" OPSX_BOARD_PORT="$port16d" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16d.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16d.pid")"
+assert_eq "$rc" 1 "拆舊鎖後別支剛搶到、還沒寫 pid 的鎖不該立刻拆: $err"
+case "$err" in *"被 pid $live16d 拿著"*) ;; *) fail "stderr 要寫出別支的 pid ${live16d}：$err";; esac
+assert_eq "$(/bin/cat "$lockd/pid" 2>/dev/null)" "$live16d" "別支的新鎖要留著"
+kill "$live16d"; rm -f "$lockd/pid"; rmdir "$lockd"
+# 兩支同時判死同一個持有者：這支重讀 pid 確認後、拆鎖前，另一支已拆掉舊鎖並建好自己的新鎖寫進活的 pid，這支不能拆掉它（D23）
+# 假 cat 在第二次讀鎖的 pid（拆前重讀）印出死掉的 pid 之後，替「另一支」換成新鎖
+live16e="$(sleep 120 >/dev/null 2>&1 & echo $!)"; echo "$live16e" > "$FX/kill-live16e.pid"
+mkdir -p "$FX/racecat"
+cat > "$FX/racecat/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = "$lockd/pid" ] && [ ! -e "$FX/racecat/done" ]; then
+  if [ -e "$FX/racecat/first" ]; then
+    /bin/cat "\$1"; /bin/rm -f "\$1"; /bin/rmdir "$lockd"; /bin/mkdir "$lockd"; printf '%s\n' "$live16e" > "\$1"; : > "$FX/racecat/done"; exit 0
+  fi
+  : > "$FX/racecat/first"
+fi
+exec /bin/cat "\$@"
+SH
+chmod +x "$FX/racecat/cat"
+dead16e="$(sleep 0 >/dev/null 2>&1 & echo $!)"; sleep 0.2
+mkdir "$lockd"; printf '%s\n' "$dead16e" > "$lockd/pid"
+port16e="$(free_port)"
+err="$(PATH="$FX/racecat:$PATH" OPSX_BOARD_PORT="$port16e" bash "$OPSX_ROOT/herdr-board/scripts/open-board.sh" 2>&1 >/dev/null)"; rc=$?
+[ ! -f "$OPSX_STATE_DIR/board-$port16e.pid" ] || kill "$(/bin/cat "$OPSX_STATE_DIR/board-$port16e.pid")"
+assert_eq "$rc" 1 "另一支已接手時不該拆掉它的新鎖: $err"
+case "$err" in *"被 pid $live16e 拿著"*) ;; *) fail "stderr 要寫出另一支的 pid ${live16e}：$err";; esac
+assert_eq "$(/bin/cat "$lockd/pid" 2>/dev/null)" "$live16e" "另一支的新鎖要留著"
+kill "$live16e"; rm -f "$lockd/pid"; rmdir "$lockd"
+# --- 啟動慢的 server（7 秒才回 healthz）：兩支 open-board 同時跑，不互殺、只起一支 ---
+slow="$FX/slowroot"; mkdir -p "$slow/herdr-board/scripts"
+cp "$OPSX_ROOT/herdr-board/scripts/open-board.sh" "$OPSX_ROOT/herdr-board/scripts/health.py" "$slow/herdr-board/scripts/"
+cat > "$slow/herdr-board/server.py" <<PY
+import os, sys, time
+time.sleep(7)
+os.execv(sys.executable, [sys.executable, "-I", "$OPSX_ROOT/herdr-board/server.py", *sys.argv[1:]])
+PY
+port17="$(free_port)"; n17="$(listening)"
+OPSX_BOARD_PORT="$port17" bash "$slow/herdr-board/scripts/open-board.sh" >"$FX/slow1.out" 2>&1 & s1=$!
+OPSX_BOARD_PORT="$port17" bash "$slow/herdr-board/scripts/open-board.sh" >"$FX/slow2.out" 2>&1 & s2=$!
+wait "$s1"; rc1=$?; wait "$s2"; rc2=$?
+assert_eq "$rc1 $rc2" "0 0" "啟動慢時兩支都要成功: $(cat "$FX/slow1.out" "$FX/slow2.out")"
+assert_grep "opsx 看板：http://127.0.0.1:$port17/" "$FX/slow1.out"
+assert_grep "opsx 看板：http://127.0.0.1:$port17/" "$FX/slow2.out"
+assert_eq "$(listening)" "$((n17 + 1))" "啟動慢時只該起一支 server"
+kill "$(cat "$OPSX_STATE_DIR/board-$port17.pid")"; rm -f "$OPSX_STATE_DIR/board-$port17.pid"
 
 # --- init --global 做 herdr plugin link（herdr 在 PATH 上才做；已掛就不再 link）---
 out="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "init --global: $out"

@@ -104,6 +104,11 @@ printf '%s\n' "$how" | grep -qF '<img src="docs/assets/architecture-light.svg"' 
 # 禁用字樣拼接寫：這個檔自己不能被下面的追蹤檔掃描命中
 leak='ts''g-navigator|agen''tory|10\.65\.|172\.21\.|59\.120\.|mikaela''_lin|/Users/mikae''la|spar''k[12]|gmt''c|agn''etory|192\.168\.|10\.66\.|newre''tail|srv19[0-9]|a60''00|台''鋼'
 ! grep -qiE -- "$leak|/Users/|~/code" "$README" || fail "README 含禁用字樣：$(grep -oiE -- "$leak|/Users/|~/code" "$README" | head -1)"
+# 單獨的公司縮寫只查 README：三個字母在別的檔常是長字的一段，全 repo 掃描會誤中
+abbr='(^|[^a-z])ts''g([^a-z]|$)'
+printf 'by TS''G team\n' | grep -qiE -- "$abbr" || fail "縮寫檢查要認得單獨的縮寫"
+printf 'tsg''x xts''g\n' | grep -qiE -- "$abbr" && fail "縮寫檢查不能中前後接英文字母的字"
+! grep -qiE -- "$abbr" "$README" || fail "README 含公司縮寫：$(grep -niE -- "$abbr" "$README" | head -1)"
 for s in 'MIT License' 'Apache License' 'licensed under' 'GPL' 'SPDX-License-Identifier'; do
   ! grep -qiF -- "$s" "$README" || fail "README 宣稱授權：$s"
 done

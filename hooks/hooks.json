@@ -22,7 +22,8 @@
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/security-guard.sh\"", "timeout": 10 },
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/openspec-commit-gate.sh\"", "timeout": 10 },
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/mr-format-gate.sh\"", "timeout": 10 },
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/opsx-grant-gate.sh\"", "timeout": 10 }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/opsx-grant-gate.sh\"", "timeout": 10 },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/vitest-queue.sh\"", "timeout": 5 }
         ]
       },
       {

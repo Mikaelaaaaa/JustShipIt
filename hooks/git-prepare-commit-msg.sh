@@ -3,8 +3,16 @@
 # 規則跟 PreToolUse 的 openspec-commit-gate.sh 一樣，但看的是真的 commit，不論指令怎麼寫。擋 = 原因印到 stderr、exit 1。
 # 參數：$1 訊息檔，$2 訊息來源（message、template、merge、squash、commit）。驗收：specs/commit-gate-git-hook/spec.md。
 
+# dispatch worktree（<主 checkout>/.claude/worktrees/<名>）：agent 能拿掉環境變數，所以在這裡的 commit 一律照卡判斷，人要 commit 加 [no-change]
+in_dispatch_worktree() {
+  local wt common
+  wt="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  case "$wt" in "${common%/.git}/.claude/worktrees/"*) ;; *) return 1 ;; esac
+  case "${wt#"${common%/.git}/.claude/worktrees/"}" in ""|*/*) return 1 ;; esac
+}
 # 人的 commit 直接放行；這行在 source 任何東西之前，perl、python、jq 壞掉也擋不到人
-[ "${CLAUDECODE:-}" = 1 ] || [ -n "${OPSX_CARD:-}" ] || exit 0
+[ "${CLAUDECODE:-}" = 1 ] || [ -n "${OPSX_CARD:-}" ] || in_dispatch_worktree || exit 0
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh" < /dev/null
 export OPSX_CWD="$PWD"
 block() { printf '%s\n' "$1" >&2; exit 1; }
@@ -30,6 +38,9 @@ if [ "${2:-}" != commit ] && [ "${2:-}" != squash ] && own_marker "$1"; then
   exit 0
 fi
 
+if conflict="$(card_conflict)"; then
+  block "opsx commit 閘門：${conflict}，這個 commit 會進錯卡的分支。把 worktree 切回 pane 的卡的分支，或到那張卡自己的 worktree commit。"
+fi
 d="$(card_dir)"
 [ -n "$d" ] || block "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"
 case "$(card_slug)" in

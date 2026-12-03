@@ -164,8 +164,8 @@ assert.ok(chg.archivedHtml([], c => '').includes('沒有符合的卡'));
 const constOf = name => new Function(html.slice(html.indexOf(`const ${name}=`), html.indexOf(';', html.indexOf(`const ${name}=`)) + 1) + `return ${name};`)();
 const joinDot = new Function(fn('joinDot') + '\n};return joinDot;')();
 const nw = new Function(html.slice(html.indexOf('const nw='), html.indexOf('\n', html.indexOf('const nw='))) + ';return nw;')();
-const rowAttn = new Function('esc', 'WAIT_BADGE', 'GRANT_OF', 'pendBadge', 'priorityBadge', 'bot', 'since', 'key', 'ui', 'joinDot', 'nw', fn('rowAttn') + '\n};return rowAttn;')(
-  esc, constOf('WAIT_BADGE'), constOf('GRANT_OF'), () => '', () => '', () => '', () => '', c => c.slug, {sel: null}, joinDot, nw);
+const rowAttn = new Function('esc', 'WAIT_BADGE', 'GRANT_OF', 'pendBadge', 'priorityBadge', 'bot', 'since', 'key', 'ui', 'joinDot', 'nw', 'cardFeatureLine', fn('rowAttn') + '\n};return rowAttn;')(
+  esc, constOf('WAIT_BADGE'), constOf('GRANT_OF'), () => '', () => '', () => '', () => '', c => c.slug, {sel: null}, joinDot, nw, () => '');
 // Scenario 授權待處理的按鈕：按「這張卡」送 grant card
 const grantRow = rowAttn({slug: 'g', title: 'g', repo: 'r', waiting: {type: '等待授權', gate_id: 'g1', question: 'push?', options: ['這次', '這張卡', '這個 repo 永遠', '拒絕']}});
 const grantBtn = label => (new RegExp(`<button[^>]*>${label}</button>`).exec(grantRow) || [''])[0];

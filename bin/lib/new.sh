@@ -67,7 +67,7 @@ merge_into() { # <top> <目標> <基本 id> <source> <kind> <evidence> <type> <�
 }
 
 opsx_new() {
-  local top="" text="" name="" name_set="" source="" type="" type_set="" kind="" impact="" evidence="" prefix=me files=() names=() f b stem ext cand n taken=$'\n' i wt mt
+  local top="" text="" name="" name_set="" source="" type="" type_set="" kind="" impact="" evidence="" prefix=me files=() names=() f b stem ext cand n taken=$'\n' i wt mt conflict
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) top="$2"; shift 2 ;;
@@ -104,6 +104,10 @@ opsx_new() {
       if [ -n "$wt" ]; then
         # 卡名比照 hooks/_lib.sh 的 card_slug：branch 對得到卡（含子殼 <主>--<子>）就用卡名，對不到才用資料夾名（Claude Code 自己開的 worktree 叫 agent-a<hex>）
         b="$(slug_from_branch "$(git_branch)")"; mt="$(git_toplevel)"
+        # 分支被換到別張卡時來源照用分支卡（只是標籤），但在 stderr 警告
+        if conflict="$(st_slug_conflict "$mt" "$b" "${wt##*/}")"; then
+          warn "new: 注意：${conflict}，來源記成 agent:${b}"
+        fi
         [ -n "$b" ] && [ -d "$(st_card_dir "$mt" "$b")" ] || b="${wt##*/}"
       else
         b="$OPSX_CARD"
@@ -189,5 +193,6 @@ opsx_new() {
     mkdir -p "$dest"
     for i in "${!files[@]}"; do cp "${files[$i]}" "$dest/${names[$i]}"; done
   fi
+  [ "$s" = "$slug" ] || printf '已有同名卡 %s，新卡叫 %s\n' "$slug" "$s" >&2
   printf '%s\n' "$s"
 }

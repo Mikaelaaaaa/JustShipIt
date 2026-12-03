@@ -289,4 +289,60 @@ has 'same file and the same message, whatever the line' "$TA"
 for k in "the guard tests the repo's CLAUDE.md names" '`git grep -l -F' "the changed file's directory and the directory above it" 'do not guess' '`.yml`' 'whether or not the change also touches source'; do
   has "$k" "$TA"
 done
+
+# --- board-driven-automation/subs/apply-gate-text specs/apply-gates ---
+grep -E '^\| 5 \|' "$SK" > "$FX/apply5"
+grep -E '^\| 8 \|' "$SK" > "$FX/apply8"
+grep -E '^\| 4 \|' "$SK" > "$FX/apply4"
+# Scenario：跑測試的 needs: run gate 欄位齊全；只寫分支名不算寫了 ref
+has 'A `needs: run` gate names the ref as the branch name plus the full 40-character commit sha, and a branch name alone is not a ref' "$FX/apply5"
+has 'the full command' "$FX/apply5"
+has 'the expected number of files, the expected number of cases and the `-t` pattern of the new cases' "$FX/apply5"
+# Scenario：連線字串用變數名指涉；整串連線字串寫進 gates.md
+has '`$TEST_DATABASE_URL` or the env file path' "$FX/apply5"
+has 'never a literal password, token or connection string with credentials, such as a `TEST_DATABASE_URL` with its password in it' "$FX/apply5"
+# Scenario：答覆對得上；答覆少跑一支檔
+has 'check its ref and sha against the gate and the files and cases it ran against the expected ones, and check the task off only when they all match' "$FX/apply5"
+has 'do not check the task off and open the next gate that states the difference' "$FX/apply5"
+has 'compare the files the run actually reached with the files named' "$FX/apply8"
+# Scenario：needs: run gate 要不要加 by: coordinator（Examples 每一列）
+has 'add `by: coordinator` when the command is one the sandbox blocked and one run clears, such as a `git push` or a generator' "$FX/apply5"
+has 'not for a ring3 test that needs the pane relaunched with an env, a step that needs a person to look at a screen or confirm, or dependencies the user installs' "$FX/apply5"
+# Scenario：第 5 列跟 lead 職責 2 一致（D80）：coordinate 不代答 needs: run，by: coordinator 是 lead 代跑
+has 'is a stuck gate or carries `needs: run` (a `by: coordinator` gate is a command the lead runs for you and passes its output back, `../lead/SKILL.md` duty 2, not an answer coordinate gives)' "$FX/apply5"
+grep -qF 'without `by: coordinator`' "$FX/apply5" && fail "第 5 列不能再寫 coordinate 代答帶 by: coordinator 的 needs: run"
+# 守門測試的 vitest 指令走 allow 清單有的 pnpm vitest（D88）
+has "pnpm vitest run --project '<target project>' <guard paths>" "$TA"
+grep -qF 'npx vitest run --project' "$TA" && fail "守門測試指令不用 npx vitest"
+# Scenario：找不到產生器指令；產生器跑不了的 gate 不受影響
+has 'That gate has no `建議:` line, so the coordinator does not answer it and it waits for the user.' "$FX/apply4"
+# Scenario：沒有 tests/run.sh 的 repo；被拒後換寫法重試
+has 'Without `tests/run.sh`, write the command in a shape the dontAsk allow list has (`pnpm test`, `pnpm vitest`, `pytest`, `uv run`, `go test`), with no `VAR=…` or `export` in front, except `TEST_DATABASE_URL=` before `pnpm test` or `pnpm vitest`.' "$TA"
+has 'A test command outside that list that dontAsk denies gets a `needs: run` gate; do not retry it in another spelling.' "$TA"
+
+# --- board-driven-automation/subs/apply-flow-text specs/apply-skeleton ---
+# Scenario：每份 skill 的 opsx status 範例都帶 --change；範例不帶 --change 時印檔名與行號
+for f in apply review propose explore; do
+  grep -nE 'opsx status (apply|review|propose|explore|grill|pr|archive|<phase>|--show)' "$OPSX_ROOT/skills/$f/SKILL.md" | grep -v -- '--change' > "$FX/nochange"
+  [ -s "$FX/nochange" ] && fail "skills/$f/SKILL.md 的 opsx status 範例要帶 --change：$(cut -c1-80 "$FX/nochange")"
+done
+# Scenario：router 點名的卡跟被叫的不同
+has 'when the router line names a different card from the slug you were called with, work on the slug you were called with, run `git branch --show-current` first, and switch back to this card'"'"'s branch before you commit or write a gate' "$SK"
+# Scenario：回應多一個欄位；找不到前端型別
+grep -E '^\| 1 \|' "$SK" > "$FX/apply1"
+has 'When a server row or response gains a field, grep the frontend type definitions for it and add the field in the same task; when you find none, say so in the reply and do not guess.' "$FX/apply1"
+# Scenario：task 新增一支測試檔；刪除的 export 在 main 上有新呼叫點
+grep -E '^\| 10 \|' "$SK" > "$FX/apply10"
+has 'Add a new untracked file with `git add <that file>` first, then commit by pathspec' "$FX/apply10"
+has 'When the task deletes or renames an export, run `git fetch <remote> main` and `git grep <name> <remote>/main` to find the callers main gained since the branch point, and change them too, not only the ones on this branch.' "$FX/apply10"
+# --- specs/subchange-apply ---
+# Scenario：新 worktree 跑得起測試；新 worktree 沒裝依賴
+has 'Before spawning, check that a new worktree opened from the PR branch HEAD can run the test file of the sub-change'"'"'s first task; only then spawn' "$SUBS"
+has 'When it cannot (a missing command or dependency, or `git worktree add` denied by the sandbox), spawn nothing, apply those sub-changes one after another in this pane, and record why with `opsx log`' "$SUBS"
+# Scenario：子 change 改名一支測試檔；只看測試綠就勾
+has 'the 去處 check of skeleton step 10 is not skipped: the subagent runs it and lists the 去處 lines it checked in its `DONE` report' "$SUBS"
+has 'Before checking off a sub-shell task whose sub-change deleted, renamed or replaced a test file, confirm every case of that file has a 去處 line; a task missing one stays unchecked.' "$SUBS"
+# --- specs/apply-static-guards：產生的 .ts ---
+has 'a `.ts` file a generator owns by the signals of skeleton step 4' "$TA"
+has 'the extension alone never makes a `.ts` file generated' "$TA"
 echo ok

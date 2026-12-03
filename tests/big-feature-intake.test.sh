@@ -69,7 +69,9 @@ printf '%s\n' "$S6" | grep -qF -- "$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.t
 printf '%s\n' "$S6" | grep -qF '接著派 apply' || fail "第 6 步要寫明第一批 propose 完由 coordinate 接著派 apply"
 D10="$(grep -E '^10\. ' "$LEAD")"
 printf '%s\n' "$D10" | grep -qF '大功能 intake' || fail "職責 10 要提到大功能 intake 的例外"
-printf '%s\n' "$D10" | grep -qF '它們都是 P2，coordinate 不補 P2 收件匣卡' || fail "職責 10 的例外句要說殼都是 P2、coordinate 不補"
+# D90：coordinate 照補 P2，只跳過 intake 殼與總說明卡（看 ## 來源 記號，不看等級）
+printf '%s\n' "$D10" | grep -qF '`## 來源` 第一行是 `intake：總說明卡` 的卡，coordinate 不補，不看等級' || fail "職責 10 的例外句要說 intake 殼與總說明卡 coordinate 不補、不看等級"
+! printf '%s\n' "$D10" | grep -qF 'coordinate 不補 P2 收件匣卡' || fail "職責 10 不能再說 coordinate 不補 P2 收件匣卡（D90）"
 
 # --- Scenario：後面批次不自動派（反例） ---
 printf '%s\n' "$S6" | grep -qF '後面批次' || fail "第 6 步要寫後面批次"
@@ -117,6 +119,9 @@ printf '%s\n' "$S4" | grep -qF '已開但沒掛進 workplan' || fail "第 4 步�
 printf '%s\n' "$S5" | grep -qF '對上才進第 6 步' || fail "第 5 步：依賴對上才進第 6 步（D22）"
 printf '%s\n' "$S5" | grep -qF '改不對就停下、列進報告 ①' || fail "第 5 步：依賴改不對要停下（D22）"
 has "$INTAKE" '不被併進別張卡' "intake 段（D33）"
+# lead 不再蓋章、不判重複（職責 6）：intake 段不能叫 lead 去重時蓋章，殼的保護在 explore 第 1 步
+! grep -qF '蓋章' "$INTAKE" || fail "intake 段不能再寫蓋章（職責 6 已不蓋章）"
+has "$INTAKE" 'explore 第 1 步' "intake 段（殼不被併掉靠 explore 第 1 步）"
 has "$INTAKE" '照職責 6 併進這張殼' "intake 段（D33）"
 ! grep -qF '只蓋章、不併卡' "$INTAKE" || fail "intake 段不能擋住別張新卡併進 intake 殼（D33）"
 has "$INTAKE" '最後一張要做的殼合併後才歸檔' "intake 段（D36）"
