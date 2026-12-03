@@ -174,6 +174,9 @@ has 'opsx merge-card <slug> --into <older card> --repo <top>' "$STEPS"
 has 'stop: do not run steps 2 to 9' "$STEPS"
 has 'not the same thing, carry on with step 2' "$STEPS"
 has 'opsx priority <slug> --set' "$STEPS"
+# D90 延伸：intake 殼與總說明卡不把自己併進別張卡，反過來把較新的那張併進殼
+has '`## 來源` 第一行是 `intake：總說明卡`' "$STEPS"
+has 'opsx merge-card <other card> --into <slug> --repo <top>' "$STEPS"
 assert_eq "$(wc -l < "$FX/skill-names" | tr -d ' ')" 9 "第 2 步之後的步驟不能被拿掉"
 # 步驟 1、8、9 沒有已知區塊可指，要有合法寫法與例子
 for k in '- 1 讀卡：done' '- 8 待決：待決' '- 9 unslop：done'; do
