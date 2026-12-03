@@ -161,7 +161,7 @@ def main(scr) -> None:
         elif k == ord("o"):
             argv = tm.open_argv(str(HERE.parent), rows[cur.index] if cur.index is not None else None)
             if argv is None:
-                note = "沒有可開的卡（游標不在卡上，或 session 已全部合併）"
+                note = "沒有可開的卡（游標不在卡上）"
             else:
                 note = tm.open_outcome(argv, subprocess.run(argv, capture_output=True, text=True))
         elif k == ord("+"):

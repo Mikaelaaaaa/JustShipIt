@@ -16,7 +16,7 @@ import runtime  # noqa: E402
 
 SECTIONS = ("待處理", "進行中", "等待中", "待指派", "收件匣", "已完成")
 MARK = {"待處理": "▲", "進行中": "●", "等待中": "◌", "待指派": "○", "收件匣": "·", "已完成": "—"}
-SELECTABLE = ("card", "session")
+SELECTABLE = ("card", "subwait")
 UNMOUNTED = "沒掛的"   # scopes[] 裡 workspace 為 null 的那一項，跟網頁範圍選單同名
 
 
@@ -49,15 +49,17 @@ def _line(card: dict) -> str:
     if not w and stopped and card.get("agent_status") != "working":
         at = datetime.fromisoformat(stopped["at"])
         detail += " · 停住：%s %s" % (stopped["reason"], at.strftime("%H:%M" if at.date() == datetime.now(at.tzinfo).date() else "%m/%d %H:%M"))
-    return "%s  %s  %s  %s" % (card.get("repo", ""), card.get("title") or card.get("slug"), detail, card.get("since") or "")
+    feature = "%s · " % card["session"].split("/")[-1] if card.get("session") else ""
+    return "%s%s  %s  %s  %s" % (feature, card.get("repo", ""), card.get("title") or card.get("slug"), detail, card.get("since") or "")
 
 
-def _session_line(s: dict) -> str:
-    """與網頁 sessionLine 同一格式；目前站沒有 stage 就只寫 slug。"""
-    cur = s["current"]
-    here = "已合併" if cur is None else " ".join(x for x in (cur["slug"], cur["stage"]) if x)
-    return "%s · 主 change %s/%s · 子 change %s/%s · %s" % (
-        s["feature"], s["main_done"], s["main_total"], s["sub_done"], s["sub_total"], here)
+def _waiting_subs(card: dict, sessions: list[dict]) -> list[str]:
+    """跟網頁 subWaiting 同一個判斷：主卡自己不在待處理時，它在 session 裡有 waiting 的子 change。"""
+    if not card.get("session") or card.get("section") == "待處理":
+        return []
+    s = next((s for s in sessions if "%s/%s" % (s["repo"], s["feature"]) == card["session"]), None)
+    m = s and next((m for m in s["mains"] if m["slug"] == card["slug"]), None)
+    return [x["slug"] for x in m["subs"] if x["waiting"]] if m else []
 
 
 def refreshed(prev: dict, new: dict) -> dict:
@@ -123,27 +125,30 @@ def progress_lines(data: dict, scope: str | None) -> list[str]:
 
 
 def rows(data: dict, done_open: bool, inbox_open: bool = False, scope: str | None = None) -> list[dict]:
-    """[{kind: 'header', section, count} | {kind: 'session', session, key, text} | {kind: 'card', card, key, text} | {kind: 'debt', repo, count, key, text}]，
-    待處理在最上，收件匣與已完成預設收起。收進 session 的主 change 卡不單獨一行。scope 不是全部時只留範圍內 repo 的卡與 session。"""
+    """[{kind: 'header', section, count} | {kind: 'card', card, key, text} | {kind: 'subwait', card, key, text} | {kind: 'debt', repo, count, key, text}]，
+    待處理在最上，收件匣與已完成預設收起。收進 session 的主 change 卡照自己的 section 一張一行；
+    子 change 在等人的主卡在待處理多一行 subwait，不算進計數（同網頁待處理欄的「子 change 等你」）。scope 不是全部時只留範圍內 repo 的卡。"""
     repos = scope_repos(data, scope)
-    cards = [c for c in data.get("cards") or [] if not c.get("session") and (repos is None or c.get("repo") in repos)]
-    sessions = [s for s in data.get("sessions") or [] if repos is None or s["repo"] in repos]
+    cards = [c for c in data.get("cards") or [] if repos is None or c.get("repo") in repos]
+    sessions = data.get("sessions") or []
     opened = {"收件匣": inbox_open, "已完成": done_open}
     out: list[dict] = []
     for section in SECTIONS:
         group = [c for c in cards if c.get("section") == section]
-        sgroup = [s for s in sessions if s["section"] == section]
         collapsed = not opened.get(section, True)
         orphans = len(data.get("orphans") or []) if section == "進行中" else 0   # 沒對上卡的 opsx pane，在網頁上關
-        out.append({"kind": "header", "section": section, "count": len(group) + len(sgroup), "collapsed": collapsed, "orphans": orphans})
+        out.append({"kind": "header", "section": section, "count": len(group), "collapsed": collapsed, "orphans": orphans})
         if collapsed:
             continue
-        for s in sgroup:
-            out.append({"kind": "session", "session": s, "key": "session:%s/%s" % (s["repo"], s["feature"]),
-                        "mark": MARK[section], "text": _session_line(s)})
         for c in group:
             out.append({"kind": "card", "card": c, "key": "%s/%s" % (c.get("repo"), c.get("slug")),
                         "mark": MARK[section], "text": _line(c)})
+        if section == "待處理":
+            for c in cards:
+                subs = _waiting_subs(c, sessions)
+                if subs:
+                    out.append({"kind": "subwait", "card": c, "key": "subwait:%s/%s" % (c.get("repo"), c.get("slug")),
+                                "mark": MARK[section], "text": "子 change 等你 · %s · %s" % (c["slug"], "、".join(subs))})
         if section == "收件匣":
             # code 裡的 shortcut: 註解不開卡，只列各 repo 的數量（清單在網頁上）
             for repo, hits in sorted((data.get("debt") or {}).items()):
@@ -154,20 +159,16 @@ def rows(data: dict, done_open: bool, inbox_open: bool = False, scope: str | Non
 
 
 def enter(row: dict) -> list[str] | None:
-    """Enter：已派出的卡回 herdr agent focus 的 argv（agent 名 = slug）；session 行聚焦目前站主 change 的 agent
-    （dispatch.json 的 herdr_name，沒有就是主 change slug）；其他回 None（什麼都不做）。"""
-    if row.get("kind") == "session":
-        s = row["session"]
-        if s["current"] is None:
-            return None
-        m = next(m for m in s["mains"] if m["slug"] == s["current"]["slug"])
-        d = m["dispatch"] or {}
-        return runtime.focus(agent=d.get("herdr_name") or m["slug"]) if d.get("pane") else None
-    if row.get("kind") != "card":
+    """Enter：已派出的卡回 herdr agent focus 的 argv，agent 名是 slug；收進 session 的主卡由 feature 的 pane 代管，
+    用 dispatch.json 的 herdr_name，沒有才用 slug（bin/lib/route.sh）。subwait 行同它的主卡；其他回 None（什麼都不做）。"""
+    if row.get("kind") not in SELECTABLE:
         return None
     c = row["card"]
     d = c.get("dispatch") or {}
-    return runtime.focus(agent=str(c.get("slug"))) if d.get("pane") else None
+    if not d.get("pane"):
+        return None
+    agent = (d.get("herdr_name") or c.get("slug")) if c.get("session") else c.get("slug")
+    return runtime.focus(agent=str(agent))
 
 
 ZOOM_ARGV = ["herdr", "pane", "zoom", "--current", "--toggle"]
@@ -194,16 +195,10 @@ def wrap(s: str, cols: int, rows: int) -> list[str]:
 
 
 def open_argv(root: str, row: dict | None) -> list[str] | None:
-    """`o`：卡列開那張卡，session 列開目前那站的主 change；session 已全部合併或游標不在卡上時回 None。"""
-    if row is None:
+    """`o`：卡列與 subwait 列開那張卡；游標不在卡上時回 None。"""
+    if row is None or row["kind"] not in SELECTABLE:
         return None
-    if row["kind"] == "card":
-        key = "%s/%s" % (row["card"]["repo"], row["card"]["slug"])
-    elif row["kind"] == "session" and row["session"]["current"] is not None:
-        key = "%s/%s" % (row["session"]["repo"], row["session"]["current"]["slug"])
-    else:
-        return None
-    return ["bash", "%s/herdr-board/scripts/open-board.sh" % root, key]
+    return ["bash", "%s/herdr-board/scripts/open-board.sh" % root, "%s/%s" % (row["card"]["repo"], row["card"]["slug"])]
 
 
 CARD_NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")   # 同 bin/lib/new.sh 的 name_re
@@ -247,7 +242,7 @@ class LineInput:
 
 
 class Cursor:
-    """游標只停在卡與 session 行上，不越界；重拉資料後用 key 找回同一行。"""
+    """游標只停在卡與 subwait 行上，不越界；重拉資料後用 key 找回同一行。"""
 
     def __init__(self, rows_: list[dict]):
         self.rows = rows_
