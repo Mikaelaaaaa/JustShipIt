@@ -6,12 +6,18 @@
     cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
                             命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
+    cmdsegments.py gitdirs <cwd>
+                            stdin 一條骨架，每個 git push／commit 段印一行「子命令、目標目錄、那一段」，以 \x1f 分隔
+                            （目錄是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
+                            目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；算不準（變數、引號、~、-、glob、
+                            popd、沒有參數的 cd、子 shell 或命令替換裡的 cd 會不會帶出來）就印空字串。
 
 骨架已經把引號內的字串去掉，所以這裡看到的運算子都是真的。
 shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 
@@ -25,6 +31,10 @@ WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的�
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path")
+GIT_TARGETED = ("push", "commit")
+CD_FLAGS = re.compile(r"-[PLe@]+|--")
+# 骨架把含空白或 $ 的引號字串收成 "" 或 ''、命令替換收成 $S、目錄位置的跳脫留著反斜線：這些字元在就讀不出真的路徑
+UNREADABLE_DIR = re.compile(r"[$`\"'\\*?\[{]")
 
 
 def matching_paren(text: str, open_index: int) -> int:
@@ -134,7 +144,73 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
     return word, targets
 
 
-def main(mode: str, text: str) -> int:
+def resolve_dir(base: str | None, arg: str) -> str | None:
+    """arg 疊在 base 上的目錄；base 已經算不準，或 arg 讀不出真的路徑，回 None。"""
+    if base is None or arg == "-" or arg.startswith("~") or UNREADABLE_DIR.search(arg):
+        return None
+    return os.path.normpath(os.path.join(base, arg))
+
+
+def cd_target(base: str | None, args: list[str]) -> str | None:
+    while args and CD_FLAGS.fullmatch(args[0]):
+        args = args[1:]
+    return resolve_dir(base, args[0]) if args else None
+
+
+def git_target(base: str | None, tokens: list[str]) -> tuple[str, str | None] | None:
+    """段裡第一個 git 字的子命令是 push 或 commit 就回 (子命令, 疊上 -C 之後的目錄)，否則回 None。"""
+    starts = [i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"]
+    if not starts:
+        return None
+    i, target = starts[0] + 1, base
+    while i < len(tokens) and tokens[i].startswith("-"):
+        if tokens[i] == "-C":
+            target = resolve_dir(target, tokens[i + 1]) if i + 1 < len(tokens) else None
+        i += 2 if tokens[i] in GIT_VALUED else 1
+    if i < len(tokens) and tokens[i] in GIT_TARGETED:
+        return tokens[i], target
+    return None
+
+
+def walk_git_dirs(segments: list[str], here: str | None, subshell: bool) -> tuple[list[tuple[str, str | None, str]], bool]:
+    """依序走過各段，回 (每個 push／commit 段的 (子命令, 目錄, 段), 有沒有換過目錄)。
+    有子 shell 括號時拆段已經看不出 cd 在不在括號裡，換過目錄之後一律算不準。"""
+    found, moved = [], False
+    for seg in segments:
+        tokens = command_tokens(seg)
+        if not tokens:
+            continue
+        word = tokens[0].rsplit("/", 1)[-1]
+        if word in ("cd", "pushd", "popd"):
+            moved = True
+            here = None if subshell or word == "popd" else cd_target(here, tokens[1:])
+            continue
+        hit = git_target(here, tokens)
+        if hit:
+            found.append((hit[0], hit[1], seg))
+    return found, moved
+
+
+def git_dirs(skeleton: str, cwd: str) -> list[tuple[str, str | None, str]]:
+    """命令替換的本體拆成自己的段之後排在最後，看不出它在哪個 cd 之後執行：外層換過目錄，本體就從算不準起算。"""
+    outer, inner = lift_substitutions(skeleton, WRITE_SUBST)
+    found, moved = walk_git_dirs(split_text(outer, WRITE_SUBST), cwd, "(" in outer or ")" in outer)
+    for body in inner:
+        found += walk_git_dirs(split_text(body, WRITE_SUBST), None if moved else cwd, True)[0]
+    return found
+
+
+def main(mode: str, text: str, args: list[str]) -> int:
+    if mode == "gitdirs":
+        if len(args) != 1:
+            print("cmdsegments: gitdirs 要一個參數 <cwd>，拿到 %r" % args, file=sys.stderr)
+            return 2
+        for sub, target, seg in git_dirs(text, args[0]):
+            print("\x1f".join((sub, target or "", seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
+        return 0
+    if args:
+        print("cmdsegments: %s 不吃參數，拿到 %r" % (mode, args), file=sys.stderr)
+        return 2
     if mode == "split":
         lines = split_text(text, SPLIT_SUBST)
     elif mode == "writes":
@@ -143,7 +219,7 @@ def main(mode: str, text: str) -> int:
         kind, targets = segment_command(text.strip())
         lines = [kind] + targets
     else:
-        print("cmdsegments: 不認得的模式 %r（split、writes 或 segment）" % mode, file=sys.stderr)
+        print("cmdsegments: 不認得的模式 %r（split、writes、segment 或 gitdirs）" % mode, file=sys.stderr)
         return 2
     for line in lines:
         print(line)
@@ -151,7 +227,7 @@ def main(mode: str, text: str) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("用法：cmdsegments.py split|writes|segment（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+    if len(sys.argv) < 2:
+        print("用法：cmdsegments.py split|writes|segment|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
         sys.exit(2)
-    sys.exit(main(sys.argv[1], sys.stdin.read()))
+    sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))

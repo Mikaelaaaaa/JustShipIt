@@ -41,15 +41,16 @@ FEATR="$(mk_repo t/feat-repo)"; git -C "$FEATR" checkout -q -b feat/x
 SECR="$(mk_repo t/secret-repo)"; git -C "$SECR" checkout -q -b feat/s
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$SECR/k.txt"; git -C "$SECR" add k.txt
 CLEANR="$(mk_repo t/clean-repo)"; git -C "$CLEANR" checkout -q -b feat/c
-sdc() { ( cd "$CW" && sd "$1" ); }
+sdc() { run_hook security-guard.sh "$(j "$CW" Bash "$(cmdj "$1")")"; }
 for row in "git -C $MAINR push gitlab HEAD|deny" "git -C $FEATR push gitlab HEAD|allow" "git -C $SECR commit -m x|deny" \
   "git -C $T -C main-repo push gitlab HEAD|deny" "git -C '$MAINR' push gitlab HEAD|deny"; do
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 照 -C 的 repo（${row%|*}）: $(reason "$out")"
 done
-# -C 的目標讀不出是哪個 repo（變數、命令替換、~、不是 repo 的目錄）：deny 並點名那個值，不默默跳過檢查
-for row in 'git -C "$WT" commit -m x|$WT' 'git -C `pwd` commit -m x|`pwd`' 'git -C ~/x commit -m x|~/x' "git -C $T/none push gitlab HEAD|$T/none"; do
+# -C 的目標讀不出是哪個 repo（變數、命令替換、~、不是 repo 的目錄）：deny 並點名那一段，不默默跳過檢查。
+# 骨架把引號字串收成 ""、命令替換收成 $(…)，點名的是骨架裡的那一段
+for row in 'git -C "$WT" commit -m x|git -C "" commit' 'git -C `pwd` commit -m x|git -C $(…) commit' 'git -C ~/x commit -m x|~/x' "git -C $T/none push gitlab HEAD|$T/none"; do
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 讀不出 -C 目標要擋（${row%|*}）: $(reason "$out")"
-  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 -C 的值 ${row##*|}: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名那一段 ${row##*|}: $(reason "$out")"
 done
 # cwd 的暫存不算目標 repo 的
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt

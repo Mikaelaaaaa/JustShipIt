@@ -964,10 +964,13 @@ rm -f "$G" "$C/tasks.md"
 # ---------- security guard：路徑不算 AI 署名 ----------
 sd() { run_hook security-guard.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 # 路徑含 claude、message 乾淨 → 放行
-out="$(sd 'cd /private/tmp/claude-502/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
-out="$(sd 'cd .claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
-out="$(sd 'cd claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
+# cd 的目的地要是真的 repo，security-guard 才讀得到它的 staged diff
+sdc() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
+CTMP="$(mk_repo claude-502/x)"; mk_repo .claude/worktrees/x >/dev/null
+out="$(sd "cd $CTMP && git commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
+out="$(sdc "$FX" 'cd .claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
 CWT="$(mk_repo claude-wt)"
+out="$(sdc "$FX" 'cd claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
 out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
 out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
@@ -1043,6 +1046,29 @@ out="$(sd 'git commit -m "feat: x" -m "改用 Anthropic SDK 的 retry"')"; asser
 out="$(sd 'git commit -m "docs: 說明 Co-Authored-By 與 Generated with 的檢查規則"')"; assert_eq "$(decision "$out")" allow "guard: 提到署名字樣但不是署名行"
 out="$(sd 'git commit -m "x" -m "Generated with [Claude Code](https://claude.com/claude-code)"')"; assert_eq "$(decision "$out")" deny "guard: Generated with 行"
 out="$(sd 'GIT_COMMITTER_NAME=Claude git commit -m x')"; assert_eq "$(decision "$out")" deny "guard: GIT_COMMITTER_NAME"
+
+# ---------- security guard：每個 push／commit 段看自己的目標 repo ----------
+# 驗收：openspec/changes/guard-hook-parse-gaps/specs/guard-git-target-repo/spec.md
+GR="$FX/gr"; MR="$(mk_repo gr/main-repo)"; FR="$(mk_repo gr/feat-repo)"; LK="$(mk_repo gr/leaky)"
+git -C "$MR" checkout -q -B main; git -C "$FR" checkout -q -b feat
+printf 'k=%s\n' "AKIA""ABCDEFGHIJKLMNOP" > "$LK/k.txt"; git -C "$LK" add k.txt
+for c in "git -C $MR push origin HEAD" "cd $MR && git push origin HEAD" "echo git push ; git -C $MR push origin HEAD" \
+  "git -C $FR push origin feat ; git -C $MR push origin HEAD" "cd $GR && git -C main-repo push origin HEAD" "cd $MR"$'\n'"git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 目標 repo: ${c}"
+  reason "$out" | grep -q 'main/master' || fail "guard 目標 repo 的理由要是 main/master（${c}）：$(reason "$out")"
+done
+out="$(sdc "$FR" "cd $MR && cd $FR && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard 目標 repo: 最後 cd 到 feature repo 放行：$(reason "$out")"
+for c in "git -C $LK commit -m \"subject"$'\n\n'"body\"" "cd $LK && git commit -m x" "git -C $LK commit -m \"a 'b"$'\n'"c\""; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 目標 repo commit: ${c}"
+  reason "$out" | grep -q 'CREDENTIAL LEAK' || fail "guard 目標 repo commit 的理由要是 CREDENTIAL LEAK（${c}）：$(reason "$out")"
+done
+out="$(sdc "$FR" "git commit -m \"subject"$'\n\n'"body\"")"; assert_eq "$(decision "$out")" allow "guard 目標 repo: 乾淨的多行 commit 放行：$(reason "$out")"
+for c in "git -C 'my dir' push origin feat" 'cd "$TARGET" && git push origin feat' 'cd - && git commit -m x' "( cd $MR ) ; git push origin feat"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 算不出目標: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard 算不出目標的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
+out="$(sdc "$FR" 'cd "$TARGET" && git status')"; assert_eq "$(decision "$out")" allow "guard 算不出目標: 沒有 push／commit 不受影響"
+out="$(sdc "$FR" "git -C $FX/no-such-dir push origin feat")"; assert_eq "$(decision "$out")" deny "guard: -C 指到不是 repo 的目錄要擋"
 
 # ---------- stop gate ----------
 STOP_STATE="$OPSX_STATE_DIR/stop-chain"

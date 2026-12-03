@@ -132,13 +132,14 @@ sub line_index {
 }
 
 # The body of a heredoc whose opener line ends at $nl, and where the text after its end line starts; () when no
-# line closes it. The end line is the first line from $nl + 2 on that is the delimiter between blanks. Openers come
-# in order, so each delimiter keeps a pointer into its lines that only moves forward.
+# line closes it. The end line is the first line from $nl + 1 on that is the delimiter between blanks, so a line
+# right after the opener closes an empty body. Openers come in order, so each delimiter keeps a pointer into its
+# lines that only moves forward.
 sub heredoc_end {
     my ($s, $lines, $next, $delim, $nl) = @_;
     if ($delim =~ /\n/) {    # a quoted delimiter that spans lines cannot be found line by line
-        return () unless substr($s, $nl + 1) =~ /\A(.*?)\n[ \t]*\Q$delim\E[ \t]*(?:\n|\z)/s;
-        return ($1, $nl + 1 + $+[0]);
+        return () unless substr($s, $nl + 1) =~ /\A(?:(.*?)\n)??[ \t]*\Q$delim\E[ \t]*(?:\n|\z)/s;
+        return ($1 // '', $nl + 1 + $+[0]);
     }
     my $list = $lines->{ trim_blank($delim) } or return ();
     my $k = $next->{$delim} // 0;
@@ -146,14 +147,14 @@ sub heredoc_end {
         my $p = $list->[$k];
         my $e = index $s, "\n", $p;
         $e = length $s if $e < 0;
-        last if $p >= $nl + 2 && substr($s, $p, $e - $p) =~ /\A[ \t]*\Q$delim\E[ \t]*\z/;
+        last if $p >= $nl + 1 && substr($s, $p, $e - $p) =~ /\A[ \t]*\Q$delim\E[ \t]*\z/;
         $k++;
     }
     $next->{$delim} = $k;
     return () if $k >= @$list;
     my $p = $list->[$k];
     my $e = index $s, "\n", $p;
-    return (substr($s, $nl + 1, $p - $nl - 2), $e < 0 ? length $s : $e + 1);
+    return ($p == $nl + 1 ? '' : substr($s, $nl + 1, $p - $nl - 2), $e < 0 ? length $s : $e + 1);
 }
 
 # $(( 1<<2 )) 與 (( y = 1<<2 )) 的 << 是位移：同一行前面有程式碼位置、還沒閉合的 (( 就不是 heredoc。
