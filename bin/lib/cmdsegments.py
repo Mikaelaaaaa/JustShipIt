@@ -46,8 +46,8 @@ COMPOUND_WORDS = SHELL_KEYWORDS + ("fi", "done", "case", "esac", "for", "select"
 # 只用這些串起來的指令，每個 cd 執不執行都看得出來
 TRACKED_OPS = ("", "&&", ";", "\n")
 STATEMENT_BREAKS = (";", "\n")
-# heredoc 本體交給這些直譯器在子程序執行，本體會攤在骨架裡
-SHELL_EXECUTORS = ("bash", "sh", "zsh", "dash", "ksh")
+# heredoc 本體餵給這些程式時，骨架整段保留本體（跟 hooks/cmd-skeleton.pl 的 $EXECUTOR 同一份），本體的字會被當成外層的段
+EXECUTOR = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b")
 # 骨架把含空白或 $ 的引號字串收成 "" 或 ''、命令替換收成 $S、目錄位置的跳脫留著反斜線：這些字元在就讀不出真的路徑
 UNREADABLE_DIR = re.compile(r"[$`\"'\\*?\[{]")
 UNREADABLE_WORD = re.compile(r"[$`\"'\\]")
@@ -221,10 +221,11 @@ def stripped_tokens(segment: str) -> list[str]:
 
 
 def changes_dir(seg: str) -> bool:
-    """這段可能換目錄：任何位置有 cd、pushd、popd 字，或命令字是 eval、source、.，或命令字讀不出來（$x、引號、跳脫）。"""
+    """這段可能換目錄：任何位置有整個字就是 cd、pushd、popd 的 token（docs/cd 這種路徑不算），或命令字是 eval、source、.，
+    或命令字讀不出來（$x、引號、跳脫）。"""
     tokens = stripped_tokens(seg)
     word = tokens[0] if tokens else ""
-    return any(t.rsplit("/", 1)[-1] in DIR_WORDS for t in seg.split()) or word in RUNS_TEXT or bool(UNREADABLE_WORD.search(word))
+    return any(t in DIR_WORDS for t in seg.split()) or word in RUNS_TEXT or bool(UNREADABLE_WORD.search(word))
 
 
 def tracked_cd(seg: str) -> bool:
@@ -237,8 +238,7 @@ def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
     if "(" in outer or ")" in outer:
         return False
     for before, seg, _ in parts:
-        tokens = stripped_tokens(seg)
-        executor_heredoc = bool(tokens) and tokens[0].rsplit("/", 1)[-1] in SHELL_EXECUTORS and "<<" in seg
+        executor_heredoc = "<<" in seg and bool(EXECUTOR.search(seg))
         if before not in TRACKED_OPS or seg.split()[0] in COMPOUND_WORDS or executor_heredoc or (changes_dir(seg) and not tracked_cd(seg)):
             return False
     return True

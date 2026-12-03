@@ -1103,6 +1103,14 @@ for c in "echo \"\$(cd $FR)\"; git push origin HEAD" "bash -c \"cd $FR\"; git pu
   out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 子 shell 的 cd（cwd 在 main）：${c}"
   reason "$out" | grep -q 'main/master' || fail "guard 子 shell 的 cd 要照 cwd 檢查 main/master（${c}）：$(reason "$out")"
 done
+# R3.1：骨架整段保留本體的 heredoc（ssh、python 等），本體裡的 cd 不是外層的 cd
+for c in "ssh h <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD" "python3 <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 直譯器 heredoc 裡的 cd（cwd 在 main）：${c}"
+done
+out="$(sdc "$FR" "cat <<EOF"$'\n'"cd $MR"$'\n'"EOF"$'\n'"git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: cat heredoc 本體裡的 cd 字照舊不算：$(reason "$out")"
+# R3.2（D7）：只有整個字是 cd 的才算換目錄
+out="$(sdc "$FR" "git add docs/cd && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: 參數路徑以 cd 結尾不算換目錄：$(reason "$out")"
+out="$(sdc "$MR" "noglob cd $FR && git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: noglob cd 是不在段首的 cd，要擋"
 # R2.3：-C 的絕對路徑不靠前面的目錄
 out="$(sdc "$MR" 'cd "$X" && git -C '"$FR"' push origin feat')"; assert_eq "$(decision "$out")" allow "guard: cd 算不準之後 -C 絕對路徑照讀：$(reason "$out")"
 out="$(sdc "$MR" 'cd "$X" && git -C '"$MR"' push origin HEAD')"
