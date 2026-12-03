@@ -126,4 +126,13 @@ done
 got="$(skel $'cat <<EOF\ngit push --force\nEOF\necho done')"
 case "$got" in *"git push --force"*) fail "有本體的 heredoc 本體要去掉：${got}" ;; esac
 case "$got" in *"echo done"*) ;; *) fail "有本體的 heredoc 之後的指令要留著：${got}" ;; esac
+
+# --- --subshells：字串與 heredoc 本體裡會執行的部分留成 $(…)，不攤成外層的段 ---
+for row in 'echo "$(cd /x)"; git push|echo ""$(cd /x); git push' 'bash -c "cd /x"; git push|bash -c $(cd /x); git push' \
+  "eval 'cd /x'; git push|eval \$(cd /x); git push" $'cat <<EOF\n$(cd /x)\nEOF\ngit push|cat <<EOF $(cd /x)\ngit push'; do
+  got="$(printf '%s' "${row%|*}" | perl "$SK" --subshells)"
+  assert_eq "$got" "${row##*|}" "--subshells：${row%|*}"
+done
+assert_eq "$(skel 'echo "$(cd /x)"; git push')" 'echo "" ; cd /x ; ; git push' "不帶 --subshells 的骨架照舊攤平"
+printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得的選項要失敗"
 echo "cmd-skeleton ok"

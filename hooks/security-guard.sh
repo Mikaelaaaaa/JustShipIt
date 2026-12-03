@@ -37,14 +37,21 @@ load_git_targets() { # <subcommand>
   # shellcheck source=/dev/null
   source "$OPSX_ROOT/bin/lib/python.sh"
   opsx_python_load || deny "git $1: cannot find python to read the git target. $OPSX_PY_ERR"
-  GIT_TARGETS=$(printf '%s' "$SKELETON" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") \
-    || deny "git $1: python failed (cmdsegments.py gitdirs), cannot read the git target."
+  # --subshells keeps $(…), bash -c and eval strings wrapped, so a cd inside them is not taken for an outer cd
+  GIT_TARGETS=$(printf '%s' "$COMMAND" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells \
+    | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") \
+    || deny "git $1: perl or python failed (cmd-skeleton.pl --subshells, cmdsegments.py gitdirs), cannot read the git target."
+}
+
+# Segments whose repo cannot be worked out are denied only after the known ones are checked, so a known main/master
+# push is reported as such.
+deny_unknown_target() { # <subcommand> <segment>
+  [[ -z "$2" ]] || deny "git $1: cannot work out which repo this segment acts on: $2 (a variable, quoted path with spaces, ~, cd -, a glob, git run through another command, or a command that changes directory in a way the hook does not follow: only a plain cd at the start of a segment joined by && ; or newlines is followed, not one inside if / for / while / { }, after || or in a pipeline, the background, a subshell, eval or source). Write the repo path literally with git -C, use a path without spaces, or split the command so the cd runs on its own."
 }
 
 # A target that is not a git repo would silently skip the branch check and the credential scan; the session cwd
 # itself is exempt, since outside a repo git fails on its own.
 require_target_repo() { # <dir> <subcommand> <segment>
-  [[ -n "$1" ]] || deny "git $2: cannot work out which repo this segment acts on: $3 (a variable, quoted path with spaces, ~, cd -, a glob, or a cd that may not run: inside a subshell, a pipeline, the background, a heredoc fed to a shell, or after && / ||). Write the repo path literally with git -C, use a path without spaces, or split the command so the cd runs on its own."
   [[ "$1" == "$CWD" ]] && return 0
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1 \
     || deny "git $2: the target $1 is not a git repo, so the push and credential checks cannot read it: $3. Write the repo path literally."
@@ -54,15 +61,18 @@ require_target_repo() { # <dir> <subcommand> <segment>
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   load_git_targets push
   FOUND=0
+  UNKNOWN=""
   while IFS=$'\x1f' read -r sub dir seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
+    if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
     require_target_repo "$dir" push "$seg"
     BRANCH=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
     if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
       deny "Do not push directly to main/master. Create a feature branch and open a PR."
     fi
   done <<< "$GIT_TARGETS"
+  deny_unknown_target push "$UNKNOWN"
   [[ "$FOUND" == 1 ]] || deny "git push: cannot find the git push segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
   # 照 shell 解析參數的方式去引號、併續行後再比對，引號與反斜線藏不住 push 的參數（跟 hooks/opsx-grant-gate.sh 的 cmd_l3norm 同一套）
   HOOK_DIR="$(dirname "${BASH_SOURCE[0]}")"
@@ -108,13 +118,16 @@ fi
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   load_git_targets commit
   FOUND=0
+  UNKNOWN=""
   DIFF=""
   while IFS=$'\x1f' read -r sub dir seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
+    if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
     require_target_repo "$dir" commit "$seg"
     DIFF="${DIFF}$(git -C "$dir" diff --cached --unified=0 --no-color 2>/dev/null || true)"$'\n'
   done <<< "$GIT_TARGETS"
+  deny_unknown_target commit "$UNKNOWN"
   [[ "$FOUND" == 1 ]] || deny "git commit: cannot find the git commit segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
   [[ -z "${DIFF//$'\n'/}" ]] && exit 0
 

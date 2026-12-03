@@ -9,8 +9,9 @@
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、目標目錄、那一段」，以 \x1f 分隔
                             （目錄是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
-                            目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；算不準（變數、引號、~、-、glob、
-                            popd、沒有參數的 cd、子 shell、命令替換或直譯器 heredoc 裡的 cd、不一定執行的 cd）就印空字串。
+                            目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
+                            追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob 的目錄，算不準就印空字串。
+                            骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
 
 骨架已經把引號內的字串去掉，所以這裡看到的運算子都是真的。
 shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
@@ -33,16 +34,23 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path")
 GIT_TARGETED = ("push", "commit")
 CD_FLAGS = re.compile(r"-[PLe@]+|--")
-CD_WORDS = ("cd", "pushd", "popd")
+# 出現在指令裡任何位置都可能換目錄的字；只有段首字面的 cd、pushd 會照著追
+DIR_WORDS = ("cd", "pushd", "popd")
+TRACKED_CD = ("cd", "pushd")
+# 當命令字時執行任意文字，換不換目錄看執行期
+RUNS_TEXT = ("eval", "source", ".")
 # 段開頭的 shell 關鍵字與 builtin：後面接的才是真的命令字
 SHELL_KEYWORDS = ("if", "then", "elif", "else", "while", "until", "do", "!", "{", "builtin")
-# 這些之後的段，不管前面的 cd 有沒有執行都會跑
-CHAIN_BREAKS = (";", "\n", "||", "&")
-# heredoc 本體交給這些直譯器在子程序執行，本體裡的 cd 帶不出來
+# 段以這些開頭就是複合指令的一部分，裡面的 cd 執不執行看條件
+COMPOUND_WORDS = SHELL_KEYWORDS + ("fi", "done", "case", "esac", "for", "select", "}", "function", "repeat", "foreach", "end", "coproc")
+# 只用這些串起來的指令，每個 cd 執不執行都看得出來
+TRACKED_OPS = ("", "&&", ";", "\n")
+STATEMENT_BREAKS = (";", "\n")
+# heredoc 本體交給這些直譯器在子程序執行，本體會攤在骨架裡
 SHELL_EXECUTORS = ("bash", "sh", "zsh", "dash", "ksh")
-SHELL_EXITS = ("exit", "return")
 # 骨架把含空白或 $ 的引號字串收成 "" 或 ''、命令替換收成 $S、目錄位置的跳脫留著反斜線：這些字元在就讀不出真的路徑
 UNREADABLE_DIR = re.compile(r"[$`\"'\\*?\[{]")
+UNREADABLE_WORD = re.compile(r"[$`\"'\\]")
 
 
 def matching_paren(text: str, open_index: int) -> int:
@@ -153,10 +161,11 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
 
 
 def resolve_dir(base: str | None, arg: str, physical: bool) -> str | None:
-    """arg 疊在 base 上的目錄；base 已經算不準，或 arg 讀不出真的路徑，回 None。
+    """arg 疊在 base 上的目錄；arg 讀不出真的路徑，或是相對路徑而 base 已經算不準，回 None。
     git -C 與 cd -P 照實體路徑走（symlink 的 x/.. 是 symlink 目標的上一層），一般的 cd 照字面化簡 ..。"""
-    if base is None or arg == "-" or arg.startswith("~") or UNREADABLE_DIR.search(arg):
+    if arg == "-" or arg.startswith("~") or UNREADABLE_DIR.search(arg) or (base is None and not os.path.isabs(arg)):
         return None
+    base = base or "/"
     joined = os.path.join(base, arg)
     return os.path.realpath(joined) if physical else os.path.normpath(joined)
 
@@ -171,9 +180,10 @@ def cd_target(base: str | None, args: list[str]) -> str | None:
 
 def git_target(base: str | None, tokens: list[str]) -> tuple[str, str | None] | None:
     """段裡任一個 git 字的子命令是 push 或 commit 就回 (子命令, 疊上 -C 之後的目錄)，否則回 None。
-    每個 git 字都試：exec -a git git push 的第一個 git 是參數，不是命令。"""
+    每個 git 字都試：exec -a git git push 的第一個 git 是參數，不是命令。git 不是命令字時（env -C d git、exec -a git git），
+    看不出 git 在哪個目錄跑，起點算不準。"""
     for start in (i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"):
-        i, target = start + 1, base
+        i, target = start + 1, base if start == 0 else None
         while i < len(tokens) and tokens[i].startswith("-"):
             if tokens[i] == "-C":
                 target = resolve_dir(target, tokens[i + 1], True) if i + 1 < len(tokens) else None
@@ -210,42 +220,57 @@ def stripped_tokens(segment: str) -> list[str]:
     return tokens
 
 
-def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, subshell: bool) -> tuple[list[tuple[str, str | None, str]], bool]:
-    """依序走過各段，回 (每個 push／commit 段的 (子命令, 目錄, 段), 有沒有換過目錄)。
-    cd 不一定執行時（&&／|| 之後，或後面接的 || 不是 exit），它的 && 鏈一斷，目錄就看執行期，算不準；
-    管線與背景的 cd 跑在子 shell，目錄不變。有子 shell 括號或直譯器 heredoc 時看不出 cd 在不在裡面，換過目錄之後一律算不準。"""
-    found, moved, before_cd, in_executor = [], False, None, False
-    for k, (before, seg, after) in enumerate(parts):
-        if before_cd is not None and before in CHAIN_BREAKS:
-            here = here if here == before_cd else None
-            before_cd = None
+def changes_dir(seg: str) -> bool:
+    """這段可能換目錄：任何位置有 cd、pushd、popd 字，或命令字是 eval、source、.，或命令字讀不出來（$x、引號、跳脫）。"""
+    tokens = stripped_tokens(seg)
+    word = tokens[0] if tokens else ""
+    return any(t.rsplit("/", 1)[-1] in DIR_WORDS for t in seg.split()) or word in RUNS_TEXT or bool(UNREADABLE_WORD.search(word))
+
+
+def tracked_cd(seg: str) -> bool:
+    return seg.split()[0] in TRACKED_CD
+
+
+def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
+    """整條指令只用 &&、;、換行串起來，沒有括號、複合指令、餵給直譯器的 heredoc，每個換目錄的段都是段首字面的 cd、pushd：
+    這時每個 cd 執不執行都看得出來。"""
+    if "(" in outer or ")" in outer:
+        return False
+    for before, seg, _ in parts:
         tokens = stripped_tokens(seg)
-        if not tokens:
+        executor_heredoc = bool(tokens) and tokens[0].rsplit("/", 1)[-1] in SHELL_EXECUTORS and "<<" in seg
+        if before not in TRACKED_OPS or seg.split()[0] in COMPOUND_WORDS or executor_heredoc or (changes_dir(seg) and not tracked_cd(seg)):
+            return False
+    return True
+
+
+def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bool) -> list[tuple[str, str | None, str]]:
+    """依序走過各段，回每個 push／commit 段的 (子命令, 目錄, 段)。track 時照段首的 cd、pushd 疊目錄：
+    && 之後的 cd 只對同一條 && 鏈確定，鏈在 ; 或換行斷掉之後，目錄變過就算不準。"""
+    found, chain_start = [], None
+    for before, seg, _ in parts:
+        if chain_start is not None and before in STATEMENT_BREAKS:
+            here, chain_start = (here if here == chain_start else None), None
+        tokens = stripped_tokens(seg)
+        if track and tracked_cd(seg):
+            if before == "&&" and chain_start is None:
+                chain_start = here
+            here = cd_target(here, tokens[1:])
             continue
-        word = tokens[0].rsplit("/", 1)[-1]
-        in_executor = in_executor or (word in SHELL_EXECUTORS and "<<" in seg)
-        if word not in CD_WORDS:
-            hit = git_target(here, tokens)
-            if hit:
-                found.append((hit[0], hit[1], seg))
-            continue
-        moved = True
-        if before == "|" or after in ("|", "&"):
-            continue
-        if subshell or in_executor or word == "popd":
-            here = None
-            continue
-        rescue = stripped_tokens(parts[k + 1][1]) if after == "||" and k + 1 < len(parts) else []
-        if before in ("&&", "||") or (after == "||" and (not rescue or rescue[0] not in SHELL_EXITS)):
-            before_cd = here if before_cd is None else before_cd
-        here = cd_target(here, tokens[1:])
-    return found, moved
+        hit = git_target(here, tokens)
+        if hit:
+            found.append((hit[0], hit[1], seg))
+    return found
 
 
 def git_dirs(skeleton: str, cwd: str | None, subshell: bool = False) -> list[tuple[str, str | None, str]]:
-    """命令替換的本體拆出來另走一遍，看不出它在哪個 cd 之後執行：外層換過目錄，本體就從算不準起算。"""
+    """外層有換目錄的寫法而追不了（或本身就在子 shell 裡）時，每段從算不準起算，只有 -C 的絕對路徑讀得出。
+    命令替換的本體另走一遍，當子 shell：外層換過目錄，看不出本體在哪個 cd 之後執行，從算不準起算。"""
     outer, inner = lift_substitutions(skeleton, WRITE_SUBST)
-    found, moved = walk_git_dirs(split_with_ops(outer), cwd, subshell or "(" in outer or ")" in outer)
+    parts = split_with_ops(outer)
+    moved = any(changes_dir(seg) for _, seg, _ in parts)
+    track = not moved or (not subshell and cd_trackable(outer, parts))
+    found = walk_git_dirs(parts, cwd if track else None, track)
     for body in inner:
         found += git_dirs(body, None if moved else cwd, True)
     return found

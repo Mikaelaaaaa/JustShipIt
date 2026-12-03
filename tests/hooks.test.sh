@@ -1086,9 +1086,27 @@ done
 out="$(sdc "$LK" "false && cd $FR; git commit -m x")"; assert_eq "$(decision "$out")" deny "guard 不一定生效的 cd 不能躲過 cwd 的憑證掃描"
 out="$(sdc "$FR" "if cd $LK; then git commit -m x; fi")"; assert_eq "$(decision "$out")" deny "guard if 之後的 cd 要掃那個 repo 的憑證"
 # 一定生效的寫法照舊放行
-for c in "cd $FR || exit 1; git push origin feat" "cd $FR && git commit -m \"\$(cat <<'EOF'"$'\n'"x"$'\n'"EOF"$'\n'")\""; do
+for c in "cd $FR && git commit -m \"\$(cat <<'EOF'"$'\n'"x"$'\n'"EOF"$'\n'")\"" "cd $FR; git push origin feat" \
+  "[ -d $FR ] && cd $FR && git push origin feat"; do
   out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" allow "guard 一定生效的 cd 照舊放行：${c}：$(reason "$out")"
 done
+out="$(sdc "$FR" "git push origin feat 2>&1 | tail -1")"; assert_eq "$(decision "$out")" allow "guard: 沒有 cd 的管線照舊放行：$(reason "$out")"
+# R2.1：cd 只在 &&、;、換行串起來的簡單指令裡追；其餘有 cd 就算不準
+for c in "if false; then cd $FR; fi; git push origin HEAD" "true || cd $FR && git push origin HEAD" \
+  "for d in x; do cd $FR; done; git push origin HEAD" ">/dev/null cd $FR && git push origin HEAD" "eval cd $FR; git push origin HEAD" \
+  "env -C $FR git push origin HEAD" "cd $FR || exit 1; git push origin HEAD" "if false; then"$'\n'"cd $FR"$'\n'"fi"$'\n'"git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 模擬不到的 cd（cwd 在 main）：${c}"
+done
+out="$(sdc "$FR" "true | cd $MR; git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: 管線最後一段的 cd 在 zsh 會生效"
+# R2.2：命令替換與 bash -c 的 cd 在子 shell 跑，不移外層目標
+for c in "echo \"\$(cd $FR)\"; git push origin HEAD" "bash -c \"cd $FR\"; git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 子 shell 的 cd（cwd 在 main）：${c}"
+  reason "$out" | grep -q 'main/master' || fail "guard 子 shell 的 cd 要照 cwd 檢查 main/master（${c}）：$(reason "$out")"
+done
+# R2.3：-C 的絕對路徑不靠前面的目錄
+out="$(sdc "$MR" 'cd "$X" && git -C '"$FR"' push origin feat')"; assert_eq "$(decision "$out")" allow "guard: cd 算不準之後 -C 絕對路徑照讀：$(reason "$out")"
+out="$(sdc "$MR" 'cd "$X" && git -C '"$MR"' push origin HEAD')"
+reason "$out" | grep -q 'main/master' || fail "guard: cd 算不準之後 -C 指到 main repo 要以 main/master 擋：$(reason "$out")"
 # R1.2：-C 的 .. 照實體路徑走
 mkdir -p "$MR/sub"; ln -s "$MR/sub" "$FR/x"
 out="$(sdc "$FR" "git -C x/.. push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: symlink 的 x/.. 落在 main repo 要擋"
