@@ -8,14 +8,17 @@ tab="${HERDR_TAB_ID:?HERDR_TAB_ID 未設：open-pane 要由 herdr action 叫}"
 ws="${HERDR_WORKSPACE_ID:?HERDR_WORKSPACE_ID 未設：open-pane 要由 herdr action 叫}"
 herdr="${HERDR_BIN_PATH:-herdr}"
 
+# 先存起來再解析：pane list 失敗時在這裡就停，stderr 只留 herdr 自己的錯誤，不接著印 python 解析空輸出的 traceback
+panes="$("$herdr" pane list --workspace "$ws")"
+
 # label 是 manifest [[panes]] board 的 title；pane list 沒有 plugin id 可認
-existing="$("$herdr" pane list --workspace "$ws" | python3 -I -c '
+existing="$(python3 -I -c '
 import json, sys
 tab = sys.argv[1]
-for p in json.load(sys.stdin)["result"]["panes"]:
+for p in json.loads(sys.argv[2])["result"]["panes"]:
     if p["tab_id"] == tab and p.get("label") == "opsx":
         print(p["pane_id"]); break
-' "$tab")"
+' "$tab" "$panes")"
 
 if [ -n "$existing" ]; then
   exec "$herdr" plugin pane focus "$existing"

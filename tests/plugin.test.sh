@@ -66,6 +66,14 @@ out="$(open_pane)"; assert_eq "$?" 0 "open-pane 已開: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 plugin pane focus w1:p7" "本 tab 已有看板 pane：只 focus"
 
+# pane list 失敗：非零結束、stderr 只有 herdr 的錯誤、不印 Python traceback、不再叫 herdr
+: > "$OPSX_FAKE_LOG"
+out="$(OPSX_TEST_HERDR_PANE_LIST_FAIL='socket refused /x/herdr.sock' open_pane)"; rc=$?
+[ "$rc" -ne 0 ] || fail "pane list 失敗要非零結束：$out"
+case "$out" in *"socket refused /x/herdr.sock"*) ;; *) fail "pane list 失敗，輸出要有 herdr 的錯誤：$out";; esac
+case "$out" in *Traceback*) fail "pane list 失敗時不該印 Python traceback：$out";; esac
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1" "pane list 失敗：不開也不 focus pane"
+
 for v in HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID; do
   : > "$OPSX_FAKE_LOG"
   out="$(HERDR_BIN_PATH="$FX/fakebin/herdr" HERDR_PANE_ID=w1:p2 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 env -u "$v" bash "$OPSX_ROOT/herdr-board/scripts/open-pane.sh" 2>&1)"; rc=$?
