@@ -212,6 +212,14 @@ class SubWaitingRowTest(unittest.TestCase):
         _, body = section_rows(rows, "待處理")
         self.assertEqual([(r["kind"], r["card"]["slug"]) for r in body], [("card", "bt")])
 
+    def test_archived_main_gets_no_sub_waiting_row(self):
+        # design.md D3：跟網頁 liveCards 一樣，只看還沒歸檔的卡
+        data = dict(self.data("已完成"), cards=[dict(card("bt", "已完成"), session="a/fb", archived=True)])
+        self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(data, done_open=True, inbox_open=True)))
+        merged = dict(self.data("已完成"), cards=[dict(card("bt", "已完成"), session="a/fb", archived=False)])
+        self.assertEqual([r["text"] for r in tm.rows(merged, done_open=False) if r["kind"] == "subwait"],
+                         ["子 change 等你 · bt · s1、s2"], "合併了還沒歸檔的主卡照列")
+
     def test_no_sub_waiting(self):
         data = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_idle=("s1",))])])
         self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(data, done_open=True, inbox_open=True)))

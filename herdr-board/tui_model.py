@@ -54,8 +54,8 @@ def _line(card: dict) -> str:
 
 
 def _waiting_subs(card: dict, sessions: list[dict]) -> list[str]:
-    """跟網頁 subWaiting 同一個判斷：主卡自己不在待處理時，它在 session 裡有 waiting 的子 change。"""
-    if not card.get("session") or card.get("section") == "待處理":
+    """跟網頁 subWaiting 同一個判斷：主卡還沒歸檔、自己不在待處理時，它在 session 裡有 waiting 的子 change。"""
+    if card.get("archived") or not card.get("session") or card.get("section") == "待處理":
         return []
     s = next((s for s in sessions if "%s/%s" % (s["repo"], s["feature"]) == card["session"]), None)
     m = s and next((m for m in s["mains"] if m["slug"] == card["slug"]), None)
