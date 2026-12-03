@@ -94,6 +94,14 @@ class RowsTest(unittest.TestCase):
         run = next(r for r in rows if r["kind"] == "card" and r["card"]["slug"] == "run1")
         self.assertIn("apply 3/8", run["text"])
 
+    def test_codex_card_listed_with_worker_status(self):
+        codex = dict(card("cx1", "進行中", pane="p9", status={"phase": "apply", "step": "1", "total": "3", "label": "寫測試"}),
+                     dispatch={"pane": "p9", "agent": "codex", "herdr_name": "cx1"})
+        row = next(r for r in tm.rows(dict(DATA, cards=DATA["cards"] + [codex]), done_open=False)
+                   if r["kind"] == "card" and r["card"]["slug"] == "cx1")
+        self.assertIn("apply 1/3 · 寫測試", row["text"])
+        self.assertEqual(tm.enter(row), tm.runtime.focus(agent="cx1"), "Enter 聚焦 Codex 卡的 herdr agent")
+
     def test_card_line_stopped_without_waiting(self):
         c = dict(card("s1", "進行中", pane="p1", status={"phase": "review", "step": "2", "total": "5", "label": "x"}),
                  stopped={"reason": "等 reviewer（review 站）", "at": "2026-11-16T10:05:00+08:00"}, agent_status="idle")
