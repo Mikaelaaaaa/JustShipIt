@@ -24,45 +24,70 @@ SKELETON=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-ske
 source "$(dirname "${BASH_SOURCE[0]}")/_git-re.sh"
 CMD_AT='(^|\s|&&|\|\||;)'
 
-# The repo a `git … <subcommand>` acts on: every -C before the subcommand applies in order, each relative to the
-# previous one; prints "." when the command has none. Lines are split like the shell does (Text::ParseWords), one line
-# at a time so a heredoc body with a stray quote does not hide the git line.
-git_target_dir() { # <subcommand>
-  printf '%s' "$COMMAND" | perl -MText::ParseWords -MFile::Spec -e '
-    my $sub = shift;
-    my %valued = map { $_ => 1 } qw(-C -c --git-dir --work-tree --namespace --super-prefix --config-env --exec-path);
-    while (my $line = <STDIN>) {
-      my @t = shellwords($line);
-      for my $i (0 .. $#t) {
-        next unless defined $t[$i] && $t[$i] =~ m{(^|/)git$};
-        my ($dir, $j) = (".", $i + 1);
-        while ($j <= $#t && $t[$j] =~ /^-/) {
-          if ($valued{$t[$j]}) { $dir = File::Spec->rel2abs($t[$j + 1], $dir) if $t[$j] eq "-C" && defined $t[$j + 1]; $j += 2 }
-          else { $j++ }
-        }
-        if ($j <= $#t && $t[$j] eq $sub) { print $dir; exit 0 }
-      }
-    }
-    print ".";' "$1"
+OPSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
+CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
+CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
+
+# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one "<subcommand>US<dir>US<git-dir>US<git env vars>US<segment>"
+# line per segment (US is \x1f): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook
+# cannot work it out, and such a segment is denied rather than checked against the cwd.
+load_git_targets() { # <subcommand>
+  [[ -n "${GIT_TARGETS+set}" ]] && return 0
+  # shellcheck source=/dev/null
+  source "$OPSX_ROOT/bin/lib/python.sh"
+  opsx_python_load || deny "git $1: cannot find python to read the git target. $OPSX_PY_ERR"
+  # --subshells keeps $(…), bash -c and eval strings wrapped, so a cd inside them is not taken for an outer cd
+  GIT_TARGETS=$(printf '%s' "$COMMAND" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells \
+    | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") \
+    || deny "git $1: perl or python failed (cmd-skeleton.pl --subshells, cmdsegments.py gitdirs), cannot read the git target."
 }
 
-# A -C target this hook cannot resolve (a variable, a command substitution, ~, or a directory that is not a repo)
-# would silently skip the branch check and the credential scan, so it is denied instead.
-require_target_repo() { # <dir> <subcommand>
-  [[ "$1" == "." ]] && return 0
-  if [[ "$1" == *[\$\`~]* ]] || ! git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
-    deny "git $2: the -C target $1 is not a literal path to a git repo (a variable, command substitution, ~, or a directory that is not a repo), so the push and credential checks cannot read it. Write the repo path literally."
-  fi
+# Segments whose repo cannot be worked out are denied only after the known ones are checked, so a known main/master
+# push is reported as such.
+deny_unknown_target() { # <subcommand> <segment>
+  [[ -z "$2" ]] || deny "git $1: cannot work out which repo this segment acts on: $2 (a variable, quoted path with spaces, ~, cd -, a glob, git run through another command, or a command that changes directory in a way the hook does not follow: only a plain cd at the start of a segment joined by && ; or newlines is followed, not one inside if / for / while / { }, after || or in a pipeline, the background, a subshell, eval or source). Write the repo path literally with git -C, use a path without spaces, or split the command so the cd runs on its own."
+}
+
+# GIT_DIR and friends point git at another HEAD or index than the one the hook would read, so the segment is denied.
+deny_git_env() { # <subcommand> <variables> <segment>
+  [[ -z "$2" ]] || deny "git $1: $2 is set for this segment, so the push and credential checks cannot tell which repo it acts on: $3. Drop $2 and name the repo with git -C <repo> or git --git-dir=<repo>/.git."
+}
+
+# Runs git on the segment's target: its --git-dir when it has one, otherwise the directory.
+git_at() { # <dir> <git-dir> <git args...>
+  if [[ -n "$2" ]]; then git --git-dir="$2" "${@:3}"; else git -C "$1" "${@:3}"; fi
+}
+
+# A target that is not a git repo would silently skip the branch check and the credential scan; the session cwd
+# itself is exempt, since outside a repo git fails on its own.
+require_target_repo() { # <dir> <git-dir> <subcommand> <segment>
+  [[ -z "$2" && "$1" == "$CWD" ]] && return 0
+  git_at "$1" "$2" rev-parse --git-dir >/dev/null 2>&1 \
+    || deny "git $3: the target ${2:-$1} is not a git repo, so the push and credential checks cannot read it: $4. Write the repo path literally."
 }
 
 # ── Block push to main/master ──
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
-  PUSH_DIR=$(git_target_dir push) || deny "perl failed, cannot read the git -C target. Make sure perl works."
-  require_target_repo "$PUSH_DIR" push
-  BRANCH=$(git -C "$PUSH_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-  if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
-    deny "Do not push directly to main/master. Create a feature branch and open a PR."
-  fi
+  load_git_targets push
+  FOUND=0
+  UNKNOWN=""
+  ENV_VARS=""
+  ENV_SEG=""
+  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
+    [[ "$sub" == push ]] || continue
+    FOUND=1
+    if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
+    if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
+    require_target_repo "$dir" "$gitdir" push "$seg"
+    BRANCH=$(git_at "$dir" "$gitdir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+    if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
+      deny "Do not push directly to main/master. Create a feature branch and open a PR."
+    fi
+  done <<< "$GIT_TARGETS"
+  deny_git_env push "$ENV_VARS" "$ENV_SEG"
+  deny_unknown_target push "$UNKNOWN"
+  [[ "$FOUND" == 1 ]] || deny "git push: cannot find the git push segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
   # 照 shell 解析參數的方式去引號、併續行後再比對，引號與反斜線藏不住 push 的參數（跟 hooks/opsx-grant-gate.sh 的 cmd_l3norm 同一套）
   HOOK_DIR="$(dirname "${BASH_SOURCE[0]}")"
   NORM_DEFAULT=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the command. Make sure perl works."
@@ -105,10 +130,24 @@ fi
 
 # ── Credential leak scan on commit ──
 if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
-  COMMIT_DIR=$(git_target_dir commit) || deny "perl failed, cannot read the git -C target. Make sure perl works."
-  require_target_repo "$COMMIT_DIR" commit
-  DIFF=$(git -C "$COMMIT_DIR" diff --cached --unified=0 --no-color 2>/dev/null || true)
-  [[ -z "$DIFF" ]] && exit 0
+  load_git_targets commit
+  FOUND=0
+  UNKNOWN=""
+  DIFF=""
+  ENV_VARS=""
+  ENV_SEG=""
+  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
+    [[ "$sub" == commit ]] || continue
+    FOUND=1
+    if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
+    if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
+    require_target_repo "$dir" "$gitdir" commit "$seg"
+    DIFF="${DIFF}$(git_at "$dir" "$gitdir" diff --cached --unified=0 --no-color 2>/dev/null || true)"$'\n'
+  done <<< "$GIT_TARGETS"
+  deny_git_env commit "$ENV_VARS" "$ENV_SEG"
+  deny_unknown_target commit "$UNKNOWN"
+  [[ "$FOUND" == 1 ]] || deny "git commit: cannot find the git commit segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
+  [[ -z "${DIFF//$'\n'/}" ]] && exit 0
 
   ADDED=$(echo "$DIFF" | grep '^+' | grep -v '^+++' || true)
   [[ -z "$ADDED" ]] && exit 0

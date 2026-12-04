@@ -6,12 +6,20 @@
     cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
                             命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
+    cmdsegments.py gitdirs <cwd>
+                            stdin 一條骨架，每個 git push／commit 段印一行「子命令、目標目錄、--git-dir、生效的 git 環境變數（逗號分隔）、
+                            那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
+                            有 git 環境變數生效（GIT_DIR 等）時目錄印空字串；--git-dir 讀不出字面時目錄與 --git-dir 都印空字串。
+                            目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
+                            追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob 的目錄，算不準就印空字串。
+                            骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
 
 骨架已經把引號內的字串去掉，所以這裡看到的運算子都是真的。
 shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 
@@ -25,6 +33,28 @@ WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的�
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path")
+GIT_TARGETED = ("push", "commit")
+# 生效時 git 讀的 HEAD、index 或 work tree 就不是 -C 算出的那個 repo（跟 hooks/openspec-commit-gate.sh 擋的一致）
+GIT_ENV = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}
+EXPORTERS = ("export", "declare", "typeset")
+CD_FLAGS = re.compile(r"-[PLe@]+|--")
+# 出現在指令裡任何位置都可能換目錄的字；只有段首字面的 cd、pushd 會照著追
+DIR_WORDS = ("cd", "pushd", "popd")
+TRACKED_CD = ("cd", "pushd")
+# 當命令字時執行任意文字，換不換目錄看執行期
+RUNS_TEXT = ("eval", "source", ".")
+# 段開頭的 shell 關鍵字與 builtin：後面接的才是真的命令字
+SHELL_KEYWORDS = ("if", "then", "elif", "else", "while", "until", "do", "!", "{", "builtin")
+# 段以這些開頭就是複合指令的一部分，裡面的 cd 執不執行看條件
+COMPOUND_WORDS = SHELL_KEYWORDS + ("fi", "done", "case", "esac", "for", "select", "}", "function", "repeat", "foreach", "end", "coproc")
+# 只用這些串起來的指令，每個 cd 執不執行都看得出來
+TRACKED_OPS = ("", "&&", ";", "\n")
+STATEMENT_BREAKS = (";", "\n")
+# heredoc 本體餵給這些程式時，骨架整段保留本體（跟 hooks/cmd-skeleton.pl 的 $EXECUTOR 同一份），本體的字會被當成外層的段
+EXECUTOR = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b")
+# 骨架把含空白或 $ 的引號字串收成 "" 或 ''、命令替換收成 $S、目錄位置的跳脫留著反斜線：這些字元在就讀不出真的路徑
+UNREADABLE_DIR = re.compile(r"[$`\"'\\*?\[{]")
+UNREADABLE_WORD = re.compile(r"[$`\"'\\]")
 
 
 def matching_paren(text: str, open_index: int) -> int:
@@ -134,7 +164,174 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
     return word, targets
 
 
-def main(mode: str, text: str) -> int:
+def resolve_dir(base: str | None, arg: str, physical: bool) -> str | None:
+    """arg 疊在 base 上的目錄；arg 讀不出真的路徑，或是相對路徑而 base 已經算不準，回 None。
+    git -C 與 cd -P 照實體路徑走（symlink 的 x/.. 是 symlink 目標的上一層），一般的 cd 照字面化簡 ..。"""
+    if arg == "-" or arg.startswith("~") or UNREADABLE_DIR.search(arg) or (base is None and not os.path.isabs(arg)):
+        return None
+    base = base or "/"
+    joined = os.path.join(base, arg)
+    return os.path.realpath(joined) if physical else os.path.normpath(joined)
+
+
+def cd_target(base: str | None, args: list[str]) -> str | None:
+    physical = False
+    while args and CD_FLAGS.fullmatch(args[0]):
+        physical = physical or "P" in args[0]
+        args = args[1:]
+    return resolve_dir(base, args[0], physical) if args else None
+
+
+def git_target(base: str | None, tokens: list[str]) -> tuple[str, str | None, str | None] | None:
+    """段裡任一個 git 字的子命令是 push 或 commit 就回 (子命令, 疊上 -C 之後的目錄, --git-dir 的路徑)，否則回 None。
+    每個 git 字都試：exec -a git git push 的第一個 git 是參數，不是命令。git 不是命令字時（env -C d git、exec -a git git），
+    看不出 git 在哪個目錄跑，起點算不準。
+    相對的 --git-dir 跟 git 一樣從所有 -C 疊完的目錄算，不管寫在 -C 前後；有 --git-dir 卻算不出時，目錄也當算不出。"""
+    for start in (i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"):
+        i, target, git_dir = start + 1, base if start == 0 else None, None
+        while i < len(tokens) and tokens[i].startswith("-"):
+            if tokens[i] == "-C":
+                target = resolve_dir(target, tokens[i + 1], True) if i + 1 < len(tokens) else None
+            elif tokens[i] == "--git-dir":
+                git_dir = tokens[i + 1] if i + 1 < len(tokens) else ""
+            elif tokens[i].startswith("--git-dir="):
+                git_dir = tokens[i][len("--git-dir="):]
+            i += 2 if tokens[i] in GIT_VALUED else 1
+        if i < len(tokens) and tokens[i] in GIT_TARGETED:
+            if git_dir is None:
+                return tokens[i], target, None
+            resolved = resolve_dir(target, git_dir, True) if git_dir else None
+            return tokens[i], target if resolved else None, resolved
+    return None
+
+
+def prefix_git_env(segment: str) -> set[str]:
+    """命令字前面（含 env、command 等前綴之後、if 等關鍵字之後）賦值的 git 環境變數：只對這一段生效。"""
+    names, tokens = set(), segment.split()
+    while tokens and (ASSIGNMENT.match(tokens[0]) or tokens[0] in COMMAND_PREFIXES or tokens[0] in SHELL_KEYWORDS):
+        if ASSIGNMENT.match(tokens[0]):
+            names.add(tokens[0].split("=", 1)[0])
+        tokens = tokens[1:]
+    return names & GIT_ENV
+
+
+def exported_git_env(segment: str) -> set[str]:
+    """export、declare -x、typeset -x 匯出的 git 環境變數：之後每一段都生效。"""
+    tokens = stripped_tokens(segment)
+    if not tokens or tokens[0] not in EXPORTERS:
+        return set()
+    args = tokens[1:]
+    if tokens[0] != "export" and not any(t.startswith("-") and "x" in t for t in args):
+        return set()
+    return {t.split("=", 1)[0] for t in args if not t.startswith("-")} & GIT_ENV
+
+
+def split_with_ops(text: str) -> list[tuple[str, str, str]]:
+    """跟 split_text 一樣拆段（不拆命令替換，呼叫者先 lift），每段帶著前後的運算子 (前, 段, 後)，開頭與結尾是空字串。
+    兩段之間夾了幾個運算子（&& 後面換行）時取不是換行的那個，換行只是排版。"""
+    protected = REDIRECT_AMP.sub(lambda m: m.group(0).replace("&", PLACEHOLDER), text)
+    parts = re.split("(%s)" % SPLIT.pattern, protected)
+    segments, ops, gap = [], [], []
+    for k, part in enumerate(parts):
+        if k % 2:
+            gap.append(part)
+            continue
+        seg = part.replace(PLACEHOLDER, "&").strip()
+        if not seg:
+            continue
+        ops.append(next((op for op in gap if op != "\n"), gap[0] if gap else ""))
+        segments.append(seg)
+        gap = []
+    ops.append("")
+    return [(ops[k], seg, ops[k + 1]) for k, seg in enumerate(segments)]
+
+
+def stripped_tokens(segment: str) -> list[str]:
+    tokens = command_tokens(segment)
+    while tokens and tokens[0] in SHELL_KEYWORDS:
+        tokens = command_tokens(" ".join(tokens[1:]))
+    return tokens
+
+
+def changes_dir(seg: str) -> bool:
+    """這段可能換目錄：任何位置有整個字就是 cd、pushd、popd 的 token（docs/cd 這種路徑不算），或命令字是 eval、source、.，
+    或命令字讀不出來（$x、引號、跳脫）。"""
+    tokens = stripped_tokens(seg)
+    word = tokens[0] if tokens else ""
+    return any(t in DIR_WORDS for t in seg.split()) or word in RUNS_TEXT or bool(UNREADABLE_WORD.search(word))
+
+
+def tracked_cd(seg: str) -> bool:
+    return seg.split()[0] in TRACKED_CD
+
+
+def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
+    """整條指令只用 &&、;、換行串起來，沒有括號、複合指令、餵給直譯器的 heredoc，每個換目錄的段都是段首字面的 cd、pushd：
+    這時每個 cd 執不執行都看得出來。"""
+    if "(" in outer or ")" in outer:
+        return False
+    for before, seg, _ in parts:
+        executor_heredoc = "<<" in seg and bool(EXECUTOR.search(seg))
+        if before not in TRACKED_OPS or seg.split()[0] in COMPOUND_WORDS or executor_heredoc or (changes_dir(seg) and not tracked_cd(seg)):
+            return False
+    return True
+
+
+def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bool,
+                  exported: set[str]) -> list[tuple[str, str | None, str | None, set[str], str]]:
+    """依序走過各段，回每個 push／commit 段的 (子命令, 目錄, --git-dir, 生效的 git 環境變數, 段)。track 時照段首的 cd、pushd 疊目錄：
+    && 之後的 cd 只對同一條 && 鏈確定，鏈在 ; 或換行斷掉之後，目錄變過就算不準。
+    exported 是這條指令開頭就生效的匯出變數；export 段之後的每一段再加上它匯出的。"""
+    found, chain_start, exported = [], None, set(exported)
+    for before, seg, _ in parts:
+        if chain_start is not None and before in STATEMENT_BREAKS:
+            here, chain_start = (here if here == chain_start else None), None
+        tokens = stripped_tokens(seg)
+        exported |= exported_git_env(seg)
+        if track and tracked_cd(seg):
+            if before == "&&" and chain_start is None:
+                chain_start = here
+            here = cd_target(here, tokens[1:])
+            continue
+        hit = git_target(here, tokens)
+        if hit:
+            env = exported | prefix_git_env(seg)
+            found.append((hit[0], None if env else hit[1], hit[2], env, seg))
+    return found
+
+
+def substitution_exports(bodies: list[str]) -> set[str]:
+    """命令替換本體（含巢狀）裡匯出的 git 環境變數。看不出本體在外層哪一段之前執行，寧可當成整條指令都生效。"""
+    return {name for body in bodies for seg in split_text(body, WRITE_SUBST) for name in exported_git_env(seg)}
+
+
+def git_dirs(skeleton: str, cwd: str | None, subshell: bool = False, exported: frozenset[str] = frozenset()) -> list[tuple[str, str | None, str | None, set[str], str]]:
+    """外層有換目錄的寫法而追不了（或本身就在子 shell 裡）時，每段從算不準起算，只有 -C 的絕對路徑讀得出。
+    命令替換的本體另走一遍，當子 shell：外層換過目錄，看不出本體在哪個 cd 之後執行，從算不準起算。
+    本體也算外層所有 export，同樣是看不出先後，寧可多擋。"""
+    outer, inner = lift_substitutions(skeleton, WRITE_SUBST)
+    parts = split_with_ops(outer)
+    moved = any(changes_dir(seg) for _, seg, _ in parts)
+    track = not moved or (not subshell and cd_trackable(outer, parts))
+    exported = exported | substitution_exports(inner)
+    found = walk_git_dirs(parts, cwd if track else None, track, exported)
+    exported |= {name for _, seg, _ in parts for name in exported_git_env(seg)}
+    for body in inner:
+        found += git_dirs(body, None if moved else cwd, True, exported)
+    return found
+
+
+def main(mode: str, text: str, args: list[str]) -> int:
+    if mode == "gitdirs":
+        if len(args) != 1:
+            print("cmdsegments: gitdirs 要一個參數 <cwd>，拿到 %r" % args, file=sys.stderr)
+            return 2
+        for sub, target, git_dir, env, seg in git_dirs(text, args[0]):
+            print("\x1f".join((sub, target or "", git_dir or "", ",".join(sorted(env)), seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
+        return 0
+    if args:
+        print("cmdsegments: %s 不吃參數，拿到 %r" % (mode, args), file=sys.stderr)
+        return 2
     if mode == "split":
         lines = split_text(text, SPLIT_SUBST)
     elif mode == "writes":
@@ -143,7 +340,7 @@ def main(mode: str, text: str) -> int:
         kind, targets = segment_command(text.strip())
         lines = [kind] + targets
     else:
-        print("cmdsegments: 不認得的模式 %r（split、writes 或 segment）" % mode, file=sys.stderr)
+        print("cmdsegments: 不認得的模式 %r（split、writes、segment 或 gitdirs）" % mode, file=sys.stderr)
         return 2
     for line in lines:
         print(line)
@@ -151,7 +348,7 @@ def main(mode: str, text: str) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("用法：cmdsegments.py split|writes|segment（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+    if len(sys.argv) < 2:
+        print("用法：cmdsegments.py split|writes|segment|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
         sys.exit(2)
-    sys.exit(main(sys.argv[1], sys.stdin.read()))
+    sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))

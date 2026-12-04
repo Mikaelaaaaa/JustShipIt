@@ -41,21 +41,51 @@ FEATR="$(mk_repo t/feat-repo)"; git -C "$FEATR" checkout -q -b feat/x
 SECR="$(mk_repo t/secret-repo)"; git -C "$SECR" checkout -q -b feat/s
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$SECR/k.txt"; git -C "$SECR" add k.txt
 CLEANR="$(mk_repo t/clean-repo)"; git -C "$CLEANR" checkout -q -b feat/c
-sdc() { ( cd "$CW" && sd "$1" ); }
+sdc() { run_hook security-guard.sh "$(j "$CW" Bash "$(cmdj "$1")")"; }
 for row in "git -C $MAINR push gitlab HEAD|deny" "git -C $FEATR push gitlab HEAD|allow" "git -C $SECR commit -m x|deny" \
   "git -C $T -C main-repo push gitlab HEAD|deny" "git -C '$MAINR' push gitlab HEAD|deny"; do
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "guard 照 -C 的 repo（${row%|*}）: $(reason "$out")"
 done
-# -C 的目標讀不出是哪個 repo（變數、命令替換、~、不是 repo 的目錄）：deny 並點名那個值，不默默跳過檢查
-for row in 'git -C "$WT" commit -m x|$WT' 'git -C `pwd` commit -m x|`pwd`' 'git -C ~/x commit -m x|~/x' "git -C $T/none push gitlab HEAD|$T/none"; do
+# -C 的目標讀不出是哪個 repo（變數、命令替換、~、不是 repo 的目錄）：deny 並點名那一段，不默默跳過檢查。
+# 骨架把引號字串收成 ""、命令替換收成 $(…)，點名的是骨架裡的那一段
+for row in 'git -C "$WT" commit -m x|git -C "" commit' 'git -C `pwd` commit -m x|git -C $(…) commit' 'git -C ~/x commit -m x|~/x' "git -C $T/none push gitlab HEAD|$T/none"; do
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 讀不出 -C 目標要擋（${row%|*}）: $(reason "$out")"
-  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 -C 的值 ${row##*|}: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名那一段 ${row##*|}: $(reason "$out")"
 done
 # cwd 的暫存不算目標 repo 的
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt
 out="$(sdc "git -C $CLEANR commit -m x")"; assert_eq "$(decision "$out")" allow "cwd 的暫存不算 -C 目標的: $(reason "$out")"
 out="$(sdc "git commit -m x")"; assert_eq "$(decision "$out")" deny "沒有 -C 照舊看 cwd 的暫存"
 git -C "$CW" rm -q --cached k.txt
+
+# 驗收：openspec/changes/guard-git-dir-env/specs/guard-git-target-repo/spec.md
+# push／commit 段生效的 git 環境變數讓目標算不出：deny 並點名變數。前綴與 env 只算同一段，export／declare -x 算之後每一段
+for row in "GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" "env GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" \
+  "export GIT_DIR=$MAINR/.git && git push origin HEAD|GIT_DIR" 'GIT_INDEX_FILE=/tmp/idx git commit -m x|GIT_INDEX_FILE' \
+  "GIT_COMMON_DIR=$MAINR/.git git push origin HEAD|GIT_COMMON_DIR" "GIT_WORK_TREE=$MAINR git commit -m x|GIT_WORK_TREE" \
+  "export GIT_DIR=$MAINR/.git; echo hi; git push origin HEAD|GIT_DIR" $'declare -x GIT_INDEX_FILE=/tmp/idx\ngit commit -m x|GIT_INDEX_FILE' \
+  "FOO=1 GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" 'typeset -x GIT_WORK_TREE=/tmp/w && git commit -m x|GIT_WORK_TREE' \
+  "echo \$(export GIT_DIR=$MAINR/.git) && git push origin HEAD|GIT_DIR"; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "git 環境變數生效要擋（${row%|*}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 ${row##*|}: $(reason "$out")"
+done
+for c in "GIT_DIR=$MAINR/.git true; git push origin feat" "echo GIT_DIR=$MAINR/.git && git push origin feat" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
+  'GIT_DIR_X=1 git push origin feat'; do
+  out="$(sdc "$c")"; assert_eq "$(decision "$out")" allow "git 環境變數沒作用在 push／commit 段要放行（${c}）: $(reason "$out")"
+done
+
+# --git-dir 指向的 repo 才是目標：相對值從這段所有 -C 與前面的 cd 疊完的目錄算；單獨的 --work-tree 不改目標
+for row in "git --git-dir=$MAINR/.git push origin HEAD|Do not push directly" "git --git-dir $MAINR/.git push origin HEAD|Do not push directly" \
+  "git --git-dir=$SECR/.git commit -m x|CREDENTIAL LEAK" "git --git-dir=main-repo/.git -C $T push origin HEAD|Do not push directly" \
+  "cd $T && git --git-dir=secret-repo/.git --work-tree=clean-repo commit -m x|CREDENTIAL LEAK" \
+  "git --git-dir=$T/none/.git push origin feat|$T/none/.git" 'git --git-dir="$D" push origin feat|cannot work out' \
+  'git --git-dir=~/x/.git push origin feat|cannot work out' 'git --git-dir=rel/.git -C "$D" push origin feat|cannot work out'; do
+  out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 照 --git-dir 的 repo（${row%|*}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 理由要含 ${row##*|}: $(reason "$out")"
+done
+for c in "git --git-dir=$FEATR/.git push origin feat" "git --work-tree=$MAINR push origin feat" "git --git-dir=$CLEANR/.git commit -m x"; do
+  out="$(sdc "$c")"; assert_eq "$(decision "$out")" allow "--git-dir 指向 feature repo 要放行（${c}）: $(reason "$out")"
+done
 
 # 強制推送：含 f 的短選項組合與 + 開頭的 refspec 擋，force-with-lease、force-if-includes 放行
 for row in 'git push --force origin feat|deny' 'git push -f origin feat|deny' 'git push -uf origin feat|deny' 'git push origin +feat|deny' 'git push -fu origin feat|deny' \
