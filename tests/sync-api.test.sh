@@ -81,11 +81,12 @@ for l in open(sys.argv[1]):
     if r["path"] == sys.argv[2]: print(r["query"])' "$REQS" "${1:-$LIST}"; }
 detail_count() { grep -c "\"path\": \"$LIST/$1\"" "$REQS"; }
 run_api() { opsx sync --root "$ROOT" --source api > "$FX/out" 2> "$FX/err"; }
-# 分頁停不下來的話 run_api 會一直跑：最多等 10 秒，沒停就算失敗
+# 分頁停不下來的話 run_api 會一直跑：最多等 10 秒，沒停就算失敗。
+# set -m 讓背景的 run_api 自成一個 process group，逾時時連 opsx、sync.py、api.py 一起收掉，不留著 sync 鎖
 run_api_bounded() {
-  run_api & local pid=$! n=0
+  set -m; run_api & local pid=$! n=0; set +m
   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then kill "$pid"; wait "$pid"; fail "sync 10 秒沒跑完（$1）：$(tail -3 "$REQS")"; fi
+  if kill -0 "$pid" 2>/dev/null; then kill -- -"$pid"; wait "$pid"; fail "sync 10 秒沒跑完（$1）：$(tail -3 "$REQS")"; fi
   wait "$pid"
 }
 reset_cards() { rm -rf "$UF"; find "$ROOT" -path '*/openspec/changes/acme-*' -prune -exec rm -rf {} +; : > "$REQS"; }
@@ -128,6 +129,13 @@ run_api; assert_eq "$?" 0
 assert_grep '^source: acme:p1:P-12$' "$UF/acme-p1-p-12.md"
 assert_grep '^source: acme:p2:P-12$' "$UF/acme-p2-p-12.md"
 assert_eq "$(logcols | cut -f1,4)" "$(printf '2\t0')"
+# project 名很長：slug 截 <name>-<project> 那段，顯示編號整段留下
+LONGP=a-very-long-project-name-0123456789
+api_table acme "projects=[\"$LONGP\"]" > "$TOML"; reset_cards
+fx "[{\"key\":\"P-1\",\"project\":\"$LONGP\"},{\"key\":\"P-2\",\"project\":\"$LONGP\"}]"
+run_api; assert_eq "$?" 0
+assert_eq "$(grep -l "^source: acme:$LONGP:P-1$" "$UF"/*.md | xargs -n1 basename)" acme-a-very-long-project-nam-p-1.md
+assert_eq "$(grep -l "^source: acme:$LONGP:P-2$" "$UF"/*.md | xargs -n1 basename)" acme-a-very-long-project-nam-p-2.md
 api_table acme > "$TOML"
 
 # ========== 1.2 只拉指派給自己且狀態在清單內的 issue ==========
@@ -236,19 +244,33 @@ assert_eq "$(detail_count id-p-1)" 1 "清單沒有它要查單張：404"
 assert_grep '^upstream: closed$' "$I"
 assert_eq "$(logcols | cut -f2,4)" "$(printf '1\t0')" "404 標關閉不記錯：$(lastsync)"
 
+# --- 查狀態回 503：只記錯，卡不動（不能把所有失敗都當上游刪了）---
+cp "$FX/open.md" "$I"; : > "$REQS"; fx '[]' "{\"$LIST/id-p-1\":{\"status\":503,\"text\":\"busy\"}}"
+run_api; assert_eq "$?" 0
+assert_eq "$(cat "$I")" "$(cat "$FX/open.md")" "503 不動卡"
+[ "$(logcols | cut -f4)" -ge 1 ] || fail "503 要記錯：$(lastsync)"
+logcols | cut -f5 | grep -qF 'acme:p1:P-1' || fail "503 的錯誤要帶 source：$(lastsync)"
+
 # --- 同表一張壞、其他照建：壞的那張記錯、不被當成消失去標關閉 ---
-same_table_bad() { # <說明> <P-1 的覆寫 JSON 片段或單張路由>
+same_table_bad() { # <說明> <錯誤訊息含>
   cp "$FX/open.md" "$I"; : > "$REQS"; rm -rf "$CH/acme-p1-p-2"
   run_api; assert_eq "$?" 0 "同表一張壞（$1）"
   assert_grep '^source: acme:p1:P-2$' "$CH/acme-p1-p-2/inbox.md"
   assert_not_grep '^upstream: closed$' "$I"
   assert_eq "$(logcols | cut -f1,4)" "$(printf '1\t1')" "同表一張壞（$1）：$(lastsync)"
-  logcols | cut -f5 | grep -qF 'acme:p1:P-1' || fail "錯誤要帶壞的那張的 source（$1）：$(lastsync)"
+  logcols | cut -f5 | grep -qF -- "$2" || fail "錯誤要含 $2（$1）：$(lastsync)"
 }
 fx '[{"key":"P-1","title":"新標題","updated":"2026-12-03T00:00:00Z"},{"key":"P-2"}]' "{\"$LIST/id-p-1\":{\"status\":404,\"text\":\"gone\"}}"
-same_table_bad 單張404
+same_table_bad 單張404 acme:p1:P-1
 fx '[{"key":"P-1","title":"新標題","updated":"2026-12-03T00:00:00Z","comments":[{"authorName":null,"createdAt":"2026-12-01T10:00:00Z","body":"x"}]},{"key":"P-2"}]'
-same_table_bad 留言作者null
+same_table_bad 留言作者null acme:p1:P-1
+# 列表上的欄位壞：指派清單是 null 或不是字串陣列（讀不到編號前，錯誤只帶表名）、指派給自己的 status 是 null
+fx '[{"key":"P-1","assignees":null},{"key":"P-2"}]'
+same_table_bad 指派null assigneeIds
+fx '[{"key":"P-1","assignees":[123]},{"key":"P-2"}]'
+same_table_bad 指派是數字 assigneeIds
+fx '[{"key":"P-1","status":null},{"key":"P-2"}]'
+same_table_bad status是null acme:p1:P-1
 rm -rf "$CH/acme-p1-p-2"
 
 # --- 待分類的卡不動，也不查單張 ---
@@ -329,14 +351,30 @@ run_api_bounded 同名; assert_eq "$?" 0
 assert_file "$UF/acme-p1-p-1.md"
 logcols | cut -f5 | grep -qF 重複 || fail "同名要記錯：$(lastsync)"
 fail_row path 'path="rel/dir"'
+# 同名的第一張設定壞、第二張好：第二張也記重複，不讓 list 與 state 用到不同的表
+reset_cards; { api_table acme 'limit=0'; api_table acme; } > "$TOML"
+run_api_bounded 同名第一張壞; assert_eq "$?" 0
+assert_no_file "$UF/acme-p1-p-1.md"
+logcols | cut -f5 | grep -qF limit || fail "第一張要記 limit：$(lastsync)"
+assert_eq "$(logcols | cut -f4)" 2 "第一張記 limit、第二張記重複：$(lastsync)"
+# 佔位寫錯：{project.x}、{project[a]}；key 是全形字；name 結尾換行；name 是 customer
+fx '[{"key":"P-1"}]'
+fail_row list_path 'list_path="/p/{project.x}"'
+fail_row list_path 'list_path="/p/{project[a]}"'
+printf 'ａｂｃ\n' > "$FX/key3"
+fail_row token_file "token_file=\"$FX/key3\""
+fail_row name 'name="acme\n"'
+fail_row name 'name="customer"'
 # key 在錯誤內文第 190 字附近：先遮再截，key 的開頭也不能留下
 PAD="$(printf '%190s' '' | tr ' ' x)"
 fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":401,\"text\":\"$PAD$TOKEN\"}}"
 fail_row 401
 for f in "$FX/out" "$FX/err" "$LOG"; do assert_not_grep "${TOKEN:0:8}" "$f"; done
+[ -z "$(grep -rlF "${TOKEN:0:8}" "$UF" "$ROOT")" ] || fail "key 開頭出現在卡裡"
 fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":200,\"text\":\"$PAD$TOKEN\"}}"
 fail_row JSON
 for f in "$FX/out" "$FX/err" "$LOG"; do assert_not_grep "${TOKEN:0:8}" "$f"; done
+[ -z "$(grep -rlF "${TOKEN:0:8}" "$UF" "$ROOT")" ] || fail "key 開頭出現在卡裡"
 
 # --- 設定與回應都沒問題時不記錯 ---
 api_table acme > "$TOML"; reset_cards

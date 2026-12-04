@@ -20,9 +20,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-NAME = re.compile(r"^[a-z][a-z0-9]*$")
-# 既有 source 鍵的前綴：api 的 name 撞到就分不出卡從哪來
-RESERVED = {"gitlab", "github", "obsidian", "shortcut", "me", "paste", "agent", "audit", "deepen"}
+NAME = re.compile(r"[a-z][a-z0-9]*")
+# 既有 source 鍵的前綴：api 的 name 撞到就分不出卡從哪來；customer 是舊範本留下的 customer:<id> 卡
+RESERVED = {"gitlab", "github", "obsidian", "shortcut", "me", "paste", "agent", "audit", "deepen", "customer"}
 SLUG_MAX = 32
 REQUIRED = {"name": str, "base_url": str, "token_file": str, "list_path": str, "issue_path": str,
             "projects": list, "assignee": str, "statuses": list, "limit": int, "fields": dict}
@@ -59,7 +59,7 @@ def check(table: dict) -> None:
         # bool 是 int 的子類，limit = true 不算數字
         if not isinstance(table[key], kind) or isinstance(table[key], bool):
             raise ApiError("%s 要是 %s，現在是：%r" % (key, kind.__name__, table[key]))
-    if not NAME.match(table["name"]) or table["name"] in RESERVED:
+    if not NAME.fullmatch(table["name"]) or table["name"] in RESERVED:
         raise ApiError("name 要是小寫英文開頭的英數字、不能是 %s，現在是：%r" % ("／".join(sorted(RESERVED)), table["name"]))
     for key in ("projects", "statuses"):
         if not all(isinstance(v, str) for v in table[key]):
@@ -77,7 +77,8 @@ def check(table: dict) -> None:
     for key, names in (("list_path", {"project": "p"}), ("issue_path", {"project": "p", "id": "i"})):
         try:
             table[key].format(**names)
-        except (KeyError, IndexError, ValueError) as e:
+        # {project.x} 拋 AttributeError、{project[a]} 拋 TypeError
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as e:
             raise ApiError("%s 只能用 %s 佔位，現在是：%r" % (key, "、".join("{%s}" % n for n in names), table[key])) from e
 
 
@@ -89,9 +90,9 @@ def read_token(table: dict) -> str:
         raise ApiError("token_file %s 讀不了：%s" % (table["token_file"], e.strerror)) from e
     if not token:
         raise ApiError("token_file %s 是空的" % table["token_file"])
-    # 放進 header 前就擋：urllib 對含換行的 header 拋的 ValueError 會帶出整個 key
-    if any(c.isspace() or not c.isprintable() for c in token):
-        raise ApiError("token_file %s 的內容中間有空白、換行或控制字元，要只有 key 一行" % table["token_file"])
+    # 放進 header 前就擋：urllib 對含換行的 header 拋的 ValueError 會帶出整個 key，全形字編 header 時拋 UnicodeEncodeError
+    if not token.isascii() or any(c.isspace() or not c.isprintable() for c in token):
+        raise ApiError("token_file %s 的內容中間有空白、換行、控制字元或非 ASCII 字元，要只有 key 一行" % table["token_file"])
     return token
 
 
@@ -126,9 +127,11 @@ def issue_url(table: dict, project: str, issue_id) -> str:
         project=urllib.parse.quote(project, safe=""), id=urllib.parse.quote(str(issue_id), safe=""))
 
 
-def slug_for(name: str, key: str) -> str:
-    """<name>-<key 小寫>，非英數併成一個 -，不超過 32 字，截斷後去掉結尾的 -（規則同 sources.slug_for）。"""
-    return re.sub(r"[^a-z0-9]+", "-", ("%s-%s" % (name, key)).lower())[:SLUG_MAX].rstrip("-")
+def slug_for(name: str, project: str, key: str) -> str:
+    """<name>-<project>-<key> 轉小寫，非英數併成一個 -，不超過 32 字；太長時截 <name>-<project> 那段，顯示編號整段留下（同 sources.slug_for）。"""
+    tail = "-" + re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")
+    head = re.sub(r"[^a-z0-9]+", "-", ("%s-%s" % (name, project)).lower()).strip("-")
+    return head[: SLUG_MAX - len(tail)].rstrip("-") + tail
 
 
 def comment_line(c, f: dict, url: str) -> str:
@@ -148,7 +151,7 @@ def item(table: dict, project: str, issue: dict, key: str, token: str, url: str)
     lines = [comment_line(c, f, detail_url) for c in comments]
     updated = pick(issue, f["updated"], (str,), url)
     return {
-        "source": source_key(table, project, key), "slug": slug_for(table["name"], "%s-%s" % (project, key)),
+        "source": source_key(table, project, key), "slug": slug_for(table["name"], project, key),
         "title": " ".join(pick(issue, f["title"], (str,), url).split()),
         "body": "\n\n".join(filter(None, (body.strip(), "\n".join(lines)))),
         "path": table.get("path"), "type": "功能", "updated_at": updated,
@@ -174,13 +177,22 @@ def table_items(table: dict, token: str) -> list[dict]:
             url = "%s?%s" % (base, urllib.parse.urlencode(query))
             page = get(url, token)
             for issue in pick(page, f["items"], (list,), url):
-                if (table["assignee"] in pick(issue, f["assignees"], (list,), url)
-                        and pick(issue, f["status"], (str,), url) in table["statuses"]):
+                # 讀不到顯示編號前的錯沒有 source；讀到之後的錯帶 source，sync 才不把它當成消失去查關閉
+                try:
+                    assignees = pick(issue, f["assignees"], (list,), url)
+                    if not all(isinstance(a, str) for a in assignees):
+                        raise ApiError("GET %s 的回應 %s 要是字串陣列，現在是：%r" % (url, f["assignees"], assignees))
+                    if table["assignee"] not in assignees:
+                        continue
                     key = str(pick(issue, f["key"], (str, int), url))
-                    try:
+                except ApiError as e:
+                    out.append({"error": str(e), "name": table["name"]})
+                    continue
+                try:
+                    if pick(issue, f["status"], (str,), url) in table["statuses"]:
                         out.append(item(table, project, issue, key, token, url))
-                    except ApiError as e:
-                        out.append({"error": str(e), "name": table["name"], "source": source_key(table, project, key)})
+                except ApiError as e:
+                    out.append({"error": str(e), "name": table["name"], "source": source_key(table, project, key)})
             # 沒有這個欄位、null、空字串都是最後一頁
             cursor = page.get(f["next_cursor"])
             if cursor is None or cursor == "":
@@ -202,7 +214,8 @@ def tables(toml: str) -> list:
 
 
 def label(table, n: int) -> str:
-    return table["name"] if isinstance(table, dict) and isinstance(table.get("name"), str) else "api[%d]" % n
+    # 不合規的 name（例如帶換行）不拿來當錯誤列的來源名
+    return table["name"] if isinstance(table, dict) and isinstance(table.get("name"), str) and NAME.fullmatch(table["name"]) else "api[%d]" % n
 
 
 def list_all(toml: str) -> None:
@@ -217,10 +230,11 @@ def list_all(toml: str) -> None:
         try:
             if not isinstance(table, dict):
                 raise ApiError("要是表，現在是：%r" % (table,))
-            check(table)
+            # 先擋同名再 check：前一張同名表設定壞了，state 也只會找到它
             if name in names:
                 raise ApiError("name %r 跟前面的 [[api]] 重複" % name)
             names.add(name)
+            check(table)
             rows = table_items(table, read_token(table))
         except ApiError as e:
             print(json.dumps({"error": str(e), "name": name}, ensure_ascii=False))
