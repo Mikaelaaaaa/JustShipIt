@@ -102,6 +102,19 @@ check_row "$(mk_alias_repo a30 feat/x 0 "alias.pq=push --force 'origin' 'HEAD:ma
 out="$(at "$(mk_alias_repo a18 feat/x 0 'alias.sc=!git commit')" 'git sc -m "fix main"')"
 assert_eq "$(decision "$out")" allow "shell commit 別名的訊息提到 main 要放行: $(reason "$out")"
 
+# 別名展開後的 commit 會從 work tree 收改動時，也掃未 stage 的改動；只 commit 暫存區的別名不看 work tree
+mk_leaky() { # <name> <alias key=value>...
+  local d; d="$(mk_repo "$1")"; printf 'hello\n' > "$d/a.txt"; git -C "$d" add a.txt; git -C "$d" commit -q -m a
+  git -C "$d" checkout -q -b feat/l; printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP >> "$d/a.txt"
+  local kv; for kv in "${@:2}"; do git -C "$d" config "${kv%%=*}" "${kv#*=}"; done
+  printf '%s' "$d"
+}
+check_row "$(mk_leaky l1 alias.ci=commit)" 'git ci -a -m x' 'CREDENTIAL LEAK'
+check_row "$(mk_leaky l2 'alias.ca=commit -a')" 'git ca -m x' 'CREDENTIAL LEAK'
+check_row "$(mk_leaky l3 'alias.sc=!git commit -a')" 'git sc -m x' 'CREDENTIAL LEAK'
+out="$(at "$(mk_leaky l4 alias.ci=commit)" 'git ci -m x')"
+assert_eq "$(decision "$out")" allow "只 commit 暫存區的別名不看 work tree: $(reason "$out")"
+
 # 整條指令有 git 要字界：gitcfg 不是 git（D12）
 out="$(at "$FEAT" 'export GIT_CONFIG_GLOBAL=/tmp/gitcfg')"
 assert_eq "$(decision "$out")" allow "沒跑 git 的 export 要放行: $(reason "$out")"
