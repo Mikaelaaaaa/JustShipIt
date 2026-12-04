@@ -152,3 +152,10 @@ reason "$out" | grep -qF 'CREDENTIAL LEAK' || fail "沒有 commit 的 repo 理�
 CLEANW="$(mk_repo cleanw)"; printf 'hello\n' > "$CLEANW/a.txt"; git -C "$CLEANW" add a.txt; git -C "$CLEANW" commit -q -m a; git -C "$CLEANW" checkout -q -b feat/c
 printf 'more text\n' >> "$CLEANW/a.txt"
 out="$(sdw "git -C $CLEANW commit -am x")"; assert_eq "$(decision "$out")" allow "沒有憑證的 work tree 改動要放行: $(reason "$out")"
+# session cwd 不是 repo、段落目標就是 cwd 時不掃（新 repo 的第一個 commit），帶 --git-dir 而目錄還不存在時照擋
+NOREPO="$FX/norepo"; mkdir -p "$NOREPO"
+sdn() { run_hook security-guard.sh "$(j "$NOREPO" Bash "$(cmdj "$1")")"; }
+for c in 'git init && git add a.txt && git commit -m init' 'git commit -am x'; do
+  out="$(sdn "$c")"; assert_eq "$(decision "$out")" allow "cwd 不是 repo 時不掃（${c}）: $(reason "$out")"
+done
+out="$(sdc "mkdir $FX/newd && cd $FX/newd && git --git-dir=$LEAKY/.git commit -m x")"; assert_eq "$(decision "$out")" deny "--git-dir 搭配還不存在的目錄照擋: $(reason "$out")"

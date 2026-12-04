@@ -158,6 +158,9 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
     [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"
+    # The session cwd before git init (git init && git add a.txt && git commit) has no repo for git diff to read,
+    # and nothing has been committed there yet, so the segment is not scanned.
+    [[ -z "$gitdir" && "$dir" == "$CWD" ]] && ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 && continue
     add_diff "$dir" "$gitdir" "$seg" diff --cached --unified=0 --no-color
     # The commit takes changes from the work tree as it runs, so the unstaged changes of tracked files are scanned too.
     # git diff (index against work tree) rather than git diff HEAD, which fails in a repo with no commit yet.
