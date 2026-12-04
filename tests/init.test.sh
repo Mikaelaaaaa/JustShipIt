@@ -765,7 +765,7 @@ outa="$(printf '\n' | ask "$ST")"
 assert_eq "$(cat "$ST")" "$(cat "$FX/st-before")" "已登記不改"
 case "$outa" in *obsidian*) fail "已登記不再問 obsidian：$outa" ;; esac
 
-# --- --global 不引導人設定 customer（specs/opsx-init「--global 不引導人設定 customer」）---
+# --- --global 不引導人設定 customer，範本教人填 [[api]]（specs/opsx-init「--global 不引導人設定 customer」）---
 : > "$ST"; outa="$(printf '/Users/me/vault\ninbox\n' | ask "$ST" 2>&1)"
 case "$outa" in *customer*) fail "不該問 customer：$outa" ;; esac
 assert_not_grep '^\[customer\]' "$ST"
@@ -775,8 +775,14 @@ assert_eq "$(cat "$ST")" "$(cat "$FX/st-before")" "既有 [customer] 不動"
 outt="$(OPSX_STATE_DIR="$FX/st-tpl" opsx init --global 2>&1)"; assert_eq "$?" 0 "fresh state init --global: $outt"
 assert_eq "$(printf '%s\n' "$outt" | grep '略過' | grep -c customer)" 0 "非互動訊息不提 customer"
 assert_eq "$(printf '%s\n' "$outt" | grep -c '略過.*obsidian\|obsidian.*略過')" 1 "非互動訊息提 obsidian"
-assert_not_grep '^# \[customer\]' "$FX/st-tpl/sources.toml"
-assert_grep 'customer.*on-hold' "$FX/st-tpl/sources.toml"
+assert_not_grep 'customer' "$FX/st-tpl/sources.toml"
+assert_grep '^# \[\[api\]\]$' "$FX/st-tpl/sources.toml"
+assert_grep '^# name 設定後不要改' "$FX/st-tpl/sources.toml"
+# 範例拿掉註解就是一張 api.py 收得下的表
+python3 -I -c 'import re,sys,tomllib
+text = re.sub(r"(?m)^# ?", "", open(sys.argv[1]).read().split("# [[api]]", 1)[1])
+t = tomllib.loads("[[api]]" + text)["api"][0]
+assert {"name","base_url","token_file","list_path","issue_path","projects","assignee","statuses","limit","fields"} <= set(t), t' "$FX/st-tpl/sources.toml" || fail "範本的 [[api]] 範例取消註解後要是完整的一張表：$(cat "$FX/st-tpl/sources.toml")"
 
 # --- repo 層登記進 Orca（specs/orca-repo-register）---
 use_fakes orca
