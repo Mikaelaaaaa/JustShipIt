@@ -120,6 +120,17 @@ for c in 'git commit -am x </dev/null' 'git commit --no-such-opt -m x' 'git comm
   'git commit -m x </dev/null a.txt' 'git commit -m x <<< y a.txt' 'git commit -m x && git commit -am y'; do
   out="$(sdl "$c")"; assert_eq "$(decision "$out")" deny "要掃 work tree（${c}）: $(reason "$out")"
 done
+# 擋下訊息逐條標出命中來自哪種 diff；先 stage 再一般 commit 的建議只給未 stage 的命中
+out="$(sdl 'git commit -am x')"
+reason "$out" | grep -qF 'AWS Access Key (unstaged)' || fail "未 stage 的命中要標 unstaged: $(reason "$out")"
+reason "$out" | grep -qF 'run a plain git commit' || fail "未 stage 的命中要帶建議: $(reason "$out")"
+STAGEDK="$(mk_repo stagedk)"; printf 'hello\n' > "$STAGEDK/a.txt"; git -C "$STAGEDK" add a.txt; git -C "$STAGEDK" commit -q -m a; git -C "$STAGEDK" checkout -q -b feat/k
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$STAGEDK/k.txt"; git -C "$STAGEDK" add k.txt; printf 'more text\n' >> "$STAGEDK/a.txt"
+for c in "git -C $STAGEDK commit -am x" "git -C $STAGEDK commit -m x"; do
+  out="$(sdl "$c")"; assert_eq "$(decision "$out")" deny "staged 的金鑰要擋（${c}）"
+  reason "$out" | grep -qF 'AWS Access Key (staged)' || fail "staged 的命中要標 staged（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'run a plain git commit' && fail "只有 staged 命中時不給建議（${c}）: $(reason "$out")"
+done
 
 # --work-tree 指到的目錄才是要掃的 work tree：cwd 的 repo 乾淨，旁邊的 w 放著同一批檔、a.txt 多一行金鑰
 MAINW="$(mk_repo wt/main)"; printf 'hello\n' > "$MAINW/a.txt"; git -C "$MAINW" add a.txt; git -C "$MAINW" commit -q -m a; git -C "$MAINW" checkout -q -b feat/w
