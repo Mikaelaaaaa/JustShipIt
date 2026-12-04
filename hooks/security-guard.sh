@@ -29,8 +29,8 @@ OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
-# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one "<subcommand>US<dir>US<segment>" line
-# per segment (US is \x1f): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook
+# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one "<subcommand>US<dir>US<git-dir>US<git env vars>US<segment>"
+# line per segment (US is \x1f): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook
 # cannot work it out, and such a segment is denied rather than checked against the cwd.
 load_git_targets() { # <subcommand>
   [[ -n "${GIT_TARGETS+set}" ]] && return 0
@@ -49,12 +49,22 @@ deny_unknown_target() { # <subcommand> <segment>
   [[ -z "$2" ]] || deny "git $1: cannot work out which repo this segment acts on: $2 (a variable, quoted path with spaces, ~, cd -, a glob, git run through another command, or a command that changes directory in a way the hook does not follow: only a plain cd at the start of a segment joined by && ; or newlines is followed, not one inside if / for / while / { }, after || or in a pipeline, the background, a subshell, eval or source). Write the repo path literally with git -C, use a path without spaces, or split the command so the cd runs on its own."
 }
 
+# GIT_DIR and friends point git at another HEAD or index than the one the hook would read, so the segment is denied.
+deny_git_env() { # <subcommand> <variables> <segment>
+  [[ -z "$2" ]] || deny "git $1: $2 is set for this segment, so the push and credential checks cannot tell which repo it acts on: $3. Drop $2 and name the repo with git -C <repo> or git --git-dir=<repo>/.git."
+}
+
+# Runs git on the segment's target: its --git-dir when it has one, otherwise the directory.
+git_at() { # <dir> <git-dir> <git args...>
+  if [[ -n "$2" ]]; then git --git-dir="$2" "${@:3}"; else git -C "$1" "${@:3}"; fi
+}
+
 # A target that is not a git repo would silently skip the branch check and the credential scan; the session cwd
 # itself is exempt, since outside a repo git fails on its own.
-require_target_repo() { # <dir> <subcommand> <segment>
-  [[ "$1" == "$CWD" ]] && return 0
-  git -C "$1" rev-parse --git-dir >/dev/null 2>&1 \
-    || deny "git $2: the target $1 is not a git repo, so the push and credential checks cannot read it: $3. Write the repo path literally."
+require_target_repo() { # <dir> <git-dir> <subcommand> <segment>
+  [[ -z "$2" && "$1" == "$CWD" ]] && return 0
+  git_at "$1" "$2" rev-parse --git-dir >/dev/null 2>&1 \
+    || deny "git $3: the target ${2:-$1} is not a git repo, so the push and credential checks cannot read it: $4. Write the repo path literally."
 }
 
 # ── Block push to main/master ──
@@ -62,16 +72,20 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   load_git_targets push
   FOUND=0
   UNKNOWN=""
-  while IFS=$'\x1f' read -r sub dir seg; do
+  ENV_VARS=""
+  ENV_SEG=""
+  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
+    if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
-    require_target_repo "$dir" push "$seg"
-    BRANCH=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+    require_target_repo "$dir" "$gitdir" push "$seg"
+    BRANCH=$(git_at "$dir" "$gitdir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
     if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
       deny "Do not push directly to main/master. Create a feature branch and open a PR."
     fi
   done <<< "$GIT_TARGETS"
+  deny_git_env push "$ENV_VARS" "$ENV_SEG"
   deny_unknown_target push "$UNKNOWN"
   [[ "$FOUND" == 1 ]] || deny "git push: cannot find the git push segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
   # 照 shell 解析參數的方式去引號、併續行後再比對，引號與反斜線藏不住 push 的參數（跟 hooks/opsx-grant-gate.sh 的 cmd_l3norm 同一套）
@@ -120,13 +134,17 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   FOUND=0
   UNKNOWN=""
   DIFF=""
-  while IFS=$'\x1f' read -r sub dir seg; do
+  ENV_VARS=""
+  ENV_SEG=""
+  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
+    if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
-    require_target_repo "$dir" commit "$seg"
-    DIFF="${DIFF}$(git -C "$dir" diff --cached --unified=0 --no-color 2>/dev/null || true)"$'\n'
+    require_target_repo "$dir" "$gitdir" commit "$seg"
+    DIFF="${DIFF}$(git_at "$dir" "$gitdir" diff --cached --unified=0 --no-color 2>/dev/null || true)"$'\n'
   done <<< "$GIT_TARGETS"
+  deny_git_env commit "$ENV_VARS" "$ENV_SEG"
   deny_unknown_target commit "$UNKNOWN"
   [[ "$FOUND" == 1 ]] || deny "git commit: cannot find the git commit segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
   [[ -z "${DIFF//$'\n'/}" ]] && exit 0
