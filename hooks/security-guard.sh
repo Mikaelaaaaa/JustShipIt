@@ -30,9 +30,10 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
 # GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one
-# "<subcommand>US<word>US<dir>US<git-dir>US<git env vars>US<segment>" line per segment (US is \x1f), where <word> is the
-# subcommand as written, an alias name when an alias points at push or commit: the cd, pushd and -C before it pile up
-# from the session cwd. An empty dir means the hook cannot work it out, and such a segment is denied rather than checked
+# "<subcommand>US<word>US<expansion>US<dir>US<git-dir>US<git env vars>US<segment>" line per segment (US is \x1f), where
+# <word> is the subcommand as written, an alias name when an alias points at push or commit, and <expansion> is what the
+# alias runs ("git push --force", or "!git push origin HEAD:main" for a shell alias; empty when it is no alias): the cd,
+# pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it out, and such a segment is denied rather than checked
 # against the cwd.
 load_git_targets() { # <subcommand>
   [[ -n "${GIT_TARGETS+set}" ]] && return 0
@@ -73,7 +74,7 @@ require_target_repo() { # <dir> <git-dir> <subcommand> <segment>
 # Their value often does not survive into the skeleton (shell aliases, include files, environment variables), so the
 # push, attribution and credential checks below could not tell what they run.
 if echo "$SKELETON" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}" \
-  || { echo "$SKELETON" | grep -qE "$GIT_INJECT_EXPORT" && echo "$SKELETON" | grep -qE "$GIT_WORD"; }; then
+  || { echo "$SKELETON" | grep -qE "$GIT_INJECT_EXPORT" && echo "$SKELETON" | grep -qE "$GIT_CMD"; }; then
   deny "git: one-off aliases and config injection (-c alias.*, -c include.path, -c with an unreadable key, --config-env, GIT_CONFIG_*) are blocked, because the push and credential checks cannot see what they run. Write git commit or git push directly."
 fi
 
@@ -82,6 +83,7 @@ fi
 # target repo, and its push and commit rows go through the same checks as a literal git push / git commit.
 ALIAS_PUSH=0
 ALIAS_COMMIT=0
+ALIAS_COMMIT_TEXT=""
 GIT_SUBS=$(echo "$SKELETON" | grep -oE "${CMD_AT}${GIT_PRE}[A-Za-z0-9][A-Za-z0-9_.-]*" | awk '{print $NF}' || true)
 if [[ -n "$GIT_SUBS" ]]; then
   BUILTINS=$(git --list-cmds=builtins) || deny "git: git --list-cmds=builtins failed, cannot tell a git alias from a builtin command."
@@ -91,9 +93,9 @@ if [[ -n "$GIT_SUBS" ]]; then
   done <<< "$GIT_SUBS"
   if [[ -n "$ALIAS_SUB" ]]; then
     load_git_targets "$ALIAS_SUB"
-    while IFS=$'\x1f' read -r sub word _; do
+    while IFS=$'\x1f' read -r sub word expansion _; do
       if [[ "$sub" == push && "$word" != push ]]; then ALIAS_PUSH=1; fi
-      if [[ "$sub" == commit && "$word" != commit ]]; then ALIAS_COMMIT=1; fi
+      if [[ "$sub" == commit && "$word" != commit ]]; then ALIAS_COMMIT=1; ALIAS_COMMIT_TEXT="${ALIAS_COMMIT_TEXT}"$'\n'"${expansion#!}"; fi
     done <<< "$GIT_TARGETS"
   fi
 fi
@@ -105,11 +107,15 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   UNKNOWN=""
   ENV_VARS=""
   ENV_SEG=""
+  # A push alias is matched by its name on the command line and by what it expands to; a shell alias only by its value,
+  # since the words after it on the command line are its own arguments, not push's.
   PUSH_WORDS="push"
-  while IFS=$'\x1f' read -r sub word dir gitdir env seg; do
+  ALIAS_PUSH_TEXT=""
+  while IFS=$'\x1f' read -r sub word expansion dir gitdir env seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
-    [[ "$word" == push ]] || PUSH_WORDS="${PUSH_WORDS}|${word//./\\.}"
+    if [[ -n "$expansion" ]]; then ALIAS_PUSH_TEXT="${ALIAS_PUSH_TEXT}"$'\n'"${expansion#!}"; fi
+    if [[ "$word" != push && "$expansion" != '!'* ]]; then PUSH_WORDS="${PUSH_WORDS}|${word//./\\.}"; fi
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
     require_target_repo "$dir" "$gitdir" push "$seg"
@@ -125,7 +131,7 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   HOOK_DIR="$(dirname "${BASH_SOURCE[0]}")"
   NORM_DEFAULT=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the command. Make sure perl works."
   NORM_KEEP=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the command. Make sure perl works."
-  NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}"
+  NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}${ALIAS_PUSH_TEXT}"
   # 同一段 push 內，refspec 目標是 main / master 才算；分支名只含 main 片段、push 以外的 main 字樣不算（hooks/opsx-grant-gate.sh 同一條）
   # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
   push_main="${GIT_PRE}(${PUSH_WORDS})"'\b[^;&|]*[[:space:]:+"'"'"'](refs/heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'
@@ -155,9 +161,11 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE
   NAMES='(claude|anthropic)'
   VALUE='("[^"]*|'"'"'[^'"'"']*|[^[:space:]"'"'"']*)'
   # A trailer line starts after a quote, a real newline, or a literal \n / \r (printf, echo -e, $'…'); leading blanks are allowed.
-  if echo "$COMMAND" | grep -iqE "(^|[\"']|\\\\n|\\\\r)[[:space:]]*(co-authored-by|generated with).*${NAMES}" \
-    || echo "$COMMAND" | grep -iqE "(--author|--trailer)[= ]+${VALUE}${NAMES}" \
-    || echo "$COMMAND" | grep -iqE "GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=${VALUE}${NAMES}"; then
+  # A commit alias's own arguments (alias.ca = commit --author=…) are checked along with the command.
+  COMMIT_TEXT="${COMMAND}${ALIAS_COMMIT_TEXT}"
+  if echo "$COMMIT_TEXT" | grep -iqE "(^|[\"']|\\\\n|\\\\r)[[:space:]]*(co-authored-by|generated with).*${NAMES}" \
+    || echo "$COMMIT_TEXT" | grep -iqE "(--author|--trailer)[= ]+${VALUE}${NAMES}" \
+    || echo "$COMMIT_TEXT" | grep -iqE "GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=${VALUE}${NAMES}"; then
     deny "Commit must not carry an AI attribution (Co-Authored-By / Generated with / author naming Claude or Anthropic)."
   fi
 fi
@@ -170,7 +178,7 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE
   DIFF=""
   ENV_VARS=""
   ENV_SEG=""
-  while IFS=$'\x1f' read -r sub _ dir gitdir env seg; do
+  while IFS=$'\x1f' read -r sub _ _ dir gitdir env seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi

@@ -9,6 +9,8 @@ GIT_PUSH="${GIT_PRE}push"
 # 一次性的別名與設定注入，同一組寫法也在 hooks/openspec-commit-gate.sh 的 alias_re、env_alias_re。
 # 反斜線與絕對路徑寫成的 git 也算命令字
 GIT_WORD='(^|[^[:alnum:]_./-])(\\|[^[:space:];&|()`$]*/)?git'
+# 單獨一個 git 字：後面接空白、指令分隔或行尾，/tmp/gitcfg 不算
+GIT_CMD="${GIT_WORD}([[:space:];&|)]|\$)"
 # 設定鍵不分大小寫；include.path 與 includeIf.<條件>.path 讀進的設定檔裡可以有別名。鍵以引號、$、` 或反斜線開頭時骨架讀不出鍵，也算
 GIT_INJECT_KEY='([Aa][Ll][Ii][Aa][Ss]\.|[Ii][Nn][Cc][Ll][Uu][Dd][Ee]([Ii][Ff]\.[^[:space:];&|]*)?\.[Pp][Aa][Tt][Hh]|["'"'"'$`\\])'
 GIT_INJECT_OPT="${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space:]]+${GIT_INJECT_KEY}|--config-env([[:space:]=]|\$))"
@@ -16,5 +18,5 @@ GIT_INJECT_OPT="${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space
 GIT_CFG_VAR='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)='
 GIT_NV='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
 GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
-GIT_INJECT_ENV="${GIT_CMD_POS}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_WORD}"
+GIT_INJECT_ENV="${GIT_CMD_POS}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
 GIT_INJECT_EXPORT="${GIT_CMD_POS}(export|declare|typeset|readonly|local)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*(${GIT_NV})*${GIT_CFG_VAR}"

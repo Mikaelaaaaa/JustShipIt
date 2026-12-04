@@ -7,10 +7,11 @@
                             命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
-                            stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、目標目錄、--git-dir、
-                            生效的 git 環境變數（逗號分隔）、那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），
+                            stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
+                            --git-dir、生效的 git 環境變數（逗號分隔）、那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），
                             hooks/security-guard.sh 用。子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，
-                            ! 開頭的 shell 別名 push 與 commit 各印一行；讀別名的 git 指令失敗時以 1 結束。
+                            ! 開頭的 shell 別名 push 與 commit 各印一行；展開是 git <子命令> <別名值的參數>，shell 別名是 ! 加上值；
+                            不是別名時展開是空字串。讀別名的 git 指令失敗時以 1 結束。
                             有 git 環境變數生效（GIT_DIR 等）時目錄印空字串；--git-dir 讀不出字面時目錄與 --git-dir 都印空字串。
                             目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
                             追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob 的目錄，算不準就印空字串。
@@ -41,6 +42,8 @@ GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pr
 GIT_TARGETED = ("push", "commit")
 # 能當 git 別名查的字；骨架裡的引號、變數與路徑不是別名名
 ALIAS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+# 當段的命令字時，後面接的 git 是被它執行的命令
+WRAPPERS = ("timeout", "xargs", "nice", "nohup", "stdbuf", "env", "sudo")
 # 生效時 git 讀的 HEAD、index 或 work tree 就不是 -C 算出的那個 repo（跟 hooks/openspec-commit-gate.sh 擋的一致）
 GIT_ENV = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}
 EXPORTERS = ("export", "declare", "typeset")
@@ -214,29 +217,44 @@ def git_aliases(target: str, git_dir: str | None) -> frozenset[str]:
     return frozenset(run_git(repo_args(target, git_dir) + ["--list-cmds=alias"]).split())
 
 
-def alias_subcommands(target: str, git_dir: str | None, word: str) -> tuple[str, ...]:
-    """word 是目標 repo 的別名時順著別名鏈讀下去：最後是 push 或 commit 回那一個，! 開頭的 shell 別名兩個都回，其他回空。
-    別名蓋不掉內建命令，鏈走到內建命令就停；值開頭的全域選項（-c k=v commit）略過；繞回讀過的名字就停。"""
-    names, builtins, seen = git_aliases(target, git_dir), git_builtins(), set()
-    while word in names and word not in builtins and word not in seen:
-        seen.add(word)
-        value = run_git(repo_args(target, git_dir) + ["config", "--get", "alias." + word]).strip()
+def alias_subcommands(target: str, git_dir: str | None, word: str) -> tuple[tuple[str, ...], str]:
+    """word 是目標 repo 的別名時順著別名鏈讀下去，回 (子命令們, 展開後的指令)：最後是 push 或 commit 回那一個與
+    「git <子命令> <鏈上各層的參數>」，! 開頭的 shell 別名兩個都回，展開是 ! 加上 shell 指令與參數；其他回 ((), "")。
+    git 比對別名名不分大小寫，內建命令分。別名蓋不掉內建命令，鏈走到內建命令就停；值開頭的全域選項（-c k=v commit）略過；
+    繞回讀過的名字就停。"""
+    names, builtins, seen, args = git_aliases(target, git_dir), git_builtins(), set(), []
+    while word.lower() in names and word not in builtins and word.lower() not in seen:
+        name = word.lower()
+        seen.add(name)
+        value = run_git(repo_args(target, git_dir) + ["config", "--get", "alias." + name]).strip()
         if value.startswith("!"):
-            return GIT_TARGETED
+            return GIT_TARGETED, " ".join([value] + args)
         try:
             words = shlex.split(value)
         except ValueError as e:
-            raise AliasReadError("cannot read git alias %s: %s" % (word, e)) from e
-        word, _ = git_subcommand_args(["git"] + words)
-    return (word,) if word in GIT_TARGETED else ()
+            raise AliasReadError("cannot read git alias %s: %s" % (name, e)) from e
+        word, rest = git_subcommand_args(["git"] + words)
+        args = rest + args
+    if word in GIT_TARGETED:
+        return (word,), " ".join(["git", word] + args)
+    return (), ""
 
 
-def git_target(base: str | None, tokens: list[str]) -> list[tuple[str, str, str | None, str | None]]:
-    """段裡第一個子命令是 push、commit 或指向它們的別名的 git 字，回它的每個 (子命令, 指令裡的子命令字, 疊上 -C 之後的目錄,
-    --git-dir 的路徑)；沒有就回空。
+def wrapped(segment: str) -> bool:
+    """段的命令字（只略過 NAME=值 與 shell 關鍵字）是包裝命令：後面的 git 在哪個目錄、用什麼別名跑，從這裡讀不準。"""
+    tokens = segment.split()
+    while tokens and (ASSIGNMENT.match(tokens[0]) or tokens[0] in SHELL_KEYWORDS):
+        tokens = tokens[1:]
+    return bool(tokens) and tokens[0].rsplit("/", 1)[-1] in WRAPPERS
+
+
+def git_target(base: str | None, tokens: list[str], wrapper: bool) -> list[tuple[str, str, str, str | None, str | None]]:
+    """段裡第一個子命令是 push、commit 或指向它們的別名的 git 字，回它的每個 (子命令, 指令裡的子命令字, 別名展開後的指令,
+    疊上 -C 之後的目錄, --git-dir 的路徑)；不是別名時展開是空字串；沒有就回空。
     每個 git 字都試：exec -a git git push 的第一個 git 是參數，不是命令。git 不是命令字時（env -C d git、exec -a git git），
-    看不出 git 在哪個目錄跑，起點算不準，也不查別名（grep git README.md 的 README.md 不是子命令）。
-    命令字 git 的子命令不是內建命令、目錄卻算不出時讀不到別名，當成 push 也當成 commit，hook 會擋下算不出目標的段。
+    看不出 git 在哪個目錄跑，起點算不準；這時只有段的命令字是包裝命令（wrapper）才查子命令字，grep git README.md 的
+    README.md 不是子命令。
+    子命令不是內建命令、目錄卻算不出時讀不到別名，當成 push 也當成 commit，hook 會擋下算不出目標的段。
     相對的 --git-dir 跟 git 一樣從所有 -C 疊完的目錄算，不管寫在 -C 前後；有 --git-dir 卻算不出時，目錄也當算不出。"""
     for start in (i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"):
         i, target, git_dir = start + 1, base if start == 0 else None, None
@@ -251,20 +269,20 @@ def git_target(base: str | None, tokens: list[str]) -> list[tuple[str, str, str 
         if i >= len(tokens):
             continue
         word = tokens[i]
-        if word not in GIT_TARGETED and (start > 0 or not ALIAS_NAME.fullmatch(word) or word in git_builtins()):
+        if word not in GIT_TARGETED and ((start > 0 and not wrapper) or not ALIAS_NAME.fullmatch(word) or word in git_builtins()):
             continue
         resolved = None
         if git_dir is not None:
             resolved = resolve_dir(target, git_dir, True) if git_dir else None
             target = target if resolved else None
         if word in GIT_TARGETED:
-            subs = (word,)
+            subs, expansion = (word,), ""
         elif target is None:
-            subs = GIT_TARGETED
+            subs, expansion = GIT_TARGETED, ""
         else:
-            subs = alias_subcommands(target, resolved, word)
+            subs, expansion = alias_subcommands(target, resolved, word)
         if subs:
-            return [(sub, word, target, resolved) for sub in subs]
+            return [(sub, word, expansion, target, resolved) for sub in subs]
     return []
 
 
@@ -341,8 +359,8 @@ def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
 
 
 def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bool,
-                  exported: set[str]) -> list[tuple[str, str, str | None, str | None, set[str], str]]:
-    """依序走過各段，回每個 push／commit 段的 (子命令, 子命令字, 目錄, --git-dir, 生效的 git 環境變數, 段)。track 時照段首的 cd、pushd 疊目錄：
+                  exported: set[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], str]]:
+    """依序走過各段，回每個 push／commit 段的 (子命令, 子命令字, 別名展開, 目錄, --git-dir, 生效的 git 環境變數, 段)。track 時照段首的 cd、pushd 疊目錄：
     && 之後的 cd 只對同一條 && 鏈確定，鏈在 ; 或換行斷掉之後，目錄變過就算不準。
     exported 是這條指令開頭就生效的匯出變數；export 段之後的每一段再加上它匯出的。"""
     found, chain_start, exported = [], None, set(exported)
@@ -356,9 +374,9 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bo
                 chain_start = here
             here = cd_target(here, tokens[1:])
             continue
-        for sub, word, target, git_dir in git_target(here, tokens):
+        for sub, word, expansion, target, git_dir in git_target(here, tokens, wrapped(seg)):
             env = exported | prefix_git_env(seg)
-            found.append((sub, word, None if env else target, git_dir, env, seg))
+            found.append((sub, word, expansion, None if env else target, git_dir, env, seg))
     return found
 
 
@@ -367,7 +385,7 @@ def substitution_exports(bodies: list[str]) -> set[str]:
     return {name for body in bodies for seg in split_text(body, WRITE_SUBST) for name in exported_git_env(seg)}
 
 
-def git_dirs(skeleton: str, cwd: str | None, subshell: bool = False, exported: frozenset[str] = frozenset()) -> list[tuple[str, str, str | None, str | None, set[str], str]]:
+def git_dirs(skeleton: str, cwd: str | None, subshell: bool = False, exported: frozenset[str] = frozenset()) -> list[tuple[str, str, str, str | None, str | None, set[str], str]]:
     """外層有換目錄的寫法而追不了（或本身就在子 shell 裡）時，每段從算不準起算，只有 -C 的絕對路徑讀得出。
     命令替換的本體另走一遍，當子 shell：外層換過目錄，看不出本體在哪個 cd 之後執行，從算不準起算。
     本體也算外層所有 export，同樣是看不出先後，寧可多擋。"""
@@ -393,8 +411,8 @@ def main(mode: str, text: str, args: list[str]) -> int:
         except AliasReadError as e:
             print("cmdsegments: %s" % e, file=sys.stderr)
             return 1
-        for sub, word, target, git_dir, env, seg in rows:
-            print("\x1f".join((sub, word, target or "", git_dir or "", ",".join(sorted(env)), seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
+        for sub, word, expansion, target, git_dir, env, seg in rows:
+            print("\x1f".join((sub, word, expansion.replace("\x1f", " "), target or "", git_dir or "", ",".join(sorted(env)), seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
         return 0
     if args:
         print("cmdsegments: %s 不吃參數，拿到 %r" % (mode, args), file=sys.stderr)

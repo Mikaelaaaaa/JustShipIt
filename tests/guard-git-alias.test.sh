@@ -57,11 +57,37 @@ done
 out="$(at "$(mk_alias_repo a10 feat/x 0 alias.ci=commit)" 'git ci -m "fix main"')"
 assert_eq "$(decision "$out")" allow "commit 別名的訊息提到 main 要放行: $(reason "$out")"
 
+# git 比對別名名不分大小寫（R1.1）
+check_row "$(mk_alias_repo a11 feat/x 1 alias.ci=commit)" 'git CI -m x' 'CREDENTIAL LEAK'
+check_row "$(mk_alias_repo a12 main 0 alias.p2=push)" 'git P2 origin HEAD' 'Do not push directly'
+
+# 包裝命令後的別名當成 push 與 commit，算不出 repo 就擋；包裝以外的 git 字照舊（D9）
+A13="$(mk_alias_repo a13 feat/x 1 alias.ci=commit)"
+for c in 'env -u FOO git ci -m x' 'timeout 60 git ci -m x' 'sudo -u me git ci -m x' 'xargs git ci -m x'; do
+  out="$(at "$A13" "$c")"; assert_eq "$(decision "$out")" deny "包裝命令後的別名要擋（${c}）: $(reason "$out")"
+done
+for c in 'grep git README.md' 'which git'; do
+  out="$(at "$A13" "$c")"; assert_eq "$(decision "$out")" allow "git 不是命令要放行（${c}）: $(reason "$out")"
+done
+
+# 別名值裡的參數照推 main、強推、署名比對；! 別名只看值本身（D10、D11）
+check_row "$(mk_alias_repo a14 feat/x 0 'alias.pf=push --force')" 'git pf origin feat/x' 'Force push is blocked'
+check_row "$(mk_alias_repo a15 feat/x 0 'alias.pm=!git push origin HEAD:main')" 'git pm' 'Do not push directly'
+check_row "$(mk_alias_repo a16 feat/x 0 'alias.ca=commit --author="Claude <a@b>"')" 'git ca -m x' 'AI attribution'
+check_row "$(mk_alias_repo a17 feat/x 0 'alias.pf2=pf' 'alias.pf=push --force')" 'git pf2 origin feat/x' 'Force push is blocked'
+out="$(at "$(mk_alias_repo a18 feat/x 0 'alias.sc=!git commit')" 'git sc -m "fix main"')"
+assert_eq "$(decision "$out")" allow "shell commit 別名的訊息提到 main 要放行: $(reason "$out")"
+
+# 整條指令有 git 要字界：gitcfg 不是 git（D12）
+out="$(at "$FEAT" 'export GIT_CONFIG_GLOBAL=/tmp/gitcfg')"
+assert_eq "$(decision "$out")" allow "沒跑 git 的 export 要放行: $(reason "$out")"
+
 # 讀不出別名就擋下；內建子命令不讀別名
 BROKEN="$(mk_repo broken)"; git -C "$BROKEN" checkout -q -b feat/x
 printf '[alias\n\tci = commit\n' >> "$BROKEN/.git/config"
 out="$(at "$BROKEN" 'git ci -m x')"; assert_eq "$(decision "$out")" deny "讀不出別名要擋"
 reason "$out" | grep -qiF 'alias' || fail "訊息要寫明讀別名失敗: $(reason "$out")"
+grep -qF 'cannot read git aliases' "$FX/hook.err" || fail "擋下的原因要是讀別名失敗: $(cat "$FX/hook.err")"
 out="$(at "$BROKEN" 'git status')"
 if reason "$out" | grep -qiF 'alias'; then fail "內建子命令不讀別名: $(reason "$out")"; fi
 true
