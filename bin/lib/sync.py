@@ -1,7 +1,7 @@
 """opsx sync 的本體：撈來源、以 inbox.md 的 source 去重、建殼或更新、寫 sync.log。由 bin/lib/sync.sh 叫。
 
 每個來源產生一串 item（dict），欄位統一：source、repo、path（repo 根）、slug、type、title、body（## 內文，debt 沒有）、
-evidence（## 證據）、extra（寫進 frontmatter 的欄位）。gitlab / github 由 herdr-board/sync/{gitlab,github}.sh 撈，obsidian 由 obsidian.py。
+evidence（## 證據）、extra（寫進 frontmatter 的欄位）。gitlab / github 由 herdr-board/sync/{gitlab,github}.sh 撈，obsidian 由 obsidian.py，[[api]] 由 api.py。
 debt（code 裡的 shortcut: 註解）不開卡：debt.sh 掃到的寫成 <state>/debt.json 快照，看板只顯示各 repo 的數量與清單。
 去重索引：所有 repo 的 openspec/changes/*/inbox.md 與 archive/*/inbox.md，加上 <state>/unfiled/ 與 unfiled/dropped/，source → 檔。
 沒有 repo 的 item（path 為 None）不建殼，寫進待分類 <state>/unfiled/<slug>.md，等 opsx file 選 repo。
@@ -26,8 +26,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import safefile  # noqa: E402
 
-SOURCES = ("gitlab", "github", "debt", "obsidian")
-CUSTOMER_NOTICE = "customer 來源尚未支援（on-hold），不會同步"
+SOURCES = ("gitlab", "github", "debt", "obsidian", "api")
 FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.S)
 
 
@@ -105,16 +104,6 @@ def source_paths(state: pathlib.Path) -> list[pathlib.Path]:
     if bad:
         raise ValueError("%s 的 path 要是絕對路徑字串，現在是：%r" % (f, bad[0]))
     return [pathlib.Path(s["path"]) for s in sources if "path" in s]
-
-
-def has_customer(state: pathlib.Path) -> bool:
-    f = state / "sources.toml"
-    if not f.exists():
-        return False
-    try:
-        return "customer" in tomllib.loads(f.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as e:
-        raise ValueError("%s TOML 壞了：%s" % (f, " ".join(str(e).split()))) from e
 
 
 def log_sync_row(opsx_root: pathlib.Path, state: pathlib.Path, source: str, created: int, text: str) -> subprocess.CompletedProcess:
@@ -283,6 +272,35 @@ def obsidian_items(opsx_root: pathlib.Path, state: pathlib.Path, tally: Tally) -
     return items
 
 
+def api_items(opsx_root: pathlib.Path, state: pathlib.Path, repos: dict[str, pathlib.Path], reported: set[pathlib.Path], tally: Tally) -> tuple[list[dict], dict[str, list[str]]]:
+    """herdr-board/sync/api.py 撈每張 [[api]]；回 item 與撈成功的 {name: statuses}（只有撈成功的表才查關閉）。
+    表沒設 path 的 item 交給待分類出口；設了 path 的跟 issue_items 一樣要是已登記的 opsx repo 根。"""
+    roots = set(repos.values())
+    toml = state / "sources.toml"
+    if not toml.exists():
+        return [], {}
+    p = subprocess.run([sys.executable, "-I", str(opsx_root / "herdr-board" / "sync" / "api.py"), "list", str(toml)], capture_output=True, text=True)
+    if p.returncode != 0:
+        tally.error("api", p.stderr.strip() or "api.py 退出 %d" % p.returncode)
+        return [], {}
+    items, listed = [], {}
+    for raw in filter(None, p.stdout.split("\n")):
+        row = json.loads(raw)
+        if "error" in row:
+            tally.error("api:%s" % row["name"], row["error"])
+        elif "listed" in row:
+            listed[row["listed"]] = row["statuses"]
+        elif row["path"] is None:
+            items.append(dict(row, repo=None, body=demote_headings(row["body"])))
+        elif pathlib.Path(row["path"]).resolve() in reported:
+            continue
+        elif pathlib.Path(row["path"]).resolve() not in roots:
+            tally.error(row["source"], "%s 不是 opsx repo 的根目錄（要有 openspec/changes 與 .git 目錄）" % row["path"])
+        else:
+            items.append(dict(row, path=pathlib.Path(row["path"]), body=demote_headings(row["body"])))
+    return items, listed
+
+
 def inbox_text(item: dict, today: str) -> str:
     fm = "".join("%s: %s\n" % kv for kv in item["extra"].items())
     body = "## 內文\n\n%s\n\n" % item["body"].strip() if item["body"] is not None else ""
@@ -367,18 +385,46 @@ def mark_closed(opsx_root: pathlib.Path, kind: str, index: dict, seen: set[str],
         if p.returncode != 0:
             tally.error(src, p.stderr.strip() or "%s.sh state 退出 %d" % (kind, p.returncode))
             continue
-        if p.stdout.strip() != "closed":
+        if p.stdout.strip() == "closed" and write_closed(entry["path"]):
+            tally.updated += 1
+
+
+def write_closed(path: pathlib.Path) -> bool:
+    """寫 upstream: closed，回 True 表示改了檔。網路查完才鎖；鎖內重讀，查的期間併入的段與別人標的 closed 都不蓋掉。"""
+    try:
+        with safefile.CardLock(str(path.parent)):
+            text = path.read_text(encoding="utf-8")
+            if fm_get(text, "upstream") == "closed":
+                return False
+            safefile.write_atomic(str(path), fm_set(text, "upstream", "closed"))
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def mark_api_closed(opsx_root: pathlib.Path, state: pathlib.Path, index: dict, seen: set[str], listed: dict[str, list[str]], tally: Tally) -> None:
+    """清單裡少了的 api 卡逐張查單張 status，不在該表的 statuses 才標（改指派的 status 還在清單內，不標）。待分類的卡 frozen，不查。"""
+    for src, entry in index.items():
+        name = src.partition(":")[0]
+        if entry["frozen"] or src in seen or name not in listed:
             continue
-        # 網路查完才鎖；鎖內重讀，查的期間併入的段與別人標的 closed 都不蓋掉
         try:
-            with safefile.CardLock(str(entry["path"].parent)):
-                text = entry["path"].read_text(encoding="utf-8")
-                if fm_get(text, "upstream") == "closed":
-                    continue
-                safefile.write_atomic(str(entry["path"]), fm_set(text, "upstream", "closed"))
+            text = entry["path"].read_text(encoding="utf-8")
         except FileNotFoundError:
             continue
-        tally.updated += 1
+        if fm_get(text, "upstream") == "closed":
+            continue
+        project, issue_id = fm_get(text, "upstream_project"), fm_get(text, "upstream_id")
+        if not project or not issue_id:
+            tally.error(src, "inbox.md 沒有 upstream_project / upstream_id（%s），查不了上游狀態" % entry["path"])
+            continue
+        p = subprocess.run([sys.executable, "-I", str(opsx_root / "herdr-board" / "sync" / "api.py"), "state",
+                            str(state / "sources.toml"), name, project, issue_id], capture_output=True, text=True)
+        if p.returncode != 0:
+            tally.error(src, p.stderr.strip() or "api.py state 退出 %d" % p.returncode)
+            continue
+        if p.stdout.strip() not in listed[name] and write_closed(entry["path"]):
+            tally.updated += 1
 
 
 def main() -> int:
@@ -425,6 +471,10 @@ def main() -> int:
         write_debt_snapshot(a.state, snapshot, scanned, repos)
     if "obsidian" in wanted:
         items += obsidian_items(a.opsx_root, a.state, tally)
+    api_listed: dict[str, list[str]] = {}
+    if "api" in wanted:
+        got, api_listed = api_items(a.opsx_root, a.state, repos, reported, tally)
+        items += got
 
     seen: set[str] = set()
     for item in items:
@@ -464,24 +514,12 @@ def main() -> int:
             tally.unchanged += 1
     for kind, got in listed.items():
         mark_closed(a.opsx_root, kind, index, seen, got, tally)
+    mark_api_closed(a.opsx_root, a.state, index, seen, api_listed, tally)
 
-    # 一次同步一列，source 是 sync；customer 的提示是另一列，collect 只認 sync 那列
-    rows = [("sync", tally.created, tally.summary())]
-    # sources.toml 壞了照樣先寫這次的 sync 列：卡已經建了，collect 的 last_sync 要算得到
-    broken = None
-    try:
-        if has_customer(a.state):
-            print("opsx sync: " + CUSTOMER_NOTICE)
-            rows.insert(0, ("customer", 0, CUSTOMER_NOTICE))
-    except ValueError as e:
-        broken = e
-    for source, created, text in rows:
-        p = log_sync_row(a.opsx_root, a.state, source, created, text)
-        if p.returncode != 0:
-            print("opsx sync: 寫 sync.log 失敗：%s" % p.stderr.strip(), file=sys.stderr)
-            return 1
-    if broken is not None:
-        print("opsx sync: %s" % broken, file=sys.stderr)
+    # 一次同步一列，source 是 sync；collect 只認 sync 那列
+    p = log_sync_row(a.opsx_root, a.state, "sync", tally.created, tally.summary())
+    if p.returncode != 0:
+        print("opsx sync: 寫 sync.log 失敗：%s" % p.stderr.strip(), file=sys.stderr)
         return 1
     print("opsx sync: 新建 %d · 更新 %d · 沒變 %d · 錯誤 %d%s" % (
         tally.created, tally.updated, tally.unchanged, tally.errors, "（%s）" % tally.first_error if tally.first_error else ""))

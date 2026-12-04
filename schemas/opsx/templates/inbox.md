@@ -1,6 +1,6 @@
 ---
 type: <!-- bug | 功能 | 想法 | 技術債 | 待定 -->
-source: <!-- me | paste | agent:<pr> | gitlab:<repo>#<iid> | github:<repo>#<n> | obsidian:<path> | customer:<id> | shortcut:<repo>:<file>:<hash> | audit | deepen -->
+source: <!-- me | paste | agent:<pr> | gitlab:<repo>#<iid> | github:<repo>#<n> | obsidian:<path> | <api name>:<顯示編號> | shortcut:<repo>:<file>:<hash> | audit | deepen -->
 found: <!-- YYYY-MM-DD -->
 related: <!-- 相關卡 slug，可空 -->
 kind_of_work: <!-- incident | planned；判斷標準 references/priority.md -->

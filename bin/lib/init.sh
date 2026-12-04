@@ -44,10 +44,39 @@ init_global() {
 
   write_if_missing "$state/sources.toml" '# opsx 同步來源。opsx init 在每個 repo 跑時會自動補 gitlab / github；obsidian 在這裡填。
 # gitlab 的 [[source]] 要加 assignee = "<GitLab 帳號名>"（opsx sync 用它篩 issue，不用 @me），沒填會報錯。
-# customer 來源尚未支援（on-hold），填了 opsx sync 也不會同步。
 # [obsidian]
 # vault = "/path/to/vault"
 # folder = "01-Projects/inbox"
+#
+# HTTP issue 平台：一張表一個平台，拉指派給 assignee、status 在 statuses 裡的 issue（opsx sync --source api）。
+# token_file 的內容是 key，只放在 Authorization: Bearer header。沒設 path 的進待分類；設了就直接建殼進那個 opsx repo。
+# fields 是回應 JSON 的欄位名；分頁跟著 next_cursor 拉到沒有為止，每頁帶 limit。
+# [[api]]
+# name = "acme"
+# base_url = "https://issues.example"
+# token_file = "/path/to/key"
+# list_path = "/api/v1/projects/{project}/issues"
+# issue_path = "/api/v1/projects/{project}/issues/{id}"
+# projects = ["p1"]
+# assignee = "u-123"
+# statuses = ["todo", "in_progress", "backlog"]
+# limit = 100
+# path = "/path/to/opsx-repo"
+# [api.fields]
+# items = "data"
+# next_cursor = "nextCursor"
+# cursor_param = "cursor"
+# id = "id"
+# key = "displayId"
+# title = "title"
+# body = "description"
+# status = "status"
+# assignees = "assigneeIds"
+# updated = "updatedAt"
+# comments = "comments"
+# comment_author = "authorName"
+# comment_time = "createdAt"
+# comment_body = "body"
 '
   write_if_missing "$state/grants.toml" '# 「這個 repo 永遠」那級的授權。每 repo 一個表：push / mr / migrate 三個布林。merge 永遠不可寫。
 # [repos."Acmecorp-AI"]
