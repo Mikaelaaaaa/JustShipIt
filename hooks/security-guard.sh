@@ -73,9 +73,12 @@ require_target_repo() { # <dir> <git-dir> <subcommand> <segment>
 # ── Block one-off aliases and config injection ──
 # Their value often does not survive into the skeleton (shell aliases, include files, environment variables), so the
 # push, attribution and credential checks below could not tell what they run.
+deny_injection() {
+  deny "git: one-off aliases and config injection (-c alias.*, -c include.path, -c with an unreadable key, --config-env, GIT_CONFIG_*) are blocked, because the push and credential checks cannot see what they run. Write git commit or git push directly."
+}
 if echo "$SKELETON" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}" \
   || { echo "$SKELETON" | grep -qE "$GIT_INJECT_EXPORT" && echo "$SKELETON" | grep -qE "$GIT_CMD"; }; then
-  deny "git: one-off aliases and config injection (-c alias.*, -c include.path, -c with an unreadable key, --config-env, GIT_CONFIG_*) are blocked, because the push and credential checks cannot see what they run. Write git commit or git push directly."
+  deny_injection
 fi
 
 # ── Aliases already in the git config ──
@@ -93,10 +96,14 @@ if [[ -n "$GIT_SUBS" ]]; then
   done <<< "$GIT_SUBS"
   if [[ -n "$ALIAS_SUB" ]]; then
     load_git_targets "$ALIAS_SUB"
+    ALIAS_TEXT=""
     while IFS=$'\x1f' read -r sub word expansion _; do
       if [[ "$sub" == push && "$word" != push ]]; then ALIAS_PUSH=1; fi
       if [[ "$sub" == commit && "$word" != commit ]]; then ALIAS_COMMIT=1; ALIAS_COMMIT_TEXT="${ALIAS_COMMIT_TEXT}"$'\n'"${expansion#!}"; fi
+      ALIAS_TEXT="${ALIAS_TEXT}"$'\n'"${expansion#!}"
     done <<< "$GIT_TARGETS"
+    # An alias value (or a shell alias's command) can carry the same one-off injection as the command line.
+    if echo "$ALIAS_TEXT" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}"; then deny_injection; fi
   fi
 fi
 
@@ -131,7 +138,10 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   HOOK_DIR="$(dirname "${BASH_SOURCE[0]}")"
   NORM_DEFAULT=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the command. Make sure perl works."
   NORM_KEEP=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the command. Make sure perl works."
-  NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}${ALIAS_PUSH_TEXT}"
+  # 別名展開也照同一套去引號，shell 別名值裡的 sh -c '… -f' 才比得到
+  ALIAS_DEFAULT=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the git alias. Make sure perl works."
+  ALIAS_KEEP=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the git alias. Make sure perl works."
+  NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}"$'\n'"${ALIAS_DEFAULT}"$'\n'"${ALIAS_KEEP}"
   # 同一段 push 內，refspec 目標是 main / master 才算；分支名只含 main 片段、push 以外的 main 字樣不算（hooks/opsx-grant-gate.sh 同一條）
   # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
   push_main="${GIT_PRE}(${PUSH_WORDS})"'\b[^;&|]*[[:space:]:+"'"'"'](refs/heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'

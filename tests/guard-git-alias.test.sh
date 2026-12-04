@@ -61,14 +61,35 @@ assert_eq "$(decision "$out")" allow "commit 別名的訊息提到 main 要放�
 check_row "$(mk_alias_repo a11 feat/x 1 alias.ci=commit)" 'git CI -m x' 'CREDENTIAL LEAK'
 check_row "$(mk_alias_repo a12 main 0 alias.p2=push)" 'git P2 origin HEAD' 'Do not push directly'
 
-# 包裝命令後的別名當成 push 與 commit，算不出 repo 就擋；包裝以外的 git 字照舊（D9）
-A13="$(mk_alias_repo a13 feat/x 1 alias.ci=commit)"
-for c in 'env -u FOO git ci -m x' 'timeout 60 git ci -m x' 'sudo -u me git ci -m x' 'xargs git ci -m x'; do
-  out="$(at "$A13" "$c")"; assert_eq "$(decision "$out")" deny "包裝命令後的別名要擋（${c}）: $(reason "$out")"
+# git 不是段的命令字時，子命令字是別名才當 push 與 commit，算不出 repo 就擋；不是別名照舊放行（D13）
+A13="$(mk_alias_repo a13 feat/x 1 alias.ci=commit alias.st=status 'alias.pf=push --force origin main')"
+for c in 'env -u FOO git ci -m x' 'timeout 60 git ci -m x' 'sudo -u me git ci -m x' 'xargs git ci -m x' \
+  'command timeout 5 git pf' 'exec nice git pf' 'caffeinate -i git pf'; do
+  out="$(at "$A13" "$c")"; assert_eq "$(decision "$out")" deny "命令字後面的別名要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'cannot work out which repo' || fail "理由要是算不出 repo（${c}）: $(reason "$out")"
 done
-for c in 'grep git README.md' 'which git'; do
-  out="$(at "$A13" "$c")"; assert_eq "$(decision "$out")" allow "git 不是命令要放行（${c}）: $(reason "$out")"
+for c in 'grep git README.md' 'which git' 'ls | xargs grep git README.md' 'timeout 60 git lfs pull' 'xargs git st'; do
+  out="$(at "$A13" "$c")"; assert_eq "$(decision "$out")" allow "git 後面不是別名要放行（${c}）: $(reason "$out")"
 done
+# git 是命令字而目錄算不出時，非內建字照舊擋（D14）
+out="$(at "$A13" 'cd "$R" && git lfs pull')"; assert_eq "$(decision "$out")" deny "目錄算不出要擋: $(reason "$out")"
+reason "$out" | grep -qF 'cannot work out which repo' || fail "理由要是算不出 repo: $(reason "$out")"
+# 別名值在子命令前帶 -C／--git-dir 時當目標算不出（D16）；一般 -c 照舊
+check_row "$(mk_alias_repo a19 feat/x 0 'alias.cp=-C /tmp push')" 'git cp origin HEAD' 'cannot work out which repo'
+check_row "$(mk_alias_repo a20 feat/x 0 "alias.gd=--git-dir=$A13/.git push")" 'git gd origin HEAD' 'cannot work out which repo'
+out="$(at "$(mk_alias_repo a21 feat/x 0 'alias.ci=-c core.quotepath=off commit')" 'git ci -m "fix main"')"
+assert_eq "$(decision "$out")" allow "-c 一般設定的 commit 別名不當 push: $(reason "$out")"
+
+# shell 別名的值裡再呼叫別名、帶設定注入時照往下讀（R3.1）
+check_row "$(mk_alias_repo a22 feat/x 0 'alias.a=!git b' 'alias.b=push --force origin main')" 'git a' 'Do not push directly'
+check_row "$(mk_alias_repo a28 feat/x 0 'alias.a=!git b' 'alias.b=push --force')" 'git a' 'Force push is blocked'
+check_row "$(mk_alias_repo a23 feat/x 0 'alias.c=!git ca -m x' 'alias.ca=commit --author="Claude <a@b>"')" 'git c' 'AI attribution'
+check_row "$(mk_alias_repo a24 feat/x 0 'alias.z2=!git -c alias.z=push z origin HEAD')" 'git z2' 'config injection'
+check_row "$(mk_alias_repo a25 feat/x 0 'alias.z3=-c alias.z=push z origin HEAD')" 'git z3' 'config injection'
+out="$(at "$(mk_alias_repo a26 feat/x 0 'alias.lp=!git lp')" 'git lp')"
+assert_eq "$(decision "$out")" allow "shell 別名繞回自己時讀到讀過的名字就停: $(reason "$out")"
+# shell 別名的值先去引號再比對（D15）
+check_row "$(mk_alias_repo a27 feat/x 0 "alias.fq=!sh -c 'git push origin feat -f'")" 'git fq' 'Force push is blocked'
 
 # 別名值裡的參數照推 main、強推、署名比對；! 別名只看值本身（D10、D11）
 check_row "$(mk_alias_repo a14 feat/x 0 'alias.pf=push --force')" 'git pf origin feat/x' 'Force push is blocked'
