@@ -63,9 +63,13 @@ git_at() { # <dir> <git-dir> <git args...>
 }
 
 # Appends one diff of the segment's target to DIFF. A failed git diff is denied: an empty result would skip the scan.
+# git's stderr goes only into the deny reason, so warnings are not scanned and diff text never lands in the reason;
+# on a failure git runs once more just to read its stderr.
 add_diff() { # <dir> <git-dir> <segment> <git args...>
   local out
-  out=$(git_at "$1" "$2" "${@:4}" 2>&1) || deny "git commit: the credential scan could not read the changes of ${2:-$1}, git said: $out (segment: $3)"
+  if ! out=$(git_at "$1" "$2" "${@:4}" 2>/dev/null); then
+    deny "git commit: the credential scan could not read the changes of ${2:-$1}, git said: $(git_at "$1" "$2" "${@:4}" 2>&1 >/dev/null) (segment: $3)"
+  fi
   DIFF="${DIFF}${out}"$'\n'
 }
 

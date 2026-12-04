@@ -111,11 +111,13 @@ done
 for c in 'git commit -m x' $'git commit -m "subject\n\nbody"' 'git commit --amend --no-edit' 'git commit -ma' 'git commit -m -a' \
   'git commit -F msg.txt' 'git commit --author="A <a@b.c>" -m x' 'git commit -m x 2>&1' \
   $'git commit -F - <<\'EOF\'\nsubject\nEOF' 'git commit -m x </dev/null' 'git commit -m x <<< y' 'git commit -m x &>/tmp/log' \
-  'git commit -m x >| /tmp/log'; do
+  'git commit -m x >| /tmp/log' 'git commit -m x >& log' 'git commit -C HEAD' 'git commit -S -m x'; do
   out="$(sdl "$c")"; assert_eq "$(decision "$out")" allow "只 commit 暫存區的不看 work tree（${c}）: $(reason "$out")"
 done
-# 重導向拿掉之後，-a 照樣要掃；不認得的長選項本身就算要掃，不靠後面的路徑
-for c in 'git commit -am x </dev/null' 'git commit --no-such-opt -m x' 'git commit --interac -m x'; do
+# 重導向拿掉之後，-a 與路徑照樣要掃；吃值選項的值是重導向字元時，後面的路徑不能被一起吃掉；不認得的長選項本身就算要掃
+for c in 'git commit -am x </dev/null' 'git commit --no-such-opt -m x' 'git commit --interac -m x' \
+  "git commit -m '<' a.txt" "git commit -m '->' a.txt" 'git commit -m x >/tmp/log a.txt' 'git commit -m x 2>&1 a.txt' \
+  'git commit -m x </dev/null a.txt' 'git commit -m x <<< y a.txt' 'git commit -m x && git commit -am y'; do
   out="$(sdl "$c")"; assert_eq "$(decision "$out")" deny "要掃 work tree（${c}）: $(reason "$out")"
 done
 
@@ -127,8 +129,10 @@ for row in "git --work-tree=$W commit -am x|deny" "git -C $MAINW --work-tree=../
   "git --work-tree=$MAINW commit -am x|allow" "git --work-tree=$W commit -m x|allow"; do
   out="$(sdw "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "--work-tree 的目錄才是 work tree（${row%|*}）: $(reason "$out")"
 done
-for row in 'git --work-tree="$W" commit -am x|--work-tree=""' 'git --work-tree=~/w commit -am x|--work-tree=~/w'; do
+for row in 'git --work-tree="$W" commit -am x|--work-tree=""' 'git --work-tree=~/w commit -am x|--work-tree=~/w' \
+  'git --work-tree="$W" commit -m x|--work-tree=""'; do
   out="$(sdw "${row%|*}")"; assert_eq "$(decision "$out")" deny "--work-tree 讀不出要擋（${row%|*}）: $(reason "$out")"
+  reason "$out" | grep -qF 'cannot work out which directory --work-tree names' || fail "要是讀不出 --work-tree 的 deny（${row%|*}）: $(reason "$out")"
   reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名那一段 ${row##*|}: $(reason "$out")"
 done
 
