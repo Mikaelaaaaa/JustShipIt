@@ -95,3 +95,46 @@ for row in 'git push --force origin feat|deny' 'git push -f origin feat|deny' 'g
 done
 out="$(sdc 'git push --force-with-lease origin feat')"
 if reason "$out" | grep -qF 'Force push is blocked'; then fail "force-with-lease 不能回 Force push is blocked"; fi
+
+# 驗收：openspec/changes/guard-commit-all-unscanned/specs/guard-git-target-repo/spec.md
+# 會從 work tree 收改動的 commit 也掃未 stage 的改動；cwd 是暫存區乾淨、a.txt 在 work tree 多了一行金鑰的 repo
+LEAKY="$(mk_repo leaky)"; printf 'hello\n' > "$LEAKY/a.txt"; git -C "$LEAKY" add a.txt; git -C "$LEAKY" commit -q -m a; git -C "$LEAKY" checkout -q -b feat/l
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP >> "$LEAKY/a.txt"
+sdl() { run_hook security-guard.sh "$(j "$LEAKY" Bash "$(cmdj "$1")")"; }
+for c in 'git commit -am x' 'git commit -a -m x' 'git commit --all -m x' 'git commit -m x a.txt' 'git commit -m x -- a.txt' \
+  'git commit -i a.txt -m x' 'git commit --only a.txt -m x' "git -C $LEAKY commit -am x" 'git commit -vam x' \
+  'git commit -m x "my file.txt"' 'git commit --inc a.txt -m x' 'git commit --pathspec-from-file=list.txt -m x' \
+  "git --git-dir=$LEAKY/.git commit -am x"; do
+  out="$(sdl "$c")"; assert_eq "$(decision "$out")" deny "從 work tree 收的 commit 要掃未 stage 的改動（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'CREDENTIAL LEAK' || fail "理由要是 CREDENTIAL LEAK（${c}）: $(reason "$out")"
+done
+for c in 'git commit -m x' $'git commit -m "subject\n\nbody"' 'git commit --amend --no-edit' 'git commit -ma' 'git commit -m -a' \
+  'git commit -F msg.txt' 'git commit --author="A <a@b.c>" -m x' 'git commit -m x 2>&1'; do
+  out="$(sdl "$c")"; assert_eq "$(decision "$out")" allow "只 commit 暫存區的不看 work tree（${c}）: $(reason "$out")"
+done
+
+# --work-tree 指到的目錄才是要掃的 work tree：cwd 的 repo 乾淨，旁邊的 w 放著同一批檔、a.txt 多一行金鑰
+MAINW="$(mk_repo wt/main)"; printf 'hello\n' > "$MAINW/a.txt"; git -C "$MAINW" add a.txt; git -C "$MAINW" commit -q -m a; git -C "$MAINW" checkout -q -b feat/w
+W="$(dirname "$MAINW")/w"; mkdir -p "$W"; printf 'hello\nkey = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$W/a.txt"
+sdw() { run_hook security-guard.sh "$(j "$MAINW" Bash "$(cmdj "$1")")"; }
+for row in "git --work-tree=$W commit -am x|deny" "git -C $MAINW --work-tree=../w commit -am x|deny" \
+  "git --work-tree=$MAINW commit -am x|allow" "git --work-tree=$W commit -m x|allow"; do
+  out="$(sdw "${row%|*}")"; assert_eq "$(decision "$out")" "${row##*|}" "--work-tree 的目錄才是 work tree（${row%|*}）: $(reason "$out")"
+done
+for row in 'git --work-tree="$W" commit -am x|--work-tree=""' 'git --work-tree=~/w commit -am x|--work-tree=~/w'; do
+  out="$(sdw "${row%|*}")"; assert_eq "$(decision "$out")" deny "--work-tree 讀不出要擋（${row%|*}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名那一段 ${row##*|}: $(reason "$out")"
+done
+
+# 掃描用的 git diff 失敗時擋下，理由帶 git 的錯誤訊息
+out="$(sdw "git -C $MAINW --work-tree=$FX/wt/none commit -am x")"; assert_eq "$(decision "$out")" deny "git diff 失敗要擋: $(reason "$out")"
+reason "$out" | grep -qF 'fatal' || fail "理由要帶 git 的錯誤訊息: $(reason "$out")"
+# 還沒有 commit 的 repo 照樣掃
+FRESH="$FX/fresh"; mkdir -p "$FRESH"; git -C "$FRESH" init -q .; printf 'f\n' > "$FRESH/f.txt"; git -C "$FRESH" add f.txt
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP >> "$FRESH/f.txt"
+out="$(sdw "git -C $FRESH commit -am x")"; assert_eq "$(decision "$out")" deny "沒有 commit 的 repo 也要掃: $(reason "$out")"
+reason "$out" | grep -qF 'CREDENTIAL LEAK' || fail "沒有 commit 的 repo 理由要是 CREDENTIAL LEAK: $(reason "$out")"
+# git diff 成功且沒有憑證時放行
+CLEANW="$(mk_repo cleanw)"; printf 'hello\n' > "$CLEANW/a.txt"; git -C "$CLEANW" add a.txt; git -C "$CLEANW" commit -q -m a; git -C "$CLEANW" checkout -q -b feat/c
+printf 'more text\n' >> "$CLEANW/a.txt"
+out="$(sdw "git -C $CLEANW commit -am x")"; assert_eq "$(decision "$out")" allow "沒有憑證的 work tree 改動要放行: $(reason "$out")"

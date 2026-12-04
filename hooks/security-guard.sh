@@ -29,9 +29,11 @@ OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
-# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one "<subcommand>US<dir>US<git-dir>US<git env vars>US<segment>"
-# line per segment (US is \x1f): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook
-# cannot work it out, and such a segment is denied rather than checked against the cwd.
+# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one
+# "<subcommand>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<segment>" line per segment (US is \x1f):
+# the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it out, and such a
+# segment is denied rather than checked against the cwd. "takes work tree" is 1 when the commit picks up changes from the
+# work tree as it runs (-a, paths, -i, -o, -p, unknown options); work tree is the --work-tree path, ? when it cannot be read.
 load_git_targets() { # <subcommand>
   [[ -n "${GIT_TARGETS+set}" ]] && return 0
   # shellcheck source=/dev/null
@@ -54,9 +56,17 @@ deny_git_env() { # <subcommand> <variables> <segment>
   [[ -z "$2" ]] || deny "git $1: $2 is set for this segment, so the push and credential checks cannot tell which repo it acts on: $3. Drop $2 and name the repo with git -C <repo> or git --git-dir=<repo>/.git."
 }
 
-# Runs git on the segment's target: its --git-dir when it has one, otherwise the directory.
+# Runs git on the segment's target: its --git-dir when it has one, otherwise the directory. With --git-dir and no
+# --work-tree, git takes the directory it runs in as the work tree, so it runs from the segment's directory too.
 git_at() { # <dir> <git-dir> <git args...>
-  if [[ -n "$2" ]]; then git --git-dir="$2" "${@:3}"; else git -C "$1" "${@:3}"; fi
+  git -C "$1" ${2:+--git-dir="$2"} "${@:3}"
+}
+
+# Appends one diff of the segment's target to DIFF. A failed git diff is denied: an empty result would skip the scan.
+add_diff() { # <dir> <git-dir> <segment> <git args...>
+  local out
+  out=$(git_at "$1" "$2" "${@:4}" 2>&1) || deny "git commit: the credential scan could not read the changes of ${2:-$1}, git said: $out (segment: $3)"
+  DIFF="${DIFF}${out}"$'\n'
 }
 
 # A target that is not a git repo would silently skip the branch check and the credential scan; the session cwd
@@ -74,7 +84,7 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   UNKNOWN=""
   ENV_VARS=""
   ENV_SEG=""
-  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
+  while IFS=$'\x1f' read -r sub dir gitdir env _ _ seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
@@ -136,13 +146,21 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   DIFF=""
   ENV_VARS=""
   ENV_SEG=""
-  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
+  SCANNED_WORK_TREE=""
+  while IFS=$'\x1f' read -r sub dir gitdir env takes_wt wt seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
+    [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"
-    DIFF="${DIFF}$(git_at "$dir" "$gitdir" diff --cached --unified=0 --no-color 2>/dev/null || true)"$'\n'
+    add_diff "$dir" "$gitdir" "$seg" diff --cached --unified=0 --no-color
+    # The commit takes changes from the work tree as it runs, so the unstaged changes of tracked files are scanned too.
+    # git diff (index against work tree) rather than git diff HEAD, which fails in a repo with no commit yet.
+    if [[ -n "$takes_wt" ]]; then
+      SCANNED_WORK_TREE=1
+      add_diff "$dir" "$gitdir" "$seg" ${wt:+--work-tree="$wt"} diff --unified=0 --no-color
+    fi
   done <<< "$GIT_TARGETS"
   deny_git_env commit "$ENV_VARS" "$ENV_SEG"
   deny_unknown_target commit "$UNKNOWN"
@@ -196,7 +214,9 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
     for f in "${FINDINGS[@]}"; do
       DETAIL="${DETAIL}\n${f}"
     done
-    deny "CREDENTIAL LEAK — commit blocked.\n\nFound ${COUNT} potential secret(s):${DETAIL}\n\nRemove secrets before committing."
+    SCOPE="the staged changes"
+    [[ -z "$SCANNED_WORK_TREE" ]] || SCOPE="the staged changes and the unstaged changes of tracked files (this commit takes changes from the work tree: -a, paths, -i, -o, -p or an option the hook does not know; stage only what you mean to commit and run a plain git commit to scan the staged changes alone)"
+    deny "CREDENTIAL LEAK — commit blocked.\n\nFound ${COUNT} potential secret(s) in ${SCOPE}:${DETAIL}\n\nRemove secrets before committing."
   fi
 fi
 
