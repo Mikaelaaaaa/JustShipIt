@@ -109,8 +109,14 @@ for c in 'git commit -am x' 'git commit -a -m x' 'git commit --all -m x' 'git co
   reason "$out" | grep -qF 'CREDENTIAL LEAK' || fail "理由要是 CREDENTIAL LEAK（${c}）: $(reason "$out")"
 done
 for c in 'git commit -m x' $'git commit -m "subject\n\nbody"' 'git commit --amend --no-edit' 'git commit -ma' 'git commit -m -a' \
-  'git commit -F msg.txt' 'git commit --author="A <a@b.c>" -m x' 'git commit -m x 2>&1'; do
+  'git commit -F msg.txt' 'git commit --author="A <a@b.c>" -m x' 'git commit -m x 2>&1' \
+  $'git commit -F - <<\'EOF\'\nsubject\nEOF' 'git commit -m x </dev/null' 'git commit -m x <<< y' 'git commit -m x &>/tmp/log' \
+  'git commit -m x >| /tmp/log'; do
   out="$(sdl "$c")"; assert_eq "$(decision "$out")" allow "只 commit 暫存區的不看 work tree（${c}）: $(reason "$out")"
+done
+# 重導向拿掉之後，-a 照樣要掃；不認得的長選項本身就算要掃，不靠後面的路徑
+for c in 'git commit -am x </dev/null' 'git commit --no-such-opt -m x' 'git commit --interac -m x'; do
+  out="$(sdl "$c")"; assert_eq "$(decision "$out")" deny "要掃 work tree（${c}）: $(reason "$out")"
 done
 
 # --work-tree 指到的目錄才是要掃的 work tree：cwd 的 repo 乾淨，旁邊的 w 放著同一批檔、a.txt 多一行金鑰
@@ -129,6 +135,10 @@ done
 # 掃描用的 git diff 失敗時擋下，理由帶 git 的錯誤訊息
 out="$(sdw "git -C $MAINW --work-tree=$FX/wt/none commit -am x")"; assert_eq "$(decision "$out")" deny "git diff 失敗要擋: $(reason "$out")"
 reason "$out" | grep -qF 'fatal' || fail "理由要帶 git 的錯誤訊息: $(reason "$out")"
+# staged 那段 diff 失敗也擋：index 壞掉時 rev-parse --git-dir 照樣成功，一般 commit 只跑 --cached
+BROKEN="$(mk_repo broken)"; git -C "$BROKEN" checkout -q -b feat/b; printf 'garbage' > "$BROKEN/.git/index"
+out="$(sdw "git -C $BROKEN commit -m x")"; assert_eq "$(decision "$out")" deny "staged diff 失敗要擋: $(reason "$out")"
+reason "$out" | grep -qF 'index' || fail "理由要帶 git 的錯誤訊息: $(reason "$out")"
 # 還沒有 commit 的 repo 照樣掃
 FRESH="$FX/fresh"; mkdir -p "$FRESH"; git -C "$FRESH" init -q .; printf 'f\n' > "$FRESH/f.txt"; git -C "$FRESH" add f.txt
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP >> "$FRESH/f.txt"

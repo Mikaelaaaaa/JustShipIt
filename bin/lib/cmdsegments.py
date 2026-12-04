@@ -29,6 +29,9 @@ REDIRECT_AMP = re.compile(r"\d*>&\d*-?|&>>?|\d*<&\d*-?")
 SPLIT = re.compile(r"&&|\|\||;|\||&|\n|\(|\)")
 # 寫檔：>file、>>file、1>file、&>file、>|file，與 >&file（目標不是數字或 - 才是檔案，>&2 是 fd 複製）
 REDIRECT = re.compile(r"(?:\d*|&)>>?\|?\s*([^\s<>&|;()]+)|>&(?!\d+(?:\s|$|[;&|)])|-)([^\s<>&|;()]+)")
+# 讀檔：<file、<<EOF、<<-EOF、<<<字串（骨架留下 heredoc 的開頭，本體已拿掉），連同檔名或分隔字
+INPUT_REDIRECT = re.compile(r"\d*<<<?-?\s*[^\s<>&|;()]*|\d*<(?![&(])\s*[^\s<>&|;()]+")
+REDIRECT_ONLY = re.compile(r"\d*[<>&|]+")
 PLACEHOLDER = "\0"
 SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
@@ -211,8 +214,10 @@ def short_takes_work_tree(token: str) -> tuple[bool, bool]:
 
 def commit_takes_work_tree(args: list[str]) -> bool:
     """git commit 之後的參數會不會讓 git 在 commit 當下從 work tree 收改動：會收的選項、路徑（含 -- 之後的）、
-    讀不確定的參數（不認得的選項、骨架換成 "" 的路徑）都算會。重導向不是參數。"""
-    tokens = REDIRECT.sub(" ", REDIRECT_AMP.sub(" ", " ".join(args))).split()
+    讀不確定的參數（不認得的選項、骨架換成 "" 的路徑）都算會。重導向不是參數：寫檔的先拿，&>file 才連檔名一起拿掉，剩下的 2>&1 再拿。"""
+    text = INPUT_REDIRECT.sub(" ", REDIRECT.sub(" ", " ".join(args)))
+    # 切段時 >| 的 | 被當成管線，段尾只剩一個 >：只有重導向符號的 token 也不是參數
+    tokens = [t for t in REDIRECT_AMP.sub(" ", text).split() if not REDIRECT_ONLY.fullmatch(t)]
     i = 0
     while i < len(tokens):
         token = tokens[i]
