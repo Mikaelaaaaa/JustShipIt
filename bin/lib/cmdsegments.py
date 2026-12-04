@@ -12,7 +12,8 @@
                             --work-tree、那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
                             子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，
                             ! 開頭的 shell 別名 push 與 commit 各印一行；展開是 git <子命令> <別名值的參數>，shell 別名是 ! 加上值；
-                            不是別名時展開是空字串。讀別名的 git 指令失敗時以 1 結束。
+                            不是別名時展開是空字串。讀別名的 git 指令失敗時以 1 結束；
+                            要讀別名的目錄還不存在時只印那個目錄、以 3 結束。
                             有 git 環境變數生效（GIT_DIR 等）時目錄印空字串；--git-dir 讀不出字面時目錄與 --git-dir 都印空字串；
                             --work-tree 讀不出字面時印 ?，沒有 --work-tree 時印空字串。
                             目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
@@ -216,6 +217,14 @@ class AliasReadError(Exception):
     """讀 git 內建命令清單、別名清單或別名的值失敗。"""
 
 
+class MissingDirError(AliasReadError):
+    """要讀別名的目錄在 hook 執行時還不存在（git clone u d && cd d && git lfs pull）。"""
+
+    def __init__(self, directory: str):
+        super().__init__("cannot read git aliases: %s does not exist yet" % directory)
+        self.directory = directory
+
+
 def run_git(args: list[str]) -> str:
     proc = subprocess.run(["git", *args], capture_output=True, text=True)
     if proc.returncode != 0:
@@ -234,6 +243,8 @@ def repo_args(target: str, git_dir: str | None) -> list[str]:
 
 @functools.cache
 def git_aliases(target: str, git_dir: str | None) -> frozenset[str]:
+    if not git_dir and not os.path.isdir(target):
+        raise MissingDirError(target)
     return frozenset(run_git(repo_args(target, git_dir) + ["--list-cmds=alias"]).split())
 
 
@@ -508,6 +519,10 @@ def main(mode: str, text: str, args: list[str]) -> int:
             return 2
         try:
             rows = git_dirs(text, args[0], args[0])
+        except MissingDirError as e:
+            print(e.directory)
+            print("cmdsegments: %s" % e, file=sys.stderr)
+            return 3
         except AliasReadError as e:
             print("cmdsegments: %s" % e, file=sys.stderr)
             return 1

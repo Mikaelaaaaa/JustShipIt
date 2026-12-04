@@ -43,9 +43,12 @@ load_git_targets() { # <subcommand>
   source "$OPSX_ROOT/bin/lib/python.sh"
   opsx_python_load || deny "git $1: cannot find python to read the git target. $OPSX_PY_ERR"
   # --subshells keeps $(…), bash -c and eval strings wrapped, so a cd inside them is not taken for an outer cd
+  local rc=0
   GIT_TARGETS=$(printf '%s' "$COMMAND" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells \
-    | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") \
-    || deny "git $1: perl or python failed, or git could not read the git aliases (cmd-skeleton.pl --subshells, cmdsegments.py gitdirs, git --list-cmds=alias, git config --get alias.<name>), cannot read the git target."
+    | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") || rc=$?
+  # Exit 3: the directory whose aliases git would read does not exist yet; gitdirs printed it.
+  [[ "$rc" != 3 ]] || deny "git $1: cannot read the git aliases of $GIT_TARGETS, because it does not exist yet when this command starts (a git clone or mkdir earlier in the same command). Run the clone or mkdir as its own command, then the git command."
+  [[ "$rc" == 0 ]] || deny "git $1: perl or python failed, or git could not read the git aliases (cmd-skeleton.pl --subshells, cmdsegments.py gitdirs, git --list-cmds=alias, git config --get alias.<name>), cannot read the git target."
 }
 
 # Segments whose repo cannot be worked out are denied only after the known ones are checked, so a known main/master
