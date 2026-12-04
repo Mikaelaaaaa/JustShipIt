@@ -29,6 +29,8 @@ REQUIRED = {"name": str, "base_url": str, "token_file": str, "list_path": str, "
 FIELDS = ("items", "next_cursor", "cursor_param", "id", "key", "title", "body", "status", "assignees", "updated",
           "comments", "comment_author", "comment_time", "comment_body")
 USER_AGENT = "opsx-sync"
+# 每個請求的秒數；同步全程抱著 sync 鎖，平台卡住時每張 issue 各等這麼久
+TIMEOUT = 20
 
 
 class ApiError(Exception):
@@ -100,7 +102,7 @@ def get(url: str, token: str):
     req = urllib.request.Request(url, headers={"Authorization": "Bearer %s" % token, "User-Agent": USER_AGENT,
                                                "Accept": "application/json"})
     try:
-        with OPENER.open(req, timeout=60) as r:
+        with OPENER.open(req, timeout=TIMEOUT) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
         # 上游把 header 回顯在錯誤頁上也不能讓 key 進 sync.log；先遮再截，截斷點落在 key 中間也遮得到

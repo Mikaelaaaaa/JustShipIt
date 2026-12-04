@@ -51,6 +51,7 @@ init_global() {
 # HTTP issue 平台：一張表一個平台，拉指派給 assignee、status 在 statuses 裡的 issue（opsx sync --source api）。
 # token_file 的內容是 key，只放在 Authorization: Bearer header。沒設 path 的進待分類；設了就直接建殼進那個 opsx repo。
 # fields 是回應 JSON 的欄位名；分頁跟著 next_cursor 拉到沒有為止，每頁帶 limit。
+# name 設定後不要改：卡的 source 以 name 開頭，改了會替每張 issue 重建一張卡，舊卡不再更新。
 # [[api]]
 # name = "acme"
 # base_url = "https://issues.example"

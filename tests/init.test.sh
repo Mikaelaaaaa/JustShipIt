@@ -777,6 +777,7 @@ assert_eq "$(printf '%s\n' "$outt" | grep '略過' | grep -c customer)" 0 "非�
 assert_eq "$(printf '%s\n' "$outt" | grep -c '略過.*obsidian\|obsidian.*略過')" 1 "非互動訊息提 obsidian"
 assert_not_grep 'customer' "$FX/st-tpl/sources.toml"
 assert_grep '^# \[\[api\]\]$' "$FX/st-tpl/sources.toml"
+assert_grep '^# name 設定後不要改' "$FX/st-tpl/sources.toml"
 # 範例拿掉註解就是一張 api.py 收得下的表
 python3 -I -c 'import re,sys,tomllib
 text = re.sub(r"(?m)^# ?", "", open(sys.argv[1]).read().split("# [[api]]", 1)[1])

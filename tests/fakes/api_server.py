@@ -2,7 +2,7 @@
 
     api_server.py <fixture.json> <port 檔> <request log>
 
-fixture 每次請求重讀，測試改檔就換回應，不必重起。形狀是 {"<路徑>[?<cursor>]": {"status": 200, "json": …} 或 {"status": …, "text": "…"}}，可另帶 "location" 當 Location header：
+fixture 每次請求重讀，測試改檔就換回應，不必重起。形狀是 {"<路徑>[?<cursor>]": {"status": 200, "json": …} 或 {"status": …, "text": "…"}}，可另帶 "location" 當 Location header、"delay" 當回應前等的秒數：
 列表請求帶 cursor 參數時查 "<路徑>?<cursor 值>"，沒帶查 "<路徑>"；查不到回 404。
 每個請求記一行 JSON 到 request log：path、query（原字串）、authorization、user_agent。
 起好後把 port 寫進 port 檔（先寫暫存檔再 rename，讀的人不會讀到半行）。
@@ -13,6 +13,7 @@ import http.server
 import json
 import os
 import sys
+import time
 import urllib.parse
 
 CURSOR_PARAM = "cursor"
@@ -33,6 +34,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body, kind = json.dumps(route["json"], ensure_ascii=False).encode("utf-8"), "application/json"
         else:
             body, kind = route["text"].encode("utf-8"), "text/plain"
+        time.sleep(route.get("delay", 0))
         self.send_response(route["status"])
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))

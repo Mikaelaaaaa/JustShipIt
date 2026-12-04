@@ -271,6 +271,10 @@ fx '[{"key":"P-1","assignees":[123]},{"key":"P-2"}]'
 same_table_bad 指派是數字 assigneeIds
 fx '[{"key":"P-1","status":null},{"key":"P-2"}]'
 same_table_bad status是null acme:p1:P-1
+# 單張 GET 卡住：20 秒逾時後那張記錯，不等到平台回應
+fx '[{"key":"P-1","title":"新標題","updated":"2026-12-03T00:00:00Z"},{"key":"P-2"}]' "{\"$LIST/id-p-1\":{\"status\":200,\"delay\":25,\"json\":{\"id\":\"id-p-1\",\"displayId\":\"P-1\",\"title\":\"新標題\",\"description\":\"x\",\"status\":\"todo\",\"assigneeIds\":[\"u1\"],\"updatedAt\":\"2026-12-03T00:00:00Z\",\"comments\":[]}}}"
+t0=$SECONDS; same_table_bad 單張逾時 acme:p1:P-1
+[ $((SECONDS - t0)) -lt 25 ] || fail "單張逾時要在 20 秒放棄，這次等了 $((SECONDS - t0)) 秒"
 rm -rf "$CH/acme-p1-p-2"
 
 # --- 待分類的卡不動，也不查單張 ---
