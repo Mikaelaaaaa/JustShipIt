@@ -112,4 +112,27 @@ for row in 'git -C /tmp/a\b commit -m x|/tmp/a\b' 'cd /tmp/a\b && git commit -m 
   'git --work-tree /tmp/a\b commit -m x|/tmp/a\b'; do
   case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "讀目錄的位置要保留跳脫（${row%|*}）：$(skel "${row%|*}")" ;; esac
 done
+
+# --- 空本體 heredoc 在下一行結束，後面的指令留在骨架裡 ---
+# 驗收：openspec/changes/guard-hook-parse-gaps/specs/skeleton-empty-heredoc/spec.md
+for row in $'cat <<EOF\nEOF\necho VISIBLE\ncat <<EOF\nx\nEOF|echo VISIBLE' \
+  $'cat <<\'EOF\'\nEOF\ngit push --force origin feat|git push --force origin feat' \
+  $'cat <<EOF\nEOF\ngit commit -m x|git commit -m x' \
+  $'cat <<-EOF\n\tEOF\necho VISIBLE|echo VISIBLE' \
+  $'cat <<EOF\nEOF|cat <<EOF' \
+  $'cat <<"E\nF"\nE\nF\ngit commit -m x\ncat <<"E\nF"\nx\nE\nF|git commit -m x'; do
+  case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "空本體 heredoc 之後要看到 ${row##*|}：$(skel "${row%|*}")" ;; esac
+done
+got="$(skel $'cat <<EOF\ngit push --force\nEOF\necho done')"
+case "$got" in *"git push --force"*) fail "有本體的 heredoc 本體要去掉：${got}" ;; esac
+case "$got" in *"echo done"*) ;; *) fail "有本體的 heredoc 之後的指令要留著：${got}" ;; esac
+
+# --- --subshells：字串與 heredoc 本體裡會執行的部分留成 $(…)，不攤成外層的段 ---
+for row in 'echo "$(cd /x)"; git push|echo ""$(cd /x); git push' 'bash -c "cd /x"; git push|bash -c $(cd /x); git push' \
+  "eval 'cd /x'; git push|eval \$(cd /x); git push" $'cat <<EOF\n$(cd /x)\nEOF\ngit push|cat <<EOF $(cd /x)\ngit push'; do
+  got="$(printf '%s' "${row%|*}" | perl "$SK" --subshells)"
+  assert_eq "$got" "${row##*|}" "--subshells：${row%|*}"
+done
+assert_eq "$(skel 'echo "$(cd /x)"; git push')" 'echo "" ; cd /x ; ; git push' "不帶 --subshells 的骨架照舊攤平"
+printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得的選項要失敗"
 echo "cmd-skeleton ok"
