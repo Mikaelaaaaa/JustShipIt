@@ -8,8 +8,10 @@
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、目標目錄、--git-dir、生效的 git 環境變數（逗號分隔）、
-                            那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
-                            有 git 環境變數生效（GIT_DIR 等）時目錄印空字串；--git-dir 讀不出字面時目錄與 --git-dir 都印空字串。
+                            會不會從 work tree 收改動（commit 帶 -a、路徑等印 1，其餘空字串）、--work-tree、那一段」，以 \x1f 分隔
+                            （欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
+                            有 git 環境變數生效（GIT_DIR 等）時目錄印空字串；--git-dir 讀不出字面時目錄與 --git-dir 都印空字串；
+                            --work-tree 讀不出字面時印 ?，沒有 --work-tree 時印空字串。
                             目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
                             追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob 的目錄，算不準就印空字串。
                             骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
@@ -27,6 +29,9 @@ REDIRECT_AMP = re.compile(r"\d*>&\d*-?|&>>?|\d*<&\d*-?")
 SPLIT = re.compile(r"&&|\|\||;|\||&|\n|\(|\)")
 # 寫檔：>file、>>file、1>file、&>file、>|file，與 >&file（目標不是數字或 - 才是檔案，>&2 是 fd 複製）
 REDIRECT = re.compile(r"(?:\d*|&)>>?\|?\s*([^\s<>&|;()]+)|>&(?!\d+(?:\s|$|[;&|)])|-)([^\s<>&|;()]+)")
+# 以重導向符號開頭的 token：<file、<<EOF（骨架留下 heredoc 的開頭，本體已拿掉）、<<<、>、>>、>&、>|、&>、2>&1。
+# 符號後面沒字時，下一個 token 是它的目標；切段時 >| 的 | 被當成管線，段尾只剩一個 >
+REDIRECT_OP = re.compile(r"\d*(?:<<<|<<-?|<&|<|>>|>&|>\||>|&>>|&>)")
 PLACEHOLDER = "\0"
 SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
@@ -55,6 +60,19 @@ EXECUTOR = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3
 # 骨架把含空白或 $ 的引號字串收成 "" 或 ''、命令替換收成 $S、目錄位置的跳脫留著反斜線：這些字元在就讀不出真的路徑
 UNREADABLE_DIR = re.compile(r"[$`\"'\\*?\[{]")
 UNREADABLE_WORD = re.compile(r"[$`\"'\\]")
+# --work-tree 讀不出字面時印的值；resolve_dir 讀得出的路徑不含 ?，不會跟它撞
+UNREADABLE_WORK_TREE = "?"
+# 已知不從 work tree 收改動的 git commit 選項：吃下一個 token 當值的、不吃值的。其餘選項（--all、-a、--include、--only、--patch、
+# --interactive、--pathspec-from-file，以及不認得的與縮寫）都當成會收 work tree，git 新增的選項只會多掃不會漏。
+# --untracked-files 與 --gpg-sign 的值是選用的，只能用 = 寫，所以放在不吃值的那組
+COMMIT_VALUED = ("--message", "--file", "--author", "--date", "--trailer", "--reuse-message", "--reedit-message",
+                 "--fixup", "--squash", "--template", "--cleanup")
+COMMIT_FLAGS = ("--amend", "--no-verify", "--verify", "--signoff", "--no-signoff", "--allow-empty", "--allow-empty-message",
+                "--no-edit", "--edit", "--dry-run", "--verbose", "--quiet", "--reset-author", "--no-post-rewrite",
+                "--status", "--no-status", "--untracked-files", "--gpg-sign", "--no-gpg-sign")
+COMMIT_SHORT_VALUED = "mFcCt"     # 這個字之後的部分是值；後面沒字時下一個 token 是值
+COMMIT_SHORT_OPTIONAL = "uS"      # 這個字之後的部分是選用的值，不吃下一個 token
+COMMIT_SHORT_FLAGS = "vqsnez"
 
 
 def matching_paren(text: str, open_index: int) -> int:
@@ -182,13 +200,59 @@ def cd_target(base: str | None, args: list[str]) -> str | None:
     return resolve_dir(base, args[0], physical) if args else None
 
 
-def git_target(base: str | None, tokens: list[str]) -> tuple[str, str | None, str | None] | None:
-    """段裡任一個 git 字的子命令是 push 或 commit 就回 (子命令, 疊上 -C 之後的目錄, --git-dir 的路徑)，否則回 None。
+def short_takes_work_tree(token: str) -> tuple[bool, bool]:
+    """git commit 的短選項組合（-vam）：回 (會不會從 work tree 收改動, 下一個 token 是不是它的值)。"""
+    for k, ch in enumerate(token[1:], 1):
+        if ch in COMMIT_SHORT_VALUED:
+            return False, k == len(token) - 1
+        if ch in COMMIT_SHORT_OPTIONAL:
+            return False, False
+        if ch not in COMMIT_SHORT_FLAGS:
+            return True, False
+    return False, False
+
+
+def commit_takes_work_tree(tokens: list[str]) -> bool:
+    """git commit 之後的參數會不會讓 git 在 commit 當下從 work tree 收改動：會收的選項、路徑（含 -- 之後的）、
+    讀不確定的參數（不認得的選項、骨架換成 "" 的路徑）都算會。重導向不是參數。
+    逐個 token 讀，吃值選項的值原樣跳過：骨架去掉引號後 -m '<' 的值是 <，不能當成重導向而吃掉後面的路徑。"""
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        op = REDIRECT_OP.match(token)
+        if op:
+            i += 2 if op.end() == len(token) else 1
+            continue
+        if token == "--":
+            return i + 1 < len(tokens)
+        if token.startswith("--"):
+            name = token.split("=", 1)[0]
+            if name in COMMIT_VALUED:
+                i += 1 if "=" in token else 2
+                continue
+            if name not in COMMIT_FLAGS:
+                return True
+        elif token.startswith("-") and len(token) > 1:
+            takes, valued = short_takes_work_tree(token)
+            if takes:
+                return True
+            if valued:
+                i += 1
+        else:
+            return True
+        i += 1
+    return False
+
+
+def git_target(base: str | None, tokens: list[str]) -> tuple[str, str | None, str | None, bool, str | None] | None:
+    """段裡任一個 git 字的子命令是 push 或 commit 就回 (子命令, 疊上 -C 之後的目錄, --git-dir 的路徑, 會不會從 work tree 收改動,
+    --work-tree 的路徑)，否則回 None。
     每個 git 字都試：exec -a git git push 的第一個 git 是參數，不是命令。git 不是命令字時（env -C d git、exec -a git git），
     看不出 git 在哪個目錄跑，起點算不準。
-    相對的 --git-dir 跟 git 一樣從所有 -C 疊完的目錄算，不管寫在 -C 前後；有 --git-dir 卻算不出時，目錄也當算不出。"""
+    相對的 --git-dir、--work-tree 跟 git 一樣從所有 -C 疊完的目錄算，不管寫在 -C 前後；有 --git-dir 卻算不出時，目錄也當算不出；
+    --work-tree 算不出時回 UNREADABLE_WORK_TREE，沒有 --work-tree 時是 None。"""
     for start in (i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"):
-        i, target, git_dir = start + 1, base if start == 0 else None, None
+        i, target, git_dir, work_tree = start + 1, base if start == 0 else None, None, None
         while i < len(tokens) and tokens[i].startswith("-"):
             if tokens[i] == "-C":
                 target = resolve_dir(target, tokens[i + 1], True) if i + 1 < len(tokens) else None
@@ -196,12 +260,20 @@ def git_target(base: str | None, tokens: list[str]) -> tuple[str, str | None, st
                 git_dir = tokens[i + 1] if i + 1 < len(tokens) else ""
             elif tokens[i].startswith("--git-dir="):
                 git_dir = tokens[i][len("--git-dir="):]
+            elif tokens[i] == "--work-tree":
+                work_tree = tokens[i + 1] if i + 1 < len(tokens) else ""
+            elif tokens[i].startswith("--work-tree="):
+                work_tree = tokens[i][len("--work-tree="):]
             i += 2 if tokens[i] in GIT_VALUED else 1
         if i < len(tokens) and tokens[i] in GIT_TARGETED:
+            sub = tokens[i]
+            scan = sub == "commit" and commit_takes_work_tree(tokens[i + 1:])
+            if work_tree is not None:
+                work_tree = (resolve_dir(target, work_tree, True) if work_tree else None) or UNREADABLE_WORK_TREE
             if git_dir is None:
-                return tokens[i], target, None
+                return sub, target, None, scan, work_tree
             resolved = resolve_dir(target, git_dir, True) if git_dir else None
-            return tokens[i], target if resolved else None, resolved
+            return sub, target if resolved else None, resolved, scan, work_tree
     return None
 
 
@@ -278,8 +350,8 @@ def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
 
 
 def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bool,
-                  exported: set[str]) -> list[tuple[str, str | None, str | None, set[str], str]]:
-    """依序走過各段，回每個 push／commit 段的 (子命令, 目錄, --git-dir, 生效的 git 環境變數, 段)。track 時照段首的 cd、pushd 疊目錄：
+                  exported: set[str]) -> list[tuple[str, str | None, str | None, set[str], bool, str | None, str]]:
+    """依序走過各段，回每個 push／commit 段的 (子命令, 目錄, --git-dir, 生效的 git 環境變數, 會不會從 work tree 收改動, --work-tree, 段)。track 時照段首的 cd、pushd 疊目錄：
     && 之後的 cd 只對同一條 && 鏈確定，鏈在 ; 或換行斷掉之後，目錄變過就算不準。
     exported 是這條指令開頭就生效的匯出變數；export 段之後的每一段再加上它匯出的。"""
     found, chain_start, exported = [], None, set(exported)
@@ -296,7 +368,7 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bo
         hit = git_target(here, tokens)
         if hit:
             env = exported | prefix_git_env(seg)
-            found.append((hit[0], None if env else hit[1], hit[2], env, seg))
+            found.append((hit[0], None if env else hit[1], hit[2], env, hit[3], hit[4], seg))
     return found
 
 
@@ -305,7 +377,7 @@ def substitution_exports(bodies: list[str]) -> set[str]:
     return {name for body in bodies for seg in split_text(body, WRITE_SUBST) for name in exported_git_env(seg)}
 
 
-def git_dirs(skeleton: str, cwd: str | None, subshell: bool = False, exported: frozenset[str] = frozenset()) -> list[tuple[str, str | None, str | None, set[str], str]]:
+def git_dirs(skeleton: str, cwd: str | None, subshell: bool = False, exported: frozenset[str] = frozenset()) -> list[tuple[str, str | None, str | None, set[str], bool, str | None, str]]:
     """外層有換目錄的寫法而追不了（或本身就在子 shell 裡）時，每段從算不準起算，只有 -C 的絕對路徑讀得出。
     命令替換的本體另走一遍，當子 shell：外層換過目錄，看不出本體在哪個 cd 之後執行，從算不準起算。
     本體也算外層所有 export，同樣是看不出先後，寧可多擋。"""
@@ -326,8 +398,9 @@ def main(mode: str, text: str, args: list[str]) -> int:
         if len(args) != 1:
             print("cmdsegments: gitdirs 要一個參數 <cwd>，拿到 %r" % args, file=sys.stderr)
             return 2
-        for sub, target, git_dir, env, seg in git_dirs(text, args[0]):
-            print("\x1f".join((sub, target or "", git_dir or "", ",".join(sorted(env)), seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
+        for sub, target, git_dir, env, scan, work_tree, seg in git_dirs(text, args[0]):
+            print("\x1f".join((sub, target or "", git_dir or "", ",".join(sorted(env)), "1" if scan else "", work_tree or "",
+                               seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
         return 0
     if args:
         print("cmdsegments: %s 不吃參數，拿到 %r" % (mode, args), file=sys.stderr)

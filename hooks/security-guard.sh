@@ -29,9 +29,11 @@ OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
-# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one "<subcommand>US<dir>US<git-dir>US<git env vars>US<segment>"
-# line per segment (US is \x1f): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook
-# cannot work it out, and such a segment is denied rather than checked against the cwd.
+# GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one
+# "<subcommand>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<segment>" line per segment (US is \x1f):
+# the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it out, and such a
+# segment is denied rather than checked against the cwd. "takes work tree" is 1 when the commit picks up changes from the
+# work tree as it runs (-a, paths, -i, -o, -p, unknown options); work tree is the --work-tree path, ? when it cannot be read.
 load_git_targets() { # <subcommand>
   [[ -n "${GIT_TARGETS+set}" ]] && return 0
   # shellcheck source=/dev/null
@@ -54,9 +56,21 @@ deny_git_env() { # <subcommand> <variables> <segment>
   [[ -z "$2" ]] || deny "git $1: $2 is set for this segment, so the push and credential checks cannot tell which repo it acts on: $3. Drop $2 and name the repo with git -C <repo> or git --git-dir=<repo>/.git."
 }
 
-# Runs git on the segment's target: its --git-dir when it has one, otherwise the directory.
+# Runs git on the segment's target: its --git-dir when it has one, otherwise the directory. With --git-dir and no
+# --work-tree, git takes the directory it runs in as the work tree, so it runs from the segment's directory too.
 git_at() { # <dir> <git-dir> <git args...>
-  if [[ -n "$2" ]]; then git --git-dir="$2" "${@:3}"; else git -C "$1" "${@:3}"; fi
+  git -C "$1" ${2:+--git-dir="$2"} "${@:3}"
+}
+
+# Appends one diff of the segment's target to the named variable. A failed git diff is denied: an empty result would
+# skip the scan. git's stderr goes only into the deny reason, so warnings are not scanned and diff text never lands in
+# the reason; on a failure git runs once more just to read its stderr.
+add_diff() { # <variable> <dir> <git-dir> <segment> <git args...>
+  local out
+  if ! out=$(git_at "$2" "$3" "${@:5}" 2>/dev/null); then
+    deny "git commit: the credential scan could not read the changes of ${3:-$2}, git said: $(git_at "$2" "$3" "${@:5}" 2>&1 >/dev/null) (segment: $4)"
+  fi
+  printf -v "$1" '%s%s\n' "${!1}" "$out"
 }
 
 # A target that is not a git repo would silently skip the branch check and the credential scan; the session cwd
@@ -74,7 +88,7 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   UNKNOWN=""
   ENV_VARS=""
   ENV_SEG=""
-  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
+  while IFS=$'\x1f' read -r sub dir gitdir env _ _ seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
@@ -133,24 +147,33 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   load_git_targets commit
   FOUND=0
   UNKNOWN=""
-  DIFF=""
+  STAGED_DIFF=""
+  UNSTAGED_DIFF=""
   ENV_VARS=""
   ENV_SEG=""
-  while IFS=$'\x1f' read -r sub dir gitdir env seg; do
+  SCANNED_WORK_TREE=""
+  while IFS=$'\x1f' read -r sub dir gitdir env takes_wt wt seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
+    [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"
-    DIFF="${DIFF}$(git_at "$dir" "$gitdir" diff --cached --unified=0 --no-color 2>/dev/null || true)"$'\n'
+    # The session cwd before git init (git init && git add a.txt && git commit) has no repo for git diff to read,
+    # and nothing has been committed there yet, so the segment is not scanned.
+    [[ -z "$gitdir" && "$dir" == "$CWD" ]] && ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 && continue
+    add_diff STAGED_DIFF "$dir" "$gitdir" "$seg" diff --cached --unified=0 --no-color
+    # The commit takes changes from the work tree as it runs, so the unstaged changes of tracked files are scanned too.
+    # git diff (index against work tree) rather than git diff HEAD, which fails in a repo with no commit yet.
+    if [[ -n "$takes_wt" ]]; then
+      SCANNED_WORK_TREE=1
+      add_diff UNSTAGED_DIFF "$dir" "$gitdir" "$seg" ${wt:+--work-tree="$wt"} diff --unified=0 --no-color
+    fi
   done <<< "$GIT_TARGETS"
   deny_git_env commit "$ENV_VARS" "$ENV_SEG"
   deny_unknown_target commit "$UNKNOWN"
   [[ "$FOUND" == 1 ]] || deny "git commit: cannot find the git commit segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
-  [[ -z "${DIFF//$'\n'/}" ]] && exit 0
-
-  ADDED=$(echo "$DIFF" | grep '^+' | grep -v '^+++' || true)
-  [[ -z "$ADDED" ]] && exit 0
+  [[ -z "${STAGED_DIFF//$'\n'/}${UNSTAGED_DIFF//$'\n'/}" ]] && exit 0
 
   PATTERNS=(
     "AWS Access Key:::AKIA[0-9A-Z]{16}"
@@ -171,24 +194,32 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
 
   FINDINGS=()
   COUNT=0
+  UNSTAGED_HIT=""
 
-  for entry in "${PATTERNS[@]}"; do
-    LABEL="${entry%%:::*}"
-    PATTERN="${entry##*:::}"
-    # macOS grep has no -P, so the Perl-syntax patterns are matched by perl itself
-    MATCHES=$(echo "$ADDED" | PAT="$PATTERN" perl -ne 'print if $_ =~ $ENV{PAT}') || deny "perl failed, cannot scan the staged diff for credentials. Make sure perl works."
-    if [[ -n "$MATCHES" ]]; then
-      while IFS= read -r match_line; do
-        COUNT=$((COUNT + 1))
-        CLEAN=$(echo "$match_line" | sed 's/^\+//' | xargs)
-        if [[ ${#CLEAN} -gt 20 ]]; then
-          REDACTED="${CLEAN:0:6}...REDACTED...${CLEAN: -4}"
-        else
-          REDACTED="[REDACTED]"
-        fi
-        FINDINGS+=("  [$COUNT] $LABEL: $REDACTED")
-      done <<< "$MATCHES"
-    fi
+  # Each hit names the diff it came from, so the advice to stage first and commit plainly is given only when it helps.
+  for SOURCE in staged unstaged; do
+    if [[ "$SOURCE" == staged ]]; then SOURCE_DIFF="$STAGED_DIFF"; else SOURCE_DIFF="$UNSTAGED_DIFF"; fi
+    ADDED=$(echo "$SOURCE_DIFF" | grep '^+' | grep -v '^+++' || true)
+    [[ -n "$ADDED" ]] || continue
+    for entry in "${PATTERNS[@]}"; do
+      LABEL="${entry%%:::*}"
+      PATTERN="${entry##*:::}"
+      # macOS grep has no -P, so the Perl-syntax patterns are matched by perl itself
+      MATCHES=$(echo "$ADDED" | PAT="$PATTERN" perl -ne 'print if $_ =~ $ENV{PAT}') || deny "perl failed, cannot scan the staged diff for credentials. Make sure perl works."
+      if [[ -n "$MATCHES" ]]; then
+        [[ "$SOURCE" == staged ]] || UNSTAGED_HIT=1
+        while IFS= read -r match_line; do
+          COUNT=$((COUNT + 1))
+          CLEAN=$(echo "$match_line" | sed 's/^\+//' | xargs)
+          if [[ ${#CLEAN} -gt 20 ]]; then
+            REDACTED="${CLEAN:0:6}...REDACTED...${CLEAN: -4}"
+          else
+            REDACTED="[REDACTED]"
+          fi
+          FINDINGS+=("  [$COUNT] $LABEL ($SOURCE): $REDACTED")
+        done <<< "$MATCHES"
+      fi
+    done
   done
 
   if [[ $COUNT -gt 0 ]]; then
@@ -196,7 +227,11 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
     for f in "${FINDINGS[@]}"; do
       DETAIL="${DETAIL}\n${f}"
     done
-    deny "CREDENTIAL LEAK — commit blocked.\n\nFound ${COUNT} potential secret(s):${DETAIL}\n\nRemove secrets before committing."
+    SCOPE="the staged changes"
+    [[ -z "$SCANNED_WORK_TREE" ]] || SCOPE="the staged changes and the unstaged changes of tracked files"
+    ADVICE=""
+    [[ -z "$UNSTAGED_HIT" ]] || ADVICE="\n\nThis commit takes changes from the work tree (-a, paths, -i, -o, -p or an option the hook does not know). Stage only what you mean to commit and run a plain git commit to scan the staged changes alone."
+    deny "CREDENTIAL LEAK — commit blocked.\n\nFound ${COUNT} potential secret(s) in ${SCOPE}:${DETAIL}${ADVICE}\n\nRemove secrets before committing."
   fi
 fi
 
