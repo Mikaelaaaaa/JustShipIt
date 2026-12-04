@@ -237,7 +237,7 @@ def injects(options: list[str]) -> bool:
 def alias_subcommands(target: str, git_dir: str | None, word: str, session: str,
                       seen_aliases: frozenset[str]) -> tuple[tuple[str, ...], str, bool]:
     """word 是目標 repo 的別名時順著別名鏈讀下去，回 (子命令們, 展開後的指令, 換不換目標)：最後是 push 或 commit 回那一個與
-    「git <子命令> <鏈上各層的參數>」，! 開頭的 shell 別名兩個都回，展開是 ! 加上 shell 指令與參數；其他回 ((), "", False)。
+    「git <子命令> <鏈上各層的參數>」（參數照 shell 引號接回，署名比對才看得到值裡的引號），! 開頭的 shell 別名兩個都回，展開是 ! 加上 shell 指令與參數；其他回 ((), "", False)。
     shell 別名的值裡的 git 段再走一遍 git_dirs，它們的展開用 ; 接在後面；值裡的 git 換了目標 repo 也算換目標。
     值在子命令前帶 -C、--git-dir、--work-tree 算換目標；帶別名或 include 的設定注入時兩個都回，展開是整個值，交給 hook 的注入比對。
     git 比對別名名不分大小寫，內建命令分。別名蓋不掉內建命令，鏈走到內建命令就停；繞回讀過的名字（含外層 shell 別名讀過的）就停。"""
@@ -262,7 +262,7 @@ def alias_subcommands(target: str, git_dir: str | None, word: str, session: str,
         word, rest = git_subcommand_args(["git"] + words)
         args = rest + args
     if word in GIT_TARGETED:
-        return (word,), " ".join(["git", word] + args), moved
+        return (word,), shlex.join(["git", word] + args), moved
     return (), "", False
 
 

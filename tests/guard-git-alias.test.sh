@@ -96,6 +96,9 @@ check_row "$(mk_alias_repo a14 feat/x 0 'alias.pf=push --force')" 'git pf origin
 check_row "$(mk_alias_repo a15 feat/x 0 'alias.pm=!git push origin HEAD:main')" 'git pm' 'Do not push directly'
 check_row "$(mk_alias_repo a16 feat/x 0 'alias.ca=commit --author="Claude <a@b>"')" 'git ca -m x' 'AI attribution'
 check_row "$(mk_alias_repo a17 feat/x 0 'alias.pf2=pf' 'alias.pf=push --force')" 'git pf2 origin feat/x' 'Force push is blocked'
+# 別名值裡的引號展開後保留，署名比對跟指令列同一套（D17）
+check_row "$(mk_alias_repo a29 feat/x 0 'alias.ca=commit --trailer "Co-authored-by: Claude <x@y>"')" 'git ca -m x' 'AI attribution'
+check_row "$(mk_alias_repo a30 feat/x 0 "alias.pq=push --force 'origin' 'HEAD:main'")" 'git pq' 'Do not push directly'
 out="$(at "$(mk_alias_repo a18 feat/x 0 'alias.sc=!git commit')" 'git sc -m "fix main"')"
 assert_eq "$(decision "$out")" allow "shell commit 別名的訊息提到 main 要放行: $(reason "$out")"
 
