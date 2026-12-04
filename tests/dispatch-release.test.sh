@@ -216,7 +216,7 @@ gone_round() { # <說明> <要關 1|0> <log 要有的字，空就不看> <前景
   assert_eq "$(grep -c '^pane close w1:p9$' "$OPSX_FAKE_LOG" || true)" "$want" "$why 關不關：$(cat "$OPSX_FAKE_LOG")"
   if [ "$want" = 1 ]; then [ -n "$(field demo/c-gone pane_closed_at)" ] || fail "$why 要記 pane_closed_at：$(cat "$DISP")"
   else [ -z "$(field demo/c-gone pane_closed_at)" ] || fail "$why 不記 pane_closed_at：$(cat "$DISP")"; fi
-  [ -z "$logword" ] || grep 'demo/c-gone' "$CLOG" | grep -qF "$logword" || fail "$why 的 log 要有「$logword」：$(cat "$CLOG")"
+  [ -z "$logword" ] || grep 'demo/c-gone' "$CLOG" | grep -qF "$logword" || fail "$why 的 log 要有「${logword}」：$(cat "$CLOG")"
 }
 gone_round "只剩 zsh" 1 "" zsh
 gone_round "zsh 底下跑 vim" 0 "有人在用" zsh vim
