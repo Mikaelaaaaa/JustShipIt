@@ -81,6 +81,13 @@ for l in open(sys.argv[1]):
     if r["path"] == sys.argv[2]: print(r["query"])' "$REQS" "${1:-$LIST}"; }
 detail_count() { grep -c "\"path\": \"$LIST/$1\"" "$REQS"; }
 run_api() { opsx sync --root "$ROOT" --source api > "$FX/out" 2> "$FX/err"; }
+# 分頁停不下來的話 run_api 會一直跑：最多等 10 秒，沒停就算失敗
+run_api_bounded() {
+  run_api & local pid=$! n=0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then kill "$pid"; wait "$pid"; fail "sync 10 秒沒跑完（$1）：$(tail -3 "$REQS")"; fi
+  wait "$pid"
+}
 reset_cards() { rm -rf "$UF"; find "$ROOT" -path '*/openspec/changes/acme-*' -prune -exec rm -rf {} +; : > "$REQS"; }
 
 # ========== 1.1 卡帶標題、內文與留言 · 進待分類 · key 只在 header · 只跑 api ==========
@@ -88,23 +95,24 @@ api_table acme > "$TOML"
 fx '[{"key":"P-7","title":"匯出壞了","body":"按下去沒反應","comments":[{"authorName":"小明","createdAt":"2026-12-01T10:00:00Z","body":"我也遇到"},{"authorName":"小華","createdAt":"2026-12-02T09:00:00Z","body":"已重現"}]},
      {"key":"P-8","body":"只有內文"},{"key":"P-1"}]'
 run_api; assert_eq "$?" 0 "sync api: $(cat "$FX/out" "$FX/err")"
-C7="$UF/acme-p-7.md"
-assert_file "$C7"; assert_grep '^source: acme:P-7$' "$C7"; assert_grep '^type: 功能$' "$C7"
+C7="$UF/acme-p1-p-7.md"
+assert_file "$C7"; assert_grep '^source: acme:p1:P-7$' "$C7"; assert_grep '^type: 功能$' "$C7"
 assert_eq "$(firstline 一句話 "$C7")" 匯出壞了
 assert_eq "$(sect 內文 "$C7")" "$(printf '按下去沒反應\n小明 · 2026-12-01T10:00:00Z：我也遇到\n小華 · 2026-12-02T09:00:00Z：已重現')" "內文後面依序接留言"
 assert_grep '^upstream_updated: 2026-12-01T00:00:00Z$' "$C7"
 assert_grep '^upstream_project: p1$' "$C7"; assert_grep '^upstream_id: id-p-7$' "$C7"
-assert_eq "$(sect 證據 "$C7")" "- acme:P-7 · $BASE$LIST/id-p-7"
+assert_eq "$(sect 證據 "$C7")" "- acme:p1:P-7 · $BASE$LIST/id-p-7"
 # 沒有留言：內文只有 issue 內文
-assert_eq "$(sect 內文 "$UF/acme-p-8.md")" "只有內文" "沒有留言不加留言行"
+assert_eq "$(sect 內文 "$UF/acme-p1-p-8.md")" "只有內文" "沒有留言不加留言行"
 # 沒設 path 進待分類
-assert_grep '^source: acme:P-1$' "$UF/acme-p-1.md"
+assert_grep '^source: acme:p1:P-1$' "$UF/acme-p1-p-1.md"
 assert_eq "$(find "$ROOT" -path '*/openspec/changes/*' | wc -l | tr -d ' ')" 0 "沒設 path 不在 repo 建殼"
 assert_eq "$(logcols)" "$(printf '3\t0\t0\t0\t')"
 # key 只在 header：每個請求都帶 Bearer 與 User-Agent
 assert_eq "$(python3 -I -c 'import json,sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
-print(len(rows) > 0 and all(r["authorization"] == "Bearer " + sys.argv[2] and r["user_agent"] and not r["user_agent"].startswith("Python-urllib") for r in rows))' "$REQS" "$TOKEN")" True "每個請求都要 Bearer 與自己的 User-Agent：$(cat "$REQS")"
+print(len(rows) > 0 and all(r["authorization"] == "Bearer " + sys.argv[2] and r["user_agent"] and not r["user_agent"].startswith("Python-urllib")
+                            and sys.argv[2] not in r["path"] + r["query"] for r in rows))' "$REQS" "$TOKEN")" True "每個請求都要 Bearer 與自己的 User-Agent，key 不進 URL：$(cat "$REQS")"
 assert_eq "$(detail_count id-p-7)" 1 "留言從單張 GET 取"
 # 只跑 api：不呼叫 glab、gh，debt.json 不變（沒跑 debt 就不會有）
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "--source api 不呼叫 glab、gh"
@@ -113,13 +121,26 @@ assert_no_file "$OPSX_STATE_DIR/debt.json"
 files="$(find "$UF" -name '*.md' | sort)"
 run_api; assert_eq "$?" 0
 assert_eq "$(find "$UF" -name '*.md' | sort)" "$files"; assert_eq "$(logcols | cut -f1,4)" "$(printf '0\t0')"
+# 兩個 project 顯示編號相同：source 鍵帶 project，各建一張
+api_table acme 'projects=["p1", "p2"]' > "$TOML"; reset_cards
+fx '[{"key":"P-12","project":"p1"},{"key":"P-12","project":"p2"}]'
+run_api; assert_eq "$?" 0
+assert_grep '^source: acme:p1:P-12$' "$UF/acme-p1-p-12.md"
+assert_grep '^source: acme:p2:P-12$' "$UF/acme-p2-p-12.md"
+assert_eq "$(logcols | cut -f1,4)" "$(printf '2\t0')"
+api_table acme > "$TOML"
 
 # ========== 1.2 只拉指派給自己且狀態在清單內的 issue ==========
 filter_row() { # <assignees JSON> <status> <有|沒有>
   reset_cards
   fx "[{\"key\":\"P-1\",\"assignees\":$1,\"status\":\"$2\"}]"
   run_api; assert_eq "$?" 0 "filter $1 $2"
-  if [ "$3" = 有 ]; then assert_grep '^source: acme:P-1$' "$UF/acme-p-1.md"; else assert_no_file "$UF/acme-p-1.md"; fi
+  if [ "$3" = 有 ]; then
+    assert_grep '^source: acme:p1:P-1$' "$UF/acme-p1-p-1.md"
+  else
+    assert_no_file "$UF/acme-p1-p-1.md"
+    assert_eq "$(detail_count id-p-1)" 0 "篩掉的 issue 不 GET 單張（$1 $2）"
+  fi
 }
 filter_row '["u1"]' todo 有
 filter_row '["u1"]' in_progress 有
@@ -130,7 +151,6 @@ filter_row '["u1"]' done 沒有
 filter_row '["u1"]' cancelled 沒有
 filter_row '["u2","u1"]' todo 有
 filter_row '[]' todo 沒有
-assert_eq "$(detail_count id-p-1)" 0 "篩掉的 issue 不 GET 單張"
 
 # --- 沒有 [[api]] 不打任何 API ---
 reset_cards; printf '# 沒有 api\n' > "$TOML"
@@ -150,14 +170,20 @@ reset_cards; fx '[{"key":"P-1"}]'
 run_api; assert_eq "$?" 0
 assert_eq "$(list_queries)" "limit=100"
 
+# --- 最後一頁回空字串：停，不再拉 ---
+reset_cards; fx '[]' "{\"$LIST\":{\"status\":200,\"json\":{\"data\":[],\"nextCursor\":\"\"}}}"
+run_api_bounded 空字串; assert_eq "$?" 0
+assert_eq "$(list_queries)" "limit=100"
+assert_eq "$(logcols | cut -f4)" 0 "空字串不算錯：$(lastsync)"
+
 # ========== 1.3 有 path 建殼進 repo ==========
 A="$(mk_opsx_repo a)"; mv "$A" "$ROOT/a"; A="$(cd "$ROOT/a" && pwd -P)"
 CH="$A/openspec/changes"
 api_table acme "path=\"$A\"" > "$TOML"; reset_cards
 fx '[{"key":"P-1","title":"舊標題"}]'
 run_api; assert_eq "$?" 0 "path: $(cat "$FX/out" "$FX/err")"
-I="$CH/acme-p-1/inbox.md"
-assert_file "$I"; assert_grep '^source: acme:P-1$' "$I"
+I="$CH/acme-p1-p-1/inbox.md"
+assert_file "$I"; assert_grep '^source: acme:p1:P-1$' "$I"
 assert_no_file "$UF"
 assert_eq "$(logcols | cut -f1,4)" "$(printf '1\t0')"
 
@@ -166,7 +192,7 @@ mkdir -p "$FX/plain"
 api_table acme "path=\"$FX/plain\"" > "$TOML"
 fx '[{"key":"P-9"}]'
 run_api; assert_eq "$?" 0
-assert_eq "$(find "$FX/plain" "$CH" -name 'acme-p-9*' | wc -l | tr -d ' ')" 0 "path 不是 opsx repo 不建卡"
+assert_eq "$(find "$FX/plain" "$CH" -name 'acme-p1-p-9*' | wc -l | tr -d ' ')" 0 "path 不是 opsx repo 不建卡"
 assert_no_file "$UF"
 [ "$(logcols | cut -f4)" -ge 1 ] || fail "要記錯：$(lastsync)"
 logcols | cut -f5 | grep -qF "$FX/plain" || fail "錯誤要含 path：$(lastsync)"
@@ -203,15 +229,37 @@ closed_row done closed
 : > "$REQS"; run_api
 assert_eq "$(detail_count id-p-1)" 0 "已標 closed 的不再查"
 
+# --- 上游刪掉：清單沒有它、單張回 404，標 closed，不記錯 ---
+cp "$FX/open.md" "$I"; : > "$REQS"; fx '[]'
+run_api; assert_eq "$?" 0
+assert_eq "$(detail_count id-p-1)" 1 "清單沒有它要查單張：404"
+assert_grep '^upstream: closed$' "$I"
+assert_eq "$(logcols | cut -f2,4)" "$(printf '1\t0')" "404 標關閉不記錯：$(lastsync)"
+
+# --- 同表一張壞、其他照建：壞的那張記錯、不被當成消失去標關閉 ---
+same_table_bad() { # <說明> <P-1 的覆寫 JSON 片段或單張路由>
+  cp "$FX/open.md" "$I"; : > "$REQS"; rm -rf "$CH/acme-p1-p-2"
+  run_api; assert_eq "$?" 0 "同表一張壞（$1）"
+  assert_grep '^source: acme:p1:P-2$' "$CH/acme-p1-p-2/inbox.md"
+  assert_not_grep '^upstream: closed$' "$I"
+  assert_eq "$(logcols | cut -f1,4)" "$(printf '1\t1')" "同表一張壞（$1）：$(lastsync)"
+  logcols | cut -f5 | grep -qF 'acme:p1:P-1' || fail "錯誤要帶壞的那張的 source（$1）：$(lastsync)"
+}
+fx '[{"key":"P-1","title":"新標題","updated":"2026-12-03T00:00:00Z"},{"key":"P-2"}]' "{\"$LIST/id-p-1\":{\"status\":404,\"text\":\"gone\"}}"
+same_table_bad 單張404
+fx '[{"key":"P-1","title":"新標題","updated":"2026-12-03T00:00:00Z","comments":[{"authorName":null,"createdAt":"2026-12-01T10:00:00Z","body":"x"}]},{"key":"P-2"}]'
+same_table_bad 留言作者null
+rm -rf "$CH/acme-p1-p-2"
+
 # --- 待分類的卡不動，也不查單張 ---
 api_table acme > "$TOML"; reset_cards
 fx '[{"key":"P-1","title":"原標題"}]'
 run_api; assert_eq "$?" 0
-assert_file "$UF/acme-p-1.md"; cp "$UF/acme-p-1.md" "$FX/uf.md"
+assert_file "$UF/acme-p1-p-1.md"; cp "$UF/acme-p1-p-1.md" "$FX/uf.md"
 : > "$REQS"
 fx '[{"key":"P-1","title":"改過的標題","status":"done","updated":"2026-12-04T00:00:00Z"}]'
 run_api; assert_eq "$?" 0
-assert_eq "$(cat "$UF/acme-p-1.md")" "$(cat "$FX/uf.md")" "待分類的卡不動"
+assert_eq "$(cat "$UF/acme-p1-p-1.md")" "$(cat "$FX/uf.md")" "待分類的卡不動"
 assert_eq "$(detail_count id-p-1)" 0 "待分類的卡不查單張狀態"
 
 # ========== 1.5 失敗只記錯，不中斷其他來源 ==========
@@ -221,8 +269,8 @@ fail_row() { # <訊息含> <bad 表的覆寫...>
   local want="$1"; shift
   reset_cards
   { api_table bad 'projects=["pb"]' "$@"; api_table acme; } > "$TOML"
-  run_api; assert_eq "$?" 0 "失敗也退出 0（${want}）：$(cat "$FX/out" "$FX/err")"
-  assert_file "$UF/acme-p-1.md"
+  run_api_bounded "$want"; assert_eq "$?" 0 "失敗也退出 0（${want}）：$(cat "$FX/out" "$FX/err")"
+  assert_file "$UF/acme-p1-p-1.md"
   [ "$(logcols | cut -f4)" -ge 1 ] || fail "要記錯（${want}）：$(lastsync)"
   logcols | cut -f5 | grep -qF -- "$want" || fail "第一個錯誤要含 ${want}：$(lastsync)"
 }
@@ -263,6 +311,32 @@ fail_row limit 'limit="100"'
 fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":302,\"text\":\"moved\",\"location\":\"/leak\"}}"
 fail_row 302
 assert_eq "$(grep -c '"path": "/leak"' "$REQS")" 0 "不跟著轉址送出 key"
+# 分頁：回用過的 cursor、cursor 不是字串、limit 小於 1
+fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":200,\"json\":{\"data\":[],\"nextCursor\":\"c1\"}},\"$BAD_LIST?c1\":{\"status\":200,\"json\":{\"data\":[],\"nextCursor\":\"c1\"}}}"
+fail_row 用過的
+fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":200,\"json\":{\"data\":[],\"nextCursor\":5}}}"
+fail_row nextCursor
+fx '[{"key":"P-1"}]'
+fail_row limit 'limit=0'
+# base_url 沒有 scheme、key 檔中間有換行：只壞那張表
+fail_row base_url "base_url=\"127.0.0.1:${BASE##*:}\""
+printf 'note\n%s\n' "$TOKEN" > "$FX/key2"
+fail_row token_file "token_file=\"$FX/key2\""
+for f in "$FX/out" "$FX/err" "$LOG"; do assert_not_grep "$TOKEN" "$f"; done
+# 同名的兩張表、相對路徑的 path
+reset_cards; { api_table acme; api_table acme 'projects=["pb"]'; } > "$TOML"
+run_api_bounded 同名; assert_eq "$?" 0
+assert_file "$UF/acme-p1-p-1.md"
+logcols | cut -f5 | grep -qF 重複 || fail "同名要記錯：$(lastsync)"
+fail_row path 'path="rel/dir"'
+# key 在錯誤內文第 190 字附近：先遮再截，key 的開頭也不能留下
+PAD="$(printf '%190s' '' | tr ' ' x)"
+fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":401,\"text\":\"$PAD$TOKEN\"}}"
+fail_row 401
+for f in "$FX/out" "$FX/err" "$LOG"; do assert_not_grep "${TOKEN:0:8}" "$f"; done
+fx '[{"key":"P-1"}]' "{\"$BAD_LIST\":{\"status\":200,\"text\":\"$PAD$TOKEN\"}}"
+fail_row JSON
+for f in "$FX/out" "$FX/err" "$LOG"; do assert_not_grep "${TOKEN:0:8}" "$f"; done
 
 # --- 設定與回應都沒問題時不記錯 ---
 api_table acme > "$TOML"; reset_cards

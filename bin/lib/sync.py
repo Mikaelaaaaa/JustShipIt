@@ -27,6 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import safefile  # noqa: E402
 
 SOURCES = ("gitlab", "github", "debt", "obsidian", "api")
+# api.py state 的退出碼：單張回 404，上游刪了
+API_GONE = 4
 FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.S)
 
 
@@ -272,21 +274,25 @@ def obsidian_items(opsx_root: pathlib.Path, state: pathlib.Path, tally: Tally) -
     return items
 
 
-def api_items(opsx_root: pathlib.Path, state: pathlib.Path, repos: dict[str, pathlib.Path], reported: set[pathlib.Path], tally: Tally) -> tuple[list[dict], dict[str, list[str]]]:
-    """herdr-board/sync/api.py 撈每張 [[api]]；回 item 與撈成功的 {name: statuses}（只有撈成功的表才查關閉）。
+def api_items(opsx_root: pathlib.Path, state: pathlib.Path, repos: dict[str, pathlib.Path], reported: set[pathlib.Path], tally: Tally) -> tuple[list[dict], dict[str, list[str]], set[str]]:
+    """herdr-board/sync/api.py 撈每張 [[api]]；回 item、撈成功的 {name: statuses}（只有撈成功的表才查關閉）、
+    這次撈壞的單張 issue 的 source（還在清單上，不能當成消失去查關閉）。
     表沒設 path 的 item 交給待分類出口；設了 path 的跟 issue_items 一樣要是已登記的 opsx repo 根。"""
     roots = set(repos.values())
     toml = state / "sources.toml"
     if not toml.exists():
-        return [], {}
+        return [], {}, set()
     p = subprocess.run([sys.executable, "-I", str(opsx_root / "herdr-board" / "sync" / "api.py"), "list", str(toml)], capture_output=True, text=True)
     if p.returncode != 0:
         tally.error("api", p.stderr.strip() or "api.py 退出 %d" % p.returncode)
-        return [], {}
-    items, listed = [], {}
+        return [], {}, set()
+    items, listed, failed = [], {}, set()
     for raw in filter(None, p.stdout.split("\n")):
         row = json.loads(raw)
-        if "error" in row:
+        if "error" in row and "source" in row:
+            tally.error(row["source"], row["error"])
+            failed.add(row["source"])
+        elif "error" in row:
             tally.error("api:%s" % row["name"], row["error"])
         elif "listed" in row:
             listed[row["listed"]] = row["statuses"]
@@ -298,7 +304,7 @@ def api_items(opsx_root: pathlib.Path, state: pathlib.Path, repos: dict[str, pat
             tally.error(row["source"], "%s 不是 opsx repo 的根目錄（要有 openspec/changes 與 .git 目錄）" % row["path"])
         else:
             items.append(dict(row, path=pathlib.Path(row["path"]), body=demote_headings(row["body"])))
-    return items, listed
+    return items, listed, failed
 
 
 def inbox_text(item: dict, today: str) -> str:
@@ -403,7 +409,8 @@ def write_closed(path: pathlib.Path) -> bool:
 
 
 def mark_api_closed(opsx_root: pathlib.Path, state: pathlib.Path, index: dict, seen: set[str], listed: dict[str, list[str]], tally: Tally) -> None:
-    """清單裡少了的 api 卡逐張查單張 status，不在該表的 statuses 才標（改指派的 status 還在清單內，不標）。待分類的卡 frozen，不查。"""
+    """清單裡少了的 api 卡逐張查單張 status，不在該表的 statuses 才標（改指派的 status 還在清單內，不標）；單張回 404（上游刪了）也標。
+    待分類的卡 frozen，不查。"""
     for src, entry in index.items():
         name = src.partition(":")[0]
         if entry["frozen"] or src in seen or name not in listed:
@@ -420,6 +427,10 @@ def mark_api_closed(opsx_root: pathlib.Path, state: pathlib.Path, index: dict, s
             continue
         p = subprocess.run([sys.executable, "-I", str(opsx_root / "herdr-board" / "sync" / "api.py"), "state",
                             str(state / "sources.toml"), name, project, issue_id], capture_output=True, text=True)
+        if p.returncode == API_GONE:
+            if write_closed(entry["path"]):
+                tally.updated += 1
+            continue
         if p.returncode != 0:
             tally.error(src, p.stderr.strip() or "api.py state 退出 %d" % p.returncode)
             continue
@@ -472,8 +483,9 @@ def main() -> int:
     if "obsidian" in wanted:
         items += obsidian_items(a.opsx_root, a.state, tally)
     api_listed: dict[str, list[str]] = {}
+    api_failed: set[str] = set()
     if "api" in wanted:
-        got, api_listed = api_items(a.opsx_root, a.state, repos, reported, tally)
+        got, api_listed, api_failed = api_items(a.opsx_root, a.state, repos, reported, tally)
         items += got
 
     seen: set[str] = set()
@@ -514,7 +526,7 @@ def main() -> int:
             tally.unchanged += 1
     for kind, got in listed.items():
         mark_closed(a.opsx_root, kind, index, seen, got, tally)
-    mark_api_closed(a.opsx_root, a.state, index, seen, api_listed, tally)
+    mark_api_closed(a.opsx_root, a.state, index, seen | api_failed, api_listed, tally)
 
     # 一次同步一列，source 是 sync；collect 只認 sync 那列
     p = log_sync_row(a.opsx_root, a.state, "sync", tally.created, tally.summary())

@@ -1,15 +1,18 @@
 """HTTP issue 平台來源：讀 sources.toml 的 [[api]] 表，一張表一個平台，欄位名與路徑都在設定，程式不認得任何平台。
 
     api.py list <sources.toml>                       每張表、每個 project 照 cursor 拉完列表，印 item 行；表撈完印 {"listed": name, "statuses": […]}
-    api.py state <sources.toml> <name> <project> <id>  GET 單張，印它的 status 原值；失敗寫 stderr、退出 1
+    api.py state <sources.toml> <name> <project> <id>  GET 單張，印它的 status 原值；單張回 404 退出 4；其他失敗寫 stderr、退出 1
 
-只留 assignees 含 assignee、status 在 statuses 的 issue；每張再 GET 單張取留言，接在內文後面一則一行。
-設定或回應不對印 {"error", "name"} 一行、跳過那張表，其他表照跑。key 只放在 Authorization header，不進 URL 與任何輸出。
+只留 assignees 含 assignee、status 在 statuses 的 issue；每張再 GET 單張取留言，接在內文後面一則一行。source 鍵是 <name>:<project>:<顯示編號>。
+設定、列表或分頁不對印 {"error", "name"} 一行、跳過那張表，其他表照跑；只有某一張 issue 的單張 GET 或欄位不對時，
+印 {"error", "name", "source"} 一行、跳過那一張，同表其他 issue 照印。key 只放在 Authorization header，不進 URL 與任何輸出。
 沒有 [[api]] 就什麼都不印。specs/api-source。
 """
 from __future__ import annotations
 
+import http.client
 import json
+import os
 import re
 import sys
 import tomllib
@@ -30,6 +33,13 @@ USER_AGENT = "opsx-sync"
 
 class ApiError(Exception):
     pass
+
+
+class NotFound(ApiError):
+    pass
+
+
+GONE = 4
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -54,8 +64,13 @@ def check(table: dict) -> None:
     for key in ("projects", "statuses"):
         if not all(isinstance(v, str) for v in table[key]):
             raise ApiError("%s 要是字串陣列，現在是：%r" % (key, table[key]))
-    if "path" in table and not isinstance(table["path"], str):
-        raise ApiError("path 要是字串，現在是：%r" % (table["path"],))
+    if not table["base_url"].startswith(("http://", "https://")):
+        raise ApiError("base_url 要以 http:// 或 https:// 開頭，現在是：%r" % table["base_url"])
+    if table["limit"] < 1:
+        raise ApiError("limit 至少要 1，現在是：%r" % table["limit"])
+    # sync 從哪個目錄跑都要對到同一個 repo
+    if "path" in table and not (isinstance(table["path"], str) and os.path.isabs(table["path"])):
+        raise ApiError("path 要是絕對路徑，現在是：%r" % (table["path"],))
     for key in FIELDS:
         if not isinstance(table["fields"].get(key), str):
             raise ApiError("fields.%s 要是字串，現在是：%r" % (key, table["fields"].get(key)))
@@ -74,6 +89,9 @@ def read_token(table: dict) -> str:
         raise ApiError("token_file %s 讀不了：%s" % (table["token_file"], e.strerror)) from e
     if not token:
         raise ApiError("token_file %s 是空的" % table["token_file"])
+    # 放進 header 前就擋：urllib 對含換行的 header 拋的 ValueError 會帶出整個 key
+    if any(c.isspace() or not c.isprintable() for c in token):
+        raise ApiError("token_file %s 的內容中間有空白、換行或控制字元，要只有 key 一行" % table["token_file"])
     return token
 
 
@@ -84,15 +102,15 @@ def get(url: str, token: str):
         with OPENER.open(req, timeout=60) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
-        # 上游把 header 回顯在錯誤頁上也不能讓 key 進 sync.log
-        body = e.read().decode("utf-8", "replace")[:200].replace(token, "<key>")
-        raise ApiError("GET %s 回 HTTP %d：%s" % (url, e.code, body)) from e
-    except OSError as e:
+        # 上游把 header 回顯在錯誤頁上也不能讓 key 進 sync.log；先遮再截，截斷點落在 key 中間也遮得到
+        body = e.read().decode("utf-8", "replace").replace(token, "<key>")[:200]
+        raise (NotFound if e.code == 404 else ApiError)("GET %s 回 HTTP %d：%s" % (url, e.code, body)) from e
+    except (OSError, http.client.HTTPException) as e:
         raise ApiError("GET %s 失敗：%s" % (url, getattr(e, "reason", e))) from e
     try:
         return json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        raise ApiError("GET %s 回的不是 JSON：%s" % (url, raw[:200].decode("utf-8", "replace").replace(token, "<key>"))) from e
+        raise ApiError("GET %s 回的不是 JSON：%s" % (url, raw.decode("utf-8", "replace").replace(token, "<key>")[:200])) from e
 
 
 def pick(obj, field: str, kinds: tuple, url: str):
@@ -120,10 +138,9 @@ def comment_line(c, f: dict, url: str) -> str:
     return "%s · %s：%s" % (author, when, " ".join(text.split()))
 
 
-def item(table: dict, project: str, issue: dict, token: str, url: str) -> dict:
+def item(table: dict, project: str, issue: dict, key: str, token: str, url: str) -> dict:
     f = table["fields"]
     issue_id = pick(issue, f["id"], (str, int), url)
-    key = str(pick(issue, f["key"], (str, int), url))
     detail_url = issue_url(table, project, issue_id)
     comments = pick(get(detail_url, token), f["comments"], (list,), detail_url)
     # 沒有內文的 issue 平台回 null
@@ -131,13 +148,17 @@ def item(table: dict, project: str, issue: dict, token: str, url: str) -> dict:
     lines = [comment_line(c, f, detail_url) for c in comments]
     updated = pick(issue, f["updated"], (str,), url)
     return {
-        "source": "%s:%s" % (table["name"], key), "slug": slug_for(table["name"], key),
+        "source": source_key(table, project, key), "slug": slug_for(table["name"], "%s-%s" % (project, key)),
         "title": " ".join(pick(issue, f["title"], (str,), url).split()),
         "body": "\n\n".join(filter(None, (body.strip(), "\n".join(lines)))),
         "path": table.get("path"), "type": "功能", "updated_at": updated,
-        "evidence": "- %s:%s · %s" % (table["name"], key, detail_url),
+        "evidence": "- %s · %s" % (source_key(table, project, key), detail_url),
         "extra": {"upstream_updated": updated, "upstream_project": project, "upstream_id": issue_id},
     }
+
+
+def source_key(table: dict, project: str, key: str) -> str:
+    return "%s:%s:%s" % (table["name"], project, key)
 
 
 def table_items(table: dict, token: str) -> list[dict]:
@@ -145,7 +166,7 @@ def table_items(table: dict, token: str) -> list[dict]:
     out = []
     for project in table["projects"]:
         base = table["base_url"].rstrip("/") + table["list_path"].format(project=urllib.parse.quote(project, safe=""))
-        cursor = None
+        cursor, used = None, set()
         while True:
             query = {"limit": table["limit"]}
             if cursor is not None:
@@ -155,10 +176,20 @@ def table_items(table: dict, token: str) -> list[dict]:
             for issue in pick(page, f["items"], (list,), url):
                 if (table["assignee"] in pick(issue, f["assignees"], (list,), url)
                         and pick(issue, f["status"], (str,), url) in table["statuses"]):
-                    out.append(item(table, project, issue, token, url))
+                    key = str(pick(issue, f["key"], (str, int), url))
+                    try:
+                        out.append(item(table, project, issue, key, token, url))
+                    except ApiError as e:
+                        out.append({"error": str(e), "name": table["name"], "source": source_key(table, project, key)})
+            # 沒有這個欄位、null、空字串都是最後一頁
             cursor = page.get(f["next_cursor"])
-            if cursor is None:
+            if cursor is None or cursor == "":
                 break
+            if not isinstance(cursor, str):
+                raise ApiError("GET %s 的 %s 不是字串：%r" % (url, f["next_cursor"], cursor))
+            if cursor in used:
+                raise ApiError("GET %s 的 %s 回了用過的 cursor %r，停止分頁" % (url, f["next_cursor"], cursor))
+            used.add(cursor)
     return out
 
 
@@ -180,12 +211,16 @@ def list_all(toml: str) -> None:
     except (tomllib.TOMLDecodeError, ApiError) as e:
         print(json.dumps({"error": "%s：%s" % (toml, e), "name": "sources"}, ensure_ascii=False))
         return
+    names = set()
     for n, table in enumerate(found):
         name = label(table, n)
         try:
             if not isinstance(table, dict):
                 raise ApiError("要是表，現在是：%r" % (table,))
             check(table)
+            if name in names:
+                raise ApiError("name %r 跟前面的 [[api]] 重複" % name)
+            names.add(name)
             rows = table_items(table, read_token(table))
         except ApiError as e:
             print(json.dumps({"error": str(e), "name": name}, ensure_ascii=False))
@@ -203,6 +238,9 @@ def state(toml: str, name: str, project: str, issue_id: str) -> int:
         check(table)
         url = issue_url(table, project, issue_id)
         print(pick(get(url, read_token(table)), table["fields"]["status"], (str,), url))
+    except NotFound as e:
+        print("%s: %s" % (name, e), file=sys.stderr)
+        return GONE
     except (tomllib.TOMLDecodeError, ApiError) as e:
         print("%s: %s" % (name, e), file=sys.stderr)
         return 1
