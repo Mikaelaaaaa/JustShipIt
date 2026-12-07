@@ -112,6 +112,8 @@ assert_fixed 'A map whose `### Review Findings` section is missing, or holds nei
 assert_not_fixed 'a table with a header row and a separator row' "$SK"
 # D16：重產出的要改列照 review 的 must fix 規則送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）
 assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$FX/entry"
+# D20：表已是最新 head、不重產時，沒開卡的要改列也跑 must fix
+assert_fixed 'When the line names the current head and the map'"'"'s `### Review Findings` has a 「要改：違反 design Dn」 row whose 決定 cell does not end with ` · 開卡 <slug>`, do not rebuild either: run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on the existing map' "$FX/entry"
 assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
 
 # --- D9 放行之後步 8 也不重產 ---

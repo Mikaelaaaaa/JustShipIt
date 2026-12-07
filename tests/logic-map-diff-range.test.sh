@@ -101,6 +101,28 @@ assert_eq "$(cd "$R" && opsx map-range own)" "origin/main...HEAD" "dep 的卡已
 mv "$FX/dep-card-aside" "$R/openspec/changes/dep"
 mv "$R/openspec/changes/archive" "$FX/archive-aside"
 
+# --- 被捨棄的依賴不排除（D19）：dep 歸檔且 outcome: declined，它的程式留在 own 的表上 ---
+mkdir -p "$R/openspec/changes/archive/2026-12-01-dep"
+printf 'schema: opsx\noutcome: declined\n' > "$R/openspec/changes/archive/2026-12-01-dep/.openspec.yaml"
+mv "$R/openspec/changes/dep" "$FX/dep-card-aside"
+write_wp dep pending ""
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴被捨棄時 map-range own：$(cat "$FX/err")"
+assert_eq "$out" "origin/main...HEAD" "被捨棄的依賴不排除，範圍照舊含它的程式"
+# 被捨棄的依賴底下還沒合的依賴照樣排除：own → mid（捨棄）→ dep（未合）
+mkdir -p "$R/openspec/changes/archive/2026-12-01-mid"
+printf 'schema: opsx\noutcome: declined\n' > "$R/openspec/changes/archive/2026-12-01-mid/.openspec.yaml"
+mv "$R/openspec/changes/mid" "$FX/mid-card-aside"
+mv "$FX/dep-card-aside" "$R/openspec/changes/dep"
+rm -r "$R/openspec/changes/archive/2026-12-01-dep"
+write_wp mid pending dep
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "own → mid（捨棄）→ dep（未合）：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "mid.txt
+own.txt" "被捨棄的 mid 留在表上，它底下未合的 dep 照樣排除"
+mv "$FX/mid-card-aside" "$R/openspec/changes/mid"
+mv "$R/openspec/changes/archive" "$FX/archive-aside-2"
+
 # --- 有 gitlab remote 時用 gitlab（pr step 1 的主要 remote 規則）---
 g remote add gitlab "$ORIGIN"
 g fetch -q gitlab

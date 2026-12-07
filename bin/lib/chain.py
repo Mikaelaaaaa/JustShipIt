@@ -164,7 +164,8 @@ def cycle_from(top: str, prs: list, features: list, name: str, path: list, done:
 def open_dep_branches(top: str, prs: list, features: list, slug: str) -> list:
     """卡沿 card_deps 遞移走到的還沒合的依賴，回它們 PR 的 branch，照走到的順序、不重複。
     已合或已歸檔的依賴不往下走，跟 dep_cycle 同一條。還沒合的依賴在 workplan 找不到 PR 或 PR 沒寫 branch 就 raise：
-    產表範圍少排掉一支分支，邏輯表就會悄悄多出別人的程式。"""
+    產表範圍少排掉一支分支，邏輯表就會悄悄多出別人的程式。
+    被捨棄的依賴不列：它不會再有自己的 PR，程式要留在疊在它上面的卡的表上；它底下還沒合的依賴照樣往下走。"""
     out, seen = [], set()
     todo = list(card_deps(prs, features, slug))
     while todo:
@@ -173,10 +174,13 @@ def open_dep_branches(top: str, prs: list, features: list, slug: str) -> list:
             continue
         seen.add(d)
         dp = find_pr(prs, d)
+        declined = archived_declined(top, d)
+        if dp is None and declined:
+            continue
         if dp is None or not dp.get("branch"):
             raise ValueError("找不到還沒合的依賴 %s 的分支：workplan 沒有它的 PR 或 PR 沒寫 branch；"
-                             "名稱寫錯或依賴已捨棄時，改 workplan 裡依賴它的 depends-on" % d)
-        if dp["branch"] not in out:
+                             "名稱寫錯時，改 workplan 裡依賴它的 depends-on" % d)
+        if not declined and dp["branch"] not in out:
             out.append(dp["branch"])
         todo += card_deps(prs, features, dp["name"])
     return out
