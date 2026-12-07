@@ -384,10 +384,12 @@ def waiting_of(card, gates, agent_status):
         if gtype == gatetype.APPROVAL:
             # action 不在閘門會查的動作內（含 merge、沒寫）時 answer --grant 一定失敗，授權選項就不要給；
             # MCP 工具名清單只有卡層與 repo 層（mcpgrant），不合格的只留拒絕
+            action_error = None
             try:
                 mcp = mcpgrant.parse(g.get("action") or "")
-            except ValueError:
+            except ValueError as e:
                 mcp = None
+                action_error = "「%s」不是完整的 MCP 工具名 mcp__<server>__<tool>，只能拒絕；請 agent 改寫 action" % e.args[0]
             if g.get("action") in grantactions.ACTIONS:
                 opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"]
             elif mcp and not card["mcp_card"]:
@@ -396,7 +398,7 @@ def waiting_of(card, gates, agent_status):
                 opts = ["這張卡", "這個 repo 永遠", "拒絕"]
             else:
                 opts = ["拒絕"]
-            return {"type": "等待授權", "action": g.get("action"), "options": opts, **base}
+            return {"type": "等待授權", "action": g.get("action"), "action_error": action_error, "options": opts, **base}
         opts = [o.strip() for o in (g.get("選項") or "").split("|") if o.strip()]
         # 兩張以上主 change 的拆法要人看理由：explore 忘了刪的 (Recommended) 或建議都不算建議
         many_mains = g["id"] == gaterule.SPLIT_GATE and g["main_changes"] >= 2

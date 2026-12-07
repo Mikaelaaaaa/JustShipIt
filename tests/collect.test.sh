@@ -624,6 +624,7 @@ gcard t-unk     '## g1\ntype: approval\naction: run-tests\nstatus: open\n問題:
 gcard t-noact   '## g1\ntype: approval\nstatus: open\n問題: 沒寫 action\n'
 gcard t-mcp     '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read, mcp__claude_ai_Claude_Docs__query\nstatus: open\n問題: 讀規格\n'
 gcard t-mcpbad  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs\nstatus: open\n問題: 整台 server\n'
+gcard t-mcpmix  '## g1\ntype: approval\naction: push, mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: 混了 Bash 動作\n'
 gcard t-mcpcx   '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: codex 卡讀規格\n'
 gcard t-mcpia   '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: interactive 卡讀規格\n'
 gcard t-mcprel  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: released 的 codex 卡讀規格\n'
@@ -684,6 +685,12 @@ assert_eq "$(w t-unk type)" 等待授權 "表外 action 仍是授權題"
 # MCP 工具名只給卡層與 repo 層（mcp-grant）；只寫到 server 的不合格，只留拒絕
 assert_eq "$(w t-mcp options)" '["這張卡", "這個 repo 永遠", "拒絕"]' "合格的 MCP action 給兩級授權"
 assert_eq "$(w t-mcpbad options)" '["拒絕"]' "只寫到 server 的 MCP action 只給拒絕"
+# 只給拒絕時看板說出哪個值不合格（D31）；合格的與 Bash 動作沒有這欄
+case "$(w t-mcpbad action_error)" in *'「mcp__claude_ai_Claude_Docs」'*) ;; *) fail "只寫到 server 要說出不合格的值: $(w t-mcpbad action_error)" ;; esac
+assert_eq "$(w t-mcpmix options)" '["拒絕"]' "混了 Bash 動作的 MCP action 只給拒絕"
+case "$(w t-mcpmix action_error)" in *'「push」'*) ;; *) fail "混了 Bash 動作要說出 push: $(w t-mcpmix action_error)" ;; esac
+assert_eq "$(w t-mcp action_error)" null "合格的 MCP action 沒有 action_error"
+assert_eq "$(w t-auth action_error)" null "Bash 動作沒有 action_error"
 # codex 讀不到卡層 MCP 授權，answer 一定拒絕「這張卡」，看板就不給那顆按鈕
 assert_eq "$(w t-mcpcx options)" '["這個 repo 永遠", "拒絕"]' "codex 卡的 MCP gate 不給這張卡"
 # interactive 的 settings 不寫 MCP allow（D13）；released 的 codex 卡 answer 仍認得是 codex（D14）

@@ -40,5 +40,7 @@ WEB="$OPSX_ROOT/herdr-board/web/index.html"
 for opt in '這次' '這張卡' '這個 repo 永遠'; do
   grep -qF "has('${opt}')" "$WEB" || fail "抽屜的授權按鈕要依 options 含「${opt}」才畫"
 done
+# MCP action 格式不對只給拒絕時，抽屜要列出 collect 給的 action_error（mcp-grant D31）
+grep -qF "w.action_error" "$WEB" || fail "抽屜要顯示 waiting.action_error"
 grep -qF "w.action==='merge'" "$WEB" && fail "抽屜不該再用 action==='merge' 決定按鈕，改看 options"
 echo ok

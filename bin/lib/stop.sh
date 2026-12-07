@@ -31,6 +31,14 @@ opsx_stop() {
     else say "stop: 送不到 ${name}，$slug 照樣標 stopped；它的 subagent 可能還在跑，到 pane $pane 看"; fi
   else
     if [ -n "$pid" ]; then
+      # 停了的卡不用 relaunch；先清記號，被 kill 的 drive 才不會把它當成人停 drive 開 gate
+      OPSX_KEY="$repo/$slug" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+def put(d):
+    d[os.environ["OPSX_KEY"]].pop("relaunch_pending", None)
+jsonfile.update(sys.argv[1], put)
+PY
       local state=0; drive_pid_state "$pid" "$repo" "$slug" || state=$?
       case "$state" in
         0) kill "$pid" 2>/dev/null || true; say "stop: drive pid $pid 已 kill" ;;

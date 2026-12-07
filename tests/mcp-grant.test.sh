@@ -165,6 +165,54 @@ out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; [ $? -ne 0 ] || fail 
 case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要帶 relaunch 失敗的原因: $out" ;; esac
 assert_eq "$(pending)" NONE "別的原因失敗不記待 relaunch"
 
+# --- drive 補 relaunch（D11、D20）：跑的是自己這份 opsx，不是 PATH 上的（D29） ---
+set_pending() { python3 -I -c 'import json,sys
+p=sys.argv[1]; d=json.load(open(p)); d["opsx-workflow/c"]["relaunch_pending"]="2026-12-07T17:00:00+08:00"; json.dump(d,open(p,"w"))' "$J"; }
+drive_pid_of() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["opsx-workflow/c"].get("drive_pid"))' "$J"; }
+mkdir -p "$FX/badbin"; printf '#!/usr/bin/env bash\necho "opsx: PATH 上的舊版" >&2\nexit 1\n' > "$FX/badbin/opsx"; chmod +x "$FX/badbin/opsx"
+DLOG="$OPSX_STATE_DIR/drive-opsx-workflow-c.log"
+fresh g1 "$READ"; pane_status idle; set_pending; rm -f "$DLOG"
+out="$(PATH="$FX/badbin:$PATH" OPSX_DRIVE_MAX=1 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c 2>&1)"; assert_eq "$?" 0 "drive 補 relaunch: $out"
+assert_eq "$(starts)" 1 "PATH 上的 opsx 壞了也照樣 relaunch：$out"
+assert_eq "$(pending)" NONE "relaunch 成功清掉 relaunch_pending"
+assert_not_grep '^## relaunch-failed' "$C/gates.md"
+# relaunch 在背景起的新 drive（OPSX_DRIVE_MAX=1）跑完一輪才往下，免得它寫進後面測試的假 herdr log
+n=0; until [ -s "$DLOG" ] && [ "$(drive_pid_of)" = None ]; do [ "$n" -lt 100 ] || fail "背景 drive 沒結束：$(cat "$DLOG" 2>/dev/null)"; sleep 0.1; n=$((n + 1)); done
+# relaunch 失敗（pane 還在 working）：清記號，寫 relaunch-failed gate 附錯誤原文與指令
+fresh g1 "$READ"; pane_status working; set_pending
+out="$(OPSX_DRIVE_MAX=1 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c 2>&1)"; assert_eq "$?" 0 "drive 補 relaunch 失敗: $out"
+assert_eq "$(pending)" NONE "relaunch 失敗也清掉 relaunch_pending"
+assert_grep '^## relaunch-failed-1$' "$C/gates.md"
+assert_grep '只對 idle、blocked 或 done 動手' "$C/gates.md"
+assert_grep "opsx relaunch c --repo $R" "$C/gates.md"
+
+# --- drive 被人手動停（D30）：有待 relaunch 就清記號、開 relaunch-failed gate；沒有就不寫 ---
+printf 'touch "%s/waiting"; n=0; while [ ! -e "%s/release" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done\n' "$FX" "$FX" > "$FX/hold.sh"
+stop_drive() { # 起 drive、等它卡在 herdr agent wait，送 TERM；回 drive 的退出碼
+  rm -f "$FX/waiting" "$FX/release"
+  OPSX_TEST_ON_WAIT="$FX/hold.sh" OPSX_DRIVE_MAX=3 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c > "$FX/drive.out" 2>&1 & local dp=$!
+  local n=0; until [ -e "$FX/waiting" ]; do [ "$n" -lt 100 ] || fail "drive 沒走到 agent wait：$(cat "$FX/drive.out")"; sleep 0.1; n=$((n + 1)); done
+  kill -TERM "$dp"; local rc=0; wait "$dp" || rc=$?; touch "$FX/release"; return "$rc"
+}
+fresh g1 "$READ"; pane_status working; set_pending
+stop_drive; assert_eq "$?" 143 "TERM 結束：$(cat "$FX/drive.out")"
+assert_eq "$(pending)" NONE "手動停的 drive 要清掉 relaunch_pending"
+assert_grep '^## relaunch-failed-1$' "$C/gates.md"
+assert_grep '^status: open$' "$C/gates.md"
+assert_grep '手動停' "$C/gates.md"
+assert_grep "opsx relaunch c --repo $R" "$C/gates.md"
+fresh g1 "$READ"
+stop_drive; assert_eq "$?" 143 "沒有待 relaunch 的 TERM：$(cat "$FX/drive.out")"
+assert_not_grep '^## relaunch-failed' "$C/gates.md"
+# 板上的「停止」也是 TERM，但卡停了就不用 relaunch：opsx stop 先清記號再 kill，drive 不開 gate
+fresh g1 "$READ"; pane_status working; set_pending; rm -f "$FX/waiting" "$FX/release"
+OPSX_TEST_ON_WAIT="$FX/hold.sh" OPSX_DRIVE_MAX=3 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c > "$FX/drive.out" 2>&1 & DP=$!
+n=0; until [ -e "$FX/waiting" ]; do [ "$n" -lt 100 ] || fail "drive 沒走到 agent wait：$(cat "$FX/drive.out")"; sleep 0.1; n=$((n + 1)); done
+out="$(opsx stop c 2>&1)"; assert_eq "$?" 0 "opsx stop: $out"
+wait "$DP"; touch "$FX/release"
+assert_eq "$(pending)" NONE "stop 要清掉 relaunch_pending"
+assert_not_grep '^## relaunch-failed' "$C/gates.md"
+
 # --- 沒派出不 relaunch，grants.toml 照寫 ---
 fresh g1 "$READ"; printf '{}' > "$J"
 out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "沒派出的 repo 層: $out"
