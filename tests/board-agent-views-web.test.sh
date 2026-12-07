@@ -115,14 +115,18 @@ assert.ok(/sidebarToggleClick\(e\)\)return;\s*if\(agentViewClick\(e\)\)return;/.
 // Scenario 收起成窄邊：寬螢幕收起時側欄縮成窄邊，藏「Agent」字樣與三個視圖按鈕，只留收合鈕；版面仍左右並排，#view 往左補滿；側欄裡沒有精靈
 assert.ok(/<span class="sb-title">Agent<\/span><button type="button" class="sb-toggle" data-sidebar-toggle aria-expanded="true" aria-label="[^"]+"/.test(asideHtml), '頂列是「Agent」字樣，收合鈕貼在右邊邊緣：' + asideHtml);
 const wide = (html.match(/@media \(min-width:901px\)\{([^\n]*)\}\n/) || [])[1] || '';
-assert.ok(wide.includes('.agent-sidebar.is-collapsed{width:36px}'), '收起時縮成窄邊：' + wide);
+// 收起時是一條細細的白色直條，整條就是展開鈕
+assert.ok(wide.includes('.agent-sidebar.is-collapsed{width:12px;padding:0;background:var(--panel)}'), '收起時縮成白色細條：' + wide);
+assert.ok(wide.includes('.agent-sidebar.is-collapsed .sb-head,.agent-sidebar.is-collapsed .sb-toggle{width:100%;height:100%;border-radius:0}'), '收起時整條都能按、按鈕沒有圓角：' + wide);
 // 側欄是左緣一條，不是卡片：滿高、黏在頂列下、只留右邊分隔線，沒有四邊框、圓角或白底
 const rail = (wide.match(/\.agent-sidebar\{([^}]*)\}/) || [])[1] || '';
 for (const want of ['position:sticky', 'top:var(--topbar-h,52px)', 'height:calc(100vh - var(--topbar-h,52px))', 'border-right:1px solid var(--line)', 'calc(-1*max(16px,env(safe-area-inset-left,0px)))']) {
   assert.ok(rail.includes(want), `寬螢幕側欄要有 ${want}：` + rail);
 }
 const sidebarRules = [...html.matchAll(/\.agent-sidebar(?:\.is-collapsed)?\{([^}]*)\}/g)].map(m => m[1]).join(';');
-assert.ok(!/border:|border-radius|background:var\(--panel\)/.test(sidebarRules), '側欄沒有四邊框、圓角或白底卡片：' + sidebarRules);
+assert.ok(!/border:|border-radius/.test(sidebarRules), '側欄沒有四邊框或圓角：' + sidebarRules);
+const openRules = [...html.matchAll(/\.agent-sidebar\{([^}]*)\}/g)].map(m => m[1]).join(';');
+assert.ok(!/background:var\(--panel\)/.test(openRules), '展開時背景跟頁面一樣，不是白底卡片：' + openRules);
 assert.ok(/setProperty\('--topbar-h',/.test(html), '頂列高度寫進 --topbar-h，側欄貼在頂列下方');
 assert.ok(wide.includes('.agent-sidebar.is-collapsed nav,.agent-sidebar.is-collapsed .sb-title{display:none}'), '收起時藏字樣與三個視圖按鈕：' + wide);
 assert.ok(!/board-layout[^{]*\{[^}]*display:block/.test(wide), '收起時版面不改上下排、不另占一列：' + wide);
