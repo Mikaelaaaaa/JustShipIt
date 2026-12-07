@@ -126,7 +126,7 @@ out="$(at "$BROKEN" 'git ci -m x')"; assert_eq "$(decision "$out")" deny "讀不
 reason "$out" | grep -qiF 'alias' || fail "訊息要寫明讀別名失敗: $(reason "$out")"
 grep -qF 'cannot read git aliases' "$FX/hook.err" || fail "擋下的原因要是讀別名失敗: $(cat "$FX/hook.err")"
 # 要讀別名的目錄在 hook 執行時還不存在：照擋，理由點名目錄並建議拆指令（D18）
-out="$(at "$FEAT" 'git clone u newx && cd newx && git lfs pull')"; assert_eq "$(decision "$out")" deny "還不存在的目錄要擋: $(reason "$out")"
+out="$(at "$FEAT" 'git clone u newx && cd ./newx && git lfs pull')"; assert_eq "$(decision "$out")" deny "還不存在的目錄要擋: $(reason "$out")"
 reason "$out" | grep -qF "$FEAT/newx" || fail "理由要點名目錄: $(reason "$out")"
 reason "$out" | grep -qF 'does not exist' || fail "理由要說目錄不存在: $(reason "$out")"
 reason "$out" | grep -qF 'own command' || fail "理由要建議拆指令: $(reason "$out")"
