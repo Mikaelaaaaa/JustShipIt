@@ -204,6 +204,20 @@ assert_grep "opsx relaunch c --repo $R" "$C/gates.md"
 fresh g1 "$READ"
 stop_drive; assert_eq "$?" 143 "沒有待 relaunch 的 TERM：$(cat "$FX/drive.out")"
 assert_not_grep '^## relaunch-failed' "$C/gates.md"
+# relaunching_at 超過十分鐘是被強制終止的 relaunch 留下的殘留（D33）：照常清記號、開 gate；十分鐘內算 relaunch 進行中，不動
+set_relaunching() { # <幾分鐘前>
+  python3 -I -c 'import datetime,json,sys
+p=sys.argv[1]; d=json.load(open(p))
+d["opsx-workflow/c"]["relaunching_at"]=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(minutes=int(sys.argv[2]))).isoformat(timespec="seconds")
+json.dump(d,open(p,"w"))' "$J" "$1"; }
+fresh g1 "$READ"; pane_status working; set_pending; set_relaunching 20
+stop_drive; assert_eq "$?" 143 "殘留標記的 TERM：$(cat "$FX/drive.out")"
+assert_eq "$(pending)" NONE "relaunching_at 是 20 分鐘前要清掉 relaunch_pending"
+assert_grep '^## relaunch-failed-1$' "$C/gates.md"
+fresh g1 "$READ"; pane_status working; set_pending; set_relaunching 1
+stop_drive; assert_eq "$?" 143 "relaunch 進行中的 TERM：$(cat "$FX/drive.out")"
+[ "$(pending)" != NONE ] || fail "relaunch 進行中（1 分鐘前）不清 relaunch_pending"
+assert_not_grep '^## relaunch-failed' "$C/gates.md"
 # 板上的「停止」也是 TERM，但卡停了就不用 relaunch：opsx stop 先清記號再 kill，drive 不開 gate
 fresh g1 "$READ"; pane_status working; set_pending; rm -f "$FX/waiting" "$FX/release"
 OPSX_TEST_ON_WAIT="$FX/hold.sh" OPSX_DRIVE_MAX=3 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c > "$FX/drive.out" 2>&1 & DP=$!

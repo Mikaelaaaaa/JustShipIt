@@ -398,16 +398,21 @@ def put(d):
 jsonfile.update(sys.argv[1], put)
 PY
 }
-# relaunch 會先標 relaunching_at 再 kill drive，那時新 pane 馬上就讀到新的 allow，不要 gate
+# relaunch 會先標 relaunching_at 再 kill drive，那時新 pane 馬上就讀到新的 allow，不要 gate。
+# 十分鐘以上的標記是被強制終止的 relaunch 留下的殘留，跟 relaunch_mark set 同一條界線
 drive_pending_to_gate() { # <repo> <slug> <card dir> <top>
   local popped
   popped="$(OPSX_KEY="$1/$2" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
-import os, sys
+import datetime, os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 hit = []
+def relaunching(card):
+    at = card.get("relaunching_at")
+    if not at: return False
+    return datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(at) < datetime.timedelta(minutes=10)
 def put(d):
     card = d.get(os.environ["OPSX_KEY"])
-    if card is None or card.get("mode") == "stopped" or card.get("relaunching_at"): return
+    if card is None or card.get("mode") == "stopped" or relaunching(card): return
     if card.pop("relaunch_pending", None): hit.append(1)
 jsonfile.update(sys.argv[1], put)
 print("1" if hit else "")
