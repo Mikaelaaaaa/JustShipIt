@@ -12,8 +12,9 @@
                             （欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
                             有 git 環境變數生效（GIT_DIR 等）時目錄印空字串；--git-dir 讀不出字面時目錄與 --git-dir 都印空字串；
                             --work-tree 讀不出字面時印 ?，沒有 --work-tree 時印空字串。
-                            目標目錄從 cwd 起依序疊上前面的 cd、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
-                            追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob 的目錄，算不準就印空字串。
+                            目標目錄從 cwd 起依序疊上前面的 cd、chdir、pushd 與這段自己的 -C；只在 &&、;、換行串起來的簡單指令裡
+                            追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob、不以 /、./、../ 開頭的相對目錄、
+                            兩個參數的 cd 與 pushd ±N，算不準就印空字串。
                             骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
 
 骨架已經把引號內的字串去掉，所以這裡看到的運算子都是真的。
@@ -42,10 +43,13 @@ GIT_TARGETED = ("push", "commit")
 # 生效時 git 讀的 HEAD、index 或 work tree 就不是 -C 算出的那個 repo（跟 hooks/openspec-commit-gate.sh 擋的一致）
 GIT_ENV = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}
 EXPORTERS = ("export", "declare", "typeset")
-CD_FLAGS = re.compile(r"-[PLe@]+|--")
-# 出現在指令裡任何位置都可能換目錄的字；只有段首字面的 cd、pushd 會照著追
-DIR_WORDS = ("cd", "pushd", "popd")
-TRACKED_CD = ("cd", "pushd")
+# bash 的 -P、-L、-e、-@ 與 zsh 的 -q、-s 都不改目標目錄
+CD_FLAGS = re.compile(r"-[PLeqs@]+|--")
+# pushd +N、-N 的目標在目錄堆疊裡，hook 看不到
+STACK_POSITION = re.compile(r"[+-]\d+")
+# 出現在指令裡任何位置都可能換目錄的字；只有段首字面的 cd、chdir（zsh 的 cd）、pushd 會照著追
+DIR_WORDS = ("cd", "chdir", "pushd", "popd")
+TRACKED_CD = ("cd", "chdir", "pushd")
 # 當命令字時執行任意文字，換不換目錄看執行期
 RUNS_TEXT = ("eval", "source", ".")
 # 段開頭的 shell 關鍵字與 builtin：後面接的才是真的命令字
@@ -193,11 +197,18 @@ def resolve_dir(base: str | None, arg: str, physical: bool) -> str | None:
 
 
 def cd_target(base: str | None, args: list[str]) -> str | None:
+    """cd、chdir、pushd 之後的目錄。兩個參數的 cd（PWD 字串替換）、pushd ±N，以及不是 .、..、不以 /、./、../ 開頭的
+    相對目錄（bash 會先找 CDPATH）都要看 hook 讀不到的 shell 狀態，回 None。"""
     physical = False
     while args and CD_FLAGS.fullmatch(args[0]):
         physical = physical or "P" in args[0]
         args = args[1:]
-    return resolve_dir(base, args[0], physical) if args else None
+    if len(args) != 1 or STACK_POSITION.fullmatch(args[0]):
+        return None
+    arg = args[0]
+    if not (os.path.isabs(arg) or arg in (".", "..") or arg.startswith(("./", "../"))):
+        return None
+    return resolve_dir(base, arg, physical)
 
 
 def short_takes_work_tree(token: str) -> tuple[bool, bool]:
@@ -326,7 +337,7 @@ def stripped_tokens(segment: str) -> list[str]:
 
 
 def changes_dir(seg: str) -> bool:
-    """這段可能換目錄：任何位置有整個字就是 cd、pushd、popd 的 token（docs/cd 這種路徑不算），或命令字是 eval、source、.，
+    """這段可能換目錄：任何位置有整個字就是 cd、chdir、pushd、popd 的 token（docs/cd 這種路徑不算），或命令字是 eval、source、.，
     或命令字讀不出來（$x、引號、跳脫）。"""
     tokens = stripped_tokens(seg)
     word = tokens[0] if tokens else ""
