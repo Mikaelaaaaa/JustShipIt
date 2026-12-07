@@ -21,6 +21,11 @@ for f in "$INPUTS" "$STEPS" "$TPL"; do [ -s "$f" ] || fail "section missing: $f"
 # --- 輸入只有三樣，少一樣就停並說哪一樣 ---
 assert_fixed 'If any of the three is missing, stop and say which one' "$INPUTS"
 
+# --- 範圍兩種寫法都收（map-diff-range「logic-map 接受兩種範圍」）：..HEAD 是 opsx map-range 合成基準時給的 ---
+assert_fixed 'a diff range, either `<base>...<head>` or `<base>..<head>`' "$INPUTS"
+assert_fixed 'Use the range exactly as given in every git command' "$INPUTS"
+assert_fixed 'git diff --name-only <range>' "$STEPS"
+
 # --- 禁讀清單四項與理由（只讀程式碼）---
 for k in '`openspec/`' '`report.md`' 'PR descriptions' 'commit messages'; do assert_fixed "$k" "$INPUTS"; done
 assert_fixed 'Reading intent first makes you describe the intent' "$INPUTS"

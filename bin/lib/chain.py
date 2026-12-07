@@ -161,6 +161,26 @@ def cycle_from(top: str, prs: list, features: list, name: str, path: list, done:
     return []
 
 
+def open_dep_branches(top: str, prs: list, features: list, slug: str) -> list:
+    """卡沿 card_deps 遞移走到的還沒合的依賴，回它們 PR 的 branch，照走到的順序、不重複。
+    已合或已歸檔的依賴不往下走，跟 dep_cycle 同一條。還沒合的依賴在 workplan 找不到 PR 或 PR 沒寫 branch 就 raise：
+    產表範圍少排掉一支分支，邏輯表就會悄悄多出別人的程式。"""
+    out, seen = [], set()
+    todo = list(card_deps(prs, features, slug))
+    while todo:
+        d = todo.pop(0)
+        if d in seen or dep_state(top, prs, d) != "open":
+            continue
+        seen.add(d)
+        dp = find_pr(prs, d)
+        if dp is None or not dp.get("branch"):
+            raise ValueError("找不到還沒合的依賴 %s 的分支：workplan 沒有它的 PR 或 PR 沒寫 branch" % d)
+        if dp["branch"] not in out:
+            out.append(dp["branch"])
+        todo += card_deps(prs, features, dp["name"])
+    return out
+
+
 def card_of(top: str, pr: dict, todo: list) -> str:
     """PR 對到的卡：PR 名不是自己底下的 change 名、且 openspec/changes/<PR 名>/ 在，就是主殼；
     否則是舊卡（PR 名可能等於第一個 change 名），取第一個還沒 done 的 change。"""
@@ -570,6 +590,17 @@ if __name__ == "__main__":
             sys.exit("deps: 依賴成環：" + " → ".join(cycle))
         for d in card_deps(prs, features, sys.argv[3]):
             print("%s\t%s" % (d, dep_state(sys.argv[2], prs, d)))
+    elif len(sys.argv) == 4 and sys.argv[1] == "open-dep-branches":
+        wp_path = os.path.join(sys.argv[2], "openspec", "workplan.yaml")
+        features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
+        prs = [pr for f in features for pr in f.get("prs") or []]
+        cycle = dep_cycle(sys.argv[2], prs, features, sys.argv[3])
+        if cycle:
+            sys.exit("map-range: 依賴成環：" + " → ".join(cycle))
+        try:
+            print("\n".join(open_dep_branches(sys.argv[2], prs, features, sys.argv[3])))
+        except ValueError as e:
+            sys.exit("map-range: %s" % e)
     elif len(sys.argv) == 4 and sys.argv[1] == "feature":
         for row in feature_plan(sys.argv[2], sys.argv[3]):
             print("\t".join(row))
@@ -580,4 +611,4 @@ if __name__ == "__main__":
         print(jsonfile.load(sys.argv[2])[os.environ["OPSX_KEY"]].get("mode"))
         jsonfile.update(sys.argv[2], register_fan_out)
     else:
-        sys.exit("用法：chain.py children|unclaimed <top> <repo> <父卡 slug> <dispatch.json> | chain.py feature <top> <feature> | chain.py deps <top> <主> <子> | chain.py card-deps <top> <卡> | chain.py siblings <top> <repo> <worktree> <dispatch.json> | chain.py continue|session|fan-out <dispatch.json>")
+        sys.exit("用法：chain.py children|unclaimed <top> <repo> <父卡 slug> <dispatch.json> | chain.py feature <top> <feature> | chain.py deps <top> <主> <子> | chain.py card-deps <top> <卡> | chain.py open-dep-branches <top> <卡> | chain.py siblings <top> <repo> <worktree> <dispatch.json> | chain.py continue|session|fan-out <dispatch.json>")

@@ -180,7 +180,7 @@ blocks = [b for b in re.findall(r"```\n(.*?)```", text, re.S) if b.lstrip().star
 if len(blocks) != 1:
     sys.exit("找不到以 repo: 開頭的 prompt 區塊")
 lines = [l.strip() for l in blocks[0].strip().splitlines()]
-want = ["repo: ", "range: <remote>/main...HEAD", "output: <map path>", "design: <absolute path of", "Load "]
+want = ["repo: ", "range: <the line `opsx map-range <slug> --repo <main checkout>` printed>", "output: <map path>", "design: <absolute path of", "Load "]
 if len(lines) != 5 or not all(l.startswith(w) for l, w in zip(lines, want)) or "../logic-map/SKILL.md" not in lines[4]:
     sys.exit("prompt：%r" % lines)
 PY
@@ -398,6 +398,11 @@ assert_fixed '### 沒查完' "$STEP5"
 assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
 assert_fixed 'In round 2 every brief also carries a do-not-re-report list: the round 1 report.md'"'"'s Dismissed items and every Consider item marked `· 接受` or `· 開卡 <slug>`, copied verbatim; the reviewer does not report them again. Round 1 has no such list.' "$STEP2"
 [ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
+
+# --- 產表範圍用 opsx map-range（logic-map-findings-format/subs/map-diff-range「review 用算出的範圍產表」）---
+assert_fixed '   range: <the line `opsx map-range <slug> --repo <main checkout>` printed>' "$SK"
+assert_fixed 'When `opsx map-range` exits non-zero, take the failure path of sub-step 3 with `產表失敗：<the first line of its stderr>`; never fall back to `<remote>/main...HEAD`' "$SK"
+assert_not_grep '   range: <remote>/main...HEAD' "$SK"
 
 # --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---
 PROBE='Look with `git ls-files .github` and `ls -a` at the repo root: the grant hook denies any Bash command whose text names `.gitlab-ci.yml` or `.github/workflows`, even a read.'

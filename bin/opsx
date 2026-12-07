@@ -33,6 +33,7 @@ opsx <command> [args]
   relaunch <slug> [--repo]             pane 裡的 claude 丟了啟動參數：/exit 後用 dispatch 同一套參數 --resume 原 session，再送回目前那一站（只對 idle / blocked）
   stop <slug>|@<feature> [--repo] [--by coordinate]  停：kill drive、關 pane、dispatch.json 標 stopped（@<feature> 停 session，成員條目不動）
   deps <slug> [--repo]                 唯讀：卡的每個 workplan 依賴（PR 加 feature 的 depends-on）印一行 <名字><TAB>merged|archived|open
+  map-range <slug> [--repo]            唯讀：產邏輯表的範圍，排除還沒合的依賴分支；沒有未合依賴時印 <remote>/main...HEAD
   overlap <slug> [--repo]              唯讀：卡會動到的檔案跟分支點之後合進本機 <remote>/main 的 commit 比交集，每個有交集的 commit 印 <sha><TAB><標題><TAB><共同檔案>
   release <slug> [--repo]            propose 完放掉 pane：dispatch.json 條目記 released_at（不改 mode、不關 pane），reap 在 idle 時收、收掉後 coordinate 照待指派重派
   reap [--pane <id>] [--dry]           關孤兒 pane：卡已歸檔 / 已拆 / stopped / 放掉，agent 是 idle，pane 上沒有活卡（coordinate 每輪跑；看板「關閉」）

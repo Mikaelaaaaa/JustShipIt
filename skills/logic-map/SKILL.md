@@ -11,7 +11,7 @@ Write in the user's language (Traditional Chinese unless the request is in anoth
 
 ## Inputs
 
-This section is for producing a map. You get a repo path and a diff range (`<base>...<head>`), and an output path. If any of the three is missing, stop and say which one. An optional fourth line, `design: <path>`, names the change's design.md. A missing `design:` line is not a reason to stop.
+This section is for producing a map. You get a repo path and a diff range, either `<base>...<head>` or `<base>..<head>`, and an output path. If any of the three is missing, stop and say which one. Use the range exactly as given in every git command: a two-dot range starts at a base commit built to leave out the code of other PRs this branch is stacked on, and turning it into three dots would bring that code back. An optional fourth line, `design: <path>`, names the change's design.md. A missing `design:` line is not a reason to stop.
 
 Do not read `openspec/`, `report.md`, PR descriptions, or commit messages. They say what the author intended. The map exists to show what the code does, so the user can see where the two differ. Reading intent first makes you describe the intent. The one exception is the file the `design:` line names: read it only in step 6, after every condition table is final.
 
@@ -19,7 +19,7 @@ Besides the changed code, you may read the schema or type definitions a branch d
 
 ## Steps
 
-1. Run `cd <repo>` as its own Bash call; every git command below runs from there. List the changed files: `git diff --name-only <base>...<head>`. Skip tests, fixtures, docs, and lockfiles. Keep source, hooks, scripts, and skill files whose text is executed as instructions.
+1. Run `cd <repo>` as its own Bash call; every git command below runs from there. List the changed files: `git diff --name-only <range>`. Skip tests, fixtures, docs, and lockfiles. Keep source, hooks, scripts, and skill files whose text is executed as instructions.
 2. For each kept file, read the diff, then read every changed function in full. A condition often sits outside the changed lines but decides whether they run.
 3. Group the changes into features. A feature is one behavior someone outside the code would notice ("the commit gate picks the repo from `git -C`"). Number them F01, F02, and so on. One PR usually has one to three.
 4. For each feature, write the two parts below.
