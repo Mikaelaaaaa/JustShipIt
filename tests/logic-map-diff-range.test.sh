@@ -3,7 +3,8 @@
 # 算基準前 fetch 每個未合依賴；依賴分支在 remote 上找不到（fetch 失敗）時非零退出、stdout 空；
 # 合成有衝突時用 merge-tree 寫出的樹當基準，衝突檔留在範圍內。
 # 驗收：openspec/changes/logic-map-findings-format/specs/logic-map-diff-range/spec.md
-#   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「合成失敗不退回」「合成有衝突時衝突檔留在範圍」
+#   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「先 fetch 依賴的最新位置」
+#   「依賴順序不影響範圍」「合成失敗不退回」「依賴名稱在 workplan 找不到 PR 時產表失敗」「合成有衝突時衝突檔留在範圍」
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # 一個 bare repo 當 origin，工作 repo 的 main、dep、mid 都推上去；本分支 own 不推也行，範圍的 HEAD 端是本地
@@ -132,6 +133,29 @@ assert_eq "$rc" 0 "依賴在遠端前進後 map-range own：$(cat "$FX/err")"
 assert_eq "$(files_in "$out")" "own.txt" "依賴在遠端新增的 dep2.txt 不算 own 的改動"
 assert_eq "$(g rev-parse origin/feat/dep/m)" "$(g rev-parse feat/dep/m)" "map-range 把依賴的遠端分支 fetch 到最新"
 
+# --- remote 的 fetch refspec 只含 main：fetch 依賴時寫明 refspec，遠端分支照樣更新 ---
+g switch -q feat/dep/m
+old_dep="$(g rev-parse HEAD)"
+commit_file dep3.txt dep3
+g push -q origin feat/dep/m
+g update-ref refs/remotes/origin/feat/dep/m "$old_dep"
+g config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+g switch -q feat/own/m
+g merge -q --no-edit feat/dep/m
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "fetch refspec 只含 main 時 map-range own：$(cat "$FX/err")"
+assert_eq "$(g rev-parse origin/feat/dep/m)" "$(g rev-parse feat/dep/m)" "refspec 縮窄時依賴的遠端分支仍更新"
+assert_eq "$(files_in "$out")" "own.txt" "依賴在遠端新增的 dep3.txt 不算 own 的改動"
+g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+
+# --- 依賴名稱在 workplan 找不到 PR：產表失敗，訊息寫出名稱與要改 depends-on（D15）---
+write_wp ghost pending ""
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "依賴名稱找不到 PR 要非零退出"
+assert_eq "$out" "" "依賴名稱找不到 PR 時 stdout 要空"
+assert_grep "ghost" "$FX/err"
+assert_grep "depends-on" "$FX/err"
+
 # --- 合成失敗不退回（Scenario Outline，反例）---
 # 情況一：dep 的分支在 origin 上不存在
 write_wp dep pending ""
@@ -149,6 +173,7 @@ g fetch -q origin
 g switch -q main
 g switch -q -c feat/d1/m
 commit_file x.txt d1
+commit_file d1only.txt d1only
 g push -q origin feat/d1/m
 g switch -q main
 commit_file x.txt main
@@ -175,7 +200,45 @@ EOF
 out="$(cd "$R" && opsx map-range own2 2>"$FX/err")"; rc=$?
 assert_eq "$rc" 0 "依賴跟 main 衝突、own2 已手解：$(cat "$FX/err")"
 assert_eq "$(files_in "$out")" "own2.txt
-x.txt" "衝突檔 x.txt 與自己的 own2.txt 在範圍內，main 與依賴的其他檔不在"
+x.txt" "衝突檔 x.txt 與自己的 own2.txt 在範圍內，依賴不衝突的 d1only.txt 與 main 的檔不在"
+
+# --- 依賴順序不影響範圍：d2 疊在 d1 上、merge 過 main 並解了 x.txt 的衝突；own3 疊在 d2 上 ---
+g switch -q -c feat/d2/m feat/d1/m
+g merge -q --no-edit origin/main >/dev/null 2>&1
+printf 'resolved-d2\n' > "$R/x.txt"; g add x.txt; g commit -q --no-edit
+commit_file d2only.txt d2only
+g push -q origin feat/d2/m
+g switch -q -c feat/own3/m
+commit_file own3.txt own3
+g fetch -q origin
+mkdir -p "$R/openspec/changes/d2" "$R/openspec/changes/own3"
+write_wp_d12() { # write_wp_d12 <own3 的 depends-on>
+  cat > "$R/openspec/workplan.yaml" <<EOF
+features:
+  - name: h
+    prs:
+      - name: d1
+        branch: feat/d1/m
+        status: pending
+        depends-on: []
+      - name: d2
+        branch: feat/d2/m
+        status: pending
+        depends-on: [d1]
+      - name: own3
+        branch: feat/own3/m
+        status: pending
+        depends-on: [$1]
+EOF
+}
+write_wp_d12 "d1, d2"
+out="$(cd "$R" && opsx map-range own3 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "depends-on [d1, d2]：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own3.txt" "祖先依賴排前面時，d2 解好的 x.txt 不算 own3 的"
+write_wp_d12 "d2, d1"
+out="$(cd "$R" && opsx map-range own3 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "depends-on [d2, d1]：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own3.txt" "換順序範圍相同"
 
 # 情況二：兩個未合依賴改同一行，合成有衝突。own 分別 merge 了兩支改同一行的分支，衝突在 own 上手解過
 g switch -q main
@@ -185,6 +248,7 @@ g push -q origin feat/c1/m
 g switch -q main
 g switch -q -c feat/c2/m
 commit_file shared.txt c2
+commit_file c2only.txt c2only
 g push -q origin feat/c2/m
 g switch -q -c feat/both/m feat/c1/m
 g merge -q --no-edit feat/c2/m >/dev/null 2>&1
@@ -210,7 +274,7 @@ features:
 EOF
 out="$(cd "$R" && opsx map-range both 2>"$FX/err")"; rc=$?
 assert_eq "$rc" 0 "兩個依賴互相衝突：$(cat "$FX/err")"
-assert_eq "$(files_in "$out")" "shared.txt" "只剩手解過的衝突檔"
+assert_eq "$(files_in "$out")" "shared.txt" "只剩手解過的衝突檔，c2 不衝突的 c2only.txt 不在"
 
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?

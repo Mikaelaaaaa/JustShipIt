@@ -174,7 +174,8 @@ def open_dep_branches(top: str, prs: list, features: list, slug: str) -> list:
         seen.add(d)
         dp = find_pr(prs, d)
         if dp is None or not dp.get("branch"):
-            raise ValueError("找不到還沒合的依賴 %s 的分支：workplan 沒有它的 PR 或 PR 沒寫 branch" % d)
+            raise ValueError("找不到還沒合的依賴 %s 的分支：workplan 沒有它的 PR 或 PR 沒寫 branch；"
+                             "名稱寫錯或依賴已捨棄時，改 workplan 裡依賴它的 depends-on" % d)
         if dp["branch"] not in out:
             out.append(dp["branch"])
         todo += card_deps(prs, features, dp["name"])

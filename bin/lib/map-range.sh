@@ -10,7 +10,8 @@
 # <remote> 跟 pr skill step 1 同一條：有 gitlab remote 用 gitlab，否則 origin。基準 commit 不掛 ref，每次產表重算。
 
 opsx_map-range() {
-  local slug="" top="" remote branches base b ref mb merge_base merged rc tree
+  local slug="" top="" remote branches base b ref mb other keep merge_base merged rc tree
+  local -a mbs=() tips=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) [ $# -ge 2 ] || die "map-range: --repo 要接路徑"; top="$2"; shift 2 ;;
@@ -30,16 +31,29 @@ opsx_map-range() {
   base="$(git merge-base HEAD "$remote/main")" || die "map-range: 找不到 HEAD 跟 $remote/main 的 merge-base"
   while IFS= read -r b; do
     ref="$remote/$b"
-    git fetch -q "$remote" "$b" </dev/null || die "map-range: fetch $ref 失敗（remote 上找不到這個分支，或連不上）"
-    git rev-parse --verify -q "$ref^{commit}" >/dev/null || die "map-range: fetch 之後仍找不到 $ref"
+    # 寫明 refspec：remote 的 fetch 設定只含 main 時，只給分支名不會更新 refs/remotes/<remote>/<b>
+    git fetch -q "$remote" "+refs/heads/$b:refs/remotes/$ref" </dev/null || die "map-range: fetch $ref 失敗（remote 上找不到這個分支，或連不上）"
     mb="$(git merge-base HEAD "$ref")" || die "map-range: 找不到 HEAD 跟 $ref 的 merge-base"
+    mbs+=("$mb")
+  done <<< "$branches"
+  # 只合各條依賴鏈的末端：另一條依賴已經包含的 merge-base 再合一次，會跟末端已解好的衝突重新衝突，結果隨 depends-on 順序不同
+  for mb in "${mbs[@]}"; do
+    keep=1
+    for other in "${mbs[@]}"; do
+      if [ "$other" != "$mb" ] && git merge-base --is-ancestor "$mb" "$other"; then keep=0; break; fi
+    done
+    [ "$keep" = 1 ] || continue
+    case " ${tips[*]-} " in *" $mb "*) continue ;; esac
+    tips+=("$mb")
+  done
+  for mb in "${tips[@]}"; do
     merge_base="$(git merge-base "$base" "$mb")" || die "map-range: 找不到 $base 跟 $mb 的共同祖先"
     # 退出碼 0 是乾淨合併、1 是有衝突，兩種都在第一行印出寫好的樹；其他退出碼才是 merge-tree 自己出錯
     rc=0
     merged="$(git merge-tree --write-tree --no-messages --merge-base="$merge_base" "$base" "$mb")" || rc=$?
-    [ "$rc" -le 1 ] || die "map-range: git merge-tree 失敗（退出碼 $rc，git 要 2.38 以上）"
+    [ "$rc" -le 1 ] || die "map-range: git merge-tree 失敗（退出碼 $rc，--merge-base 要 git 2.40 以上）"
     tree="${merged%%$'\n'*}"
     base="$(git commit-tree "$tree" -p "$base" -p "$mb" -m "opsx map-range base")" || die "map-range: commit-tree 失敗"
-  done <<< "$branches"
+  done
   printf '%s..HEAD\n' "$base"
 }
