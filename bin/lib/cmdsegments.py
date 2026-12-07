@@ -378,18 +378,21 @@ def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
 def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bool,
                   exported: set[str]) -> list[tuple[str, str | None, str | None, set[str], bool, str | None, str]]:
     """依序走過各段，回每個 push／commit 段的 (子命令, 目錄, --git-dir, 生效的 git 環境變數, 會不會從 work tree 收改動, --work-tree, 段)。track 時照段首的 cd、pushd 疊目錄：
-    && 之後的 cd 只對同一條 && 鏈確定，鏈在 ; 或換行斷掉之後，目錄變過就算不準。
+    && 之後的 cd 可能沒執行，只有一種 shell 認得的 cd（chdir、cd -q 等）可能執行了卻失敗，所以從第一個這樣的 cd 起，
+    shell 可能停在之後走過的任何一個目錄。&& 鏈裡照最後一個 cd 算；鏈在 ; 或換行斷掉之後，走過的目錄不只一個就算不準。
     exported 是這條指令開頭就生效的匯出變數；export 段之後的每一段再加上它匯出的。"""
-    found, chain_start, exported = [], None, set(exported)
+    found, visited, exported = [], None, set(exported)
     for before, seg, _ in parts:
-        if chain_start is not None and before in STATEMENT_BREAKS:
-            here, chain_start = (here if here == chain_start else None), None
+        if visited is not None and before in STATEMENT_BREAKS:
+            here, visited = (here if len(visited) == 1 else None), None
         tokens = stripped_tokens(seg)
         exported |= exported_git_env(seg)
         if track and tracked_cd(seg):
-            if (before == "&&" or one_shell_cd(tokens)) and chain_start is None:
-                chain_start = here
+            if visited is None and (before == "&&" or one_shell_cd(tokens)):
+                visited = {here}
             here = cd_target(here, tokens[1:])
+            if visited is not None:
+                visited.add(here)
             continue
         hit = git_target(here, tokens)
         if hit:

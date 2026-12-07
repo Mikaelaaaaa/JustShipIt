@@ -1131,12 +1131,17 @@ for c in "chdir $MR && git push origin HEAD" "cd -q $MR && git push origin HEAD"
 done
 out="$(sdc "$MR" "chdir $FR && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: chdir 換到 feature repo 放行：$(reason "$out")"
 # bash 不認得 chdir、cd -q，也不認 -- 之後的 -q 當旗標：切換失敗時 ; 之後的 push 從 main 推
-for c in "chdir $FR; git push origin HEAD" "cd -q $FR; git push origin HEAD" "cd -- -q $FR; git push origin HEAD"; do
+for c in "chdir $FR; git push origin HEAD" "cd -q $FR; git push origin HEAD" "cd -- -q $FR; git push origin HEAD" \
+  "chdir $FR; chdir $FR; git push origin HEAD"; do
   out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 會在 bash 下切換失敗的 cd（cwd 在 main）: ${c}"
   reason "$out" | grep -q 'which repo' || fail "guard 會在 bash 下切換失敗的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
 done
-out="$(sdc "$FR" "chdir $MR; git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: ; 之後的 chdir 換到 main repo"
-reason "$out" | grep -q 'which repo' || fail "guard: ; 之後的 chdir 的理由要說算不出哪個 repo：$(reason "$out")"
+out="$(sdc "$MR" "chdir $FR; git push origin HEAD")"
+reason "$out" | grep -q 'chdir' || fail "guard: ; 之後的 chdir 被擋的理由要提到 chdir：$(reason "$out")"
+for c in "chdir $MR; git push origin HEAD" "cd -q $MR; git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard: ; 之後只有一種 shell 認得的 cd: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard: ; 之後只有一種 shell 認得的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
 mkdir -p "$FR/sub"
 for c in 'cd sub && git commit -m x' 'chdir sub && git push origin feat' 'cd feat main && git push origin feat' 'pushd +1 && git push origin feat' \
   'pushd -1 && git commit -m x' 'chdir feat main && git commit -m x' 'pushd sub && git commit -m x' 'cd -q sub && git commit -m x'; do

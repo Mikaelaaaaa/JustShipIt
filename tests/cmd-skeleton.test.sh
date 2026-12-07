@@ -138,7 +138,9 @@ printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得�
 
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
 # 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
-gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 2; }
+# 印「子命令 目錄」：只印目錄的話，算不出（空目錄）跟整段消失分不出來
+gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 1,2 | tr '\037' ' '; }
+gitsub() { case "$1" in *"git commit"*) echo commit ;; *) echo push ;; esac; }
 for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/main-repo; git push origin HEAD|' \
   'cd -q /r/main-repo; git push origin HEAD|' $'cd -s /r/main-repo\ngit push origin HEAD|' 'cd -e /r/main-repo; git push origin HEAD|' \
   'cd -P /r/main-repo; git push origin HEAD|/r/main-repo' 'chdir /r/feat-repo; git push origin feat|/r/feat-repo' \
@@ -150,9 +152,12 @@ for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/m
   'cd /r/feat-repo /r/main-repo && git push origin feat|' 'pushd +1 && git push origin feat|' 'pushd -1 && git commit -m x|' \
   'chdir feat main && git commit -m x|' 'pushd sub && git commit -m x|' 'cd -q sub && git commit -m x|' \
   'cd ./sub && git commit -m x|/r/feat-repo/sub' 'cd ../feat-repo && git commit -m x|/r/feat-repo' \
-  'cd ./sub && cd ../ && git commit -m x|/r/feat-repo' 'cd . && git commit -m x|/r/feat-repo' 'cd .. && git commit -m x|/r'; do
-  assert_eq "$(gitdir /r/feat-repo "${row%|*}")" "${row##*|}" "gitdirs（cwd /r/feat-repo）：${row%|*}"
+  'cd ./sub && cd ../ && git commit -m x|/r/feat-repo' 'cd . && git commit -m x|/r/feat-repo' 'cd .. && git commit -m x|/r' \
+  'grep chdir notes.txt && git commit -m x|' 'cd /r/feat-repo && cd /r/main-repo && cd -q /r/feat-repo; git push origin HEAD|' \
+  'cd -e /r/main-repo && cd -q /r/feat-repo; git push origin HEAD|'; do
+  assert_eq "$(gitdir /r/feat-repo "${row%|*}")" "$(gitsub "${row%|*}") ${row##*|}" "gitdirs（cwd /r/feat-repo）：${row%|*}"
 done
-assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo && git push origin feat')" /r/feat-repo "gitdirs：chdir 換到 feature repo"
+assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo && git push origin feat')" "push /r/feat-repo" "gitdirs：chdir 換到 feature repo"
+assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo; chdir /r/feat-repo; git push origin HEAD')" "push " "gitdirs：算不出之後再 chdir，; 之後仍算不出"
 assert_eq "$(gitdir /r/feat-repo 'cd sub && git status')" "" "gitdirs：沒有 push／commit 不印"
 echo "cmd-skeleton ok"
