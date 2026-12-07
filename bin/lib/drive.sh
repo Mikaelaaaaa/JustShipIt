@@ -32,8 +32,9 @@ opsx_drive() {
   # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。
   # 等待都經 drive_bg 背景跑再 wait，trap 才不用等前景子程序結束；結束前把那個子程序一起停掉
   DRIVE_CHILD=""
-  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 143' TERM
-  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 130' INT
+  # 協調者不補人停的 drive，待 relaunch 就沒人做了：交給 gate
+  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 143' TERM
+  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 130' INT
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
   DRIVE_REPO="$repo"
   # 刻意收工時設成原因，drive_unregister 寫進 dispatch.json 的 drive_ended，協調者看到就不補 drive；pane 沒了、跑滿這類沒寫的結束照補
@@ -56,6 +57,22 @@ opsx_drive() {
       if card_archived "$top" "$slug"; then say "drive: $slug 已歸檔，結束"
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
       DRIVE_ENDED="卡目錄不在"; return 0
+    fi
+    # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
+    # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive。
+    # 失敗時重試多半撞同一個錯，所以清掉記號、寫 gate 交人看
+    if drive_relaunch_pending "$repo" "$slug"; then
+      drive_unregister "$repo/$slug"
+      say "drive: $slug 有待 relaunch（准了 MCP 工具），pane 閒下來了，跑 opsx relaunch"
+      local relaunch_out
+      if relaunch_out="$(bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" 2>&1)"; then
+        [ -z "$relaunch_out" ] || say "$relaunch_out"
+      else
+        drive_clear_pending "$repo/$slug"
+        write_relaunch_gate "$d" "$slug" "$top" "relaunch 的輸出：$relaunch_out"
+        say "drive: $slug 的 relaunch 失敗，寫了 gate 等人：$relaunch_out"
+      fi
+      return 0
     fi
     if [ "$(st_open_gates "$d")" -gt 0 ]; then
       say "drive: $slug 有 $(st_open_gates "$d") 個 gate 等人，等板上回覆"
@@ -354,6 +371,60 @@ def put(d):
         if os.environ["OPSX_ENDED"]:
             card["drive_ended"] = os.environ["OPSX_ENDED"]
 jsonfile.update(sys.argv[1], put)
+PY
+}
+# needs: run 不加 by: coordinator：失敗原因要人看過才知道怎麼修，修好才跑得動那行指令
+write_relaunch_gate() { # <card dir> <slug> <top> <證據>
+  local d="$1" slug="$2" top="$3" err="$4" n
+  n=$(( $(grep -cE '^## relaunch-failed-[0-9]+$' "$d/gates.md" 2>/dev/null || true) + 1 ))
+  {
+    printf '\n## relaunch-failed-%s\n' "$n"
+    printf 'type: decision\nneeds: run\nstatus: open\n'
+    printf '問題: 准了 MCP 工具後 drive 沒補上 relaunch，pane 讀不到新的 allow，叫不到那支工具。照證據修好原因後跑建議的指令，再回這題\n'
+    printf '選項: 已修好並跑了 relaunch (Recommended)\n'
+    printf '建議: opsx relaunch %s --repo %s\n' "$slug" "$top"
+    printf '證據: %s\n' "$(printf '%s' "$err" | tr '\n' ' ')"
+    printf '預設: pane 照舊沒有那支工具，drive 不再自己重試\n'
+  } >> "$d/gates.md"
+}
+drive_clear_pending() { # <repo/slug>
+  OPSX_KEY="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+def put(d):
+    card = d.get(os.environ["OPSX_KEY"])
+    if card is not None:
+        card.pop("relaunch_pending", None)
+jsonfile.update(sys.argv[1], put)
+PY
+}
+# relaunch 會先標 relaunching_at 再 kill drive，那時新 pane 馬上就讀到新的 allow，不要 gate。
+# 十分鐘以上的標記是被強制終止的 relaunch 留下的殘留，跟 relaunch_mark set 同一條界線
+drive_pending_to_gate() { # <repo> <slug> <card dir> <top>
+  local popped
+  popped="$(OPSX_KEY="$1/$2" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import datetime, os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+hit = []
+def relaunching(card):
+    at = card.get("relaunching_at")
+    if not at: return False
+    return datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(at) < datetime.timedelta(minutes=10)
+def put(d):
+    card = d.get(os.environ["OPSX_KEY"])
+    if card is None or card.get("mode") == "stopped" or relaunching(card): return
+    if card.pop("relaunch_pending", None): hit.append(1)
+jsonfile.update(sys.argv[1], put)
+print("1" if hit else "")
+PY
+)" || return 0
+  [ -n "$popped" ] || return 0
+  write_relaunch_gate "$3" "$2" "$4" "drive 在補 relaunch 之前被人手動停（Ctrl-C 或 kill），協調者不補人停的 drive"
+}
+drive_relaunch_pending() { # <repo> <slug>
+  OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import json,os,sys
+c=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}; sys.exit(0 if c.get("relaunch_pending") else 1)
 PY
 }
 dispatched() { # <repo> <slug>

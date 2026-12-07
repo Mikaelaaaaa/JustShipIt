@@ -1155,7 +1155,7 @@ function askBox(c){
   else if(w.type==='等待決定')answers=(w.options||[]).map(o=>`<button class="${o===w.recommended?'primary':''}" data-act="answer" data-text="${esc(o)}">${esc(o)}</button>`).join('')+`<input type="text" id="reply" aria-label="回覆" placeholder="或打字回覆，Enter 送出">`;
   else if(w.type==='可以合併')answers=`<button class="primary" data-act="merge">合併</button><a href="${esc(c.mr.url)}" target="_blank" rel="noopener"><button>開啟 MR</button></a>`;
   else answers=`<button class="primary" data-act="pane">開啟 pane</button><button data-act="stop">停止</button><button data-act="dispatch">重新指派</button>`;
-  const kv=[['建議',w.recommended],['證據',w.evidence],['風險',w.risk],['未回覆時',w.default_if_unanswered],['已確認',w.confirmed]].filter(x=>x[1]).map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('');
+  const kv=[['action 不合格',w.action_error],['建議',w.recommended],['證據',w.evidence],['風險',w.risk],['未回覆時',w.default_if_unanswered],['已確認',w.confirmed]].filter(x=>x[1]).map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('');
   if(w.sending)answers=answers.replace(/<(button|input) /g,'<$1 disabled ');
   return `<div class="ask ${w.type==='終端機等待輸入'?'critical':w.type==='可以合併'?'ok':''}${w.sending?' sending':''}" style="margin-bottom:14px"><h3 style="margin:0;font-size:12px;color:var(--you)">${esc(w.type)} <span class="src">${w.gate_id?'gates.md · '+esc(w.gate_id):w.type==='可以合併'?'glab':'herdr agent list'}</span>${w.sending?'<span class="badge line">送出中</span>':''}</h3><div class="q">${esc(w.question||'')}</div>${kv?`<dl class="kv">${kv}</dl>`:''}<div class="answers">${answers}</div></div>`;
 }
