@@ -57,6 +57,14 @@ opsx_drive() {
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
       DRIVE_ENDED="卡目錄不在"; return 0
     fi
+    # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
+    # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive，失敗時協調者照沒 drive 補一支，下一支再試
+    if drive_relaunch_pending "$repo" "$slug"; then
+      drive_unregister "$repo/$slug"
+      say "drive: $slug 有待 relaunch（准了 MCP 工具），pane 閒下來了，跑 opsx relaunch"
+      opsx relaunch "$slug" --repo "$top" || say "drive: $slug 的 relaunch 失敗，留著 relaunch_pending 等下一支 drive"
+      return 0
+    fi
     if [ "$(st_open_gates "$d")" -gt 0 ]; then
       say "drive: $slug 有 $(st_open_gates "$d") 個 gate 等人，等板上回覆"
       if [ -z "$watch" ]; then   # 答案送進 agent 之前記基準指紋，答完驗「重做」有沒有動
@@ -354,6 +362,12 @@ def put(d):
         if os.environ["OPSX_ENDED"]:
             card["drive_ended"] = os.environ["OPSX_ENDED"]
 jsonfile.update(sys.argv[1], put)
+PY
+}
+drive_relaunch_pending() { # <repo> <slug>
+  OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import json,os,sys
+c=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}; sys.exit(0 if c.get("relaunch_pending") else 1)
 PY
 }
 dispatched() { # <repo> <slug>

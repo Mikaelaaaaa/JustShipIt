@@ -4,7 +4,8 @@
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
 # 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
 # claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
-# action 是 MCP 工具名清單（bin/lib/mcpgrant.py）時只收 card 與 repo，codex 卡不收 card；claude 卡准了也 relaunch，讓 allow 帶上那些工具。
+# action 是 MCP 工具名清單（bin/lib/mcpgrant.py）時只收 card 與 repo，codex 卡不收 card；autopilot 的 claude 卡准了也 relaunch，讓 allow 帶上那些工具。
+# pane 還在工作、relaunch 被拒時在 dispatch.json 記 relaunch_pending，由 drive 在 pane 閒下來時補 relaunch。
 # --sub：gates.md 與 decisions.tsv 換成 changes/<slug>/subs/<子>/ 的；子 change 跑在主 change 的 session、不在 dispatch.json，
 # 所以授權、派出判斷與送話對象都照主 change，送話一律帶 [<slug>/<子>] 讓 session 轉給對的 subagent。
 # 看板的「回它」按鈕背後就是這支；終端機打也一樣。specs/board-actions/spec.md、要求檔 §3.6 授權三級。
@@ -118,7 +119,13 @@ if grant == "repo":
         g = {}
     except tomllib.TOMLDecodeError as ex:
         fail("answer: grants.toml 壞了：%s" % ex)
-    repos = g.get("repos", {}); repos.setdefault(repo, {}).update(dict.fromkeys(acts, True))
+    repos = g.get("repos", {})
+    # 底下整份重寫會把手寫的 "false"、1 改成 true/false，等於繞過 write_settings 對 MCP 值的檢查
+    for r, t in repos.items():
+        for k, v in t.items():
+            if k.startswith(mcpgrant.PREFIX) and not isinstance(v, bool):
+                fail("answer: grants.toml [repos.\"%s\"] 的 MCP 鍵「%s」值要是 true 或 false，拿到 %r；先改掉再授權" % (r, k, v))
+    repos.setdefault(repo, {}).update(dict.fromkeys(acts, True))
     # 只重寫 [repos."…"] 那些表；第一個 [repos. 之前的註解與別的表原樣留著
     try:
         old = open(gp, encoding="utf-8").read()
@@ -169,21 +176,41 @@ PY
     # pane 已歸子卡，送話會打到子卡的 agent
     say "已寫入，$slug 的 pane 已歸 ${handed#*$'\t'}，沒有送進 agent"
   elif [ "${result%% *}" = dispatched ]; then
-    local relaunch_failed=""
+    local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
+    local relaunch_err="" relaunch_failed="" pending="" note=""
     if [ "$result" = "dispatched relaunch" ]; then
       bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" \
         || die "answer: 授權已寫，但 relaunch 失敗，pane 讀不到新的 sandbox 設定；pane 停下後跑 opsx relaunch $slug --repo $top"
-    elif [ "$result" = "dispatched relaunch mcp" ]; then
-      # agent 開完 gate 會繼續做別的，pane 常還在 working，relaunch 會被拒；答案照送，讓 agent 知道 gate 已答、工具要等重開
-      bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" || relaunch_failed=1
+    elif [ "$result" = "dispatched relaunch mcp" ] && ! relaunch_err="$(bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" 2>&1 >/dev/null)"; then
+      relaunch_failed=1
+      # agent 開完 gate 多半還在工作，relaunch 會被拒：記待 relaunch，drive 等 pane 閒下來再補。代管卡的 pane 沒有 drive，照舊要人手動
+      case "$relaunch_err" in
+        *"只對 idle、blocked 或 done 動手"*) [ -n "$via" ] || pending=1 ;;
+      esac
+      if [ -n "$pending" ]; then
+        answer_mark_pending "$repo/$slug" || die "answer: 授權已寫，但 relaunch 被拒、待 relaunch 也記不進 dispatch.json；pane 停下後跑 opsx relaunch $slug --repo $top"
+        note="（授權已寫；pane 還在工作，這一輪做完停下後 drive 會 relaunch，之後才叫得到那支工具）"
+      else
+        note="（授權已寫，但 pane 還沒 relaunch，讀不到新的 MCP allow；等 opsx relaunch $slug 之後再呼叫那支工具）"
+      fi
     fi
-    local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
     local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
-    local note="${relaunch_failed:+（授權已寫，但 pane 還沒 relaunch，讀不到新的 MCP allow；等 opsx relaunch $slug 之後再呼叫那支工具）}"
     runtime_prompt "$repo/$slug" "$prefix$answer$note" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
-    [ -z "$relaunch_failed" ] || die "answer: 授權已寫、答案已送，但 relaunch 失敗，pane 讀不到新的 MCP allow；pane 停下後跑 opsx relaunch $slug --repo $top"
+    [ -n "$pending" ] || [ -z "$relaunch_failed" ] || die "answer: 授權已寫、答案已送，但 relaunch 失敗，pane 讀不到新的 MCP allow：${relaunch_err}
+修好之後跑 opsx relaunch $slug --repo $top"
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}，已送進 agent"
   else
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}；這張卡沒派出，沒有 agent 可以通知，派出時它會讀 gates.md"
   fi
+}
+
+# drive 看到這個欄位就在 pane 閒下來時 relaunch，relaunch 成功後清掉；看板在那之前把卡放在等待中
+answer_mark_pending() { # <repo/slug>
+  OPSX_KEY="$1" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+def put(d):
+    d[os.environ["OPSX_KEY"]]["relaunch_pending"] = os.environ["OPSX_AT"]
+jsonfile.update(sys.argv[1], put)
+PY
 }

@@ -150,7 +150,8 @@ PY
     esac
     relaunch_fail "$d" "$key" "$pane" "herdr agent start 失敗（第 ${try} 次）：$out"
   done
-
+  # 新 pane 讀的是剛寫的 settings，answer 記下的待 relaunch（MCP 授權）已經補上
+  relaunch_mark "$repo/$slug" clear-pending
   local p
   for p in "${prompts[@]}"; do
     out="$(runtime_prompt "$key" "$p" nowait 2>&1)" || relaunch_fail "$d" "$key" "$pane" "herdr agent prompt「${p}」失敗：$out"
@@ -179,7 +180,7 @@ pane $3 留著沒關，到 pane 手動處理。pane 畫面（最後 20 行）：
 ${screen}"
 }
 
-# <repo/slug、repo/@feature 或 repo/<父卡>> set|clear|unset-drive:<pid>：寫或清 dispatch.json 條目的 relaunching_at；
+# <repo/slug、repo/@feature 或 repo/<父卡>> set|clear|clear-pending|unset-drive:<pid>：寫或清 dispatch.json 條目的 relaunching_at；clear-pending 清 answer 記的 relaunch_pending；
 # set 兼當鎖：十分鐘內已有標記就拒絕（同一個 pane 的兩次 relaunch 會交錯送鍵），更舊的當成被 kill 的 relaunch 留下的殘留。
 # unset-drive 清掉被 kill 的 drive 的 pid（被 kill 的 drive 跑不到自己的 unregister），pid 已經換人就不動
 relaunch_mark() {
@@ -197,6 +198,8 @@ def put(d):
         e["relaunching_at"] = os.environ["OPSX_AT"]
     elif op == "clear":
         e.pop("relaunching_at", None)
+    elif op == "clear-pending":
+        e.pop("relaunch_pending", None)
     elif op.startswith("unset-drive:"):
         if str(e.get("drive_pid")) == op.split(":", 1)[1]:
             e["drive_pid"] = None

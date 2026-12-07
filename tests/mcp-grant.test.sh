@@ -53,7 +53,7 @@ while IFS='|' read -r action bad; do
     fresh g1 "$action"; cp "$C/gates.md" "$FX/before.md"; cp "$GT" "$FX/before.toml"
     out="$(opsx answer c --gate g1 --grant "$how" 允許 2>&1)"; [ $? -ne 0 ] || fail "${action}（${how}）要拒絕"
     case "$out" in *g1*) ;; *) fail "${action}（${how}）訊息要含 gate id: $out" ;; esac
-    case "$out" in *"$bad"*) ;; *) fail "${action}（${how}）訊息要含不合格的值「${bad}」: $out" ;; esac
+    case "$out" in *"裡「${bad}」不是完整"*) ;; *) fail "${action}（${how}）訊息要點名不合格的值「${bad}」: $out" ;; esac
     cmp -s "$C/gates.md" "$FX/before.md" || fail "${action}（${how}）拒絕時 gates.md 不該變"
     cmp -s "$GT" "$FX/before.toml" || fail "${action}（${how}）拒絕時 grants.toml 不該變"
     assert_eq "$(card_grants)" MISSING "${action}（${how}）拒絕時受保護位置不該寫"
@@ -63,7 +63,7 @@ mcp__claude_ai_Claude_Docs|mcp__claude_ai_Claude_Docs
 mcp__claude_ai_Claude_Docs__*|mcp__claude_ai_Claude_Docs__*
 mcp____read|mcp____read
 $READ, push|push
-$READ,|$READ,
+$READ,|
 mcp__a b__read|mcp__a b__read
 ROWS
 
@@ -74,6 +74,12 @@ assert_eq "$(repo_val push)" True "原有的 push 留著"
 assert_eq "$(repo_val "$READ")" True; assert_eq "$(repo_val "$QUERY")" True
 assert_grep '^# 開頭註解' "$GT"
 assert_eq "$(card_grants)" MISSING "repo 層不寫卡層"
+# 手寫的非布林 MCP 值：repo 層重寫 grants.toml 前報錯，不把 "false" 改成 true
+fresh g1 push; UPD=mcp__claude_ai_Claude_Docs__update
+printf '[repos."other"]\n%s = "false"\n\n[repos."opsx-workflow"]\npush = true\n' "$UPD" > "$GT"; cp "$GT" "$FX/before.toml"
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; [ $? -ne 0 ] || fail "grants.toml 有非布林 MCP 值時 repo 層要拒絕: $out"
+case "$out" in *other*"$UPD"*false*) ;; *) fail "訊息要含 repo、鍵與值: $out" ;; esac
+cmp -s "$GT" "$FX/before.toml" || fail "拒絕時 grants.toml 不該變：$(cat "$GT")"
 
 # --- MCP 不給這次 ---
 fresh g1 "$READ"; cp "$C/gates.md" "$FX/before.md"
@@ -114,15 +120,24 @@ for how in card repo; do
   assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
 done
 
-# --- relaunch 被拒（pane 還在 working）：授權照寫、答案照送並提醒要 relaunch，answer 非零退出 ---
+# --- relaunch 被拒（pane 還在 working）：授權照寫、記待 relaunch、答案照送並說 drive 會 relaunch，answer 以 0 退出 ---
+pending() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["opsx-workflow/c"].get("relaunch_pending") or "NONE")' "$J"; }
 fresh g1 "$READ"; pane_status working
-out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; [ $? -ne 0 ] || fail "relaunch 被拒時 answer 要非零退出: $out"
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "relaunch 被拒時 answer 照常結束: $out"
 assert_eq "$(repo_val "$READ")" True "relaunch 被拒前授權已寫"
 grep -q '^status: answered' "$C/gates.md" || fail "relaunch 被拒時 gate 仍是 answered"
 assert_eq "$(starts)" 0 "working 的 pane 沒被重開"
-grep -q '^agent prompt c 允許.*relaunch' "$OPSX_FAKE_LOG" || fail "答案要送進 agent 並提醒要 relaunch：$(cat "$OPSX_FAKE_LOG")"
-case "$out" in *"opsx relaunch c"*) ;; *) fail "訊息要給 relaunch 指令: $out" ;; esac
+grep -q '^agent prompt c 允許.*drive 會 relaunch' "$OPSX_FAKE_LOG" || fail "答案要送進 agent 並說 drive 會 relaunch：$(cat "$OPSX_FAKE_LOG")"
+[ "$(pending)" != NONE ] || fail "dispatch 條目要記 relaunch_pending：$(cat "$J")"
+# pane 閒下來後 relaunch 成功：清掉 relaunch_pending
 pane_status idle
+out="$(opsx relaunch c 2>&1)"; assert_eq "$?" 0 "待 relaunch 的卡 relaunch: $out"
+assert_eq "$(pending)" NONE "relaunch 成功後 relaunch_pending 要清掉"
+# relaunch 因別的原因失敗（grants.toml 有只到 server 的鍵）：非零退出、帶 relaunch 的原因、不記待 relaunch
+fresh g1 "$READ"; printf '[repos."opsx-workflow"]\nmcp__claude_ai_Claude_Docs = true\n' > "$GT"
+out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; [ $? -ne 0 ] || fail "relaunch 寫 settings 失敗時 answer 要非零: $out"
+case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要帶 relaunch 失敗的原因: $out" ;; esac
+assert_eq "$(pending)" NONE "別的原因失敗不記待 relaunch"
 
 # --- 沒派出不 relaunch，grants.toml 照寫 ---
 fresh g1 "$READ"; printf '{}' > "$J"
@@ -164,6 +179,14 @@ printf '{"opsx-workflow/s":{"grants":["mcp__claude_ai_Claude_Docs"]}}' > "$PD/au
 out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "卡層不合格的 MCP 名字要報錯"
 case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要點名卡層不合格的名字: $out" ;; esac
 printf '{}' > "$PD/authz.json"
+# 代管的 pane（feature session、fan-out）：herdr 名是 f 的成員卡，卡層 MCP 授權都進這個 pane 的 allow；別的 pane 的卡不進
+printf '[repos."opsx-workflow"]\npush = true\n' > "$GT"
+printf '{"opsx-workflow/@f":{"mode":"autopilot","agent":"claude"},"opsx-workflow/m":{"via":"@f","herdr_name":"f","mode":"autopilot"},"opsx-workflow/x":{"via":"@f","herdr_name":"f","mode":"stopped"},"opsx-workflow/n":{"via":"@g","herdr_name":"g","mode":"autopilot"}}' > "$J"
+printf '{"opsx-workflow/m":{"grants":["%s"]},"opsx-workflow/x":{"grants":["mcp__x__stopped"]},"opsx-workflow/n":{"grants":["%s"]}}' "$READ" "$QUERY" > "$PD/authz.json"
+SF="$SD/settings/opsx-workflow-f-autopilot.json"
+write_settings "$SF" opsx-workflow "$R/openspec" autopilot f || fail "代管 pane 的 settings 寫不出來"
+assert_eq "$(allow_of "$SF")" "[\"$READ\"]" "成員卡的卡層 MCP 授權進代管 pane 的 allow，停掉的與別的 pane 的不進"
+printf '{}' > "$J"; printf '{}' > "$PD/authz.json"
 # MCP 鍵值不是布林（D10）：報錯並點名鍵與值；false 照舊略過
 printf '[repos."opsx-workflow"]\n%s = "true"\n' "$READ" > "$GT"
 out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "字串 true 要報錯"
