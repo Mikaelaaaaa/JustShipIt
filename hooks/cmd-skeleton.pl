@@ -16,9 +16,9 @@ use constant MAX_DEPTH => 3;
 use constant MAX_BYTES => 32768;
 my $SQ = "'";
 my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+)$/;
-# The word being built is a directory the commit gate reads (after cd or pushd, or the value of git -C, --git-dir,
+# The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
-my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|pushd)(?:\s+-[PLe@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
+my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|chdir|pushd)(?:\s+-[PLeqs@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
 my $EXECUTOR = qr/\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b/;
 # --subshells: the executed parts of strings and heredoc bodies stay wrapped as $(…) instead of being spread out as
 # outer segments, so a cd inside them is not read as a cd of the outer shell (hooks/security-guard.sh, git targets).

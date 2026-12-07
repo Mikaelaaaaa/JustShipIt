@@ -968,9 +968,9 @@ sd() { run_hook security-guard.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 sdc() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
 CTMP="$(mk_repo claude-502/x)"; mk_repo .claude/worktrees/x >/dev/null
 out="$(sd "cd $CTMP && git commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
-out="$(sdc "$FX" 'cd .claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
+out="$(sdc "$FX" 'cd ./.claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
 CWT="$(mk_repo claude-wt)"
-out="$(sdc "$FX" 'cd claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
+out="$(sdc "$FX" 'cd ./claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
 out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
 out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
@@ -1121,6 +1121,37 @@ out="$(sdc "$FR" "git -C x/.. push origin HEAD")"; assert_eq "$(decision "$out")
 rm "$FR/x"
 # R1.3：誘餌的 git 字不能讓真的 push 段漏報
 out="$(sdc "$MR" "git -C $FR push origin feat ; exec -a git git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: exec -a git 後的真 push 段要檢查"
+
+# ---------- security guard：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 擋下 ----------
+# 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
+for c in "chdir $MR && git push origin HEAD" "cd -q $MR && git push origin HEAD" \
+  "chdir -P $MR && git push origin HEAD" "pushd -q $MR && git push origin HEAD" "cd -s $MR && git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard cd 同義寫法: ${c}"
+  reason "$out" | grep -q 'main/master' || fail "guard cd 同義寫法的理由要是 main/master（${c}）：$(reason "$out")"
+done
+out="$(sdc "$MR" "chdir $FR && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: chdir 換到 feature repo 放行：$(reason "$out")"
+# bash 不認得 chdir、cd -q，也不認 -- 之後的 -q 當旗標：切換失敗時 ; 之後的 push 從 main 推
+for c in "chdir $FR; git push origin HEAD" "cd -q $FR; git push origin HEAD" "cd -- -q $FR; git push origin HEAD" \
+  "chdir $FR; chdir $FR; git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 會在 bash 下切換失敗的 cd（cwd 在 main）: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard 會在 bash 下切換失敗的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
+out="$(sdc "$MR" "chdir $FR; git push origin HEAD")"
+reason "$out" | grep -q 'chdir' || fail "guard: ; 之後的 chdir 被擋的理由要提到 chdir：$(reason "$out")"
+for c in "chdir $MR; git push origin HEAD" "cd -q $MR; git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard: ; 之後只有一種 shell 認得的 cd: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard: ; 之後只有一種 shell 認得的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
+mkdir -p "$FR/sub"
+for c in 'cd sub && git commit -m x' 'chdir sub && git push origin feat' 'cd feat main && git push origin feat' 'pushd +1 && git push origin feat' \
+  'pushd -1 && git commit -m x' 'chdir feat main && git commit -m x' 'pushd sub && git commit -m x' 'cd -q sub && git commit -m x'; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 看 shell 狀態的 cd: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard 看 shell 狀態的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+  reason "$out" | grep -qF './' || fail "guard 看 shell 狀態的 cd 的理由要請改寫成 ./ 開頭的路徑（${c}）：$(reason "$out")"
+done
+for c in 'cd ./sub && git commit -m x' 'cd ../feat-repo && git commit -m x' 'cd ./sub && cd ../ && git commit -m x' 'cd sub && git status'; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" allow "guard ./ 或 ../ 開頭的 cd 照舊算: ${c}：$(reason "$out")"
+done
 
 # ---------- stop gate ----------
 STOP_STATE="$OPSX_STATE_DIR/stop-chain"

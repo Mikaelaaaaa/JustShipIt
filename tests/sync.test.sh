@@ -494,19 +494,14 @@ sync_ob >/dev/null 2>&1
 assert_eq "$(logcols | cut -f1,4)" "$(printf '0\t1')"; assert_no_file "$(ob ../outside/o.md)"
 cp "$FX/sources.bak" "$OPSX_STATE_DIR/sources.toml"
 
-# --- [customer] 還沒有同步：要說出來，不能靜默（specs/board-sync「customer 來源尚未支援時明說」）---
-NOTICE='customer 來源尚未支援（on-hold），不會同步'
-customer_rows() { awk -F'\t' '$2=="customer"' "$LOG"; }
-out="$(sync_debt 2>&1)"; assert_eq "$?" 0 "沒有 [customer]: $out"
-case "$out" in *customer*) fail "沒有 [customer] 不該提 customer：$out" ;; esac
-assert_eq "$(customer_rows)" "" "沒有 [customer] 不寫 customer 列"
+# --- [customer] 佔位已拿掉：留著的表不產生任何輸出或 sync.log 列（[[api]] 取代它）---
 printf '\n[customer]\nbase_url = "https://x.example"\ntoken_env = "T"\nlist_endpoint = "/api/reports"\n' >> "$OPSX_STATE_DIR/sources.toml"
+n="$(wc -l < "$LOG" | tr -d ' ')"
 out="$(sync_debt 2>&1)"; assert_eq "$?" 0 "有 [customer] 退出碼照舊: $out"
-case "$out" in *"$NOTICE"*) ;; *) fail "有 [customer] 要印提示（--source debt 也要）：$out" ;; esac
-assert_eq "$(customer_rows | wc -l | tr -d ' ')" 1 "customer 一列"
-assert_eq "$(customer_rows | cut -f3,4)" "$(printf '0\t%s' "$NOTICE")" "customer 列：新卡數 0、文字是提示"
-assert_eq "$(logcols | cut -f4)" 0 "提示不算錯誤"
-assert_eq "$(awk -F'\t' '$2=="sync"' "$LOG" | tail -1 | cut -f4 | grep -c customer)" 0 "sync 列文字不含 customer"
+case "$out" in *customer*) fail "[customer] 不該產生輸出：$out" ;; esac
+assert_eq "$(awk -F'\t' '$2=="customer"' "$LOG")" "" "不寫 customer 列"
+assert_eq "$(awk -F'\t' -v n="$n" 'NR>n && $2!="debt"' "$LOG" | cut -f2)" sync "這次只多一列 sync（加 debt.sh 自己的掃描列）"
+assert_eq "$(logcols | cut -f4)" 0 "[customer] 不算錯誤"
 assert_rc 2 opsx sync --root "$ROOT" --source customer
 cp "$FX/sources.bak" "$OPSX_STATE_DIR/sources.toml"
 
@@ -681,16 +676,14 @@ uf_row "$A29-bb.md" "$A29-bb" "$A29-2.md"
 uf_row "$A32.md $A30-2.md $A30-3.md $A30-4.md $A30-5.md $A30-6.md $A30-7.md $A30-8.md $A30-9.md" "$A32" "$A29-10.md"
 uf_row "" ab ab.md
 
-# --- sources.toml 壞了：讀 customer 時報一行錯、非零退出，不印 traceback；讀得懂時照讀 ---
-CS="$FX/cust-state"; mkdir -p "$CS"; printf 'customer = "acme"\n' > "$CS/sources.toml"
-assert_eq "$(python3 -I -c 'import pathlib, sys; sys.path.insert(0, sys.argv[1] + "/bin/lib"); import sync; print(sync.has_customer(pathlib.Path(sys.argv[2])))' "$OPSX_ROOT" "$CS")" True "讀得懂時照讀 customer"
+# --- sources.toml 壞了：記一筆錯、照寫這次的 sync 列，不印 traceback ---
 cp "$OPSX_STATE_DIR/sources.toml" "$FX/sources.bak"; printf 'customer = [\n' > "$OPSX_STATE_DIR/sources.toml"
 before="$(awk -F'\t' '$2=="sync"' "$LOG" | wc -l | tr -d ' ')"
-opsx sync --root "$ROOT" --source github >/dev/null 2>"$FX/bad-toml.err"; rc=$?
+opsx sync --root "$ROOT" --source github >"$FX/bad-toml.out" 2>"$FX/bad-toml.err"; rc=$?
 cp "$FX/sources.bak" "$OPSX_STATE_DIR/sources.toml"
-assert_eq "$rc" 1 "sources.toml 壞了要退出 1：$(cat "$FX/bad-toml.err")"
-assert_eq "$(awk -F'\t' '$2=="sync"' "$LOG" | wc -l | tr -d ' ')" "$((before + 1))" "sources.toml 壞了也要先寫這次的 sync 列"
-assert_grep 'sources.toml TOML 壞了' "$FX/bad-toml.err"
-assert_not_grep 'Traceback' "$FX/bad-toml.err"
+assert_eq "$rc" 0 "sources.toml 壞了記錯、退出 0：$(cat "$FX/bad-toml.err")"
+assert_eq "$(awk -F'\t' '$2=="sync"' "$LOG" | wc -l | tr -d ' ')" "$((before + 1))" "sources.toml 壞了也要寫這次的 sync 列"
+logcols | cut -f5 | grep -qF 'sources.toml TOML 壞了' || fail "第一個錯誤要說 sources.toml 壞了：$(lastsync)"
+assert_not_grep 'Traceback' "$FX/bad-toml.err"; assert_not_grep 'Traceback' "$FX/bad-toml.out"
 
 echo ok
