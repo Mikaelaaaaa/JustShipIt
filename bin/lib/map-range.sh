@@ -51,7 +51,7 @@ opsx_map-range() {
     # 退出碼 0 是乾淨合併、1 是有衝突，兩種都在第一行印出寫好的樹；其他退出碼才是 merge-tree 自己出錯
     rc=0
     merged="$(git merge-tree --write-tree --no-messages --merge-base="$merge_base" "$base" "$mb")" || rc=$?
-    [ "$rc" -le 1 ] || die "map-range: git merge-tree 失敗（退出碼 $rc，--merge-base 要 git 2.40 以上）"
+    [ "$rc" -le 1 ] || die "map-range: git merge-tree 失敗（退出碼 ${rc}，--merge-base 要 git 2.40 以上）"
     tree="${merged%%$'\n'*}"
     base="$(git commit-tree "$tree" -p "$base" -p "$mb" -m "opsx map-range base")" || die "map-range: commit-tree 失敗"
   done

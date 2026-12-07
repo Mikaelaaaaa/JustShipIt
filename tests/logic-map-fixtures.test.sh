@@ -52,8 +52,9 @@ check_fixture() { # check_fixture <name> <commit>
   assert_eq "$(git -C "$dest" log --format=%s)" "head
 base" "$name 只有 head、base 兩個 commit"
   assert_eq "$(git -C "$dest" status --short)" "" "$name 工作樹要乾淨"
-  git -C "$dest" diff HEAD^ HEAD > "$FX/$name.fixture.diff"
-  git -C "$OPSX_ROOT" diff "$commit^" "$commit" > "$FX/$name.orig.diff"
+  # --full-index：縮寫長度跟 repo 的物件數走，兩邊 index 行才比得起來
+  git -C "$dest" diff --full-index HEAD^ HEAD > "$FX/$name.fixture.diff"
+  git -C "$OPSX_ROOT" diff --full-index "$commit^" "$commit" > "$FX/$name.orig.diff"
   cmp -s "$FX/$name.fixture.diff" "$FX/$name.orig.diff" || fail "$name 的 head 對 base diff 要等於 $commit 的 diff"
   [ -s "$FX/$name.orig.diff" ] || fail "$name 的 diff 是空的"
   # 跟 tests/scenarios.test.sh 同一條規則：路徑含評測字眼的檔（題目自己的測試檔除外）不能留在題目 repo
