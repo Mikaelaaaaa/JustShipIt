@@ -16,7 +16,7 @@ plugin pane open --plugin opsx-board --entrypoint board --placement split --dire
 printf '{"result":{"panes":[{"agent":"codex","pane_id":"w1:p3","tab_id":"w1:t1","workspace_id":"w1"},{"label":"opsx","pane_id":"w1:p7","tab_id":"w1:t1","workspace_id":"w1"}]}}\n' > "$FX/panes.json"
 export OPSX_TEST_PROCESS_INFO="$OPSX_ROOT/tests/fakes/herdr-samples/process-info-board.json"
 : > "$OPSX_FAKE_LOG"
-out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui 已開: $out"
+out="$(HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui 已開: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 pane process-info --pane w1:p7
 plugin pane focus w1:p7" "已有看板 pane：查前景行程後只 focus"
