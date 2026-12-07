@@ -11,9 +11,11 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 PLUGIN = "opsx-workflow"
 OK_STATUS = ("trusted", "managed")
@@ -33,17 +35,28 @@ def send(proc: subprocess.Popen, msg: dict) -> None:
     proc.stdin.flush()
 
 
+def response_field(obj: dict, field: str, expected: type):
+    if field not in obj:
+        raise NoAnswer(f"問不到 codex（回應缺欄位 {field}）")
+    value = obj[field]
+    if not isinstance(value, expected):
+        raise NoAnswer(f"問不到 codex（回應缺欄位 {field}：格式錯誤 {value!r}）")
+    return value
+
+
 def reply(proc: subprocess.Popen, want_id: int) -> dict:
     for line in proc.stdout:
         try:
             msg = json.loads(line)
         except json.JSONDecodeError as e:
             raise NoAnswer("codex app-server 回了不是 JSON 的一行：%s" % line.strip()[:200]) from e
+        if not isinstance(msg, dict):
+            raise NoAnswer(f"問不到 codex（回應缺欄位 result：格式錯誤 {msg!r}）")
         if msg.get("id") != want_id:
             continue
         if "error" in msg:
             raise NoAnswer("codex app-server 回錯誤：%s" % msg["error"])
-        return msg["result"]
+        return response_field(msg, "result", dict)
     raise NoAnswer("codex app-server 沒回答就結束了：%s" % proc.stderr.read().strip()[-500:])
 
 
@@ -60,15 +73,48 @@ def list_hooks(cwd: str) -> list:
         reply(proc, 1)
         send(proc, {"method": "initialized"})
         send(proc, {"id": 2, "method": "hooks/list", "params": {"cwds": [cwd]}})
-        data = reply(proc, 2)["data"]
+        data = response_field(reply(proc, 2), "data", list)
     finally:
         signal.alarm(0)
         proc.kill()
         proc.wait()
-    return [h for entry in data for h in entry["hooks"]]
+    hooks = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            raise NoAnswer(f"問不到 codex（回應缺欄位 hooks：格式錯誤 {entry!r}）")
+        for hook in response_field(entry, "hooks", list):
+            if not isinstance(hook, dict):
+                raise NoAnswer(f"問不到 codex（回應缺欄位 key：格式錯誤 {hook!r}）")
+            response_field(hook, "key", str)
+            response_field(hook, "enabled", bool)
+            response_field(hook, "trustStatus", str)
+            plugin = hook.get("pluginId")
+            if plugin is not None:
+                response_field(hook, "pluginId", str)
+            if plugin and plugin.split("@")[0] == PLUGIN:
+                response_field(hook, "sourcePath", str)
+            hooks.append(hook)
+    return hooks
 
 
-def problems(hooks: list) -> list:
+def plugin_files(root: Path) -> dict:
+    files = {}
+    for name in ("hooks", "bin"):
+        for directory, subdirs, filenames in os.walk(root / name, onerror=raise_walk_error):
+            # Python generates these independently in the checkout and the installed copy.
+            if "__pycache__" in subdirs:
+                subdirs.remove("__pycache__")
+            for filename in filenames:
+                path = Path(directory) / filename
+                files[path.relative_to(root)] = path.read_bytes(), path.stat().st_mode & 0o111
+    return files
+
+
+def raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def problems(hooks: list, root: Path) -> list:
     mine = [h for h in hooks if (h.get("pluginId") or "").split("@")[0] == PLUGIN]
     if not mine:
         return ["codex 沒有載入 %s plugin 的 hook（沒裝或沒啟用）" % PLUGIN]
@@ -78,7 +124,21 @@ def problems(hooks: list) -> list:
             bad.append("%s 被停用" % h["key"])
         elif h["trustStatus"] not in OK_STATUS:
             bad.append("%s 是 %s" % (h["key"], h["trustStatus"]))
-    return bad
+    if bad:
+        return bad
+    sources = {Path(h["sourcePath"]) for h in mine}
+    current = None
+    for source in sorted(sources):
+        if source.is_absolute() and source.parts[-2:] == ("hooks", "hooks.json") and source.is_file():
+            try:
+                if current is None:
+                    current = plugin_files(root)
+                if plugin_files(source.parent.parent) == current:
+                    continue
+            except (OSError, ValueError) as e:
+                return [f"無法比對 codex plugin 副本 {source}：{e}，請重跑 codex plugin add"]
+        return [f"codex plugin 副本 {source} 與目前的 opsx 不一致，請重跑 codex plugin add"]
+    return []
 
 
 def main(cwd: str) -> int:
@@ -87,7 +147,7 @@ def main(cwd: str) -> int:
     except NoAnswer as e:
         print(e)
         return 2
-    bad = problems(hooks)
+    bad = problems(hooks, Path(__file__).resolve().parents[2])
     if bad:
         print("；".join(bad))
         return 3

@@ -139,8 +139,12 @@ python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["Agentory-CS/retry
 
 # --- codex autopilot：opsx hook 要已信任（codex app-server hooks/list 的 trustStatus），否則不開 worktree、不碰 herdr ---
 mkdir -p "$R/openspec/changes/codex-card"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/codex-card/.openspec.yaml"
+CODEX_PLUGIN_COPY="$FX/codex-plugin"
+mkdir "$CODEX_PLUGIN_COPY"
+cp -R "$OPSX_ROOT/hooks" "$CODEX_PLUGIN_COPY/hooks"
+cp -R "$OPSX_ROOT/bin" "$CODEX_PLUGIN_COPY/bin"
 codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled>：寫一份 hooks/list 的 data，另帶一個別的 plugin 的未信任 hook（不該影響判斷）
-  printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","trustStatus":"trusted","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$1" "$2" > "$FX/codex-hooks.json"
+  printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$1" "$2" "$CODEX_PLUGIN_COPY/hooks/hooks.json" > "$FX/codex-hooks.json"
 }
 export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
 refused() { # <label>：拒派要非 0、說要重新信任，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json
@@ -157,7 +161,34 @@ codex_hooks trusted false; refused "opsx hook 被停用"
 printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin"
 # 問不到 codex（PATH 上沒有）不能當成已信任
 out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R")"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
-codex_hooks trusted true; : > "$OPSX_FAKE_LOG"
+codex_hooks trusted true
+printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/hooks/opsx-grant-gate.sh"
+refused "信任的 hook 腳本過期"
+[[ "$out" == *'codex plugin add'* ]] || fail "過期副本要提示重裝: $out"
+cp "$OPSX_ROOT/hooks/opsx-grant-gate.sh" "$CODEX_PLUGIN_COPY/hooks/"
+printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/bin/opsx"
+refused "信任的 bin 腳本過期"
+cp "$OPSX_ROOT/bin/opsx" "$CODEX_PLUGIN_COPY/bin/"
+
+malformed_hooks() { # <field> <jq filter>
+  codex_hooks trusted true
+  jq "$2" "$FX/codex-hooks.json" > "$FX/malformed-hooks.json"
+  mv "$FX/malformed-hooks.json" "$FX/codex-hooks.json"
+  out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"
+  assert_eq "$?" 2 "回應缺欄位 $1: $out"
+  [[ "$out" == *"回應缺欄位 $1"* && "$out" != *Traceback* ]] || fail "要印欄位 $1: $out"
+  refused "回應缺欄位 $1"
+  [[ "$out" == *"回應缺欄位 $1"* ]] || fail "拒派訊息要印欄位 $1: $out"
+}
+OPSX_TEST_CODEX_NO_RESULT=1 malformed_hooks result '.'
+malformed_hooks data 'null'
+malformed_hooks hooks 'del(.[0].hooks)'
+malformed_hooks key 'del(.[0].hooks[0].key)'
+malformed_hooks enabled '.[0].hooks[0].enabled = "true"'
+malformed_hooks trustStatus 'del(.[0].hooks[0].trustStatus)'
+malformed_hooks sourcePath 'del(.[0].hooks[0].sourcePath)'
+codex_hooks trusted true
+: > "$OPSX_FAKE_LOG"
 out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)" || fail "已信任要派得出去: $out"
 wait_drive Agentory-CS codex-card
 assert_grep "^agent start codex-card --kind codex --pane w1:pE -- -a never -s workspace-write --add-dir $R/openspec --add-dir $OPSX_STATE_DIR\$" "$OPSX_FAKE_LOG"
