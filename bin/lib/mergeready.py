@@ -22,6 +22,7 @@ WORKING = "agent 還在改（pane working）"
 WAITING_INPUT = "agent 在終端機等輸入（pane blocked）"
 STALE_MAP = "邏輯表不是 MR 最新 head"
 UNHANDLED_MAP = "邏輯表有沒經過決定的項目沒處理"
+UNHANDLED_FIX = "邏輯表有要改的列沒處理"
 MAP_FORMAT = "邏輯表格式不對，要重產"
 OPEN_REVIEW = "report.md 有留給人決定的項目"
 FULL_SUITE = "全套沒跑完、沒過或不是 MR 最新 head"
@@ -118,7 +119,11 @@ def unhandled_map_items(map_text):
     rows = findings_rows(map_text)
     if rows is None:
         return None
-    return [r for r in rows if not MAP_HANDLED.search(r.strip("|").split("|")[-1].strip())]
+    return [r for r in rows if not MAP_HANDLED.search(decision_cell(r))]
+
+
+def decision_cell(row):
+    return row.strip("|").split("|")[-1].strip()
 
 
 def card_blockers(slug, report, map_text, head_sha):
@@ -131,8 +136,13 @@ def card_blockers(slug, report, map_text, head_sha):
     unhandled = unhandled_map_items(map_text) if map_text is not None else []
     if unhandled is None:
         out.append(MAP_FORMAT)
-    elif unhandled:
-        out.append(UNHANDLED_MAP)
+    else:
+        # 要改的列是程式還要修，跟要問使用者的列分開記，看板與協調者才知道該做哪一件
+        fix = [r for r in unhandled if decision_cell(r).startswith("要改")]
+        if fix:
+            out.append(UNHANDLED_FIX)
+        if len(fix) < len(unhandled):
+            out.append(UNHANDLED_MAP)
     if open_review_items(report):
         out.append(OPEN_REVIEW)
     return out

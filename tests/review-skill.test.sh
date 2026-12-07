@@ -276,7 +276,13 @@ assert_fixed '## 邏輯表' "$STEP5"
 # --- bug 類 ⚠ 交 Agent A 確認；沒確認的進 Dismissed ---
 assert_fixed 'Also confirm every Review Findings row of the logic map whose 決定 is 「要改：違反 design Dn」' "$STEP2"
 assert_fixed 'with the node and 位置 the map subagent'"'"'s final report gives for it' "$STEP2"
-assert_fixed 'A logic-map bug item that Agent A does not confirm goes to Dismissed' "$STEP3"
+assert_fixed 'A logic-map bug item that Agent A does not confirm goes to Dismissed, with Agent A'"'"'s reason, and its row also goes into the Step 4 gate by the **Logic map, undecided** rule: the map and the reviewer disagree, so the user decides.' "$STEP3"
+# --- D16：pr、babysit 重產出的要改列送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）---
+grep -F -- '- **Logic map, must fix.**' "$STEP4" > "$FX/mustfix"; [ -s "$FX/mustfix" ] || fail "Step 4 找不到 Logic map, must fix 段"
+for k in 'When `/opsx-workflow:pr` or babysit rebuilds the map' 'without a ` · 開卡 <slug>` mark' '`## R<k>. review 退回`' '`### 待修（範圍內）`' '`/opsx-workflow:apply <slug>`' \
+  'still lists the row' 'goes into a `logic-map-undecided-r<N>` gate'; do
+  assert_fixed "$k" "$FX/mustfix"
+done
 
 # --- 待決定與「待決定（沒有 design.md）」的列進同一個 gate，選項取自產表回報；要改、程式整理、協調者代決與照 design D 不進
 # （logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「一個 gate 列全部」）---
@@ -284,7 +290,8 @@ grep -F -- '- **Logic map, undecided.**' "$STEP4" > "$FX/undecided"; [ -s "$FX/u
 for k in '`logic-map-undecided-r<N>`' '`type: decision`' 'Recommended' 'not verified' \
   'First scope each Review Findings row whose 決定 is 「待決定」 or 「待決定（沒有 design.md）」' \
   'give each the 2 to 4 options the map subagent'"'"'s final report gives for it' \
-  'A 「要改：違反 design Dn」 row, a `程式整理` mark from the final report, the `協調者代決：design Dn` line and the 照 design D line never go into the gate.'; do
+  'A 「要改：違反 design Dn」 row that Agent A did not confirm goes into the same gate' \
+  'Any other 「要改：違反 design Dn」 row, a `程式整理` mark from the final report, the `協調者代決：design Dn` line and the 照 design D line never go into the gate.'; do
   assert_fixed "$k" "$FX/undecided"
 done
 assert_not_fixed '沒有 design.md，未分類' "$SK"
@@ -326,7 +333,7 @@ for k in '「待決定」 becomes 「待決定 · gate logic-map-undecided-r3」
   '「待決定（沒有 design.md）」 becomes 「待決定（沒有 design.md） · gate logic-map-undecided-r1」'; do
   assert_fixed "$k" "$FX/undecided"
 done
-assert_fixed 'A 「要改：違反 design Dn」 row never gets a ` · gate` mark' "$FX/undecided"
+assert_fixed 'A 「要改：違反 design Dn」 row gets a ` · gate` mark only when it entered the gate because Agent A did not confirm it' "$FX/undecided"
 assert_not_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
 # --- R2.1 改程式的答案也進待修，pr 與 Stop hook 才擋得到；R2.3 群組編號接現有最大的 R ---
 assert_fixed 'list it under `### 待修（範圍內）` in report.md with its task id' "$FX/answered"

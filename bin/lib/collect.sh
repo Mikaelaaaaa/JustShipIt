@@ -362,7 +362,7 @@ def merge_blockers(card, agent_status):
     return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"])
 
 # MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表舊了、格式不對、全套沒過）時才是要人看 report
-REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.STALE_MAP, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
+REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.STALE_MAP, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
 
 # 跟 stage.sh 的 st_gates_file_count 同一條：blocks-from: apply 的 gate 在卡還沒有 tasks.md 時不算等人
 def gates_in_force(gates, d):
@@ -400,7 +400,7 @@ def waiting_of(card, gates, agent_status):
         return {"type": "可以合併", "action": "merge", "gate_id": None, "needs": None, "options": ["合併"], "question": "MR 五條件全綠", "recommended": "合併",
                 "evidence": card["mr"]["url"], "risk": None, "default_if_unanswered": "留在進行中", "confirmed": None, "mode": card["mode"]}
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
-    if blockers and {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP} & set(blockers) and set(blockers) <= REPORT_ONLY and agent_status in ("idle", "done"):
+    if blockers and {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX} & set(blockers) and set(blockers) <= REPORT_ONLY and agent_status in ("idle", "done"):
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
                 "default_if_unanswered": "MR 不合併", "confirmed": None, "mode": card["mode"]}

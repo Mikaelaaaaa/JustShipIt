@@ -104,7 +104,11 @@ assert_eq "$(q "$C" waiting.type)" "report 待你決定" "待決定的列：$C"
 assert_eq "$(q "$C" waiting.question)" "邏輯表有沒經過決定的項目沒處理"
 assert_eq "$(q "$C" waiting.options)" '["開啟 pane"]'
 assert_eq "$(q "$C" section)" 待處理
-for s in no-bug no-nodesign no-gate no-unwritten no-ghost no-midline no-multi no-word no-heading-space; do
+# 要改的列沒開卡：另一個理由，同樣標 report 待你決定（design D17）
+C="$(card "$J" r no-bug)"
+assert_eq "$(q "$C" waiting.type)" "report 待你決定" "要改的列要擋：$C"
+assert_eq "$(q "$C" waiting.question)" "邏輯表有要改的列沒處理" "要改的列另記理由"
+for s in no-nodesign no-gate no-unwritten no-ghost no-midline no-multi no-word no-heading-space; do
   C="$(card "$J" r "$s")"
   assert_eq "$(q "$C" waiting.type)" "report 待你決定" "$s 要擋：$C"
   assert_eq "$(q "$C" waiting.question)" "邏輯表有沒經過決定的項目沒處理" "$s"

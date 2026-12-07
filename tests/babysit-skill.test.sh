@@ -108,7 +108,10 @@ grep -qF 'When the line names the current head but the map'"'"'s `### Review Fin
 grep -qF 'treat such a marked row as unmarked: put it in the new gate and replace the mark at the end of its 決定 cell' "$FX/entry" || fail "入口缺：標到沒效的 gate 時當沒標記、補開 gate 並改標記"
 for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
 # 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
-assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table with a header row and a separator row, is not in the current format: rebuild it the same way, even when the line names the current head.' "$FX/entry"
+assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row (the rule `bin/lib/mergeready.py` applies), is not in the current format: rebuild it the same way, even when the line names the current head.' "$FX/entry"
+assert_not_fixed 'a table with a header row and a separator row' "$SK"
+# D16：重產出的要改列照 review 的 must fix 規則送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）
+assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$FX/entry"
 assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
 
 # --- D9 放行之後步 8 也不重產 ---

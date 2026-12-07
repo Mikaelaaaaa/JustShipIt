@@ -25,22 +25,33 @@ def card(map_text):
 
 
 bad = []
-# 「Review Findings 列擋合併」兩張 Examples 表的每一列
+if mergeready.UNHANDLED_FIX != "邏輯表有要改的列沒處理":
+    bad.append(f"UNHANDLED_FIX 字樣不對：{mergeready.UNHANDLED_FIX!r}")
+MAP_REASONS = (mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX)
+U, F = mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX
+# 「Review Findings 列擋合併」兩張 Examples 表的每一列：決定欄與該記的邏輯表理由
 ROWS = [
-    ("待決定", True),
-    ("要改：違反 design D8", True),
-    ("待決定 · gate logic-map-undecided-r2", True),
-    ("待決定 · 開卡 agent-20261207-1800", False),
-    ("12-07 交給開發 agent，還沒改", True),
-    ("要改：違反 design D8 · 開卡 agent-20261207-1800", False),
-    ("開卡 agent-20261207-1800 是之後的事", True),
+    ("待決定", U),
+    ("要改：違反 design D8", F),
+    ("待決定 · gate logic-map-undecided-r2", U),
+    ("待決定 · 開卡 agent-20261207-1800", None),
+    ("12-07 交給開發 agent，還沒改", U),
+    ("要改：違反 design D8 · 開卡 agent-20261207-1800", None),
+    ("開卡 agent-20261207-1800 是之後的事", U),
 ]
 for decision, want in ROWS:
     got = card(table(decision))
-    if (mergeready.UNHANDLED_MAP in got) != want:
-        bad.append(f"決定 {decision!r}：blockers={got}，應該{'有' if want else '沒有'} UNHANDLED_MAP")
+    have = [r for r in got if r in MAP_REASONS]
+    if have != ([want] if want else []):
+        bad.append(f"決定 {decision!r}：blockers={got}，邏輯表理由應該是 {want!r}")
     if mergeready.MAP_FORMAT in got:
         bad.append(f"決定 {decision!r}：新格式不該報格式錯 {got}")
+
+# 要改列另記理由：要改與待決定都沒開卡時兩條都記
+mixed = TOP + HEADER + "| R01 | F01 D3 | 甲。 | 乙。 | 要改：違反 design D8 |\n| R02 | F01 D4 | 丙。 | 丁。 | 待決定 |\n" + REST
+got = card(mixed)
+if U not in got or F not in got:
+    bad.append(f"要改與待決定都沒處理時兩條理由都要有：{got}")
 
 # 多列時只要一列沒處理就擋，全部行尾開卡才不擋
 two = TOP + HEADER + "| R01 | F01 D3 | 甲。 | 乙。 | 待決定 · 開卡 a-1 |\n| R02 | F01 D4 | 丙。 | 丁。 | 待決定 |\n" + REST

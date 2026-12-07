@@ -106,7 +106,11 @@ assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決
 assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
 for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
 # 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
-assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table with a header row and a separator row, is not in the current format: rebuild it as below, even when the line names this head.' "$STEP"
+assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row (the rule `bin/lib/mergeready.py` applies), is not in the current format: rebuild it as below, even when the line names this head.' "$STEP"
+assert_not_fixed 'a table with a header row and a separator row' "$SK"
+# D16：重產出的要改列照 review 的 must fix 規則送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）
+assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$STEP4"
+assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
 # 「不看 auto-merge」
 assert_fixed 'whether or not the MR has auto-merge' "$STEP4"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP4"
