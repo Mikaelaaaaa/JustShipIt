@@ -77,7 +77,10 @@ Check for delta specs at `openspec/changes/<name>/specs/`. If none exist, procee
 **If delta specs exist:**
 - Compare each delta spec with its corresponding main spec at `openspec/specs/<capability>/spec.md`
 - Determine what changes would be applied (adds, modifications, removals, renames)
+- For each requirement under `## MODIFIED Requirements`, compare its `#### Scenario:` titles with those of the requirement of the same name in the main spec. A scenario the main spec has and the delta lacks is dropped at sync, because MODIFIED replaces the whole requirement: list each one as `<requirement> 少了 scenario <title>` in the combined summary. A MODIFIED requirement with no requirement of the same name in the main spec (renamed in the same delta, say) is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario` in the same list.
 - Show a combined summary before prompting
+
+When the list is not empty, interactive mode asks whether to add the scenarios back to the delta or drop them on purpose before any sync option; autopilot writes a `type: decision` gate with the list and stops. When it is empty, the prompt options below stay as they are. When the user picks adding them back, add each listed scenario back to its MODIFIED requirement in the delta yourself, run this step's comparison again, and offer the sync options only when no `少了 scenario` line is left. When the user picks dropping them on purpose, offer the sync options below as usual. You are in autopilot when the card's dispatch mode is `autopilot` (the opsx router line in your context says so) or AskUserQuestion is not available to you.
 
 **Prompt options:**
 - If changes needed: "Sync now (recommended)", "Archive without syncing"

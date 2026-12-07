@@ -135,6 +135,32 @@ def card_deps(prs: list, features: list, slug: str) -> list:
     return list(dict.fromkeys(listed))
 
 
+def dep_cycle(top: str, prs: list, features: list, slug: str) -> list:
+    """從卡出發沿 card_deps 走得到的依賴環，PR 名的路徑、起點重複一次（a → b → a 回 [a, b, a]）；沒有環回 []。
+    已合或已歸檔的依賴不往下走：那一段等得到，環卡不住人。workplan 找不到的依賴名也不往下走。"""
+    pr = find_pr(prs, slug)
+    return [] if pr is None else cycle_from(top, prs, features, pr["name"], [], set())
+
+
+def cycle_from(top: str, prs: list, features: list, name: str, path: list, done: set) -> list:
+    """dep_cycle 的深度優先走訪：path 是目前這條路上的 PR 名，done 是已確定走不到環的 PR 名。"""
+    if name in path:
+        return path[path.index(name):] + [name]
+    if name in done:
+        return []
+    path.append(name)
+    for d in card_deps(prs, features, name):
+        dp = find_pr(prs, d)
+        if dp is None or dep_state(top, prs, d) != "open":
+            continue
+        found = cycle_from(top, prs, features, dp["name"], path, done)
+        if found:
+            return found
+    path.pop()
+    done.add(name)
+    return []
+
+
 def card_of(top: str, pr: dict, todo: list) -> str:
     """PR 對到的卡：PR 名不是自己底下的 change 名、且 openspec/changes/<PR 名>/ 在，就是主殼；
     否則是舊卡（PR 名可能等於第一個 change 名），取第一個還沒 done 的 change。"""
@@ -539,6 +565,9 @@ if __name__ == "__main__":
         # 沒有 workplan 就沒有依賴
         features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
         prs = [pr for f in features for pr in f.get("prs") or []]
+        cycle = dep_cycle(sys.argv[2], prs, features, sys.argv[3])
+        if cycle:
+            sys.exit("deps: 依賴成環：" + " → ".join(cycle))
         for d in card_deps(prs, features, sys.argv[3]):
             print("%s\t%s" % (d, dep_state(sys.argv[2], prs, d)))
     elif len(sys.argv) == 4 and sys.argv[1] == "feature":

@@ -61,10 +61,65 @@ out="$(open_pane)"; assert_eq "$?" 0 "open-pane 沒開過: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 $SPLIT" "本 tab 沒有看板 pane：開 split"
 
-panes w1:t1; : > "$OPSX_FAKE_LOG"
+# 認看板 pane 看前景行程：pi_sample <pane id> board|claude|shell 把那個 pane 的 process-info 樣本放進 fake herdr 的 OPSX_TEST_PROCESS_INFO_DIR
+export OPSX_TEST_PROCESS_INFO_DIR="$FX/process-info"; mkdir -p "$OPSX_TEST_PROCESS_INFO_DIR"
+pi_sample() { cp "$FAKES/herdr-samples/process-info-$2.json" "$OPSX_TEST_PROCESS_INFO_DIR/$1.json"; }
+# opsx_panes <pane id>…：w1:t1 有按鍵的 pane w1:p2、label 是 tsk 的 w1:p5，再依序加上每個 label 是 opsx 的 pane
+opsx_panes() {
+  python3 -I - "$FX/panes.json" "$@" <<'PY'
+import json, sys
+panes = [{"pane_id": "w1:p2", "tab_id": "w1:t1", "workspace_id": "w1"}, {"label": "tsk", "pane_id": "w1:p5", "tab_id": "w1:t1", "workspace_id": "w1"}]
+panes += [{"label": "opsx", "pane_id": i, "tab_id": "w1:t1", "workspace_id": "w1"} for i in sys.argv[2:]]
+json.dump({"id": "cli:pane:list", "result": {"panes": panes, "type": "pane_list"}}, open(sys.argv[1], "w"))
+PY
+}
+
+panes w1:t1; : > "$OPSX_FAKE_LOG"; pi_sample w1:p7 board
 out="$(open_pane)"; assert_eq "$?" 0 "open-pane 已開: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
-plugin pane focus w1:p7" "本 tab 已有看板 pane：只 focus"
+pane process-info --pane w1:p7
+plugin pane focus w1:p7" "本 tab 已有看板 pane：查前景行程，只 focus"
+
+# 同名但前景行程不是看板（claude）：不 focus，開新的
+opsx_panes w1:p7; pi_sample w1:p7 claude; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 同名不是看板: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p7
+$SPLIT" "同名但不是看板：開 split"
+
+# 第一個同名的不是看板，第二個才是：往下找
+opsx_panes w1:p6 w1:p7; pi_sample w1:p6 claude; pi_sample w1:p7 board; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 第二個才是看板: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p6
+pane process-info --pane w1:p7
+plugin pane focus w1:p7" "第一個同名的不是看板：接著查第二個"
+
+# 兩個都是看板：只查第一個就停
+opsx_panes w1:p7 w1:p8; pi_sample w1:p7 board; pi_sample w1:p8 board; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 兩個看板: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p7
+plugin pane focus w1:p7" "找到第一個看板就停，不查第二個"
+
+# 前景行程清單是空陣列：開新的
+opsx_panes w1:p5; pi_sample w1:p5 empty; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 前景行程清單是空的: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p5
+$SPLIT" "前景行程清單是空的：開 split"
+
+# 前景只有 shell：開新的
+opsx_panes w1:p5; pi_sample w1:p5 shell; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 只有 shell: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p5
+$SPLIT" "前景只有 shell：開 split"
+
+# label 不是 opsx 的 pane 不查前景行程（panes w1:t9：w1:p5 是 tsk，w1:p2 沒有 label）
+panes w1:t9; : > "$OPSX_FAKE_LOG"
+out="$(open_pane)"; assert_eq "$?" 0 "open-pane 沒有同名 pane: $out"
+assert_not_grep "process-info" "$OPSX_FAKE_LOG"
 
 # pane list 超過 1 MB（超過 macOS 參數總長上限）：JSON 走 stdin，照樣找得到本 tab 的看板 pane
 python3 -I - "$FX/panes.json" <<'PY'
@@ -73,10 +128,22 @@ panes = [{"label": "tsk", "pane_id": f"w1:q{i}", "tab_id": "w1:t9", "workspace_i
 panes.append({"label": "opsx", "pane_id": "w1:p7", "tab_id": "w1:t1", "workspace_id": "w1"})
 json.dump({"id": "cli:pane:list", "result": {"panes": panes, "type": "pane_list"}}, open(sys.argv[1], "w"))
 PY
-: > "$OPSX_FAKE_LOG"
+: > "$OPSX_FAKE_LOG"; pi_sample w1:p7 board
 out="$(open_pane)"; assert_eq "$?" 0 "open-pane 大 pane list: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p7
 plugin pane focus w1:p7" "大 pane list：只 focus 本 tab 的看板 pane"
+
+# process-info 失敗：非零結束、stderr 只有 herdr 的錯誤、不印 Python traceback、不開也不 focus
+opsx_panes w1:p7 w1:p8; : > "$OPSX_FAKE_LOG"
+out="$(HERDR_BIN_PATH="$FX/fakebin/herdr" HERDR_PANE_ID=w1:p2 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 OPSX_TEST_HERDR_PANES="$FX/panes.json" OPSX_TEST_PROCESS_INFO_FAIL='pane not found w1:p7' bash "$OPSX_ROOT/herdr-board/scripts/open-pane.sh" 2>"$FX/open-pane.err")"; rc=$?
+err="$(cat "$FX/open-pane.err")"
+[ "$rc" -ne 0 ] || fail "process-info 失敗要非零結束：$err"
+case "$err" in *"pane not found w1:p7"*) ;; *) fail "process-info 失敗，stderr 要有 herdr 的錯誤：$err";; esac
+case "$err" in *Traceback*) fail "process-info 失敗時不該印 Python traceback：$err";; esac
+assert_eq "$out" "" "process-info 失敗：stdout 是空的"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p7" "process-info 失敗：不查下一個候選，不開也不 focus"
 
 # pane list 失敗：非零結束、stderr 只有 herdr 的錯誤、不印 Python traceback、不再叫 herdr
 : > "$OPSX_FAKE_LOG"

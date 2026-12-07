@@ -30,19 +30,25 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
 # GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one
-# "<subcommand>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<segment>" line per segment (US is \x1f):
-# the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it out, and such a
-# segment is denied rather than checked against the cwd. "takes work tree" is 1 when the commit picks up changes from the
-# work tree as it runs (-a, paths, -i, -o, -p, unknown options); work tree is the --work-tree path, ? when it cannot be read.
+# "<subcommand>US<word>US<expansion>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<segment>" line per
+# segment (US is \x1f), where <word> is the subcommand as written, an alias name when an alias points at push or commit,
+# and <expansion> is what the alias runs ("git push --force", or "!git push origin HEAD:main" for a shell alias; empty when
+# it is no alias): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it
+# out, and such a segment is denied rather than checked against the cwd. "takes work tree" is 1 when the commit picks up
+# changes from the work tree as it runs (-a, paths, -i, -o, -p, unknown options, or a shell alias whose arguments cannot
+# be read); work tree is the --work-tree path, ? when it cannot be read.
 load_git_targets() { # <subcommand>
   [[ -n "${GIT_TARGETS+set}" ]] && return 0
   # shellcheck source=/dev/null
   source "$OPSX_ROOT/bin/lib/python.sh"
   opsx_python_load || deny "git $1: cannot find python to read the git target. $OPSX_PY_ERR"
   # --subshells keeps $(…), bash -c and eval strings wrapped, so a cd inside them is not taken for an outer cd
+  local rc=0
   GIT_TARGETS=$(printf '%s' "$COMMAND" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells \
-    | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") \
-    || deny "git $1: perl or python failed (cmd-skeleton.pl --subshells, cmdsegments.py gitdirs), cannot read the git target."
+    | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$CWD") || rc=$?
+  # Exit 3: the directory whose aliases git would read does not exist yet; gitdirs printed it.
+  [[ "$rc" != 3 ]] || deny "git $1: cannot read the git aliases of $GIT_TARGETS, because it does not exist yet when this command starts (a git clone or mkdir earlier in the same command). Run the clone or mkdir as its own command, then the git command."
+  [[ "$rc" == 0 ]] || deny "git $1: perl or python failed, or git could not read the git aliases (cmd-skeleton.pl --subshells, cmdsegments.py gitdirs, git --list-cmds=alias, git config --get alias.<name>), cannot read the git target."
 }
 
 # Segments whose repo cannot be worked out are denied only after the known ones are checked, so a known main/master
@@ -81,16 +87,59 @@ require_target_repo() { # <dir> <git-dir> <subcommand> <segment>
     || deny "git $3: the target ${2:-$1} is not a git repo, so the push and credential checks cannot read it: $4. Write the repo path literally."
 }
 
+# ── Block one-off aliases and config injection ──
+# Their value often does not survive into the skeleton (shell aliases, include files, environment variables), so the
+# push, attribution and credential checks below could not tell what they run.
+deny_injection() {
+  deny "git: one-off aliases and config injection (-c alias.*, -c include.path, -c with an unreadable key, --config-env, GIT_CONFIG_*) are blocked, because the push and credential checks cannot see what they run. Write git commit or git push directly."
+}
+if echo "$SKELETON" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}" \
+  || { echo "$SKELETON" | grep -qE "$GIT_INJECT_EXPORT" && echo "$SKELETON" | grep -qE "$GIT_CMD"; }; then
+  deny_injection
+fi
+
+# ── Aliases already in the git config ──
+# A subcommand that is not a git builtin may be an alias for push or commit; cmdsegments.py gitdirs reads the alias in the
+# target repo, and its push and commit rows go through the same checks as a literal git push / git commit.
+ALIAS_PUSH=0
+ALIAS_COMMIT=0
+ALIAS_COMMIT_TEXT=""
+GIT_SUBS=$(echo "$SKELETON" | grep -oE "${CMD_AT}${GIT_PRE}[A-Za-z0-9][A-Za-z0-9_.-]*" | awk '{print $NF}' || true)
+if [[ -n "$GIT_SUBS" ]]; then
+  BUILTINS=$(git --list-cmds=builtins) || deny "git: git --list-cmds=builtins failed, cannot tell a git alias from a builtin command."
+  ALIAS_SUB=""
+  while IFS= read -r s; do
+    grep -qxF -- "$s" <<< "$BUILTINS" || ALIAS_SUB="${ALIAS_SUB:-$s}"
+  done <<< "$GIT_SUBS"
+  if [[ -n "$ALIAS_SUB" ]]; then
+    load_git_targets "$ALIAS_SUB"
+    ALIAS_TEXT=""
+    while IFS=$'\x1f' read -r sub word expansion _; do
+      if [[ "$sub" == push && "$word" != push ]]; then ALIAS_PUSH=1; fi
+      if [[ "$sub" == commit && "$word" != commit ]]; then ALIAS_COMMIT=1; ALIAS_COMMIT_TEXT="${ALIAS_COMMIT_TEXT}"$'\n'"${expansion#!}"; fi
+      ALIAS_TEXT="${ALIAS_TEXT}"$'\n'"${expansion#!}"
+    done <<< "$GIT_TARGETS"
+    # An alias value (or a shell alias's command) can carry the same one-off injection as the command line.
+    if echo "$ALIAS_TEXT" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}"; then deny_injection; fi
+  fi
+fi
+
 # ── Block push to main/master ──
-if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
+if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   load_git_targets push
   FOUND=0
   UNKNOWN=""
   ENV_VARS=""
   ENV_SEG=""
-  while IFS=$'\x1f' read -r sub dir gitdir env _ _ seg; do
+  # A push alias is matched by its name on the command line and by what it expands to; a shell alias only by its value,
+  # since the words after it on the command line are its own arguments, not push's.
+  PUSH_WORDS="push"
+  ALIAS_PUSH_TEXT=""
+  while IFS=$'\x1f' read -r sub word expansion dir gitdir env _ _ seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
+    if [[ -n "$expansion" ]]; then ALIAS_PUSH_TEXT="${ALIAS_PUSH_TEXT}"$'\n'"${expansion#!}"; fi
+    if [[ "$word" != push && "$expansion" != '!'* ]]; then PUSH_WORDS="${PUSH_WORDS}|${word//./\\.}"; fi
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
     require_target_repo "$dir" "$gitdir" push "$seg"
@@ -106,15 +155,19 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
   HOOK_DIR="$(dirname "${BASH_SOURCE[0]}")"
   NORM_DEFAULT=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the command. Make sure perl works."
   NORM_KEEP=$(printf '%s' "$COMMAND" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the command. Make sure perl works."
-  NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}"
+  # 別名展開也照同一套去引號，shell 別名值裡的 sh -c '… -f' 才比得到
+  ALIAS_DEFAULT=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the git alias. Make sure perl works."
+  ALIAS_KEEP=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the git alias. Make sure perl works."
+  NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}"$'\n'"${ALIAS_DEFAULT}"$'\n'"${ALIAS_KEEP}"
   # 同一段 push 內，refspec 目標是 main / master 才算；分支名只含 main 片段、push 以外的 main 字樣不算（hooks/opsx-grant-gate.sh 同一條）
-  push_main="${GIT_PUSH}"'\b[^;&|]*[[:space:]:+"'"'"'](refs/heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'
+  # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
+  push_main="${GIT_PRE}(${PUSH_WORDS})"'\b[^;&|]*[[:space:]:+"'"'"'](refs/heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'
   if printf '%s\n' "$NORM" | grep -qE "$push_main"; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
   fi
   # Block force push：只看同一段 push 的參數，後面串的指令自己的 -f 不算；2>&1、&>file 這類重導向裡的 & 不是分段。
   # --force、含 f 的短選項組合（-uf、-fu）、+ 開頭的 refspec 都是強制推送；--force-with-lease、--force-if-includes 不是
-  if printf '%s\n' "$NORM" | grep -qE "${GIT_PUSH}([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
+  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
     deny "Force push is blocked. Use --force-with-lease if you must overwrite remote history."
   fi
 fi
@@ -127,7 +180,7 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}add(\\s|\$)"; then
 fi
 
 # ── Block commits with AI attribution ──
-if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
+if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   # Only the attribution forms count: a trailer line starting with Co-Authored-By / Generated with that names
   # Claude or Anthropic, or --author / --trailer / GIT_AUTHOR_NAME / GIT_COMMITTER_NAME carrying those names.
   # Prose that merely mentions them, and paths like /private/tmp/claude-502/x, are not attribution.
@@ -135,15 +188,17 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   NAMES='(claude|anthropic)'
   VALUE='("[^"]*|'"'"'[^'"'"']*|[^[:space:]"'"'"']*)'
   # A trailer line starts after a quote, a real newline, or a literal \n / \r (printf, echo -e, $'…'); leading blanks are allowed.
-  if echo "$COMMAND" | grep -iqE "(^|[\"']|\\\\n|\\\\r)[[:space:]]*(co-authored-by|generated with).*${NAMES}" \
-    || echo "$COMMAND" | grep -iqE "(--author|--trailer)[= ]+${VALUE}${NAMES}" \
-    || echo "$COMMAND" | grep -iqE "GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=${VALUE}${NAMES}"; then
+  # A commit alias's own arguments (alias.ca = commit --author=…) are checked along with the command.
+  COMMIT_TEXT="${COMMAND}${ALIAS_COMMIT_TEXT}"
+  if echo "$COMMIT_TEXT" | grep -iqE "(^|[\"']|\\\\n|\\\\r)[[:space:]]*(co-authored-by|generated with).*${NAMES}" \
+    || echo "$COMMIT_TEXT" | grep -iqE "(--author|--trailer)[= ]+${VALUE}${NAMES}" \
+    || echo "$COMMIT_TEXT" | grep -iqE "GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=${VALUE}${NAMES}"; then
     deny "Commit must not carry an AI attribution (Co-Authored-By / Generated with / author naming Claude or Anthropic)."
   fi
 fi
 
 # ── Credential leak scan on commit ──
-if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
+if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   load_git_targets commit
   FOUND=0
   UNKNOWN=""
@@ -152,7 +207,7 @@ if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
   ENV_VARS=""
   ENV_SEG=""
   SCANNED_WORK_TREE=""
-  while IFS=$'\x1f' read -r sub dir gitdir env takes_wt wt seg; do
+  while IFS=$'\x1f' read -r sub _ _ dir gitdir env takes_wt wt seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi

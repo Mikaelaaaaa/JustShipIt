@@ -53,7 +53,8 @@ Do this on the card's branch before writing any test or code for it, and before 
 
 Do this on the card's branch before writing any test or code for it. Run `opsx deps <name> --repo <主 checkout absolute path>`: it prints one line `<dependency>\t<merged|archived|open>` for each workplan dependency of the card (its PR's `depends-on` plus its feature's `depends-on`), with the same check `opsx coordinate` uses before it dispatches the card. The branch may have been cut when the card was proposed, before its dependencies merged, so without this step the card starts without their code.
 
-- It prints nothing (the card has no depends-on): skip this step.
+- It exits non-zero (a dependency cycle, for one): stdout is empty then too, so this is not "no dependencies". Write a `type: decision` gate with its stderr pasted in, then stop; do not start the card.
+- It exits 0 and prints nothing (the card has no depends-on): skip this step.
 - Any line is `open`: a dependency is not in main yet; do not merge, step 2's rule applies.
 - At least one line and none is `open`: run `git fetch <primary remote> main`, then `git merge <primary remote>/main`, with the remote picked by the `pr` skill's step 1. Merge only: the branch is never rebased and never force-pushed.
 - The merge stops on conflicts: note every conflicting file (`git diff --name-only --diff-filter=U`), run `git merge --abort`, write a `type: decision` gate in gates.md that lists each conflicting file, then stop. Do not edit the conflicts and carry on.
