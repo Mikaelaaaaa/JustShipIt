@@ -167,6 +167,14 @@ STEP5="$FX/step5"
 awk '/^5\. /{on=1} /^6\. /{on=0} on' "$SK" > "$STEP5"
 [ -s "$STEP5" ] || fail "skills/babysit/SKILL.md 沒有步 5"
 
+# --- D16：步 5、步 8 每處重產後也跑 must fix，送回 apply 時不推送（specs/review-logic-map「重產出的要改列送回 apply」）---
+MF='the **Logic map, must fix** rule of `../review/SKILL.md` Step 4'
+assert_eq "$(grep -oF -- "$MF" "$STEP5" | wc -l | tr -d ' ')" 1 "步 5 推送前重產後要跑 must fix"
+assert_eq "$(grep -oF -- "$MF" "$STEP" | wc -l | tr -d ' ')" 2 "步 8 推送前與最後一次推送後重產後都要跑 must fix"
+assert_fixed 'when it sends the card to `/opsx-workflow:apply`, push nothing' "$STEP5"
+assert_fixed 'when it sends the card to `/opsx-workflow:apply`, push nothing' "$STEP"
+assert_fixed 'when it sends the card to `/opsx-workflow:apply`, do not run step 4c of `../pr/SKILL.md` and write no mergeable verdict' "$STEP"
+
 # --- 步 5 push 之前表對上要推的 head（specs/pr-logic-map「push 之前表要對上要推的 head」）---
 python3 -I - "$STEP5" <<'PY' || fail "步 5 的比對不在 push 之前"
 import sys
