@@ -4,6 +4,8 @@
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
 # 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
 # claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
+# action 是 MCP 工具名清單（bin/lib/mcpgrant.py）時只收 card 與 repo，codex 卡不收 card；autopilot 的 claude 卡准了也 relaunch，讓 allow 帶上那些工具。
+# pane 還在工作、relaunch 被拒時在 dispatch.json 記 relaunch_pending，由 drive 在 pane 閒下來時補 relaunch。
 # --sub：gates.md 與 decisions.tsv 換成 changes/<slug>/subs/<子>/ 的；子 change 跑在主 change 的 session、不在 dispatch.json，
 # 所以授權、派出判斷與送話對象都照主 change，送話一律帶 [<slug>/<子>] 讓 session 轉給對的 subagent。
 # 看板的「回它」按鈕背後就是這支；終端機打也一樣。specs/board-actions/spec.md、要求檔 §3.6 授權三級。
@@ -46,7 +48,7 @@ opsx_answer() {
   result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, re, sys, tomllib
-sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, safefile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, mcpgrant, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
                                              e["OPSX_A_REPO"], e["OPSX_A_SLUG"], e["OPSX_A_SD"], e["OPSX_A_NOW"])
@@ -88,13 +90,27 @@ if grant == "repo" and action == "merge":
     fail("answer: merge 永遠要人，不能給「這個 repo 永遠」")
 if grant and not action:
     fail("answer: gate「%s」沒寫 action:，不知道要授權哪個動作" % gate)
-if grant and action not in grantactions.ACTIONS:
+mcp = None
+if grant:
+    try:
+        mcp = mcpgrant.parse(action)
+    except ValueError as ex:
+        fail("answer: gate「%s」的 action「%s」裡「%s」不是完整的 MCP 工具名；要寫 mcp__<server>__<tool>，多支用逗號分隔，不能只寫到 server，也不能混 Bash 動作" % (gate, action, ex.args[0]))
+if grant and mcp is None and action not in grantactions.ACTIONS:
     fail("answer: gate「%s」的 action「%s」不是閘門會查的動作，授權不會生效；合法值：%s" % (gate, action, ", ".join(grantactions.ACTIONS)))
+if mcp and grant == "this":
+    fail("answer: gate「%s」是 MCP 工具授權，只給「這張卡」或「這個 repo 永遠」，不給「這次」" % gate)
+acts = mcp or [action]
 
 dispatch_path = os.path.join(sd, "dispatch.json")
 dispatch = jsonfile.load(dispatch_path)
 dispatched = key in dispatch and dispatch[key].get("mode") != "stopped"
-def add_card_grant(dd): gl = dd.setdefault(key, {}).setdefault("grants", []); action in gl or gl.append(action)
+# 沒記 agent 的舊條目是 claude（同 coordinate、看板）
+agent = (dispatch[key]["agent"] if "agent" in dispatch[key] else "claude") if dispatched else None
+def add_card_grant(dd):
+    gl = dd.setdefault(key, {}).setdefault("grants", [])
+    for a in acts:
+        a in gl or gl.append(a)
 def add_once(dd): ol = dd.setdefault(key, {}).setdefault("once", []); action in ol or ol.append(action)
 if grant == "repo":
     gp = os.path.join(sd, "grants.toml")
@@ -104,7 +120,13 @@ if grant == "repo":
         g = {}
     except tomllib.TOMLDecodeError as ex:
         fail("answer: grants.toml 壞了：%s" % ex)
-    repos = g.get("repos", {}); repos.setdefault(repo, {})[action] = True
+    repos = g.get("repos", {})
+    # 底下整份重寫會把手寫的 "false"、1 改成 true/false，等於繞過 write_settings 對 MCP 值的檢查
+    for r, t in repos.items():
+        for k, v in t.items():
+            if k.startswith(mcpgrant.PREFIX) and not isinstance(v, bool):
+                fail("answer: grants.toml [repos.\"%s\"] 的 MCP 鍵「%s」值要是 true 或 false，拿到 %r；先改掉再授權" % (r, k, v))
+    repos.setdefault(repo, {}).update(dict.fromkeys(acts, True))
     # 只重寫 [repos."…"] 那些表；第一個 [repos. 之前的註解與別的表原樣留著
     try:
         old = open(gp, encoding="utf-8").read()
@@ -120,6 +142,10 @@ if grant == "repo":
 elif grant == "card":
     if not dispatched:
         fail("answer: 「這張卡」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）；用 --grant repo 或不帶 --grant" % key)
+    if mcp and agent == "codex":
+        fail("answer: %s 是 codex 派出的，codex 讀不到 MCP 授權（只有 claude pane 的 settings 會帶）；用 --grant repo 給之後派的 claude pane" % key)
+    if mcp and dispatch[key].get("mode") == "interactive":
+        fail("answer: %s 是 interactive 派出的，interactive pane 的 settings 不寫 MCP allow，卡層授權讀不到；用 --grant repo" % key)
     authz.update(sd, add_card_grant)
 elif grant == "this":
     # 「這次」也要留痕，不然 agent 重試還是被 deny：寫進 once，閘門用掉就刪
@@ -135,9 +161,15 @@ parts[idx] = sec2
 safefile.write_atomic(gates_path, "".join(parts))
 
 # push／mr 的卡層授權要 settings 的 sandbox 區塊放行 remote 主機，跑中的 pane 讀不到新 settings，要 relaunch（D35）；
-# settings 只有 claude 讀
-relaunch = dispatched and grant in ("card", "this") and action in ("push", "mr") and dispatch[key].get("agent") == "claude"
-print(("dispatched" if dispatched else "undispatched") + (" relaunch" if relaunch else ""))
+# settings 只有 claude 讀。MCP 工具在 allow 裡，同樣開 pane 時才讀；repo 層也要 relaunch，因為開這個 gate 的就是這個 pane。
+# interactive 的 settings 不寫 allow，重開換不到工具，只會打斷人
+forge_grant = grant in ("card", "this") and action in ("push", "mr")
+mcp_relaunch = bool(mcp) and dispatched and dispatch[key].get("mode") == "autopilot"
+out = "dispatched" if dispatched else "undispatched"
+if dispatched and agent == "claude" and forge_grant: out += " relaunch"
+elif agent == "claude" and mcp_relaunch: out += " relaunch mcp"
+elif mcp and dispatched: out += " mcp-unread"
+print(out)
 PY
 )" || exit 2
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -148,15 +180,51 @@ PY
     # pane 已歸子卡，送話會打到子卡的 agent
     say "已寫入，$slug 的 pane 已歸 ${handed#*$'\t'}，沒有送進 agent"
   elif [ "${result%% *}" = dispatched ]; then
+    local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
+    local relaunch_err="" relaunch_failed="" pending="" note=""
     if [ "$result" = "dispatched relaunch" ]; then
       bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" \
         || die "answer: 授權已寫，但 relaunch 失敗，pane 讀不到新的 sandbox 設定；pane 停下後跑 opsx relaunch $slug --repo $top"
+    elif [ "$result" = "dispatched relaunch mcp" ] && ! relaunch_err="$(bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" 2>&1 >/dev/null)"; then
+      relaunch_failed=1
+      # agent 開完 gate 多半還在工作，relaunch 會被拒：記待 relaunch，drive 等 pane 閒下來再補。
+      # 代管卡沒有自己的 drive，drive 不在或讀不出是不是這張卡的也沒人補，這些照舊要人手動
+      case "$relaunch_err" in
+        *"只對 idle、blocked 或 done 動手"*) [ -n "$via" ] || ! answer_drive_alive "$repo" "$slug" || pending=1 ;;
+      esac
+      if [ -n "$pending" ]; then
+        answer_mark_pending "$repo/$slug" || die "answer: 授權已寫，但 relaunch 被拒、待 relaunch 也記不進 dispatch.json；pane 停下後跑 opsx relaunch $slug --repo $top"
+        note="（授權已寫；pane 還在工作，這一輪做完停下後 drive 會 relaunch，之後才叫得到那支工具）"
+      else
+        note="（授權已寫，但 pane 還沒 relaunch，讀不到新的 MCP allow；等 opsx relaunch $slug 之後再呼叫那支工具）"
+      fi
+    elif [ "$result" = "dispatched mcp-unread" ]; then
+      note="（授權已寫，但這個 pane 讀不到，之後派的 autopilot claude pane 才有那支工具）"
     fi
-    local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
     local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
-    runtime_prompt "$repo/$slug" "$prefix$answer" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
+    runtime_prompt "$repo/$slug" "$prefix$answer$note" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
+    [ -n "$pending" ] || [ -z "$relaunch_failed" ] || die "answer: 授權已寫、答案已送，但 relaunch 失敗，pane 讀不到新的 MCP allow：${relaunch_err}
+修好之後跑 opsx relaunch $slug --repo $top"
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}，已送進 agent"
   else
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}；這張卡沒派出，沒有 agent 可以通知，派出時它會讀 gates.md"
   fi
+}
+
+# 只有確定是這張卡的 drive 才算活著：ps 讀不到時分不出來，當成沒有，交人手動
+answer_drive_alive() { # <repo> <slug>
+  local pid
+  pid="$(OPSX_KEY="$1/$2" "$OPSX_PY" -I -c 'import json,os,sys;p=json.load(open(sys.argv[1]))[os.environ["OPSX_KEY"]].get("drive_pid");print(p or "")' "$OPSX_STATE_DIR/dispatch.json")" || return 1
+  [ -n "$pid" ] && drive_pid_state "$pid" "$1" "$2"
+}
+
+# drive 看到這個欄位就在 pane 閒下來時 relaunch，relaunch 成功後清掉；看板在那之前把卡放在等待中
+answer_mark_pending() { # <repo/slug>
+  OPSX_KEY="$1" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+def put(d):
+    d[os.environ["OPSX_KEY"]]["relaunch_pending"] = os.environ["OPSX_AT"]
+jsonfile.update(sys.argv[1], put)
+PY
 }

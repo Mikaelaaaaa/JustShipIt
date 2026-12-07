@@ -84,6 +84,8 @@ init_global() {
 # push = true
 # mr = true
 # migrate = false
+# MCP 工具每支一個鍵，寫完整工具名、不寫整台 server；只進 autopilot claude pane 的 allow：
+# mcp__claude_ai_Claude_Docs__read = true
 '
   write_if_missing "$state/workspaces.toml" '# repo ↔ herdr workspace。opsx init 在 repo 裡跑時問一次；指派時也會自動記。
 [repos]
