@@ -8,7 +8,7 @@ export OPSX_TEST_GLAB_JSON="$FX/mr.json"
 
 R="$(mk_repo Acmecorp-AI)"; C="$R/openspec/changes/x"; mk_change "$R" x; mkdir -p "$OPSX_STATE_DIR"
 REPORT='# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n\n## 邏輯表\n%s\n'
-printf "$REPORT" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"; printf '# 邏輯表\n' > "$C/logic-map.md"
+printf "$REPORT" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"
 export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"p4","agent_status":"idle"}],"type":"agent_list"}}' > "$OPSX_TEST_HERDR_AGENTS"
 printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -66,15 +66,19 @@ printf "$REPORT" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"
 printf '\n## 四桶\n### 待修（範圍內）\n- a.ts:9 漏判 null · task R1.1\n' >> "$C/report.md"
 refused '留給人決定' "待修有一項"
 printf "$REPORT" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"
-# 邏輯表有沒標記的沒經過決定項（logic-map-undecided-gate specs/board-collect「opsx merge 與 Stop hook 擋同一條」）
-printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷\n' > "$C/logic-map.md"
-refused '邏輯表有沒經過決定的項目沒處理' "邏輯表有沒標記的項"
-# gate 答了還沒寫回：標記指到它的項不算處理過
-printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · gate logic-map-undecided-r1\n' > "$C/logic-map.md"
-printf '## logic-map-undecided-r1\ntype: decision\nstatus: answered\nanswer: 1A\n' > "$C/gates.md"
-refused '邏輯表有沒經過決定的項目沒處理' "gate 答了還沒寫回"
+# Review Findings 有沒開卡的列（specs/logic-map-merge-check「Review Findings 列擋合併」：opsx merge 與 Stop hook 擋同一條）
+FINDINGS='# PR Review｜x\n\n### Review Findings\n\n| ID | 功能 | 問題 | 影響 | 決定 |\n|---|---|---|---|---|\n| R01 | F01 D4 | 以後都照這個判斷。 | 管理員看不到。 | %s |\n'
+printf "$FINDINGS" '待決定' > "$C/logic-map.md"
+refused '邏輯表有沒經過決定的項目沒處理' "Review Findings 有待決定的列"
+# 決定欄行尾是 gate：gate 答了也擋（design D4，寫回後要重產）
+printf "$FINDINGS" '待決定 · gate logic-map-undecided-r1' > "$C/logic-map.md"
+printf '## logic-map-undecided-r1\ntype: decision\nstatus: answered\nanswer: 1A\n寫回: design.md D9\n' > "$C/gates.md"
+refused '邏輯表有沒經過決定的項目沒處理' "決定欄行尾是 gate"
 rm -f "$C/gates.md"
-printf '# 邏輯表\n' > "$C/logic-map.md"
+# 舊格式（沒有 Review Findings）擋，要重產
+printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 a-1\n' > "$C/logic-map.md"
+refused '邏輯表格式不對' "舊格式邏輯表"
+printf "$FINDINGS" '待決定 · 開卡 agent-20261207-1800' > "$C/logic-map.md"
 # herdr 叫不通不擋
 out="$(OPSX_TEST_HERDR_LIST_FAIL='socket gone' opsx merge x 2>&1)"; assert_eq "$?" 0 "herdr 讀不到不擋: $out"
 rm -rf "$PD"

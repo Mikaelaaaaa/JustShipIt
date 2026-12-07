@@ -361,8 +361,8 @@ def merge_blockers(card, agent_status):
                    for p in glob.glob(os.path.join(d, "subs", "*", "gates.md")) for g in gates_in_force(parse_gates(read(p)), os.path.dirname(p)))
     return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"], read(os.path.join(d, "gates.md")))
 
-# MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表沒處理的項（或連同邏輯表舊了、全套沒過）時才是要人看 report
-REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.STALE_MAP, mergeready.FULL_SUITE}
+# MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表舊了、格式不對、全套沒過）時才是要人看 report
+REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.STALE_MAP, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
 
 # 跟 stage.sh 的 st_gates_file_count 同一條：blocks-from: apply 的 gate 在卡還沒有 tasks.md 時不算等人
 def gates_in_force(gates, d):

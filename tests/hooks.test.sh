@@ -1158,7 +1158,7 @@ STOP_STATE="$OPSX_STATE_DIR/stop-chain"
 # 每次呼叫先清擋的次數；要測次數的 case 用 KEEP=1 sg 保留
 sg() { [ -n "${KEEP:-}" ] || rm -rf "$STOP_STATE"; printf '{"cwd":"%s","stop_hook_active":%s}' "$R" "${1:-false}" | bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
 done_report() { printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n' > "$C/report.md"; }
-logic_report() { done_report; printf '\n## 邏輯表\n%s\n' "$1" >> "$C/report.md"; printf '# 邏輯表\n' > "$C/logic-map.md"; }   # <邏輯表那一行>：卡目錄也放 logic-map.md
+logic_report() { done_report; printf '\n## 邏輯表\n%s\n' "$1" >> "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"; }   # <邏輯表那一行>：卡目錄也放 logic-map.md
 # 放行時回報協調者：fake herdr（桌面通知）只在這個 PATH 前綴下才有；sgc 時協調者的 channel 在，連線檔指向 fake channel，
 # fake channel 收到的行記成 `channel t1 <一行>` 進 $CL。$FX/chan-mode 決定它回什麼（tests/fake_channel.py）
 CL="$FX/coord.log"; mkdir -p "$FX/cbin"

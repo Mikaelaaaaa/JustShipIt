@@ -100,7 +100,13 @@ PY
 assert_fixed 'run the check of step 5c against `git rev-parse HEAD`' "$STEP4"
 assert_fixed 'run sub-steps 1–4 of `../review/SKILL.md` step 1b' "$STEP4"
 # 「push 前已對上不重產」：照 5c 的檢查，skip： 行與對到 HEAD 的表不重產
-assert_fixed 'when it would continue without spawning anything, still look for unmarked `沒經過決定` items' "$STEP4"
+assert_fixed 'when it would continue without spawning anything, still look for unhandled 「待決定」 rows' "$STEP4"
+# Review Findings 的列與決定欄（logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「處理過的項留行尾標記」）
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP4"
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
+for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
+# 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
+assert_fixed 'A map with no `### Review Findings` section is in the old format: rebuild it as below, even when the line names this head.' "$STEP"
 # 「不看 auto-merge」
 assert_fixed 'whether or not the MR has auto-merge' "$STEP4"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP4"
@@ -191,4 +197,4 @@ assert_fixed 'If it is closed or locked (`CLOSED`, `closed` or `locked`), someon
 assert_not_fixed '`merged`, `closed` or `locked` opens a new MR' "$SK"
 # Scenario：表對上 HEAD、沒有未標記項；表對上 HEAD、有一條沒標記
 assert_fixed 'the way `../babysit/SKILL.md` step 1 does: with none, push; with one, run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 and, when it opens a gate, stop without pushing.' "$FX/s4"
-assert_fixed 'the same unmarked-item check as step 4 before it' "$STEP"
+assert_fixed 'the same unhandled-row check as step 4 before it' "$STEP"

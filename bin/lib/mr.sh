@@ -185,7 +185,7 @@ PY
   printf '%s\n' "$out"
 }
 
-# MR 全綠時卡還過不了的第一條（邏輯表舊、表裡有沒處理的沒經過決定項、report.md 有留給人決定的項）：collect 的「可以合併」也照這個判。
+# MR 全綠時卡還過不了的第一條（邏輯表舊或格式不對、Review Findings 有沒開卡的列、report.md 有留給人決定的項）：collect 的「可以合併」也照這個判。
 # stdin 是 mr_json 的輸出；MR 不是 ready、沒有擋的條件、JSON 讀不懂或沒有 python 時印空字串（Stop hook 不能以非 0 結束）
 mr_card_blocker() { # <card dir> <slug>
   OPSX_SLUG="$2" OPSX_DIR="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '

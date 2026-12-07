@@ -38,7 +38,7 @@ print("no\t"+m["state"]+"\t"+",".join(bad))')"
   local sha; sha="$(printf '%s' "$verdict" | cut -f2)"
   [ -n "$sha" ] || die "merge: glab 沒回 MR 的 head sha，核准綁不到 commit，不核准"
 
-  # 五條件之外，agent 要停手、邏輯表要對應最新 head、表裡沒經過決定的項要處理過：跟 collect 標「可以合併」同一個判斷。看板刷新到按下按鈕之間 agent 可能又開工
+  # 五條件之外，agent 要停手、邏輯表要對應最新 head、Review Findings 的列要處理過：跟 collect 標「可以合併」同一個判斷。看板刷新到按下按鈕之間 agent 可能又開工
   local agents="" blocked
   agents="$(runtime_list 2>/dev/null)" || agents=""
   blocked="$(printf '%s' "$agents" | OPSX_M_KEY="$repo/$slug" OPSX_M_SLUG="$slug" OPSX_M_GATES="$(st_open_gates "$d")" OPSX_M_REPORT="$d/report.md" \

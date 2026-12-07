@@ -274,15 +274,22 @@ for k in 'comment' '留言' 'gh pr' 'glab api'; do assert_not_fixed "$k" "$MAP";
 assert_fixed '## 邏輯表' "$STEP5"
 
 # --- bug 類 ⚠ 交 Agent A 確認；沒確認的進 Dismissed ---
-assert_fixed 'Also confirm every `bug：違反 design Dn` item of the logic map' "$STEP2"
+assert_fixed 'Also confirm every Review Findings row of the logic map whose 決定 is 「要改：違反 design Dn」' "$STEP2"
+assert_fixed 'with the node and 位置 the map subagent'"'"'s final report gives for it' "$STEP2"
 assert_fixed 'A logic-map bug item that Agent A does not confirm goes to Dismissed' "$STEP3"
 
-# --- 沒經過決定與未分類的 ⚠ 進同一個 gate；程式整理與照 design D 不進；答案寫回 design ---
+# --- 待決定與「待決定（沒有 design.md）」的列進同一個 gate，選項取自產表回報；要改、程式整理、協調者代決與照 design D 不進
+# （logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「一個 gate 列全部」）---
 grep -F -- '- **Logic map, undecided.**' "$STEP4" > "$FX/undecided"; [ -s "$FX/undecided" ] || fail "Step 4 找不到 Logic map, undecided 段"
-for k in '`logic-map-undecided-r<N>`' '`type: decision`' '2 to 4 options' 'Recommended' '沒有 design.md，未分類' \
-  '`程式整理` items, `協調者代決：` items and 照 design D items never go into the gate' 'not verified'; do
+for k in '`logic-map-undecided-r<N>`' '`type: decision`' 'Recommended' 'not verified' \
+  'First scope each Review Findings row whose 決定 is 「待決定」 or 「待決定（沒有 design.md）」' \
+  'give each the 2 to 4 options the map subagent'"'"'s final report gives for it' \
+  'A 「要改：違反 design Dn」 row, a `程式整理` mark from the final report, the `協調者代決：design Dn` line and the 照 design D line never go into the gate.'; do
   assert_fixed "$k" "$FX/undecided"
 done
+assert_not_fixed '沒有 design.md，未分類' "$SK"
+# babysit／pr 對現有表跑這條時沒有產表回報：節點取功能欄、位置取條件表那一列
+assert_fixed 'When this run did not build the map (babysit or pr running this rule on the existing map), there is no final report: take each row'"'"'s node from its 功能 cell and its 位置 from that node'"'"'s condition-table row, and write the 2 to 4 options yourself.' "$FX/undecided"
 grep -F -- '- **Logic map gate answered.**' "$STEP4" > "$FX/answered"; [ -s "$FX/answered" ] || fail "Step 4 找不到 Logic map gate answered 段"
 for k in 'design.md' '使用者 <日期> 回邏輯表 ⚠ 選 <選項>' 'review 退回' '/opsx-workflow:apply <slug>' '/opsx-workflow:pr <slug>' 'not a round'; do
   assert_fixed "$k" "$FX/answered"
@@ -291,7 +298,7 @@ done
 for k in 'starts with 「協調者代決」' '協調者 <日期> 代決邏輯表 ⚠ 選 <選項>'; do
   assert_fixed "$k" "$FX/answered"
 done
-assert_fixed 'A `沒經過決定` ⚠ in the logic map is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$STEP5"
+assert_fixed 'A 「待決定」 row of the logic map'"'"'s Review Findings is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$STEP5"
 
 # --- R1.1 第 1 輪產表不建出 report.md：router 看到 report.md 會判成 pr（bin/lib/stage.sh） ---
 assert_fixed 'When report.md does not exist yet (round 1), do not create it here: keep the line and write it under `## 邏輯表` in Step 5.' "$MAP"
@@ -313,9 +320,14 @@ assert_fixed 'with id `logic-map-undecided-r<N>`, where N is the largest existin
 assert_fixed '`/opsx-workflow:pr` and babysit take N the same way' "$FX/undecided"
 assert_fixed 'Never reuse an id' "$FX/undecided"
 assert_not_fixed 'where N is this review round' "$FX/undecided"
-# --- logic-map-undecided-gate D3：處理過的項在 logic-map.md 行尾留標記，bug 與程式整理不加 ---
-assert_fixed 'append ` · 開卡 <slug>` (card opened) or ` · gate <gate id>` (entered the gate) at the end of that item'"'"'s line under `### ⚠ 要看的地方` in logic-map.md; nothing follows it.' "$FX/undecided"
-assert_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
+# --- 處理過的列在決定欄行尾留標記；要改的列不加 gate 標記（specs/review-logic-map「處理過的項留行尾標記」每列、「要改的列不進 gate 標記」）---
+assert_fixed 'append ` · 開卡 <slug>` (card opened) or ` · gate <gate id>` (entered the gate) at the end of that row'"'"'s 決定 cell under `### Review Findings` in logic-map.md; nothing follows it in the cell.' "$FX/undecided"
+for k in '「待決定」 becomes 「待決定 · gate logic-map-undecided-r3」' '「待決定 · 開卡 agent-20261123-1200」' \
+  '「待決定（沒有 design.md）」 becomes 「待決定（沒有 design.md） · gate logic-map-undecided-r1」'; do
+  assert_fixed "$k" "$FX/undecided"
+done
+assert_fixed 'A 「要改：違反 design Dn」 row never gets a ` · gate` mark' "$FX/undecided"
+assert_not_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
 # --- R2.1 改程式的答案也進待修，pr 與 Stop hook 才擋得到；R2.3 群組編號接現有最大的 R ---
 assert_fixed 'list it under `### 待修（範圍內）` in report.md with its task id' "$FX/answered"
 assert_fixed 'numbered after the largest `## R<k>.` group already in tasks.md, not after the round' "$FX/answered"
@@ -376,12 +388,21 @@ assert_fixed '## 守門數字' "$STEP5"
 assert_fixed '<file:line> <改前> → <改後> · <原因>' "$STEP5"
 assert_fixed 'With no such change, report.md has no `## 守門數字` section.' "$STEP5"
 # Scenario：寫 gate 再標；先標再當掉
-assert_fixed 'Mark an item only after its action landed: ` · gate <gate id>` after the gate is in gates.md and its `## <gate id>` heading reads back there, ` · 開卡 <slug>` after `opsx new` printed the slug.' "$STEP4"
+assert_fixed 'Mark a row only after its action landed: ` · gate <gate id>` after the gate is in gates.md and its `## <gate id>` heading reads back there, ` · 開卡 <slug>` after `opsx new` printed the slug.' "$STEP4"
 assert_fixed 'A mark never comes before its gate or card, so a crash in between leaves no mark pointing at a gate that does not exist.' "$STEP4"
-# Scenario：同一條既有項重產後仍有開卡標記；措辭不同的項目
-assert_fixed 'Before spawning, read the old map at `<map path>` and note every item under `### ⚠ 要看的地方` that ends with ` · 開卡 <slug>` or ` · gate <gate id>`.' "$FX/step1b"
-assert_fixed 'append its mark to the new item whose node and text are both the same, so it opens no second card or gate; every other item is new.' "$FX/step1b"
-assert_fixed '`/opsx-workflow:pr` and babysit move the marks the same way, since they run these sub-steps.' "$FX/step1b"
+# Scenario：重產時搬決定欄（specs/review-logic-map「重產時搬決定欄」每列）
+assert_fixed 'Before spawning, read the old map at `<map path>` and note every `### Review Findings` row with its 功能, 問題 and 決定 cells.' "$FX/step1b"
+assert_fixed 'move its 決定 cell to the new row whose 功能 cell and 問題 cell are both identical, so it opens no second card or gate; an old row that matches no new row is dropped, and every other new row keeps the 決定 the map wrote.' "$FX/step1b"
+for k in 'an old row `F01 D3` 「側欄只看角色是不是 guest」 with 決定 「待決定 · gate logic-map-undecided-r1」 moves that 決定 to a new row `F01 D3` 「側欄只看角色是不是 guest」' \
+  'a new row `F01 D4` with the same 問題, or `F01 D3` 「側欄列上層部門時不看封存」, keeps 「待決定」'; do
+  assert_fixed "$k" "$FX/step1b"
+done
+assert_fixed '`/opsx-workflow:pr` and babysit move the 決定 cells the same way, since they run these sub-steps.' "$FX/step1b"
+# Scenario：skill 寫明從 subagent 回報取位置（specs/review-logic-map）
+assert_fixed 'Then read the map'"'"'s `### Review Findings` rows and the map subagent'"'"'s final report, which gives each row'"'"'s node, 位置, class and options' "$FX/step1b"
+assert_fixed 'a row whose 決定 is 「要改：違反 design Dn」 goes to Agent A with the node and 位置 the report gives' "$FX/step1b"
+assert_fixed 'a row whose 決定 is 「待決定」 or 「待決定（沒有 design.md）」 goes to Step 4' "$FX/step1b"
+assert_not_fixed '要看的地方' "$SK"
 # Scenario：新表寫成；subagent 沒寫新表
 assert_not_fixed 'Delete `<map path>` before spawning' "$FX/step1b"
 assert_fixed 'write the sentinel file `logic-map.started` next to `<map path>`, holding the head sha' "$FX/step1b"

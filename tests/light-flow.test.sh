@@ -73,8 +73,8 @@ assert_fixed 'first path component' "$FX/sec-light"
 assert_fixed 'test paths' "$FX/sec-light"
 assert_fixed 'Only kind chore or bug-fix' "$FX/sec-light"
 assert_fixed 'Consider never blocks the flow' "$FX/sec-light"
-# 邏輯表「沒經過決定」的 ⚠ 不是 Consider，它的 gate 擋在 /pr 前
-assert_fixed 'A `沒經過決定` ⚠ in the logic map is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$FX/sec-light"
+# 邏輯表 Review Findings 的「待決定」列不是 Consider，它的 gate 擋在 /pr 前
+assert_fixed 'A 「待決定」 row of the logic map'"'"'s Review Findings is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$FX/sec-light"
 
 # --- board-driven-automation/subs/docs-lead-reflect-text specs/light-flow：README reviewer 那條寫明小卡例外 ---
 grep -F '**三位 reviewer。**' "$OPSX_ROOT/README.md" > "$FX/readme-rev"

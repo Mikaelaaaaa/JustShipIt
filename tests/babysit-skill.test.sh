@@ -101,10 +101,15 @@ MRNONE='`skip：mr: none` counts only while the card'"'"'s PR in `openspec/workp
 grep -qF -- "$MRNONE" "$FX/entry" || fail "入口缺 skip：mr: none 的條件"
 assert_fixed "$MRNONE" "$STEP"
 
-# --- logic-map-undecided-gate D9：表對到 head、但有沒標記的沒經過決定項時，不重產、對現有表跑 undecided 規則 ---
-grep -qF 'When the line names the current head but the map has a `沒經過決定` item (or, in a map that says 沒有 design.md，未分類, any item other than `bug：` and `程式整理`) with no ` · 開卡 <slug>` or ` · gate <id>` at the end of its line, or with a ` · gate <id>` whose gate is missing from gates.md or is neither open nor has a `寫回:` line, do not rebuild: run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on the existing map' "$FX/entry" || fail "入口缺：表對到 head 但有沒標記項時對現有表跑 undecided 規則"
-# D22：標記指到的 gate 不在、或沒開著也沒寫回，那一項當沒標記，補開 gate 並改標記
-grep -qF 'treat such a marked item as unmarked: put it in the new gate and replace its mark' "$FX/entry" || fail "入口缺：標到沒效的 gate 時當沒標記、補開 gate 並改標記"
+# --- logic-map-undecided-gate D9：表對到 head、但 Review Findings 有沒處理的待決定列時，不重產、對現有表跑 undecided 規則
+# （logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「處理過的項留行尾標記」）---
+grep -qF 'When the line names the current head but the map'"'"'s `### Review Findings` has a 「待決定」 or 「待決定（沒有 design.md）」 row whose 決定 cell ends with neither ` · 開卡 <slug>` nor ` · gate <id>`, or ends with a ` · gate <id>` whose gate is missing from gates.md or is neither open nor has a `寫回:` line, do not rebuild: run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on the existing map' "$FX/entry" || fail "入口缺：表對到 head 但有沒處理的列時對現有表跑 undecided 規則"
+# D22：標記指到的 gate 不在、或沒開著也沒寫回，那一列當沒標記，補開 gate 並改決定欄行尾的標記
+grep -qF 'treat such a marked row as unmarked: put it in the new gate and replace the mark at the end of its 決定 cell' "$FX/entry" || fail "入口缺：標到沒效的 gate 時當沒標記、補開 gate 並改標記"
+for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
+# 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
+assert_fixed 'A map with no `### Review Findings` section is in the old format: rebuild it the same way, even when the line names the current head.' "$FX/entry"
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
 
 # --- D9 放行之後步 8 也不重產 ---
 assert_fixed 'and the line does not start with `skip：`' "$STEP"
@@ -187,6 +192,7 @@ PY2
 # --- R3.1 D10：step 5、step 8 重產後跑整條 Logic map, undecided 規則，開 gate 就不 push ---
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP5"
 assert_fixed 'When that rule opens a gate, stop: the merge commit stays local and unpushed' "$STEP5"
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP5"
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
 assert_fixed 'When that rule opens a gate, stop there: push nothing and reply to no thread' "$STEP"
 
