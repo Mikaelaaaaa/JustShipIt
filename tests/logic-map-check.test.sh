@@ -14,7 +14,7 @@ write_map() { # write_map <file> <位置> <流程圖額外一行> <mermaid 內�
   local mm="$4" details=""
   [ -n "$mm" ] || mm=$'flowchart LR\n  D1{"D1 是空的?"}'
   [ "$mm" = NONE ] || details=$'\n<details>\n<summary>流程圖（mermaid，同一組 D 編號）</summary>\n\n```mermaid\n'"$mm"$'\n```\n\n</details>\n'
-  printf '# 邏輯表：fix/x/dev\n\n## 功能 1：空參數放行\n\n### 做了什麼\n1. 沒參數就結束。\n\n### 流程圖\n```\n參數 → D1 是空的? ─是→ 結束\n%s\n```\n%s\n### 條件表\n| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |\n|---|---|---|---|---|\n| D1 | 是空的? | `x = ""` | 是 → 結束 | %s |\n\n### ⚠ 要看的地方\n- 無\n' "$3" "$details" "$2" > "$1"
+  printf '# 邏輯表：fix/x/dev\n\n## 功能 1：空參數放行\n\n### 做了什麼\n1. 沒參數就結束。\n\n### 流程圖\n```\n參數 → D1 是空的? ─是→ 結束\n%s\n```\n%s\n### 條件表\n| 節點 | 命中 | 規則 | 條件 | 結果 | 位置 |\n|---|---|---|---|---|---|\n| D1 是空的? | U | D1 | `x = ""` | 是 → 結束 | %s |\n\n### ⚠ 要看的地方\n- 無\n' "$3" "$details" "$2" > "$1"
 }
 run_check() { python3 -I "$CHECK" "$repo" HEAD "$1" 2> "$FX/err"; }
 
@@ -48,8 +48,14 @@ run_check "$FX/fence-trailing.md" || fail "fence 行尾有空白被拒：$(cat "
 awk '$0=="```mermaid"{print "~~~mermaid"; inm=1; next} inm && $0=="```"{print "~~~"; inm=0; next} {print}' "$FX/good.md" > "$FX/fence-tilde.md"
 run_check "$FX/fence-tilde.md" || fail "~~~ fence 被拒：$(cat "$FX/err")"
 # 條件表多一列、流程圖沒有：也要點名
-awk '{print} /^\| D1 \|/{print "| D3 | 多的 | `y` | 是 → 跑 | hook.sh:3 |"}' "$FX/good.md" > "$FX/extra-row.md"
+awk '{print} /^\| D1 /{print "| D3 多的? | U | D3 | `y` | 是 → 跑 | hook.sh:3 |"}' "$FX/good.md" > "$FX/extra-row.md"
 expect_bad "$FX/extra-row.md" "D3"
+# 多規則節點：D1.1、D1.2 與「其他」列的節點、命中、位置留白，不被當成節點，也不要求位置
+awk '/^\| D1 /{print "| D1 是空的? | F | D1.1 | `x = \"\"` | 是 → 結束 | hook.sh:3 |"; print "|  |  | D1.2 | `x = \" \"` | 是 → 結束 |  |"; print "|  |  | 其他 | 其餘 | 否 → 跑 |  |"; next} {print}' "$FX/good.md" > "$FX/multi-rule.md"
+run_check "$FX/multi-rule.md" || fail "多規則條件表被拒：$(cat "$FX/err")"
+# 多規則節點的位置只寫在規則列、節點列留空：D1 要被點名
+awk '/^\| D1 /{print "| D1 是空的? | F | D1.1 | `x = \"\"` | 是 → 結束 |  |"; print "|  |  | D1.2 | `x = \" \"` | 是 → 結束 | hook.sh:3 |"; next} {print}' "$FX/good.md" > "$FX/multi-nopos.md"
+expect_bad "$FX/multi-nopos.md" "D1 的位置沒有 path:line"
 # 檔案在 head 不存在
 write_map "$FX/nofile.md" nope.sh:3 "" ""
 expect_bad "$FX/nofile.md" "nope.sh:3 不存在"
@@ -112,7 +118,7 @@ real 7b30eef hooks/openspec-commit-gate.sh:25
 real 24b2c40 hooks/gate-timestamp.sh:69
 
 # 一個 D 都沒有的功能：流程圖與條件表都空也不能通過
-printf '# 邏輯表：fix/x/dev\n\n## 功能 1：空\n\n### 做了什麼\n1. 無。\n\n### 流程圖\n```\n輸入 → 結束\n```\n\n### 條件表\n| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |\n|---|---|---|---|---|\n\n### ⚠ 要看的地方\n- 無\n' > "$FX/empty.md"
+printf '# 邏輯表：fix/x/dev\n\n## 功能 1：空\n\n### 做了什麼\n1. 無。\n\n### 流程圖\n```\n輸入 → 結束\n```\n\n### 條件表\n| 節點 | 命中 | 規則 | 條件 | 結果 | 位置 |\n|---|---|---|---|---|---|\n\n### ⚠ 要看的地方\n- 無\n' > "$FX/empty.md"
 expect_bad "$FX/empty.md" "沒有任何 D 節點"
 
 # .md 例外只限 skills/ 底下的 skill 檔

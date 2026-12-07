@@ -73,15 +73,24 @@ flowchart LR
 </details>
 
 ### 條件表
-| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |
-|---|---|---|---|---|
-| D1 | 是 git commit? | `matches(骨架, "(^|\s|&&|\|\||;)git\s+(-C\s+\S+\s+)?commit(\s|$)")` | 否 → 放行 | hooks/openspec-commit-gate.sh:9 |
-| D2 | 目錄讀得出? | `every d in [cd目錄, C目錄] satisfies not(d in ["\"\"", "''"]) and not(matches(d, "[\"'$`~\\*?\[{]"))` | 否 → 記 bad_dirs | hooks/openspec-commit-gate.sh:23 |
-| D3 | 有 workplan.yaml?（既有） | `exists(file 目標repo + "/openspec/workplan.yaml")` | 否 → 放行並提示 | hooks/openspec-commit-gate.sh:38 |
-| D4 | 有 bad_dirs? | `bad_dirs != ""` | 是 → 擋 | hooks/openspec-commit-gate.sh:42 |
-| D5 | 有 no-change?（既有） | `contains(指令全文, "[no-change]")` | 是 → 放行並記 log | hooks/openspec-commit-gate.sh:46 |
-| D6 | branch 對得到卡?（既有） | `card_dir(branch(目標repo)) != null` | 否 → 擋 | hooks/openspec-commit-gate.sh:53 |
-| D7 | tasks.md 有勾?（既有） | `tasks_done(卡) > 0` | 否 → 擋 | hooks/openspec-commit-gate.sh:56 |
+命中欄：U 只有是或否兩種；A 規則可能重疊但結果相同；F 照列的順序，第一條符合的算數。
+
+| 節點 | 命中 | 規則 | 條件 | 結果 | 位置 |
+|---|---|---|---|---|---|
+| D1 是 git commit? | U | D1 | `matches(骨架, "(^|\s|&&|\|\||;)git\s+(-C\s+\S+\s+)?commit(\s|$)")` | 是 → 看目錄 | hooks/openspec-commit-gate.sh:9 |
+|  |  | 其他 | 其餘 | 否 → 放行 |  |
+| D2 目錄讀得出? | U | D2 | `every d in [cd目錄, C目錄] satisfies not(d in ["\"\"", "''"]) and not(matches(d, "[\"'$`~\\*?\[{]"))` | 是 → 目標 = cwd + cd + -C | hooks/openspec-commit-gate.sh:23 |
+|  |  | 其他 | 其餘 | 否 → 記 bad_dirs |  |
+| D3 有 workplan.yaml?（既有） | U | D3 | `exists(file 目標repo + "/openspec/workplan.yaml")` | 是 → 往 D4 | hooks/openspec-commit-gate.sh:38 |
+|  |  | 其他 | 其餘 | 否 → 放行並提示 |  |
+| D4 有 bad_dirs? | U | D4 | `bad_dirs != ""` | 是 → 擋 | hooks/openspec-commit-gate.sh:42 |
+|  |  | 其他 | 其餘 | 否 → 往 D5 |  |
+| D5 有 no-change?（既有） | U | D5 | `contains(指令全文, "[no-change]")` | 是 → 放行並記 log | hooks/openspec-commit-gate.sh:46 |
+|  |  | 其他 | 其餘 | 否 → 往 D6 |  |
+| D6 branch 對得到卡?（既有） | U | D6 | `card_dir(branch(目標repo)) != null` | 是 → 往 D7 | hooks/openspec-commit-gate.sh:53 |
+|  |  | 其他 | 其餘 | 否 → 擋 |  |
+| D7 tasks.md 有勾?（既有） | U | D7 | `tasks_done(卡) > 0` | 是 → 放行 | hooks/openspec-commit-gate.sh:56 |
+|  |  | 其他 | 其餘 | 否 → 擋 |  |
 
 D2 只取「`git commit` 前面最後一個 `cd`」：`cd a && cd b && git commit` 只認 `b`，相對路徑時會接錯。D3 排在 D4 前面，所以沒有 workplan 的 repo，目錄讀不出也放行。
 
@@ -183,17 +192,29 @@ flowchart LR
 </details>
 
 ### 條件表
-| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |
-|---|---|---|---|---|
-| D1 | 要人跑指令? | `gate.needs = "run"` | 是 → 不答，通知 | bin/lib/coordinate.py:356 |
-| D2 | 等待授權? | `gate.type = "等待授權"` | 是 → D3 | bin/lib/coordinate.py:360 |
-| D3 | 合併授權? | `some k in MERGE_WORDS satisfies contains(lower case(gate.action + " " + gate.question), k)` | 是 → 不答；否 → 回「允許」 | bin/lib/coordinate.py:362 |
-| D4 | type 不明 / 拆法確認? | `gate.type = "type 不明" or gate.id = "split"` | 是 → 不答，通知 | bin/lib/coordinate.py:374, :378 |
-| D5 | 等別張卡? | `gate.waits_on != null` | 是 → 停 pane | bin/lib/coordinate.py:386 |
-| D6 | 合併類? | `some k in MERGE_WORDS satisfies contains(lower case(gate 全文), k)`。比對的是全文，所以排在 D7 前面時，含「合併」的驗證題與授權題都在這裡被攔下 | 是 → 不答，通知 | bin/lib/coordinate.py:394 |
-| D7 | 題型 | `if some k in VERIFY_WORDS satisfies contains(gate.question, k) then "驗證" else if some k in GRANT_WORDS satisfies contains(gate.question, k) then "授權" else "其他"` | 驗證 → 固定答；授權 → 回「允許」 | bin/lib/coordinate.py:398, :401 |
-| D8 | 有建議? | `gate.pick != null and gate.pick != ""` | 否 → 不答，通知 | bin/lib/coordinate.py:404 |
-| D9 | 建議要人動手? | `(some k in HUMAN_WORDS satisfies contains(gate.pick, k)) or (some k in HUMAN_QUESTION satisfies contains(gate.question, k))` | 是 → 不答；否 → 代答 | bin/lib/coordinate.py:408 |
+命中欄：U 只有是或否兩種；A 規則可能重疊但結果相同；F 照列的順序，第一條符合的算數。
+
+| 節點 | 命中 | 規則 | 條件 | 結果 | 位置 |
+|---|---|---|---|---|---|
+| D1 要人跑指令? | U | D1 | `gate.needs = "run"` | 是 → 不答，通知 | bin/lib/coordinate.py:356 |
+|  |  | 其他 | 其餘 | 否 → 往 D2 |  |
+| D2 等待授權? | U | D2 | `gate.type = "等待授權"` | 是 → D3 | bin/lib/coordinate.py:360 |
+|  |  | 其他 | 其餘 | 否 → 往 D4 |  |
+| D3 合併授權? | U | D3 | `some k in MERGE_WORDS satisfies contains(lower case(gate.action + " " + gate.question), k)` | 是 → 不答，通知 | bin/lib/coordinate.py:362 |
+|  |  | 其他 | 其餘 | 否 → 回「允許」 |  |
+| D4 type 不明 / 拆法確認? | U | D4 | `gate.type = "type 不明" or gate.id = "split"` | 是 → 不答，通知 | bin/lib/coordinate.py:374, :378 |
+|  |  | 其他 | 其餘 | 否 → 往 D5 |  |
+| D5 等別張卡? | U | D5 | `gate.waits_on != null` | 是 → 停 pane | bin/lib/coordinate.py:386 |
+|  |  | 其他 | 其餘 | 否 → 往 D6 |  |
+| D6 合併類? | U | D6 | `some k in MERGE_WORDS satisfies contains(lower case(gate 全文), k)`。比對的是全文，所以排在 D7 前面時，含「合併」的驗證題與授權題都在這裡被攔下 | 是 → 不答，通知 | bin/lib/coordinate.py:394 |
+|  |  | 其他 | 其餘 | 否 → 往 D7 |  |
+| D7 題型 | F | D7.1 | `some k in VERIFY_WORDS satisfies contains(gate.question, k)` | 驗證 → 固定答 | bin/lib/coordinate.py:398, :401 |
+|  |  | D7.2 | `some k in GRANT_WORDS satisfies contains(gate.question, k)` | 授權 → 回「允許」 |  |
+|  |  | 其他 | 其餘 | 其他 → 往 D8 |  |
+| D8 有建議? | U | D8 | `gate.pick != null and gate.pick != ""` | 是 → 往 D9 | bin/lib/coordinate.py:404 |
+|  |  | 其他 | 其餘 | 否 → 不答，通知 |  |
+| D9 建議要人動手? | U | D9 | `(some k in HUMAN_WORDS satisfies contains(gate.pick, k)) or (some k in HUMAN_QUESTION satisfies contains(gate.question, k))` | 是 → 不答 | bin/lib/coordinate.py:408 |
+|  |  | 其他 | 其餘 | 否 → 代答 |  |
 
 詞表（bin/lib/coordinate.py:37–42）：`MERGE_WORDS = ["合併","merge"]`；`VERIFY_WORDS` 8 個（真機、實測、瀏覽器、resume…）；`GRANT_WORDS` 7 個（授權、開 PR、push、rebase…）；`HUMAN_WORDS` 10 個（你、使用者、沙盒外、跑指令…）。
 
@@ -291,13 +312,22 @@ flowchart LR
 </details>
 
 ### 條件表
-| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |
-|---|---|---|---|---|
-| D1 | 可信? | `c.confidence >= 0.7` | 否 → 丟掉 | memory/policy.py:14 |
-| D2 | 敏感類? | `c.category in ["health","religion","politics"]` | 是 → D3 | memory/policy.py:18 |
-| D3 | 明確同意? | `c.explicit_consent = true` | 否 → 不存 | memory/policy.py:19 |
-| D4 | 怎麼存? | `if existing[c.key] = null then "新增" else if existing[c.key].value = c.value then "更新時間" else if contains(msg, "以後都") then "覆蓋" else "問用戶"` | 四選一 | memory/policy.py:23 |
-| D5 | 只限今天? | `contains(msg, "今天")` | 是 → 到期今天 23:59 | memory/store.py:41 |
+命中欄：U 只有是或否兩種；A 規則可能重疊但結果相同；F 照列的順序，第一條符合的算數。
+
+| 節點 | 命中 | 規則 | 條件 | 結果 | 位置 |
+|---|---|---|---|---|---|
+| D1 可信? | U | D1 | `c.confidence >= 0.7` | 是 → 往 D2 | memory/policy.py:14 |
+|  |  | 其他 | 其餘 | 否 → 丟掉 |  |
+| D2 敏感類? | U | D2 | `c.category in ["health","religion","politics"]` | 是 → D3 | memory/policy.py:18 |
+|  |  | 其他 | 其餘 | 否 → 往 D4 |  |
+| D3 明確同意? | U | D3 | `c.explicit_consent = true` | 是 → 往 D4 | memory/policy.py:19 |
+|  |  | 其他 | 其餘 | 否 → 不存 |  |
+| D4 怎麼存? | F | D4.1 | `existing[c.key] = null` | 新增 | memory/policy.py:23 |
+|  |  | D4.2 | `existing[c.key].value = c.value` | 更新時間 |  |
+|  |  | D4.3 | `contains(msg, "以後都")` | 覆蓋 |  |
+|  |  | 其他 | 其餘 | 問用戶 |  |
+| D5 只限今天? | U | D5 | `contains(msg, "今天")` | 是 → 到期今天 23:59 | memory/store.py:41 |
+|  |  | 其他 | 其餘 | 否 → 不設到期 |  |
 
 照 design D：D1 照 design D2（agent 自定）
 
@@ -350,9 +380,12 @@ flowchart LR
 </details>
 
 ### 條件表
-| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |
-|---|---|---|---|---|
-| D1 | 超過預算? | `sum(ctx[item].tokens) > 500`；移除順序 `sort(ctx, function(a,b) a.explicit < b.explicit or (a.explicit = b.explicit and a.updated_at < b.updated_at))` 的第一個 | 是 → 移除後再比 | memory/context.py:27 |
+命中欄：U 只有是或否兩種；A 規則可能重疊但結果相同；F 照列的順序，第一條符合的算數。
+
+| 節點 | 命中 | 規則 | 條件 | 結果 | 位置 |
+|---|---|---|---|---|---|
+| D1 超過預算? | U | D1 | `sum(ctx[item].tokens) > 500`；移除順序 `sort(ctx, function(a,b) a.explicit < b.explicit or (a.explicit = b.explicit and a.updated_at < b.updated_at))` 的第一個 | 是 → 移除後再比 | memory/context.py:27 |
+|  |  | 其他 | 其餘 | 否 → 全部帶入 |  |
 
 照 design D：D1 的移除順序照 design D4
 

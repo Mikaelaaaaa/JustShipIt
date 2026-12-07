@@ -30,6 +30,7 @@ AWK_EXPRESSION = re.compile(r"^[^{=]*\s(==|!=|~|<=|>=|<|>)\s[^{]*\{$")
 CASE_INLINE = re.compile(r"\bcase\s.+\sin\b")
 CASE_ARM = re.compile(r"^[^()\s]+(\|[^()\s]+)*\)\s")
 NODE = re.compile(r"(?<![A-Za-z0-9_])D(\d+)(?!\d)")
+TABLE_NODE = re.compile(r"(D\d+)(?![\d.])")
 POSITION = re.compile(r"([\w./-]+)?:(\d+)")
 MERMAID_BLOCK = re.compile(r"^[ \t]*(```|~~~)[ \t]*mermaid[ \t]*\n(.*?)^[ \t]*\1", re.M | re.S)
 DETAILS = re.compile(r"<details>(.*?)</details>", re.S)
@@ -69,15 +70,15 @@ def subsections(feature):
 
 
 def table_rows(body):
-    """Condition-table rows as (node, position cell). Conditions may hold unescaped pipes, so only the first and last cells are trusted."""
+    """Condition-table node rows as (node, position cell). A node row starts with its D number in the first cell; rule rows (D1.1, 其他) leave that cell blank. Conditions may hold unescaped pipes, so only the first and last cells are trusted."""
     rows = []
     for line in body.splitlines():
         cells = line.strip().split("|")
         if len(cells) < 3 or not line.strip().startswith("|"):
             continue
-        node = cells[1].strip()
-        if re.fullmatch(r"D\d+", node):
-            rows.append((node, cells[-2].strip()))
+        m = TABLE_NODE.match(cells[1].strip())
+        if m:
+            rows.append((m.group(1), cells[-2].strip()))
     return rows
 
 
