@@ -25,6 +25,9 @@ assert_fixed 'If any of the three is missing, stop and say which one' "$INPUTS"
 assert_fixed 'a diff range, either `<base>...<head>` or `<base>..<head>`' "$INPUTS"
 assert_fixed 'Use the range exactly as given in every git command' "$INPUTS"
 assert_fixed 'git diff --name-only <range>' "$STEPS"
+# 範本的範圍行照輸入原樣寫：寫死三點會把合成基準的兩點範圍抄錯
+assert_fixed '範圍：`<range，照輸入原樣>`' "$DIR/SKILL.md"
+assert_not_fixed '範圍：`<base>...<head>`' "$DIR/SKILL.md"
 
 # --- 禁讀清單四項與理由（只讀程式碼）---
 for k in '`openspec/`' '`report.md`' 'PR descriptions' 'commit messages'; do assert_fixed "$k" "$INPUTS"; done

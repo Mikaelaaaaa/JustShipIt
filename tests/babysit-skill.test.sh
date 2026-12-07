@@ -108,7 +108,7 @@ grep -qF 'When the line names the current head but the map'"'"'s `### Review Fin
 grep -qF 'treat such a marked row as unmarked: put it in the new gate and replace the mark at the end of its 決定 cell' "$FX/entry" || fail "入口缺：標到沒效的 gate 時當沒標記、補開 gate 並改標記"
 for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
 # 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
-assert_fixed 'A map with no `### Review Findings` section is in the old format: rebuild it the same way, even when the line names the current head.' "$FX/entry"
+assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table with a header row and a separator row, is not in the current format: rebuild it the same way, even when the line names the current head.' "$FX/entry"
 assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
 
 # --- D9 放行之後步 8 也不重產 ---

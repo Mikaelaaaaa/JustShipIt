@@ -203,15 +203,7 @@ if os.path.isfile(map_path):
             map_text = f.read()
     except UnicodeDecodeError:
         map_text = None  # 寫到一半的表跟 collect 一樣當沒有表，回報表過期
-gates_path = os.path.join(d, "gates.md")
-gates_text = ""
-if os.path.isfile(gates_path):
-    try:
-        with open(gates_path, encoding="utf-8") as f:
-            gates_text = f.read()
-    except UnicodeDecodeError:
-        gates_text = ""  # 寫到一半的 gates.md 當沒有，標記都不算處理過，照樣推
-got = mergeready.card_blockers(os.environ["OPSX_SLUG"], report, map_text, gates_text, mr.get("head_sha"))
+got = mergeready.card_blockers(os.environ["OPSX_SLUG"], report, map_text, mr.get("head_sha"))
 print(got[0] if mr.get("state") == "ready" and got else "")' 2>/dev/null
 }
 

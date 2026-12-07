@@ -21,7 +21,7 @@ def table(decision):
 
 
 def card(map_text):
-    return mergeready.card_blockers("x", REPORT, map_text, "", HEAD)
+    return mergeready.card_blockers("x", REPORT, map_text, HEAD)
 
 
 bad = []
@@ -41,12 +41,6 @@ for decision, want in ROWS:
         bad.append(f"決定 {decision!r}：blockers={got}，應該{'有' if want else '沒有'} UNHANDLED_MAP")
     if mergeready.MAP_FORMAT in got:
         bad.append(f"決定 {decision!r}：新格式不該報格式錯 {got}")
-
-# gate 開著或已寫回都一樣擋（D4 不再看 gates.md）
-gates = "## logic-map-undecided-r2\ntype: decision\nstatus: answered\n寫回: design.md D9\n"
-got = mergeready.card_blockers("x", REPORT, table("待決定 · gate logic-map-undecided-r2"), gates, HEAD)
-if mergeready.UNHANDLED_MAP not in got:
-    bad.append(f"gate 寫回後仍要擋：{got}")
 
 # 多列時只要一列沒處理就擋，全部行尾開卡才不擋
 two = TOP + HEADER + "| R01 | F01 D3 | 甲。 | 乙。 | 待決定 · 開卡 a-1 |\n| R02 | F01 D4 | 丙。 | 丁。 | 待決定 |\n" + REST
@@ -73,8 +67,22 @@ if mergeready.MAP_FORMAT not in got:
     bad.append(f"舊格式要報格式錯：{got}")
 if mergeready.MAP_FORMAT != "邏輯表格式不對，要重產":
     bad.append(f"MAP_FORMAT 字樣不對：{mergeready.MAP_FORMAT!r}")
-if mergeready.MAP_FORMAT not in mergeready.blockers("x", {"state": "ready", "head_sha": HEAD}, False, "idle", REPORT, old, ""):
+if mergeready.MAP_FORMAT not in mergeready.blockers("x", {"state": "ready", "head_sha": HEAD}, False, "idle", REPORT, old):
     bad.append("blockers 也要帶出格式錯")
+
+# 段在但讀不出「表頭＋分隔列」的表、或只寫一半：格式不對，不能讀成零列放行
+DRIFT = [
+    ("條列", "- R01 F01 D3 側欄只看 guest：待決定\n"),
+    ("沒有行首 |", "ID | 功能 | 問題 | 影響 | 決定\n---|---|---|---|---\nR01 | F01 D3 | 甲。 | 乙。 | 待決定\n"),
+    ("段內多一個子標題", "#### 表\n\n" + HEADER + "| R01 | F01 D3 | 甲。 | 乙。 | 待決定 |\n"),
+    ("段落空白", ""),
+    ("表後多一行字", HEADER + "| R01 | F01 D3 | 甲。 | 乙。 | 待決定 · 開卡 a-1 |\n說明：R01 已開卡。\n"),
+    ("沒有分隔列", "| ID | 功能 | 問題 | 影響 | 決定 |\n| R01 | F01 D3 | 甲。 | 乙。 | 待決定 · 開卡 a-1 |\n"),
+]
+for name, body in DRIFT:
+    got = card(TOP + body + REST)
+    if mergeready.MAP_FORMAT not in got:
+        bad.append(f"{name}：要報格式錯，blockers={got}")
 
 # 沒有邏輯表檔不報格式錯
 got = card(None)

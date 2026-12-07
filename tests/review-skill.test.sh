@@ -392,12 +392,15 @@ assert_fixed 'Mark a row only after its action landed: ` · gate <gate id>` afte
 assert_fixed 'A mark never comes before its gate or card, so a crash in between leaves no mark pointing at a gate that does not exist.' "$STEP4"
 # Scenario：重產時搬決定欄（specs/review-logic-map「重產時搬決定欄」每列）
 assert_fixed 'Before spawning, read the old map at `<map path>` and note every `### Review Findings` row with its 功能, 問題 and 決定 cells.' "$FX/step1b"
-assert_fixed 'move its 決定 cell to the new row whose 功能 cell and 問題 cell are both identical, so it opens no second card or gate; an old row that matches no new row is dropped, and every other new row keeps the 決定 the map wrote.' "$FX/step1b"
-for k in 'an old row `F01 D3` 「側欄只看角色是不是 guest」 with 決定 「待決定 · gate logic-map-undecided-r1」 moves that 決定 to a new row `F01 D3` 「側欄只看角色是不是 guest」' \
-  'a new row `F01 D4` with the same 問題, or `F01 D3` 「側欄列上層部門時不看封存」, keeps 「待決定」'; do
+assert_fixed 'append the old row'"'"'s mark to the end of that new row'"'"'s 決定 cell only when the new 決定 equals the old 決定 with the mark taken off, so it opens no second card or gate.' "$FX/step1b"
+assert_fixed 'A ` · gate <gate id>` mark whose gate already has a `寫回:` line in gates.md is never moved' "$FX/step1b"
+assert_fixed 'Every other new row keeps the 決定 the map wrote, and an old row that matches no new row is dropped.' "$FX/step1b"
+for k in 'gives 「待決定 · gate logic-map-undecided-r1」 to a new row `F01 D3` 「側欄只看角色是不是 guest」 whose 決定 is 「待決定」 while that gate is open' \
+  'a new row `F01 D4` with the same 問題, `F01 D3` 「側欄列上層部門時不看封存」, a matching row whose 決定 is 「要改：違反 design D12」, or any matching row once that gate has a `寫回:` line, keeps what the map wrote'; do
   assert_fixed "$k" "$FX/step1b"
 done
-assert_fixed '`/opsx-workflow:pr` and babysit move the 決定 cells the same way, since they run these sub-steps.' "$FX/step1b"
+assert_not_fixed 'move its 決定 cell to the new row' "$FX/step1b"
+assert_fixed '`/opsx-workflow:pr` and babysit move the marks the same way, since they run these sub-steps.' "$FX/step1b"
 # Scenario：skill 寫明從 subagent 回報取位置（specs/review-logic-map）
 assert_fixed 'Then read the map'"'"'s `### Review Findings` rows and the map subagent'"'"'s final report, which gives each row'"'"'s node, 位置, class and options' "$FX/step1b"
 assert_fixed 'a row whose 決定 is 「要改：違反 design Dn」 goes to Agent A with the node and 位置 the report gives' "$FX/step1b"

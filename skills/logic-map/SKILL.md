@@ -226,7 +226,7 @@ src/download.py:9
 ````markdown
 # PR Review｜<一句話>（<分支名>）
 
-範圍：`<base>...<head>` · 讀的檔：<n> 個 · 功能：<n> 個
+範圍：`<range，照輸入原樣>` · 讀的檔：<n> 個 · 功能：<n> 個
 
 ## PR Overview
 

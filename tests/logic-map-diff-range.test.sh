@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # opsx map-range <slug>：產表範圍排除 workplan 裡還沒合的依賴分支（遞移）；沒有未合依賴時照舊 <remote>/main...HEAD；
-# 合成有衝突或依賴分支在 remote 上找不到時非零退出、stdout 空。
-# 驗收：openspec/changes/logic-map-findings-format/subs/map-diff-range/specs/logic-map-diff-range/spec.md
-#   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「合成失敗不退回」
+# 算基準前 fetch 每個未合依賴；依賴分支在 remote 上找不到（fetch 失敗）時非零退出、stdout 空；
+# 合成有衝突時用 merge-tree 寫出的樹當基準，衝突檔留在範圍內。
+# 驗收：openspec/changes/logic-map-findings-format/specs/logic-map-diff-range/spec.md
+#   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「合成失敗不退回」「合成有衝突時衝突檔留在範圍」
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # 一個 bare repo 當 origin，工作 repo 的 main、dep、mid 都推上去；本分支 own 不推也行，範圍的 HEAD 端是本地
@@ -69,6 +70,7 @@ out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
 assert_eq "$rc" 0 "map-range own：$(cat "$FX/err")"
 case "$out" in *..HEAD) ;; *) fail "範圍要是 <sha>..HEAD：$out" ;; esac
 case "$out" in *...HEAD) fail "有未合依賴時不能是三點範圍：$out" ;; esac
+assert_eq "$(cat "$FX/err")" "" "依賴分支 fetch 得到時 stderr 是空的"
 assert_eq "$(files_in "$out")" "own.txt" "遞移依賴 mid、dep 的檔都排除，只剩 own.txt"
 
 # --- dispatch worktree 的情況：workplan 在 --repo 給的主 checkout，HEAD 是目前目錄的 ---
@@ -105,6 +107,31 @@ write_wp "" pending ""
 assert_eq "$(cd "$R" && opsx map-range own)" "gitlab/main...HEAD" "有 gitlab remote 時用 gitlab"
 g remote remove gitlab
 
+# --- main 在依賴分出去後前進、own merge 過 main：合成要真的三方合併，main 新增的檔不算 own 的 ---
+g switch -q main
+commit_file m.txt m
+g push -q origin main
+g switch -q feat/own/m
+g fetch -q origin
+g merge -q --no-edit origin/main
+write_wp mid pending dep
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "main 前進後 map-range own：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own.txt" "main 新增的 m.txt 與依賴的檔都排除"
+
+# --- 依賴在遠端多了 commit、own 已經合進來，本機的遠端分支還停在舊位置：map-range 先 fetch，新 commit 不算 own 的 ---
+g switch -q feat/dep/m
+old_dep="$(g rev-parse HEAD)"
+commit_file dep2.txt dep2
+g push -q origin feat/dep/m
+g update-ref refs/remotes/origin/feat/dep/m "$old_dep"
+g switch -q feat/own/m
+g merge -q --no-edit feat/dep/m
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴在遠端前進後 map-range own：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own.txt" "依賴在遠端新增的 dep2.txt 不算 own 的改動"
+assert_eq "$(g rev-parse origin/feat/dep/m)" "$(g rev-parse feat/dep/m)" "map-range 把依賴的遠端分支 fetch 到最新"
+
 # --- 合成失敗不退回（Scenario Outline，反例）---
 # 情況一：dep 的分支在 origin 上不存在
 write_wp dep pending ""
@@ -116,6 +143,39 @@ assert_eq "$out" "" "失敗時 stdout 要空"
 assert_grep "找不到" "$FX/err"
 g push -q origin feat/dep/m
 g fetch -q origin
+
+# --- 合成有衝突時用 merge-tree 寫出的樹當基準，不失敗；衝突檔列進範圍（解衝突是這張卡做的事）---
+# 情況一：唯一的未合依賴跟 main 改同一行，own merge 了 main 並手解
+g switch -q main
+g switch -q -c feat/d1/m
+commit_file x.txt d1
+g push -q origin feat/d1/m
+g switch -q main
+commit_file x.txt main
+g push -q origin main
+g switch -q -c feat/own2/m feat/d1/m
+commit_file own2.txt own2
+g fetch -q origin
+g merge -q --no-edit origin/main >/dev/null 2>&1
+printf 'resolved\n' > "$R/x.txt"; g add x.txt; g commit -q --no-edit
+mkdir -p "$R/openspec/changes/d1" "$R/openspec/changes/own2"
+cat > "$R/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: h
+    prs:
+      - name: d1
+        branch: feat/d1/m
+        status: pending
+        depends-on: []
+      - name: own2
+        branch: feat/own2/m
+        status: pending
+        depends-on: [d1]
+EOF
+out="$(cd "$R" && opsx map-range own2 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴跟 main 衝突、own2 已手解：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own2.txt
+x.txt" "衝突檔 x.txt 與自己的 own2.txt 在範圍內，main 與依賴的其他檔不在"
 
 # 情況二：兩個未合依賴改同一行，合成有衝突。own 分別 merge 了兩支改同一行的分支，衝突在 own 上手解過
 g switch -q main
@@ -149,9 +209,8 @@ features:
         depends-on: [c1, c2]
 EOF
 out="$(cd "$R" && opsx map-range both 2>"$FX/err")"; rc=$?
-[ "$rc" -ne 0 ] || fail "合成有衝突要非零退出"
-assert_eq "$out" "" "衝突時 stdout 要空"
-assert_grep "衝突" "$FX/err"
+assert_eq "$rc" 0 "兩個依賴互相衝突：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "shared.txt" "只剩手解過的衝突檔"
 
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?

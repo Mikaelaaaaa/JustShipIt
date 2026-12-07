@@ -8,7 +8,8 @@ blockers(...) 回傳沒過的條件，空清單才是可以合併：
       或紅檔數等於（main 也紅：…）清單裡不重複的檔數；找到但讀不懂的行擋，沒有這一行不擋。
       背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
     邏輯表對應 MR 最新 head：卡目錄有 logic-map.md，report.md `## 邏輯表` 那一行的 sha（7 碼以上）是 MR head 的開頭
-    邏輯表是新格式：logic-map.md 有 `### Review Findings` 一段，沒有時報 MAP_FORMAT 要重產
+    邏輯表是新格式：logic-map.md 有 `### Review Findings` 一段，段裡是「沒有待改的項目」一行或一張表頭加分隔列的表；
+      不是時報 MAP_FORMAT 要重產
     邏輯表的 Review Findings 都處理了：表的每一列決定欄行尾都是「· 開卡 <slug>」（「· gate <id>」也擋），
       整段只寫「沒有待改的項目」時不擋
     review 留給人決定的項處理完：`### 待修（範圍內）` 沒有項目，`### Consider` 每一項行尾都是「· 開卡 <slug>」或「· 接受」
@@ -100,35 +101,44 @@ def open_review_items(report):
 
 
 def findings_rows(map_text):
-    """`### Review Findings` 表的資料列，不含表頭（分隔列上面那一行）與分隔列；只寫「沒有待改的項目」時是 []。"""
+    """`### Review Findings` 表的資料列。段落只有「沒有待改的項目」一行時是 []；
+    沒有這一段、段落空白、或不是「表頭、分隔列、資料列」且每行以 `|` 開頭的表時是 None（格式不對，不能當零列放行）。"""
+    if not any(l.strip() == FINDINGS_HEADING for l in map_text.split("\n")):
+        return None
     lines = [l.strip() for l in section_lines(map_text, FINDINGS_HEADING)]
-    return [l for i, l in enumerate(lines)
-            if l.startswith("|") and not SEPARATOR.match(l) and not (i + 1 < len(lines) and SEPARATOR.match(lines[i + 1]))]
+    if lines == ["沒有待改的項目"]:
+        return []
+    if len(lines) < 2 or not SEPARATOR.match(lines[1]) or not all(l.startswith("|") for l in lines):
+        return None
+    return lines[2:]
 
 
-def unhandled_map_items(map_text, gates_text):
-    """決定欄（最後一格）行尾不是「· 開卡 <slug>」的每一列。「· gate <id>」也擋：gate 開著時另有 OPEN_GATE，
-    寫回後 review 刪 `## 邏輯表` 行要重產。gates_text 留給呼叫端不改簽名，這裡不讀。"""
-    return [r for r in findings_rows(map_text) if not MAP_HANDLED.search(r.strip("|").split("|")[-1].strip())]
+def unhandled_map_items(map_text):
+    """決定欄（最後一格）行尾不是「· 開卡 <slug>」的每一列；「· gate <id>」也擋。表格式不對時回 None。"""
+    rows = findings_rows(map_text)
+    if rows is None:
+        return None
+    return [r for r in rows if not MAP_HANDLED.search(r.strip("|").split("|")[-1].strip())]
 
 
-def card_blockers(slug, report, map_text, gates_text, head_sha):
-    """map_text 是卡目錄 logic-map.md 的全文，沒有這個檔時是 None；gates_text 是 gates.md 的全文，沒有這個檔時是空字串。"""
+def card_blockers(slug, report, map_text, head_sha):
+    """map_text 是卡目錄 logic-map.md 的全文，沒有這個檔時是 None。"""
     out = []
     if suite_blocks(report, head_sha):
         out.append(FULL_SUITE)
     if map_text is None or not map_matches(slug, logic_map_line(report), head_sha):
         out.append(STALE_MAP)
-    if map_text is not None and not any(l.strip() == FINDINGS_HEADING for l in map_text.split("\n")):
+    unhandled = unhandled_map_items(map_text) if map_text is not None else []
+    if unhandled is None:
         out.append(MAP_FORMAT)
-    elif map_text is not None and unhandled_map_items(map_text, gates_text):
+    elif unhandled:
         out.append(UNHANDLED_MAP)
     if open_review_items(report):
         out.append(OPEN_REVIEW)
     return out
 
 
-def blockers(slug, mr, has_open_gate, agent_status, report, map_text, gates_text):
+def blockers(slug, mr, has_open_gate, agent_status, report, map_text):
     out = []
     if not mr or mr.get("state") != "ready":
         out.append(NOT_READY)
@@ -138,4 +148,4 @@ def blockers(slug, mr, has_open_gate, agent_status, report, map_text, gates_text
         out.append(WORKING)
     if agent_status == "blocked":
         out.append(WAITING_INPUT)
-    return out + card_blockers(slug, report, map_text, gates_text, mr.get("head_sha") if mr else None)
+    return out + card_blockers(slug, report, map_text, mr.get("head_sha") if mr else None)
