@@ -9,7 +9,7 @@ sys.path.insert(0, sys.argv[1])
 import mergeready
 
 ITEM = (
-    "- 沒經過決定。**分享卡片時，系統把公司區文件判斷成讀不到**{mark}\n"
+    "- 沒經過決定。D3。**分享卡片時，系統把公司區文件判斷成讀不到**{mark}\n"
     "  - 情境：A、B 都是在職正式員工。A 把一張卡分享給 B。\n"
     "  - 現在：系統沒查 B 是不是公司成員，判斷 B 讀不到來源文件。\n"
     "  - 規格：沒寫。\n"
@@ -29,7 +29,7 @@ if got:
     bad.append("行尾有開卡標記，卻被當成沒處理：%r" % got)
 
 got = mergeready.unhandled_map_items(MAP.format(mark=""), GATES)
-if len(got) != 1 or not got[0].startswith("- 沒經過決定。**分享卡片時"):
+if len(got) != 1 or not got[0].startswith("- 沒經過決定。D3。**分享卡片時"):
     bad.append("沒標記的項應該只回第一行，子行不算獨立的項：%r" % got)
 
 got = mergeready.unhandled_map_items(MAP.format(mark=" · gate logic-map-undecided-r2"), GATES)

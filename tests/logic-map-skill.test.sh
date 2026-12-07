@@ -71,7 +71,8 @@ assert_eq "$(grep -c '^  - 情境：' "$EX")" "$(grep -c . "$FX/ex-items")" "每
 assert_eq "$(grep -c '^  - 現在：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 現在"
 assert_eq "$(grep -c '^  - 規格：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 規格"
 assert_eq "$(grep -c '^  - 位置：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 位置"
-! grep -qvE '^- (沒經過決定。|bug：違反 design D[0-9]+。|程式整理。|協調者代決：design D[0-9]+。)?\*\*' "$FX/ex-items" || fail "⚠ 項第一行要是 標籤加粗體標題：$(grep -vE '^- (沒經過決定。|bug：違反 design D[0-9]+。|程式整理。|協調者代決：design D[0-9]+。)?\*\*' "$FX/ex-items")"
+FIRST_LINE='^- (沒經過決定。|bug：違反 design D[0-9]+。|程式整理。|協調者代決：design D[0-9]+。)?(D[0-9]+(、D[0-9]+)*。|無節點。)\*\*'
+! grep -qvE "$FIRST_LINE" "$FX/ex-items" || fail "⚠ 項第一行要是 標籤、節點、粗體標題：$(grep -vE "$FIRST_LINE" "$FX/ex-items")"
 
 # --- 四段範本與分支名標題 ---
 for k in '### 做了什麼' '### 流程圖' '### 條件表' '### ⚠ 要看的地方' '# 邏輯表：<分支名>'; do assert_fixed "$k" "$TPL"; done
@@ -115,7 +116,12 @@ grep -nF -- "$STEP_UNSLOP" "$STEPS" | cut -d: -f1 > "$FX/step-unslop"
 [ -s "$FX/step-write" ] || fail "Steps 沒有整句：$STEP_WRITE"
 [ -s "$FX/step-unslop" ] || fail "Steps 沒有整句：$STEP_UNSLOP"
 [ "$(cat "$FX/step-unslop")" -gt "$(cat "$FX/step-write")" ] || fail "unslop 步要排在寫檔之後"
-for k in 'FEEL conditions and their literals' '`path:line`' 'D numbers' 'status label' 'not the bold-label tell of unslop rule 16' 'Then print the path and the number of features'; do assert_fixed "$k" "$STEPS"; done
+for k in 'FEEL conditions and their literals' '`path:line`' 'D numbers' 'status label' 'not the bold-label tell of unslop rule 16' 'Then print the path and the number of features' \
+  'the node after the label' 'backticked function and file names' 'the `- **詞**：` lead of each glossary line' 'the `（建議）` marker'; do assert_fixed "$k" "$STEPS"; done
+assert_not_fixed '12-04 maps' "$STEPS"
+# ⚠ 第一行的節點：review 步驟 1b 搬標記要節點與文字都相同
+for k in '<節點>' '`D4。`' '`無節點。`' 'or an unlabeled item of a map with no design.md' 'the merge check reads it'; do assert_fixed "$k" "$WARN"; done
+assert_fixed '#quot;' "$SK"
 
 # --- 寫法指向既有 technical-writing，不帶副本 ---
 assert_fixed '../technical-writing/SKILL.md' "$SK"

@@ -27,7 +27,7 @@ Besides the changed code, you may read the schema or type definitions a branch d
 6. If the prompt has a `design:` line and that file exists, read it now and sort every ⚠ mark against its decisions (see Sorting ⚠ marks against design.md). Do not change a condition table or a flowchart while sorting: they say what the code does, and the design says what someone meant. Without a usable design.md, skip the sorting.
 7. Once every feature's three parts are written and its ⚠ marks sorted, write the business sections last: each feature's section, then the glossary, then the summary at the top. They still go first in the file. Written earlier, they describe what you expected the code to do, not the conditions you translated.
 8. Write `logic-map.md` to the output path.
-9. Read `../technical-writing/SKILL.md` and `../unslop/SKILL.md` with the Read tool (unslop cannot be loaded as a skill), then rewrite the prose of the whole file in place by their rules. The prose is the business sections, the glossary, 做了什麼, and the bold title and field text of every ⚠ item. Do not change: FEEL conditions and their literals, `path:line`, D numbers, node names, the status label at the start of a ⚠ item, the A and B markers in `選項`. The five field names (情境, 現在, 規格, 選項, 位置) are the format, not the bold-label tell of unslop rule 16. Then print the path and the number of features, nodes, and ⚠ marks. Do this step even when you wrote the prose carefully the first time: the 12-04 maps skipped it and came out with metaphors the user could not read.
+9. Read `../technical-writing/SKILL.md` and `../unslop/SKILL.md` with the Read tool (unslop cannot be loaded as a skill), then rewrite the prose of the whole file in place by their rules. The prose is the business sections, the glossary, 做了什麼, and the bold title and field text of every ⚠ item. Do not change: FEEL conditions and their literals, `path:line`, D numbers, node names, backticked function and file names, the status label at the start of a ⚠ item, the node after the label, the A and B markers in `選項`, the `（建議）` marker, the `- **詞**：` lead of each glossary line. The five field names (情境, 現在, 規格, 選項, 位置) are the format, not the bold-label tell of unslop rule 16. Then print the path and the number of features, nodes, and ⚠ marks. Do this step every time.
 
 ## The business summary
 
@@ -85,7 +85,7 @@ Keep the chart to the logic the PR added or changed, plus every existing decisio
 Mermaid version rules, shown for the first three decisions of the chart above:
 
 - Put it directly under the text version, in this wrapper, with a blank line after `<summary>` and before `</details>`.
-- A decision is `D<n>{"D<n> 問句"}`; an action is `id["動作"]`. Quote every label. Write a line break inside a label as `<br/>`.
+- A decision is `D<n>{"D<n> 問句"}`; an action is `id["動作"]`. Quote every label. Write a line break inside a label as `<br/>`, and a double quote inside a label as `#quot;`.
 - A branch is `-->|是|`, `-->|否|`, or the value for a multi-way choice. A loop points back at the decision it returns to.
 - Keep `（既有）` after an existing decision's question, the same as in the text version.
 
@@ -126,7 +126,7 @@ One row per decision node, same numbers as the chart.
 After the table, list what a careful reviewer would question. Each item tells the user what to look at without making them open the code. Write it in this shape:
 
 ```
-- <狀態標籤>。**<對人的後果，一句>**
+- <狀態標籤>。<節點>。**<對人的後果，一句>**
   - 情境：<具名角色與物件，一個具體例子>
   - 現在：<程式現在怎麼做，對那個例子的結果>
   - 規格：<引 design Dn 或規格的 AC；沒有就寫「沒寫」>
@@ -134,9 +134,9 @@ After the table, list what a careful reviewer would question. Each item tells th
   - 位置：<file:line>
 ```
 
-- The first line starts at the left edge with `- ` and the status label from the classes below. The label goes first because the merge check reads it, and whoever handles the item appends ` · 開卡 <slug>` or ` · gate <id>` to the end of this first line, so write nothing after the bold title.
+- The first line starts at the left edge with `- ` and the status label from the classes below. The label goes first because the merge check reads it, and whoever handles the item appends ` · 開卡 <slug>` or ` · gate <id>` to the end of this first line, so write nothing after the bold title. `<節點>` is the D node the item is about, such as `D4。`, or `D2、D5。` for several, or `無節點。` when no node applies. Review matches an item across rebuilds by its node and text, so keep the node on the first line.
 - The bold title says what happens to a person, such as 「組織管理員打開得到的文件，在知識樹上卻看不到」. It does not name a function, a variable, or a mechanism.
-- The five fields come in the order shown, each as an indented `  - ` line. `位置` is last. Add `選項` only to a `沒經過決定` item, because that is the one the user decides; `bug：`, `程式整理` and `協調者代決：` items have no `選項`. In `選項`, A is the one you recommend.
+- The five fields come in the order shown, each as an indented `  - ` line. `位置` is last. Add `選項` only to a `沒經過決定` item or an unlabeled item of a map with no design.md, because those are the ones the user decides; `bug：`, `程式整理` and `協調者代決：` items have no `選項`. In `選項`, A is the one you recommend.
 - Use the words defined in `## 名詞`. Do not use metaphors (讀取腿, 極機密閘, 被點名) or programmer terms (principal, 缺省 false, 謂詞) in any field.
 
 Mark patterns such as:
@@ -164,7 +164,7 @@ Two boundary cases. A ⚠ that matches a D only in part is `沒經過決定`: th
 
 A `照 design Dn` item leaves the ⚠ list. Record it in one line after the condition table, `照 design D：D2 照 design D6；D4 照 design D7（agent 自定）`; leave the line out when nothing goes there. The other four classes stay in the list, each item starting with its label: `- bug：違反 design D8。**<標題>**`. A spec that already decides the behavior and a code that does the opposite is a `bug：違反 design Dn`; do not invent a separate label for it. `協調者代決：design Dn` items stay in the list so the user sees the coordinator's answer on the same map before merge; they are already decided, so they are for reading, not a question.
 
-With no `design:` line, or a file that does not exist, the items keep no label (a first line reads `- **<標題>**`), have a `選項` field like a `沒經過決定` item, and the first line under `### ⚠ 要看的地方` is 沒有 design.md，未分類.
+With no `design:` line, or a file that does not exist, the items keep no label (a first line reads `- <節點>。**<標題>**`), have a `選項` field like a `沒經過決定` item, and the first line under `### ⚠ 要看的地方` is 沒有 design.md，未分類.
 
 ## Answering questions about a map
 
@@ -254,7 +254,7 @@ flowchart LR
 照 design D：<節點> 照 design D<n>；…
 
 ### ⚠ 要看的地方
-- <標籤>。**<對人的後果>**
+- <標籤>。<節點>。**<對人的後果>**
   - 情境：…
   - 現在：…
   - 規格：…

@@ -36,7 +36,17 @@ expect_bad "$FX/extra-node.md" "D2"
 write_map "$FX/no-mermaid.md" hook.sh:3 "" NONE
 expect_bad "$FX/no-mermaid.md" "mermaid"
 write_map "$FX/mermaid-extra.md" hook.sh:3 "" $'flowchart LR\n  D1{"D1 是空的?"} --> D2{"D2 有值?"}'
-expect_bad "$FX/mermaid-extra.md" "D2"
+expect_bad "$FX/mermaid-extra.md" "D2 在 mermaid 版、不在文字版"
+write_map "$FX/mermaid-short.md" hook.sh:3 "" $'flowchart LR\n  X["結束"]'
+expect_bad "$FX/mermaid-short.md" "D1 在文字版、不在 mermaid 版"
+# mermaid 區塊沒包在 <details> 裡：當作沒有 mermaid 版
+awk '!/^<\/?details>$/ && !/^<summary>/' "$FX/good.md" > "$FX/bare-mermaid.md"
+expect_bad "$FX/bare-mermaid.md" "details"
+# fence 行尾有空白、用 ~~~：照樣認得
+awk '$0=="```mermaid"{print "```mermaid  "; next} {print}' "$FX/good.md" > "$FX/fence-trailing.md"
+run_check "$FX/fence-trailing.md" || fail "fence 行尾有空白被拒：$(cat "$FX/err")"
+awk '$0=="```mermaid"{print "~~~mermaid"; inm=1; next} inm && $0=="```"{print "~~~"; inm=0; next} {print}' "$FX/good.md" > "$FX/fence-tilde.md"
+run_check "$FX/fence-tilde.md" || fail "~~~ fence 被拒：$(cat "$FX/err")"
 # 條件表多一列、流程圖沒有：也要點名
 awk '{print} /^\| D1 \|/{print "| D3 | 多的 | `y` | 是 → 跑 | hook.sh:3 |"}' "$FX/good.md" > "$FX/extra-row.md"
 expect_bad "$FX/extra-row.md" "D3"

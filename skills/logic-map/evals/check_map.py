@@ -7,7 +7,7 @@ exist at <head>, a position line in code is not a judgment line (a Markdown
 file under skills/ is prose an agent executes, so only its line's existence is
 checked), a feature has no D node, a feature's text flowchart
 and condition table do not name the same D nodes, a feature has no Mermaid
-flowchart, or its Mermaid flowchart names different D nodes than the text one.
+flowchart inside <details>, or its Mermaid flowchart names different D nodes than the text one.
 Exits 2 on bad arguments. Whether a condition is faithful is left to the grader.
 """
 
@@ -31,7 +31,8 @@ CASE_INLINE = re.compile(r"\bcase\s.+\sin\b")
 CASE_ARM = re.compile(r"^[^()\s]+(\|[^()\s]+)*\)\s")
 NODE = re.compile(r"(?<![A-Za-z0-9_])D(\d+)(?!\d)")
 POSITION = re.compile(r"([\w./-]+)?:(\d+)")
-MERMAID_BLOCK = re.compile(r"^```\s*mermaid\n(.*?)^```", re.M | re.S)
+MERMAID_BLOCK = re.compile(r"^[ \t]*(```|~~~)[ \t]*mermaid[ \t]*\n(.*?)^[ \t]*\1", re.M | re.S)
+DETAILS = re.compile(r"<details>(.*?)</details>", re.S)
 FEATURE = re.compile(r"^## 功能", re.M)
 SUBSECTION = re.compile(r"^### (.+)$", re.M)
 
@@ -126,7 +127,7 @@ def check_feature(src, label, feature):
     for need in ("流程圖", "條件表"):
         if need not in parts:
             return ["%s 沒有 ### %s" % (label, need)]
-    mermaid_blocks = MERMAID_BLOCK.findall(parts["流程圖"])
+    mermaid_blocks = [m[1] for body in DETAILS.findall(parts["流程圖"]) for m in MERMAID_BLOCK.findall(body)]
     text_chart = MERMAID_BLOCK.sub("", parts["流程圖"])
     flow = {"D" + d for d in NODE.findall(text_chart)}
     rows = table_rows(parts["條件表"])
