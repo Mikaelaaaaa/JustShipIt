@@ -139,7 +139,11 @@ printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得�
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
 # 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
 gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 2; }
-for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/main-repo; git push origin HEAD|/r/main-repo' \
+for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/main-repo; git push origin HEAD|' \
+  'cd -q /r/main-repo; git push origin HEAD|' $'cd -s /r/main-repo\ngit push origin HEAD|' 'cd -e /r/main-repo; git push origin HEAD|' \
+  'cd -P /r/main-repo; git push origin HEAD|/r/main-repo' 'chdir /r/feat-repo; git push origin feat|/r/feat-repo' \
+  'cd -- -q /r/main-repo && git push origin HEAD|' 'cd -- ./sub && git commit -m x|/r/feat-repo/sub' 'cd -- sub && git commit -m x|' \
+  'cd +1 && git commit -m x|' \
   'cd -q /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir -P /r/main-repo && git push origin HEAD|/r/main-repo' \
   'pushd -q /r/main-repo && git push origin HEAD|/r/main-repo' 'cd -s /r/main-repo && git push origin HEAD|/r/main-repo' \
   'cd sub && git commit -m x|' 'chdir sub && git push origin feat|' 'cd feat main && git push origin feat|' \

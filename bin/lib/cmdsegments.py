@@ -201,14 +201,29 @@ def cd_target(base: str | None, args: list[str]) -> str | None:
     相對目錄（bash 會先找 CDPATH）都要看 hook 讀不到的 shell 狀態，回 None。"""
     physical = False
     while args and CD_FLAGS.fullmatch(args[0]):
-        physical = physical or "P" in args[0]
-        args = args[1:]
+        flag, args = args[0], args[1:]
+        if flag == "--":
+            break
+        physical = physical or "P" in flag
     if len(args) != 1 or STACK_POSITION.fullmatch(args[0]):
         return None
     arg = args[0]
     if not (os.path.isabs(arg) or arg in (".", "..") or arg.startswith(("./", "../"))):
         return None
     return resolve_dir(base, arg, physical)
+
+
+def one_shell_cd(tokens: list[str]) -> bool:
+    """只有一種 shell 認得的換目錄寫法：chdir 與 -q、-s（bash 沒有），-e、-@（zsh 不認）。另一種 shell 下切換失敗，
+    指令接著在原目錄跑，所以只有 && 之後的段確定換過目錄。"""
+    if tokens[0] == "chdir":
+        return True
+    for t in tokens[1:]:
+        if t == "--" or not CD_FLAGS.fullmatch(t):
+            return False
+        if t.strip("-PL"):
+            return True
+    return False
 
 
 def short_takes_work_tree(token: str) -> tuple[bool, bool]:
@@ -372,7 +387,7 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bo
         tokens = stripped_tokens(seg)
         exported |= exported_git_env(seg)
         if track and tracked_cd(seg):
-            if before == "&&" and chain_start is None:
+            if (before == "&&" or one_shell_cd(tokens)) and chain_start is None:
                 chain_start = here
             here = cd_target(here, tokens[1:])
             continue
