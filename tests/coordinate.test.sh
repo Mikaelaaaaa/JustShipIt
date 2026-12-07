@@ -224,6 +224,35 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "依賴沒合不派"
 grep '⏳' "$LOG" | grep -q 'p' || fail "log 要有 ⏳ 與依賴名：$(cat "$LOG")"
 
+# --- 依賴成環：記 ?? 與環的路徑，不記等 merged、不派（me-20261120-1138-2，specs/workplan-deps「coordinate 記依賴成環」）---
+cat >> "$R/openspec/workplan.yaml" <<'EOF'
+  - name: demo-cy1
+    prs:
+      - name: cy1
+        branch: feat/cy1/m
+        status: pending
+        depends-on: [cy2]
+        changes:
+          - name: cy1
+            status: pending
+  - name: demo-cy2
+    prs:
+      - name: cy2
+        branch: feat/cy2/m
+        status: pending
+        depends-on: [cy1]
+        changes:
+          - name: cy2
+            status: pending
+EOF
+mkcard cy1
+cards '[{"slug":"cy1"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "依賴成環不派"
+grep -qF '?? demo/cy1 依賴成環：cy1 → cy2 → cy1，改 workplan' "$LOG" || fail "要記依賴成環與路徑：$(cat "$LOG")"
+! grep '⏳' "$LOG" | grep -q cy1 || fail "成環不記等 merged：$(cat "$LOG")"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
 # --- 派卡：一輪最多六張，參數照卡 ---
 mkcard s1 s2 s3 s4 s5 s6 s7 s8
 cards '[{"slug":"s1"},{"slug":"s2"},{"slug":"s3"},{"slug":"s4"},{"slug":"s5"},{"slug":"s6"},{"slug":"s7"},{"slug":"s8","kind":"bug-fix"}]'

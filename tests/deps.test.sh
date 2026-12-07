@@ -87,4 +87,81 @@ out="$(opsx deps --repo "$R" 2>&1 >/dev/null)"; rc=$?
 cp "$R/openspec/workplan.yaml" "$FX/wp.before"
 opsx deps b --repo "$R" > /dev/null 2>&1
 cmp -s "$R/openspec/workplan.yaml" "$FX/wp.before" || fail "deps 不能改 workplan"
+
+# 依賴成環：stderr 印環的路徑、退出 1、stdout 空（me-20261120-1138-2，specs/workplan-deps「依賴成環要報出來」）
+C="$(mk_repo cyc)"
+mkdir -p "$C/openspec/changes/a" "$C/openspec/changes/x" "$C/openspec/changes/s" "$C/openspec/changes/fa" "$C/openspec/changes/q" "$C/openspec/changes/t1" "$C/openspec/changes/m2"
+cat > "$C/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: two
+    prs:
+      - name: a
+        status: pending
+        depends-on: [b]
+      - name: b
+        status: pending
+        depends-on: [a]
+  - name: three
+    prs:
+      - name: t1
+        status: pending
+        depends-on: [t2]
+      - name: t2
+        status: pending
+        depends-on: [t3]
+      - name: t3
+        status: pending
+        depends-on: [t1]
+  - name: self
+    prs:
+      - name: s
+        status: pending
+        depends-on: [s]
+  - name: viaf
+    depends-on: [fb]
+    prs:
+      - name: fa
+        status: pending
+        depends-on: []
+  - name: fbf
+    prs:
+      - name: fb
+        status: pending
+        depends-on: [fa]
+  - name: reach
+    prs:
+      - name: x
+        status: pending
+        depends-on: [a]
+  - name: clean
+    prs:
+      - name: q
+        status: pending
+        depends-on: []
+  - name: merged
+    prs:
+      - name: m1
+        status: merged
+        depends-on: [m2]
+      - name: m2
+        status: pending
+        depends-on: [m1]
+EOF
+cycle_case() {  # <卡> <預期環>
+  local err; err="$(opsx deps "$1" --repo "$C" 2>&1 >"$FX/cyc.out")"; local rc=$?
+  assert_eq "$rc" 1 "成環要退出 1（$1）: $err"
+  assert_eq "$err" "deps: 依賴成環：$2" "環的路徑（$1）"
+  assert_eq "$(cat "$FX/cyc.out")" "" "成環時 stdout 要空（$1）"
+}
+cycle_case a "a → b → a"
+cycle_case t1 "t1 → t2 → t3 → t1"
+cycle_case s "s → s"
+cycle_case fa "fa → fb → fa"
+cycle_case x "a → b → a"
+# 別處的環不報：q 沒有依賴，workplan 裡另有環
+out="$(opsx deps q --repo "$C" 2>&1)"; assert_eq "$?" 0 "別處的環不報: $out"
+assert_eq "$out" "" "q 沒有依賴不印"
+# 環經過已合的 PR 不算：m1 已合，m2 等得到
+out="$(opsx deps m2 --repo "$C" 2>&1)"; assert_eq "$?" 0 "經過已合 PR 的環不報: $out"
+assert_eq "$out" "m1${T}merged" "m2 照常印依賴"
 echo "deps ok"
