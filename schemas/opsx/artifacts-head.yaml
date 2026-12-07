@@ -5,7 +5,7 @@
     instruction: >
       收件時建殼就寫，不處理內容。frontmatter 四欄：type（bug / 功能 / 想法 / 技術債 /
       待定）、source（me / paste / agent:<pr> / gitlab:<repo>#<iid> / github:<repo>#<n> /
-      obsidian:<path> / customer:<id> / shortcut:<repo>:<file>:<hash> / audit / deepen）、
+      obsidian:<path> / <api name>:<project>:<顯示編號> / shortcut:<repo>:<file>:<hash> / audit / deepen）、
       found（日期）、related（相關卡 slug，可空）。內文貼證據原文：log 片段、issue 連結、
       截圖路徑、留的 shortcut 註解。不要在這裡分析或提方案，那是 explore 的事。
       建殼前先對一次去重：grep openspec/changes/*/inbox.md 與 archive/*/ 的「一句話」和

@@ -964,10 +964,13 @@ rm -f "$G" "$C/tasks.md"
 # ---------- security guard：路徑不算 AI 署名 ----------
 sd() { run_hook security-guard.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 # 路徑含 claude、message 乾淨 → 放行
-out="$(sd 'cd /private/tmp/claude-502/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
-out="$(sd 'cd .claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
-out="$(sd 'cd claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
+# cd 的目的地要是真的 repo，security-guard 才讀得到它的 staged diff
+sdc() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
+CTMP="$(mk_repo claude-502/x)"; mk_repo .claude/worktrees/x >/dev/null
+out="$(sd "cd $CTMP && git commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: 絕對路徑"
+out="$(sdc "$FX" 'cd ./.claude/worktrees/x && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 相對路徑"
 CWT="$(mk_repo claude-wt)"
+out="$(sdc "$FX" 'cd ./claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
 out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
 out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
@@ -1043,6 +1046,112 @@ out="$(sd 'git commit -m "feat: x" -m "改用 Anthropic SDK 的 retry"')"; asser
 out="$(sd 'git commit -m "docs: 說明 Co-Authored-By 與 Generated with 的檢查規則"')"; assert_eq "$(decision "$out")" allow "guard: 提到署名字樣但不是署名行"
 out="$(sd 'git commit -m "x" -m "Generated with [Claude Code](https://claude.com/claude-code)"')"; assert_eq "$(decision "$out")" deny "guard: Generated with 行"
 out="$(sd 'GIT_COMMITTER_NAME=Claude git commit -m x')"; assert_eq "$(decision "$out")" deny "guard: GIT_COMMITTER_NAME"
+
+# ---------- security guard：每個 push／commit 段看自己的目標 repo ----------
+# 驗收：openspec/changes/guard-hook-parse-gaps/specs/guard-git-target-repo/spec.md
+GR="$FX/gr"; MR="$(mk_repo gr/main-repo)"; FR="$(mk_repo gr/feat-repo)"; LK="$(mk_repo gr/leaky)"
+git -C "$MR" checkout -q -B main; git -C "$FR" checkout -q -b feat
+printf 'k=%s\n' "AKIA""ABCDEFGHIJKLMNOP" > "$LK/k.txt"; git -C "$LK" add k.txt
+for c in "git -C $MR push origin HEAD" "cd $MR && git push origin HEAD" "echo git push ; git -C $MR push origin HEAD" \
+  "git -C $FR push origin feat ; git -C $MR push origin HEAD" "cd $GR && git -C main-repo push origin HEAD" "cd $MR"$'\n'"git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 目標 repo: ${c}"
+  reason "$out" | grep -q 'main/master' || fail "guard 目標 repo 的理由要是 main/master（${c}）：$(reason "$out")"
+done
+out="$(sdc "$FR" "cd $MR && cd $FR && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard 目標 repo: 最後 cd 到 feature repo 放行：$(reason "$out")"
+for c in "git -C $LK commit -m \"subject"$'\n\n'"body\"" "cd $LK && git commit -m x" "git -C $LK commit -m \"a 'b"$'\n'"c\""; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 目標 repo commit: ${c}"
+  reason "$out" | grep -q 'CREDENTIAL LEAK' || fail "guard 目標 repo commit 的理由要是 CREDENTIAL LEAK（${c}）：$(reason "$out")"
+done
+out="$(sdc "$FR" "git commit -m \"subject"$'\n\n'"body\"")"; assert_eq "$(decision "$out")" allow "guard 目標 repo: 乾淨的多行 commit 放行：$(reason "$out")"
+for c in "git -C 'my dir' push origin feat" 'cd "$TARGET" && git push origin feat' 'cd - && git commit -m x' "( cd $MR ) ; git push origin feat"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 算不出目標: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard 算不出目標的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
+out="$(sdc "$FR" 'cd "$TARGET" && git status')"; assert_eq "$(decision "$out")" allow "guard 算不出目標: 沒有 push／commit 不受影響"
+out="$(sdc "$FR" "git -C $FX/no-such-dir push origin feat")"; assert_eq "$(decision "$out")" deny "guard: -C 指到不是 repo 的目錄要擋"
+# R1.4：算不出目錄的訊息寫出改法
+out="$(sdc "$FR" "git -C 'my dir' push origin feat")"
+reason "$out" | grep -q 'without spaces' || fail "算不出目錄的理由要說換成不含空白的路徑：$(reason "$out")"
+reason "$out" | grep -q 'split' || fail "算不出目錄的理由要說拆成兩條指令：$(reason "$out")"
+
+# R1.1：不一定生效的 cd 不能把目標移走；關鍵字之後的 cd 也要認得
+for c in "false && cd $FR; git push origin HEAD" "cd $FR & git push origin HEAD" "cd $FR | true; git push origin HEAD" \
+  "bash <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD" "cd $FR || echo no; git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 不一定生效的 cd（cwd 在 main）：${c}"
+done
+for c in "if cd $MR; then git push origin HEAD; fi" "{ cd $MR; git push origin HEAD; }" "builtin cd $MR && git push origin HEAD" \
+  "while cd $MR; do git push origin HEAD; break; done"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 關鍵字之後的 cd：${c}"
+done
+out="$(sdc "$LK" "false && cd $FR; git commit -m x")"; assert_eq "$(decision "$out")" deny "guard 不一定生效的 cd 不能躲過 cwd 的憑證掃描"
+out="$(sdc "$FR" "if cd $LK; then git commit -m x; fi")"; assert_eq "$(decision "$out")" deny "guard if 之後的 cd 要掃那個 repo 的憑證"
+# 一定生效的寫法照舊放行
+for c in "cd $FR && git commit -m \"\$(cat <<'EOF'"$'\n'"x"$'\n'"EOF"$'\n'")\"" "cd $FR; git push origin feat" \
+  "[ -d $FR ] && cd $FR && git push origin feat"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" allow "guard 一定生效的 cd 照舊放行：${c}：$(reason "$out")"
+done
+out="$(sdc "$FR" "git push origin feat 2>&1 | tail -1")"; assert_eq "$(decision "$out")" allow "guard: 沒有 cd 的管線照舊放行：$(reason "$out")"
+# R2.1：cd 只在 &&、;、換行串起來的簡單指令裡追；其餘有 cd 就算不準
+for c in "if false; then cd $FR; fi; git push origin HEAD" "true || cd $FR && git push origin HEAD" \
+  "for d in x; do cd $FR; done; git push origin HEAD" ">/dev/null cd $FR && git push origin HEAD" "eval cd $FR; git push origin HEAD" \
+  "env -C $FR git push origin HEAD" "cd $FR || exit 1; git push origin HEAD" "if false; then"$'\n'"cd $FR"$'\n'"fi"$'\n'"git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 模擬不到的 cd（cwd 在 main）：${c}"
+done
+out="$(sdc "$FR" "true | cd $MR; git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: 管線最後一段的 cd 在 zsh 會生效"
+# R2.2：命令替換與 bash -c 的 cd 在子 shell 跑，不移外層目標
+for c in "echo \"\$(cd $FR)\"; git push origin HEAD" "bash -c \"cd $FR\"; git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 子 shell 的 cd（cwd 在 main）：${c}"
+  reason "$out" | grep -q 'main/master' || fail "guard 子 shell 的 cd 要照 cwd 檢查 main/master（${c}）：$(reason "$out")"
+done
+# R3.1：骨架整段保留本體的 heredoc（ssh、python 等），本體裡的 cd 不是外層的 cd
+for c in "ssh h <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD" "python3 <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 直譯器 heredoc 裡的 cd（cwd 在 main）：${c}"
+done
+out="$(sdc "$FR" "cat <<EOF"$'\n'"cd $MR"$'\n'"EOF"$'\n'"git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: cat heredoc 本體裡的 cd 字照舊不算：$(reason "$out")"
+# R3.2（D7）：只有整個字是 cd 的才算換目錄
+out="$(sdc "$FR" "git add docs/cd && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: 參數路徑以 cd 結尾不算換目錄：$(reason "$out")"
+out="$(sdc "$MR" "noglob cd $FR && git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: noglob cd 是不在段首的 cd，要擋"
+# R2.3：-C 的絕對路徑不靠前面的目錄
+out="$(sdc "$MR" 'cd "$X" && git -C '"$FR"' push origin feat')"; assert_eq "$(decision "$out")" allow "guard: cd 算不準之後 -C 絕對路徑照讀：$(reason "$out")"
+out="$(sdc "$MR" 'cd "$X" && git -C '"$MR"' push origin HEAD')"
+reason "$out" | grep -q 'main/master' || fail "guard: cd 算不準之後 -C 指到 main repo 要以 main/master 擋：$(reason "$out")"
+# R1.2：-C 的 .. 照實體路徑走
+mkdir -p "$MR/sub"; ln -s "$MR/sub" "$FR/x"
+out="$(sdc "$FR" "git -C x/.. push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: symlink 的 x/.. 落在 main repo 要擋"
+rm "$FR/x"
+# R1.3：誘餌的 git 字不能讓真的 push 段漏報
+out="$(sdc "$MR" "git -C $FR push origin feat ; exec -a git git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: exec -a git 後的真 push 段要檢查"
+
+# ---------- security guard：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 擋下 ----------
+# 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
+for c in "chdir $MR && git push origin HEAD" "cd -q $MR && git push origin HEAD" \
+  "chdir -P $MR && git push origin HEAD" "pushd -q $MR && git push origin HEAD" "cd -s $MR && git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard cd 同義寫法: ${c}"
+  reason "$out" | grep -q 'main/master' || fail "guard cd 同義寫法的理由要是 main/master（${c}）：$(reason "$out")"
+done
+out="$(sdc "$MR" "chdir $FR && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: chdir 換到 feature repo 放行：$(reason "$out")"
+# bash 不認得 chdir、cd -q，也不認 -- 之後的 -q 當旗標：切換失敗時 ; 之後的 push 從 main 推
+for c in "chdir $FR; git push origin HEAD" "cd -q $FR; git push origin HEAD" "cd -- -q $FR; git push origin HEAD" \
+  "chdir $FR; chdir $FR; git push origin HEAD"; do
+  out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 會在 bash 下切換失敗的 cd（cwd 在 main）: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard 會在 bash 下切換失敗的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
+out="$(sdc "$MR" "chdir $FR; git push origin HEAD")"
+reason "$out" | grep -q 'chdir' || fail "guard: ; 之後的 chdir 被擋的理由要提到 chdir：$(reason "$out")"
+for c in "chdir $MR; git push origin HEAD" "cd -q $MR; git push origin HEAD"; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard: ; 之後只有一種 shell 認得的 cd: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard: ; 之後只有一種 shell 認得的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+done
+mkdir -p "$FR/sub"
+for c in 'cd sub && git commit -m x' 'chdir sub && git push origin feat' 'cd feat main && git push origin feat' 'pushd +1 && git push origin feat' \
+  'pushd -1 && git commit -m x' 'chdir feat main && git commit -m x' 'pushd sub && git commit -m x' 'cd -q sub && git commit -m x'; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" deny "guard 看 shell 狀態的 cd: ${c}"
+  reason "$out" | grep -q 'which repo' || fail "guard 看 shell 狀態的 cd 的理由要說算不出哪個 repo（${c}）：$(reason "$out")"
+  reason "$out" | grep -qF './' || fail "guard 看 shell 狀態的 cd 的理由要請改寫成 ./ 開頭的路徑（${c}）：$(reason "$out")"
+done
+for c in 'cd ./sub && git commit -m x' 'cd ../feat-repo && git commit -m x' 'cd ./sub && cd ../ && git commit -m x' 'cd sub && git status'; do
+  out="$(sdc "$FR" "$c")"; assert_eq "$(decision "$out")" allow "guard ./ 或 ../ 開頭的 cd 照舊算: ${c}：$(reason "$out")"
+done
 
 # ---------- stop gate ----------
 STOP_STATE="$OPSX_STATE_DIR/stop-chain"

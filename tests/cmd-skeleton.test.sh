@@ -109,7 +109,55 @@ for c in 'FOO=1 /usr/bin/g\it commit -m x' 'sudo /usr/bin/g\it commit -m x' 'noh
 done
 for row in 'git -C /tmp/a\b commit -m x|/tmp/a\b' 'cd /tmp/a\b && git commit -m x|/tmp/a\b' 'git --git-dir=/tmp/a\b/.git commit -m x|/tmp/a\b/.git' \
   'git -C /tmp/env\b commit -m x|/tmp/env\b' 'pushd /tmp/a\b && git commit -m x|/tmp/a\b' 'cd -P /tmp/a\b && git commit -m x|/tmp/a\b' \
-  'git --work-tree /tmp/a\b commit -m x|/tmp/a\b'; do
+  'git --work-tree /tmp/a\b commit -m x|/tmp/a\b' 'chdir /tmp/a\b && git commit -m x|/tmp/a\b' 'cd -q /tmp/a\b && git commit -m x|/tmp/a\b'; do
   case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "讀目錄的位置要保留跳脫（${row%|*}）：$(skel "${row%|*}")" ;; esac
 done
+
+# --- 空本體 heredoc 在下一行結束，後面的指令留在骨架裡 ---
+# 驗收：openspec/changes/guard-hook-parse-gaps/specs/skeleton-empty-heredoc/spec.md
+for row in $'cat <<EOF\nEOF\necho VISIBLE\ncat <<EOF\nx\nEOF|echo VISIBLE' \
+  $'cat <<\'EOF\'\nEOF\ngit push --force origin feat|git push --force origin feat' \
+  $'cat <<EOF\nEOF\ngit commit -m x|git commit -m x' \
+  $'cat <<-EOF\n\tEOF\necho VISIBLE|echo VISIBLE' \
+  $'cat <<EOF\nEOF|cat <<EOF' \
+  $'cat <<"E\nF"\nE\nF\ngit commit -m x\ncat <<"E\nF"\nx\nE\nF|git commit -m x'; do
+  case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "空本體 heredoc 之後要看到 ${row##*|}：$(skel "${row%|*}")" ;; esac
+done
+got="$(skel $'cat <<EOF\ngit push --force\nEOF\necho done')"
+case "$got" in *"git push --force"*) fail "有本體的 heredoc 本體要去掉：${got}" ;; esac
+case "$got" in *"echo done"*) ;; *) fail "有本體的 heredoc 之後的指令要留著：${got}" ;; esac
+
+# --- --subshells：字串與 heredoc 本體裡會執行的部分留成 $(…)，不攤成外層的段 ---
+for row in 'echo "$(cd /x)"; git push|echo ""$(cd /x); git push' 'bash -c "cd /x"; git push|bash -c $(cd /x); git push' \
+  "eval 'cd /x'; git push|eval \$(cd /x); git push" $'cat <<EOF\n$(cd /x)\nEOF\ngit push|cat <<EOF $(cd /x)\ngit push'; do
+  got="$(printf '%s' "${row%|*}" | perl "$SK" --subshells)"
+  assert_eq "$got" "${row##*|}" "--subshells：${row%|*}"
+done
+assert_eq "$(skel 'echo "$(cd /x)"; git push')" 'echo "" ; cd /x ; ; git push' "不帶 --subshells 的骨架照舊攤平"
+printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得的選項要失敗"
+
+# --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
+# 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
+# 印「子命令 目錄」：只印目錄的話，算不出（空目錄）跟整段消失分不出來
+gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 1,2 | tr '\037' ' '; }
+gitsub() { case "$1" in *"git commit"*) echo commit ;; *) echo push ;; esac; }
+for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/main-repo; git push origin HEAD|' \
+  'cd -q /r/main-repo; git push origin HEAD|' $'cd -s /r/main-repo\ngit push origin HEAD|' 'cd -e /r/main-repo; git push origin HEAD|' \
+  'cd -P /r/main-repo; git push origin HEAD|/r/main-repo' 'chdir /r/feat-repo; git push origin feat|/r/feat-repo' \
+  'cd -- -q /r/main-repo && git push origin HEAD|' 'cd -- ./sub && git commit -m x|/r/feat-repo/sub' 'cd -- sub && git commit -m x|' \
+  'cd +1 && git commit -m x|' \
+  'cd -q /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir -P /r/main-repo && git push origin HEAD|/r/main-repo' \
+  'pushd -q /r/main-repo && git push origin HEAD|/r/main-repo' 'cd -s /r/main-repo && git push origin HEAD|/r/main-repo' \
+  'cd sub && git commit -m x|' 'chdir sub && git push origin feat|' 'cd feat main && git push origin feat|' \
+  'cd /r/feat-repo /r/main-repo && git push origin feat|' 'pushd +1 && git push origin feat|' 'pushd -1 && git commit -m x|' \
+  'chdir feat main && git commit -m x|' 'pushd sub && git commit -m x|' 'cd -q sub && git commit -m x|' \
+  'cd ./sub && git commit -m x|/r/feat-repo/sub' 'cd ../feat-repo && git commit -m x|/r/feat-repo' \
+  'cd ./sub && cd ../ && git commit -m x|/r/feat-repo' 'cd . && git commit -m x|/r/feat-repo' 'cd .. && git commit -m x|/r' \
+  'grep chdir notes.txt && git commit -m x|' 'cd /r/feat-repo && cd /r/main-repo && cd -q /r/feat-repo; git push origin HEAD|' \
+  'cd -e /r/main-repo && cd -q /r/feat-repo; git push origin HEAD|'; do
+  assert_eq "$(gitdir /r/feat-repo "${row%|*}")" "$(gitsub "${row%|*}") ${row##*|}" "gitdirs（cwd /r/feat-repo）：${row%|*}"
+done
+assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo && git push origin feat')" "push /r/feat-repo" "gitdirs：chdir 換到 feature repo"
+assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo; chdir /r/feat-repo; git push origin HEAD')" "push " "gitdirs：算不出之後再 chdir，; 之後仍算不出"
+assert_eq "$(gitdir /r/feat-repo 'cd sub && git status')" "" "gitdirs：沒有 push／commit 不印"
 echo "cmd-skeleton ok"

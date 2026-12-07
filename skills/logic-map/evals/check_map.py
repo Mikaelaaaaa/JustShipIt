@@ -5,8 +5,9 @@ Usage: python3 -I check_map.py <repo> <head> <logic-map.md>
 Exits 1 and prints one line per problem on stderr when a position line does not
 exist at <head>, a position line in code is not a judgment line (a Markdown
 file under skills/ is prose an agent executes, so only its line's existence is
-checked), a feature has no D node, a feature's flowchart
-and condition table do not name the same D nodes, or a flowchart is Mermaid.
+checked), a feature has no D node, a feature's text flowchart
+and condition table do not name the same D nodes, a feature has no Mermaid
+flowchart inside <details>, or its Mermaid flowchart names different D nodes than the text one.
 Exits 2 on bad arguments. Whether a condition is faithful is left to the grader.
 """
 
@@ -29,8 +30,10 @@ AWK_EXPRESSION = re.compile(r"^[^{=]*\s(==|!=|~|<=|>=|<|>)\s[^{]*\{$")
 CASE_INLINE = re.compile(r"\bcase\s.+\sin\b")
 CASE_ARM = re.compile(r"^[^()\s]+(\|[^()\s]+)*\)\s")
 NODE = re.compile(r"(?<![A-Za-z0-9_])D(\d+)(?!\d)")
+TABLE_NODE = re.compile(r"(D\d+)(?![\d.])")
 POSITION = re.compile(r"([\w./-]+)?:(\d+)")
-MERMAID = re.compile(r"^```\s*mermaid", re.M)
+MERMAID_BLOCK = re.compile(r"^[ \t]*(```|~~~)[ \t]*mermaid[ \t]*\n(.*?)^[ \t]*\1", re.M | re.S)
+DETAILS = re.compile(r"<details>(.*?)</details>", re.S)
 FEATURE = re.compile(r"^## 功能", re.M)
 SUBSECTION = re.compile(r"^### (.+)$", re.M)
 
@@ -67,15 +70,15 @@ def subsections(feature):
 
 
 def table_rows(body):
-    """Condition-table rows as (node, position cell). Conditions may hold unescaped pipes, so only the first and last cells are trusted."""
+    """Condition-table node rows as (node, position cell). A node row starts with its D number in the first cell; rule rows (D1.1, 其他) leave that cell blank. Conditions may hold unescaped pipes, so only the first and last cells are trusted."""
     rows = []
     for line in body.splitlines():
         cells = line.strip().split("|")
         if len(cells) < 3 or not line.strip().startswith("|"):
             continue
-        node = cells[1].strip()
-        if re.fullmatch(r"D\d+", node):
-            rows.append((node, cells[-2].strip()))
+        m = TABLE_NODE.match(cells[1].strip())
+        if m:
+            rows.append((m.group(1), cells[-2].strip()))
     return rows
 
 
@@ -125,13 +128,21 @@ def check_feature(src, label, feature):
     for need in ("流程圖", "條件表"):
         if need not in parts:
             return ["%s 沒有 ### %s" % (label, need)]
-    flow = {"D" + d for d in NODE.findall(parts["流程圖"])}
+    mermaid_blocks = [m[1] for body in DETAILS.findall(parts["流程圖"]) for m in MERMAID_BLOCK.findall(body)]
+    text_chart = MERMAID_BLOCK.sub("", parts["流程圖"])
+    flow = {"D" + d for d in NODE.findall(text_chart)}
     rows = table_rows(parts["條件表"])
     table = {node for node, _ in rows}
     if not flow and not table:
         return ["%s 沒有任何 D 節點" % label]
     problems =["%s %s 在流程圖、不在條件表" % (label, d) for d in sorted(flow - table)]
     problems += ["%s %s 在條件表、不在流程圖" % (label, d) for d in sorted(table - flow)]
+    if not mermaid_blocks:
+        problems.append("%s 沒有 mermaid 版流程圖（### 流程圖 底下要有 <details> 包住的 mermaid 區塊）" % label)
+    else:
+        mermaid = {"D" + d for block in mermaid_blocks for d in NODE.findall(block)}
+        problems += ["%s %s 在文字版、不在 mermaid 版" % (label, d) for d in sorted(flow - mermaid)]
+        problems += ["%s %s 在 mermaid 版、不在文字版" % (label, d) for d in sorted(mermaid - flow)]
     for node, cell in rows:
         problems += check_positions(src, label, node, cell)
     return problems
@@ -139,8 +150,6 @@ def check_feature(src, label, feature):
 
 def check(repo, head, text):
     problems = []
-    if MERMAID.search(text):
-        problems.append("流程圖是 mermaid 區塊，要純文字")
     starts = [m.start() for m in FEATURE.finditer(text)]
     if not starts:
         return problems + ["沒有任何 ## 功能 段"]
