@@ -10,6 +10,8 @@ compatibility: Requires openspec CLI.
 
 # /archive
 
+**Steps in TodoWrite.** First action after loading: put this skill's steps into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted.
+
 Archive a completed change.
 
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
@@ -21,11 +23,11 @@ Archive a completed change.
 If `openspec/workplan.yaml` exists, silently verify it matches reality before proceeding:
 
 1. For each PR where status ≠ `merged`:
-   - `gh pr list --head <branch> --json state --jq '.[0].state' 2>/dev/null` — is it merged on GitHub?
-   - If merged on GitHub but workplan says `pending`/`in-progress` → auto-update to `merged`
+   - Find the forge from `git remote get-url gitlab` (else `origin`). A GitLab host: `glab mr list --source-branch <branch> --merged -F json`. `github.com`: `gh pr list --head <branch> --state merged --json number`. Any other host: skip this check and say so.
+   - If the list is not empty (merged on the forge) but workplan says `pending`/`in-progress` → auto-update to `merged`, except the PR that holds the change you are archiving: step 6 marks that one, after step 4b's `opsx late` has passed (marking it here would release the cards that depend on it while commits pushed after the merge are still not in main)
 2. For each change where status ≠ `done`:
    - Check if `openspec/changes/<name>/` still exists
-   - If missing (archived or deleted) → auto-update to `done`
+   - If missing: update it to `done` only when `openspec/changes/archive/` has `<YYYY-MM-DD>-<name>`, or the shell of the PR it belongs to is archived; otherwise the change has no shell yet: leave its status
 3. Only report drift to the user if something needs a decision
 
 ### 1. If no change name provided, prompt for selection
@@ -64,6 +66,10 @@ Count tasks marked with `- [ ]` (incomplete) vs `- [x]` (complete).
 
 **If no tasks file exists:** this is a card being closed without being built (declined at explore or grill, or a duplicate). Before moving it, make sure `explore.md`'s 不做 section says **why** in a paragraph a stranger can follow in six months (what it would take, why that does not fit, what a requester should do instead), and add `outcome: declined` to `.openspec.yaml`. A declined card with no reason is re-litigated the next time someone pastes the same request; the archive is the memory that stops that, and 收件 greps it.
 
+### 3b. Reflect on a long card
+
+A card is long when `tasks.md` has an `## R1.` review group, meaning review sent work back at least once. For a long card, `Read ../reflect/SKILL.md` and follow it: three reviewers and a synthesizer sort what went wrong into Accepted, Rejected and Backlog. Nothing in opsx's own skills changes until the user approves an Accepted item; each approved change goes through `/opsx-workflow:propose` as its own card. Do not wait for that approval here, so skip step 5 of that skill: file each Accepted item as an inbox card (`opsx new --name <描述性卡名> --kind-of-work planned -- "<item>"`; a card an agent opens has to carry its name and its kind), change no skill, and go on to step 4. A card without an R group skips this step.
+
 ### 4. Assess delta spec sync state
 
 Check for delta specs at `openspec/changes/<name>/specs/`. If none exist, proceed without sync prompt.
@@ -77,7 +83,13 @@ Check for delta specs at `openspec/changes/<name>/specs/`. If none exist, procee
 - If changes needed: "Sync now (recommended)", "Archive without syncing"
 - If already synced: "Archive now", "Sync anyway", "Cancel"
 
+### 4b. Check the branch for commits pushed after the merge
+
+Run `opsx late <name>`. Exit 0 (`none` or `acked <sha>`): continue. Exit 1 (`late <N> <sha> <branch>` and one line per commit): those commits are on the remote branch but not in main, since the PR merged without them. Show the output and stop: do not archive, do not touch the workplan. Exit 2: it could not tell (the message names the missing field); show it and stop. A card with no MR yet has nothing merged, so skip this step.
+
 ### 5. Perform the archive
+
+First run `opsx check <name>`. Among other things it lists every `## 併入` item in inbox.md (a problem another agent's card was merged into this one) that no task names, on a built card and on a declined one alike. An archived card's merged items are out of reach of `opsx split-out`, so while it prints anything, stop: give each listed item its own card with `opsx split-out <name> <id>`, then run the check again. A line starting `workplan.yaml: mr:` is not a merged item and `split-out` does not clear it: write a `type: decision` gate (set that PR's `mr:` to `none`, or delete the line) and stop; when the answer arrives, edit `openspec/workplan.yaml` accordingly and run the check again.
 
 Create the archive directory if it doesn't exist:
 ```bash

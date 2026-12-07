@@ -1,0 +1,9 @@
+⏺ Bash(bash tests/run.sh coordinate)
+  ⎿  Running…
+
+  ⎿  Automatic continue stopped · your login changed
+
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏵⏵ auto mode on · ← 6 agents · ↓ to manage

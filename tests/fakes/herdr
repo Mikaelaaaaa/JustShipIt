@@ -12,12 +12,19 @@ case "$1 $2" in
   # 真格式見 herdr-samples/workspace-create.json（2026-11-06 實跑）：result.workspace.workspace_id；這裡只回用到的欄位
   "workspace create") echo '{"id":"cli:workspace:create","result":{"workspace":{"workspace_id":"w9","label":"'"${4:-}"'"},"type":"workspace_created"}}' ;;
   "workspace list") cat "$(dirname "${BASH_SOURCE[0]}")/herdr-samples/workspace-list.json" ;;
-  "tab create") cat "$(dirname "${BASH_SOURCE[0]}")/herdr-samples/tab-create.json" ;;   # 真格式：result.root_pane.pane_id / result.tab.tab_id
+  # 真格式：result.root_pane.pane_id / result.tab.tab_id。OPSX_TEST_TAB_NO_TAB 設了就只回 root_pane
+  "tab create") if [ -n "${OPSX_TEST_TAB_NO_TAB:-}" ]; then echo '{"result":{"root_pane":{"pane_id":"w1:pE"},"type":"tab_created"}}'
+                else cat "$(dirname "${BASH_SOURCE[0]}")/herdr-samples/tab-create.json"; fi ;;
   # OPSX_TEST_BUSY_LEFT 指到一個計數檔：>0 時回 herdr 的 agent_pane_busy（真格式）並遞減，模擬 shell 還沒到 prompt
   "agent start")
     if [ -n "${OPSX_TEST_BUSY_LEFT:-}" ] && [ "$(cat "$OPSX_TEST_BUSY_LEFT")" -gt 0 ]; then
       echo "$(( $(cat "$OPSX_TEST_BUSY_LEFT") - 1 ))" > "$OPSX_TEST_BUSY_LEFT"
       echo '{"error":{"code":"agent_pane_busy","message":"agent target pane '"$7"' is not an available shell"},"id":"cli:agent:start"}' >&2; exit 1
+    fi
+    # OPSX_TEST_TAKEN_LEFT 指到一個計數檔：>0 時回 agent_name_taken 並遞減，模擬 /exit 後 herdr 還沒放掉名字
+    if [ -n "${OPSX_TEST_TAKEN_LEFT:-}" ] && [ "$(cat "$OPSX_TEST_TAKEN_LEFT")" -gt 0 ]; then
+      echo "$(( $(cat "$OPSX_TEST_TAKEN_LEFT") - 1 ))" > "$OPSX_TEST_TAKEN_LEFT"
+      echo '{"error":{"code":"agent_name_taken","message":"agent name '"$3"' is already used; candidates: terminal_id=term_1 pane_id=w1:pE workspace_id=w1 tab_id=w1:tB cwd=/x status=Working"},"id":"cli:agent:start"}' >&2; exit 1
     fi
     if [ -n "${OPSX_TEST_START_FAIL:-}" ]; then
       msg=nope; [ "$OPSX_TEST_START_FAIL" = agent_name_taken ] && msg="agent name $3 is already used; candidates: terminal_id=term_1 pane_id=w9:p1 workspace_id=w9 tab_id=w9:t1 cwd=/x status=Working"
@@ -28,30 +35,86 @@ case "$1 $2" in
       rm -f "$OPSX_TEST_NOT_READY_ONCE"
       echo '{"error":{"code":"agent_not_ready","message":"agent '"$3"' is blocked during startup and is not ready for prompts"},"id":"cli:agent:start"}' >&2; exit 1
     fi
+    [ "$3" = opsx-coordinator ] && : > "$OPSX_FAKE_LOG.coordinator-up"
     echo '{"result":{"ok":true}}' ;;
+  # 格式沒在真 herdr 上存過樣本：只放 opsx lead 用到的三個欄位。OPSX_TEST_AGENT_GET_ERR 設了就回那個錯誤碼；
+  # OPSX_TEST_AGENT_GET_RAW 設了就原樣印它、成功結束（模擬讀不出位置的輸出）；OPSX_TEST_COORD_PANE、OPSX_TEST_COORD_STATUS、OPSX_TEST_COORD_SESSION 改協調者所在的 pane、agent_status、agent_session.value
+  "agent get")
+    [ -z "${OPSX_TEST_AGENT_GET_ERR:-}" ] || herdr_err "$OPSX_TEST_AGENT_GET_ERR" get
+    if [ -n "${OPSX_TEST_AGENT_GET_RAW:-}" ]; then printf '%s\n' "$OPSX_TEST_AGENT_GET_RAW"; exit 0; fi
+    if [ "$3" = opsx-coordinator ] && { [ -n "${OPSX_TEST_COORDINATOR_UP:-}" ] || [ -f "$OPSX_FAKE_LOG.coordinator-up" ]; }; then
+      echo '{"id":"cli:agent:get","result":{"agent":{"pane_id":"'"${OPSX_TEST_COORD_PANE:-w3:p7}"'","tab_id":"w3:t2","workspace_id":"w3","agent_status":"'"${OPSX_TEST_COORD_STATUS:-idle}"'","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"'"${OPSX_TEST_COORD_SESSION:-sess-1}"'"}}}}'; exit 0
+    fi
+    herdr_err agent_not_found get ;;
   "tab close") echo '{"id":"cli:tab:close","result":{"type":"ok"}}' ;;
   # pane 畫面用 OPSX_TEST_PANE_TEXT 當內容：wait-output 找得到 --match 的字就成功，否則 rc 1
   "pane wait-output") case "${OPSX_TEST_PANE_TEXT:-}" in *"$4"*) echo '{"result":{"matched":true}}' ;; *) echo '{"error":{"code":"timeout"}}' >&2; exit 1 ;; esac ;;
-  "pane read") printf '%s\n' "${OPSX_TEST_PANE_TEXT:-}" ;;
-  "pane send-keys") echo '{"result":{"type":"ok"}}' ;;
+  # OPSX_TEST_PANE_READ_FAIL 設了就非 0 結束（模擬 pane 已死）
+  # OPSX_TEST_PANE_ONCE 指向的檔存在時，第一次讀回它的內容並刪掉，之後回 OPSX_TEST_PANE_TEXT；旁邊有 <檔>.again 時先刪 .again、多讀一次
+  "pane read")
+    [ -z "${OPSX_TEST_PANE_READ_FAIL:-}" ] || herdr_err pane_not_found read
+    if [ -n "${OPSX_TEST_PANE_ONCE:-}" ] && [ -f "$OPSX_TEST_PANE_ONCE" ]; then cat "$OPSX_TEST_PANE_ONCE"
+      if [ -f "$OPSX_TEST_PANE_ONCE.again" ]; then rm -f "$OPSX_TEST_PANE_ONCE.again"; else rm -f "$OPSX_TEST_PANE_ONCE"; fi
+    else printf '%s\n' "${OPSX_TEST_PANE_TEXT:-}"; fi ;;
+  # 真格式（2026-11-11 在 pane 實跑）：herdr-samples/process-info-claude.json（caffeinate 排在 claude 前面）、process-info-shell.json（空 shell）。
+  # OPSX_TEST_PROCESS_INFO 指到一個檔就印它，沒設印 claude 那份；OPSX_TEST_PROCESS_INFO_ERR 設了就回那個錯誤碼
+  "pane process-info")
+    [ -z "${OPSX_TEST_PROCESS_INFO_ERR:-}" ] || herdr_err "$OPSX_TEST_PROCESS_INFO_ERR" process_info
+    cat "${OPSX_TEST_PROCESS_INFO:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/process-info-claude.json}" ;;
+  # OPSX_TEST_ON_SEND_KEYS 設了就拿整串參數呼叫它（relaunch 測送 esc 那一刻的 dispatch.json）
+  "pane send-keys") [ -n "${OPSX_TEST_ON_SEND_KEYS:-}" ] && bash "$OPSX_TEST_ON_SEND_KEYS" "$@"; echo '{"result":{"type":"ok"}}' ;;
   # 真格式（2026-11-06 在 pane 裡實跑存下來）：{"id":"cli:agent:list","result":{"agents":[{pane_id:"w1:p2",agent_status,…}],"type":"agent_list"}}
-  "agent list") cat "${OPSX_TEST_HERDR_AGENTS:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-list.json}" ;;
-  "pane list") cat "${OPSX_TEST_HERDR_PANES:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/pane-list.json}" ;;
+  "agent list")
+    # OPSX_TEST_HERDR_LIST_FAIL 設了就把它的值當 stderr 原文、非 0 結束（模擬 socket 連不到）
+    if [ -n "${OPSX_TEST_HERDR_LIST_FAIL:-}" ]; then printf '%s\n' "$OPSX_TEST_HERDR_LIST_FAIL" >&2; exit 1; fi
+    cat "${OPSX_TEST_HERDR_AGENTS:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-list.json}" ;;
+  # OPSX_TEST_HERDR_PANE_LIST_FAIL 同上，只作用在 pane list（OPSX_TEST_HERDR_LIST_FAIL 很多測試都設，不能連帶讓 pane list 失敗）
+  "pane list")
+    if [ -n "${OPSX_TEST_HERDR_PANE_LIST_FAIL:-}" ]; then printf '%s\n' "$OPSX_TEST_HERDR_PANE_LIST_FAIL" >&2; exit 1; fi
+    cat "${OPSX_TEST_HERDR_PANES:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/pane-list.json}" ;;
   # 真格式（2026-11-06 在 pane w5:pH 實跑）：TARGET 吃 dispatch.json 的 pane id，--format text 是純文字
-  "agent read") cat "$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt" ;;
+  # OPSX_TEST_AGENT_READ 指到一個檔：當畫面內容（coordinate 偵測用量上限、讀協調者輸入框用）；OPSX_TEST_AGENT_READ_FAIL 設了就回錯誤
+  # OPSX_TEST_AGENT_READ_ONCE 指向的檔存在時，第一次讀輸入框（--source visible）回它的內容並刪掉，之後照上面
+  # （補 Enter 前後讀到不同畫面）。coordinate 每輪先讀的 10 行畫面不吃掉它
+  "agent read")
+    [ -z "${OPSX_TEST_AGENT_READ_FAIL:-}" ] || herdr_err pane_not_found read
+    if [ -n "${OPSX_TEST_AGENT_READ_ONCE:-}" ] && [ -f "$OPSX_TEST_AGENT_READ_ONCE" ] && [ "$4 $5" = "--source visible" ]; then cat "$OPSX_TEST_AGENT_READ_ONCE"; rm -f "$OPSX_TEST_AGENT_READ_ONCE"
+    # --lines N 跟真的 herdr 一樣只給畫面最後 N 行
+    elif [ "${4:-}" = --lines ]; then tail -n "$5" "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"
+    else cat "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"; fi ;;
   # OPSX_TEST_PROMPT_ERR / OPSX_TEST_WAIT_ERR 指到一個檔，每行一個 herdr 錯誤碼：每次呼叫取走第一行，是 ok 或檔空了就照常成功
-  "agent prompt") code="$(pop_err "${OPSX_TEST_PROMPT_ERR:-}")"; [ -n "$code" ] && herdr_err "$code" prompt
+  # opsx-coordinator 預設不存在（agent_not_found）；OPSX_TEST_COORDINATOR_UP 設了、或 agent start 起過它才在，OPSX_TEST_COORD_ERR 指到一個檔時每次取走一行錯誤碼
+  "agent prompt")
+    if [ "$3" = opsx-coordinator ]; then
+      [ -n "${OPSX_TEST_COORDINATOR_UP:-}" ] || [ -f "$OPSX_FAKE_LOG.coordinator-up" ] || herdr_err agent_not_found prompt
+      # OPSX_TEST_PROMPT_HOLD 指到一個檔：檔還在就等（最多 10 秒），讓測試在送出途中插進另一個程序
+      n=0; while [ -n "${OPSX_TEST_PROMPT_HOLD:-}" ] && [ -e "$OPSX_TEST_PROMPT_HOLD" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+      code="$(pop_err "${OPSX_TEST_COORD_ERR:-}")"; [ -n "$code" ] && herdr_err "$code" prompt
+      echo '{"result":{"submitted":true}}'; exit 0
+    fi
+    code="$(pop_err "${OPSX_TEST_PROMPT_ERR:-}")"; [ -n "$code" ] && herdr_err "$code" prompt
     [ -n "${OPSX_TEST_ON_PROMPT:-}" ] && bash "$OPSX_TEST_ON_PROMPT" "$4"; echo '{"result":{"submitted":true}}' ;;
   "agent wait") code="$(pop_err "${OPSX_TEST_WAIT_ERR:-}")"; [ -n "$code" ] && herdr_err "$code" wait
     [ -n "${OPSX_TEST_ON_WAIT:-}" ] && bash "$OPSX_TEST_ON_WAIT" "$@"; echo '{"result":{"status":"idle"}}' ;;
-  # OPSX_TEST_RENAME_FAIL 設了就回 herdr 的錯誤（auto-dispatch 的佇列 hook 用）
-  "agent rename") if [ -n "${OPSX_TEST_RENAME_FAIL:-}" ]; then echo '{"error":{"code":"agent_not_found","message":"no agent named '"$3"'"},"id":"cli:agent:rename"}' >&2; exit 1; fi
+  # OPSX_TEST_RENAME_FAIL 設了就回 herdr 的錯誤，錯誤碼是它的值（佇列 hook、協調者 SessionStart hook 用）
+  # OPSX_TEST_RENAME_TAKEN_LEFT 指到一個計數檔：>0 時回 agent_name_taken 並遞減，模擬 /exit 後 herdr 還沒放掉名字
+  "agent rename") if [ -n "${OPSX_TEST_RENAME_TAKEN_LEFT:-}" ] && [ "$(cat "$OPSX_TEST_RENAME_TAKEN_LEFT")" -gt 0 ]; then
+                    echo "$(( $(cat "$OPSX_TEST_RENAME_TAKEN_LEFT") - 1 ))" > "$OPSX_TEST_RENAME_TAKEN_LEFT"
+                    echo '{"error":{"code":"agent_name_taken","message":"agent name '"$4"' is already used"},"id":"cli:agent:rename"}' >&2; exit 1
+                  fi
+                  if [ -n "${OPSX_TEST_RENAME_FAIL:-}" ]; then echo '{"error":{"code":"'"$OPSX_TEST_RENAME_FAIL"'","message":"no agent named '"$3"'"},"id":"cli:agent:rename"}' >&2; exit 1; fi
                   echo '{"result":{"renamed":true}}' ;;
-  "pane close") echo '{"result":{"closed":true}}' ;;
+  # OPSX_TEST_PANE_CLOSE_FAIL 設了就回錯誤碼（pane 已經不在）
+  "pane close") if [ -n "${OPSX_TEST_PANE_CLOSE_FAIL:-}" ]; then echo '{"error":{"code":"'"$OPSX_TEST_PANE_CLOSE_FAIL"'","message":"no pane '"$3"'"},"id":"cli:pane:close"}' >&2; exit 1; fi
+                echo '{"result":{"closed":true}}' ;;
   "pane focus") echo '{"result":{"focused":true}}' ;;
   "agent focus") echo '{"result":{"focused":true}}' ;;
   "plugin list") cat "${OPSX_TEST_HERDR_PLUGINS:-/dev/null}"; echo ;;
   "plugin link") echo '{"result":{"linked":true}}' ;;
+  # OPSX_TEST_NOTIFY_ERR 跟 OPSX_TEST_PROMPT_ERR 一樣：每次呼叫取走一行，非 ok 就回那個錯誤碼
+  "notification show") code="$(pop_err "${OPSX_TEST_NOTIFY_ERR:-}")"
+    if [ -n "$code" ]; then echo '{"error":{"code":"'"$code"'","message":"fake"},"id":"cli:notification:show"}' >&2; exit 1; fi
+    echo '{"result":{"type":"ok"}}' ;;
   "pane current") echo '{"result":{"pane_id":"p42"}}' ;;
   "pane report-metadata") echo '{"result":{"ok":true}}' ;;
   # 真 usage：herdr plugin pane focus <PANE_ID>，只收一個 positional

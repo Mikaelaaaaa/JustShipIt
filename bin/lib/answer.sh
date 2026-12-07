@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# opsx answer <slug> --gate <id> [--grant this|card|repo] [--repo <top>] <text…>：回一個 gate。
-# 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 寫 dispatch.json 的 grants；this 寫 dispatch.json 的 once，閘門用掉就刪），
-# 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。卡沒派出就不送，agent 派出時會讀 gates.md。
+# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
+# --by coordinator：協調者照建議代答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。
+# 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
+# 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
+# claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
+# --sub：gates.md 與 decisions.tsv 換成 changes/<slug>/subs/<子>/ 的；子 change 跑在主 change 的 session、不在 dispatch.json，
+# 所以授權、派出判斷與送話對象都照主 change，送話一律帶 [<slug>/<子>] 讓 session 轉給對的 subagent。
 # 看板的「回它」按鈕背後就是這支；終端機打也一樣。specs/board-actions/spec.md、要求檔 §3.6 授權三級。
 
 # shellcheck source=/dev/null
 source "$OPSX_ROOT/bin/lib/route.sh"
 
 opsx_answer() {
-  local slug="" gate="" grant="" top="" text=()
+  local slug="" sub="" gate="" grant="" top="" by="" text=()
   while [ $# -gt 0 ]; do
     case "$1" in
+      --sub) sub="$2"; shift 2 ;;
+      --by) by="$2"; shift 2 ;;
       --gate) gate="$2"; shift 2 ;;
       --grant) grant="$2"; shift 2 ;;
       --repo) top="$2"; shift 2 ;;
@@ -19,15 +25,20 @@ opsx_answer() {
       *) if [ -z "$slug" ]; then slug="$1"; else text+=("$1"); fi; shift ;;
     esac
   done
-  [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> --gate <id> [--grant this|card|repo] <text…>"
+  [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] <text…>"
   case "$grant" in ""|this|card|repo) ;; *) die "answer: --grant 要是 this|card|repo，收到 $grant" ;; esac
+  case "$by" in ""|coordinator) ;; *) die "answer: --by 只收 coordinator，收到 $by" ;; esac
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "answer: 不在 git repo 裡，或給 --repo"
   top="$(cd "$top" && pwd -P)"
   local repo d answer; repo="$(basename "$top")"; d="$top/openspec/changes/$slug"; answer="${text[*]}"
   [ -d "$d" ] || die "answer: 沒有這張卡：$d"
-  [ -f "$d/gates.md" ] || die "answer: $slug 沒有 gates.md，沒有 gate 可回"
-  refuse_if_handed "$repo" "$slug" answer
+  if [ -n "$sub" ]; then
+    d="$d/subs/$sub"
+    [ -d "$d" ] || die "answer: $slug 底下沒有子 change：$d"
+  fi
+  [ -f "$d/gates.md" ] || die "answer: $slug${sub:+/$sub} 沒有 gates.md，沒有 gate 可回"
+  local handed; handed="$(card_handed "$repo" "$slug")" || die "answer: 讀不懂 dispatch.json"
   mkdir -p "$OPSX_STATE_DIR"
 
   # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2；成功印 "dispatched" 或 "undispatched"
@@ -35,13 +46,11 @@ opsx_answer() {
   result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, re, sys, tomllib
-sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
                                              e["OPSX_A_REPO"], e["OPSX_A_SLUG"], e["OPSX_A_SD"], e["OPSX_A_NOW"])
 key = "%s/%s" % (repo, slug)
-ACTION_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")   # 要當 grants.toml 的 key 與 hook 的比對字串，只准這些字元
-
 def fail(msg):
     print(msg, file=sys.stderr); sys.exit(2)
 
@@ -53,29 +62,40 @@ if not text:
 gates_path = os.path.join(d, "gates.md")
 src = open(gates_path, encoding="utf-8").read()
 parts = re.split(r"(?m)^(?=## )", src)
-idx = next((i for i, p in enumerate(parts) if p.startswith("## ") and p.split("\n", 1)[0][3:].strip() == gate), None)
+def field_of(section, name):
+    m = re.search(r"(?m)^%s:\s*(.*)$" % name, section); return m.group(1).strip() if m else ""
+def title_of(section): return section.split("\n", 1)[0][3:].strip()
+def first_word(section): return (title_of(section).split() or [""])[0].lower()
+titled = [i for i, p in enumerate(parts) if p.startswith("## ")]
+named = [i for i in titled if title_of(parts[i]) == gate]
+by_word = not named
+if by_word:
+    named = [i for i in titled if first_word(parts[i]) == gate.lower()]
+if not named:
+    fail("answer: gates.md 裡沒有 gate「%s」（有：%s）" % (gate, ", ".join(title_of(parts[i]) for i in titled) or "無"))
+open_named = [i for i in named if field_of(parts[i], "status") == "open"]
+if by_word and len(open_named) > 1:
+    fail("answer: 「%s」對到好幾個 open 的 gate，不猜；請用完整標題：%s" % (gate, "；".join(title_of(parts[i]) for i in open_named)))
+idx = open_named[0] if open_named else None
 if idx is None:
-    fail("answer: gates.md 裡沒有 gate「%s」（有：%s）" % (gate, ", ".join(p.split("\n", 1)[0][3:].strip() for p in parts if p.startswith("## ")) or "無"))
+    fail("answer: gate「%s」不是 open（status: %s），不能再回" % (gate, "、".join(field_of(parts[i], "status") or "缺" for i in named)))
 sec = parts[idx]
-def field(name):
-    m = re.search(r"(?m)^%s:\s*(.*)$" % name, sec); return m.group(1).strip() if m else ""
-if field("status") != "open":
-    fail("answer: gate「%s」不是 open（status: %s），不能再回" % (gate, field("status") or "缺"))
+def field(name): return field_of(sec, name)
 gtype, action = field("type"), field("action")
-if grant and gtype != "approval":
+if grant and gatetype.normalize(gtype) != gatetype.APPROVAL:
     fail("answer: --grant 只對 type: approval 的 gate 有意義，「%s」是 %s" % (gate, gtype or "沒寫 type"))
 if grant == "repo" and action == "merge":
     fail("answer: merge 永遠要人，不能給「這個 repo 永遠」")
 if grant and not action:
     fail("answer: gate「%s」沒寫 action:，不知道要授權哪個動作" % gate)
-if grant and not ACTION_RE.match(action):
-    fail("answer: gate「%s」的 action「%s」不合格（只准 [a-z][a-z0-9_-]，最多 32 字），不能當授權的 key" % (gate, action))
+if grant and action not in grantactions.ACTIONS:
+    fail("answer: gate「%s」的 action「%s」不是閘門會查的動作，授權不會生效；合法值：%s" % (gate, action, ", ".join(grantactions.ACTIONS)))
 
 dispatch_path = os.path.join(sd, "dispatch.json")
 dispatch = jsonfile.load(dispatch_path)
 dispatched = key in dispatch and dispatch[key].get("mode") != "stopped"
-def add_card_grant(dd): gl = dd[key].setdefault("grants", []); action in gl or gl.append(action)
-def add_once(dd): ol = dd[key].setdefault("once", []); action in ol or ol.append(action)
+def add_card_grant(dd): gl = dd.setdefault(key, {}).setdefault("grants", []); action in gl or gl.append(action)
+def add_once(dd): ol = dd.setdefault(key, {}).setdefault("once", []); action in ol or ol.append(action)
 if grant == "repo":
     gp = os.path.join(sd, "grants.toml")
     try:
@@ -96,33 +116,45 @@ if grant == "repo":
         lines.append('\n[repos."%s"]' % r)
         for a, v in acts.items():
             lines.append("%s = %s" % (a, "true" if v else "false"))
-    tmp = gp + ".tmp"; open(tmp, "w", encoding="utf-8").write("\n".join(lines) + "\n"); os.replace(tmp, gp)
+    safefile.write_atomic(gp, "\n".join(lines) + "\n")
 elif grant == "card":
     if not dispatched:
-        fail("answer: 「這張卡」的授權記在 dispatch.json，但 %s 沒派出；用 --grant repo 或不帶 --grant" % key)
-    jsonfile.update(dispatch_path, add_card_grant)
+        fail("answer: 「這張卡」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）；用 --grant repo 或不帶 --grant" % key)
+    authz.update(sd, add_card_grant)
 elif grant == "this":
     # 「這次」也要留痕，不然 agent 重試還是被 deny：寫進 once，閘門用掉就刪
     if not dispatched:
-        fail("answer: 「這次」的授權記在 dispatch.json 的 once，但 %s 沒派出" % key)
-    jsonfile.update(dispatch_path, add_once)
+        fail("answer: 「這次」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）" % key)
+    authz.update(sd, add_once)
 
 sec2 = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", sec, count=1).rstrip("\n")
 sec2 += "\nanswer: %s\nanswered_at: %s\n" % (text, now)
 if grant: sec2 += "grant: %s\n" % grant
 if idx + 1 < len(parts): sec2 += "\n"
 parts[idx] = sec2
-tmp = gates_path + ".tmp"; open(tmp, "w", encoding="utf-8").write("".join(parts)); os.replace(tmp, gates_path)
+safefile.write_atomic(gates_path, "".join(parts))
 
-print("dispatched" if dispatched else "undispatched")
+# push／mr 的卡層授權要 settings 的 sandbox 區塊放行 remote 主機，跑中的 pane 讀不到新 settings，要 relaunch（D35）；
+# settings 只有 claude 讀
+relaunch = dispatched and grant in ("card", "this") and action in ("push", "mr") and dispatch[key].get("agent") == "claude"
+print(("dispatched" if dispatched else "undispatched") + (" relaunch" if relaunch else ""))
 PY
 )" || exit 2
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
+  elif [ -n "$by" ]; then log_row "$d" 協調者 已決定 "自動採用：$answer" "$gate"
   else log_row "$d" 你 已決定 "$answer" "$gate"; fi
 
-  if [ "$result" = dispatched ]; then
-    local route name via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; name="${route%%$'\t'*}"; via="${route#*$'\t'}"
-    herdr agent prompt "$name" "${via:+[$slug] }$answer" >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
+  if [ -n "$handed" ]; then
+    # pane 已歸子卡，送話會打到子卡的 agent
+    say "已寫入，$slug 的 pane 已歸 ${handed#*$'\t'}，沒有送進 agent"
+  elif [ "${result%% *}" = dispatched ]; then
+    if [ "$result" = "dispatched relaunch" ]; then
+      bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" \
+        || die "answer: 授權已寫，但 relaunch 失敗，pane 讀不到新的 sandbox 設定；pane 停下後跑 opsx relaunch $slug --repo $top"
+    fi
+    local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
+    local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
+    runtime_prompt "$repo/$slug" "$prefix$answer" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}，已送進 agent"
   else
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}；這張卡沒派出，沒有 agent 可以通知，派出時它會讀 gates.md"

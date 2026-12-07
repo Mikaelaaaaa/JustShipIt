@@ -2,21 +2,34 @@
 # 測試共用：fixture repo、斷言。source 它。
 set -u
 : "${OPSX_ROOT:?OPSX_ROOT 未設}"
-FX="$(mktemp -d "${TMPDIR:-/tmp}/opsx-test.XXXXXX")"
+TMP_BASE="${TMPDIR:-/tmp}"
+FX="$(mktemp -d "${TMP_BASE%/}/opsx-test.XXXXXX")"
 export OPSX_STATE_DIR="$FX/state"
 export OPSX_BIN_DIR="$FX/bin"
-export HERDR_ENV=""          # 測試裡永遠不碰 herdr
+# collect 與 timeline 預設掃 $HOME/code/*；測試背景起的 coordinate 不能讀到真的卡與真的 MR 網址
+export OPSX_CODE_ROOT="$FX/code"; mkdir -p "$OPSX_CODE_ROOT"
+unset OPSX_CARD              # dispatch 的 agent 帶著它跑測試；opsx new 會因此把每張卡當成 agent 開的
+export HERDR_ENV=""          # status.sh 的 pane metadata 鏡像認它；collect 不看它
+# 測試裡永遠不碰真 herdr：PATH 最前放一支一定失敗的；要成功的測試自己 use_fakes herdr（放得更前）
+mkdir -p "$FX/failbin"; printf '#!/usr/bin/env bash\necho "herdr: test isolation, no real herdr" >&2\nexit 1\n' > "$FX/failbin/herdr"; chmod +x "$FX/failbin/herdr"
+# orca 同理：opsx init 會 orca repo add，真的 orca 會把 fixture repo 登記進使用者的 Orca。要成功的測試 use_fakes orca
+printf '#!/usr/bin/env bash\necho "orca: test isolation, no real orca" >&2\nexit 1\n' > "$FX/failbin/orca"; chmod +x "$FX/failbin/orca"
+# 每個測試的 nohup 都是假的、一律失敗：agent 沙盒 pane 裡的真 nohup 就是這樣，產品程式不能靠它起背景程序
+printf '#!/usr/bin/env bash\nexec bash "%s/tests/fakes/nohup" "$@"\n' "$OPSX_ROOT" > "$FX/failbin/nohup"; chmod +x "$FX/failbin/nohup"
 export OPSX_NONINTERACTIVE=1 # init 不問問題
+export OPSX_SUBMIT_SLEEP=0   # 送話給卡之後讀輸入框前不等（bin/lib/submit.py）
 export TZ=Asia/Taipei
 # init --global 會裝 launchd job：測試永遠不寫真的 ~/Library/LaunchAgents、不叫真的 launchctl。
 # 預設當成沒有 launchctl（略過）；要測安裝的檔案自己 use_fakes launchctl 再設 OPSX_LAUNCHCTL=launchctl。
 export OPSX_LAUNCH_AGENTS_DIR="$FX/LaunchAgents"
 export OPSX_LAUNCHCTL="$FX/no-launchctl"
+# init 會改使用者層 Claude Code settings：測試永遠指到 fixture，不碰真的 settings.json。
+export CLAUDE_CONFIG_DIR="$FX/claude-config"
 trap 'rm -rf "$FX"' EXIT
 # opsx init --global 會寫的 python 路徑；opsx 和 hooks 沒有它就不跑
 mkdir -p "$OPSX_STATE_DIR"; python3 -I -c 'import sys; print(sys.executable)' > "$OPSX_STATE_DIR/python"
 # 測試 helper 自己叫的 python3 也走那一支，不經 pyenv shim（每次多 250 ms 左右，一個檔幾十次）
-PATH="$(dirname "$(cat "$OPSX_STATE_DIR/python")"):$PATH"; export PATH
+PATH="$FX/failbin:$(dirname "$(cat "$OPSX_STATE_DIR/python")"):$PATH"; export PATH
 
 fail() { echo "ASSERT FAIL: $*" >&2; exit 1; }
 assert_eq() { [ "$1" = "$2" ] || fail "expected [$2] got [$1]${3:+ — $3}"; }
@@ -32,6 +45,47 @@ use_fakes() {
   local f; for f in "$@"; do printf '#!/usr/bin/env bash\nexec bash "%s/tests/fakes/%s" "$@"\n' "$OPSX_ROOT" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
   export PATH="$FX/fakebin:$PATH"
 }
+# 假 herdr 的 $OPSX_FAKE_LOG 把參數接成一行，分不出參數邊界。這支放在它前面，另外把每次呼叫的參數用 \x1f 分隔
+# 記進 $OPSX_FAKE_LOG.sep，再交給假 herdr。要比對「argv 逐字相同」的測試在 use_fakes herdr 之後呼叫。
+use_herdr_argv_log() {
+  mkdir -p "$FX/argvbin"
+  cat > "$FX/argvbin/herdr" <<'EOF'
+#!/usr/bin/env bash
+( IFS=$'\x1f'; printf '%s\n' "$*" ) >> "$OPSX_FAKE_LOG.sep"
+exec bash "$OPSX_ROOT/tests/fakes/herdr" "$@"
+EOF
+  chmod +x "$FX/argvbin/herdr"
+  export PATH="$FX/argvbin:$PATH"
+}
+# 背景起 tests/fake_channel.py，等它寫出連線檔：fake_channel <連線檔> <log> <mode 檔>。連線檔要放在 $FX 底下，$FX 清掉它就退出
+fake_channel() {
+  "$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/tests/fake_channel.py" "$1" "$2" "$3" > /dev/null 2>&1 &
+  local n=0; until [ -f "$1" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  [ -f "$1" ] || fail "fake channel 沒起來"
+}
+# pane 監看（bin/lib/panewatch.py）直接連 herdr socket，不經 PATH 上的 herdr：指到不存在的路徑，測試裡起的 watcher 連不上就結束
+export HERDR_SOCKET_PATH="$FX/no-herdr.sock"
+# 預設當成已有 watcher 在跑：背景程序拿著 pane-watch.lock，coordinate、opsx lead 就不在每個測試起 watcher、往 coordinator.log 寫斷線行。
+# 要測起 watcher 的測試先 release_pane_watch。$FX 清掉它就退出。
+# 包在子 shell 裡起，holder 就不是測試 shell 的子程序：測試裡裸的 wait 會等每個背景子程序，等不到 $FX 清掉
+hold_pane_watch() {
+  ( "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
+f = open(sys.argv[1], "a")
+fcntl.flock(f, fcntl.LOCK_EX)
+print("held", os.getpid(), flush=True)
+while os.path.isdir(sys.argv[2]):
+    time.sleep(1)' "$OPSX_STATE_DIR/pane-watch.lock" "$FX" > "$FX/pane-watch-holder" 2>&1 & )
+  local n=0; until grep -q '^held ' "$FX/pane-watch-holder" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  grep -q '^held ' "$FX/pane-watch-holder" || fail "pane-watch.lock 沒拿到"
+  PANE_WATCH_HOLDER="$(awk '/^held / { print $2 }' "$FX/pane-watch-holder")"
+}
+# 不是子程序不能 wait：送 TERM 後等它真的結束、鎖放掉
+release_pane_watch() {
+  kill "$PANE_WATCH_HOLDER"
+  local n=0; while kill -0 "$PANE_WATCH_HOLDER" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+  ! kill -0 "$PANE_WATCH_HOLDER" 2>/dev/null || fail "pane-watch holder 沒結束"
+}
+hold_pane_watch
 
 # 建一個有 .git 的 fixture repo，可選 remote
 mk_repo() { # mk_repo <name> [remote-url]

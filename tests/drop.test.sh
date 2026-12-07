@@ -3,8 +3,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes date
 export OPSX_TEST_NOW="2026-11-06 14:30"
+cd "$FX"   # 從 dispatch 的 worktree 跑時，cwd 不能讓 opsx new 把 fixture 的卡當成 agent 開的
 A="$(mk_opsx_repo a)"; mkdir -p "$OPSX_STATE_DIR"
-X="$(opsx new --repo "$A" -- 要捨棄的)"; Y="$(opsx new --repo "$A" -- 還在跑的)"
+X="$(opsx new --name to-drop --repo "$A" -- 要捨棄的)"; Y="$(opsx new --name running --repo "$A" -- 還在跑的)"
 CH="$A/openspec/changes"
 
 # --- 沒有理由、多行理由：退出非零，檔案都沒變 ---
@@ -21,11 +22,29 @@ err="$(opsx drop "$Y" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
 [ $rc -ne 0 ] || fail "還在跑的卡不能捨棄"
 case "$err" in *停止*) ;; *) fail "stderr 要提示先停止：$err" ;; esac
 assert_dir "$CH/$Y"
+HERDR_PANE_ID=p9 assert_rc 2 opsx drop "$Y" --repo "$A" -- 別人的 pane
+HERDR_PANE_ID= assert_rc 2 opsx drop "$Y" --repo "$A" -- 沒有 pane id
+assert_dir "$CH/$Y"
+# 同 pane 但條目已交出去（handed_to 的母卡）或是 chain 派下的子卡（via）：不是自己併掉自己，照舊拒絕（D18）
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","handed_to":["other"]}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
+HERDR_PANE_ID=p4 assert_rc 2 opsx drop "$Y" --repo "$A" -- 交出去的母卡
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","via":"@feat"}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
+HERDR_PANE_ID=p4 assert_rc 2 opsx drop "$Y" --repo "$A" -- 母卡派下的子卡
+assert_dir "$CH/$Y"
+
+# --- 派在自己 pane 的卡（explore 判重複併掉自己）：放行，條目標 stopped，pane 不關 ---
+SELF="$(opsx new --name self-drop --repo "$A" -- 自己捨棄自己)"
+printf '{"a/%s":{"mode":"autopilot","pane":"p4","drive_pid":null}}' "$SELF" > "$OPSX_STATE_DIR/dispatch.json"
+out="$(HERDR_PANE_ID=p4 opsx drop "$SELF" --repo "$A" -- 重複 2>&1)"; assert_eq "$?" 0 "drop 自己的 pane: $out"
+assert_no_file "$CH/$SELF"
+arch=("$CH"/archive/*-"$SELF"); assert_dir "${arch[0]}"
+assert_eq "$(jq -r --arg k "a/$SELF" '.[$k] | "\(.mode) \(.stopped_mode) \(.pane) \(.pane_closed_at)"' "$OPSX_STATE_DIR/dispatch.json")" "stopped autopilot p4 null"
 
 # --- 捨棄收件卡 ---
 out="$(opsx drop "$X" --repo "$A" -- 跟 y 重複 2>&1)"; assert_eq "$?" 0 "drop: $out"
 assert_no_file "$CH/$X"
-D="$CH/archive/2026-11-06-$X"; assert_dir "$D"
+# 歸檔日期是 openspec archive 取的真實今天，假 date 管不到，所以照 slug 找
+arch=("$CH"/archive/*-"$X"); assert_eq "${#arch[@]}" 1 "archive/*-$X"; D="${arch[0]}"; assert_dir "$D"
 assert_grep '^outcome: declined$' "$D/.openspec.yaml"
 assert_grep '^## 捨棄理由$' "$D/inbox.md"; assert_grep '^跟 y 重複$' "$D/inbox.md"
 assert_grep '捨棄' "$D/decisions.tsv"; assert_grep '跟 y 重複' "$D/decisions.tsv"
@@ -33,10 +52,10 @@ assert_grep $'\t你\t已決定\t捨棄：跟 y 重複\t' "$D/decisions.tsv"
 
 printf '{"a/%s":{"mode":"stopped","pane":"p4"}}' "$Y" > "$OPSX_STATE_DIR/dispatch.json"
 assert_rc 0 opsx drop "$Y" --repo "$A" -- 停了再丟
-assert_dir "$CH/archive/2026-11-06-$Y"
+arch=("$CH"/archive/*-"$Y"); assert_eq "${#arch[@]}" 1 "archive/*-$Y"; assert_dir "${arch[0]}"
 
 # --- 捨棄待分類：移到 unfiled/dropped/，不刪 ---
-U="$(opsx new -- 不需要的)"
+U="$(opsx new --name not-needed -- 不需要的)"
 assert_rc 2 opsx drop "$U" -- ""
 assert_file "$OPSX_STATE_DIR/unfiled/$U.md"
 assert_rc 0 opsx drop "$U" -- 不需要
@@ -44,9 +63,289 @@ assert_no_file "$OPSX_STATE_DIR/unfiled/$U.md"
 assert_file "$OPSX_STATE_DIR/unfiled/dropped/$U.md"; assert_grep '^不需要$' "$OPSX_STATE_DIR/unfiled/dropped/$U.md"
 assert_rc 2 opsx drop nope -- 理由
 
-# --- 同一分鐘再新增、再捨棄：dropped/ 裡已有同名檔，不能蓋掉 ---
-U2="$(opsx new -- 第二個不需要的)"; assert_eq "$U2" "$U"
+# --- 同名再新增、再捨棄：dropped/ 裡已有同名檔，不能蓋掉 ---
+U2="$(opsx new --name not-needed -- 第二個不需要的)"; assert_eq "$U2" "$U"
 assert_rc 0 opsx drop "$U2" -- 也不需要
 assert_grep '^不需要的$' "$OPSX_STATE_DIR/unfiled/dropped/$U.md"
 assert_grep '^第二個不需要的$' "$OPSX_STATE_DIR/unfiled/dropped/$U-2.md"
+
+# --- 捨棄待分類帶著附件：資料夾跟 .md 同名；dropped/ 只剩同名資料夾也不能蓋掉 ---
+printf 'png-bytes' > "$FX/shot.png"
+export OPSX_TEST_NOW="2026-11-06 15:00"
+P="$(opsx new --name attach-drop --attach "$FX/shot.png" -- 有附件不需要)"
+assert_rc 0 opsx drop "$P" -- 不需要
+assert_file "$OPSX_STATE_DIR/unfiled/dropped/$P.md"
+assert_eq "$(cat "$OPSX_STATE_DIR/unfiled/dropped/$P/attachments/shot.png")" png-bytes
+assert_no_file "$OPSX_STATE_DIR/unfiled/$P.md"; assert_no_file "$OPSX_STATE_DIR/unfiled/$P"
+rm "$OPSX_STATE_DIR/unfiled/dropped/$P.md"
+P2="$(opsx new --name attach-drop --attach "$FX/shot.png" -- 又一個)"; assert_eq "$P2" "$P"
+assert_rc 0 opsx drop "$P2" -- 也不要
+assert_file "$OPSX_STATE_DIR/unfiled/dropped/$P-2.md"; assert_file "$OPSX_STATE_DIR/unfiled/dropped/$P-2/attachments/shot.png"
+assert_no_file "$OPSX_STATE_DIR/unfiled/dropped/$P.md"
+
+# --- 還有 ## 併入 段的卡：拒絕，列出 id、提示先 opsx split-out，什麼都不動（併入項目不能跟著歸檔）---
+export OPSX_TEST_NOW="2026-11-06 16:00"
+M="$(opsx new --name has-merged --repo "$A" -- 有併入的)"
+printf '\n## 併入：2026-11-06T16:00:00+08:00 agent:foo\n\n- id: agent-20261106-1600\n- kind_of_work: planned\n- area: hooks\n\n別人的問題\n' >> "$CH/$M/inbox.md"
+before="$(snap)"
+err="$(opsx drop "$M" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] || fail "還有併入段的卡不能捨棄"
+case "$err" in *agent-20261106-1600*split-out*|*split-out*agent-20261106-1600*) ;; *) fail "stderr 要列出 id 並提示 split-out：$err" ;; esac
+assert_eq "$(snap)" "$before"; assert_dir "$CH/$M"
+
+# --- 併入段的 id 行含 \r：讀不懂也不能當成沒有併入段而歸檔（card-auto-merge「讀併入段不轉換行」）---
+export OPSX_TEST_NOW="2026-11-06 15:30"
+M2="$(opsx new --name merge-cr --repo "$A" -- 併入段有 CR)"
+printf '\n## 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: a\rb\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' >> "$CH/$M2/inbox.md"
+before="$(snap)"
+err="$(opsx drop "$M2" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] || fail "併入段 id 行含 \\r 的卡不能捨棄"
+case "$err" in *'\r'*) ;; *) fail "stderr 要指出 \\r：$err" ;; esac
+assert_eq "$(snap)" "$before"; assert_dir "$CH/$M2"
+rm -rf "$CH/$M2"
+
+# --- 整段 CRLF 的併入段數得到 id，但拆不出：訊息要叫人先修好，不叫人先 split-out（design D7）---
+M3="$(opsx new --name merge-crlf --repo "$A" -- 併入段整段 CRLF)"
+printf '\r\n## 併入：2026-11-06T15:30:00+08:00 agent:foo\r\n\r\n- id: c1\r\n- kind_of_work: planned\r\n- type: bug\r\n\r\n整段 CRLF\r\n' >> "$CH/$M3/inbox.md"
+before="$(snap)"
+err="$(opsx drop "$M3" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] || fail "整段 CRLF 併入段的卡不能捨棄"
+case "$err" in *先修好*'\r'*) ;; *) fail "stderr 要叫人先修好並指出 \\r：$err" ;; esac
+case "$err" in *split-out*) fail "CRLF 段拆不出，訊息不能叫人先 split-out：$err" ;; esac
+assert_eq "$(snap)" "$before"; assert_dir "$CH/$M3"
+rm -rf "$CH/$M3"
+
+# --- 手打的變體標題也算併入段：格式錯，拒絕捨棄（card-auto-merge「變體標題的卡不能捨棄」）---
+M4="$(opsx new --name merge-variant --repo "$A" -- 併入段標題是變體)"
+cp "$CH/$M4/inbox.md" "$FX/variant-base.md"
+for head in '## 併入 ：2026-11-06T16:01:00+08:00 agent:foo' '## 併入 2026-11-06T16:01:00+08:00 agent:foo' \
+  '## 併入︰2026-11-06T16:01:00+08:00 agent:foo' '## 併入:2026-11-06T16:01:00+08:00 agent:foo' '## 併入2026-11-06T16:01:00+08:00 agent:foo' \
+  '##  併入：2026-11-06T16:01:00+08:00 agent:foo' '##併入：2026-11-06T16:01:00+08:00 agent:foo'; do
+  cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
+  printf '\n%s\n\n- id: a\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' "$head" >> "$CH/$M4/inbox.md"
+  before="$(snap)"
+  err="$(opsx drop "$M4" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+  [ $rc -ne 0 ] || fail "標題 $head 的併入段被當成不存在，卡被捨棄了"
+  case "$err" in *"$head"*) ;; *) fail "stderr 要含標題 ${head}：$err" ;; esac
+  assert_eq "$(snap)" "$before"; assert_dir "$CH/$M4"
+done
+
+# --- 全形標題照舊數得到 id；不以 ## 併入 開頭的段裡的 - id: 不算（card-auto-merge「全形標題照舊」「其他標題不算併入段」）---
+cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
+printf '\n## 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: a\n- kind_of_work: planned\n- type: bug\n\n別人的問題\n' >> "$CH/$M4/inbox.md"
+assert_eq "$("$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" ids "$CH/$M4")" a
+cp "$FX/variant-base.md" "$CH/$M4/inbox.md"
+tail -n 3 "$CH/$M4/inbox.md" | grep -q '^## 證據$' || fail "opsx new 的卡要以 ## 證據 段結尾：$(cat "$CH/$M4/inbox.md")"
+printf -- '- id: a\n' >> "$CH/$M4/inbox.md"
+# 三個 # 是別的層級，不算併入段（gaterule-merge-heading）
+printf '\n### 併入：2026-11-06T16:01:00+08:00 agent:foo\n\n- id: a\n' >> "$CH/$M4/inbox.md"
+assert_rc 0 opsx drop "$M4" --repo "$A" -- 不要了
+assert_no_file "$CH/$M4"
+export OPSX_TEST_NOW="2026-11-06 16:00"   # 後面的案例沿用上面那段的時間
+
+# --- drop-card-lock：另一個行程持卡鎖時，drop 的無鎖預檢已過；它放鎖前寫進一段併入，drop 取得鎖後要重查並拒絕 ---
+PYBIN="$(cat "$OPSX_STATE_DIR/python")"; LIBDIR="$OPSX_ROOT/bin/lib"
+hold_lock() { # hold_lock <卡目錄> <動作>：持卡鎖，等 $FX/go 出現後做動作（merge 併入一段 / move 搬走目錄）再放鎖
+  rm -f "$FX/held" "$FX/go"
+  "$PYBIN" -I -c '
+import os, sys, time
+sys.path.insert(0, sys.argv[1]); import safefile, inboxmerge
+card, act = sys.argv[2], sys.argv[3]
+with safefile.CardLock(card):
+    open(sys.argv[4], "w").close()
+    while not os.path.exists(sys.argv[5]):
+        time.sleep(0.02)
+    if act == "merge":
+        p = os.path.join(card, "inbox.md")
+        with open(p, encoding="utf-8") as f:
+            cur = f.read()
+        safefile.write_atomic(p, cur + "\n" + inboxmerge.section("late-1", "2026-11-11T10:00:00+08:00", "agent:t", "planned", "", "hooks", "晚到的併入"))
+    else:
+        os.rename(card, card + ".moved")
+' "$LIBDIR" "$1" "$2" "$FX/held" "$FX/go" &
+  HOLDER=$!
+  for _ in $(seq 100); do [ -e "$FX/held" ] && break; sleep 0.05; done
+  [ -e "$FX/held" ] || fail "持鎖的 process 沒有拿到鎖"
+}
+L="$(opsx new --name recheck --repo "$A" -- 鎖內重查)"
+hold_lock "$CH/$L" merge
+opsx drop "$L" --repo "$A" -- 不要了 > "$FX/drop.out" 2>&1 &
+DROP=$!
+sleep 1; : > "$FX/go"
+wait "$HOLDER"; wait "$DROP"; rc=$?
+[ $rc -ne 0 ] || fail "鎖內重查發現併入段，drop 要失敗：$(cat "$FX/drop.out")"
+assert_grep 'late-1' "$FX/drop.out"
+assert_dir "$CH/$L"; assert_not_grep '^outcome: declined$' "$CH/$L/.openspec.yaml"; assert_not_grep '捨棄理由' "$CH/$L/inbox.md"
+arch=("$CH"/archive/*-"$L"); [ ! -e "${arch[0]}" ] || fail "卡不能被歸檔"
+
+# --- drop-card-lock：取得鎖時卡目錄已被搬走：非 0 退出、指出路徑、不建任何東西 ---
+L2="$(opsx new --name moved-away --repo "$A" -- 拿鎖前被搬走)"
+hold_lock "$CH/$L2" move
+opsx drop "$L2" --repo "$A" -- 不要了 > "$FX/drop.out" 2>&1 &
+DROP=$!
+sleep 1; : > "$FX/go"
+wait "$HOLDER"; wait "$DROP"; rc=$?
+[ $rc -ne 0 ] || fail "卡目錄被搬走，drop 要失敗：$(cat "$FX/drop.out")"
+assert_grep "$CH/$L2" "$FX/drop.out"
+assert_no_file "$CH/$L2"; assert_not_grep '捨棄' "$CH/$L2.moved/decisions.tsv"
+assert_not_grep '^outcome: declined$' "$CH/$L2.moved/.openspec.yaml"; assert_not_grep '捨棄理由' "$CH/$L2.moved/inbox.md"
+
+# --- drop-card-lock：archive 進行中，另一個行程 opsx new 要併進同一張卡：等鎖，放鎖後併不進（不是併進歸檔的卡）---
+mkdir -p "$A/.claude/worktrees" "$FX/slowbin" "$A/bin"; printf 'x\n' > "$A/bin/x.sh"
+git -C "$A" worktree add -q -b fix/foo/mikaela "$A/.claude/worktrees/foo" || fail "worktree foo 建不起來"
+W="$(cd "$A/.claude/worktrees/foo" && pwd -P)"
+T=target
+mkdir -p "$CH/$T"; printf 'schema: opsx\n' > "$CH/$T/.openspec.yaml"
+printf -- '---\ntype: 功能\nsource: me\nfound: 2026-11-10\nrelated:\nkind_of_work: planned\n---\n\n## 一句話\n\n要被捨棄的\n\n## 證據\n\nbin/x.sh\n' > "$CH/$T/inbox.md"
+printf '#!/usr/bin/env bash\n: > "$OPSX_TEST_ARCHIVING"\nwhile [ ! -e "$OPSX_TEST_RELEASE" ]; do sleep 0.02; done\nmkdir -p openspec/changes/archive\nmv "openspec/changes/$2" "openspec/changes/archive/2026-11-11-$2"\n' > "$FX/slowbin/openspec"; chmod +x "$FX/slowbin/openspec"
+export OPSX_TEST_ARCHIVING="$FX/archiving" OPSX_TEST_RELEASE="$FX/release"; rm -f "$OPSX_TEST_ARCHIVING" "$OPSX_TEST_RELEASE"
+PATH="$FX/slowbin:$PATH" opsx drop "$T" --repo "$A" -- 不要了 > "$FX/drop.out" 2>&1 &
+DROP=$!
+for _ in $(seq 100); do [ -e "$OPSX_TEST_ARCHIVING" ] && break; sleep 0.05; done
+[ -e "$OPSX_TEST_ARCHIVING" ] || fail "drop 沒有跑到 archive：$(cat "$FX/drop.out")"
+# new 在鎖外選併入目標，選完才叫 inboxmerge.py append 拿卡鎖：標記出現前放行 archive，new 會找不到目標而另開新卡
+printf '#!/usr/bin/env bash\ncase "$*" in *"inboxmerge.py append"*) : > "$OPSX_TEST_MERGING" ;; esac\nexec "%s" "$@"\n' "$PYBIN" > "$FX/pywrap"; chmod +x "$FX/pywrap"
+export OPSX_TEST_MERGING="$FX/merging"; rm -f "$OPSX_TEST_MERGING"
+printf '%s\n' "$FX/pywrap" > "$OPSX_STATE_DIR/python"
+(cd "$W" && opsx new --name late-merge --kind-of-work planned --repo "$A" -- "bin/x.sh 晚到的併入") > "$FX/new.out" 2> "$FX/new.err" &
+NEW=$!
+for _ in $(seq 200); do [ -e "$OPSX_TEST_MERGING" ] && break; sleep 0.05; done
+[ -e "$OPSX_TEST_MERGING" ] || fail "opsx new 沒有走到併入：$(cat "$FX/new.out" "$FX/new.err")"
+assert_not_grep '晚到的併入' "$CH/$T/inbox.md"
+: > "$OPSX_TEST_RELEASE"
+wait "$DROP"; assert_eq "$?" 0 "drop: $(cat "$FX/drop.out")"
+wait "$NEW"; rc=$?
+printf '%s\n' "$PYBIN" > "$OPSX_STATE_DIR/python"
+[ $rc -ne 0 ] || fail "卡已歸檔，opsx new 不能併進去：$(cat "$FX/new.out")"
+assert_grep '併不進' "$FX/new.err"
+assert_not_grep '晚到的併入' "$CH/archive/2026-11-11-$T/inbox.md"
+
+# --- 今天已有同名歸檔時拒絕捨棄（specs/slug-archive-unique）：什麼都不寫，卡留在 changes/ ---
+# openspec archive 用真實時間的 UTC 日期命名（假 date 管不到）。在 UTC+14 與 UTC-12 各跑一次：
+# 任何時刻至少一個時區的本地日期不是 UTC 日期，取本地日期的實作必有一次放行
+TODAY="$("$PYBIN" -I -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).date())')"
+export OPSX_TEST_NOW="2026-11-06 17:00"
+Z="$(opsx new --name archived-today --repo "$A" -- 今天歸檔撞名)"
+mkdir -p "$CH/archive/$TODAY-$Z"
+before="$(snap)"
+err="$(TZ=Etc/GMT-14 opsx drop "$Z" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] || fail "今天（UTC）已有同名歸檔，UTC+14 下 drop 要拒絕"
+case "$err" in *"archive/$TODAY-$Z"*) ;; *) fail "stderr 要指出撞名的歸檔路徑：$err" ;; esac
+err="$(TZ=Etc/GMT+12 opsx drop "$Z" --repo "$A" -- 不要了 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] || fail "今天（UTC）已有同名歸檔，UTC-12 下 drop 要拒絕"
+assert_eq "$(snap)" "$before" "撞名時卡的檔案都不能動"; assert_dir "$CH/$Z"
+
+# --- 別天的同名歸檔不擋捨棄：openspec 寫的歸檔在 UTC 日期 ---
+export OPSX_TEST_NOW="2026-11-06 17:01"
+O="$(opsx new --name archived-before --repo "$A" -- 別天歸檔過)"
+mkdir -p "$CH/archive/2020-01-01-$O"
+assert_rc 0 opsx drop "$O" --repo "$A" -- 不要了
+assert_dir "$CH/archive/$TODAY-$O"; assert_no_file "$CH/$O"
+
+# ========== 捨棄失敗時卡還原、捨棄確認卡已歸檔（board-actions）==========
+keep() { # <slug>：存下三個檔；原本沒有的不存
+  rm -rf "$FX/keep"; mkdir -p "$FX/keep"
+  local f; for f in .openspec.yaml inbox.md decisions.tsv; do [ ! -f "$CH/$1/$f" ] || cp "$CH/$1/$f" "$FX/keep/$f"; done
+}
+restored() { # <slug> <說明>：卡還在 changes/，三個檔跟 keep 時逐位元組相同，原本沒有的還是沒有
+  assert_dir "$CH/$1"
+  local f; for f in .openspec.yaml inbox.md decisions.tsv; do
+    if [ -f "$FX/keep/$f" ]; then cmp -s "$FX/keep/$f" "$CH/$1/$f" || fail "$2：$f 沒還原：$(diff "$FX/keep/$f" "$CH/$1/$f")"
+    else assert_no_file "$CH/$1/$f"; fi
+  done
+}
+drop_fails() { # <slug> <說明> <stderr 要含>：drop 退出非零、stdout 沒說已捨棄、stderr 說已還原並含原因
+  opsx drop "$1" --repo "$A" -- 不要了 > "$FX/drop.out" 2> "$FX/drop.err" && fail "$2：drop 要失敗：$(cat "$FX/drop.out")"
+  assert_not_grep '已捨棄並歸檔' "$FX/drop.out"
+  assert_grep '已還原' "$FX/drop.err"; assert_grep "$3" "$FX/drop.err"
+}
+mkdir -p "$FX/archfailbin" "$FX/nomovebin"
+printf '#!/usr/bin/env bash\necho "openspec 壞了" >&2\nexit 1\n' > "$FX/archfailbin/openspec"; chmod +x "$FX/archfailbin/openspec"
+printf '#!/usr/bin/env bash\necho "Validation failed. Please fix the errors before archiving."\nexit 0\n' > "$FX/nomovebin/openspec"; chmod +x "$FX/nomovebin/openspec"
+
+# --- decisions.tsv 唯讀，記錄寫不進去 ---
+export OPSX_TEST_NOW="2026-11-06 17:10"
+R1="$(opsx new --name ro-log --repo "$A" -- 記錄寫不進去)"
+opsx log "$R1" 你 已決定 先記一列 x --repo "$A" >/dev/null
+keep "$R1"; chmod 444 "$CH/$R1/decisions.tsv"
+drop_fails "$R1" "decisions.tsv 唯讀" decisions.tsv
+chmod 644 "$CH/$R1/decisions.tsv"; restored "$R1" "decisions.tsv 唯讀"
+
+# --- openspec archive 退出 1 ---
+export OPSX_TEST_NOW="2026-11-06 17:11"
+R2="$(opsx new --name archive-fails --repo "$A" -- 歸檔失敗)"
+opsx log "$R2" 你 已決定 先記一列 x --repo "$A" >/dev/null
+keep "$R2"
+PATH="$FX/archfailbin:$PATH" drop_fails "$R2" "openspec 退出 1" 'openspec 壞了'
+restored "$R2" "openspec 退出 1"
+
+# --- openspec exit 0 卻沒搬卡 ---
+export OPSX_TEST_NOW="2026-11-06 17:12"
+R3="$(opsx new --name archive-no-move --repo "$A" -- 歸檔沒搬)"
+keep "$R3"
+PATH="$FX/nomovebin:$PATH" drop_fails "$R3" "exit 0 沒搬卡" 'Validation failed'
+restored "$R3" "exit 0 沒搬卡"
+
+# --- 開始前沒有 decisions.tsv，openspec archive 退出 1：還原時刪掉 ---
+export OPSX_TEST_NOW="2026-11-06 17:13"
+R4="$(opsx new --name no-log-before --repo "$A" -- 原本沒有記錄)"
+rm -f "$CH/$R4/decisions.tsv"; keep "$R4"
+PATH="$FX/archfailbin:$PATH" drop_fails "$R4" "原本沒有 decisions.tsv" 'openspec 壞了'
+restored "$R4" "原本沒有 decisions.tsv"
+
+# --- 真的 openspec 驗 delta spec 失敗：exit 0 沒搬卡，算失敗 ---
+export OPSX_TEST_NOW="2026-11-06 17:14"
+V="$(opsx new --name bad-spec --repo "$A" -- delta spec 不合格)"
+mkdir -p "$CH/$V/specs/a"; printf '## ADDED Requirements\n\n### Requirement: 沒有情境\nThe system SHALL do a thing.\n' > "$CH/$V/specs/a/spec.md"
+keep "$V"
+drop_fails "$V" "驗證失敗" 'Validation failed'
+restored "$V" "驗證失敗"
+
+# --- 歸檔指令搬走卡目錄後才退出 1：卡已歸檔，算捨棄成功、不還原（design D7）---
+export OPSX_TEST_NOW="2026-11-06 17:17"
+mkdir -p "$FX/movefailbin"
+printf '#!/usr/bin/env bash\nmkdir -p openspec/changes/archive\nmv "openspec/changes/$2" "openspec/changes/archive/2026-11-11-$2"\necho "搬完才壞" >&2\nexit 1\n' > "$FX/movefailbin/openspec"; chmod +x "$FX/movefailbin/openspec"
+MV="$(opsx new --name moved-then-fail --repo "$A" -- 搬完才失敗)"
+out="$(PATH="$FX/movefailbin:$PATH" opsx drop "$MV" --repo "$A" -- 不要了 2>&1)"; assert_eq "$?" 0 "搬走卡目錄後退出 1 要算成功：$out"
+case "$out" in *已捨棄並歸檔*) ;; *) fail "要印已捨棄並歸檔：$out" ;; esac
+assert_no_file "$CH/$MV"; assert_grep '^outcome: declined$' "$CH/archive/2026-11-11-$MV/.openspec.yaml"
+
+# --- 歸檔指令複製到 archive/ 後退出 1、卡目錄還在：訊息要說三個檔已還原、指出歸檔副本，並叫人先把缺的檔搬回來再刪（design D9、D12）---
+export OPSX_TEST_NOW="2026-11-06 17:18"
+mkdir -p "$FX/copyfailbin"
+printf '#!/usr/bin/env bash\nmkdir -p openspec/changes/archive\ncp -R "openspec/changes/$2" "openspec/changes/archive/2026-11-12-$2"\necho "刪不掉" >&2\nexit 1\n' > "$FX/copyfailbin/openspec"; chmod +x "$FX/copyfailbin/openspec"
+CP="$(opsx new --name copied-then-fail --repo "$A" -- 複製後失敗)"
+keep "$CP"
+PATH="$FX/copyfailbin:$PATH" opsx drop "$CP" --repo "$A" -- 不要了 > "$FX/drop.out" 2> "$FX/drop.err" && fail "卡目錄還在要算失敗：$(cat "$FX/drop.out")"
+assert_grep "archive/2026-11-12-$CP" "$FX/drop.err"; assert_grep '手動' "$FX/drop.err"; assert_grep '搬回' "$FX/drop.err"
+assert_not_grep '已還原成捨棄前的樣子' "$FX/drop.err"
+restored "$CP" "複製後失敗"
+
+# --- 歸檔中別張卡 other-<slug> 剛好歸檔：那份不是這次留下的副本，不能叫人刪（design D14）---
+mkdir -p "$FX/otherbin"
+printf '#!/usr/bin/env bash\nmkdir -p "openspec/changes/archive/2026-11-12-other-$2"\necho "沒搬" >&2\nexit 1\n' > "$FX/otherbin/openspec"; chmod +x "$FX/otherbin/openspec"
+OT="$(opsx new --name tail-match --repo "$A" -- 尾巴相同)"
+keep "$OT"
+PATH="$FX/otherbin:$PATH" opsx drop "$OT" --repo "$A" -- 不要了 > "$FX/drop.out" 2> "$FX/drop.err" && fail "卡目錄還在要算失敗：$(cat "$FX/drop.out")"
+assert_not_grep "other-$OT" "$FX/drop.err"; assert_grep '已還原成捨棄前的樣子' "$FX/drop.err"
+restored "$OT" "尾巴相同"
+
+# --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
+export OPSX_TEST_NOW="2026-11-06 17:15"
+S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
+rm -f "$CH/$S/decisions.tsv"; opsx log "$S" 你 已決定 先記一列 x --repo "$A" >/dev/null
+assert_rc 0 opsx drop "$S" --repo "$A" -- 不要了
+assert_grep '^outcome: declined$' "$CH/archive/$TODAY-$S/.openspec.yaml"
+assert_grep '^## 捨棄理由$' "$CH/archive/$TODAY-$S/inbox.md"
+assert_eq "$(wc -l < "$CH/archive/$TODAY-$S/decisions.tsv" | tr -d ' ')" 2 "歸檔的 decisions.tsv 有 2 列"
+assert_eq "$(sed -n 2p "$CH/archive/$TODAY-$S/decisions.tsv" | grep -c '捨棄：不要了')" 1 "第 2 列是捨棄紀錄"
+
+# ========== 半形冒號的併入段擋住捨棄（card-auto-merge）==========
+export OPSX_TEST_NOW="2026-11-06 17:16"
+H="$(opsx new --name half-colon --repo "$A" -- 半形冒號)"
+printf '\n## 併入:2026-11-22T21:21:26+08:00 me\n\n- id: h1\n- kind_of_work: planned\n- type: bug\n\n手打的段\n' >> "$CH/$H/inbox.md"
+before="$(snap)"
+err="$(opsx drop "$H" --repo "$A" -- 不要了 2>&1 >/dev/null)" && fail "半形冒號的併入段要擋住捨棄"
+case "$err" in *全形*) ;; *) fail "stderr 要叫人改成全形冒號：$err" ;; esac
+assert_eq "$(snap)" "$before" "半形冒號：卡不動"; assert_dir "$CH/$H"
 echo ok

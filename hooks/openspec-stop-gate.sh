@@ -1,29 +1,337 @@
 #!/usr/bin/env bash
-# Stop：branch 對到的卡 tasks.md 仍有 - [ ]（gates.md 有 open gate 時這一項放行）、status.json tests 不是 green、或有 commit 但 review 沒跑 → block 並說原因。
-# 要求檔 §8.5。stop_hook_active 為 true（已經因為這個 hook 續跑過一次）就放行，避免無限迴圈。
+# Stop：branch 對到的卡，agent 要停時依 stage_name 看下一站。要擋就 block 並說原因：
+#   有等人答的 open gate（會擋的 gate 扣掉「卡在接」）時每一站都放行；dispatch 條目有 released_at（opsx release 放掉）時也放行。其餘：
+#   有 tasks.md 且沒有會擋的 open gate 時主殼或子殼 spec 不合 Gherkin 寫法；apply 站 tasks.md 仍有 - [ ]、status.json tests 不是 green、有 commit 但 review 沒跑
+#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目；
+#   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
+#   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
+#   babysit 站若 forge 說 MR 已合併（workplan 還沒標 merged），下一站改成 /archive；
+#   workplan 標 mr: none 且 branch 沒有 commit 的卡在 archive 站也推 /archive（workplan 標 merged 的 archive 站不推）。
+# dispatch.json 把卡、它的 @<feature> session 或 worktree 名條目標成 stopped（人按了停止）時一律放行，擋停次數歸零。
+# 同一站最多擋 MAX_BLOCKS 次，再停就由這支 hook 寫「卡在接 /<站>」gate 放行；不看 stop_hook_active。
+# 背景工作（Monitor、背景 Bash、背景 subagent）還在跑時放行且不計次；「卡在接」gate 剛答覆的那一輪照擋但不計次。
+# 要求檔 §8.5。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+source "$OPSX_ROOT/bin/lib/common.sh"
+source "$OPSX_ROOT/bin/lib/mr.sh"
+source "$OPSX_ROOT/bin/lib/check.sh"
 
-[ "$(jqr '.stop_hook_active')" = "true" ] && exit 0
+MAX_BLOCKS=3
+# 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）限 5 秒，逾時當查不到
+export OPSX_MR_TIMEOUT="${OPSX_MR_TIMEOUT:-5}"
+
+# report.md 的「確認: <sha>」涵蓋 HEAD：sha 就是 HEAD，或 HEAD 是 sha 的後代、第一父鏈上 sha 到 HEAD 之間沒有一般 commit
+# （第一父鏈只走這個 branch 自己的 commit；合併 base 分支帶進來的 commit 在第二父鏈上）
+confirmed_covers_head() { # <確認的 sha> <HEAD sha>
+  local cwd c; cwd="$(hook_cwd)"
+  c="$(git -C "$cwd" rev-parse "$1" 2>/dev/null)" || return 1
+  [ "$c" = "$2" ] && return 0
+  git -C "$cwd" merge-base --is-ancestor "$c" "$2" 2>/dev/null || return 1
+  [ -z "$(git -C "$cwd" rev-list --first-parent --no-merges "$c..$2")" ] || return 1
+  # 第一父鏈上的每個 merge commit：除了第一父，每個父（章魚合併有好幾個）都要已經在某個 remote-tracking 分支裡
+  # （合併的是遠端的分支，不是本地沒審查過的側枝）。
+  # shortcut: [已評估] 只查父在不在某個 remote-tracking 分支，不認是不是 base 分支，也不比對 merge commit 自己的內容（衝突解決時多加的改動）；Stop hook 是流程提醒不是安全邊界（agent 本來就能自己寫 確認: 那一行），要擋刻意繞過時改成父要是 origin/<base> 的祖先、樹要等於 git merge-tree 的結果
+  local m p
+  while read -r m; do
+    while read -r p; do
+      [ -n "$(git -C "$cwd" branch -r --contains "$p" 2>/dev/null)" ] || return 1
+    done < <(git -C "$cwd" rev-parse "$m^@" 2>/dev/null | tail -n +2)
+  done < <(git -C "$cwd" rev-list --first-parent --merges "$c..$2")
+  return 0
+}
+
+# 印要擋的原因；空字串表示放行。
+stop_reason() { # <dir> <slug> <stage>
+  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha
+  # 等人答的 gate、背景的 subagent 與 reviewer 是合法的等待，事實欄位的檢查排在它們後面
+  if [ "$(st_open_gates_blocking "$d")" -eq 0 ] && ! st_subagent_running "$d" && ! st_review_running "$d"; then
+    missing="$(check_facts "$d")"
+    if [ -n "$missing" ]; then
+      printf '%s' "facts|opsx：${slug} 或它開出去的卡缺事實欄位（opsx check ${slug}）：
+$missing
+開卡用 opsx new --name <描述性卡名> --kind-of-work …（incident 加 --impact 與 --evidence；卡名會是 PR 名和 branch 名）；手寫的卡補 inbox.md 的 kind_of_work、impact、evidence。補齊再停；事實查不到就用 Edit 或 Write 寫 gates.md 說缺哪一欄、為什麼，不要編 evidence。"
+      return 0
+    fi
+  fi
+  # 等人答的 gate 開著就是合法停點，哪一站都一樣。hook 自己開的「卡在接」不算：它走下面原本的計數，答完那一輪照擋不計次要靠它
+  [ "$(st_open_gates_blocking "$d")" -gt "$(stuck_gates_open "$d")" ] && return 0
+  if [ "$stage" = explore ]; then
+    [ -f "$d/explore.md" ] || return 0
+    missing="$(check_explore "$d")"
+    [ -n "$missing" ] || return 0
+    [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
+    printf '%s' "explore|opsx：${slug} 的 explore.md ## 步驟 不齊（opsx check ${slug}）：
+$missing
+補齊再停。"
+    return 0
+  fi
+  if [ -f "$d/tasks.md" ]; then
+    if [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
+      # 插件的 artifacts-specs.yaml 沒有禁用模糊詞那行時 check_gherkin 會 die。Stop hook 的 exit 2 是擋停且不受 MAX_BLOCKS 限制，
+      # agent 會停不下來，所以用 1：Claude Code 只顯示 stderr，照樣放行
+      missing="$(check_gherkin "$d")" || exit 1
+      if [ -n "$missing" ]; then
+        printf '%s' "apply|opsx：${slug} 的 spec 不合 Gherkin 寫法（opsx check ${slug}）：
+$missing
+改好 spec 再停。"
+        return 0
+      fi
+      # tasks.md 是 agent 寫的，併入發生在它讀完 inbox.md 之後、寫完 tasks.md 之前就會被漏掉；這裡補查
+      missing="$(check_merged "$d")"
+      if [ -n "$missing" ]; then
+        printf '%s' "apply|opsx：${slug} 有併入的項目沒有去處（opsx check ${slug}）：
+$missing
+補成 tasks.md 的 task，或 opsx split-out 拆出去，再停。"
+        return 0
+      fi
+    fi
+    if [ -d "$d/subs" ] && [ "$(st_open_gates "$d")" -eq 0 ]; then
+      missing="$(check_subs "$d")"
+      if [ -n "$missing" ]; then
+        printf '%s' "apply|opsx：${slug} 的子殼不齊（opsx check ${slug}）：
+$missing
+補齊再停。"
+        return 0
+      fi
+    fi
+    open="$(tasks_open "$d")"
+    if [ "$open" -gt 0 ]; then
+      [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
+      # 子 change 的 subagent 在背景做：session 只能等通知，不算沒接站
+      st_subagent_running "$d" && return 0
+      printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用 Edit 或 Write 寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
+      return 0
+    fi
+    if [ "$(status_tests "$d")" != green ]; then
+      printf '%s' "apply|opsx：$slug tasks 全勾，但 status.json 的 tests 不是 green（$(status_tests "$d")）。跑 test agent 把整張卡的測試跑到綠，\`opsx status apply n/n <label> --tests green\`，再停。"
+      return 0
+    fi
+    # review 在背景開 reviewer 時主 agent 會結束 turn：status.json 還在 review 中間步就是在等，不算沒接站
+    st_review_running "$d" && return 0
+    if [ ! -f "$d/report.md" ]; then
+      [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
+      printf '%s' "review|opsx：$slug tasks 全勾、測試綠，但還沒 review。跑 /opsx-workflow:review $slug 產 report.md 再停。"
+      return 0
+    fi
+    last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
+    report_ts="$(stat -f %m "$d/report.md" 2>/dev/null || stat -c %Y "$d/report.md" 2>/dev/null || echo 0)"
+    confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
+    head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
+    # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
+    # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
+    # 看 HEAD 而不是 workplan 的 branch：session 可能在另一個 branch 上 commit
+    if { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; } \
+      && [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
+      printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
+      return 0
+    fi
+    if awk '/^### 待修（範圍內）/{on=1; next} /^#/{on=0} on && /^- /{f=1} END{exit !f}' "$d/report.md"; then
+      printf '%s' "apply|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目。invoke /opsx-workflow:apply ${slug} 修掉（tasks.md 的 R 群組），不要問要不要接。"
+      return 0
+    fi
+  fi
+  case "$stage" in
+    grill|propose|pr|babysit|archive) ;;
+    *) return 0 ;;
+  esac
+  [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
+  local mr="" mr_err=""
+  if [ "$stage" = babysit ]; then
+    # forge 說合併了但 workplan 還沒標 merged（標它是 /archive 與 coordinate 的事）：下一站是 /archive，不是 babysit
+    if [ "$mr_rc" -eq 0 ]; then
+      mr="$mr_out"
+      mr_err="$(printf '%s' "$mr" | jq -r '.error // empty')"
+      [ -z "$(printf '%s' "$mr" | jq -r '.merged_at // empty')" ] || stage=archive
+    else
+      mr_err="$(mr_fail_text "$mr_rc" "$mr_stderr" "$mr_out")"
+    fi
+  fi
+  [ "$stage" = babysit ] && grep -q '^babysit:' "$d/report.md" && return 0
+  printf '%s' "${stage}|opsx：${slug} 的下一站是 /opsx-workflow:${stage}。現在用 Skill 工具 invoke opsx-workflow:${stage}，args ${slug}，不要問要不要接。真有只有使用者能答的問題，用 Edit 或 Write 寫進 gates.md（標題不要寫「要不要接」）。"
+  [ "$stage" = babysit ] && printf '%s' " babysit 做完一次 pass 要在 report.md 的 ## MR 底下寫一行 babysit: <時間>。"
+  [ -z "$mr_err" ] || printf '%s' " MR 合併狀態查不到，先照 babysit 處理：${mr_err}"
+  return 0
+}
+
+# 這一站的「卡在接」gate（標題 `卡在接 /<站>` 或 `卡在接 /<站> #<n>`）有沒有 open
+titled_gate_open() { # <dir> <站>
+  [ -f "$1/gates.md" ] || return 1
+  awk -v t="## 卡在接 /$2" '/^## /{cur = ($0 == t || index($0, t " #") == 1)} cur && /^status:[ \t]*open[ \t]*$/{found = 1} END{exit !found}' "$1/gates.md"
+}
+
+# open 的「卡在接」gate 數（只寫在主殼的 gates.md）
+stuck_gates_open() { # <dir>
+  [ -f "$1/gates.md" ] || { printf 0; return; }
+  awk '/^## /{cur = ($0 ~ /^## 卡在接 \//)} cur && /^status:[ \t]*open[ \t]*$/{n++} END{print n + 0}' "$1/gates.md"
+}
+
+# 任何一站的「卡在接」gate 有沒有 open
+stuck_gate_any_open() { # <dir>
+  [ -f "$1/gates.md" ] || return 1
+  awk '/^## /{cur = ($0 ~ /^## 卡在接 \//)} cur && /^status:[ \t]*open[ \t]*$/{found = 1} END{exit !found}' "$1/gates.md"
+}
+
+# 標題帶流水號：答完的舊 gate 跟新 gate 同名的話，opsx answer 只找得到第一個。
+# 取現有 #N 的最大值加一（gates.md 少了較早的 gate 時數量會小於最大號）；沒有數字的舊標題算 1。
+write_auto_gate() { # <dir> <slug> <站>；站是 facts 時問的是事實欄位，不是接站
+  local f="$1/gates.md" n=0 redo="重做 /opsx-workflow:$3 一次，做不完就把卡在哪寫進 gates.md" ask
+  ask="$(printf 'opsx：%s 連續 %s 次停在 /opsx-workflow:%s 之前沒有 invoke，卡在哪？' "$2" "$MAX_BLOCKS" "$3")"
+  if [ "$3" = facts ]; then
+    redo="補 inbox.md 的 kind_of_work、impact、evidence（opsx check $2 看缺什麼）"
+    ask="$(printf 'opsx：%s 或它開出去的卡的事實欄位連續 %s 次沒補齊，卡在哪？' "$2" "$MAX_BLOCKS")"
+  fi
+  [ -f "$f" ] && n="$(awk -v t="## 卡在接 /$3" '
+    index($0, t) == 1 { rest = substr($0, length(t) + 1)
+      if (rest ~ /^[ \t]*$/) k = 1
+      else if (rest ~ /^ #[0-9]+[ \t]*$/) k = substr(rest, 3) + 0
+      else next
+      if (k > max) max = k }
+    END { print max + 0 }' "$f")"
+  {
+    [ -s "$f" ] && printf '\n'
+    printf '## 卡在接 /%s #%s\ntype: decision\nstatus: open\nopened_at: %s\n' "$3" "$((n + 1))" "$(now_iso)"
+    printf '問題: %s\n' "$ask"
+    printf '選項: %s (Recommended) | 停在這裡，把卡在哪寫進 gates.md 等人\n' "$redo"
+    printf '建議: %s\n' "$redo"
+    printf '預設: hook 不再擋這一站\n'
+  } | opsx_append "$f"
+}
+
+# 放行不等於這一站做完（真做完時 hook 會擋，導向下一站）：只報停在哪、為什麼。
+# 印「push|原因」或「quiet|原因」。等待類不推：gate 由 coordinate 的 gate 事件送，MR 能合併由「可以合併」送、合不了由「MR 卡住」送，其餘只是狀態，看板看得到。
+# 站放行而沒有要擋的條件要推：autopilot 下沒有別的通知蓋得到它
+wait_reason() { # <dir> <站>
+  if [ "$(st_open_gates_blocking "$1")" -gt 0 ]; then printf 'quiet|等人答 gate（%s 站）' "$2"
+  elif st_subagent_running "$1"; then printf 'quiet|等背景 subagent（%s 站）' "$2"
+  elif st_review_running "$1"; then printf 'quiet|等 reviewer（%s 站）' "$2"
+  elif [ -n "$bg_wait" ]; then printf 'quiet|等背景工作（%s 站）' "$2"
+  elif [ "$2" = babysit ]; then babysit_reason
+  else printf 'push|%s 站放行，沒有要擋的條件' "$2"
+  fi
+}
+
+# MR 卡住只記不推：由 coordinate 送（它在 agent 停了之後還會再看），兩邊都推會重複。
+# MR 全綠但卡沒過（邏輯表舊、review 項沒處理）coordinate 不送，這裡要推。
+# 升級前寫的 MR 快取沒有 stuck 欄位，分不出卡住沒有，當查不到
+babysit_reason() {
+  local stuck="?" card
+  [ "$mr_rc" -eq 0 ] && stuck="$(printf '%s' "$mr_out" | jq -r 'if .error != null or (has("stuck") | not) then "?" else .stuck // "" end' 2>/dev/null || printf '?')"
+  case "$stuck" in
+    "?") printf 'quiet|babysit 一輪做完，查不到 MR 狀態' ;;
+    "")
+      # MR 全綠，但卡沒過（mr_card_blocker）：collect 不標可以合併、coordinate 不推，這裡不推就沒人知道卡停在哪
+      card="$(printf '%s' "$mr_out" | mr_card_blocker "$d" "$slug")"
+      if [ -n "$card" ]; then printf 'push|babysit 做完，%s' "$card"
+      else printf 'quiet|babysit 一輪做完，等 MR 合併'
+      fi ;;
+    # 英文開頭的原因前面空一格，中文直接接「卡在」；coordinate.py 的 spaced 用同一條規則
+    [A-Za-z]*) printf 'quiet|babysit 做完，MR 卡在 %s' "$stuck" ;;
+    *) printf 'quiet|babysit 做完，MR 卡在%s' "$stuck" ;;
+  esac
+}
+
+# 停住紀錄：每次放行都換成這次的原因與時間，推不推都記，看板（opsx collect 的 stopped）讀它；擋停時刪掉
+stop_record() { # <原因>
+  mkdir -p "$(dirname "$said")" || return 0
+  printf '%s\n%s\n' "$1" "$(now_iso)" | opsx_replace "$said" || return 0   # 記不下來只是看板少一行，不能讓 hook 以非 0 結束
+}
+
+# 回報協調者：同一張卡連續兩次放行送同一行只送一次（中間被擋過就算卡又動了），channel 收下或發了桌面錯誤才記進 .sent，送失敗下次放行再試
+say_once() { # <一行> [去重檔，預設 $said.sent]
+  local f="${2:-$said.sent}"
+  [ "$(cat "$f" 2>/dev/null)" = "$1" ] && return 0
+  coordinator_say "$1" || return 0
+  mkdir -p "$(dirname "$f")"
+  printf '%s' "$1" | opsx_replace "$f" || return 0   # 記不下來只會多送一次，不能讓 hook 以非 0 結束
+}
+
 d="$(card_dir)"
 [ -n "$d" ] || exit 0
 slug="$(card_slug)"
-[ -f "$d/tasks.md" ] || exit 0          # 還沒到 apply，不擋
+stage="$(stage_name "$(repo_top)" "$slug")"
+case "$stage" in
+  explore|grill|propose|apply|review|pr|babysit) ;;
+  # 沒有 MR 的卡 review 完就該歸檔；workplan 標 merged 的 archive 站不推
+  archive) st_no_mr_done "$(repo_top)" "$slug" || exit 0 ;;
+  *) exit 0 ;;
+esac
 
-open="$(tasks_open "$d")"
-if [ "$open" -gt 0 ]; then
-  [ "$(st_open_gates "$d")" -gt 0 ] && exit 0
-  stop_block "opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或寫 gates.md 說明卡在哪；不要帶著半個 task 收工。"
+state="$OPSX_STATE_DIR/stop-chain/$(repo_name)-$slug"
+said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$slug"
+
+# 討論卡 propose 完跑了 opsx release：這個 pane 等 reap 收，apply 由 coordinate 另開 pane 派，不逼它接站
+if [ -n "$(jq -r --arg k "$(repo_name)/$slug" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
+  rm -f "$state"; stop_record "propose 完放掉，等 reap 收 pane"; exit 0
 fi
-if [ "$(status_tests "$d")" != green ]; then
-  stop_block "opsx：$slug tasks 全勾，但 status.json 的 tests 不是 green（$(status_tests "$d")）。跑 test agent 把整張卡的測試跑到綠，`opsx status apply n/n <label> --tests green`，再停。"
+mode="$(card_mode "$(repo_name)" "$slug" 2>/dev/null || true)"
+# 人在看板按了停止：不再推它接站。opsx stop 關不掉 pane 時裡面的 claude 還活著，照擋會跟協調者答「卡在接」來回循環；重派時 dispatch 會清掉 stopped
+# 擋停次數一併清掉：重派的 agent 從 0 算
+if card_stopped "$(repo_name)" "$slug" "$(wt_name)"; then rm -f "$state"; stop_record "人按了停止"; exit 0; fi
+
+# 啟動參數丟了：這個 claude 寫不了檔，逼它接站只會空轉到開「卡在接」gate。只有判出遺失才放行，認不得照舊擋
+lost_rc=0; lost_why="$(args_lost_status "$(repo_name)" "$slug" "$mode")" || lost_rc=$?
+# 「無法判斷啟動參數」跟放行與擋停無關，去重另記一個檔，判得出來才清，一直判不了只送一次
+case "$lost_rc" in
+  1) rm -f "$state" "$said.args"; stop_record "參數遺失，跑 opsx relaunch $slug"; say_once "[$slug] 停住：參數遺失，跑 opsx relaunch $slug"; exit 0 ;;
+  2) say_once "[$slug] 無法判斷啟動參數：$lost_why" "$said.args" ;;
+  *) rm -f "$said.args" ;;
+esac
+
+# 背景工作還在跑：agent 只能等通知，這一輪不算沒接站。babysit 站先判，在跑就不查 forge：兩件都做會超過 hook 的 10 秒
+bg_wait=""
+[ "$stage" = babysit ] && st_background_running "$(jqr '.transcript_path')" && bg_wait=1
+# babysit 站只查一次 forge：stop_reason 看合併了沒、babysit_reason 看卡在哪，都讀這一份
+mr_out=""; mr_rc=0; mr_stderr=""
+if [ "$stage" = babysit ] && [ -z "$bg_wait" ] && [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
+  # stderr 分開收：成功時只讀 stdout 的 JSON，快取寫不進去的 mkdir、mktemp 錯誤不能混進去；建不了暫存檔就丟掉 stderr，失敗時錯誤文字改用 stdout
+  mr_errf="$(mktemp 2>/dev/null)" || mr_errf=/dev/null
+  mr_out="$(mr_json "$d" 2>"$mr_errf")" || mr_rc=$?
+  [ "$mr_errf" = /dev/null ] || { mr_stderr="$(cat "$mr_errf")"; rm -f "$mr_errf"; }
 fi
-if [ ! -f "$d/report.md" ]; then
-  stop_block "opsx：$slug tasks 全勾、測試綠，但還沒 review。跑 /review $slug 產 report.md 再停。"
+
+out=""
+[ -n "$bg_wait" ] || out="$(stop_reason "$d" "$slug" "$stage")"
+if [ -n "$out" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
+if [ -z "$out" ]; then
+  # 背景工作在跑、「卡在接」gate 開著：次數不動也不歸零，答覆後的第一輪才分得出來
+  if [ -z "$bg_wait" ] && ! stuck_gate_any_open "$d"; then rm -f "$state"; fi
+  why="$(wait_reason "$d" "$stage")"
+  stop_record "${why#*|}"
+  case "${why%%|*}" in
+    push) say_once "[$slug] 停住：${why#*|}" ;;
+    *) rm -f "$said.sent" ;;   # 中間換過原因就不算連續，之後再停成同一行要再推
+  esac
+  exit 0
 fi
-top="$(repo_top)"
-last_commit="$(git -C "$top" log -1 --format=%ct 2>/dev/null || echo 0)"
-report_ts="$(stat -f %m "$d/report.md" 2>/dev/null || stat -c %Y "$d/report.md" 2>/dev/null || echo 0)"
-if [ "$last_commit" -gt "$report_ts" ]; then
-  stop_block "opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /review $slug 再停。"
+want="${out%%|*}"     # hook 這次要求的站：不一定等於 stage_of 的站（report.md 在但要重跑 /review 時 stage 是 babysit）
+reason="${out#*|}"
+
+# 進度指紋：勾了 task 算有在做事；commit 只在 apply 站算（別的站 commit 不會把卡往前推，算的話上限永遠到不了）
+fp="$(tasks_done "$d")"
+[ "$want" = apply ] && fp="$fp-$(git -C "$(hook_cwd)" rev-parse HEAD)"
+# 事實欄位：每補好一項，擋停理由就少一行，算有在做事
+[ "$want" = facts ] && fp="$fp-$(printf '%s' "$reason" | wc -l | tr -d ' ')"
+last_stage=""; n=0; gated="-"; last_fp=""
+[ -f "$state" ] && read -r last_stage n gated last_fp < "$state"
+if [ "$last_stage" != "$want" ] || [ "$last_fp" != "$fp" ]; then n=0; gated="-"; fi
+
+if [ "$n" -ge "$MAX_BLOCKS" ]; then
+  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want"
+  if titled_gate_open "$d" "$want"; then
+    printf '%s %s gated %s\n' "$want" "$n" "$fp" | opsx_replace "$state"
+    stop_record "連續 ${n} 次沒接 ${want}，已開「卡在接」gate"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，已開「卡在接」gate"
+    exit 0
+  fi
+  if [ "$gated" = gated ]; then   # gate 剛被回答：這一輪是回應它，照擋但不計次，下一輪從 1 算起
+    printf '%s 0 - %s\n' "$want" "$fp" | opsx_replace "$state"
+    rm -f "$said" "$said.sent"
+    stop_block "$reason"
+  fi
+  n=0; gated="-"
 fi
-exit 0
+
+mkdir -p "$(dirname "$state")"
+printf '%s %s - %s\n' "$want" "$((n + 1))" "$fp" | opsx_replace "$state"
+rm -f "$said" "$said.sent"
+stop_block "$reason"

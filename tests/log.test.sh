@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsx log：decisions.tsv 的列格式 ts · who · tag · 文字 · 證據（specs/opsx-log「decisions.tsv 的列格式」）。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-R="$(mk_repo Agentory-AI)"; mk_change "$R" eval-core; cd "$R"
+R="$(mk_repo Acmecorp-AI)"; mk_change "$R" eval-core; cd "$R"
 T="$R/openspec/changes/eval-core/decisions.tsv"
 
 # 寫一列
@@ -38,6 +38,21 @@ assert_no_file "$R/openspec/changes/nope"
 cd "$FX"; opsx log eval-core 你 已決定 "從外面寫" --repo "$R" || fail "--repo"
 assert_eq "$(tail -1 "$T" | cut -f4)" "從外面寫"
 
+# symlink-safe-writes：decisions.tsv、sync.log 是 symlink → 拒絕、非 0、訊息含路徑、目標不變
+printf 'keep me\n' > "$FX/victim"
+mv "$T" "$FX/decisions.real"; ln -s "$FX/victim" "$T"
+opsx log eval-core claude 已決定 "x" --repo "$R" 2> "$FX/err"; rc=$?
+[ $rc -ne 0 ] || fail "decisions.tsv 是 symlink 要非 0"
+assert_grep decisions.tsv "$FX/err"
+assert_eq "$(cat "$FX/victim")" "keep me" "decisions.tsv 不能附加到 symlink 的目標"
+rm "$T"; mv "$FX/decisions.real" "$T"
+ln -s "$FX/victim" "$OPSX_STATE_DIR/sync.log"
+opsx log --sync gitlab 0 "x" 2> "$FX/err"; rc=$?
+[ $rc -ne 0 ] || fail "sync.log 是 symlink 要非 0"
+assert_grep sync.log "$FX/err"
+assert_eq "$(cat "$FX/victim")" "keep me" "sync.log 不能附加到 symlink 的目標"
+rm "$OPSX_STATE_DIR/sync.log"
+
 # 寫進去的列讀得回來（新格式列）
 opsx timeline --root "$FX" > "$FX/tl.json" || fail "timeline rc"
 python3 -I - "$FX/tl.json" <<'PY' || fail "timeline shape"
@@ -48,18 +63,38 @@ ev = d["events"]
 assert len(ev) == 4, ev
 assert ev[0]["text"] == "從外面寫", ev[0]          # 新的在前；同一秒的列，檔案裡後寫的在前
 e = [x for x in ev if x["tag"] == "替你決定"][0]
-assert e == {**e, "repo": "Agentory-AI", "slug": "eval-core", "archived": False, "who": "claude",
+assert e == {**e, "repo": "Acmecorp-AI", "slug": "eval-core", "archived": False, "who": "claude",
              "text": "選了 SQLite", "evidence": "bench.txt", "source": "decisions"}, e
 assert d["errors"] == [] and d["last_seen"] is None, d
 PY
 
 # --sync：寫 <state>/sync.log 一列四欄；新卡數要是非負整數
-opsx log --sync gitlab 3 "Agentory-CS 三張新 issue" || fail "sync rc"
-assert_eq "$(tail -1 "$OPSX_STATE_DIR/sync.log" | cut -f2-4)" $'gitlab\t3\tAgentory-CS 三張新 issue'
+opsx log --sync gitlab 3 "Acmecorp-CS 三張新 issue" || fail "sync rc"
+assert_eq "$(tail -1 "$OPSX_STATE_DIR/sync.log" | cut -f2-4)" $'gitlab\t3\tAcmecorp-CS 三張新 issue'
 assert_eq "$(tail -1 "$OPSX_STATE_DIR/sync.log" | awk -F'\t' '{print NF}')" 4
 cp "$OPSX_STATE_DIR/sync.log" "$FX/sync-before"
 assert_rc 2 opsx log --sync gitlab many "x"
 assert_rc 2 opsx log --sync gitlab -1 "x"
 assert_rc 2 opsx log --sync "" 1 "x"
 cmp -s "$OPSX_STATE_DIR/sync.log" "$FX/sync-before" || fail "sync.log 不該變"
+
+# --- me-20261111-1326：<主>--<子> 寫進 subs/<子>/decisions.tsv，一般卡名照舊 ---
+cd "$R"
+mkdir -p "$R/openspec/changes/m/subs/s"
+opsx log m--s claude 已決定 "子殼的決定" "e.txt" || fail "log 子殼 rc"
+assert_eq "$(tail -1 "$R/openspec/changes/m/subs/s/decisions.tsv" | cut -f2-5)" $'claude\t已決定\t子殼的決定\te.txt'
+assert_no_file "$R/openspec/changes/m/decisions.tsv"
+assert_no_file "$R/openspec/changes/m--s"
+opsx log m claude 已決定 "主殼的決定" || fail "log 主殼 rc"
+assert_eq "$(tail -1 "$R/openspec/changes/m/decisions.tsv" | cut -f4)" "主殼的決定"
+assert_eq "$(wc -l < "$R/openspec/changes/m/subs/s/decisions.tsv" | tr -d ' ')" 1 "主殼的列不能進子殼"
+# 子殼不存在：退出 2，不建目錄
+assert_rc 2 opsx log m--nope claude 已決定 "x"
+assert_no_file "$R/openspec/changes/m/subs/nope"
+# 主名或子名是空的：退出 2，訊息點名 slug，不寫進 subs/ 目錄本身
+for bad in 'm--' '--s' '--'; do
+  opsx log "$bad" claude 已決定 "x" 2> "$FX/err"; assert_eq $? 2 "slug「${bad}」要退出 2"
+  assert_grep "$bad" "$FX/err"
+done
+assert_no_file "$R/openspec/changes/m/subs/decisions.tsv"
 echo ok

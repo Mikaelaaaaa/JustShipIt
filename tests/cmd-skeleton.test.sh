@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# hooks/cmd-skeleton.pl：切開指令字的引號與跳脫要還原；引號、註解、跳脫內的 heredoc 記號不吞後續行。
+# 驗收：openspec/changes/agent-20261111-2326/specs/command-gate-bypass/spec.md「指令骨架去掉切開指令字的引號與跳脫」
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+SK="$OPSX_ROOT/hooks/cmd-skeleton.pl"
+skel() { printf '%s' "$1" | perl "$SK"; }
+has_commit() { case "$(skel "$1")" in *"git commit"*) return 0 ;; *) return 1 ;; esac; }
+
+# --- 切開指令字：還原成 git commit ---
+has_commit "g''it commit -m x" || fail "g''it：$(skel "g''it commit -m x")"
+has_commit "git commi''t -m x" || fail "git commi''t：$(skel "git commi''t -m x")"
+has_commit 'git c\ommit -m x' || fail 'git c\ommit：'"$(skel 'git c\ommit -m x')"
+has_commit '"git" commit -m x' || fail '"git" commit'
+has_commit "g'i't commit -m x" || fail "g'i't：$(skel "g'i't commit -m x")"
+has_commit "$(printf 'git \\\ncommit -m x')" || fail "行尾續行的 git commit：$(skel "$(printf 'git \\\ncommit -m x')")"
+
+# --- 反例：不是 git commit 的字不能被湊成 git commit ---
+has_commit "echo 'git commit' x" && fail "單引號字串內的 git commit 不是指令：$(skel "echo 'git commit' x")"
+has_commit "echo don't commit it's" && fail "撇號不是引號：$(skel "echo don't commit it's")"
+
+# --- 緊貼字的單引號片段、$'…' 的 \'、跳脫反斜線後的真引號：片段裡的 " 不吞後一條指令 ---
+has_commit "echo a'b \"'; git commit -m x; echo \"'\"" || fail "緊貼字的單引號片段吞掉了 commit：$(skel "echo a'b \"'; git commit -m x; echo \"'\"")"
+has_commit "echo \$'\\' \"'; git commit -m x; echo \"'\"" || fail "\$'…' 的 \\' 吞掉了 commit：$(skel "echo \$'\\' \"'; git commit -m x; echo \"'\"")"
+has_commit "echo \\\\'a \"'; git commit -m x; echo \"'\"" || fail "\\\\' 之後的引號吞掉了 commit：$(skel "echo \\\\'a \"'; git commit -m x; echo \"'\"")"
+[ "$(skel "echo don't commit it's")" = "echo don't commit it's" ] || fail "撇號文字的骨架要原樣保留：$(skel "echo don't commit it's")"
+has_commit "echo \\\\'git commit -m x'" && fail "\\\\' 之後的單引號字串不是指令：$(skel "echo \\\\'git commit -m x'")"
+
+# --- heredoc 記號在引號、註解、跳脫內：後一行的 commit 仍在骨架裡 ---
+has_commit "$(printf 'echo "<<EOF"\ngit commit -m x\nEOF')" || fail "雙引號內的 <<EOF 吞掉了 commit"
+has_commit "$(printf "echo '<<EOF'\ngit commit -m x\nEOF")" || fail "單引號內的 <<EOF 吞掉了 commit"
+has_commit "$(printf 'true # cat <<EOF\ngit commit -m x\nEOF')" || fail "註解內的 <<EOF 吞掉了 commit"
+has_commit "$(printf 'echo \\<<EOF\ngit commit -m x\nEOF')" || fail '跳脫的 \<<EOF 吞掉了 commit'
+
+# --- 正例：真的 heredoc，本體仍被去掉 ---
+has_commit "$(printf 'cat <<EOF\ngit commit -m x\nEOF')" && fail "真 heredoc 的本體要去掉：$(skel "$(printf 'cat <<EOF\ngit commit -m x\nEOF')")"
+has_commit "$(printf 'cat <<-EOF\n\tgit commit -m x\n\tEOF')" && fail "<<- 的 heredoc 本體要去掉"
+# 餵給直譯器的 heredoc 本體會被執行，整段保留
+has_commit "$(printf 'bash <<EOF\ngit commit -m x\nEOF')" || fail "餵給 bash 的 heredoc 本體要保留"
+# 算術裡的 << 是位移，不是 heredoc 開頭；同一行算術已閉合之後的真 heredoc 照樣去掉本體
+has_commit "$(printf 'echo $((1<<2))\ngit commit -m x\n2')" || fail "\$(( )) 裡的 << 吞掉了 commit：$(skel "$(printf 'echo $((1<<2))\ngit commit -m x\n2')")"
+has_commit "$(printf '(( y = 1<<2 ))\ngit commit -m x\n2')" || fail "(( )) 裡的 << 吞掉了 commit：$(skel "$(printf '(( y = 1<<2 ))\ngit commit -m x\n2')")"
+has_commit "$(printf 'x=$((1)); cat <<EOF\ngit commit -m x\nEOF')" && fail "算術之後的真 heredoc 本體要去掉：$(skel "$(printf 'x=$((1)); cat <<EOF\ngit commit -m x\nEOF')")"
+# 同一行有真 heredoc、前面還有被引號包住的 <<
+has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail "引號內的 << 之後的真 heredoc 本體要去掉"
+# --- R1.1：$'…\'…' 裡的 \' 是字面引號，<<EOF 還在字串裡，後一行的 commit 仍在骨架 ---
+has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
+# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：每個 CPU 都忙的時候，2n 的最短耗時 < n 的 3 倍 + 0.2 秒 ---
+# 比例斷言不看絕對秒數，機器忙不忙都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
+burners=()
+cpus="$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
+for _ in $(seq "$cpus"); do yes > /dev/null 2>&1 & burners+=("$!"); done
+for kind in heredoc dollar arith distinct; do
+  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || { kill "${burners[@]}"; fail "skeleton-ratio.pl ${kind} 沒跑完"; }
+  case "$got" in
+    *" ok both") ;;
+    *) kill "${burners[@]}"; fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
+  esac
+done
+kill "${burners[@]}"
+# 前面 4000 個沒結尾的 <<a 之後，真的 heredoc 本體照舊去掉
+big="$(perl -e 'print "<<a\n" x 4000, "cat <<EOF\ngit commit -m x\nEOF"')"
+has_commit "$big" && fail "4000 個沒結尾的 <<a 之後，真 heredoc 的本體要去掉"
+has_commit 'echo "git commit -m x"' && fail "有結尾的雙引號字串要換成空字串：$(skel 'echo "git commit -m x"')"
+
+# --- R1.2：指令位置的 \<字母> 還原，含 ; && 之後與絕對路徑的 git；參數位置的路徑字保留跳脫 ---
+has_commit 'cd /tmp;g\it commit -m x' || fail '; 之後的 g\it：'"$(skel 'cd /tmp;g\it commit -m x')"
+has_commit 'cd /tmp&&g\it commit -m x' || fail '&& 之後的 g\it：'"$(skel 'cd /tmp&&g\it commit -m x')"
+has_commit '/usr/bin/g\it commit -m x' || fail '絕對路徑的 g\it：'"$(skel '/usr/bin/g\it commit -m x')"
+has_commit '{ /usr/bin/g\it commit -m x; }' || fail '{ 之後的 g\it：'"$(skel '{ /usr/bin/g\it commit -m x; }')"
+has_commit 'if /usr/bin/g\it commit -m x; then :; fi' || fail 'if 之後的 g\it：'"$(skel 'if /usr/bin/g\it commit -m x; then :; fi')"
+has_commit '! /usr/bin/g\it commit -m x' || fail '! 之後的 g\it：'"$(skel '! /usr/bin/g\it commit -m x')"
+has_commit 'time /usr/bin/g\it commit -m x' || fail 'time 之後的 g\it：'"$(skel 'time /usr/bin/g\it commit -m x')"
+has_commit 'env /usr/bin/g\it commit -m x' || fail 'env 之後的 g\it：'"$(skel 'env /usr/bin/g\it commit -m x')"
+has_commit 'command /usr/bin/g\it commit -m x' || fail 'command 之後的 g\it：'"$(skel 'command /usr/bin/g\it commit -m x')"
+case "$(skel 'git -C /tmp/env\b commit -m x')" in *'/tmp/env\b'*) ;; *) fail "路徑裡的 env 不算前綴，跳脫要保留：$(skel 'git -C /tmp/env\b commit -m x')" ;; esac
+case "$(skel 'git -C /tmp/a\b commit -m x')" in *'/tmp/a\b'*) ;; *) fail "參數位置的路徑字要保留跳脫：$(skel 'git -C /tmp/a\b commit -m x')" ;; esac
+
+# --- 原樣保留的片段不能讓裡面的指令字逃過還原 ---
+# 沒結尾的雙引號之後，指令位置的 g\it 照樣還原
+has_commit $'# say "hi\ng\\it commit -m x' || fail "註解裡沒結尾的 \" 之後的 g\\it：$(skel $'# say "hi\ng\\it commit -m x')"
+has_commit $'echo "$(echo a # it\'s\n)"; g\\it commit -m x' || fail "\$( 裡註解的撇號之後的 g\\it：$(skel $'echo "$(echo a # it\'s\n)"; g\\it commit -m x')"
+# 緊貼字、含空白的單引號片段保留引號，片段裡的指令字照樣還原
+has_commit $'bash -c true\'; g\\it commit -m x\'' || fail "緊貼字的片段裡的 g\\it：$(skel $'bash -c true\'; g\\it commit -m x\'')"
+# 引號裡的 (( 不是算術，同一行的真 heredoc 照樣剝掉，本體裡的 <<X 不吞後面的 commit
+has_commit $'echo "((" ; cat <<EOF\ncat <<X\nEOF\ngit commit -m x\nX' || fail "引號裡的 (( 取消了真 heredoc：$(skel $'echo "((" ; cat <<EOF\ncat <<X\nEOF\ngit commit -m x\nX')"
+# 被跳脫的 \$ 後面的 ' 是一般單引號，不是 $'…'
+has_commit $'echo \\$\'\\\'\ng\\it commit -m x\necho \'y\'' || fail "\\\$' 被當成 \$'…'：$(skel $'echo \\$\'\\\'\ng\\it commit -m x\necho \'y\'')"
+# 沒結尾的雙引號之後，後面的 " 不再配對，夾在中間的指令留在骨架
+has_commit $'echo "$(echo a # it\'s\n)" ; git commit -m x ; echo $(echo "a")' || fail "沒結尾的 \" 之後，\$(echo \"a\") 的引號吞掉了 commit：$(skel $'echo "$(echo a # it\'s\n)" ; git commit -m x ; echo $(echo "a")')"
+has_commit $'echo "$(echo a # it\'s\n)" ; git commit -m x ; echo \\"' || fail "沒結尾的 \" 之後，\\\\\" 吞掉了 commit：$(skel $'echo "$(echo a # it\'s\n)" ; git commit -m x ; echo \\"')"
+case "$(skel $'echo "$(echo a # (\n)" ; git push ; echo "x"')" in *"git push"*) ;; *) fail "沒結尾的 \" 之後的 git push 不見：$(skel $'echo "$(echo a # (\n)" ; git push ; echo "x"')" ;; esac
+# 註解裡的撇號不是單引號開頭
+has_commit $'# it\'s\necho \'x \' ; git commit -m x ; echo \' y\'' || fail "註解撇號讓引號錯位：$(skel $'# it\'s\necho \'x \' ; git commit -m x ; echo \' y\'')"
+# 第 3 層的緊貼字片段照樣還原
+has_commit $'echo "$(echo "$(echo "$(bash -c x\'; g\\it commit -m x\')")")"' || fail "第 3 層緊貼字片段的 g\\it：$(skel $'echo "$(echo "$(echo "$(bash -c x\'; g\\it commit -m x\')")")"')"
+# $$ 後面的 ' 是一般單引號
+has_commit $'echo $$\'\\\' ; g\\it commit -m x ; echo \'y\'' || fail "\$\$' 被當成 \$'…'：$(skel $'echo $$\'\\\' ; g\\it commit -m x ; echo \'y\'')"
+
+# --- 註解裡的撇號不開單引號，註解之後的 commit 留在骨架 ---
+has_commit $'# a \'b\ngit commit -m \'x\'' || fail "註解撇號之後的 commit：$(skel $'# a \'b\ngit commit -m \'x\'')"
+has_commit $'true # it\'s\ngit commit -m \'x\'' || fail "行尾註解撇號之後的 commit：$(skel $'true # it\'s\ngit commit -m \'x\'')"
+has_commit $'#\'b\ngit commit -m \'x\'' || fail "緊接在 # 後的撇號之後的 commit：$(skel $'#\'b\ngit commit -m \'x\'')"
+has_commit $'echo "a" # x \'y\ngit commit -m \'z\'' || fail "雙引號字串後的註解撇號之後的 commit：$(skel $'echo "a" # x \'y\ngit commit -m \'z\'')"
+
+# --- \<字母> 不管前綴一律還原；只有 commit 閘門讀的目錄保留跳脫 ---
+for c in 'FOO=1 /usr/bin/g\it commit -m x' 'sudo /usr/bin/g\it commit -m x' 'nohup /usr/bin/g\it commit -m x' 'env -i /usr/bin/g\it commit -m x' \
+  'timeout 5 /usr/bin/g\it commit -m x' 'if true; then /usr/bin/g\it commit -m x; fi' 'echo x | xargs /usr/bin/g\it commit -m'; do
+  has_commit "$c" || fail "前綴之後的 g\\it 要還原（${c}）：$(skel "$c")"
+done
+for row in 'git -C /tmp/a\b commit -m x|/tmp/a\b' 'cd /tmp/a\b && git commit -m x|/tmp/a\b' 'git --git-dir=/tmp/a\b/.git commit -m x|/tmp/a\b/.git' \
+  'git -C /tmp/env\b commit -m x|/tmp/env\b' 'pushd /tmp/a\b && git commit -m x|/tmp/a\b' 'cd -P /tmp/a\b && git commit -m x|/tmp/a\b' \
+  'git --work-tree /tmp/a\b commit -m x|/tmp/a\b' 'chdir /tmp/a\b && git commit -m x|/tmp/a\b' 'cd -q /tmp/a\b && git commit -m x|/tmp/a\b'; do
+  case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "讀目錄的位置要保留跳脫（${row%|*}）：$(skel "${row%|*}")" ;; esac
+done
+
+# --- 空本體 heredoc 在下一行結束，後面的指令留在骨架裡 ---
+# 驗收：openspec/changes/guard-hook-parse-gaps/specs/skeleton-empty-heredoc/spec.md
+for row in $'cat <<EOF\nEOF\necho VISIBLE\ncat <<EOF\nx\nEOF|echo VISIBLE' \
+  $'cat <<\'EOF\'\nEOF\ngit push --force origin feat|git push --force origin feat' \
+  $'cat <<EOF\nEOF\ngit commit -m x|git commit -m x' \
+  $'cat <<-EOF\n\tEOF\necho VISIBLE|echo VISIBLE' \
+  $'cat <<EOF\nEOF|cat <<EOF' \
+  $'cat <<"E\nF"\nE\nF\ngit commit -m x\ncat <<"E\nF"\nx\nE\nF|git commit -m x'; do
+  case "$(skel "${row%|*}")" in *"${row##*|}"*) ;; *) fail "空本體 heredoc 之後要看到 ${row##*|}：$(skel "${row%|*}")" ;; esac
+done
+got="$(skel $'cat <<EOF\ngit push --force\nEOF\necho done')"
+case "$got" in *"git push --force"*) fail "有本體的 heredoc 本體要去掉：${got}" ;; esac
+case "$got" in *"echo done"*) ;; *) fail "有本體的 heredoc 之後的指令要留著：${got}" ;; esac
+
+# --- --subshells：字串與 heredoc 本體裡會執行的部分留成 $(…)，不攤成外層的段 ---
+for row in 'echo "$(cd /x)"; git push|echo ""$(cd /x); git push' 'bash -c "cd /x"; git push|bash -c $(cd /x); git push' \
+  "eval 'cd /x'; git push|eval \$(cd /x); git push" $'cat <<EOF\n$(cd /x)\nEOF\ngit push|cat <<EOF $(cd /x)\ngit push'; do
+  got="$(printf '%s' "${row%|*}" | perl "$SK" --subshells)"
+  assert_eq "$got" "${row##*|}" "--subshells：${row%|*}"
+done
+assert_eq "$(skel 'echo "$(cd /x)"; git push')" 'echo "" ; cd /x ; ; git push' "不帶 --subshells 的骨架照舊攤平"
+printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得的選項要失敗"
+
+# --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
+# 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
+# 印「子命令 目錄」：只印目錄的話，算不出（空目錄）跟整段消失分不出來
+gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 1,2 | tr '\037' ' '; }
+gitsub() { case "$1" in *"git commit"*) echo commit ;; *) echo push ;; esac; }
+for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/main-repo; git push origin HEAD|' \
+  'cd -q /r/main-repo; git push origin HEAD|' $'cd -s /r/main-repo\ngit push origin HEAD|' 'cd -e /r/main-repo; git push origin HEAD|' \
+  'cd -P /r/main-repo; git push origin HEAD|/r/main-repo' 'chdir /r/feat-repo; git push origin feat|/r/feat-repo' \
+  'cd -- -q /r/main-repo && git push origin HEAD|' 'cd -- ./sub && git commit -m x|/r/feat-repo/sub' 'cd -- sub && git commit -m x|' \
+  'cd +1 && git commit -m x|' \
+  'cd -q /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir -P /r/main-repo && git push origin HEAD|/r/main-repo' \
+  'pushd -q /r/main-repo && git push origin HEAD|/r/main-repo' 'cd -s /r/main-repo && git push origin HEAD|/r/main-repo' \
+  'cd sub && git commit -m x|' 'chdir sub && git push origin feat|' 'cd feat main && git push origin feat|' \
+  'cd /r/feat-repo /r/main-repo && git push origin feat|' 'pushd +1 && git push origin feat|' 'pushd -1 && git commit -m x|' \
+  'chdir feat main && git commit -m x|' 'pushd sub && git commit -m x|' 'cd -q sub && git commit -m x|' \
+  'cd ./sub && git commit -m x|/r/feat-repo/sub' 'cd ../feat-repo && git commit -m x|/r/feat-repo' \
+  'cd ./sub && cd ../ && git commit -m x|/r/feat-repo' 'cd . && git commit -m x|/r/feat-repo' 'cd .. && git commit -m x|/r' \
+  'grep chdir notes.txt && git commit -m x|' 'cd /r/feat-repo && cd /r/main-repo && cd -q /r/feat-repo; git push origin HEAD|' \
+  'cd -e /r/main-repo && cd -q /r/feat-repo; git push origin HEAD|'; do
+  assert_eq "$(gitdir /r/feat-repo "${row%|*}")" "$(gitsub "${row%|*}") ${row##*|}" "gitdirs（cwd /r/feat-repo）：${row%|*}"
+done
+assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo && git push origin feat')" "push /r/feat-repo" "gitdirs：chdir 換到 feature repo"
+assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo; chdir /r/feat-repo; git push origin HEAD')" "push " "gitdirs：算不出之後再 chdir，; 之後仍算不出"
+assert_eq "$(gitdir /r/feat-repo 'cd sub && git status')" "" "gitdirs：沒有 push／commit 不印"
+echo "cmd-skeleton ok"

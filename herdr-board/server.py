@@ -4,40 +4,64 @@
     server.py [--port N] [--collect <json 檔>] [--state <dir>]
 
 GET /            回 web/index.html。
-GET /healthz     回 {"ok": true, "app": "opsx-board"}，不用 token，給 open-board.sh 探活，app 欄讓它認得是我們的。
-GET /api/collect 回 `opsx collect` 的輸出；--collect 給了檔就回那個檔（測試用）。同一時間只跑一支 collect，其他請求等它，
-                 結果快取 CACHE_S 秒；頁面每 5 秒拉而 ThreadingHTTPServer 每個請求一個 thread，沒有這個會疊成十幾支 collect。
+GET /healthz     回 {"ok": true, "app": "opsx-board", "pid": <本行程 pid>, "token_fp": <sha256(token) 前 12 hex>}，不用 token，給 open-board.sh 探活；
+                 app 與 pid 讓 open-board.sh 和 opsx stop --board 確認 pid 檔指的就是這支 server 才 kill；
+                 token_fp 讓 open-board.sh 認出 board-token 檔換過、這支 server 的網址會一直 401。
+GET /api/collect 回上一次 `opsx collect` 的結果（成功或失敗），超過 CACHE_S 秒就在背景刷新；--collect 給了檔就回那個檔（測試用）。
+                 同一時間只跑一支 collect，沒有請求時不跑。只有 server 剛啟動還沒有結果時，GET 才等 collect 跑完。
+                 動作 POST 呼叫過 opsx 後快取作廢並在背景開跑一輪，之後的 GET 等到動作之後才開始的那輪結果。
 GET /api/log[?since=<iso>] 回 `opsx timeline [--since …]` 的輸出（紀錄 tab、抽屜、banner 用，開才拉，不快取）。
-GET /api/output?pane=<id> 跑 `herdr agent read <id> --lines 10 --format text`，回 {ok, text} 或 {ok: false, error}（抽屜「最後輸出」）。
+GET /api/card-files?card=<repo>/<slug>[&path=<相對路徑>] 列出或讀取卡目錄底下的檔。卡目錄取 collect 結果裡那張卡的 path，repo 要在 repo_paths 裡；
+                 沒給 path 回 {ok, files[{p, s}], subs}，給了回 {ok, p, s, t}，超過 MAX_FILE 改回 {ok, p, s, big}。
+                 路徑含 ..、絕對路徑、任何一段是符號連結回 400；卡或檔不存在回 404。specs/board-card-files/spec.md。
+GET /api/output?card=<repo>/<slug> 由 runtime.read 從 <state>/dispatch.json 查出這張卡的 pane，跑 `herdr agent read <pane> --lines 10 --format text`，
+                 回 {ok, text} 或 {ok: false, error}（抽屜「最後輸出」）。card 格式不對或沒給 card 回 400；查不到 pane 回 {ok: false, error}，都不叫 herdr。
 POST /api/seen {at} 把 at 寫進 <state>/last-seen（banner 按「關閉」時送）。
-POST /api/{answer,dispatch,merge,stop,new,file,drop,sync} 轉呼叫對應的 `opsx` 子命令，POST /api/focus 跑 herdr agent focus <slug>；都回 {ok, stdout, stderr}。
+POST /api/{answer,dispatch,merge,stop,new,file,drop,merge-card,split-out,sync,note} 轉呼叫對應的 `opsx` 子命令，POST /api/focus 跑 herdr agent focus <slug>；都回 {ok, stdout, stderr}。
+POST /api/archive {slug, repo} 在 repo 根跑 `openspec archive <slug> -y`；只對 collect 裡已合併（mr.merged_at）而且沒有活 pane
+                 （dispatch 是 null 或 agent_status 是 unknown）的活卡，不符回 422、不叫 openspec。specs/board-actions「歸檔已合併的卡」。
+POST /api/priority {repo, slug, level, reason} 轉 `opsx priority <slug> --set <level> --reason <理由> --repo <repo>`；
+                 level 不是 P0/P1/P2 或理由空白回 400，不叫 opsx。
+POST /api/paste {name, text, repo?, files: [{name, data(base64)}]} 把檔寫進暫存資料夾，轉呼叫 `opsx new --name <卡名> [--repo] --attach <檔>… -- <一句話>`，
+                 跑完刪暫存。body 上限 PASTE_MAX_BODY，其他 POST 是 MAX_BODY。
 
 /api/* 要 header X-Opsx-Token 等於 <state>/board-token（第一次啟動時產生，之後重用）。只聽 127.0.0.1。
 opsx 用 plugin 自己的 bin/opsx（不靠 PATH），並把 --state 透過 OPSX_STATE_DIR 傳下去，兩邊讀同一份狀態。
-動作本身在 bin/lib/{answer,merge,dispatch,stop,new,file,drop,sync}.sh；
+動作本身在 bin/lib/{answer,merge,dispatch,stop,new,file,drop,sync,note}.sh；
 sync 以退出碼 3 結束（另一支同步還在跑）回 409，這裡只做參數對應與驗證。
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import datetime
+import errno
+import hashlib
 import json
 import os
 import pathlib
 import re
 import secrets
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "bin" / "lib"))
+import runtime  # noqa: E402
+
 OPSX = pathlib.Path(os.environ.get("OPSX_TEST_OPSX") or HERE.parent / "bin" / "opsx")   # 測試換成假的 opsx
 INDEX = HERE / "web" / "index.html"
-SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+REPO_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,}$")
 COLLECT_TIMEOUT = 60
 TIMELINE_TIMEOUT = 60
@@ -45,19 +69,37 @@ OUTPUT_TIMEOUT = 10
 ACTION_TIMEOUT = 120
 CACHE_S = 3
 MAX_BODY = 64 * 1024
+PASTE_MAX_BODY = 64 * 1024 * 1024   # base64 多三分之一，夠一次帶四個 10 MB 的檔（五個是 69.9 MB）
+NAME_MAX = 128
+NAME_MAX_BYTES = 255   # 多數檔案系統的單一檔名上限是 255 bytes，CJK 一字三 bytes
+# 一句話會進 argv，太長的一行（壓縮過的 JSON、log）會讓 exec 回 E2BIG；全文另存在 paste.md
+ONE_LINER_MAX = 200
+MAX_FILE = 60_000   # 卡內單檔超過就只回大小，不回內文
+FILE_ORDER = ("inbox.md", "explore.md", "grill.md", "proposal.md", "design.md", "tasks.md",
+              "report.md", "logic-map.md", "gates.md", "mr.md")
 
 # 每個動作：有沒有 slug（有就是第一個位置參數）、必填欄位、選填 flag、尾端文字。
+# arg：第二個位置參數取哪個欄位（照 slug 的格式檢查）；有它的動作把 slug 與它放在 flag 之後，因為 split-out 的參數迴圈遇到第一個非選項就停。
 ACTIONS = {
-    "answer": {"slug": True, "required": ("gate", "text"), "flags": ("gate", "grant", "repo"), "trailing": "text"},
+    "answer": {"slug": True, "required": ("gate", "text"), "flags": ("sub", "gate", "grant", "repo"), "trailing": "text"},
     "merge": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "stop": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
-    "dispatch": {"slug": True, "required": (), "flags": ("agent", "model", "mode", "kind", "repo"), "trailing": None},
-    "new": {"slug": False, "required": ("text",), "flags": ("repo",), "trailing": "text"},
+    "dispatch": {"slug": True, "required": (), "flags": ("agent", "model", "mode", "kind", "repo", "note"), "trailing": None},
+    "new": {"slug": False, "required": ("name", "text"), "flags": ("name", "repo"), "trailing": "text"},
     "file": {"slug": True, "required": ("repo",), "flags": ("repo",), "trailing": None},
     "drop": {"slug": True, "required": ("text",), "flags": ("repo",), "trailing": "text"},
+    "merge-card": {"slug": True, "required": ("into", "repo"), "flags": ("into", "repo"), "trailing": None},
+    "split-out": {"slug": True, "required": ("id", "repo"), "flags": ("repo",), "trailing": None, "arg": "id"},
     "sync": {"slug": False, "required": (), "flags": ("source",), "trailing": None},
+    "note": {"slug": True, "required": ("text",), "flags": ("repo",), "trailing": "text"},
+    "reap": {"slug": False, "required": (), "flags": ("pane",), "trailing": None},
+    # 不轉給 opsx：server 自己檢查條件後跑 openspec archive
+    "archive": {"slug": True, "required": ("repo",), "flags": ("repo",), "trailing": None},
 }
+PANE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_-]{0,31}$")   # 不能以 - 開頭，免得被 herdr 當成旗標
 FLAG_RE = {
+    "sub": SLUG_RE,   # 會拼進 changes/<slug>/subs/<sub> 路徑，不能有 / 或 ..
+    "into": SLUG_RE,   # 會拼進 changes/<into> 路徑
     "gate": re.compile(r"^[A-Za-z0-9_.-]{1,64}$"),
     "grant": re.compile(r"^(this|card|repo)$"),
     "agent": re.compile(r"^(claude|codex)$"),
@@ -65,18 +107,59 @@ FLAG_RE = {
     "mode": re.compile(r"^(interactive|autopilot|drive)$"),
     "kind": re.compile(r"^(dev|bug-fix|refactoring|perf|experiment|ops|chore)$"),
     "repo": re.compile(r"^/[^\0]{1,1024}$"),
-    "source": re.compile(r"^(gitlab|github|debt)$"),
+    "source": re.compile(r"^(gitlab|github|debt|obsidian|api)$"),
+    "note": re.compile(r"^[^\n\r\0]{1,2000}\Z"),   # \Z 不是 $：$ 會放過結尾的 \n
+    "pane": PANE_RE,
+    "name": re.compile(r"^(?=.{1,32}\Z)[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z"),   # 卡名規則同 opsx new --name（kebab-case，最多 32 字）
 }
-PANE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_-]{0,31}$")   # 不能以 - 開頭，免得被 herdr 當成旗標
+LEVELS = ("P0", "P1", "P2")
 
 
 class Config:
     def __init__(self, state: pathlib.Path, collect_file: pathlib.Path | None):
-        self.state = state
+        self.state = state.absolute()   # 子行程的 cwd 是 state，相對路徑會在 state 底下再解析一次
         self.collect_file = collect_file
         self.token = load_token(state / "board-token")
-        self.lock = threading.Lock()
-        self.cached: tuple[float, int, dict] = (0.0, 0, {})   # (at, status, payload)
+        self.cond = threading.Condition()
+        # (at, started, status, payload)，at == 0 代表還沒有結果；失敗的結果（502）也存，下一個 GET 才看得到錯誤
+        self.cached: tuple[float, float, int, dict] = (0.0, 0.0, 0, {})
+        self.running = False
+        # 動作 POST 呼叫完 opsx 的時間。在這之前開始的 collect 結束時仍會寫快取，靠比開始時間把它當作過期
+        self.invalidated_at = 0.0
+
+
+def collect_once(cfg: Config, env: dict, started: float) -> None:
+    """背景 thread 跑一輪 collect，寫進 cfg.cached 並叫醒等結果的 GET。"""
+    # thread 裡丟出去的例外沒人接；不管怎麼結束都要放掉 running 並存一份結果，不然等結果的 GET 永遠卡住
+    status, payload = 502, {"error": "opsx collect 沒跑完", "stderr": ""}
+    try:
+        try:
+            r = run(["bash", str(OPSX), "collect"], COLLECT_TIMEOUT, env)
+        except OSError as e:
+            r = {"ok": False, "stderr": "opsx collect 跑不起來：%s" % e}
+        if not r["ok"]:
+            status, payload = 502, {"error": "opsx collect 失敗", "stderr": r["stderr"]}
+        else:
+            try:
+                status, payload = 200, json.loads(r["stdout"])
+            except json.JSONDecodeError as e:
+                status, payload = 502, {"error": "opsx collect 回的不是 JSON：%s" % e}
+    finally:
+        with cfg.cond:
+            cfg.cached = (time.monotonic(), started, status, payload)
+            cfg.running = False
+            # 跑到一半有動作作廢了快取：這輪不一定看得到動作寫的檔，馬上再跑一輪給動作之後的 GET
+            if started <= cfg.invalidated_at:
+                kick(cfg, env)
+            cfg.cond.notify_all()
+
+
+def kick(cfg: Config, env: dict) -> None:
+    """沒有 collect 在跑就在背景開跑一輪。呼叫端要握著 cfg.cond。"""
+    if cfg.running:
+        return
+    cfg.running = True
+    threading.Thread(target=collect_once, args=(cfg, env, time.monotonic()), daemon=True).start()
 
 
 def load_token(path: pathlib.Path) -> str:
@@ -122,11 +205,20 @@ def build_args(action: str, body: dict) -> list[str]:
     for k in (("slug",) if spec["slug"] else ()) + spec["required"]:
         if not isinstance(body.get(k), str) or not body[k].strip():
             raise ValueError("缺 %s" % k)
-    args = [action]
+    args = [action, "--source", "me"] if action == "new" else [action]   # 看板是使用者按的；opsx new 在 agent worktree 裡拒絕 --source me，所以呼叫端用 state 目錄當 cwd
+    positional = []
     if spec["slug"]:
         if not SLUG_RE.match(body["slug"]):
             raise ValueError("slug 不合格：%r" % body["slug"])
-        args.append(body["slug"])
+        positional.append(body["slug"])
+    if "arg" in spec:
+        v = body[spec["arg"]]
+        if not SLUG_RE.match(v):
+            raise ValueError("%s 不合格：%r" % (spec["arg"], v))
+        positional.append(v)
+    else:
+        args += positional
+        positional = []
     for flag in spec["flags"]:
         v = body.get(flag)
         if v is None or v == "":
@@ -136,6 +228,7 @@ def build_args(action: str, body: dict) -> list[str]:
         if flag == "repo" and not repo_ok(v):
             raise ValueError("repo 不是 opsx repo 的根目錄：%r" % v)
         args += ["--%s" % flag, v]
+    args += positional
     if spec["trailing"]:
         text = body[spec["trailing"]]
         if "\n" in text or "\r" in text or "\0" in text:
@@ -144,10 +237,227 @@ def build_args(action: str, body: dict) -> list[str]:
     return args
 
 
-def run(argv: list[str], timeout: int, env: dict) -> dict:
+def paste_parts(body: dict) -> tuple[list[str], list[tuple[str, bytes]], str]:
+    """把 /api/paste 的 body 拆成 (--name 與 --repo 參數, [(檔名, 內容)], 一句話)。欄位不合格就 raise ValueError，呼叫端回 400。"""
+    card_name, text, files = body.get("name"), body.get("text"), body.get("files")
+    if not isinstance(card_name, str) or not FLAG_RE["name"].match(card_name):
+        raise ValueError("name 不合格：%r" % card_name)
+    if not isinstance(text, str):
+        raise ValueError("text 要是字串：%r" % text)
+    if "\0" in text:
+        raise ValueError("text 不能有 NUL")
+    if not isinstance(files, list):
+        raise ValueError("files 要是陣列：%r" % files)
+    decoded = []
+    for f in files:
+        if not isinstance(f, dict):
+            raise ValueError("files 的每一筆要是物件：%r" % f)
+        name, data = f.get("name"), f.get("data")
+        if (not isinstance(name, str) or not name or len(name) > NAME_MAX or name.startswith(".")
+                or any(ch in "/\\" or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)):
+            raise ValueError("檔名不合格：%r" % name)
+        try:
+            name_bytes = len(name.encode("utf-8"))
+        except UnicodeEncodeError as e:
+            raise ValueError("檔名不是合法的 UTF-8：%r" % name) from e
+        if name_bytes > NAME_MAX_BYTES:
+            raise ValueError("檔名超過 %d bytes：%r" % (NAME_MAX_BYTES, name))
+        if not isinstance(data, str):
+            raise ValueError("%s 的 data 要是 base64 字串：%r" % (name, data))
+        try:
+            decoded.append((name, base64.b64decode(data, validate=True)))
+        except binascii.Error as e:
+            raise ValueError("%s 的 data 不是合法 base64：%s" % (name, e)) from e
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines and not decoded:
+        raise ValueError("text 與 files 至少要有一個非空")
+    # 多行或第一行太長時，一句話取第一行開頭，全文另存成附件，opsx new 的單行規則就不必放寬
+    if len(lines) > 1 or (lines and len(lines[0]) > ONE_LINER_MAX):
+        decoded.insert(0, ("paste.md", text.encode("utf-8")))
+    one_liner = lines[0][:ONE_LINER_MAX] if lines else "附件：%s" % decoded[0][0]
+    repo = body.get("repo")
+    flag_args = ["--name", card_name]
+    if repo is not None and repo != "":
+        if not isinstance(repo, str) or not FLAG_RE["repo"].match(repo) or not repo_ok(repo):
+            raise ValueError("repo 不是 opsx repo 的根目錄：%r" % repo)
+        flag_args += ["--repo", repo]
+    return flag_args, decoded, one_liner
+
+
+def write_attachments(root: pathlib.Path, files: list[tuple[str, bytes]]) -> list[str]:
+    """第 i 個檔寫進 root/<i>/，回 --attach 參數。同名（含只差大小寫）的檔各在自己的資料夾，opsx new 取 basename 時再改名成 -2。"""
+    args = []
+    for i, (name, data) in enumerate(files):
+        d = root / str(i)
+        d.mkdir()
+        (d / name).write_bytes(data)
+        args += ["--attach", str(d / name)]
+    return args
+
+
+def priority_args(body: dict) -> list[str]:
+    """POST /api/priority 對成 `priority <slug> --set <level> --reason <理由> --repo <path>`。不合格 raise ValueError。"""
+    slug, level, reason, repo = body.get("slug"), body.get("level"), body.get("reason"), body.get("repo")
+    if not isinstance(slug, str) or not SLUG_RE.match(slug):
+        raise ValueError("slug 不合格：%r" % slug)
+    if level not in LEVELS:
+        raise ValueError("level 要是 P0、P1、P2：%r" % level)
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("改等級要寫理由")
+    if "\0" in reason:
+        raise ValueError("reason 不能有 NUL")
+    if not isinstance(repo, str) or not FLAG_RE["repo"].match(repo) or not repo_ok(repo):
+        raise ValueError("repo 不是 opsx repo 的根目錄：%r" % repo)
+    return ["priority", slug, "--set", level, "--reason", reason, "--repo", repo]
+
+
+def valid_card(card: str) -> bool:
+    """卡片身分 <repo>/<slug>：repo 是 collect 的 repo 標籤，slug 照 SLUG_RE。"""
+    parts = card.split("/")
+    return len(parts) == 2 and bool(REPO_LABEL_RE.fullmatch(parts[0])) and bool(SLUG_RE.fullmatch(parts[1]))
+
+
+class CardFileError(Exception):
+    """讀卡內檔案失敗：status 是要回的 HTTP 狀態，訊息給使用者看。"""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def card_dir(payload: dict, card: str) -> pathlib.Path:
+    """collect 結果裡 <repo>/<slug> 的卡目錄。同名時取活卡；repo 沒登記、卡不在、目錄是符號連結或不在 repo 的 changes/ 底下都 raise。"""
+    label, slug = card.split("/")
+    repo = payload["repo_paths"].get(label)
+    if repo is None:
+        raise CardFileError(404, "repo 沒登記：%s" % label)
+    hits = [c for c in payload["cards"] if c.get("repo") == label and c.get("slug") == slug]
+    hits.sort(key=lambda c: bool(c.get("archived")))
+    if not hits or not hits[0].get("path"):
+        raise CardFileError(404, "找不到卡 %s" % card)
+    d = pathlib.Path(hits[0]["path"].rstrip("/"))
+    try:
+        if stat.S_ISLNK(os.lstat(d).st_mode):
+            raise CardFileError(400, "卡目錄是符號連結：%s" % card)
+    except (FileNotFoundError, NotADirectoryError) as e:
+        raise CardFileError(404, "卡目錄不在了：%s" % card) from e
+    except PermissionError as e:
+        raise CardFileError(400, "卡目錄讀不到：%s" % card) from e
+    changes = os.path.realpath(os.path.join(repo, "openspec", "changes"))
+    if os.path.commonpath([changes, os.path.realpath(d)]) != changes:
+        raise CardFileError(400, "卡目錄不在 %s 底下：%s" % (changes, card))
+    return d
+
+
+def file_rank(rel: str) -> tuple:
+    if rel in FILE_ORDER:
+        return (0, FILE_ORDER.index(rel), rel)
+    return (2 if rel.startswith("specs/") else 1, 0, rel)
+
+
+class WalkRootError:
+    """os.walk 的 onerror：卡目錄本身在走訪前被搬走（例如剛歸檔）或讀不到時，不回空清單而是 raise；
+    子資料夾走訪中途消失或讀不到，只略過那個資料夾，其他檔照列。"""
+
+    def __init__(self, root: pathlib.Path):
+        self.root = os.path.realpath(root)
+
+    def __call__(self, e: OSError) -> None:
+        if os.path.realpath(e.filename) != self.root:
+            return
+        if isinstance(e, FileNotFoundError):
+            raise CardFileError(404, "卡目錄不在了：%s" % e.filename) from e
+        raise CardFileError(400, "卡目錄讀不到：%s" % e.filename) from e
+
+
+def list_card_files(d: pathlib.Path) -> dict:
+    """卡目錄底下的 .md（不跟符號連結）；subs/ 底下只算個數。"""
+    files, subs = [], 0
+    for root, _, names in os.walk(d, onerror=WalkRootError(d)):
+        rel_root = os.path.relpath(root, d)
+        in_subs = rel_root == "subs" or rel_root.startswith("subs" + os.sep)
+        for name in names:
+            full = os.path.join(root, name)
+            try:
+                st = os.lstat(full)
+            except (FileNotFoundError, PermissionError):
+                continue   # 走訪到一半被刪或讀不到的檔，清單不列
+            if not name.endswith(".md") or not stat.S_ISREG(st.st_mode):
+                continue
+            if in_subs:
+                subs += 1
+            else:
+                files.append({"p": os.path.relpath(full, d), "s": st.st_size})
+    files.sort(key=lambda f: file_rank(f["p"]))
+    return {"ok": True, "files": files, "subs": subs}
+
+
+def read_card_file(d: pathlib.Path, rel: str) -> dict:
+    """讀卡目錄底下、清單列得出來的一個 .md（不在 subs/）。每一段都 lstat，遇到符號連結就拒絕；最後一段再用 O_NOFOLLOW 開。"""
+    parts = rel.split("/")
+    if not rel or rel.startswith("/") or "\0" in rel or any(p in ("", ".", "..") for p in parts):
+        raise CardFileError(400, "path 要是卡目錄底下的相對路徑，不能有 ..、空段或 NUL：%r" % rel)
+    if not rel.endswith(".md") or parts[0] == "subs":
+        raise CardFileError(400, "只讀清單列得出來的檔（subs/ 以外的 .md）：%r" % rel)
+    cur = d
+    for part in parts:
+        cur = cur / part
+        try:
+            mode = os.lstat(cur).st_mode
+        except (FileNotFoundError, NotADirectoryError) as e:
+            raise CardFileError(404, "找不到 %s" % rel) from e
+        except PermissionError as e:
+            raise CardFileError(400, "%s 讀不到（權限）" % rel) from e
+        except OSError as e:
+            if e.errno != errno.ENAMETOOLONG:
+                raise
+            raise CardFileError(400, "%s 路徑太長" % rel) from e
+        if stat.S_ISLNK(mode):
+            raise CardFileError(400, "%s 經過符號連結，不讀" % rel)
+    if not stat.S_ISREG(mode):
+        raise CardFileError(400, "%s 不是一般檔" % rel)
+    try:
+        fd = os.open(cur, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError as e:
+        raise CardFileError(404, "%s 在讀取前不見了" % rel) from e
+    except PermissionError as e:
+        raise CardFileError(400, "%s 讀不到（權限）" % rel) from e
+    except OSError as e:
+        if e.errno != errno.ELOOP:
+            raise
+        raise CardFileError(400, "%s 在讀取前換成了符號連結，不讀" % rel) from e
+    with os.fdopen(fd, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size > MAX_FILE:
+            return {"ok": True, "p": rel, "s": size, "big": True}
+        return {"ok": True, "p": rel, "s": size, "t": f.read().decode("utf-8", errors="replace")}
+
+
+def archive_refusal(payload: dict, dispatch: dict, repo: str, slug: str) -> str | None:
+    """歸檔條件不成立時回原因；成立回 None。repo 用實體路徑比對 collect 的 repo_paths。
+    dispatch 是 <state>/dispatch.json：有條目的卡（含 stopped）由 opsx coordinate 收尾，看板只歸檔它留給人的那種。"""
+    real = os.path.realpath(repo)
+    labels = [k for k, v in payload["repo_paths"].items() if os.path.realpath(v) == real]
+    card = next((c for c in payload["cards"] if c.get("repo") in labels and c.get("slug") == slug and not c.get("archived")), None)
+    if card is None:
+        return "%s 不是 %s 裡還沒歸檔的卡" % (slug, repo)
+    if not (card.get("mr") or {}).get("merged_at"):
+        return "%s 還沒合併，不能歸檔" % slug
+    if "%s/%s" % (card["repo"], slug) in dispatch:
+        return "%s 派過工，協調者會收尾（標 workplan、停 pane、清 worktree）" % slug
+    if card.get("open_gates"):
+        return "%s 還有開著的 gate（%s），先回答再歸檔" % (slug, "、".join(g["id"] for g in card["open_gates"]))
+    subs = [s for sess in payload["sessions"] if sess["repo"] == card["repo"]
+            for m in sess["mains"] if m["slug"] == slug for s in m["subs"] if s.get("open_gates")]
+    if subs:
+        return "%s 的子 change 還有開著的 gate（%s），先回答再歸檔" % (slug, "、".join(s["slug"] for s in subs))
+    return None
+
+
+def run(argv: list[str], timeout: int, env: dict, cwd: pathlib.Path | None = None) -> dict:
     """跑一個子行程；逾時殺整個 process group（collect 底下掛著幾百支 stage_of / python，只殺 bash 會留孤兒）。"""
     try:
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, cwd=cwd, start_new_session=True)
     except FileNotFoundError:
         return {"ok": False, "stdout": "", "stderr": "%s 不存在" % argv[0], "rc": 127}
     try:
@@ -159,11 +469,34 @@ def run(argv: list[str], timeout: int, env: dict) -> dict:
     return {"ok": p.returncode == 0, "stdout": out, "stderr": err, "rc": p.returncode}
 
 
+def raise_terminal(state: pathlib.Path, env: dict) -> str | None:
+    """把 config.toml 的 terminal_app 帶到前景；成功回 None，帶不起來回要給人看的一句話。"""
+    path = state / "config.toml"
+    where = "已在 herdr 切到該 pane，"
+    try:
+        app = tomllib.loads(path.read_text(encoding="utf-8")).get("terminal_app")
+    except FileNotFoundError:
+        app = None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as e:
+        return "%s但 %s 壞了或讀不到（%s），請切到終端機" % (where, path, e)
+    if not isinstance(app, str) or not app or "\0" in app:
+        return '%s請切到終端機。要自動帶到前景，在 %s 寫 terminal_app = "Warp"（換成你的 app）' % (where, path)
+    r = run(["open", "-a", app], 10, env)
+    if not r["ok"]:
+        return "%s請切到 %s（open -a 失敗：%s）" % (where, app, r["stderr"].strip())
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     cfg: Config  # 由 serve() 設
 
-    def log_message(self, fmt, *args):  # noqa: D102 - 不把 token 印進 log
-        sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
+    def log_request(self, code="-", size="-"):  # noqa: D102 - 不把 query 裡的 token 印進 log
+        # 第一行讀不懂（400）或太長（414）時，標準庫在設 path 之前就回錯，command 是 None 或空字串
+        path = self.path.split("?")[0] if hasattr(self, "path") else "-"
+        sys.stderr.write("%s %s %d\n" % (self.command or "-", path, int(code)))
+
+    def log_message(self, fmt, *args):  # noqa: D102 - send_error 之後還會走 log_request 記狀態碼，這裡不另寫一行
+        pass
 
     def send_json(self, status: int, obj) -> None:
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -179,7 +512,9 @@ class Handler(BaseHTTPRequestHandler):
         return bool(TOKEN_RE.match(token)) and secrets.compare_digest(token, self.cfg.token)
 
     def opsx_env(self) -> dict:
-        return dict(os.environ, OPSX_STATE_DIR=str(self.cfg.state))
+        # 看板從 dispatch 的 agent pane 啟動時繼承 OPSX_CARD；留著，使用者按的 opsx new 會被當成 agent 開的卡
+        env = {k: v for k, v in os.environ.items() if k != "OPSX_CARD"}
+        return dict(env, OPSX_STATE_DIR=str(self.cfg.state))
 
     def collect(self) -> tuple[int, dict]:
         cfg = self.cfg
@@ -188,25 +523,30 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, json.loads(cfg.collect_file.read_text(encoding="utf-8"))
             except (FileNotFoundError, json.JSONDecodeError) as e:
                 return 500, {"error": "--collect 檔讀不到或不是 JSON：%s" % e}
-        with cfg.lock:   # single-flight：排隊的請求進來時快取多半已經新鮮，直接拿
-            at, status, payload = cfg.cached
-            if time.monotonic() - at < CACHE_S:
-                return status, payload
-            r = run(["bash", str(OPSX), "collect"], COLLECT_TIMEOUT, self.opsx_env())
-            if not r["ok"]:
-                status, payload = 502, {"error": "opsx collect 失敗", "stderr": r["stderr"]}
-            else:
-                try:
-                    status, payload = 200, json.loads(r["stdout"])
-                except json.JSONDecodeError as e:
-                    status, payload = 502, {"error": "opsx collect 回的不是 JSON：%s" % e}
-            cfg.cached = (time.monotonic(), status, payload)
+        with cfg.cond:
+            # 只等這個 GET 進來前的動作：動作前就送出的 GET 拿到它等的那輪就好，不必連後來的動作一起等
+            floor = cfg.invalidated_at
+            while cfg.cached[0] == 0 or cfg.cached[1] <= floor:
+                kick(cfg, self.opsx_env())
+                cfg.cond.wait()
+            at, _, status, payload = cfg.cached
+            if time.monotonic() - at >= CACHE_S:
+                kick(cfg, self.opsx_env())
             return status, payload
+
+    def invalidate(self) -> None:
+        """動作呼叫過 opsx：作廢快取並在背景開跑一輪；已經有一支在跑時，它結束後 collect_once 會再開一輪。"""
+        cfg = self.cfg
+        with cfg.cond:
+            cfg.invalidated_at = time.monotonic()
+            if cfg.collect_file is None:
+                kick(cfg, self.opsx_env())
 
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path == "/healthz":
-            self.send_json(200, {"ok": True, "app": "opsx-board"}); return
+            fp = hashlib.sha256(self.cfg.token.encode()).hexdigest()[:12]
+            self.send_json(200, {"ok": True, "app": "opsx-board", "pid": os.getpid(), "token_fp": fp}); return
         if path == "/":
             try:
                 data = INDEX.read_bytes()
@@ -226,15 +566,35 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/output":
             if not self.authorised():
                 self.send_json(401, {"error": "token"}); return
-            pane = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("pane", [""])[0]
-            if not PANE_RE.match(pane):
-                self.send_json(400, {"error": "pane 不合格：%r" % pane}); return
-            if not os.environ.get("HERDR_ENV"):
-                self.send_json(200, {"ok": False, "error": "看板 server 不在 herdr 裡（HERDR_ENV 沒設），讀不到 agent 輸出"}); return
-            r = run(["herdr", "agent", "read", pane, "--lines", "10", "--format", "text"], OUTPUT_TIMEOUT, self.opsx_env())
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            if "card" not in query:
+                self.send_json(400, {"error": "要給 card=<repo>/<slug>（不再收 pane=）"}); return
+            card = query["card"][0]
+            if not valid_card(card):
+                self.send_json(400, {"error": "card 要是 <repo>/<slug>：%r" % card}); return
+            try:
+                argv = runtime.read(card=card, dispatch=self.cfg.state / "dispatch.json", lines=10)
+            except runtime.MissingHandle as e:
+                self.send_json(200, {"ok": False, "error": str(e)}); return
+            r = run(argv, OUTPUT_TIMEOUT, self.opsx_env())
             if not r["ok"]:
                 self.send_json(200, {"ok": False, "error": (r["stderr"] or r["stdout"]).strip() or "herdr agent read 失敗"}); return
             self.send_json(200, {"ok": True, "text": r["stdout"]}); return
+        if path == "/api/card-files":
+            if not self.authorised():
+                self.send_json(401, {"error": "token"}); return
+            query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "", keep_blank_values=True)
+            card = query.get("card", [""])[0]
+            if not valid_card(card):
+                self.send_json(400, {"ok": False, "error": "card 要是 <repo>/<slug>：%r" % card}); return
+            status, payload = self.collect()
+            if status != 200:
+                self.send_json(502, {"ok": False, "error": "collect 失敗，找不到卡目錄：%s" % payload.get("error")}); return
+            try:
+                d = card_dir(payload, card)
+                self.send_json(200, read_card_file(d, query["path"][0]) if "path" in query else list_card_files(d)); return
+            except CardFileError as e:
+                self.send_json(e.status, {"ok": False, "error": str(e)}); return
         if path == "/api/log":
             if not self.authorised():
                 self.send_json(401, {"error": "token"}); return
@@ -254,7 +614,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(502, {"error": "opsx timeline 回的不是 JSON：%s" % e}); return
             self.send_json(200, payload); return
         if path.startswith("/api/"):
-            self.send_json(405 if path[5:] in ACTIONS or path[5:] == "focus" else 404, {"error": path}); return
+            self.send_json(405 if path[5:] in ACTIONS or path[5:] in ("focus", "paste") else 404, {"error": path}); return
         self.send_json(404, {"error": path})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -266,11 +626,13 @@ class Handler(BaseHTTPRequestHandler):
         action = path[5:]
         if action == "collect":
             self.send_json(405, {"error": "collect 是 GET"}); return
-        if action not in ACTIONS and action not in ("focus", "seen"):
+        if action not in ACTIONS and action not in ("focus", "seen", "priority", "paste"):
             self.send_json(404, {"error": "沒有這個動作：%s" % action}); return
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            if n < 0 or n > MAX_BODY:
+            if action == "paste" and n > PASTE_MAX_BODY:
+                self.send_json(413, {"error": "body 超過 %d bytes：%d" % (PASTE_MAX_BODY, n)}); return
+            if n < 0 or n > (PASTE_MAX_BODY if action == "paste" else MAX_BODY):
                 raise ValueError("body 大小不合理：%d" % n)
             body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
             if not isinstance(body, dict):
@@ -286,12 +648,43 @@ class Handler(BaseHTTPRequestHandler):
                 agent = body.get("agent")
                 if not isinstance(agent, str) or not SLUG_RE.match(agent):
                     raise ValueError("agent 不合格：%r" % agent)
-                self.send_json(200, run(["herdr", "agent", "focus", agent], 10, self.opsx_env())); return
-            args = build_args(action, body)
+                r = run(runtime.focus(agent=agent), 10, self.opsx_env())
+                if r["ok"]:
+                    hint = raise_terminal(self.cfg.state, self.opsx_env())
+                    if hint:
+                        r["hint"] = hint
+                self.send_json(200, r); return
+            if action == "paste":
+                flag_args, files, one_liner = paste_parts(body)
+            else:
+                args = priority_args(body) if action == "priority" else build_args(action, body)
         except (ValueError, json.JSONDecodeError) as e:
             self.send_json(400, {"error": str(e)}); return
-        r = run(["bash", str(OPSX), *args], ACTION_TIMEOUT, self.opsx_env())
-        self.send_json(409 if action == "sync" and r["rc"] == 3 else 200, r)
+        if action == "archive":
+            path = self.cfg.state / "dispatch.json"
+            try:
+                dispatch = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                dispatch = {}   # 沒有檔就是沒派過任何卡
+            except json.JSONDecodeError as e:
+                self.send_json(422, {"ok": False, "stdout": "", "stderr": "%s 不是 JSON，判斷不了誰會收尾：%s" % (path, e)}); return
+            status, payload = self.collect()
+            why = "collect 失敗：%s" % payload.get("error") if status != 200 else archive_refusal(payload, dispatch, body["repo"], body["slug"])
+            if why:
+                self.send_json(422, {"ok": False, "stdout": "", "stderr": why}); return
+            r = run(["openspec", "archive", body["slug"], "-y"], ACTION_TIMEOUT, self.opsx_env(), pathlib.Path(body["repo"]))
+            self.invalidate()
+            self.send_json(200, r); return
+        if action == "paste":
+            with tempfile.TemporaryDirectory(prefix="opsx-paste.") as d:
+                attach = write_attachments(pathlib.Path(d), files)
+                r = run(["bash", str(OPSX), "new", "--source", "me", *flag_args, *attach, "--", one_liner], ACTION_TIMEOUT, self.opsx_env(), self.cfg.state)
+            self.invalidate()
+            self.send_json(200, r); return
+        r = run(["bash", str(OPSX), *args], ACTION_TIMEOUT, self.opsx_env(), self.cfg.state if action == "new" else None)
+        self.invalidate()
+        # sync 的退出碼 3 是已有一支在跑；reap 的退出碼 2 是指定的 pane 不是孤兒
+        self.send_json(409 if action == "sync" and r["rc"] == 3 else 422 if action == "reap" and r["rc"] == 2 else 200, r)
 
 
 def serve(port: int, state: pathlib.Path, collect_file: pathlib.Path | None) -> None:

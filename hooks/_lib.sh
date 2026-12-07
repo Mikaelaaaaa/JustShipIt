@@ -16,7 +16,7 @@ jqr() { printf '%s' "$HOOK_INPUT" | jq -r "$1 // empty" 2>/dev/null || true; }
 hook_cmd()  { jqr '.tool_input.command'; }
 hook_tool() { jqr '.tool_name'; }
 hook_file() { jqr '.tool_input.file_path'; }
-hook_cwd()  { local c; c="$(jqr '.cwd')"; printf '%s' "${c:-$PWD}"; }
+hook_cwd()  { local c; c="${OPSX_CWD:-$(jqr '.cwd')}"; printf '%s' "${c:-$PWD}"; }
 # 這次呼叫要寫的檔，一行一個。codex 的 apply_patch 沒有 file_path，只給整段 patch（tool_input.command），
 # 檔名在 Add File / Update File / Delete File / Move to 那幾行，相對於 cwd。標頭前後的空白與 CR 先去掉，
 # 不然 `.env ` 這種寫法比對不到規則，閘門就被繞過
@@ -28,6 +28,14 @@ hook_files() {
   done < <(hook_cmd | tr -d '\r' | sed -nE 's/^[[:space:]]*\*\*\*[[:space:]]*(Add File|Update File|Delete File|Move to):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p')
 }
 hook_prompt() { jqr '.prompt'; }
+# 指令骨架：只留真的會執行的部分（引號字串、heredoc 本體不算；bash -c、eval、$(…) 內的算）。比對指令用它，不要對原始字串 grep。
+cmd_skeleton() { printf '%s' "$1" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl"; }
+# 第三級比對用的文字：原文，只扣掉 commit 訊息、opsx answer 答案、寫檔 heredoc 三種容器的資料部分。認不得的寫法都留著。
+cmd_l3text() { printf '%s' "$1" | perl "$OPSX_ROOT/hooks/cmd-containers.pl"; }
+# 同上，只扣 commit 訊息（commit 閘門數 [no-change] 用，答案與寫檔 heredoc 裡的標記不算）
+cmd_l3commit() { printf '%s' "$1" | perl "$OPSX_ROOT/hooks/cmd-containers.pl" --commit-only; }
+# push 的 force / main 檢查用：cmd_l3text 之後再照 shell 解析參數的方式去引號、併續行（hooks/cmd-normalize.pl）
+cmd_l3norm() { printf '%s' "$1" | perl "$OPSX_ROOT/hooks/cmd-containers.pl" | perl "$OPSX_ROOT/hooks/cmd-normalize.pl" "${@:2}"; }
 hook_event() { jqr '.hook_event_name'; }
 
 # 主 repo 的根（linked worktree 裡也回主 repo：卡在主 repo 的 openspec/，dispatch.json 的 key 是主 repo 名）
@@ -38,8 +46,35 @@ repo_top() {
 }
 repo_name() { basename "$(repo_top)"; }
 branch() { git -C "$(hook_cwd)" rev-parse --abbrev-ref HEAD 2>/dev/null || true; }
-card_slug() { local b; b="$(branch)"; case "$b" in */*/*) printf '%s' "$b" | cut -d/ -f2 ;; *) printf '' ;; esac; }
-card_dir() { local t s; t="$(repo_top)"; s="$(card_slug)"; [ -n "$t" ] && [ -n "$s" ] && [ -d "$t/openspec/changes/$s" ] && printf '%s' "$t/openspec/changes/$s" || printf ''; }
+# dispatch 開的 worktree 根是 <top>/.claude/worktrees/<名>，名是派工時的 slug 或 feature 名；不在那種 worktree 裡印空
+wt_name() {
+  local t w; t="$(repo_top)"
+  w="$(git -C "$(hook_cwd)" rev-parse --show-toplevel 2>/dev/null || true)"
+  [ -n "$t" ] && [ -n "$w" ] && w="$(cd "$w" && pwd -P)" && [ "${w%/*}" = "$t/.claude/worktrees" ] && printf '%s' "${w##*/}"
+  true
+}
+# branch 對得到卡就用 branch：feature session 的 worktree 用 feature 名，同一個 worktree 會切換多個主 change 的 branch。
+# branch 對不到卡（PR 名 ≠ 卡名）才用 worktree 名。
+card_slug() {
+  local t s w; t="$(repo_top)"
+  s="$(branch)"; case "$s" in */*/*) s="$(printf '%s' "$s" | cut -d/ -f2)" ;; *) s='' ;; esac
+  [ -n "$t" ] && [ -n "$s" ] && [ -d "$(st_card_dir "$t" "$s")" ] && { printf '%s' "$s"; return 0; }
+  w="$(wt_name)"
+  [ -n "$w" ] && [ -d "$(st_card_dir "$t" "$w")" ] && { printf '%s' "$w"; return 0; }
+  printf '%s' "$s"
+}
+# 分支推出的卡跟這個 pane 的卡不同時印「分支推出 <b>，pane 的卡是 <p>」回 0（stage.sh 的 st_slug_conflict）。
+# pane 的卡是 dispatch worktree 名；在主 checkout 是 OPSX_CARD；subagent 的 isolation worktree 不在兩者，沒有 pane 的卡。card_slug 不變
+card_conflict() {
+  local t b p; t="$(repo_top)"; [ -n "$t" ] || return 1
+  b="$(branch)"; case "$b" in */*/*) b="$(printf '%s' "$b" | cut -d/ -f2)" ;; *) b='' ;; esac
+  p="$(wt_name)"
+  if [ -z "$p" ] && [ "$(git -C "$(hook_cwd)" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git -C "$(hook_cwd)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
+    p="${OPSX_CARD:-}"
+  fi
+  st_slug_conflict "$t" "$b" "$p"
+}
+card_dir() { local t s d; t="$(repo_top)"; s="$(card_slug)"; [ -n "$t" ] && [ -n "$s" ] && d="$(st_card_dir "$t" "$s")" && [ -d "$d" ] && printf '%s' "$d" || printf ''; }
 card_kind() { st_card_kind "$1"; }
 status_tests() { st_status_tests "$1"; }
 tasks_open() { st_tasks_open "$1"; }
@@ -55,13 +90,13 @@ ctx() { # 注入一段 context（PreToolUse / UserPromptSubmit / SessionStart �
 }
 stop_block() { jq -n --arg reason "$1" '{decision:"block",reason:$reason}'; exit 0; }
 
-# grants：grants.toml [repos."<repo>"] <action> = true（這個 repo 永遠）、dispatch.json 這張卡的 grants 含 action（這張卡）、
-# 或 dispatch.json 這張卡的 once 含 action（這次：用掉就刪；不記的話 agent 重試還是被 deny，等於沒答）。
-# grants.toml 壞掉時當成沒授權，不放行。
+# grants：grants.toml [repos."<repo>"] <action> = true（這個 repo 永遠）、受保護位置（bin/lib/authz.py）這張卡的 grants 含 action（這張卡）、
+# 或受保護位置這張卡的 once 含 action（這次：用掉就刪；不記的話 agent 重試還是被 deny，等於沒答）。
+# dispatch.json 的 grants / once 沙盒內寫得到，一律不看。grants.toml 壞掉時當成沒授權，不放行。
 has_grant() { # <repo> <slug> <action>：0 有授權、3 沒授權，其他值是 python 本身失敗
   OPSX_REPO="$1" OPSX_SLUG="$2" OPSX_ACTION="$3" OPSX_SD="$OPSX_STATE_DIR" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, sys, tomllib
-sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz
 sd = os.environ["OPSX_SD"]; repo = os.environ["OPSX_REPO"]; slug = os.environ["OPSX_SLUG"]; act = os.environ["OPSX_ACTION"]
 key = "%s/%s" % (repo, slug)
 try:
@@ -71,8 +106,7 @@ except FileNotFoundError:
     pass
 except tomllib.TOMLDecodeError as e:
     print("opsx: grants.toml 壞了（%s），當成沒授權" % e, file=sys.stderr)
-p = os.path.join(sd, "dispatch.json")
-card = jsonfile.load(p).get(key, {})
+card = authz.load(sd).get(key, {})
 if act in card.get("grants", []): sys.exit(0)
 if act not in card.get("once", []): sys.exit(3)
 consumed = {"ok": False}
@@ -80,13 +114,59 @@ def consume(d):
     once = d.get(key, {}).get("once", [])
     if act in once:
         once.remove(act); consumed["ok"] = True
-jsonfile.update(p, consume)
+authz.update(sd, consume)
 sys.exit(0 if consumed["ok"] else 3)
 PY
+}
+# repo 有沒有 autopilot / drive 的卡：0 有、1 沒有（含沒有 dispatch.json）、其他值是 dispatch.json 讀不了。
+# session 條目（<repo>/@<feature>）不是卡，session 在跑時它的成員卡條目自己帶 mode
+repo_has_live_card() { # <repo>
+  local f="$OPSX_STATE_DIR/dispatch.json"
+  [ -f "$f" ] || return 1
+  jq -e --arg p "$1/" --arg s "$1/@" 'any(to_entries[]; (.key | startswith($p)) and (.key | startswith($s) | not) and (.value | type == "object") and (.value.mode == "autopilot" or .value.mode == "drive"))' "$f" >/dev/null 2>&1
 }
 # 用 jq 不用 python：python 沒記或壞掉時，閘門仍要分得出哪些卡歸它管。
 card_mode() { # <repo> <slug>：印 interactive、autopilot、drive、stopped，沒派過就空；dispatch.json 不是合法 JSON 時回非 0
   local f="$OPSX_STATE_DIR/dispatch.json"
   [ -f "$f" ] || return 0
   jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null
+}
+# 人按了停止：卡名條目、卡條目所屬 session 的 <repo>/@<feature> 條目、或 worktree 名（跟卡名不同時）的條目任一是 stopped
+card_stopped() { # <repo> <slug> <worktree 名，可空>
+  local f="$OPSX_STATE_DIR/dispatch.json"
+  [ -f "$f" ] || return 1
+  jq -e --arg r "$1" --arg s "$2" --arg w "$3" '
+    . as $d
+    | def stopped(k): ($d[k] | type == "object") and $d[k].mode == "stopped";
+    ($d[$r + "/" + $s]) as $e
+    | stopped($r + "/" + $s)
+      or (($e | type == "object") and ($e.feature | type == "string") and stopped($r + "/@" + $e.feature))
+      or ($w != "" and $w != $s and stopped($r + "/" + $w))
+  ' "$f" >/dev/null 2>&1
+}
+# 這個 claude 有沒有帶 dispatch 給這張卡的 --settings（沒帶就寫不了主 repo 的 openspec/）。
+# 回 0：有帶，或不判定（mode 不是 autopilot / drive、沒 python、settings 檔不存在表示沒派過）；回 1：遺失；
+# 回 2：認不得（ps 失敗、不是 claude 的 cmdline、pane 讀不到），原因印在 stdout。
+# hook 的父行程不一定是 pane 裡那個 claude：父行程看起來遺失時，以 pane 前景的 claude 定案（協調者 check_args 也看它）
+args_lost_status() { # <repo> <slug> <mode>
+  local settings="$OPSX_STATE_DIR/settings/$1-$2-$3.json" line out pane info rc=0
+  case "$3" in autopilot|drive) ;; *) return 0 ;; esac
+  [ -n "${OPSX_PY:-}" ] && [ -f "$settings" ] || return 0
+  line="$(ps -o args= -p "$PPID" 2>&1)" || { printf 'ps 失敗：%s' "$line"; return 2; }
+  out="$(printf '%s\n' "$line" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/argslost.py" "$settings" 2>&1)" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    rc=0
+    pane="$(jq -r --arg k "$1/$2" '.[$k].pane // empty' "$OPSX_STATE_DIR/dispatch.json" 2>&1)" || { printf 'dispatch.json 讀不到 pane：%s' "$pane"; return 2; }
+    [ -n "$pane" ] || { printf 'dispatch.json 的 %s 沒有 pane，無法確認 pane 裡的 claude' "$1/$2"; return 2; }
+    info="$(herdr pane process-info --pane "$pane" 2>&1)" || { printf 'herdr pane process-info --pane %s 失敗：%s' "$pane" "$info"; return 2; }
+    out="$(printf '%s' "$info" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/argslost.py" --process-info "$settings" 2>&1)" || rc=$?
+  fi
+  [ "$rc" -le 1 ] || printf '%s' "$out"
+  # 判出結果就留標記給 drive 看（drive 在 agent 外面，看不到 agent 的 argv）：遺失就建，有帶就刪，認不得不動
+  local mark="$OPSX_STATE_DIR/args-lost/$1-$2"
+  case "$rc" in
+    1) mkdir -p "${mark%/*}"; : > "$mark" ;;
+    0) rm -f "$mark" ;;
+  esac
+  return "$rc"
 }

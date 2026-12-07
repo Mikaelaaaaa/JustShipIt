@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# opsx check <slug>：檢查 openspec/changes/<slug>/subs/ 底下每個子殼齊不齊（openspec CLI 只管主殼，子殼靠這支），
+# explore.md 的 ## 步驟 九行齊不齊，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法。
+# 一個缺項一行「subs/<子>/<檔>: <缺什麼>」或「explore.md 步驟 <號> <名>: <缺什麼>」，有缺項退出 1。只用 bash 與 awk：Stop hook 直接 source 它，不能依賴 python。
+# 驗收：openspec/changes/split-plan/specs/subchange-propose/spec.md「opsx check 檢查子殼」；board-actions「agent 開的卡要帶事實欄位」。
+
+opsx_check() {
+  [ $# -eq 1 ] || die "check: 用法 opsx check <slug>"
+  local top; top="$(git_toplevel)"
+  [ -n "$top" ] || die "check: 不在 git repo 裡"
+  local dir="$top/openspec/changes/$1"
+  [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1")"; cand="$(check_blast "$top" "$dir")" || exit 2
+  gherkin="$(check_gherkin "$dir")" || exit 2
+  [ -z "$cand" ] || printf '%s\n' "$cand"
+  [ -z "$out$gherkin" ] && return 0
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ -z "$gherkin" ] || printf '%s\n' "$gherkin"
+  exit 1
+}
+
+# 主殼與子殼 specs 的 Gherkin 四條：Requirement 有正例與反例、Scenario Outline 底下有 Examples:、沒有禁用模糊詞、Background 沒有 THEN。
+# 正反例與 Outline 認 Scenario 名稱結尾的五種標記（schemas/opsx/artifacts-specs.yaml 的 specs instruction）。
+# 引號、反引號、表格列與 """ 區塊裡是資料，不比對模糊詞；英文模糊詞要整個字出現，不分大小寫。
+# ```區塊整段不查，到檔尾還沒收尾就報；REMOVED / RENAMED 段的 Requirement 沒有 Scenario，不查。
+# 主殼 .openspec.yaml 有 spec_format: when-then 就整張卡（含子殼）跳過；傳進來的是子殼目錄時也看主殼。
+check_gherkin() { # <卡目錄，主殼或子殼>：一個問題一行「<相對路徑>: <問題>」；有問題且 repo schema 是舊版時，最後多一行叫人跑 opsx init
+  local main="$1"
+  [ "$(basename "$(dirname "$1")")" = subs ] && main="$(dirname "$(dirname "$1")")"
+  grep -qE '^[[:space:]]*spec_format:[[:space:]]*when-then[[:space:]]*$' "$main/.openspec.yaml" 2>/dev/null && return 0
+  local f specs=() words out list="$OPSX_ROOT/schemas/opsx/artifacts-specs.yaml"
+  for f in "$1"/specs/*/spec.md "$1"/subs/*/specs/*/spec.md; do
+    [ -f "$f" ] && specs+=("$f")
+  done
+  [ ${#specs[@]} -gt 0 ] || return 0
+  words="$(sed -n 's/^[[:space:]]*禁用模糊詞：//p' "$list" | head -1)"
+  [ -n "$words" ] || die "check: $list 沒有「禁用模糊詞：」那一行"
+  out="$(awk -v base="$1/" -v words="$words" '
+    function flushoutline() {
+      if (outline != "" && !examples) printf "%s: Scenario「%s」是 Scenario Outline，底下沒有 Examples:\n", rel, outline
+      outline = ""
+    }
+    function flushreq() {
+      if (req != "" && !pos) printf "%s: Requirement「%s」沒有正例\n", rel, req
+      if (req != "" && !neg) printf "%s: Requirement「%s」沒有反例\n", rel, req
+      req = ""
+    }
+    # 英文詞要整個字出現：incorrectly 裡的 correctly 不算
+    function hasword(s, x,   p, off, b, a) {
+      off = 0
+      while ((p = index(substr(s, off + 1), x)) > 0) {
+        p += off
+        b = (p == 1) ? "" : substr(s, p - 1, 1)
+        a = substr(s, p + length(x), 1)
+        if (b !~ /[A-Za-z0-9_]/ && a !~ /[A-Za-z0-9_]/) return 1
+        off = p
+      }
+      return 0
+    }
+    BEGIN {
+      nw = split(words, w, "、")
+      for (i = 1; i <= nw; i++) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", w[i]); ascii[i] = (w[i] ~ /^[A-Za-z.]+$/); lw[i] = tolower(w[i]) }
+    }
+    function flushfence() {
+      if (fence) printf "%s: 第 %d 行的 ``` 沒有收尾，之後整段沒檢查\n", rel, fenceat
+      if (doc) printf "%s: 第 %d 行的 \"\"\" 沒有收尾，之後整段沒檢查\n", rel, docat
+    }
+    FNR == 1 { flushfence(); flushoutline(); flushreq(); rel =substr(FILENAME, length(base) + 1); fence = 0; doc = 0; bg = 0; skip = 0 }
+    /^```/ { fence = !fence; fenceat = FNR; next }
+    fence { next }
+    /^[ \t]*"""[ \t\r]*$/ { doc = !doc; docat = FNR; next }
+    doc { next }
+    !/^[ \t]*\|/ {
+      line = $0; gsub(/"[^"]*"/, "", line); gsub(/`[^`]*`/, "", line); low = tolower(line)
+      for (i = 1; i <= nw; i++) if (ascii[i] ? hasword(low, lw[i]) : index(line, w[i])) printf "%s: 第 %d 行有模糊詞「%s」\n", rel, FNR, w[i]
+    }
+    /^#/ { bg = 0 }
+    /^[ \t]*Background:/ { bg = 1; next }
+    bg && /^[ \t]*- \*\*THEN\*\*/ { printf "%s: 第 %d 行 Background 含 THEN\n", rel, FNR; next }
+    /^## / { flushoutline(); flushreq(); skip = ($0 ~ /^## (REMOVED|RENAMED) /); next }
+    /^### / {
+      flushoutline(); flushreq()
+      if (!skip && $0 ~ /^### Requirement:/) { req = $0; sub(/^### Requirement:[ \t]*/, "", req); pos = 0; neg = 0 }
+      next
+    }
+    /^#### Scenario:/ {
+      flushoutline()
+      if (req == "") next
+      name = $0; sub(/^#### Scenario:[ \t]*/, "", name); sub(/[ \t\r]+$/, "", name)
+      if (name ~ /（(Scenario Outline，)?正例）$/ || name ~ /（Scenario Outline，正例＋反例）$/) pos = 1
+      if (name ~ /（(Scenario Outline，)?反例）$/ || name ~ /（Scenario Outline，正例＋反例）$/) neg = 1
+      if (name ~ /（Scenario Outline，(正例|反例|正例＋反例)）$/) { outline = name; examples = 0 }
+      next
+    }
+    outline != "" && /^[ \t]*Examples:/ { examples = 1 }
+    END { flushfence(); flushoutline(); flushreq() }
+  ' "${specs[@]}")"
+  [ -n "$out" ] || return 0
+  printf '%s\n' "$out"
+  grep -q '禁用模糊詞：' "$main/../../schemas/opsx/schema.yaml" 2>/dev/null \
+    || printf '%s\n' "spec 規則是舊版：先跑 opsx init 拿插件版 specs instruction，再照它改 spec"
+}
+
+# workplan 所屬 PR 的 mr 有值又不是 none 時印一行。已 merged 的 PR 與 report.md 已有 MR 網址的卡不報：它們走 MR，用不到 mr（同 st_no_mr_why）
+check_mr() { # <top> <slug>
+  local mr; mr="$(wp_pr_field "$1" "$2" mr)"
+  [ -z "$mr" ] || [ "$mr" = none ] || st_workplan_merged "$1" "$2" || st_mr_in_report "$1/openspec/changes/$2" \
+    || printf 'workplan.yaml: mr: %s 不認得，只認 none\n' "$mr"
+}
+
+# 併進這張卡的項目（inbox.md 的 ## 併入 段）要有去處：tasks.md 提到它的 id，或已經 opsx split-out。
+# 有 tasks.md（propose 寫完了）或 outcome: declined（archive 正要捨棄）才檢查；沒有 tasks.md 時一個 id 都不算提到。
+# 不給 Stop hook 用：explore 階段的卡本來就還沒處理併入項目。
+check_merged() { # <卡目錄>：一個沒去處的 id 印一行
+  local d="$1" slug id; slug="$(basename "$1")"
+  [ -f "$d/inbox.md" ] || return 0
+  [ -f "$d/tasks.md" ] || grep -q '^outcome: declined' "$d/.openspec.yaml" 2>/dev/null || return 0
+  while IFS= read -r id; do
+    [ -f "$d/tasks.md" ] && grep -qF -- "$id" "$d/tasks.md" && continue
+    printf 'inbox.md: 併入 %s 沒有去處：寫成 tasks.md 的 task（帶這個 id），或 opsx split-out %s %s\n' "$id" "$slug" "$id"
+  done < <(awk '/^##([^#]|$)/ { inside = ($0 ~ /^##[ \t]*併入/); next } inside && /^- id: [^ ]+ *$/ { sub(/^- id: /, ""); sub(/ +$/, ""); print }' "$d/inbox.md")
+  # 跟 inboxmerge.py 的 MERGED 與 MERGED_HEAD 同一套辨識：## 後零格或多格空白都算併入段，形狀不對就點名
+  awk '/^##[ \t]*併入/ && !/^## 併入：[^ \t]+ [^ \t]+[[:space:]]*$/ { print "inbox.md: 併入段標題寫錯：" $0 }' "$d/inbox.md"
+}
+
+# 步驟名與順序要跟 skills/explore/SKILL.md 的 Steps 表、schemas/opsx/templates/explore.md 一致
+# 新卡（created: 晚於 2026-11-10）才查；舊卡與沒有 created: 的卡不印。stage、Stop hook、opsx check 都走這裡。
+# shortcut: [已評估] 日期門檻，進行中的舊卡都歸檔後拿掉（~/code 底下的 repo 還有數十張 2026-11-10 之前的進行中卡，現在拿掉會讓它們全部被擋）
+check_explore() { # <卡目錄>：explore.md 不存在什麼都不印；存在就逐步檢查 ## 步驟，缺行、留白、skip 沒原因各印一行
+  [ -f "$1/explore.md" ] && [ -f "$1/.openspec.yaml" ] || return 0
+  local line created=""
+  while IFS= read -r line; do
+    case "$line" in created:*) created="${line#created:}"; created="${created# }"; break ;; esac
+  done < "$1/.openspec.yaml"
+  [[ "$created" > "2026-11-10" ]] || return 0
+  awk '
+    BEGIN { n = split("讀卡|how|影響範圍|why|prototype|查資料|對照 code|待決|unslop", names, "|") }
+    /^## / { on = ($0 == "## 步驟"); next }
+    on && /^- [0-9] / {
+      num = substr($0, 3, 1); prefix = "- " num " " names[num]
+      if (index($0, prefix) != 1) next
+      rest = substr($0, length(prefix) + 1)
+      if (!sub(/^：/, "", rest) && !sub(/^:/, "", rest)) next
+      gsub(/^[ \t]+|[ \t]+$/, "", rest)
+      seen[num] = (rest == "") ? "blank" : (rest ~ /^skip[：:][ \t]*$/ ? "noreason" : "ok")
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (seen[i] == "ok") continue
+        why = (seen[i] == "blank") ? "該行沒有內容" : (seen[i] == "noreason") ? "skip 沒有原因" : "缺紀錄"
+        printf "explore.md 步驟 %d %s: %s\n", i, names[i], why
+      }
+    }
+  ' "$1/explore.md"
+}
+
+# 步驟 3 寫 skip，而 main...HEAD 動到的檔案被別的檔案引用時，印 Must-fix 候選。grep 檔名只是線索：漏 shell 變數與 config key，
+# 也會對只被自己測試引用的檔誤報，成不成立由 review 判斷。只在 opsx check 跑，stage 與 hook 不跑。
+check_blast() { # <top> <卡目錄>
+  grep -qE '^- 3 影響範圍[：:][ 	]*skip[：:]' "$2/explore.md" 2>/dev/null || return 0
+  local changed f hits base=main remote
+  # 比主要 remote 的 main，跟 review、babysit 一樣：落後的本地 main 會把別人已合的檔算進來。這裡不 fetch（check 不打網路）；
+  # repo 沒有任何 remote 時沒有別的 main 可比，用本地 main
+  if [ -n "$(git -C "$1" remote)" ]; then
+    remote="$(primary_remote "$1")"; base="$remote/main"
+    git -C "$1" rev-parse -q --verify "refs/remotes/$base" >/dev/null || die "check: 找不到 ${base}，先 git fetch ${remote} main"
+  fi
+  changed="$(git -C "$1" diff --name-only "$base...HEAD")" || die "check: git diff $base...HEAD 失敗，無法對照影響範圍"
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$1/$f" ] || continue
+    hits="$(git -C "$1" grep -lF -- "$(basename "$f")" -- . ":!$f" ":!openspec" | paste -sd, -)"
+    [ -z "$hits" ] || printf 'explore.md 步驟 3 影響範圍: skip 但 %s 被 %s 引用（Must-fix 候選，由 review 判斷）\n' "$f" "$hits"
+  done <<< "$changed"
+}
+
+check_subs() { # <主殼目錄>：印缺項，一行一個；沒有 subs/ 或全齊什麼都不印
+  local main="$1" name; name="$(basename "$1")"
+  local s rel f spec parent d
+  for s in "$main"/subs/*/; do
+    [ -d "$s" ] || continue
+    s="${s%/}"; rel="subs/$(basename "$s")"
+    for f in proposal.md design.md tasks.md; do
+      [ -f "$s/$f" ] || printf '%s/%s: 缺檔\n' "$rel" "$f"
+    done
+    if ! ls "$s"/specs/*/spec.md >/dev/null 2>&1; then
+      printf '%s/specs: 沒有 specs/<capability>/spec.md\n' "$rel"
+    fi
+    for spec in "$s"/specs/*/spec.md; do
+      [ -f "$spec" ] || continue
+      awk -v p="$rel/${spec#"$s"/}" '
+        function flush() { if (req != "" && !scen) printf "%s: Requirement「%s」沒有 #### Scenario:\n", p, req }
+        /^### Requirement:/ { flush(); req = $0; sub(/^### Requirement: */, "", req); scen = 0; next }
+        /^#### Scenario:/ { scen = 1 }
+        END { flush() }
+      ' "$spec"
+    done
+    if [ -f "$s/tasks.md" ]; then
+      awk -v p="$rel/tasks.md" '
+        function flush() {
+          if (id == "") return
+          if (!acc) printf "%s: task %s 缺 驗收：\n", p, id
+          if (!tst) printf "%s: task %s 缺 測試：\n", p, id
+        }
+        /^[[:space:]]*- \[[ x]\] / { flush(); id = $0; sub(/^[[:space:]]*- \[[ x]\] */, "", id); sub(/ .*/, "", id); acc = 0; tst = 0; next }
+        /^[[:space:]]*- 驗收：/ { acc = 1 }
+        /^[[:space:]]*- 測試：/ { tst = 1 }
+        END { flush() }
+      ' "$s/tasks.md"
+    fi
+    if [ -f "$s/design.md" ]; then
+      # LC_ALL=C：UTF-8 下中文字算 word 字元，「主殼D12」的 D12 會被 -w 漏掉
+      for d in $(LC_ALL=C grep -owE 'D[0-9]+' "$s/design.md" | sort -u); do
+        if [ ! -f "$main/design.md" ]; then printf '%s/design.md: 引用 %s，但主殼沒有 design.md\n' "$rel" "$d"
+        elif ! LC_ALL=C grep -qwF "$d" "$main/design.md"; then printf '%s/design.md: 引用 %s，主殼 design.md 沒有\n' "$rel" "$d"; fi
+      done
+    fi
+    parent=""; [ -f "$s/.openspec.yaml" ] && parent="$(sed -n 's/^parent: *//p' "$s/.openspec.yaml" | head -1)"
+    [ "$parent" = "$name" ] || printf '%s/.openspec.yaml: parent 是「%s」，應該是「%s」\n' "$rel" "$parent" "$name"
+  done
+}
+
+# 事實欄位（references/priority.md）：source 是 agent:* 的卡一定要有 kind_of_work；incident 要有 impact 與 evidence。
+# 其他來源（me、paste、gitlab…）不強制，沒寫當 planned。impact 與 evidence 兩種寫法都認：同一行，或 impact: 底下縮排。
+check_facts() { # <卡目錄>：印本卡與它開出去的卡（source: agent:<本卡> 或 agent:<本卡>--<子>）缺的欄位，一行一個
+  local d="$1" slug c; slug="$(basename "$1")"
+  facts_of_inbox "$d/inbox.md" inbox.md ""
+  for c in "$(dirname "$d")"/*/; do
+    c="${c%/}"
+    [ "$c" != "$d" ] && [ -f "$c/inbox.md" ] || continue
+    facts_of_inbox "$c/inbox.md" "$(basename "$c")/inbox.md" "agent:$slug"
+  done
+}
+
+facts_of_inbox() { # <inbox.md> <顯示名> <只看這個 source，空字串是任何 agent:*>
+  [ -f "$1" ] || return 0
+  awk -v label="$2" -v only="$3" '
+    function val(line) { sub(/^[^:]*:[ \t]*/, "", line); gsub(/<!--.*-->/, "", line); sub(/[ \t\r]+$/, "", line); gsub(/^["\047]|["\047]$/, "", line); return line }
+    NR == 1 && $0 ~ /^---[ \t\r]*$/ { fm = 1; next }
+    fm && $0 ~ /^---[ \t\r]*$/ { exit }
+    !fm { next }
+    /^source:/ { source = val($0); nested = 0; next }
+    /^kind_of_work:/ { kind = val($0); nested = 0; next }
+    /^impact:/ { v = val($0); nested = (v == ""); if (v != "") impact = 1; next }
+    /^evidence:/ { if (val($0) != "") evidence = 1; nested = 0; next }
+    nested && /^[ \t]+[A-Za-z_]+:/ {
+      k = $0; sub(/^[ \t]+/, "", k); sub(/:.*/, "", k)
+      if (k == "evidence") { if (val($0) != "") evidence = 1 } else if (val($0) == "true") impact = 1
+      next
+    }
+    /^[^ \t]/ { nested = 0 }
+    END {
+      if (source !~ /^agent:/ || (only != "" && source != only && index(source, only "--") != 1)) exit   # 子殼 subagent 開的卡是 agent:<主>--<子>
+      if (kind == "") { printf "%s: kind_of_work 沒填（要 incident 或 planned）\n", label; exit }
+      if (kind != "incident" && kind != "planned") { printf "%s: kind_of_work 要是 incident 或 planned，拿到「%s」\n", label, kind; exit }
+      if (kind == "incident" && !impact) printf "%s: incident 缺 impact\n", label
+      if (kind == "incident" && !evidence) printf "%s: incident 缺 evidence\n", label
+    }
+  ' "$1"
+}
