@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# skills/logic-map/evals/check_map.py：位置的行存在且是判斷行、D 節點流程圖與條件表一一對應、不收 mermaid。
+# skills/logic-map/evals/check_map.py：位置的行存在且是判斷行、D 節點流程圖與條件表一一對應、文字版與 mermaid 版的 D 節點一致且每個功能都有 mermaid 版。
 # 對應 openspec/changes/logic-map-skill/subs/eval-fixtures/specs/logic-map「離線檢查邏輯表」。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 CHECK="$OPSX_ROOT/skills/logic-map/evals/check_map.py"
@@ -10,8 +10,11 @@ printf '#!/usr/bin/env bash\nx="$1"\nif [ -z "$x" ]; then\n  exit 0\nfi\n' > "$r
 git -C "$repo" add hook.sh
 git -C "$repo" commit -q -m add
 
-write_map() { # write_map <file> <位置> <流程圖額外一行> <圍欄語言>
-  printf '# 邏輯表：fix/x/dev\n\n## 功能 1：空參數放行\n\n### 做了什麼\n1. 沒參數就結束。\n\n### 流程圖\n```%s\n參數 → D1 是空的? ─是→ 結束\n%s\n```\n\n### 條件表\n| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |\n|---|---|---|---|---|\n| D1 | 是空的? | `x = ""` | 是 → 結束 | %s |\n\n### ⚠ 要看的地方\n- 無\n' "$4" "$3" "$2" > "$1"
+write_map() { # write_map <file> <位置> <流程圖額外一行> <mermaid 內文；空字串用預設，NONE 不放 mermaid 版>
+  local mm="$4" details=""
+  [ -n "$mm" ] || mm=$'flowchart LR\n  D1{"D1 是空的?"}'
+  [ "$mm" = NONE ] || details=$'\n<details>\n<summary>流程圖（mermaid，同一組 D 編號）</summary>\n\n```mermaid\n'"$mm"$'\n```\n\n</details>\n'
+  printf '# 邏輯表：fix/x/dev\n\n## 功能 1：空參數放行\n\n### 做了什麼\n1. 沒參數就結束。\n\n### 流程圖\n```\n參數 → D1 是空的? ─是→ 結束\n%s\n```\n%s\n### 條件表\n| 節點 | 決策 | 條件（FEEL） | 結果 | 位置 |\n|---|---|---|---|---|\n| D1 | 是空的? | `x = ""` | 是 → 結束 | %s |\n\n### ⚠ 要看的地方\n- 無\n' "$3" "$details" "$2" > "$1"
 }
 run_check() { python3 -I "$CHECK" "$repo" HEAD "$1" 2> "$FX/err"; }
 
@@ -30,8 +33,10 @@ write_map "$FX/shebang.md" hook.sh:1 "" ""
 expect_bad "$FX/shebang.md" "hook.sh:1 不是判斷行"
 write_map "$FX/extra-node.md" hook.sh:3 "        └否→ D2 有值? ─是→ 跑" ""
 expect_bad "$FX/extra-node.md" "D2"
-write_map "$FX/mermaid.md" hook.sh:3 "" "mermaid"
-expect_bad "$FX/mermaid.md" "mermaid"
+write_map "$FX/no-mermaid.md" hook.sh:3 "" NONE
+expect_bad "$FX/no-mermaid.md" "mermaid"
+write_map "$FX/mermaid-extra.md" hook.sh:3 "" $'flowchart LR\n  D1{"D1 是空的?"} --> D2{"D2 有值?"}'
+expect_bad "$FX/mermaid-extra.md" "D2"
 # 條件表多一列、流程圖沒有：也要點名
 awk '{print} /^\| D1 \|/{print "| D3 | 多的 | `y` | 是 → 跑 | hook.sh:3 |"}' "$FX/good.md" > "$FX/extra-row.md"
 expect_bad "$FX/extra-row.md" "D3"

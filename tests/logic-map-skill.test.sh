@@ -58,6 +58,21 @@ awk 'index($0,"## Example 3")==1{on=1} on' "$EX" > "$EX3"
 for k in '照 design D：' '（agent 自定）' '- bug：違反 design D' '- 沒經過決定' '- 程式整理'; do assert_fixed "$k" "$EX3"; done
 assert_not_fixed '沒有 design.md，未分類' "$EX3"
 
+# --- 範例：三份都有名詞段、每個功能都有收合的 mermaid、⚠ 項都是新格式 ---
+assert_eq "$(grep -c '^## 名詞$' "$EX")" "3" "三份範例各有 ## 名詞"
+assert_eq "$(grep -c '^<details>$' "$EX")" "$(grep -c '^## 功能' "$EX")" "每個功能一個 <details>"
+assert_eq "$(grep -c '^<summary>流程圖（mermaid，同一組 D 編號）</summary>$' "$EX")" "$(grep -c '^## 功能' "$EX")" "每個 <details> 的 summary 文字"
+awk '/^## 名詞$/{on=1;next} /^## /{on=0} on' "$EX" > "$FX/ex-gloss"
+[ -s "$FX/ex-gloss" ] || fail "範例的名詞段是空的"
+! grep -q '`' "$FX/ex-gloss" || fail "範例的名詞段有反引號：$(grep -n '`' "$FX/ex-gloss")"
+awk '/^### ⚠ 要看的地方$/{on=1;next} /^#|^---$/{on=0} on && /^- /' "$EX" > "$FX/ex-items"
+[ -s "$FX/ex-items" ] || fail "範例沒有 ⚠ 項"
+assert_eq "$(grep -c '^  - 情境：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 情境"
+assert_eq "$(grep -c '^  - 現在：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 現在"
+assert_eq "$(grep -c '^  - 規格：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 規格"
+assert_eq "$(grep -c '^  - 位置：' "$EX")" "$(grep -c . "$FX/ex-items")" "每個 ⚠ 項有一行 位置"
+! grep -qvE '^- (沒經過決定。|bug：違反 design D[0-9]+。|程式整理。|協調者代決：design D[0-9]+。)?\*\*' "$FX/ex-items" || fail "⚠ 項第一行要是 標籤加粗體標題：$(grep -vE '^- (沒經過決定。|bug：違反 design D[0-9]+。|程式整理。|協調者代決：design D[0-9]+。)?\*\*' "$FX/ex-items")"
+
 # --- 四段範本與分支名標題 ---
 for k in '### 做了什麼' '### 流程圖' '### 條件表' '### ⚠ 要看的地方' '# 邏輯表：<分支名>'; do assert_fixed "$k" "$TPL"; done
 
@@ -76,9 +91,31 @@ assert_fixed 'git diff --name-only' "$STEPS"
 assert_not_fixed 'git -C <repo>' "$STEPS"
 
 # --- 純文字圖：沒有 mermaid，只留「不用 Mermaid」的說明句 ---
-grep -rniF mermaid "$SK" "$DIR/references" > "$FX/mermaid" || true
-! grep -vF 'not Mermaid' "$FX/mermaid" | grep -q . || fail "mermaid 出現在說明句以外：$(cat "$FX/mermaid")"
-! grep -rqF '```mermaid' "$DIR" || fail "skills/logic-map 有 mermaid 區塊"
+assert_not_fixed 'not Mermaid' "$SK"
+assert_fixed '<summary>流程圖（mermaid，同一組 D 編號）</summary>' "$TPL"
+assert_fixed 'flowchart LR' "$TPL"
+assert_fixed 'collapsed by default' "$SK"
+
+# --- 名詞段：位置、規則、禁用的比喻與術語 ---
+GLOSS="$FX/gloss"
+section "The glossary" > "$GLOSS"
+[ -s "$GLOSS" ] || fail "section missing: The glossary"
+for k in '## 名詞' 'two or more places' '讀取腿' '極機密閘' 'principal' '缺省 false' 'No backticks'; do assert_fixed "$k" "$GLOSS"; done
+assert_fixed '## 名詞' "$TPL"
+
+# --- ⚠ 項的寫法：第一行標籤加粗體標題，五個欄位依序，標記加在第一行行尾 ---
+for k in '情境：' '現在：' '規格：' '選項：' '位置：' '` · 開卡 <slug>` or ` · gate <id>`' 'Add `選項` only to a `沒經過決定` item'; do assert_fixed "$k" "$WARN"; done
+for k in '  - 情境：' '  - 現在：' '  - 規格：' '  - 選項：' '  - 位置：'; do assert_fixed "$k" "$TPL"; done
+
+# --- 最後一步：寫檔之後 Read technical-writing 與 unslop，印路徑排在它之後 ---
+STEP_WRITE='8. Write `logic-map.md` to the output path.'
+STEP_UNSLOP='9. Read `../technical-writing/SKILL.md` and `../unslop/SKILL.md`'
+grep -nF -- "$STEP_WRITE" "$STEPS" | cut -d: -f1 > "$FX/step-write"
+grep -nF -- "$STEP_UNSLOP" "$STEPS" | cut -d: -f1 > "$FX/step-unslop"
+[ -s "$FX/step-write" ] || fail "Steps 沒有整句：$STEP_WRITE"
+[ -s "$FX/step-unslop" ] || fail "Steps 沒有整句：$STEP_UNSLOP"
+[ "$(cat "$FX/step-unslop")" -gt "$(cat "$FX/step-write")" ] || fail "unslop 步要排在寫檔之後"
+for k in 'FEEL conditions and their literals' '`path:line`' 'D numbers' 'status label' 'not the bold-label tell of unslop rule 16' 'Then print the path and the number of features'; do assert_fixed "$k" "$STEPS"; done
 
 # --- 寫法指向既有 technical-writing，不帶副本 ---
 assert_fixed '../technical-writing/SKILL.md' "$SK"
@@ -103,7 +140,8 @@ $BIZ_FEAT" "範本順序：範圍行、頂端業務說明、功能 1、功能的
 BIZ="$FX/business"
 section "The business summary" > "$BIZ"
 [ -s "$BIZ" ] || fail "section missing: The business summary"
-assert_eq "$(grep '^## ' "$SK" | grep -A1 -x '## The business summary' | tail -1)" '## The three parts of a feature'
+assert_eq "$(grep '^## ' "$SK" | grep -A1 -x '## The business summary' | tail -1)" '## The glossary'
+assert_eq "$(grep '^## ' "$SK" | grep -A1 -x '## The glossary' | tail -1)" '## The three parts of a feature'
 for k in '3 to 5 sentences' '2 to 4 sentences' 'a concrete example' '誰做什麼' '系統怎麼判斷' '對方看到什麼' \
   'No function names, file paths, or FEEL' 'only from the code in the diff range' '使用者看不到差別'; do
   assert_fixed "$k" "$BIZ"
@@ -111,7 +149,7 @@ done
 assert_not_fixed '搬移' "$BIZ"
 # 業務段要等三部分寫完才寫：先寫的話寫出來的是預期，不是條件表上的條件
 STEP4='4. For each feature, write the three parts below.'
-STEP6="7. Once every feature's three parts are written and its ⚠ marks sorted, write the business sections last: each feature's section, then the summary at the top."
+STEP6="7. Once every feature's three parts are written and its ⚠ marks sorted, write the business sections last: each feature's section, then the glossary, then the summary at the top."
 grep -nF -- "$STEP4" "$STEPS" | cut -d: -f1 > "$FX/step4"; grep -nF -- "$STEP6" "$STEPS" | cut -d: -f1 > "$FX/step6"
 [ -s "$FX/step4" ] || fail "Steps 沒有整句：$STEP4"
 [ -s "$FX/step6" ] || fail "Steps 沒有整句：$STEP6"
