@@ -112,13 +112,16 @@ for how in card repo; do
   [ "$first_start" -lt "$first_prompt" ] || fail "${how}：答案要在 relaunch 之後才送：$(cat "$OPSX_FAKE_LOG")"
 done
 
-# --- interactive 派出的 claude 卡：settings 不寫 MCP allow，重開 pane 換不到工具，不 relaunch ---
-for how in card repo; do
-  fresh g1 "$READ"; entry claude interactive
-  out="$(opsx answer c --gate g1 --grant "$how" 允許 2>&1)"; assert_eq "$?" 0 "interactive ${how}: $out"
-  assert_eq "$(starts)" 0 "interactive 卡（${how}）不 relaunch"
-  assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
-done
+# --- interactive 派出的 claude 卡：settings 不寫 MCP allow。卡層拒絕不改檔（D16）；repo 層照寫、不 relaunch ---
+fresh g1 "$READ"; entry claude interactive; cp "$C/gates.md" "$FX/before.md"
+out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; [ $? -ne 0 ] || fail "interactive 卡的卡層 MCP 授權要拒絕: $out"
+case "$out" in *interactive*"--grant repo"*) ;; *) fail "訊息要說 interactive 讀不到、改用 --grant repo: $out" ;; esac
+assert_eq "$(card_grants)" MISSING "interactive 卡被拒時受保護位置不該寫"
+cmp -s "$C/gates.md" "$FX/before.md" || fail "interactive 卡被拒時 gates.md 不該變"
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "interactive repo: $out"
+assert_eq "$(repo_val "$READ")" True "interactive 卡的 repo 層照寫"
+assert_eq "$(starts)" 0 "interactive 卡（repo）不 relaunch"
+assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
 
 # --- relaunch 被拒（pane 還在 working）：授權照寫、記待 relaunch、答案照送並說 drive 會 relaunch，answer 以 0 退出 ---
 pending() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["opsx-workflow/c"].get("relaunch_pending") or "NONE")' "$J"; }
@@ -181,11 +184,11 @@ case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要點名卡層�
 printf '{}' > "$PD/authz.json"
 # 代管的 pane（feature session、fan-out）：herdr 名是 f 的成員卡，卡層 MCP 授權都進這個 pane 的 allow；別的 pane 的卡不進
 printf '[repos."opsx-workflow"]\npush = true\n' > "$GT"
-printf '{"opsx-workflow/@f":{"mode":"autopilot","agent":"claude"},"opsx-workflow/m":{"via":"@f","herdr_name":"f","mode":"autopilot"},"opsx-workflow/x":{"via":"@f","herdr_name":"f","mode":"stopped"},"opsx-workflow/n":{"via":"@g","herdr_name":"g","mode":"autopilot"}}' > "$J"
-printf '{"opsx-workflow/m":{"grants":["%s"]},"opsx-workflow/x":{"grants":["mcp__x__stopped"]},"opsx-workflow/n":{"grants":["%s"]}}' "$READ" "$QUERY" > "$PD/authz.json"
+printf '{"opsx-workflow/@f":{"mode":"autopilot","agent":"claude"},"opsx-workflow/m":{"via":"@f","herdr_name":"f","mode":"autopilot"},"opsx-workflow/x":{"via":"@f","herdr_name":"f","mode":"stopped"},"opsx-workflow/r":{"via":"@f","herdr_name":"f","mode":"autopilot","released_at":"2026-12-07T10:00:00+08:00"},"opsx-workflow/n":{"via":"@g","herdr_name":"g","mode":"autopilot"}}' > "$J"
+printf '{"opsx-workflow/m":{"grants":["%s"]},"opsx-workflow/x":{"grants":["mcp__x__stopped"]},"opsx-workflow/r":{"grants":["mcp__x__released"]},"opsx-workflow/n":{"grants":["%s"]}}' "$READ" "$QUERY" > "$PD/authz.json"
 SF="$SD/settings/opsx-workflow-f-autopilot.json"
 write_settings "$SF" opsx-workflow "$R/openspec" autopilot f || fail "代管 pane 的 settings 寫不出來"
-assert_eq "$(allow_of "$SF")" "[\"$READ\"]" "成員卡的卡層 MCP 授權進代管 pane 的 allow，停掉的與別的 pane 的不進"
+assert_eq "$(allow_of "$SF")" "[\"$READ\"]" "成員卡的卡層 MCP 授權進代管 pane 的 allow，停掉的、已放掉的（D19）與別的 pane 的不進"
 printf '{}' > "$J"; printf '{}' > "$PD/authz.json"
 # MCP 鍵值不是布林（D10）：報錯並點名鍵與值；false 照舊略過
 printf '[repos."opsx-workflow"]\n%s = "true"\n' "$READ" > "$GT"

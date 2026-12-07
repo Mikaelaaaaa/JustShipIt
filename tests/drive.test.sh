@@ -17,7 +17,9 @@ if [ "\$1" = coordinate ]; then
   OPSX_FAKE_LOG="$KL" exec bash "$FAKES/opsx" "\$@"
 fi
 if [ "\$1" = relaunch ]; then
-  printf 'opsx %s drive_pid=%s\n' "\$*" "\$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("drive_pid"))' "$OPSX_STATE_DIR/dispatch.json")" >> "$KL"; exit 0
+  printf 'opsx %s drive_pid=%s\n' "\$*" "\$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("drive_pid"))' "$OPSX_STATE_DIR/dispatch.json")" >> "$KL"
+  [ -z "\${OPSX_TEST_RELAUNCH_FAIL:-}" ] || { printf '%s\n' "\$OPSX_TEST_RELAUNCH_FAIL" >&2; exit 1; }
+  exit 0
 fi
 exec bash "$OPSX_ROOT/bin/opsx" "\$@"
 EOF
@@ -596,6 +598,17 @@ out="$(OPSX_DRIVE_MAX=3 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "待 r
 assert_grep "^opsx relaunch retry-backoff --repo .* drive_pid=None$" "$KL"
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
 assert_eq "$(head -1 "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "relaunch 前先等 pane 閒下來"
+# relaunch 失敗（D20）：清掉 relaunch_pending，gates.md 多一個 open 的 decision gate，帶錯誤原文與 relaunch 指令
+reset_apply; : > "$KL"; rm -f "$C/gates.md"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"relaunch_pending":"2026-12-07T17:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(OPSX_TEST_RELAUNCH_FAIL="relaunch: 找不到 pane 的 agent" OPSX_DRIVE_MAX=3 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "relaunch 失敗: $out"
+assert_eq "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("relaunch_pending") or "NONE")' "$OPSX_STATE_DIR/dispatch.json")" NONE "relaunch 失敗要清掉 relaunch_pending"
+assert_grep '^## relaunch-failed' "$C/gates.md"
+assert_grep '^type: decision$' "$C/gates.md"
+assert_grep '^status: open$' "$C/gates.md"
+assert_grep '找不到 pane 的 agent' "$C/gates.md"
+assert_grep "opsx relaunch retry-backoff --repo $R" "$C/gates.md"
+rm -f "$C/gates.md"
 
 # --bg：在背景起 drive 就回傳（coordinate 補 drive 用），drive 的輸出附加寫進 drive-<repo>-<slug>.log
 mkdir -p "$R/openspec/changes/bg-card"

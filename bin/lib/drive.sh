@@ -58,11 +58,19 @@ opsx_drive() {
       DRIVE_ENDED="卡目錄不在"; return 0
     fi
     # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
-    # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive，失敗時協調者照沒 drive 補一支，下一支再試
+    # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive。
+    # 失敗時重試多半撞同一個錯，所以清掉記號、寫 gate 交人看
     if drive_relaunch_pending "$repo" "$slug"; then
       drive_unregister "$repo/$slug"
       say "drive: $slug 有待 relaunch（准了 MCP 工具），pane 閒下來了，跑 opsx relaunch"
-      opsx relaunch "$slug" --repo "$top" || say "drive: $slug 的 relaunch 失敗，留著 relaunch_pending 等下一支 drive"
+      local relaunch_out
+      if relaunch_out="$(opsx relaunch "$slug" --repo "$top" 2>&1)"; then
+        [ -z "$relaunch_out" ] || say "$relaunch_out"
+      else
+        drive_clear_pending "$repo/$slug"
+        write_relaunch_gate "$d" "$slug" "$top" "$relaunch_out"
+        say "drive: $slug 的 relaunch 失敗，寫了 gate 等人：$relaunch_out"
+      fi
       return 0
     fi
     if [ "$(st_open_gates "$d")" -gt 0 ]; then
@@ -361,6 +369,31 @@ def put(d):
         card["drive_pid"] = None
         if os.environ["OPSX_ENDED"]:
             card["drive_ended"] = os.environ["OPSX_ENDED"]
+jsonfile.update(sys.argv[1], put)
+PY
+}
+# needs: run 不加 by: coordinator：失敗原因要人看過才知道怎麼修，修好才跑得動那行指令
+write_relaunch_gate() { # <card dir> <slug> <top> <relaunch 的輸出>
+  local d="$1" slug="$2" top="$3" err="$4" n
+  n=$(( $(grep -cE '^## relaunch-failed-[0-9]+$' "$d/gates.md" 2>/dev/null || true) + 1 ))
+  {
+    printf '\n## relaunch-failed-%s\n' "$n"
+    printf 'type: decision\nneeds: run\nstatus: open\n'
+    printf '問題: 准了 MCP 工具後 drive 補做 relaunch 失敗，pane 讀不到新的 allow，叫不到那支工具。修好原因後跑建議的指令，再回這題\n'
+    printf '選項: 已修好並跑了 relaunch (Recommended)\n'
+    printf '建議: opsx relaunch %s --repo %s\n' "$slug" "$top"
+    printf '證據: relaunch 的輸出：%s\n' "$(printf '%s' "$err" | tr '\n' ' ')"
+    printf '預設: pane 照舊沒有那支工具，drive 不再自己重試\n'
+  } >> "$d/gates.md"
+}
+drive_clear_pending() { # <repo/slug>
+  OPSX_KEY="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+def put(d):
+    card = d.get(os.environ["OPSX_KEY"])
+    if card is not None:
+        card.pop("relaunch_pending", None)
 jsonfile.update(sys.argv[1], put)
 PY
 }

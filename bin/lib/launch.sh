@@ -100,9 +100,9 @@ card_grants=card.get("grants",[])+card.get("once",[])
 # 值只收布林：手改成 "true" 或 1 時默默略過會讓人以為准了，"false" 照真假值看又會算准
 for k,v in g.items():
     if k.startswith(mcpgrant.PREFIX) and not isinstance(v,bool): raise SystemExit(f"grants.toml [repos.\"{repo}\"]: MCP 鍵「{k}」的值要是 true 或 false，拿到 {v!r}")
-# 代管的 pane（feature session、fan-out）herdr 名是根卡的名字，卡層授權卻記在各成員卡名下：herdr 名相同、沒停的成員都算這個 pane 的
+# 代管的 pane（feature session、fan-out）herdr 名是根卡的名字，卡層授權卻記在各成員卡名下：herdr 名相同、沒停也沒放掉的成員都算這個 pane 的
 name=os.environ["OPSX_NAME"]; az=authz.load(sd)
-served=[k for k,v in jsonfile.load(os.path.join(sd,"dispatch.json")).items() if k.startswith(repo+"/") and v.get("mode")!="stopped" and (v.get("herdr_name") or k.split("/",1)[1])==name]
+served=[k for k,v in jsonfile.load(os.path.join(sd,"dispatch.json")).items() if k.startswith(repo+"/") and v.get("mode")!="stopped" and not v.get("released_at") and (v.get("herdr_name") or k.split("/",1)[1])==name]
 mcp=[k for k,v in g.items() if k.startswith(mcpgrant.PREFIX) and v is True]+[a for k in dict.fromkeys([f"{repo}/{name}",*served]) for a in az.get(k,{}).get("grants",[]) if a.startswith(mcpgrant.PREFIX)]
 for t in mcp:
     if not mcpgrant.TOOL.fullmatch(t): raise SystemExit(f"{repo}/{os.environ['OPSX_NAME']}: MCP 授權「{t}」不是完整工具名 mcp__<server>__<tool>（grants.toml 或受保護位置的 grants），先改掉再派")

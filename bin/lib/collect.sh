@@ -390,8 +390,8 @@ def waiting_of(card, gates, agent_status):
                 mcp = None
             if g.get("action") in grantactions.ACTIONS:
                 opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"]
-            elif mcp and (card["agent"] == "codex" or card["mode"] == "interactive"):
-                # codex 讀不到卡層 MCP 授權，answer 一定拒絕「這張卡」；interactive 的 settings 不寫 MCP allow，按了照樣跳框
+            elif mcp and (card["agent"] in (None, "codex") or card["mode"] == "interactive"):
+                # 沒派出與 codex 卡 answer 一定拒絕「這張卡」；interactive 的 settings 不寫 MCP allow，answer 也拒絕
                 opts = ["這個 repo 永遠", "拒絕"]
             elif mcp:
                 opts = ["這張卡", "這個 repo 永遠", "拒絕"]
@@ -458,8 +458,6 @@ DEFERRED = "使用者往後排"
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
 def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
-    # answer 准了 MCP 工具但 pane 還在工作，drive 要等它閒下來才 relaunch
-    if card["relaunch_pending"]: return "等 relaunch"
     if agent_status in ("working", None): return None
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
@@ -484,9 +482,10 @@ def live_entry(key):
     return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
 
 def agent_of(key):
-    """派給哪種 agent；released 的條目照算，answer 判派出時也不看 released_at。沒條目或已停是 None"""
+    """派給哪種 agent；released 的條目照算，answer 判派出時也不看 released_at。沒條目或已停是 None，沒記 agent 的舊條目是 claude（同 coordinate）"""
     e = dispatch.get(key)
-    return None if not e or e.get("mode") == "stopped" else e.get("agent")
+    if not e or e.get("mode") == "stopped": return None
+    return e["agent"] if "agent" in e else "claude"
 
 def human_stopped(key):
     """條目是人停的：opsx stop 預設記 stopped_by human，coordinate 自己停的記 coordinate。
@@ -551,6 +550,8 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     # 人停就是往後排：有 open gate 也不進待處理，gate 照樣列在 open_gates，重新派時還在
     elif human_stopped(key): section, hold = "等待中", DEFERRED
     elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
+    # 准了 MCP 而 pane 還沒 relaunch：哪個階段都一樣在等 drive
+    elif c["relaunch_pending"]: section, hold = "等待中", "等 relaunch"
     # apply 之前的卡大多做到 propose 就停，herdr 讀不到時當成沒在動，不把進行中算多
     # blocked 是 pane 停在終端機提示上、仍佔著 pane，跟 working 一起算
     elif (disp or waiting) and c["stage"] in PRE_APPLY: section = "進行中" if agent_status in ("working", "blocked") else "待指派"

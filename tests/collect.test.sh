@@ -627,6 +627,10 @@ gcard t-mcpbad  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs\nstat
 gcard t-mcpcx   '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: codex 卡讀規格\n'
 gcard t-mcpia   '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: interactive 卡讀規格\n'
 gcard t-mcprel  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: released 的 codex 卡讀規格\n'
+gcard t-mcpnone '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: 沒派出的卡讀規格\n'
+gcard t-mcpstop '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: stopped 的卡讀規格\n'
+gcard t-mcpold  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: 條目沒記 agent 的卡讀規格\n'
+gcard t-pushnone '## g1\ntype: approval\naction: push\nstatus: open\n問題: 沒派出的卡 push\n'
 gcard t-zh-dec  '## g1\ntype: 等待決定\nstatus: open\n問題: 哪個？\n選項: A | B (Recommended)\n'
 gcard t-zh-auth '## g1\ntype:  等待授權 \naction: push\nstatus: open\n問題: push？\n'
 gcard t-notype  '## g1\nstatus: open\n問題: 沒寫 type\n建議: 照做\n'
@@ -655,7 +659,7 @@ gcard sp-quote "$SPLIT_Q"'證據: 上一輪寫了\n- main change x\n- main chang
 gcard t-optnum '## g1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 逐項\n1 刪除分支\n1. 刪除分支\n1) 刪除分支\n1、刪除分支\nA. 刪除分支\n- 刪除分支\n'
 # 邏輯表 ⚠ gate：`選項:` 底下以題號開頭的逐項選項行進 waiting.items，讓 gaterule 比對被選那一項
 gcard t-lmap '## logic-map-undecided-r1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 1A 2A (Recommended) | 逐項另選\n1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留\n2 D5 文案：A 照舊 (Recommended) | B 改短\n建議: 1A 2A\n'
-printf '{"r6/t-mcp":{"pane":"w1:p8","mode":"autopilot","agent":"claude"},"r6/t-mcpcx":{"pane":"w1:p9","mode":"autopilot","agent":"codex"},"r6/t-mcpia":{"pane":"w1:p10","mode":"interactive","agent":"claude"},"r6/t-mcprel":{"pane":"w1:p11","mode":"autopilot","agent":"codex","released_at":"2026-12-01T10:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf '{"r6/t-mcp":{"pane":"w1:p8","mode":"autopilot","agent":"claude"},"r6/t-mcpcx":{"pane":"w1:p9","mode":"autopilot","agent":"codex"},"r6/t-mcpia":{"pane":"w1:p10","mode":"interactive","agent":"claude"},"r6/t-mcprel":{"pane":"w1:p11","mode":"autopilot","agent":"codex","released_at":"2026-12-01T10:00:00+08:00"},"r6/t-mcpstop":{"pane":"w1:p12","mode":"stopped","stopped_mode":"autopilot","agent":"claude"},"r6/t-mcpold":{"pane":"w1:p13","mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
 J="$(opsx collect --root "$R7")"; assert_eq "$?" 0 "gate-type collect rc"
 assert_eq "$(q "$(card "$J" r6 t-lmap)" waiting.items)" '["1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留", "2 D5 文案：A 照舊 (Recommended) | B 改短"]' "邏輯表 gate 的逐項選項進 waiting.items"
 assert_eq "$(q "$(card "$J" r6 t-plain)" waiting.items)" '[]' "一般 gate 沒有逐項選項"
@@ -684,6 +688,11 @@ assert_eq "$(w t-mcpcx options)" '["這個 repo 永遠", "拒絕"]' "codex 卡�
 # interactive 的 settings 不寫 MCP allow（D13）；released 的 codex 卡 answer 仍認得是 codex（D14）
 assert_eq "$(w t-mcpia options)" '["這個 repo 永遠", "拒絕"]' "interactive 卡的 MCP gate 不給這張卡"
 assert_eq "$(w t-mcprel options)" '["這個 repo 永遠", "拒絕"]' "released 的 codex 卡的 MCP gate 不給這張卡"
+# 沒派出或已 stopped 的卡，answer 的「這張卡」一定回沒派出（D15）；Bash 動作照舊；條目沒記 agent 的舊條目當 claude
+assert_eq "$(w t-mcpnone options)" '["這個 repo 永遠", "拒絕"]' "沒派出的卡的 MCP gate 不給這張卡"
+assert_eq "$(w t-mcpstop options)" '["這個 repo 永遠", "拒絕"]' "stopped 的卡的 MCP gate 不給這張卡"
+assert_eq "$(w t-mcpold options)" '["這張卡", "這個 repo 永遠", "拒絕"]' "條目沒記 agent 的卡照 claude 給三個"
+assert_eq "$(w t-pushnone options)" '["這次", "這張卡", "這個 repo 永遠", "拒絕"]' "沒派出的卡的 Bash 動作 gate 照舊"
 assert_eq "$(w t-zh-dec type)" 等待決定; assert_eq "$(w t-zh-dec options)" '["A", "B"]'
 assert_eq "$(w t-zh-auth type)" 等待授權 "值前後有空白"
 assert_eq "$(w t-notype type)" "type 不明" "沒寫 type 不再當決定"
@@ -1205,7 +1214,9 @@ hc h-park-old "$(open_gate 'waits-on: b
 printf '{"_parked":{"w/h-park-old":{"at":"2026-11-30T10:00:00+08:00","gate":"g1"}}}' > "$SH/coordinator-memo.json"
 # h-pend：准了 MCP 但 relaunch 被拒，dispatch 條目記著待 relaunch（mcp-grant D11），pane 在工作也算等待中
 hc h-pend >/dev/null
-printf '{"w/h-pend":{"pane":"h5","mode":"autopilot","relaunch_pending":"2026-12-07T17:00:00+08:00"},"w/h-defer":{"pane":"h8","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-norec":{"pane":"h9","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-old":{"pane":"h10","mode":"stopped"},"w/h-park-old":{"pane":"h12","mode":"stopped"},"w/h-coord":{"pane":"h11","mode":"stopped","stopped_mode":"autopilot","stopped_by":"coordinate"},"w/h-take":{"pane":"h1","mode":"autopilot"},"w/h-late":{"pane":"h2","mode":"autopilot"},"w/h-again":{"pane":"h3","mode":"autopilot"},"w/h-none":{"pane":"h4","mode":"autopilot"},"w/h-work":{"pane":"h5","mode":"autopilot"},"w/h-bare":{"pane":"h6","mode":"autopilot"},"w/h-bad":{"pane":"h7","mode":"autopilot"}}' > "$SH/dispatch.json"
+# h-pend-pre：沒有 tasks.md 的前段階段卡也一樣（D21）
+mkcard w h-pend-pre >/dev/null
+printf '{"w/h-pend":{"pane":"h5","mode":"autopilot","relaunch_pending":"2026-12-07T17:00:00+08:00"},"w/h-pend-pre":{"pane":"h5","mode":"autopilot","relaunch_pending":"2026-12-07T17:00:00+08:00"},"w/h-defer":{"pane":"h8","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-norec":{"pane":"h9","mode":"stopped","stopped_mode":"autopilot","stopped_by":"human"},"w/h-defer-old":{"pane":"h10","mode":"stopped"},"w/h-park-old":{"pane":"h12","mode":"stopped"},"w/h-coord":{"pane":"h11","mode":"stopped","stopped_mode":"autopilot","stopped_by":"coordinate"},"w/h-take":{"pane":"h1","mode":"autopilot"},"w/h-late":{"pane":"h2","mode":"autopilot"},"w/h-again":{"pane":"h3","mode":"autopilot"},"w/h-none":{"pane":"h4","mode":"autopilot"},"w/h-work":{"pane":"h5","mode":"autopilot"},"w/h-bare":{"pane":"h6","mode":"autopilot"},"w/h-bad":{"pane":"h7","mode":"autopilot"}}' > "$SH/dispatch.json"
 printf '{"id":"cli:agent:list","result":{"agents":[%s,%s,%s,%s,%s,%s,%s],"type":"agent_list"}}' \
   "$(agent6 h1 idle /x)" "$(agent6 h2 idle /x)" "$(agent6 h3 done /x)" "$(agent6 h4 idle /x)" "$(agent6 h5 working /x)" "$(agent6 h6 idle /x)" "$(agent6 h7 idle /x)" > "$FX/agents-hold.json"
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-hold.json" opsx collect --root "$RH" --state "$SH")"; assert_eq "$?" 0 "hold collect rc: $J"
@@ -1216,6 +1227,8 @@ assert_eq "$(hold h-again)" "等待中 等協調者" "停住時間比回答新"
 assert_eq "$(hold h-none)" "等待中 等協調者" "沒有 gate"
 assert_eq "$(hold h-work)" "進行中 null" "working 的卡不在等待中"
 assert_eq "$(hold h-pend)" "等待中 等 relaunch" "待 relaunch 的卡在等待中"
+assert_eq "$(q "$(card "$J" w h-pend-pre)" stage)" explore "h-pend-pre 是前段階段的卡"
+assert_eq "$(hold h-pend-pre)" "等待中 等 relaunch" "前段階段待 relaunch 的卡也在等待中"
 assert_eq "$(hold h-bad)" "等待中 等協調者" "answered_at 壞掉不算回答"
 assert_eq "$(hold h-defer)" "等待中 使用者往後排" "人停、有建議的 decision"
 assert_eq "$(hold h-defer-norec)" "等待中 使用者往後排" "人停、沒建議的 decision 也不在待處理"

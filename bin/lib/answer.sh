@@ -143,6 +143,8 @@ elif grant == "card":
         fail("answer: 「這張卡」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）；用 --grant repo 或不帶 --grant" % key)
     if mcp and agent == "codex":
         fail("answer: %s 是 codex 派出的，codex 讀不到 MCP 授權（只有 claude pane 的 settings 會帶）；用 --grant repo 給之後派的 claude pane" % key)
+    if mcp and dispatch[key].get("mode") == "interactive":
+        fail("answer: %s 是 interactive 派出的，interactive pane 的 settings 不寫 MCP allow，卡層授權讀不到；用 --grant repo" % key)
     authz.update(sd, add_card_grant)
 elif grant == "this":
     # 「這次」也要留痕，不然 agent 重試還是被 deny：寫進 once，閘門用掉就刪
