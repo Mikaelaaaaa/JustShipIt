@@ -42,7 +42,7 @@ assert.ok(sessionLine({...SESSION, current: null}).endsWith('已合併'), '全�
 assert.strictEqual(sessionLine({...SESSION, current: {slug: 'bt', stage: null}}),
   'fb · 主 change 1/2 · 子 change 5/7 · bt', '目前站沒有 stage 就只寫 slug');
 
-// Scenario 卡片行開頭的文字（card-feature-line specs/board-plugin）：預期字串跟 herdr-board/tests/test_tui.py 的 test_card_line_starts_with_feature 同一組
+// Scenario 卡片行開頭的文字（card-feature-line specs/board-plugin）：預期字串跟 herdr-board/tests/test_tui.py 的 test_card_line_starts_with_slug_ends_with_feature 的行尾摘要同一組
 const feat = (feature, md, mt, sd, st, current) => ({feature: {feature, main_done: md, main_total: mt, sub_done: sd, sub_total: st, current}});
 const text = h => h.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&');
 for (const [c, want] of [

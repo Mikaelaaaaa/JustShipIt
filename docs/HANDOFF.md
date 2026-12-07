@@ -58,7 +58,7 @@ opsx 的看板：herdr plugin（薄）+ 本機網頁，五個頁面（看板 / �
 - 整頁原型（假資料跑完整狀態機，欄位對到資料來源）：https://claude.ai/artifact/84HppzEmh6Tiu5ijNgiUxv
 - 已有的後端：bin/opsx（dispatch / drive / stop / status）、bin/lib/stage.sh（Router 表）、hooks/
 - 要補的：herdr-board/collect.sh（掃 ~/code/*/openspec/ + dispatch.json + status.json + herdr agent list + glab）、
-  herdr-board/sync/{gitlab,github,obsidian,customer,shortcut}.sh（launchd 每日）、`opsx answer <slug> …`（回 gate：herdr agent prompt + decisions.tsv + gates.md status）、
+  herdr-board/sync/{gitlab,github,obsidian,shortcut}.sh、herdr-board/sync/api.py（launchd 每日）、`opsx answer <slug> …`（回 gate：herdr agent prompt + decisions.tsv + gates.md status）、
   herdr plugin manifest（action open-board）+ 本機 server + 網頁（mission-control 設計系統，照原型）
 ```
 

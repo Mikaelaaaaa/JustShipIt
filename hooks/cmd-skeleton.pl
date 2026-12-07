@@ -16,10 +16,19 @@ use constant MAX_DEPTH => 3;
 use constant MAX_BYTES => 32768;
 my $SQ = "'";
 my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+)$/;
-# The word being built is a directory the commit gate reads (after cd or pushd, or the value of git -C, --git-dir,
+# The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
-my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|pushd)(?:\s+-[PLe@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
+my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|chdir|pushd)(?:\s+-[PLeqs@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
 my $EXECUTOR = qr/\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b/;
+# --subshells: the executed parts of strings and heredoc bodies stay wrapped as $(…) instead of being spread out as
+# outer segments, so a cd inside them is not read as a cd of the outer shell (hooks/security-guard.sh, git targets).
+die "cmd-skeleton.pl: the only option is --subshells, got: @ARGV\n" if @ARGV > 1 || (@ARGV && $ARGV[0] ne '--subshells');
+my $SUBSHELLS = @ARGV == 1;
+
+sub inline {
+    my ($s) = @_;
+    return $SUBSHELLS ? "\$($s)" : " ; $s ; ";
+}
 
 # 雙引號字串或沒加引號的 heredoc 本體內真的會執行的部分：$(…) 與反引號
 sub substitutions {
@@ -50,10 +59,10 @@ sub substitutions {
 # 一段 heredoc 換成什麼：本體餵給直譯器就整段保留，否則移除；沒加引號的 delimiter 要把本體內的 $(…) 留下
 sub heredoc {
     my ($lead, $prefix, $opener, $quote, $body, $depth) = @_;
-    my $out = "$lead$prefix$opener\n";
-    return $out . "$body\n" if "$prefix$opener" =~ $EXECUTOR;
-    $out .= " ; " . skeleton($_, $depth + 1) . " ; " for $quote eq '' ? substitutions($body) : ();
-    return $out;
+    return "$lead$prefix$opener\n$body\n" if "$prefix$opener" =~ $EXECUTOR;
+    my $subs = join '', map { inline(skeleton($_, $depth + 1)) } $quote eq '' ? substitutions($body) : ();
+    # with --subshells the $(…) goes on the opener line: alone on the next line it would be read as a command word
+    return $SUBSHELLS ? "$lead$prefix$opener $subs\n" : "$lead$prefix$opener\n$subs";
 }
 
 # 一次走過整串，回傳等長的字串：第 i 個字元是 '1' 表示 $s 的第 i 個位置在 shell 眼中是一般的指令文字，
@@ -132,13 +141,14 @@ sub line_index {
 }
 
 # The body of a heredoc whose opener line ends at $nl, and where the text after its end line starts; () when no
-# line closes it. The end line is the first line from $nl + 2 on that is the delimiter between blanks. Openers come
-# in order, so each delimiter keeps a pointer into its lines that only moves forward.
+# line closes it. The end line is the first line from $nl + 1 on that is the delimiter between blanks, so a line
+# right after the opener closes an empty body. Openers come in order, so each delimiter keeps a pointer into its
+# lines that only moves forward.
 sub heredoc_end {
     my ($s, $lines, $next, $delim, $nl) = @_;
     if ($delim =~ /\n/) {    # a quoted delimiter that spans lines cannot be found line by line
-        return () unless substr($s, $nl + 1) =~ /\A(.*?)\n[ \t]*\Q$delim\E[ \t]*(?:\n|\z)/s;
-        return ($1, $nl + 1 + $+[0]);
+        return () unless substr($s, $nl + 1) =~ /\A(?:(.*?)\n)??[ \t]*\Q$delim\E[ \t]*(?:\n|\z)/s;
+        return ($1 // '', $nl + 1 + $+[0]);
     }
     my $list = $lines->{ trim_blank($delim) } or return ();
     my $k = $next->{$delim} // 0;
@@ -146,14 +156,14 @@ sub heredoc_end {
         my $p = $list->[$k];
         my $e = index $s, "\n", $p;
         $e = length $s if $e < 0;
-        last if $p >= $nl + 2 && substr($s, $p, $e - $p) =~ /\A[ \t]*\Q$delim\E[ \t]*\z/;
+        last if $p >= $nl + 1 && substr($s, $p, $e - $p) =~ /\A[ \t]*\Q$delim\E[ \t]*\z/;
         $k++;
     }
     $next->{$delim} = $k;
     return () if $k >= @$list;
     my $p = $list->[$k];
     my $e = index $s, "\n", $p;
-    return (substr($s, $nl + 1, $p - $nl - 2), $e < 0 ? length $s : $e + 1);
+    return ($p == $nl + 1 ? '' : substr($s, $nl + 1, $p - $nl - 2), $e < 0 ? length $s : $e + 1);
 }
 
 # $(( 1<<2 )) 與 (( y = 1<<2 )) 的 << 是位移：同一行前面有程式碼位置、還沒閉合的 (( 就不是 heredoc。
@@ -255,7 +265,7 @@ sub skeleton {
             if ($end >= 0) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
                 if ($ansi) { $out .= "$SQ$body$SQ" }
-                elsif (substr($out, -80) =~ $RUNS_STRING) { $out .= " ; " . skeleton($body, $depth + 1) . " ; " }
+                elsif (substr($out, -80) =~ $RUNS_STRING) { $out .= inline(skeleton($body, $depth + 1)) }
                 else { $out .= $body =~ /^\S*$/ ? $body : "''" }
                 $i = $end + 1;
                 next;
@@ -269,12 +279,12 @@ sub skeleton {
                 my $body = substr $s, $i + 1, $end - $i - 1;
                 if (substr($out, -80) =~ $RUNS_STRING) {
                     (my $plain = $body) =~ s/\\(["\\\$`])/$1/g;
-                    $out .= " ; " . skeleton($plain, $depth + 1) . " ; ";
+                    $out .= inline(skeleton($plain, $depth + 1));
                 } elsif ($body =~ /^[^\s\\\$`]*$/) {
                     $out .= $body;
                 } else {
                     $out .= '""';
-                    $out .= " ; " . skeleton($_, $depth + 1) . " ; " for substitutions($body);
+                    $out .= inline(skeleton($_, $depth + 1)) for substitutions($body);
                 }
                 $i = $end + 1;
                 next;
