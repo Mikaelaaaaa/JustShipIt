@@ -58,8 +58,12 @@ case "$1 $2" in
     else printf '%s\n' "${OPSX_TEST_PANE_TEXT:-}"; fi ;;
   # 真格式（2026-11-11 在 pane 實跑）：herdr-samples/process-info-claude.json（caffeinate 排在 claude 前面）、process-info-shell.json（空 shell）。
   # OPSX_TEST_PROCESS_INFO 指到一個檔就印它，沒設印 claude 那份；OPSX_TEST_PROCESS_INFO_ERR 設了就回那個錯誤碼
+  # OPSX_TEST_PROCESS_INFO_DIR 指到一個目錄：--pane <id> 有 <id>.json 就印它，沒有就照上面。herdr-samples/process-info-board.json 是看板 pane（python3 herdr-board/tui.py）。
+  # OPSX_TEST_PROCESS_INFO_FAIL 設了就把它的值當 stderr 原文、非 0 結束（OPSX_TEST_PROCESS_INFO_ERR 其他測試在用，這個只給 open-pane）
   "pane process-info")
+    if [ -n "${OPSX_TEST_PROCESS_INFO_FAIL:-}" ]; then printf '%s\n' "$OPSX_TEST_PROCESS_INFO_FAIL" >&2; exit 1; fi
     [ -z "${OPSX_TEST_PROCESS_INFO_ERR:-}" ] || herdr_err "$OPSX_TEST_PROCESS_INFO_ERR" process_info
+    if [ -n "${OPSX_TEST_PROCESS_INFO_DIR:-}" ] && [ -f "$OPSX_TEST_PROCESS_INFO_DIR/${4:-}.json" ]; then cat "$OPSX_TEST_PROCESS_INFO_DIR/$4.json"; exit 0; fi
     cat "${OPSX_TEST_PROCESS_INFO:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/process-info-claude.json}" ;;
   # OPSX_TEST_ON_SEND_KEYS 設了就拿整串參數呼叫它（relaunch 測送 esc 那一刻的 dispatch.json）
   "pane send-keys") [ -n "${OPSX_TEST_ON_SEND_KEYS:-}" ] && bash "$OPSX_TEST_ON_SEND_KEYS" "$@"; echo '{"result":{"type":"ok"}}' ;;
