@@ -185,7 +185,7 @@ PY
   printf '%s\n' "$out"
 }
 
-# MR 全綠時卡還過不了的第一條（邏輯表舊、表裡有沒處理的沒經過決定項、report.md 有留給人決定的項）：collect 的「可以合併」也照這個判。
+# MR 全綠時卡還過不了的第一條（邏輯表舊或格式不對、Review Findings 有沒開卡的列、report.md 有留給人決定的項）：collect 的「可以合併」也照這個判。
 # stdin 是 mr_json 的輸出；MR 不是 ready、沒有擋的條件、JSON 讀不懂或沒有 python 時印空字串（Stop hook 不能以非 0 結束）
 mr_card_blocker() { # <card dir> <slug>
   OPSX_SLUG="$2" OPSX_DIR="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '
@@ -203,15 +203,7 @@ if os.path.isfile(map_path):
             map_text = f.read()
     except UnicodeDecodeError:
         map_text = None  # 寫到一半的表跟 collect 一樣當沒有表，回報表過期
-gates_path = os.path.join(d, "gates.md")
-gates_text = ""
-if os.path.isfile(gates_path):
-    try:
-        with open(gates_path, encoding="utf-8") as f:
-            gates_text = f.read()
-    except UnicodeDecodeError:
-        gates_text = ""  # 寫到一半的 gates.md 當沒有，標記都不算處理過，照樣推
-got = mergeready.card_blockers(os.environ["OPSX_SLUG"], report, map_text, gates_text, mr.get("head_sha"))
+got = mergeready.card_blockers(os.environ["OPSX_SLUG"], report, map_text, mr.get("head_sha"))
 print(got[0] if mr.get("state") == "ready" and got else "")' 2>/dev/null
 }
 

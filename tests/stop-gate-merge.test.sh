@@ -27,34 +27,42 @@ rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *late-item*) fail "tasks.md 已提到 id 不能再因併入擋：$out" ;; esac
 
-# 卡在 babysit 站、MR 全綠、邏輯表對得上，但表裡有沒標記的沒經過決定項：Stop hook 報的第一條是它
-# 驗收：openspec/changes/logic-map-undecided-gate/specs/board-collect/spec.md「opsx merge 與 Stop hook 擋同一條」
+# 卡在 babysit 站、MR 全綠、邏輯表對得上，但 Review Findings 有沒開卡的列：Stop hook 報的第一條是它
+# 驗收：specs/logic-map-merge-check「Review Findings 列擋合併」「舊格式邏輯表擋合併」（opsx merge 與 Stop hook 擋同一條）
 use_fakes glab; export OPSX_FAKE_LOG="$FX/glab.log" OPSX_TEST_GLAB_JSON="$FX/mr.json" OPSX_MR_CACHE_TTL=0
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n' > "$C/report.md"
 said() { sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core"; }
-printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷\n' > "$C/logic-map.md"
+FINDINGS='# PR Review｜x\n\n### Review Findings\n\n| ID | 功能 | 問題 | 影響 | 決定 |\n|---|---|---|---|---|\n| R01 | F01 D4 | 以後都照這個判斷。 | 管理員看不到。 | %s |\n'
+printf "$FINDINGS" '待決定' > "$C/logic-map.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
-assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "沒標記的項要是 Stop hook 的第一條 blocker"
-printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · gate logic-map-undecided-r3\n' > "$C/logic-map.md"
+assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "沒開卡的列要是 Stop hook 的第一條 blocker"
+printf "$FINDINGS" '待決定 · gate logic-map-undecided-r3' > "$C/logic-map.md"
 printf '## logic-map-undecided-r3\ntype: decision\nstatus: answered\nanswer: 1A\n' > "$C/gates.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "gate 答了還沒寫回，標記不算處理過"
 printf '寫回: 2026-11-23 · D10\n' >> "$C/gates.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
-assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "標記過、gate 已寫回的項不擋"
-# gates.md 寫到一半、結尾切在中文字中間：當沒有 gates.md，標記不算處理過，照樣推
+assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "gate 寫回了也擋（design D4，寫回後要重產）"
+# gates.md 寫到一半、結尾切在中文字中間：hook 照樣推，不吞掉
 printf '\xe4\xbd' >> "$C/gates.md"
 rm -rf "$STOP_STATE"; LC_ALL=en_US.UTF-8 sg >/dev/null
-assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "讀不了的 gates.md 當沒有 gates.md"
+assert_eq "$(said)" "babysit 做完，邏輯表有沒經過決定的項目沒處理" "讀不了的 gates.md 照樣推"
 rm -f "$C/gates.md"
+printf "$FINDINGS" '待決定 · 開卡 agent-20261207-1800' > "$C/logic-map.md"
+rm -rf "$STOP_STATE"; sg >/dev/null
+assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "決定欄行尾開卡的列不擋"
+# 舊格式（沒有 Review Findings）：推要重產
+printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 a-1\n' > "$C/logic-map.md"
+rm -rf "$STOP_STATE"; sg >/dev/null
+assert_eq "$(said)" "babysit 做完，邏輯表格式不對，要重產" "舊格式邏輯表要重產"
 # 表寫到一半、結尾切在中文字中間：跟 collect 一樣當沒有表，推表過期，不吞掉
-printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：\xe4\xbd' > "$C/logic-map.md"
+printf '# PR Review｜x\n\n### Review Findings\n\n| R01 | F01 D4 | 以後\xe4\xbd' > "$C/logic-map.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 做完，邏輯表不是 MR 最新 head" "讀不了的表當沒有表"
 
 # 全套行沒對到 MR head：babysit 站停手時推停住，不默默卡著（specs/babysit-full-suite「全套行沒對到 head 時 Stop hook 推停住」）
-printf '# 邏輯表\n' > "$C/logic-map.md"
+printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"
 SUITE_REPORT='# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n%s\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n'
 printf "$SUITE_REPORT" '全套：pass=140 fail=0 · 9f8e7d6' > "$C/report.md"
 rm -rf "$STOP_STATE"; sg >/dev/null

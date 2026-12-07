@@ -100,7 +100,19 @@ PY
 assert_fixed 'run the check of step 5c against `git rev-parse HEAD`' "$STEP4"
 assert_fixed 'run sub-steps 1–4 of `../review/SKILL.md` step 1b' "$STEP4"
 # 「push 前已對上不重產」：照 5c 的檢查，skip： 行與對到 HEAD 的表不重產
-assert_fixed 'when it would continue without spawning anything, still look for unmarked `沒經過決定` items' "$STEP4"
+assert_fixed 'when it would continue without spawning anything, still look for unhandled 「待決定」 rows' "$STEP4"
+# Review Findings 的列與決定欄（logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「處理過的項留行尾標記」）
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP4"
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
+for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
+# 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
+assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row (the rule `bin/lib/mergeready.py` applies), is not in the current format: rebuild it as below, even when the line names this head.' "$STEP"
+assert_not_fixed 'a table with a header row and a separator row' "$SK"
+# D16：重產出的要改列照 review 的 must fix 規則送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）
+assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$STEP4"
+assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
+# D20：表已是最新 head、不重產時，沒開卡的要改列也跑 must fix
+assert_fixed 'On that same map, a 「要改：違反 design Dn」 row without ` · 開卡 <slug>` runs the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on the existing map; when it sends the card to `/opsx-workflow:apply`, do not push' "$STEP4"
 # 「不看 auto-merge」
 assert_fixed 'whether or not the MR has auto-merge' "$STEP4"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP4"
@@ -191,4 +203,4 @@ assert_fixed 'If it is closed or locked (`CLOSED`, `closed` or `locked`), someon
 assert_not_fixed '`merged`, `closed` or `locked` opens a new MR' "$SK"
 # Scenario：表對上 HEAD、沒有未標記項；表對上 HEAD、有一條沒標記
 assert_fixed 'the way `../babysit/SKILL.md` step 1 does: with none, push; with one, run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 and, when it opens a gate, stop without pushing.' "$FX/s4"
-assert_fixed 'the same unmarked-item check as step 4 before it' "$STEP"
+assert_fixed 'the same unhandled-row check as step 4 before it' "$STEP"

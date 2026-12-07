@@ -1,38 +1,35 @@
 #!/usr/bin/env bash
-# 新格式的 ⚠ 項（第一行標籤加粗體標題、縮排子行、標記在第一行行尾）合併 gate 照舊認得
-# （specs/logic-map「⚠ 項的寫法」：新格式不破壞合併 gate、沒標記的新格式項照樣被擋）。
+# logic-map skill 寫出來的 Review Findings 列（五欄、決定欄在最後、標記加在決定欄行尾）合併判斷照樣認得
+# （specs/logic-map-merge-check「Review Findings 列擋合併」，主 change design D4）。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-python3 -I - "$OPSX_ROOT/bin/lib" <<'PY' || fail "新格式 ⚠ 項與合併 gate 的解析不符"
+python3 -I - "$OPSX_ROOT/bin/lib" <<'PY' || fail "Review Findings 列與合併判斷的解析不符"
 import sys
 sys.path.insert(0, sys.argv[1])
 import mergeready
 
-ITEM = (
-    "- 沒經過決定。D3。**分享卡片時，系統把公司區文件判斷成讀不到**{mark}\n"
-    "  - 情境：A、B 都是在職正式員工。A 把一張卡分享給 B。\n"
-    "  - 現在：系統沒查 B 是不是公司成員，判斷 B 讀不到來源文件。\n"
-    "  - 規格：沒寫。\n"
-    "  - 選項：A（建議）補查；B 維持現狀。\n"
-    "  - 位置：apps/web/server/lib/issue-share.ts:83\n"
+ROW = "| R01 | F01 D3 | 分享卡片時，系統把公司區文件判斷成讀不到。 | 在職正式員工 B 收到 A 分享的卡片，打開卻看不到來源文件。 | 待決定{mark} |\n"
+MAP = (
+    "# PR Review｜分享卡片（feat/share/me）\n\n範圍：`origin/main...HEAD` · 讀的檔：1 個 · 功能：1 個\n\n"
+    "## PR Overview\n\n說明。\n\n| ID | 功能 | 主要變更 |\n|---|---|---|\n| F01 | 分享 | 卡片可以分享 |\n\n"
+    "### Review Findings\n\n| ID | 功能 | 問題 | 影響 | 決定 |\n|---|---|---|---|---|\n" + ROW +
+    "\n### Business Model\n\n| 業務維度 | 模型 |\n|---|---|\n| 誰讀得到 | 公司成員 |\n"
 )
-MAP = "# 邏輯表：x\n\n## 功能 1：分享\n\n### ⚠ 要看的地方\n" + ITEM + "\n## 功能 2：空\n\n### ⚠ 要看的地方\n- 無\n"
-GATES = "## logic-map-undecided-r1\ntype: decision\nstatus: open\n"
 bad = []
 
-got = mergeready.unhandled_map_items(MAP.format(mark=" · gate logic-map-undecided-r1"), GATES)
+got = mergeready.unhandled_map_items(MAP.format(mark=" · gate logic-map-undecided-r1"))
+if len(got) != 1:
+    bad.append("決定欄行尾是 gate 也要擋（design D4）：%r" % got)
+
+got = mergeready.unhandled_map_items(MAP.format(mark=" · 開卡 share-fix"))
 if got:
-    bad.append("行尾有 gate 標記且 gate 開著，卻被當成沒處理：%r" % got)
+    bad.append("決定欄行尾有開卡標記，卻被當成沒處理：%r" % got)
 
-got = mergeready.unhandled_map_items(MAP.format(mark=" · 開卡 share-fix"), "")
-if got:
-    bad.append("行尾有開卡標記，卻被當成沒處理：%r" % got)
+got = mergeready.unhandled_map_items(MAP.format(mark=""))
+if len(got) != 1 or not got[0].startswith("| R01 | F01 D3 |"):
+    bad.append("沒標記的列應該只回那一列，表頭、分隔列與其他表不算：%r" % got)
 
-got = mergeready.unhandled_map_items(MAP.format(mark=""), GATES)
-if len(got) != 1 or not got[0].startswith("- 沒經過決定。D3。**分享卡片時"):
-    bad.append("沒標記的項應該只回第一行，子行不算獨立的項：%r" % got)
-
-got = mergeready.unhandled_map_items(MAP.format(mark=" · gate logic-map-undecided-r2"), GATES)
+got = mergeready.unhandled_map_items(MAP.format(mark=" · gate logic-map-undecided-r2"))
 if len(got) != 1:
     bad.append("標記指向不存在的 gate 應該擋：%r" % got)
 

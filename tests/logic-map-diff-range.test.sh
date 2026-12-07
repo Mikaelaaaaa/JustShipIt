@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# opsx map-range <slug>：產表範圍排除 workplan 裡還沒合的依賴分支（遞移）；沒有未合依賴時照舊 <remote>/main...HEAD；
+# 算基準前 fetch 每個未合依賴；依賴分支在 remote 上找不到（fetch 失敗）時非零退出、stdout 空；
+# 合成有衝突時用 merge-tree 寫出的樹當基準，衝突檔留在範圍內。
+# 驗收：openspec/changes/logic-map-findings-format/specs/logic-map-diff-range/spec.md
+#   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「先 fetch 依賴的最新位置」
+#   「依賴順序不影響範圍」「合成失敗不退回」「依賴名稱在 workplan 找不到 PR 時產表失敗」「合成有衝突時衝突檔留在範圍」
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# 一個 bare repo 當 origin，工作 repo 的 main、dep、mid 都推上去；本分支 own 不推也行，範圍的 HEAD 端是本地
+ORIGIN="$FX/origin.git"; git init -q --bare "$ORIGIN"
+R="$(mk_repo work "$ORIGIN")"
+g() { git -C "$R" "$@"; }
+commit_file() { # commit_file <path> <content>
+  printf '%s\n' "$2" > "$R/$1"; g add "$1"; g commit -q -m "$1"
+}
+g branch -M main
+commit_file base.txt base
+g push -q origin main
+g switch -q -c feat/dep/m
+commit_file dep.txt dep
+g push -q origin feat/dep/m
+g switch -q -c feat/mid/m
+commit_file mid.txt mid
+g push -q origin feat/mid/m
+g switch -q -c feat/own/m
+commit_file own.txt own
+g fetch -q origin
+
+mkdir -p "$R/openspec/changes/own" "$R/openspec/changes/dep" "$R/openspec/changes/mid" "$R/openspec/changes/solo"
+write_wp() { # write_wp <own 的 depends-on> <dep 的 status> <mid 的 depends-on>
+  cat > "$R/openspec/workplan.yaml" <<EOF
+features:
+  - name: f
+    prs:
+      - name: dep
+        branch: feat/dep/m
+        status: $2
+        depends-on: []
+        changes:
+          - name: dep
+            status: pending
+      - name: mid
+        branch: feat/mid/m
+        status: pending
+        depends-on: [$3]
+        changes:
+          - name: mid
+            status: pending
+      - name: own
+        branch: feat/own/m
+        status: pending
+        depends-on: [$1]
+        changes:
+          - name: own
+            status: pending
+      - name: solo
+        branch: feat/solo/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: solo
+            status: pending
+EOF
+}
+files_in() { git -C "$R" diff --name-only "$1"; }
+
+# --- 有未合依賴時只含自己的改動（正例）：own → mid → dep，只寫 own 依賴 mid；mid 依賴 dep ---
+write_wp mid pending dep
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "map-range own：$(cat "$FX/err")"
+case "$out" in *..HEAD) ;; *) fail "範圍要是 <sha>..HEAD：$out" ;; esac
+case "$out" in *...HEAD) fail "有未合依賴時不能是三點範圍：$out" ;; esac
+assert_eq "$(cat "$FX/err")" "" "依賴分支 fetch 得到時 stderr 是空的"
+assert_eq "$(files_in "$out")" "own.txt" "遞移依賴 mid、dep 的檔都排除，只剩 own.txt"
+
+# --- dispatch worktree 的情況：workplan 在 --repo 給的主 checkout，HEAD 是目前目錄的 ---
+MAIN_CO="$FX/main-checkout"; mkdir -p "$MAIN_CO"
+cp -R "$R/openspec" "$MAIN_CO/openspec"
+out="$(cd "$R" && opsx map-range own --repo "$MAIN_CO" 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "map-range own --repo 主 checkout：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own.txt" "--repo 只換 workplan 的位置，範圍照目前目錄的 HEAD 算"
+
+# --- 只依賴 dep（未合）：mid 的程式不是依賴，留在表上 ---
+write_wp dep pending ""
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "map-range own（只依賴 dep）：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "mid.txt
+own.txt" "依賴分支外的改動不被排除"
+
+# --- 沒有未合依賴時範圍照舊（Scenario Outline）---
+write_wp "" pending ""
+assert_eq "$(cd "$R" && opsx map-range own)" "origin/main...HEAD" "沒有 depends-on"
+write_wp dep merged ""
+assert_eq "$(cd "$R" && opsx map-range own)" "origin/main...HEAD" "dep 的 PR merged"
+# 邊界：dep 的卡已歸檔，等同已合
+write_wp dep pending ""
+mkdir -p "$R/openspec/changes/archive/2026-12-01-dep"
+mv "$R/openspec/changes/dep" "$FX/dep-card-aside"
+assert_eq "$(cd "$R" && opsx map-range own)" "origin/main...HEAD" "dep 的卡已歸檔"
+mv "$FX/dep-card-aside" "$R/openspec/changes/dep"
+mv "$R/openspec/changes/archive" "$FX/archive-aside"
+
+# --- 被捨棄的依賴不排除（D19）：dep 歸檔且 outcome: declined，它的程式留在 own 的表上 ---
+mkdir -p "$R/openspec/changes/archive/2026-12-01-dep"
+printf 'schema: opsx\noutcome: declined\n' > "$R/openspec/changes/archive/2026-12-01-dep/.openspec.yaml"
+mv "$R/openspec/changes/dep" "$FX/dep-card-aside"
+write_wp dep pending ""
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴被捨棄時 map-range own：$(cat "$FX/err")"
+assert_eq "$out" "origin/main...HEAD" "被捨棄的依賴不排除，範圍照舊含它的程式"
+# 被捨棄的依賴底下還沒合的依賴照樣排除：own → mid（捨棄）→ dep（未合）
+mkdir -p "$R/openspec/changes/archive/2026-12-01-mid"
+printf 'schema: opsx\noutcome: declined\n' > "$R/openspec/changes/archive/2026-12-01-mid/.openspec.yaml"
+mv "$R/openspec/changes/mid" "$FX/mid-card-aside"
+mv "$FX/dep-card-aside" "$R/openspec/changes/dep"
+rm -r "$R/openspec/changes/archive/2026-12-01-dep"
+write_wp mid pending dep
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "own → mid（捨棄）→ dep（未合）：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "mid.txt
+own.txt" "被捨棄的 mid 留在表上，它底下未合的 dep 照樣排除"
+mv "$FX/mid-card-aside" "$R/openspec/changes/mid"
+mv "$R/openspec/changes/archive" "$FX/archive-aside-2"
+
+# --- 有 gitlab remote 時用 gitlab（pr step 1 的主要 remote 規則）---
+g remote add gitlab "$ORIGIN"
+g fetch -q gitlab
+write_wp "" pending ""
+assert_eq "$(cd "$R" && opsx map-range own)" "gitlab/main...HEAD" "有 gitlab remote 時用 gitlab"
+g remote remove gitlab
+
+# --- main 在依賴分出去後前進、own merge 過 main：合成要真的三方合併，main 新增的檔不算 own 的 ---
+g switch -q main
+commit_file m.txt m
+g push -q origin main
+g switch -q feat/own/m
+g fetch -q origin
+g merge -q --no-edit origin/main
+write_wp mid pending dep
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "main 前進後 map-range own：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own.txt" "main 新增的 m.txt 與依賴的檔都排除"
+
+# --- 依賴在遠端多了 commit、own 已經合進來，本機的遠端分支還停在舊位置：map-range 先 fetch，新 commit 不算 own 的 ---
+g switch -q feat/dep/m
+old_dep="$(g rev-parse HEAD)"
+commit_file dep2.txt dep2
+g push -q origin feat/dep/m
+g update-ref refs/remotes/origin/feat/dep/m "$old_dep"
+g switch -q feat/own/m
+g merge -q --no-edit feat/dep/m
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴在遠端前進後 map-range own：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own.txt" "依賴在遠端新增的 dep2.txt 不算 own 的改動"
+assert_eq "$(g rev-parse origin/feat/dep/m)" "$(g rev-parse feat/dep/m)" "map-range 把依賴的遠端分支 fetch 到最新"
+
+# --- remote 的 fetch refspec 只含 main：fetch 依賴時寫明 refspec，遠端分支照樣更新 ---
+g switch -q feat/dep/m
+old_dep="$(g rev-parse HEAD)"
+commit_file dep3.txt dep3
+g push -q origin feat/dep/m
+g update-ref refs/remotes/origin/feat/dep/m "$old_dep"
+g config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+g switch -q feat/own/m
+g merge -q --no-edit feat/dep/m
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "fetch refspec 只含 main 時 map-range own：$(cat "$FX/err")"
+assert_eq "$(g rev-parse origin/feat/dep/m)" "$(g rev-parse feat/dep/m)" "refspec 縮窄時依賴的遠端分支仍更新"
+assert_eq "$(files_in "$out")" "own.txt" "依賴在遠端新增的 dep3.txt 不算 own 的改動"
+g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+
+# --- 依賴名稱在 workplan 找不到 PR：產表失敗，訊息寫出名稱與要改 depends-on（D15）---
+write_wp ghost pending ""
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "依賴名稱找不到 PR 要非零退出"
+assert_eq "$out" "" "依賴名稱找不到 PR 時 stdout 要空"
+assert_grep "ghost" "$FX/err"
+assert_grep "depends-on" "$FX/err"
+
+# --- 合成失敗不退回（Scenario Outline，反例）---
+# 情況一：dep 的分支在 origin 上不存在
+write_wp dep pending ""
+git -C "$R" push -q origin --delete feat/dep/m
+g fetch -q --prune origin
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "依賴分支找不到要非零退出"
+assert_eq "$out" "" "失敗時 stdout 要空"
+assert_grep "找不到" "$FX/err"
+g push -q origin feat/dep/m
+g fetch -q origin
+
+# --- 合成有衝突時用 merge-tree 寫出的樹當基準，不失敗；衝突檔列進範圍（解衝突是這張卡做的事）---
+# 情況一：唯一的未合依賴跟 main 改同一行，own merge 了 main 並手解
+g switch -q main
+g switch -q -c feat/d1/m
+commit_file x.txt d1
+commit_file d1only.txt d1only
+g push -q origin feat/d1/m
+g switch -q main
+commit_file x.txt main
+g push -q origin main
+g switch -q -c feat/own2/m feat/d1/m
+commit_file own2.txt own2
+g fetch -q origin
+g merge -q --no-edit origin/main >/dev/null 2>&1
+printf 'resolved\n' > "$R/x.txt"; g add x.txt; g commit -q --no-edit
+mkdir -p "$R/openspec/changes/d1" "$R/openspec/changes/own2"
+cat > "$R/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: h
+    prs:
+      - name: d1
+        branch: feat/d1/m
+        status: pending
+        depends-on: []
+      - name: own2
+        branch: feat/own2/m
+        status: pending
+        depends-on: [d1]
+EOF
+out="$(cd "$R" && opsx map-range own2 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴跟 main 衝突、own2 已手解：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own2.txt
+x.txt" "衝突檔 x.txt 與自己的 own2.txt 在範圍內，依賴不衝突的 d1only.txt 與 main 的檔不在"
+
+# --- 依賴順序不影響範圍：d2 疊在 d1 上、merge 過 main 並解了 x.txt 的衝突；own3 疊在 d2 上 ---
+g switch -q -c feat/d2/m feat/d1/m
+g merge -q --no-edit origin/main >/dev/null 2>&1
+printf 'resolved-d2\n' > "$R/x.txt"; g add x.txt; g commit -q --no-edit
+commit_file d2only.txt d2only
+g push -q origin feat/d2/m
+g switch -q -c feat/own3/m
+commit_file own3.txt own3
+g fetch -q origin
+mkdir -p "$R/openspec/changes/d2" "$R/openspec/changes/own3"
+write_wp_d12() { # write_wp_d12 <own3 的 depends-on>
+  cat > "$R/openspec/workplan.yaml" <<EOF
+features:
+  - name: h
+    prs:
+      - name: d1
+        branch: feat/d1/m
+        status: pending
+        depends-on: []
+      - name: d2
+        branch: feat/d2/m
+        status: pending
+        depends-on: [d1]
+      - name: own3
+        branch: feat/own3/m
+        status: pending
+        depends-on: [$1]
+EOF
+}
+write_wp_d12 "d1, d2"
+out="$(cd "$R" && opsx map-range own3 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "depends-on [d1, d2]：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own3.txt" "祖先依賴排前面時，d2 解好的 x.txt 不算 own3 的"
+write_wp_d12 "d2, d1"
+out="$(cd "$R" && opsx map-range own3 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "depends-on [d2, d1]：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "own3.txt" "換順序範圍相同"
+
+# 情況二：兩個未合依賴改同一行，合成有衝突。own 分別 merge 了兩支改同一行的分支，衝突在 own 上手解過
+g switch -q main
+g switch -q -c feat/c1/m
+commit_file shared.txt c1
+g push -q origin feat/c1/m
+g switch -q main
+g switch -q -c feat/c2/m
+commit_file shared.txt c2
+commit_file c2only.txt c2only
+g push -q origin feat/c2/m
+g switch -q -c feat/both/m feat/c1/m
+g merge -q --no-edit feat/c2/m >/dev/null 2>&1
+printf 'resolved\n' > "$R/shared.txt"; g add shared.txt; g commit -q --no-edit
+g fetch -q origin
+mkdir -p "$R/openspec/changes/c1" "$R/openspec/changes/c2" "$R/openspec/changes/both"
+cat > "$R/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: g
+    prs:
+      - name: c1
+        branch: feat/c1/m
+        status: pending
+        depends-on: []
+      - name: c2
+        branch: feat/c2/m
+        status: pending
+        depends-on: []
+      - name: both
+        branch: feat/both/m
+        status: pending
+        depends-on: [c1, c2]
+EOF
+out="$(cd "$R" && opsx map-range both 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "兩個依賴互相衝突：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "shared.txt" "只剩手解過的衝突檔，c2 不衝突的 c2only.txt 不在"
+
+# --- 用法錯：沒給 slug ---
+out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?
+[ "$rc" -ne 0 ] || fail "沒給 slug 要非零退出"

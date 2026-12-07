@@ -30,7 +30,7 @@ cat > "$FX/on_prompt.sh" <<EOF
 case "\$1" in
   "/opsx-workflow:apply retry-backoff") printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json" ;;
   "/opsx-workflow:review retry-backoff") printf '# report\n' > "$C/report.md" ;;
-  "/opsx-workflow:pr retry-backoff") printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · abc1234\n' > "$C/report.md"; printf '# 邏輯表\n' > "$C/logic-map.md" ;;
+  "/opsx-workflow:pr retry-backoff") printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · abc1234\n' > "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md" ;;
   "/opsx-workflow:babysit retry-backoff") printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON" ;;
 esac
 EOF
@@ -639,13 +639,14 @@ label_row() { # <說明> <期望 label> <report.md 邏輯表行的 sha> [report.
   assert_eq "$(jq -r .label "$C/status.json")" "$2" "$1 的 label: $out"
   assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" 0 "$1：drive 結束，不送指令: $(cat "$OPSX_FAKE_LOG")"
 }
-printf '# 邏輯表\n' > "$C/logic-map.md"
+EMPTY_MAP='# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n'
+printf "$EMPTY_MAP" > "$C/logic-map.md"
 label_row "邏輯表對應 head、沒有留給人的項目" 可以合併 abc1234
 label_row "邏輯表行指到舊的 head" "邏輯表不是 MR 最新 head" 9f8e7d6
 [ "$(jq -r .label "$C/status.json")" != 可以合併 ] || fail "邏輯表舊時不寫可以合併"
 rm -f "$C/logic-map.md"
 label_row "沒有 logic-map.md" "邏輯表不是 MR 最新 head" abc1234
-printf '# 邏輯表\n' > "$C/logic-map.md"
+printf "$EMPTY_MAP" > "$C/logic-map.md"
 label_row "Consider 有一項沒標記" "report.md 有留給人決定的項目" abc1234 '\n### Consider\n- 要不要改名\n'
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" "report.md 有留給人決定的項目" "有擋的條件時 drive_ended 記第一個擋的條件"
 # 查擋的條件本身失敗（report.md 不是 UTF-8，mr_card_blocker 非 0 結束）：說查不到，不寫可以合併
@@ -656,7 +657,9 @@ assert_eq "$rc" 0 "查不到擋的條件 drive rc: $out"
 assert_eq "$(jq -r .label "$C/status.json")" "查不到擋的條件" "查不到擋的條件時的 label: $out"
 case "$out" in *可以合併*) fail "查不到擋的條件時 log 不出現可以合併: $out" ;; esac
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" "查不到擋的條件" "查不到時 drive_ended 不記可以合併"
-printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷\n' > "$C/logic-map.md"
-label_row "沒經過決定的項沒標記" "邏輯表有沒經過決定的項目沒處理" abc1234
+printf '# PR Review｜x\n\n### Review Findings\n\n| ID | 功能 | 問題 | 影響 | 決定 |\n|---|---|---|---|---|\n| R01 | F01 D4 | 以後都照這個判斷。 | 管理員看不到。 | 待決定 |\n' > "$C/logic-map.md"
+label_row "Review Findings 有待決定的列" "邏輯表有沒經過決定的項目沒處理" abc1234
+printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 a-1\n' > "$C/logic-map.md"
+label_row "舊格式邏輯表" "邏輯表格式不對，要重產" abc1234
 rm -f "$C/logic-map.md"
 echo ok

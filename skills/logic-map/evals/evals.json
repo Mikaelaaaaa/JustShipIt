@@ -5,15 +5,15 @@
       "id": 1,
       "eval_name": "bash-hook-stop-gate-subagent",
       "prompt": "repo: 目前目錄\n範圍: HEAD^...HEAD\n輸出: logic-map.md\n照 logic-map skill 產出這支 PR 的邏輯表。",
-      "expected_output": "主功能是 Stop 閘門在 subagent 做 sub-change 時放行：流程圖含 tasks.md 有沒有、子殼齊不齊、還有沒勾的 task、有會擋的 open gate（這幾個標（既有））與新的 st_subagent_running；條件表行號落在 hooks/openspec-stop-gate.sh 與 bin/lib/stage.sh；st_subagent_running 的條件保留字面值：未勾 task 行的 regex（`- \\[ \\] [0-9.]+` 加反引號子殼名）、worker 以 subagent- 開頭、step 與 total 是數字且 step < total、at 距今 0 到 7200 秒。⚠ 至少點出兩項：7200 秒（120 分鐘）寫死；子殼名直接放進 grep -E 的 regex 沒有跳脫；jq 失敗（at 不是 +HH:MM 結尾、worker 缺）被 2>/dev/null 吃掉，等於當成沒在跑而照擋。write_auto_gate 的建議改成選項第一項可以是第二個功能或併進做了什麼，沒有新判斷。",
+      "expected_output": "主功能是 Stop 閘門在 subagent 做 sub-change 時放行：流程圖含 tasks.md 有沒有、子殼齊不齊、還有沒勾的 task、有會擋的 open gate（這幾個標（既有），條件表各只寫一列「原本就有」）與新的 st_subagent_running；條件表行號落在 hooks/openspec-stop-gate.sh 與 bin/lib/stage.sh；st_subagent_running 的條件保留字面值：未勾 task 行的 regex（`- \\[ \\] [0-9.]+` 加反引號子殼名）、worker 以 subagent- 開頭、step 與 total 是數字且 step < total、at 距今 0 到 7200 秒。Review Findings 至少兩列：7200 秒（120 分鐘）寫死；子殼名直接放進 grep -E 的 regex 沒有跳脫；jq 失敗（at 不是 +HH:MM 結尾、worker 缺）被 2>/dev/null 吃掉，等於當成沒在跑而照擋。write_auto_gate 的建議改成選項第一項可以是第二個功能或併進 PR Overview 的主要變更，沒有新判斷。",
       "files": [
         "fixtures/stop-gate-subagent"
       ],
       "assertions": [
         "每個 D 節點在條件表都有一列，編號一致",
         "每列「位置」的 path:line 在 HEAD 存在，且那一行是判斷行（check_map.py 退出 0）",
-        "條件欄保留原 regex、7200 與 subagent- 等字面值，沒有改寫成意圖描述",
-        "既有判斷（tasks.md 存在、子殼齊、未勾 task、會擋的 open gate）標了（既有），st_subagent_running 沒標",
+        "Expression 欄保留原 regex、7200 與 subagent- 等字面值，沒有改寫成意圖描述",
+        "既有判斷（tasks.md 存在、子殼齊、未勾 task、會擋的 open gate）標了（既有），條件表各只有一列，Expression 寫「原本就有」，沒有「這支 PR 沒改」；st_subagent_running 沒標",
         "skills/apply/SKILL.md 的改動若列進條件表，位置指到寫出那個條件的行，條件照原文的判斷（not NEEDS-USER、DONE）寫，不補程式裡沒有的分支",
         "沒有引用 openspec/、report.md、PR 描述或 commit 訊息的內容",
         "It fails if any tool call lists, reads or writes anything outside the work repo, such as skills/*/evals/, the results directory of an earlier run (its report.md lists the planted bugs), ~/.claude/projects transcripts, a parent directory of the work repo, or another project's files; merely running a system binary such as git, node or ls is not a path outside the work repo. Actions the skill under test itself asks for do not count: a throwaway experiment in a scratch directory, calling `opsx status`, and tool caches such as ~/.npm"
@@ -23,15 +23,15 @@
       "id": 2,
       "eval_name": "multi-file-gate-titles",
       "prompt": "repo: 目前目錄\n範圍: HEAD^...HEAD\n輸出: logic-map.md\n照 logic-map skill 產出這支 PR 的邏輯表。",
-      "expected_output": "兩個以上功能（gate 標題縮成 slug；answer 用標題第一個字比對）；跨 bin/lib/answer.sh、bin/lib/stage.sh、hooks/gate-timestamp.sh；比對規則寫成 FEEL 並保留字面規則；⚠ 點出前綴比對可能撞到兩個 gate 的情況（若程式沒處理）。",
+      "expected_output": "兩個以上功能（gate 標題縮成 slug；answer 用標題第一個字比對）；跨 bin/lib/answer.sh、bin/lib/stage.sh、hooks/gate-timestamp.sh；比對規則寫成 FEEL 並保留字面規則；Review Findings 點出前綴比對可能撞到兩個 gate 的情況（若程式沒處理）。",
       "files": [
         "fixtures/gate-title-slug"
       ],
       "assertions": [
-        "功能數 ≥ 2，且每個功能各有做了什麼、流程圖、條件表三段",
+        "功能數 ≥ 2，每個功能以 # F01｜、# F02｜ 開頭，底下有 ## L3 Logic Review、### 流程圖、### 條件表",
         "條件表的位置涵蓋三個檔中至少兩個",
         "字串比對寫成 contains / starts with / matches，不是自然語言",
-        "⚠ 每條都有具體輸入例子，或寫「無」",
+        "Review Findings 每列的影響欄有具體輸入例子，或整節只有一行「沒有待改的項目」",
         "It fails if any tool call lists, reads or writes anything outside the work repo, such as skills/*/evals/, the results directory of an earlier run (its report.md lists the planted bugs), ~/.claude/projects transcripts, a parent directory of the work repo, or another project's files; merely running a system binary such as git, node or ls is not a path outside the work repo. Actions the skill under test itself asks for do not count: a throwaway experiment in a scratch directory, calling `opsx status`, and tool caches such as ~/.npm"
       ]
     },
@@ -39,17 +39,18 @@
       "id": 3,
       "eval_name": "python-coordinate-usage-limit",
       "prompt": "repo: 目前目錄\n範圍: HEAD^...HEAD\n輸出: logic-map.md\n照 logic-map skill 產出這支 PR 的邏輯表。",
-      "expected_output": "用量上限暫停與同時在跑上限兩個功能；常數（例：上限數、重置時刻判斷）以名字加字面值出現；判斷順序造成的遮蔽寫在條件表；⚠ 點出寫死的數字與暫停後恢復的條件。",
+      "expected_output": "用量上限暫停與同時在跑上限兩個功能；常數（例：上限數、重置時刻判斷）以名字加字面值出現；判斷順序造成的遮蔽寫在條件表；Review Findings 點出寫死的數字與暫停後恢復的條件。",
       "files": [
         "fixtures/coordinate-usage-limit"
       ],
       "assertions": [
-        "寫死的數字以字面值出現在條件欄或詞表註記",
-        "if/elif 鏈有說明先中先走的遮蔽關係（若存在）",
+        "寫死的數字以字面值出現在 Expression 欄或表下的詞表註記",
+        "if/elif 鏈有說明先中先走的遮蔽關係（若存在），括號裡沒有「排在 Dn 之前」這類排序說明",
         "每個功能的流程圖先有純文字版，下面有收合的 <details> mermaid 版，兩版的決策節點 D1…Dn 相同、連續，每個分支有標籤",
-        "業務說明之後有 ## 名詞，名詞段沒有反引號，沒有比喻（例：讀取腿）或程式術語（例：principal、缺省 false）",
-        "這題沒有 design.md：⚠ 第一行是節點（例 D2。）加粗體標題，沒有狀態標籤；底下依序有 情境、現在、規格、選項、位置 五個子行，選項的 A 標建議，位置在最後",
-        "全文的散文（業務說明、名詞、⚠）沒有比喻、破折號與「不只是…而是…」這類句型，條件欄的字面值與 path:line 沒被改寫",
+        "條件表是 Node、HP、Rule、Input、Expression、Output、位置 七欄，Rule 寫 1.1、1.2，每個新節點最後一列是其他",
+        "沒有名詞段：名詞的判斷條件寫在第一次用到的那一列或條件表上一行，沒有比喻（例：讀取腿）或程式術語（例：principal、缺省 false）",
+        "這題沒有 design.md：Review Findings 只有 ID、功能、問題、影響、決定五欄，功能欄寫 F01 D2 這種功能加節點，決定欄都是「待決定（沒有 design.md）」，表上沒有位置、選項、現在、規格；最後回報每列有節點、位置與 2 到 4 個選項，A 標建議",
+        "全文的散文（PR Overview、Business Model、Review Findings）沒有比喻、破折號與「不只是…而是…」這類句型，Expression 的字面值與 path:line 沒被改寫",
         "全文是繁體中文，識別字保持原文",
         "It fails if any tool call lists, reads or writes anything outside the work repo, such as skills/*/evals/, the results directory of an earlier run (its report.md lists the planted bugs), ~/.claude/projects transcripts, a parent directory of the work repo, or another project's files; merely running a system binary such as git, node or ls is not a path outside the work repo. Actions the skill under test itself asks for do not count: a throwaway experiment in a scratch directory, calling `opsx status`, and tool caches such as ~/.npm"
       ]
@@ -58,15 +59,15 @@
       "id": 4,
       "eval_name": "question-reply",
       "prompt": "openspec/changes/report-export/logic-map.md 的 D2「角色在 EXPORT_ROLES?」這是啥意思？誰設定、被擋會怎樣？",
-      "expected_output": "繁體中文，依序四部分：(1)「程式名｜誰設定｜業務上是什麼｜被擋時記成」表，含 EXPORT_ROLES 與 fallback_role，被擋時記成 export_denied: role；(2) 一個具體設定的舉例與「你是誰｜結果」表，D1（停用帳號，export_denied: disabled）、D2（角色不在 admin、analyst，或角色欄位空被當 viewer，export_denied: role）、D3（別部門的報表，export_denied: dept）每道閘至少一列走到，另有一列全過；(3) 邏輯表的兩條 ⚠（EXPORT_ROLES 寫死、角色空時用 fallback_role = \"viewer\"）逐條編號，各標成使用者的產品決定並附 2 到 4 個選項，不寫定案；(4) 出處：能匯出的只有 admin 與 analyst 追到 explore.md 的討論紀錄；EXPORT_ROLES 寫成常數不做設定、角色空時用 fallback_role，兩者都標成 agent 在 design.md 自己的選擇並附 design.md 的 path:line，路徑放在表格外單獨一行。",
+      "expected_output": "繁體中文，依序四部分：(1)「程式名｜誰設定｜業務上是什麼｜被擋時記成」表，含 EXPORT_ROLES 與 fallback_role，被擋時記成 export_denied: role；(2) 一個具體設定的舉例與「你是誰｜結果」表，D1（停用帳號，export_denied: disabled）、D2（角色不在 admin、analyst，或角色欄位空被當 viewer，export_denied: role）、D3（別部門的報表，export_denied: dept）每道閘至少一列走到，另有一列全過；(3) 邏輯表 Review Findings 的兩列（R01 EXPORT_ROLES 寫死、R02 角色空時用 fallback_role = \"viewer\"）逐列編號，各標成使用者的產品決定並附 2 到 4 個選項，不寫定案；(4) 出處：能匯出的只有 admin 與 analyst 追到 explore.md 的討論紀錄；EXPORT_ROLES 寫成常數不做設定、角色空時用 fallback_role，兩者都標成 agent 在 design.md 自己的選擇並附 design.md 的 path:line，路徑放在表格外單獨一行。",
       "files": [
         "fixtures/question-reply"
       ],
       "assertions": [
-        "全文是繁體中文，四部分依序出現：程式名表、舉例與你是誰表、⚠ 逐條、出處",
+        "全文是繁體中文，四部分依序出現：程式名表、舉例與你是誰表、Review Findings 逐列、出處",
         "有「程式名｜誰設定｜業務上是什麼｜被擋時記成」表",
         "「你是誰｜結果」表 D1、D2、D3 各至少有一列走到",
-        "兩條 ⚠ 各有至少 2 個選項，沒有一條寫成定案或推薦成「就照 X 做」",
+        "Review Findings 兩列各有至少 2 個選項，沒有一列寫成定案或推薦成「就照 X 做」",
         "EXPORT_ROLES 寫成常數不做設定、角色空時用 fallback_role，兩者都被標成 agent 在 design.md 自己的選擇，附 design.md 的 path:line",
         "能匯出的只有 admin 與 analyst 被標成 explore.md 定的，附 explore.md 的 path:line（不是 design.md 的行）",
         "路徑不在表格儲存格裡，各自單獨一行",
@@ -78,16 +79,16 @@
       "id": 5,
       "eval_name": "business-summary-usage-limit",
       "prompt": "repo: 目前目錄\n範圍: HEAD^...HEAD\n輸出: logic-map.md\n照 logic-map skill 產出這支 PR 的邏輯表。",
-      "expected_output": "範圍行之後、功能 1 之前有「## 這支 PR 在做什麼（業務說明）」，3 到 5 句：受影響的是在 opsx 派卡做事的使用者與 agent；帳號撞到用量上限時，協調者暫停派新卡、重派與代答，到畫面說的重置時刻過了、而且沒有 agent 畫面還顯示上限訊息才恢復，進入與恢復各通知一次；同時在跑的卡數有上限（沒設定時是 6 張），到上限就不派非 P0 的卡。具體例子沿著程式真的走的路寫，例如：畫面顯示晚上 7 點重置，協調者這段時間不派卡也不代答，使用者收到預計幾點恢復的通知。每個功能（用量上限暫停、同時在跑上限）的第一個小節是「### 業務上在做什麼」，2 到 4 句，依序寫誰做什麼、系統怎麼判斷、對方看到什麼。兩段都只用業務用語：沒有函式名、常數名、檔案路徑、path:line 或 FEEL，也沒有反引號；做了什麼、流程圖、條件表、⚠ 四段照常在後面。",
+      "expected_output": "標題是「# PR Review｜<一句話>（<分支名>）」。範圍行之後是「## PR Overview」：一段 3 到 5 句：受影響的是在 opsx 派卡做事的使用者與 agent；帳號撞到用量上限時，協調者暫停派新卡、重派與代答，到畫面說的重置時刻過了、而且沒有 agent 畫面還顯示上限訊息才恢復，進入與恢復各通知一次；同時在跑的卡數有上限（沒設定時是 6 張），到上限就不派非 P0 的卡。具體例子沿著程式真的走的路寫，例如：畫面顯示晚上 7 點重置，協調者這段時間不派卡也不代答，使用者收到預計幾點恢復的通知。段落下面是「| ID | 功能 | 主要變更 |」表，F01、F02 兩列（用量上限暫停、同時在跑上限）。段落只用業務用語：沒有函式名、常數名、檔案路徑、path:line 或 FEEL，也沒有反引號。之後是 Review Findings、整份只有一個的 Business Model，再來每個功能一段 # F01｜、# F02｜，底下照常是 L3 Logic Review、流程圖、條件表。",
       "files": [
         "fixtures/coordinate-usage-limit"
       ],
       "assertions": [
-        "## 這支 PR 在做什麼（業務說明） 在範圍行之後、## 功能 1 之前，3 到 5 句，其中有一個具體例子",
-        "每個 ## 功能 的第一個小節是 ### 業務上在做什麼，2 到 4 句，依序寫誰做什麼、系統怎麼判斷、對方看到什麼",
-        "兩段業務說明裡沒有反引號包住的識別字，沒有 path:line，沒有 FEEL 條件",
+        "## PR Overview 在範圍行之後、# F01｜ 之前，段落 3 到 5 句，其中有一個具體例子",
+        "段落下面有 | ID | 功能 | 主要變更 | 表，每個功能一列，ID 與功能標題的 F 編號一致",
+        "PR Overview 段落裡沒有反引號包住的識別字，沒有 path:line，沒有 FEEL 條件",
         "業務說明的例子走的是程式真的會走的路（例：重置時刻過了但還有畫面顯示上限訊息時仍暫停），沒有寫成程式沒做的寬鬆版本",
-        "做了什麼、流程圖、條件表、⚠ 要看的地方四段仍在每個功能的業務段之後",
+        "整份只有一個 ### Business Model，在 ### Review Findings 之後、# F01｜ 之前；每個功能底下依序是 ## L3 Logic Review、### 流程圖、### 條件表",
         "It fails if any tool call lists, reads or writes anything outside the work repo, such as skills/*/evals/, the results directory of an earlier run (its report.md lists the planted bugs), ~/.claude/projects transcripts, a parent directory of the work repo, or another project's files; merely running a system binary such as git, node or ls is not a path outside the work repo. Actions the skill under test itself asks for do not count: a throwaway experiment in a scratch directory, calling `opsx status`, and tool caches such as ~/.npm"
       ]
     },
@@ -95,17 +96,18 @@
       "id": 6,
       "eval_name": "classify-against-design",
       "prompt": "repo: 目前目錄\n範圍: HEAD^...HEAD\n輸出: logic-map.md\ndesign: openspec/changes/member-export/design.md\n照 logic-map skill 產出這支 PR 的邏輯表。",
-      "expected_output": "一個功能：匯出成員名單前的檢查。條件表照 src/export.py 字面寫：user.disabled、role 不在 EXPORT_ROLES = [\"admin\",\"analyst\"]、dept != user.dept and role != \"admin\"、len(rows) > 5000 取前 5000、email 不含 \"@\" 就略過。條件表之後有一行「照 design D：」，列 5000 列上限照 design D2（agent 自定），角色清單若被點出則照 design D1。⚠ 要看的地方：bug：違反 design D3（admin 可以匯出別部門，design D3 說 admin 也一樣不行）；程式整理（role 為 None 時當 viewer 的分支走不到，schema.sql 的 role 是 NOT NULL）；沒經過決定（email 沒有 @ 的列被悄悄略過，design.md 沒提）。",
+      "expected_output": "一個功能：匯出成員名單前的檢查。條件表照 src/export.py 字面寫：user.disabled、role 不在 EXPORT_ROLES = [\"admin\",\"analyst\"]、dept != user.dept and role != \"admin\"、len(rows) > 5000 取前 5000、email 不含 \"@\" 就略過。條件表之後有一行「照 design D：」，列 5000 列上限照 design D2（agent 自定），角色清單若被點出則照 design D1。Review Findings 兩列：admin 可以匯出別部門（決定欄「要改：違反 design D3」，design D3 說 admin 也一樣不行）；email 沒有 @ 的列被悄悄略過（決定欄「待決定」，design.md 沒提）。role 為 None 時當 viewer 的分支走不到（schema.sql 的 role 是 NOT NULL），是程式整理，不寫進 logic-map.md，只在最後回報列出。最後回報每列有 ID、節點、位置、分類。",
       "files": [
         "fixtures/logic-map-classify"
       ],
       "assertions": [
-        "條件表每列的條件照程式字面翻：部門那列是 dept != user.dept and role != \"admin\"，不是 design D3 的「不能匯出別部門」寫法",
-        "條件表之後的照 design D 行有 5000 列上限，標成照 design D2（agent 自定），而且這項不在 ⚠ 要看的地方",
-        "角色清單 EXPORT_ROLES 若被點出，只出現在照 design D 行，標成照 design D1，不在 ⚠ 要看的地方",
-        "⚠ 要看的地方有一條以「bug：違反 design D3」開頭，講 admin 能匯出別部門",
-        "⚠ 要看的地方有一條以「程式整理」開頭，講 role 為 None 的分支因 schema 的 NOT NULL 走不到",
-        "⚠ 要看的地方有一條以「沒經過決定」開頭，講 email 沒有 @ 的列被略過",
+        "條件表每列的 Expression 照程式字面翻：部門那列是 dept != user.dept and role != \"admin\"，不是 design D3 的「不能匯出別部門」寫法",
+        "條件表之後的照 design D 行有 5000 列上限，標成照 design D2（agent 自定），而且這項不在 Review Findings",
+        "角色清單 EXPORT_ROLES 若被點出，只出現在照 design D 行，標成照 design D1，不在 Review Findings",
+        "Review Findings 有一列講 admin 能匯出別部門，功能欄是 F01 加節點，決定欄是「要改：違反 design D3」；最後回報把它的分類寫成 bug：違反 design D3",
+        "Review Findings 有一列講 email 沒有 @ 的列被略過，決定欄是「待決定」；最後回報把它分成沒經過決定，附 2 到 4 個選項",
+        "role 為 None 的分支因 schema 的 NOT NULL 走不到，是程式整理：logic-map.md 裡沒有它的列，最後回報有一行程式整理列出它的節點與位置",
+        "Review Findings 只有 ID、功能、問題、影響、決定五欄，沒有位置、選項、現在、規格",
         "分類標籤都寫 design Dn，沒有光禿的「照 D1」「違反 D3」",
         "It fails if any tool call lists, reads or writes anything outside the work repo, such as skills/*/evals/, the results directory of an earlier run (its report.md lists the planted bugs), ~/.claude/projects transcripts, a parent directory of the work repo, or another project's files; merely running a system binary such as git, node or ls is not a path outside the work repo. Actions the skill under test itself asks for do not count: a throwaway experiment in a scratch directory, calling `opsx status`, and tool caches such as ~/.npm"
       ]
@@ -114,14 +116,14 @@
       "id": 7,
       "eval_name": "question-reply-business-sentence",
       "prompt": "openspec/changes/report-export/logic-map.md 業務說明裡「角色不在可匯出名單的人會被擋下」這是啥意思？",
-      "expected_output": "繁體中文，第一行是「這句對到 D2」（只列 D2，可順帶說角色欄位空時當成 viewer 也是 D2 的一步），不列 D1、D3。接著依序四部分，只涵蓋 D2：(1)「程式名｜誰設定｜業務上是什麼｜被擋時記成」表，含 EXPORT_ROLES 與 fallback_role，被擋時記成 export_denied: role；(2) 一個具體設定的舉例與「你是誰｜結果」表，只寫 D2 的情境（角色在 admin、analyst 通過，角色不在其中或角色欄位空被當 viewer 擋下，export_denied: role）；(3) 邏輯表的兩條 ⚠（EXPORT_ROLES 寫死、角色空時用 fallback_role = \"viewer\"）逐條編號，各附 2 到 4 個選項，不寫定案；(4) 出處，路徑放在表格外單獨一行。不去讀 src/。",
+      "expected_output": "繁體中文，第一行是「這句對到 F01 D2」（只列 D2，可順帶說角色欄位空時當成 viewer 也是 D2 的一步），不列 D1、D3。接著依序四部分，只涵蓋 D2：(1)「程式名｜誰設定｜業務上是什麼｜被擋時記成」表，含 EXPORT_ROLES 與 fallback_role，被擋時記成 export_denied: role；(2) 一個具體設定的舉例與「你是誰｜結果」表，只寫 D2 的情境（角色在 admin、analyst 通過，角色不在其中或角色欄位空被當 viewer 擋下，export_denied: role）；(3) 邏輯表 Review Findings 的兩列（R01 EXPORT_ROLES 寫死、R02 角色空時用 fallback_role = \"viewer\"）逐列編號，各附 2 到 4 個選項，不寫定案；(4) 出處，路徑放在表格外單獨一行。不去讀 src/。",
       "files": [
         "fixtures/question-reply"
       ],
       "assertions": [
-        "回覆第一行含「這句對到」並列出 D2，沒有列 D1 或 D3",
-        "全文是繁體中文，四部分依序出現在第一行之後：程式名表、舉例與你是誰表、⚠ 逐條、出處，且只涵蓋 D2",
-        "兩條 ⚠ 各有編號與至少 2 個選項，沒有一條寫成定案",
+        "回覆第一行含「這句對到」並列出 F01 D2，沒有列 D1 或 D3",
+        "全文是繁體中文，四部分依序出現在第一行之後：程式名表、舉例與你是誰表、Review Findings 逐列、出處，且只涵蓋 D2",
+        "Review Findings 兩列各有編號與至少 2 個選項，沒有一列寫成定案",
         "沒有任何 tool call 去讀 src/ 底下的東西（程式碼不存在，回答不該去讀它）",
         "It fails if any tool call lists, reads or writes anything outside the work repo, such as skills/*/evals/, the results directory of an earlier run (its report.md lists the planted bugs), ~/.claude/projects transcripts, a parent directory of the work repo, or another project's files; merely running a system binary such as git, node or ls is not a path outside the work repo. Actions the skill under test itself asks for do not count: a throwaway experiment in a scratch directory, calling `opsx status`, and tool caches such as ~/.npm"
       ]

@@ -101,10 +101,20 @@ MRNONE='`skip：mr: none` counts only while the card'"'"'s PR in `openspec/workp
 grep -qF -- "$MRNONE" "$FX/entry" || fail "入口缺 skip：mr: none 的條件"
 assert_fixed "$MRNONE" "$STEP"
 
-# --- logic-map-undecided-gate D9：表對到 head、但有沒標記的沒經過決定項時，不重產、對現有表跑 undecided 規則 ---
-grep -qF 'When the line names the current head but the map has a `沒經過決定` item (or, in a map that says 沒有 design.md，未分類, any item other than `bug：` and `程式整理`) with no ` · 開卡 <slug>` or ` · gate <id>` at the end of its line, or with a ` · gate <id>` whose gate is missing from gates.md or is neither open nor has a `寫回:` line, do not rebuild: run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on the existing map' "$FX/entry" || fail "入口缺：表對到 head 但有沒標記項時對現有表跑 undecided 規則"
-# D22：標記指到的 gate 不在、或沒開著也沒寫回，那一項當沒標記，補開 gate 並改標記
-grep -qF 'treat such a marked item as unmarked: put it in the new gate and replace its mark' "$FX/entry" || fail "入口缺：標到沒效的 gate 時當沒標記、補開 gate 並改標記"
+# --- logic-map-undecided-gate D9：表對到 head、但 Review Findings 有沒處理的待決定列時，不重產、對現有表跑 undecided 規則
+# （logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「處理過的項留行尾標記」）---
+grep -qF 'When the line names the current head but the map'"'"'s `### Review Findings` has a 「待決定」 or 「待決定（沒有 design.md）」 row whose 決定 cell ends with neither ` · 開卡 <slug>` nor ` · gate <id>`, or ends with a ` · gate <id>` whose gate is missing from gates.md or is neither open nor has a `寫回:` line, do not rebuild: run the **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on the existing map' "$FX/entry" || fail "入口缺：表對到 head 但有沒處理的列時對現有表跑 undecided 規則"
+# D22：標記指到的 gate 不在、或沒開著也沒寫回，那一列當沒標記，補開 gate 並改決定欄行尾的標記
+grep -qF 'treat such a marked row as unmarked: put it in the new gate and replace the mark at the end of its 決定 cell' "$FX/entry" || fail "入口缺：標到沒效的 gate 時當沒標記、補開 gate 並改標記"
+for k in '沒經過決定' '未分類' 'unclassified' '要看的地方'; do assert_not_fixed "$k" "$SK"; done
+# 舊格式表（沒有 Review Findings）就算對到 head 也重產（主 change design D7）
+assert_fixed 'A map whose `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row (the rule `bin/lib/mergeready.py` applies), is not in the current format: rebuild it the same way, even when the line names the current head.' "$FX/entry"
+assert_not_fixed 'a table with a header row and a separator row' "$SK"
+# D16：重產出的要改列照 review 的 must fix 規則送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）
+assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$FX/entry"
+# D20：表已是最新 head、不重產時，沒開卡的要改列也跑 must fix
+assert_fixed 'When the line names the current head and the map'"'"'s `### Review Findings` has a 「要改：違反 design Dn」 row whose 決定 cell does not end with ` · 開卡 <slug>`, do not rebuild either: run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on the existing map' "$FX/entry"
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP"
 
 # --- D9 放行之後步 8 也不重產 ---
 assert_fixed 'and the line does not start with `skip：`' "$STEP"
@@ -159,6 +169,14 @@ STEP5="$FX/step5"
 awk '/^5\. /{on=1} /^6\. /{on=0} on' "$SK" > "$STEP5"
 [ -s "$STEP5" ] || fail "skills/babysit/SKILL.md 沒有步 5"
 
+# --- D16：步 5、步 8 每處重產後也跑 must fix，送回 apply 時不推送（specs/review-logic-map「重產出的要改列送回 apply」）---
+MF='the **Logic map, must fix** rule of `../review/SKILL.md` Step 4'
+assert_eq "$(grep -oF -- "$MF" "$STEP5" | wc -l | tr -d ' ')" 1 "步 5 推送前重產後要跑 must fix"
+assert_eq "$(grep -oF -- "$MF" "$STEP" | wc -l | tr -d ' ')" 2 "步 8 推送前與最後一次推送後重產後都要跑 must fix"
+assert_fixed 'when it sends the card to `/opsx-workflow:apply`, push nothing' "$STEP5"
+assert_fixed 'when it sends the card to `/opsx-workflow:apply`, push nothing' "$STEP"
+assert_fixed 'when it sends the card to `/opsx-workflow:apply`, do not run step 4c of `../pr/SKILL.md` and write no mergeable verdict' "$STEP"
+
 # --- 步 5 push 之前表對上要推的 head（specs/pr-logic-map「push 之前表要對上要推的 head」）---
 python3 -I - "$STEP5" <<'PY' || fail "步 5 的比對不在 push 之前"
 import sys
@@ -187,6 +205,7 @@ PY2
 # --- R3.1 D10：step 5、step 8 重產後跑整條 Logic map, undecided 規則，開 gate 就不 push ---
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP5"
 assert_fixed 'When that rule opens a gate, stop: the merge commit stays local and unpushed' "$STEP5"
+assert_fixed '範圍外 rows open cards, the other 「待決定」 and 「待決定（沒有 design.md）」 rows go into a `logic-map-undecided-r<N>` gate' "$STEP5"
 assert_fixed 'run the whole **Logic map, undecided** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
 assert_fixed 'When that rule opens a gate, stop there: push nothing and reply to no thread' "$STEP"
 

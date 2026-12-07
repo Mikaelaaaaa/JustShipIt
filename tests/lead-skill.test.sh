@@ -8,6 +8,13 @@ assert_file "$F"
 grep -qF '停住：babysit 做完，邏輯表不是 MR 最新 head' "$F" || fail "skill 缺新推送：邏輯表不是 MR 最新 head"
 grep -qF '停住：babysit 做完，report.md 有留給人決定的項目' "$F" || fail "skill 缺新推送：report.md 有留給人決定的項目"
 grep -qF '停住：babysit 做完，邏輯表有沒經過決定的項目沒處理' "$F" || fail "skill 缺新推送：邏輯表有沒經過決定的項目沒處理"
+# 合併判斷改讀 Review Findings（logic-map-findings-format/subs/findings-merge-check）：舊格式表另一條推送，舊段名不再出現
+grep -qF '停住：babysit 做完，邏輯表格式不對，要重產' "$F" || fail "skill 缺新推送：邏輯表格式不對，要重產"
+grep -qF 'a row of the logic map'"'"'s `### Review Findings` whose 決定 cell does not end with ` · 開卡 <slug>`' "$F" || fail "skill 要寫 Review Findings 的列"
+grep -qF '(the map'"'"'s `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row;' "$F" || fail "skill 要寫格式不對包含段在但讀不出表（跟 mergeready.py 同一條，D18）"
+# D17：要改的列沒開卡另一條推送
+grep -qF '停住：babysit 做完，邏輯表有要改的列沒處理' "$F" || fail "skill 缺新推送：邏輯表有要改的列沒處理"
+! grep -qF '沒經過決定` item in logic-map.md' "$F" || fail "skill 還在講舊格式的沒經過決定項"
 grep -qF 'whichever `停住：babysit 做完，…` line the hook sent for that card' "$F" || fail "skill 要把 report 待你決定跟 hook 任一條 babysit 停住行算同一項"
 ! grep -qF 'only three states stay silent: the MR is ready (coordinate sends 可以合併)' "$F" || fail "MR ready 不再一律靜音"
 
