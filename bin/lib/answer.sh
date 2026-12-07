@@ -105,7 +105,8 @@ acts = mcp or [action]
 dispatch_path = os.path.join(sd, "dispatch.json")
 dispatch = jsonfile.load(dispatch_path)
 dispatched = key in dispatch and dispatch[key].get("mode") != "stopped"
-agent = dispatch[key].get("agent") if dispatched else None
+# 沒記 agent 的舊條目是 claude（同 coordinate、看板）
+agent = (dispatch[key]["agent"] if "agent" in dispatch[key] else "claude") if dispatched else None
 def add_card_grant(dd):
     gl = dd.setdefault(key, {}).setdefault("grants", [])
     for a in acts:
@@ -167,6 +168,7 @@ mcp_relaunch = bool(mcp) and dispatched and dispatch[key].get("mode") == "autopi
 out = "dispatched" if dispatched else "undispatched"
 if dispatched and agent == "claude" and forge_grant: out += " relaunch"
 elif agent == "claude" and mcp_relaunch: out += " relaunch mcp"
+elif mcp and dispatched: out += " mcp-unread"
 print(out)
 PY
 )" || exit 2
@@ -185,9 +187,10 @@ PY
         || die "answer: 授權已寫，但 relaunch 失敗，pane 讀不到新的 sandbox 設定；pane 停下後跑 opsx relaunch $slug --repo $top"
     elif [ "$result" = "dispatched relaunch mcp" ] && ! relaunch_err="$(bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" 2>&1 >/dev/null)"; then
       relaunch_failed=1
-      # agent 開完 gate 多半還在工作，relaunch 會被拒：記待 relaunch，drive 等 pane 閒下來再補。代管卡的 pane 沒有 drive，照舊要人手動
+      # agent 開完 gate 多半還在工作，relaunch 會被拒：記待 relaunch，drive 等 pane 閒下來再補。
+      # 代管卡沒有自己的 drive，drive 不在或讀不出是不是這張卡的也沒人補，這些照舊要人手動
       case "$relaunch_err" in
-        *"只對 idle、blocked 或 done 動手"*) [ -n "$via" ] || pending=1 ;;
+        *"只對 idle、blocked 或 done 動手"*) [ -n "$via" ] || ! answer_drive_alive "$repo" "$slug" || pending=1 ;;
       esac
       if [ -n "$pending" ]; then
         answer_mark_pending "$repo/$slug" || die "answer: 授權已寫，但 relaunch 被拒、待 relaunch 也記不進 dispatch.json；pane 停下後跑 opsx relaunch $slug --repo $top"
@@ -195,6 +198,8 @@ PY
       else
         note="（授權已寫，但 pane 還沒 relaunch，讀不到新的 MCP allow；等 opsx relaunch $slug 之後再呼叫那支工具）"
       fi
+    elif [ "$result" = "dispatched mcp-unread" ]; then
+      note="（授權已寫，但這個 pane 讀不到，之後派的 autopilot claude pane 才有那支工具）"
     fi
     local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
     runtime_prompt "$repo/$slug" "$prefix$answer$note" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
@@ -204,6 +209,13 @@ PY
   else
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}；這張卡沒派出，沒有 agent 可以通知，派出時它會讀 gates.md"
   fi
+}
+
+# 只有確定是這張卡的 drive 才算活著：ps 讀不到時分不出來，當成沒有，交人手動
+answer_drive_alive() { # <repo> <slug>
+  local pid
+  pid="$(OPSX_KEY="$1/$2" "$OPSX_PY" -I -c 'import json,os,sys;p=json.load(open(sys.argv[1]))[os.environ["OPSX_KEY"]].get("drive_pid");print(p or "")' "$OPSX_STATE_DIR/dispatch.json")" || return 1
+  [ -n "$pid" ] && drive_pid_state "$pid" "$1" "$2"
 }
 
 # drive 看到這個欄位就在 pane 閒下來時 relaunch，relaunch 成功後清掉；看板在那之前把卡放在等待中

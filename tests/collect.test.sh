@@ -631,6 +631,7 @@ gcard t-mcpnone '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read
 gcard t-mcpstop '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: stopped 的卡讀規格\n'
 gcard t-mcpold  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: 條目沒記 agent 的卡讀規格\n'
 gcard t-pushnone '## g1\ntype: approval\naction: push\nstatus: open\n問題: 沒派出的卡 push\n'
+gcard t-mcpiarel '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: released 的 interactive 卡讀規格\n'
 gcard t-zh-dec  '## g1\ntype: 等待決定\nstatus: open\n問題: 哪個？\n選項: A | B (Recommended)\n'
 gcard t-zh-auth '## g1\ntype:  等待授權 \naction: push\nstatus: open\n問題: push？\n'
 gcard t-notype  '## g1\nstatus: open\n問題: 沒寫 type\n建議: 照做\n'
@@ -659,7 +660,7 @@ gcard sp-quote "$SPLIT_Q"'證據: 上一輪寫了\n- main change x\n- main chang
 gcard t-optnum '## g1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 逐項\n1 刪除分支\n1. 刪除分支\n1) 刪除分支\n1、刪除分支\nA. 刪除分支\n- 刪除分支\n'
 # 邏輯表 ⚠ gate：`選項:` 底下以題號開頭的逐項選項行進 waiting.items，讓 gaterule 比對被選那一項
 gcard t-lmap '## logic-map-undecided-r1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 1A 2A (Recommended) | 逐項另選\n1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留\n2 D5 文案：A 照舊 (Recommended) | B 改短\n建議: 1A 2A\n'
-printf '{"r6/t-mcp":{"pane":"w1:p8","mode":"autopilot","agent":"claude"},"r6/t-mcpcx":{"pane":"w1:p9","mode":"autopilot","agent":"codex"},"r6/t-mcpia":{"pane":"w1:p10","mode":"interactive","agent":"claude"},"r6/t-mcprel":{"pane":"w1:p11","mode":"autopilot","agent":"codex","released_at":"2026-12-01T10:00:00+08:00"},"r6/t-mcpstop":{"pane":"w1:p12","mode":"stopped","stopped_mode":"autopilot","agent":"claude"},"r6/t-mcpold":{"pane":"w1:p13","mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf '{"r6/t-mcp":{"pane":"w1:p8","mode":"autopilot","agent":"claude"},"r6/t-mcpcx":{"pane":"w1:p9","mode":"autopilot","agent":"codex"},"r6/t-mcpia":{"pane":"w1:p10","mode":"interactive","agent":"claude"},"r6/t-mcprel":{"pane":"w1:p11","mode":"autopilot","agent":"codex","released_at":"2026-12-01T10:00:00+08:00"},"r6/t-mcpstop":{"pane":"w1:p12","mode":"stopped","stopped_mode":"autopilot","agent":"claude"},"r6/t-mcpold":{"pane":"w1:p13","mode":"autopilot"},"r6/t-mcpiarel":{"pane":"w1:p14","mode":"interactive","agent":"claude","released_at":"2026-12-01T10:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
 J="$(opsx collect --root "$R7")"; assert_eq "$?" 0 "gate-type collect rc"
 assert_eq "$(q "$(card "$J" r6 t-lmap)" waiting.items)" '["1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留", "2 D5 文案：A 照舊 (Recommended) | B 改短"]' "邏輯表 gate 的逐項選項進 waiting.items"
 assert_eq "$(q "$(card "$J" r6 t-plain)" waiting.items)" '[]' "一般 gate 沒有逐項選項"
@@ -693,6 +694,8 @@ assert_eq "$(w t-mcpnone options)" '["這個 repo 永遠", "拒絕"]' "沒派出
 assert_eq "$(w t-mcpstop options)" '["這個 repo 永遠", "拒絕"]' "stopped 的卡的 MCP gate 不給這張卡"
 assert_eq "$(w t-mcpold options)" '["這張卡", "這個 repo 永遠", "拒絕"]' "條目沒記 agent 的卡照 claude 給三個"
 assert_eq "$(w t-pushnone options)" '["這次", "這張卡", "這個 repo 永遠", "拒絕"]' "沒派出的卡的 Bash 動作 gate 照舊"
+# released 的 interactive 卡：answer 不看 released_at，仍認得是 interactive 而拒絕（D27）
+assert_eq "$(w t-mcpiarel options)" '["這個 repo 永遠", "拒絕"]' "released 的 interactive 卡的 MCP gate 不給這張卡"
 assert_eq "$(w t-zh-dec type)" 等待決定; assert_eq "$(w t-zh-dec options)" '["A", "B"]'
 assert_eq "$(w t-zh-auth type)" 等待授權 "值前後有空白"
 assert_eq "$(w t-notype type)" "type 不明" "沒寫 type 不再當決定"

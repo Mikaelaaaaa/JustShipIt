@@ -20,9 +20,13 @@ pane_status() { # <agent_status>：假 herdr 的 agent list 只有這張卡的 p
 pane_status idle
 cd "$R"
 
-entry() { # <agent> [mode]：dispatch.json 只有這張卡，mode 預設 autopilot
-  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"%s","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":null}}' "$1" "${2:-autopilot}" > "$J"
+entry() { # <agent> [mode] [drive_pid]：dispatch.json 只有這張卡，mode 預設 autopilot，drive_pid 預設 null
+  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"%s","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":%s}}' "$1" "${2:-autopilot}" "${3:-null}" > "$J"
 }
+# 假 drive：活著的程序，假 ps 印的命令列是 `…/opsx drive c`，drivepid 認得是這張卡的 drive
+sleep 120 >/dev/null 2>&1 & DRIVE=$!
+trap 'kill "$DRIVE" 2>/dev/null; rm -rf "$FX"' EXIT
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive c"
 fresh() { # <gate id> <action>：一個 open 的 approval gate，授權檔歸零，claude 卡已派出
   printf '## %s\ntype: approval\naction: %s\nstatus: open\n問題: 讀規格\n' "$1" "$2" > "$C/gates.md"
   rm -f "$PD/authz.json"; printf '# 開頭註解\n\n[repos."opsx-workflow"]\npush = true\n' > "$GT"
@@ -97,6 +101,14 @@ grep -q '^status: open' "$C/gates.md" || fail "codex 卡被拒時 gate 仍是 op
 out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "codex 卡的 repo 層: $out"
 assert_eq "$(repo_val "$READ")" True
 assert_eq "$(starts)" 0 "codex 卡不 relaunch"
+grep -q '^agent prompt c 允許.*這個 pane 讀不到' "$OPSX_FAKE_LOG" || fail "codex 卡的 repo 層答案要說這個 pane 讀不到（D26）：$(cat "$OPSX_FAKE_LOG")"
+
+# --- 沒記 agent 的舊條目當 claude（D22）：卡層照寫並 relaunch ---
+fresh g1 "$READ"
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));d["opsx-workflow/c"].pop("agent");json.dump(d,open(sys.argv[1],"w"))' "$J"
+out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; assert_eq "$?" 0 "沒記 agent 的舊條目卡層: $out"
+assert_eq "$(card_grants)" "[\"$READ\"]" "沒記 agent 的舊條目照寫卡層"
+assert_eq "$(starts)" 1 "沒記 agent 的舊條目當 claude 要 relaunch：$(cat "$OPSX_FAKE_LOG")"
 
 # --- 准了就 relaunch：已派出的 claude 卡，卡層與 repo 層各一次；relaunch 後的 settings 帶著那支工具 ---
 SET="$SD/settings/opsx-workflow-c-autopilot.json"
@@ -107,6 +119,7 @@ for how in card repo; do
   assert_eq "$(grep -c "^agent start c --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG")" 1 "${how}：relaunch 一次、接回原 session：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(allow_of "$SET")" "[\"$READ\"]" "${how}：relaunch 後的 settings 有這支工具"
   assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
+  assert_not_grep '這個 pane 讀不到' "$OPSX_FAKE_LOG"
   first_start="$(grep -n '^agent start c' "$OPSX_FAKE_LOG" | head -1 | cut -d: -f1)"
   first_prompt="$(grep -n '^agent prompt c 允許' "$OPSX_FAKE_LOG" | head -1 | cut -d: -f1)"
   [ "$first_start" -lt "$first_prompt" ] || fail "${how}：答案要在 relaunch 之後才送：$(cat "$OPSX_FAKE_LOG")"
@@ -121,11 +134,21 @@ cmp -s "$C/gates.md" "$FX/before.md" || fail "interactive 卡被拒時 gates.md 
 out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "interactive repo: $out"
 assert_eq "$(repo_val "$READ")" True "interactive 卡的 repo 層照寫"
 assert_eq "$(starts)" 0 "interactive 卡（repo）不 relaunch"
-assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
+grep -q '^agent prompt c 允許.*這個 pane 讀不到' "$OPSX_FAKE_LOG" || fail "interactive 卡的 repo 層答案要說這個 pane 讀不到（D26）：$(cat "$OPSX_FAKE_LOG")"
 
 # --- relaunch 被拒（pane 還在 working）：授權照寫、記待 relaunch、答案照送並說 drive 會 relaunch，answer 以 0 退出 ---
 pending() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["opsx-workflow/c"].get("relaunch_pending") or "NONE")' "$J"; }
+# 沒有活著的 drive（drive_pid 是 null）：沒人會補 relaunch，不記待 relaunch，非零退出並印指令（D25）
 fresh g1 "$READ"; pane_status working
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; [ $? -ne 0 ] || fail "沒有 drive 時 relaunch 被拒要非零: $out"
+case "$out" in *"opsx relaunch c"*) ;; *) fail "沒有 drive 時要印 relaunch 指令: $out" ;; esac
+assert_eq "$(pending)" NONE "沒有 drive 不記待 relaunch"
+# drive 的 pid 已經不在：一樣不記
+fresh g1 "$READ"; entry claude autopilot 999999
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; [ $? -ne 0 ] || fail "drive pid 不在時 relaunch 被拒要非零: $out"
+assert_eq "$(pending)" NONE "drive pid 不在不記待 relaunch"
+# 有活著的 drive：記待 relaunch、退出 0
+fresh g1 "$READ"; entry claude autopilot "$DRIVE"
 out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "relaunch 被拒時 answer 照常結束: $out"
 assert_eq "$(repo_val "$READ")" True "relaunch 被拒前授權已寫"
 grep -q '^status: answered' "$C/gates.md" || fail "relaunch 被拒時 gate 仍是 answered"

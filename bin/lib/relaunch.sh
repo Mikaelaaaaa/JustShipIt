@@ -69,8 +69,9 @@ if e is None:
     sys.exit("relaunch: %s 沒派過（dispatch.json 沒有 %s）" % (asked, key))
 if e.get("mode") == "stopped":
     sys.exit("relaunch: %s 已經 stopped，pane 不在了；要重開用 opsx dispatch" % key)
-if e.get("agent") != "claude":
-    sys.exit("relaunch: 只支援 claude，%s 記的 agent 是 %s" % (key, e.get("agent")))
+# 沒記 agent 的舊條目是 claude（同 coordinate）
+if "agent" in e and e["agent"] != "claude":
+    sys.exit("relaunch: 只支援 claude，%s 記的 agent 是 %s" % (key, e["agent"]))
 missing = [k for k in ("pane", "model", "mode") if not e.get(k)]
 if missing:
     sys.exit("relaunch: %s 缺 %s，組不出 dispatch 的啟動參數" % (key, "、".join(missing)))

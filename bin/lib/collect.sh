@@ -390,8 +390,7 @@ def waiting_of(card, gates, agent_status):
                 mcp = None
             if g.get("action") in grantactions.ACTIONS:
                 opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"]
-            elif mcp and (card["agent"] in (None, "codex") or card["mode"] == "interactive"):
-                # 沒派出與 codex 卡 answer 一定拒絕「這張卡」；interactive 的 settings 不寫 MCP allow，answer 也拒絕
+            elif mcp and not card["mcp_card"]:
                 opts = ["這個 repo 永遠", "拒絕"]
             elif mcp:
                 opts = ["這張卡", "這個 repo 永遠", "拒絕"]
@@ -481,11 +480,12 @@ def live_entry(key):
     e = dispatch.get(key)
     return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
 
-def agent_of(key):
-    """派給哪種 agent；released 的條目照算，answer 判派出時也不看 released_at。沒條目或已停是 None，沒記 agent 的舊條目是 claude（同 coordinate）"""
+def mcp_card_of(key):
+    """answer 收不收這張卡的 MCP「這張卡」授權，判法跟 answer 一樣：有條目、沒 stopped、不是 codex、不是 interactive。
+    released 照算（answer 不看 released_at）；沒記 agent 的舊條目是 claude（同 coordinate）"""
     e = dispatch.get(key)
-    if not e or e.get("mode") == "stopped": return None
-    return e["agent"] if "agent" in e else "claude"
+    if not e or e.get("mode") in ("stopped", "interactive"): return False
+    return (e["agent"] if "agent" in e else "claude") != "codex"
 
 def human_stopped(key):
     """條目是人停的：opsx stop 預設記 stopped_by human，coordinate 自己停的記 coordinate。
@@ -530,7 +530,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     key = "%s/%s" % (c["repo"], c["slug"])
     disp = live_entry(key)
     c["mode"] = mode_of(repo_, slug_)
-    c["agent"] = agent_of(key)
+    c["mcp_card"] = mcp_card_of(key)
     c["relaunch_pending"] = bool(disp and disp.get("relaunch_pending"))
     agent_status = mergeready.agent_status_of(agents, disp.get("pane")) if disp else None
     if disp and agents is not None and any(str(a.get("pane_id")) == str(disp.get("pane")) for a in agents): matched_panes.add(str(disp.get("pane")))
@@ -593,7 +593,7 @@ def sub_stage(d, status):
     if not os.path.exists(os.path.join(d, "tasks.md")): return "propose"
     return "apply" if re.search(r"^\s*- \[ \]", read(os.path.join(d, "tasks.md")), re.M) else "done"
 
-def sub_node(main_dir, ch, mode, agent):
+def sub_node(main_dir, ch, mode, mcp_card):
     d = os.path.join(main_dir, "subs", ch["name"])
     status_path = os.path.join(d, "status.json")
     status = load_json(status_path, None)
@@ -604,7 +604,7 @@ def sub_node(main_dir, ch, mode, agent):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened_at_of(g, gates_path, now_dt)} for g in gates if g.get("status") == "open"],
-            "waiting": waiting_of({"mr": None, "mode": mode, "agent": agent}, gates, None)}
+            "waiting": waiting_of({"mr": None, "mode": mode, "mcp_card": mcp_card}, gates, None)}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))
@@ -616,7 +616,7 @@ def main_node(repo, pr, by_key):
                 "dispatch": None, "agent_status": None, "open_gates": [], "waiting": None}
     main_dir = os.path.join(repo_paths[repo], "openspec", "changes", pr["name"])
     return {"slug": pr["name"], "pr_status": pr.get("status"), **vals,
-            "subs": [sub_node(main_dir, ch, mode_of(repo, pr["name"]), agent_of("%s/%s" % (repo, pr["name"]))) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
+            "subs": [sub_node(main_dir, ch, mode_of(repo, pr["name"]), mcp_card_of("%s/%s" % (repo, pr["name"]))) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
 
 def counted_subs(repo, m, by_key):
     """算進子 change 數的 changes[]：PR 的殼有 subs/ 時全算；殼在但沒有 subs/ 是平放的 change，不算；
