@@ -8,7 +8,7 @@ printf '{"result":{"panes":[{"agent":"codex","pane_id":"w1:p3","tab_id":"w1:t1",
 export OPSX_TEST_HERDR_PANES="$FX/panes.json"
 
 # Scenario Codex 開啟共用看板：Codex 的 pane 跑 opsx tui，在它右邊開看板 pane
-out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui: $out"
+out="$(HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
 plugin pane open --plugin opsx-board --entrypoint board --placement split --direction right --target-pane w1:p3 --focus" "從 Codex pane 開看板"
 
@@ -24,16 +24,19 @@ unset OPSX_TEST_PROCESS_INFO
 
 # 不接受參數
 : > "$OPSX_FAKE_LOG"
-out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui x 2>&1)" && fail "opsx tui x 要失敗"
+out="$(HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui x 2>&1)" && fail "opsx tui x 要失敗"
 echo "$out" | grep -q "不接受參數" || fail "多給參數要說不接受: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "多給參數不叫 herdr"
 
-# Scenario herdr 無法啟動 TUI：不在 herdr pane 裡，說缺哪個變數
-out="$(env -u HERDR_PANE_ID HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)" && fail "不在 herdr pane 要失敗"
-echo "$out" | grep -q "HERDR_PANE_ID" || fail "要說缺 HERDR_PANE_ID: $out"
+# Scenario 不在 herdr pane 裡跑 opsx tui（反例）：HERDR_ENV 沒有值，說要在 herdr pane 裡跑，退出碼 2，不叫 herdr
+: > "$OPSX_FAKE_LOG"
+out="$(HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; rc=$?
+assert_eq "$rc" 2 "不在 herdr pane 退出碼"
+assert_eq "$out" "opsx: tui: 不在 herdr pane 裡。先開 herdr，在 herdr pane 裡跑 opsx tui" "不在 herdr pane 的訊息"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "不在 herdr pane 不叫 herdr"
 
 # Scenario herdr 無法啟動 TUI：herdr 本身失敗，印出 herdr 的錯誤
-out="$(HERDR_BIN_PATH="$FX/failbin/herdr" HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)" && fail "herdr 失敗要失敗"
+out="$(HERDR_BIN_PATH="$FX/failbin/herdr" HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)" && fail "herdr 失敗要失敗"
 echo "$out" | grep -q "herdr: test isolation" || fail "要印出 herdr 的錯誤: $out"
 
 echo ok

@@ -105,6 +105,13 @@ done
 for c in 'rm /tmp/state/dispatch.json' 'rm ../x.txt' 'rm a/../../x.txt' 'rm config/secrets.yaml' 'rm x.sops.yaml' 'rm infra/sops/key' 'rm sops/key'; do
   out="$(gg "$c")"; [ "$(explicit "$out")" != allow ] || fail "刪工作目錄外或 secrets 的檔不能明說放行（${c}）"
 done
+# rm 的參數照 cwd 解成絕對路徑，跟 Edit/Write 用同一套機密路徑判斷
+# 驗收：openspec/changes/guard-hook-parse-gaps/specs/grant-rm-protected-path/spec.md
+mkdir -p "$R/secrets" "$R/sops" "$R/config" "$R/src"
+for row in "secrets|rm foo.yaml" ".|rm secrets/foo.yaml" ".|rm deploy/app.sops.yaml" "sops|rm key" "config|rm SECRETS.txt"; do
+  out="$(gg "${row#*|}" "$R/${row%%|*}")"; [ "$(explicit "$out")" != allow ] || fail "機密路徑的 rm 不能明說放行（cwd ${row%%|*}：${row#*|}）"
+done
+out="$(gg 'rm old.ts' "$R/src")"; assert_eq "$(explicit "$out")" allow "一般檔案的 rm 照舊放行（cwd src）: $(reason "$out")"
 for c in 'rm .env.example' 'rm foo.envrc' 'rm a..b.txt'; do
   out="$(gg "$c")"; assert_eq "$(explicit "$out")" allow "範例檔或只含 env 字樣的檔照舊放行（${c}）: $(reason "$out")"
 done
