@@ -4,6 +4,7 @@
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
 # 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
 # claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
+# action 是 MCP 工具名清單（bin/lib/mcpgrant.py）時只收 card 與 repo，codex 卡不收 card；claude 卡准了也 relaunch，讓 allow 帶上那些工具。
 # --sub：gates.md 與 decisions.tsv 換成 changes/<slug>/subs/<子>/ 的；子 change 跑在主 change 的 session、不在 dispatch.json，
 # 所以授權、派出判斷與送話對象都照主 change，送話一律帶 [<slug>/<子>] 讓 session 轉給對的 subagent。
 # 看板的「回它」按鈕背後就是這支；終端機打也一樣。specs/board-actions/spec.md、要求檔 §3.6 授權三級。
@@ -46,7 +47,7 @@ opsx_answer() {
   result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, re, sys, tomllib
-sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, safefile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, mcpgrant, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
                                              e["OPSX_A_REPO"], e["OPSX_A_SLUG"], e["OPSX_A_SD"], e["OPSX_A_NOW"])
@@ -88,13 +89,26 @@ if grant == "repo" and action == "merge":
     fail("answer: merge 永遠要人，不能給「這個 repo 永遠」")
 if grant and not action:
     fail("answer: gate「%s」沒寫 action:，不知道要授權哪個動作" % gate)
-if grant and action not in grantactions.ACTIONS:
+mcp = None
+if grant:
+    try:
+        mcp = mcpgrant.parse(action)
+    except ValueError as ex:
+        fail("answer: gate「%s」的 action「%s」裡「%s」不是完整的 MCP 工具名；要寫 mcp__<server>__<tool>，多支用逗號分隔，不能只寫到 server，也不能混 Bash 動作" % (gate, action, ex.args[0]))
+if grant and mcp is None and action not in grantactions.ACTIONS:
     fail("answer: gate「%s」的 action「%s」不是閘門會查的動作，授權不會生效；合法值：%s" % (gate, action, ", ".join(grantactions.ACTIONS)))
+if mcp and grant == "this":
+    fail("answer: gate「%s」是 MCP 工具授權，只給「這張卡」或「這個 repo 永遠」，不給「這次」" % gate)
+acts = mcp or [action]
 
 dispatch_path = os.path.join(sd, "dispatch.json")
 dispatch = jsonfile.load(dispatch_path)
 dispatched = key in dispatch and dispatch[key].get("mode") != "stopped"
-def add_card_grant(dd): gl = dd.setdefault(key, {}).setdefault("grants", []); action in gl or gl.append(action)
+agent = dispatch[key].get("agent") if dispatched else None
+def add_card_grant(dd):
+    gl = dd.setdefault(key, {}).setdefault("grants", [])
+    for a in acts:
+        a in gl or gl.append(a)
 def add_once(dd): ol = dd.setdefault(key, {}).setdefault("once", []); action in ol or ol.append(action)
 if grant == "repo":
     gp = os.path.join(sd, "grants.toml")
@@ -104,7 +118,7 @@ if grant == "repo":
         g = {}
     except tomllib.TOMLDecodeError as ex:
         fail("answer: grants.toml 壞了：%s" % ex)
-    repos = g.get("repos", {}); repos.setdefault(repo, {})[action] = True
+    repos = g.get("repos", {}); repos.setdefault(repo, {}).update(dict.fromkeys(acts, True))
     # 只重寫 [repos."…"] 那些表；第一個 [repos. 之前的註解與別的表原樣留著
     try:
         old = open(gp, encoding="utf-8").read()
@@ -120,6 +134,8 @@ if grant == "repo":
 elif grant == "card":
     if not dispatched:
         fail("answer: 「這張卡」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）；用 --grant repo 或不帶 --grant" % key)
+    if mcp and agent == "codex":
+        fail("answer: %s 是 codex 派出的，codex 讀不到 MCP 授權（只有 claude pane 的 settings 會帶）；用 --grant repo 給之後派的 claude pane" % key)
     authz.update(sd, add_card_grant)
 elif grant == "this":
     # 「這次」也要留痕，不然 agent 重試還是被 deny：寫進 once，閘門用掉就刪
@@ -135,8 +151,9 @@ parts[idx] = sec2
 safefile.write_atomic(gates_path, "".join(parts))
 
 # push／mr 的卡層授權要 settings 的 sandbox 區塊放行 remote 主機，跑中的 pane 讀不到新 settings，要 relaunch（D35）；
-# settings 只有 claude 讀
-relaunch = dispatched and grant in ("card", "this") and action in ("push", "mr") and dispatch[key].get("agent") == "claude"
+# settings 只有 claude 讀。MCP 工具在 allow 裡，同樣開 pane 時才讀；repo 層也要 relaunch，因為開這個 gate 的就是這個 pane
+forge_grant = grant in ("card", "this") and action in ("push", "mr")
+relaunch = dispatched and agent == "claude" and (forge_grant or bool(mcp))
 print(("dispatched" if dispatched else "undispatched") + (" relaunch" if relaunch else ""))
 PY
 )" || exit 2

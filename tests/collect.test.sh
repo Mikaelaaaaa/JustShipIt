@@ -622,6 +622,8 @@ gcard() { # <slug> <gates.md 內容>
 gcard t-auth    '## g1\ntype: authorization\naction: push\nstatus: open\n問題: push？\n建議: 允許\n'
 gcard t-unk     '## g1\ntype: approval\naction: run-tests\nstatus: open\n問題: 跑測試\n'
 gcard t-noact   '## g1\ntype: approval\nstatus: open\n問題: 沒寫 action\n'
+gcard t-mcp     '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read, mcp__claude_ai_Claude_Docs__query\nstatus: open\n問題: 讀規格\n'
+gcard t-mcpbad  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs\nstatus: open\n問題: 整台 server\n'
 gcard t-zh-dec  '## g1\ntype: 等待決定\nstatus: open\n問題: 哪個？\n選項: A | B (Recommended)\n'
 gcard t-zh-auth '## g1\ntype:  等待授權 \naction: push\nstatus: open\n問題: push？\n'
 gcard t-notype  '## g1\nstatus: open\n問題: 沒寫 type\n建議: 照做\n'
@@ -670,6 +672,9 @@ assert_eq "$(w t-auth options)" '["這次", "這張卡", "這個 repo 永遠", "
 assert_eq "$(w t-unk options)" '["拒絕"]' "表外 action 沒有授權選項"
 assert_eq "$(w t-noact options)" '["拒絕"]' "沒寫 action 沒有授權選項"
 assert_eq "$(w t-unk type)" 等待授權 "表外 action 仍是授權題"
+# MCP 工具名只給卡層與 repo 層（mcp-grant）；只寫到 server 的不合格，只留拒絕
+assert_eq "$(w t-mcp options)" '["這張卡", "這個 repo 永遠", "拒絕"]' "合格的 MCP action 給兩級授權"
+assert_eq "$(w t-mcpbad options)" '["拒絕"]' "只寫到 server 的 MCP action 只給拒絕"
 assert_eq "$(w t-zh-dec type)" 等待決定; assert_eq "$(w t-zh-dec options)" '["A", "B"]'
 assert_eq "$(w t-zh-auth type)" 等待授權 "值前後有空白"
 assert_eq "$(w t-notype type)" "type 不明" "沒寫 type 不再當決定"

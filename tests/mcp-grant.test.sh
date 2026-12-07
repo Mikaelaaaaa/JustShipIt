@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# MCP 工具授權：approval gate 的 action 是 mcp__<server>__<tool> 清單時，opsx answer 寫卡層或 repo 層，
+# autopilot claude pane 的 settings allow 帶上准過的工具，已派出的 claude 卡 relaunch。
+# 驗收：specs/mcp-grant/spec.md、specs/grant-action/spec.md「MCP 工具名照常授權」
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+use_fakes herdr ps
+export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
+export OPSX_DRIVE_MAX=0
+export OPSX_DISPATCH_RETRY_SLEEP=0
+export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
+SID=329c1d2a-42f9-4e58-a57d-c55ea78ac173
+SD="$OPSX_STATE_DIR"; J="$SD/dispatch.json"; PD="${SD}-protected"; GT="$SD/grants.toml"
+READ=mcp__claude_ai_Claude_Docs__read; QUERY=mcp__claude_ai_Claude_Docs__query
+
+R="$(mk_repo opsx-workflow)"; C="$R/openspec/changes/c"
+mkdir -p "$C"; printf 'schema: opsx\nkind: dev\n' > "$C/.openspec.yaml"; printf -- '- [ ] 1.1 x\n' > "$C/tasks.md"
+printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"%s"},"agent_status":"idle","pane_id":"w1:pE","tab_id":"w1:tB","workspace_id":"w1"}],"type":"agent_list"}}\n' "$SID" > "$OPSX_TEST_HERDR_AGENTS"
+cd "$R"
+
+entry() { # <agent>：dispatch.json 只有這張卡
+  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"autopilot","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":null}}' "$1" > "$J"
+}
+fresh() { # <gate id> <action>：一個 open 的 approval gate，授權檔歸零，claude 卡已派出
+  printf '## %s\ntype: approval\naction: %s\nstatus: open\n問題: 讀規格\n' "$1" "$2" > "$C/gates.md"
+  rm -f "$PD/authz.json"; printf '# 開頭註解\n\n[repos."opsx-workflow"]\npush = true\n' > "$GT"
+  entry claude; : > "$OPSX_FAKE_LOG"
+}
+card_grants() { python3 -I -c 'import json,sys
+try: print(json.dumps(json.load(open(sys.argv[1]))["opsx-workflow/c"].get("grants",[])))
+except FileNotFoundError: print("MISSING")' "$PD/authz.json"; }
+repo_val() { python3 -I -c 'import tomllib,sys;print(tomllib.load(open(sys.argv[1],"rb"))["repos"]["opsx-workflow"].get(sys.argv[2],"MISSING"))' "$GT" "$1"; }
+starts() { grep -c '^agent start ' "$OPSX_FAKE_LOG"; }
+
+# --- action 格式判定：正例寫進卡層 grants ---
+fresh g1 "$READ"
+out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; assert_eq "$?" 0 "單支工具卡層: $out"
+assert_eq "$(card_grants)" "[\"$READ\"]"
+fresh g1 "$READ, $QUERY"
+out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; assert_eq "$?" 0 "兩支工具卡層: $out"
+assert_eq "$(card_grants)" "[\"$READ\", \"$QUERY\"]"
+grep -q '^status: answered' "$C/gates.md" || fail "准了要把 gate 改成 answered"
+# 已有的不重複加
+printf '## g9\ntype: approval\naction: %s\nstatus: open\n問題: 再一次\n' "$READ" >> "$C/gates.md"
+out="$(opsx answer c --gate g9 --grant card 允許 2>&1)"; assert_eq "$?" 0 "重複准: $out"
+assert_eq "$(card_grants)" "[\"$READ\", \"$QUERY\"]" "已有的工具不重複加"
+
+# --- action 格式判定：反例在改檔前拒絕，訊息帶 gate 與值 ---
+while IFS='|' read -r action bad; do
+  for how in card repo; do
+    fresh g1 "$action"; cp "$C/gates.md" "$FX/before.md"; cp "$GT" "$FX/before.toml"
+    out="$(opsx answer c --gate g1 --grant "$how" 允許 2>&1)"; [ $? -ne 0 ] || fail "${action}（${how}）要拒絕"
+    case "$out" in *g1*) ;; *) fail "${action}（${how}）訊息要含 gate id: $out" ;; esac
+    case "$out" in *"$bad"*) ;; *) fail "${action}（${how}）訊息要含不合格的值「${bad}」: $out" ;; esac
+    cmp -s "$C/gates.md" "$FX/before.md" || fail "${action}（${how}）拒絕時 gates.md 不該變"
+    cmp -s "$GT" "$FX/before.toml" || fail "${action}（${how}）拒絕時 grants.toml 不該變"
+    assert_eq "$(card_grants)" MISSING "${action}（${how}）拒絕時受保護位置不該寫"
+  done
+done <<ROWS
+mcp__claude_ai_Claude_Docs|mcp__claude_ai_Claude_Docs
+mcp__claude_ai_Claude_Docs__*|mcp__claude_ai_Claude_Docs__*
+mcp____read|mcp____read
+$READ, push|push
+$READ,|$READ,
+mcp__a b__read|mcp__a b__read
+ROWS
+
+# --- repo 層：每支工具一個 = true 鍵，檔案其他內容照留 ---
+fresh g1 "$READ, $QUERY"
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "repo 層: $out"
+assert_eq "$(repo_val push)" True "原有的 push 留著"
+assert_eq "$(repo_val "$READ")" True; assert_eq "$(repo_val "$QUERY")" True
+assert_grep '^# 開頭註解' "$GT"
+assert_eq "$(card_grants)" MISSING "repo 層不寫卡層"
+
+# --- MCP 不給這次 ---
+fresh g1 "$READ"; cp "$C/gates.md" "$FX/before.md"
+out="$(opsx answer c --gate g1 --grant this 允許 2>&1)"; [ $? -ne 0 ] || fail "MCP 的這次要拒絕"
+case "$out" in *g1*) ;; *) fail "這次的拒絕訊息要含 gate id: $out" ;; esac
+cmp -s "$C/gates.md" "$FX/before.md" || fail "這次被拒時 gate 仍是 open"
+assert_no_file "$PD/authz.json"
+
+# --- codex 卡：卡層拒絕、repo 層照寫、不 relaunch ---
+fresh g1 "$READ"; entry codex
+out="$(opsx answer c --gate g1 --grant card 允許 2>&1)"; [ $? -ne 0 ] || fail "codex 卡的卡層 MCP 授權要拒絕"
+case "$out" in *codex*) ;; *) fail "訊息要說 codex: $out" ;; esac
+assert_eq "$(card_grants)" MISSING "codex 卡被拒時受保護位置不該寫"
+grep -q '^status: open' "$C/gates.md" || fail "codex 卡被拒時 gate 仍是 open"
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "codex 卡的 repo 層: $out"
+assert_eq "$(repo_val "$READ")" True
+assert_eq "$(starts)" 0 "codex 卡不 relaunch"
+
+# --- 准了就 relaunch：已派出的 claude 卡，卡層與 repo 層各一次；relaunch 後的 settings 帶著那支工具 ---
+SET="$SD/settings/opsx-workflow-c-autopilot.json"
+allow_of() { python3 -I -c 'import json,sys;print(json.dumps([a for a in json.load(open(sys.argv[1]))["permissions"].get("allow",[]) if a.startswith("mcp__")]))' "$1"; }
+for how in card repo; do
+  fresh g1 "$READ"
+  out="$(opsx answer c --gate g1 --grant "$how" 允許 2>&1)"; assert_eq "$?" 0 "claude ${how}: $out"
+  assert_eq "$(grep -c "^agent start c --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG")" 1 "${how}：relaunch 一次、接回原 session：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(allow_of "$SET")" "[\"$READ\"]" "${how}：relaunch 後的 settings 有這支工具"
+  assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
+done
+
+# --- 沒派出不 relaunch，grants.toml 照寫 ---
+fresh g1 "$READ"; printf '{}' > "$J"
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; assert_eq "$?" 0 "沒派出的 repo 層: $out"
+assert_eq "$(starts)" 0 "沒派出不 relaunch"
+assert_eq "$(repo_val "$READ")" True
+
+# --- settings：准過的 MCP 工具進 autopilot allow，每次照授權來源整份重寫 ---
+source "$OPSX_ROOT/bin/lib/common.sh"
+source "$OPSX_ROOT/bin/lib/python.sh"
+opsx_python_load || fail "python 載不起來：$OPSX_PY_ERR"
+source "$OPSX_ROOT/bin/lib/launch.sh"
+mkdir -p "$PD"
+S="$SD/settings/opsx-workflow-s-autopilot.json"; SI="$SD/settings/opsx-workflow-s-interactive.json"
+printf '[repos."opsx-workflow"]\npush = true\n%s = true\n' "$READ" > "$GT"
+printf '{"opsx-workflow/s":{"grants":["push","%s","%s"]},"other/s":{"grants":["mcp__x__y"]}}' "$QUERY" "$READ" > "$PD/authz.json"
+launch_args claude claude-sonnet-5-5 autopilot opsx-workflow s "$R"
+assert_eq "$(allow_of "$S")" "[\"$READ\", \"$QUERY\"]" "repo 層與卡層各進一次、別的 repo 的卡不算"
+# 手改過的 settings：重派照授權來源整份重寫
+printf '{"permissions":{"allow":["mcp__hand__edit"]}}' > "$S"
+launch_args claude claude-sonnet-5-5 autopilot opsx-workflow s "$R"
+assert_eq "$(allow_of "$S")" "[\"$READ\", \"$QUERY\"]" "重派後 MCP 工具仍在、手改的不在"
+# 撤回後重派就沒有；值為 false 的鍵不進 allow
+printf '[repos."opsx-workflow"]\n%s = false\n' "$READ" > "$GT"
+printf '{"opsx-workflow/s":{"grants":["push"]}}' > "$PD/authz.json"
+launch_args claude claude-sonnet-5-5 autopilot opsx-workflow s "$R"
+assert_eq "$(allow_of "$S")" '[]' "撤回後與 false 的鍵都不進 allow"
+# interactive 不寫 allow
+printf '[repos."opsx-workflow"]\n%s = true\n' "$READ" > "$GT"
+launch_args claude claude-sonnet-5-5 interactive opsx-workflow s "$R"
+python3 -I -c 'import json,sys;p=json.load(open(sys.argv[1]))["permissions"];assert "allow" not in p,p' "$SI" || fail "interactive 不寫 allow"
+# grants.toml 手寫了只到 server 的鍵：派工報錯並點名，不把整台 server 放進 allow
+printf '[repos."opsx-workflow"]\nmcp__claude_ai_Claude_Docs = true\n' > "$GT"
+out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "不合格的 MCP 鍵要報錯"
+case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要點名不合格的鍵: $out" ;; esac
+
+echo ok

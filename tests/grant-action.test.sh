@@ -21,6 +21,13 @@ sys.path.insert(0, os.environ["OPSX_LIB"]); import grantactions
 print(" ".join(sorted(grantactions.ACTIONS)))')"
 assert_eq "${hook_actions% }" "$py_actions" "hook 的 level2 動作集合要等於 grantactions.ACTIONS"
 assert_eq "$(printf '%s' "$py_actions" | wc -w | tr -d ' ')" 9 "九個動作"
+# MCP 工具名另成一類授權（mcp-grant），不進合法值、閘門 hook 也不查它
+grep -q 'mcp__' "$HOOK" && fail "閘門 hook 不該查 MCP 工具名"
+assert_eq "$(OPSX_LIB="$OPSX_ROOT/bin/lib" python3 -I -c '
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import grantactions, mcpgrant
+print(mcpgrant.parse("push"), mcpgrant.parse("mcp__claude_ai_Claude_Docs__read"), [a for a in grantactions.ACTIONS if mcpgrant.parse(a)])')" \
+  "None ['mcp__claude_ai_Claude_Docs__read'] []" "Bash 動作不是 MCP action，MCP 工具名不在 ACTIONS"
 
 # 抽取要抓得到壞呼叫：帶底線、數字、變數的動作字，不能被默默略過；連字號是合法寫法
 BAD="$FX/hook-bad.sh"; cp "$HOOK" "$BAD"

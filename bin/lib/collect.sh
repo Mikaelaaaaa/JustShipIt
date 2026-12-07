@@ -122,6 +122,7 @@ import coordq
 import gaterule
 import gatetype
 import grantactions
+import mcpgrant
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
@@ -381,8 +382,18 @@ def waiting_of(card, gates, agent_status):
         if gtype is None:
             return {"type": "type 不明", "action": None, "options": [], **base}
         if gtype == gatetype.APPROVAL:
-            # action 不在閘門會查的動作內（含 merge、沒寫）時 answer --grant 一定失敗，授權選項就不要給
-            opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"] if g.get("action") in grantactions.ACTIONS else ["拒絕"]
+            # action 不在閘門會查的動作內（含 merge、沒寫）時 answer --grant 一定失敗，授權選項就不要給；
+            # MCP 工具名清單只有卡層與 repo 層（mcpgrant），不合格的只留拒絕
+            try:
+                mcp = mcpgrant.parse(g.get("action") or "")
+            except ValueError:
+                mcp = None
+            if g.get("action") in grantactions.ACTIONS:
+                opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"]
+            elif mcp:
+                opts = ["這張卡", "這個 repo 永遠", "拒絕"]
+            else:
+                opts = ["拒絕"]
             return {"type": "等待授權", "action": g.get("action"), "options": opts, **base}
         opts = [o.strip() for o in (g.get("選項") or "").split("|") if o.strip()]
         # 兩張以上主 change 的拆法要人看理由：explore 忘了刪的 (Recommended) 或建議都不算建議
