@@ -151,10 +151,14 @@ parts[idx] = sec2
 safefile.write_atomic(gates_path, "".join(parts))
 
 # push／mr 的卡層授權要 settings 的 sandbox 區塊放行 remote 主機，跑中的 pane 讀不到新 settings，要 relaunch（D35）；
-# settings 只有 claude 讀。MCP 工具在 allow 裡，同樣開 pane 時才讀；repo 層也要 relaunch，因為開這個 gate 的就是這個 pane
+# settings 只有 claude 讀。MCP 工具在 allow 裡，同樣開 pane 時才讀；repo 層也要 relaunch，因為開這個 gate 的就是這個 pane。
+# interactive 的 settings 不寫 allow，重開換不到工具，只會打斷人
 forge_grant = grant in ("card", "this") and action in ("push", "mr")
-relaunch = dispatched and agent == "claude" and (forge_grant or bool(mcp))
-print(("dispatched" if dispatched else "undispatched") + (" relaunch" if relaunch else ""))
+mcp_relaunch = bool(mcp) and dispatched and dispatch[key].get("mode") == "autopilot"
+out = "dispatched" if dispatched else "undispatched"
+if dispatched and agent == "claude" and forge_grant: out += " relaunch"
+elif agent == "claude" and mcp_relaunch: out += " relaunch mcp"
+print(out)
 PY
 )" || exit 2
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -165,13 +169,19 @@ PY
     # pane 已歸子卡，送話會打到子卡的 agent
     say "已寫入，$slug 的 pane 已歸 ${handed#*$'\t'}，沒有送進 agent"
   elif [ "${result%% *}" = dispatched ]; then
+    local relaunch_failed=""
     if [ "$result" = "dispatched relaunch" ]; then
       bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" \
         || die "answer: 授權已寫，但 relaunch 失敗，pane 讀不到新的 sandbox 設定；pane 停下後跑 opsx relaunch $slug --repo $top"
+    elif [ "$result" = "dispatched relaunch mcp" ]; then
+      # agent 開完 gate 會繼續做別的，pane 常還在 working，relaunch 會被拒；答案照送，讓 agent 知道 gate 已答、工具要等重開
+      bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" || relaunch_failed=1
     fi
     local route via; route="$(card_route "$repo" "$slug")" || die "讀不懂 dispatch.json，不知道話要送給誰"; via="${route#*$'\t'}"
     local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
-    runtime_prompt "$repo/$slug" "$prefix$answer" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
+    local note="${relaunch_failed:+（授權已寫，但 pane 還沒 relaunch，讀不到新的 MCP allow；等 opsx relaunch $slug 之後再呼叫那支工具）}"
+    runtime_prompt "$repo/$slug" "$prefix$answer$note" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
+    [ -z "$relaunch_failed" ] || die "answer: 授權已寫、答案已送，但 relaunch 失敗，pane 讀不到新的 MCP allow；pane 停下後跑 opsx relaunch $slug --repo $top"
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}，已送進 agent"
   else
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}；這張卡沒派出，沒有 agent 可以通知，派出時它會讀 gates.md"

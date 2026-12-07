@@ -390,6 +390,9 @@ def waiting_of(card, gates, agent_status):
                 mcp = None
             if g.get("action") in grantactions.ACTIONS:
                 opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"]
+            elif mcp and card["agent"] == "codex":
+                # codex 讀不到卡層 MCP 授權，answer 一定拒絕「這張卡」
+                opts = ["這個 repo 永遠", "拒絕"]
             elif mcp:
                 opts = ["這張卡", "這個 repo 永遠", "拒絕"]
             else:
@@ -521,6 +524,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     key = "%s/%s" % (c["repo"], c["slug"])
     disp = live_entry(key)
     c["mode"] = mode_of(repo_, slug_)
+    c["agent"] = disp.get("agent") if disp else None
     agent_status = mergeready.agent_status_of(agents, disp.get("pane")) if disp else None
     if disp and agents is not None and any(str(a.get("pane_id")) == str(disp.get("pane")) for a in agents): matched_panes.add(str(disp.get("pane")))
     gates_path = os.path.join(d, "gates.md")
@@ -591,7 +595,7 @@ def sub_node(main_dir, ch, mode):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened_at_of(g, gates_path, now_dt)} for g in gates if g.get("status") == "open"],
-            "waiting": waiting_of({"mr": None, "mode": mode}, gates, None)}
+            "waiting": waiting_of({"mr": None, "mode": mode, "agent": None}, gates, None)}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))

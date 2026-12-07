@@ -97,6 +97,9 @@ settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirector
 card=authz.load(sd).get(f"{repo}/{os.environ['OPSX_NAME']}",{})
 card_grants=card.get("grants",[])+card.get("once",[])
 # 准過的 MCP 工具：repo 層值為 true 的 mcp__ 鍵加卡層 grants 的 mcp__ 值。只到 server 的名字在 allow 裡等於放行整台，所以不合格就停
+# 值只收布林：手改成 "true" 或 1 時默默略過會讓人以為准了，"false" 照真假值看又會算准
+for k,v in g.items():
+    if k.startswith(mcpgrant.PREFIX) and not isinstance(v,bool): raise SystemExit(f"grants.toml [repos.\"{repo}\"]: MCP 鍵「{k}」的值要是 true 或 false，拿到 {v!r}")
 mcp=[k for k,v in g.items() if k.startswith(mcpgrant.PREFIX) and v is True]+[a for a in card.get("grants",[]) if a.startswith(mcpgrant.PREFIX)]
 for t in mcp:
     if not mcpgrant.TOOL.fullmatch(t): raise SystemExit(f"{repo}/{os.environ['OPSX_NAME']}: MCP 授權「{t}」不是完整工具名 mcp__<server>__<tool>（grants.toml 或受保護位置的 grants），先改掉再派")

@@ -14,11 +14,14 @@ READ=mcp__claude_ai_Claude_Docs__read; QUERY=mcp__claude_ai_Claude_Docs__query
 
 R="$(mk_repo opsx-workflow)"; C="$R/openspec/changes/c"
 mkdir -p "$C"; printf 'schema: opsx\nkind: dev\n' > "$C/.openspec.yaml"; printf -- '- [ ] 1.1 x\n' > "$C/tasks.md"
-printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"%s"},"agent_status":"idle","pane_id":"w1:pE","tab_id":"w1:tB","workspace_id":"w1"}],"type":"agent_list"}}\n' "$SID" > "$OPSX_TEST_HERDR_AGENTS"
+pane_status() { # <agent_status>：假 herdr 的 agent list 只有這張卡的 pane
+  printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"%s"},"agent_status":"%s","pane_id":"w1:pE","tab_id":"w1:tB","workspace_id":"w1"}],"type":"agent_list"}}\n' "$SID" "$1" > "$OPSX_TEST_HERDR_AGENTS"
+}
+pane_status idle
 cd "$R"
 
-entry() { # <agent>：dispatch.json 只有這張卡
-  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"autopilot","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":null}}' "$1" > "$J"
+entry() { # <agent> [mode]：dispatch.json 只有這張卡，mode 預設 autopilot
+  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"%s","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":null}}' "$1" "${2:-autopilot}" > "$J"
 }
 fresh() { # <gate id> <action>：一個 open 的 approval gate，授權檔歸零，claude 卡已派出
   printf '## %s\ntype: approval\naction: %s\nstatus: open\n問題: 讀規格\n' "$1" "$2" > "$C/gates.md"
@@ -98,7 +101,28 @@ for how in card repo; do
   assert_eq "$(grep -c "^agent start c --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG")" 1 "${how}：relaunch 一次、接回原 session：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(allow_of "$SET")" "[\"$READ\"]" "${how}：relaunch 後的 settings 有這支工具"
   assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
+  first_start="$(grep -n '^agent start c' "$OPSX_FAKE_LOG" | head -1 | cut -d: -f1)"
+  first_prompt="$(grep -n '^agent prompt c 允許' "$OPSX_FAKE_LOG" | head -1 | cut -d: -f1)"
+  [ "$first_start" -lt "$first_prompt" ] || fail "${how}：答案要在 relaunch 之後才送：$(cat "$OPSX_FAKE_LOG")"
 done
+
+# --- interactive 派出的 claude 卡：settings 不寫 MCP allow，重開 pane 換不到工具，不 relaunch ---
+for how in card repo; do
+  fresh g1 "$READ"; entry claude interactive
+  out="$(opsx answer c --gate g1 --grant "$how" 允許 2>&1)"; assert_eq "$?" 0 "interactive ${how}: $out"
+  assert_eq "$(starts)" 0 "interactive 卡（${how}）不 relaunch"
+  assert_grep '^agent prompt c 允許' "$OPSX_FAKE_LOG"
+done
+
+# --- relaunch 被拒（pane 還在 working）：授權照寫、答案照送並提醒要 relaunch，answer 非零退出 ---
+fresh g1 "$READ"; pane_status working
+out="$(opsx answer c --gate g1 --grant repo 允許 2>&1)"; [ $? -ne 0 ] || fail "relaunch 被拒時 answer 要非零退出: $out"
+assert_eq "$(repo_val "$READ")" True "relaunch 被拒前授權已寫"
+grep -q '^status: answered' "$C/gates.md" || fail "relaunch 被拒時 gate 仍是 answered"
+assert_eq "$(starts)" 0 "working 的 pane 沒被重開"
+grep -q '^agent prompt c 允許.*relaunch' "$OPSX_FAKE_LOG" || fail "答案要送進 agent 並提醒要 relaunch：$(cat "$OPSX_FAKE_LOG")"
+case "$out" in *"opsx relaunch c"*) ;; *) fail "訊息要給 relaunch 指令: $out" ;; esac
+pane_status idle
 
 # --- 沒派出不 relaunch，grants.toml 照寫 ---
 fresh g1 "$READ"; printf '{}' > "$J"
@@ -134,5 +158,21 @@ python3 -I -c 'import json,sys;p=json.load(open(sys.argv[1]))["permissions"];ass
 printf '[repos."opsx-workflow"]\nmcp__claude_ai_Claude_Docs = true\n' > "$GT"
 out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "不合格的 MCP 鍵要報錯"
 case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要點名不合格的鍵: $out" ;; esac
+# 卡層 grants 裡只到 server 的名字：一樣報錯點名，不放進 allow
+printf '[repos."opsx-workflow"]\npush = true\n' > "$GT"
+printf '{"opsx-workflow/s":{"grants":["mcp__claude_ai_Claude_Docs"]}}' > "$PD/authz.json"
+out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "卡層不合格的 MCP 名字要報錯"
+case "$out" in *mcp__claude_ai_Claude_Docs*) ;; *) fail "訊息要點名卡層不合格的名字: $out" ;; esac
+printf '{}' > "$PD/authz.json"
+# MCP 鍵值不是布林（D10）：報錯並點名鍵與值；false 照舊略過
+printf '[repos."opsx-workflow"]\n%s = "true"\n' "$READ" > "$GT"
+out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "字串 true 要報錯"
+case "$out" in *"$READ"*"true"*) ;; *) fail "訊息要含鍵名與值（字串）: $out" ;; esac
+printf '[repos."opsx-workflow"]\n%s = 1\n' "$READ" > "$GT"
+out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)" && fail "數字 1 要報錯"
+case "$out" in *"$READ"*1*) ;; *) fail "訊息要含鍵名與值（數字）: $out" ;; esac
+printf '[repos."opsx-workflow"]\n%s = false\n' "$READ" > "$GT"
+out="$(write_settings "$S" opsx-workflow "$R/openspec" autopilot s 2>&1)"; assert_eq "$?" 0 "false 不報錯: $out"
+assert_eq "$(allow_of "$S")" '[]' "false 的鍵不進 allow"
 
 echo ok

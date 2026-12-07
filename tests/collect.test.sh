@@ -624,6 +624,7 @@ gcard t-unk     '## g1\ntype: approval\naction: run-tests\nstatus: open\n問題:
 gcard t-noact   '## g1\ntype: approval\nstatus: open\n問題: 沒寫 action\n'
 gcard t-mcp     '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read, mcp__claude_ai_Claude_Docs__query\nstatus: open\n問題: 讀規格\n'
 gcard t-mcpbad  '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs\nstatus: open\n問題: 整台 server\n'
+gcard t-mcpcx   '## g1\ntype: approval\naction: mcp__claude_ai_Claude_Docs__read\nstatus: open\n問題: codex 卡讀規格\n'
 gcard t-zh-dec  '## g1\ntype: 等待決定\nstatus: open\n問題: 哪個？\n選項: A | B (Recommended)\n'
 gcard t-zh-auth '## g1\ntype:  等待授權 \naction: push\nstatus: open\n問題: push？\n'
 gcard t-notype  '## g1\nstatus: open\n問題: 沒寫 type\n建議: 照做\n'
@@ -652,6 +653,7 @@ gcard sp-quote "$SPLIT_Q"'證據: 上一輪寫了\n- main change x\n- main chang
 gcard t-optnum '## g1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 逐項\n1 刪除分支\n1. 刪除分支\n1) 刪除分支\n1、刪除分支\nA. 刪除分支\n- 刪除分支\n'
 # 邏輯表 ⚠ gate：`選項:` 底下以題號開頭的逐項選項行進 waiting.items，讓 gaterule 比對被選那一項
 gcard t-lmap '## logic-map-undecided-r1\ntype: decision\nstatus: open\n問題: 各選一個\n選項: 1A 2A (Recommended) | 逐項另選\n1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留\n2 D5 文案：A 照舊 (Recommended) | B 改短\n建議: 1A 2A\n'
+printf '{"r6/t-mcp":{"pane":"w1:p8","mode":"autopilot","agent":"claude"},"r6/t-mcpcx":{"pane":"w1:p9","mode":"autopilot","agent":"codex"}}' > "$OPSX_STATE_DIR/dispatch.json"
 J="$(opsx collect --root "$R7")"; assert_eq "$?" 0 "gate-type collect rc"
 assert_eq "$(q "$(card "$J" r6 t-lmap)" waiting.items)" '["1 D3 欄位：A 直接 DROP COLUMN legacy (Recommended) | B 保留", "2 D5 文案：A 照舊 (Recommended) | B 改短"]' "邏輯表 gate 的逐項選項進 waiting.items"
 assert_eq "$(q "$(card "$J" r6 t-plain)" waiting.items)" '[]' "一般 gate 沒有逐項選項"
@@ -675,6 +677,8 @@ assert_eq "$(w t-unk type)" 等待授權 "表外 action 仍是授權題"
 # MCP 工具名只給卡層與 repo 層（mcp-grant）；只寫到 server 的不合格，只留拒絕
 assert_eq "$(w t-mcp options)" '["這張卡", "這個 repo 永遠", "拒絕"]' "合格的 MCP action 給兩級授權"
 assert_eq "$(w t-mcpbad options)" '["拒絕"]' "只寫到 server 的 MCP action 只給拒絕"
+# codex 讀不到卡層 MCP 授權，answer 一定拒絕「這張卡」，看板就不給那顆按鈕
+assert_eq "$(w t-mcpcx options)" '["這個 repo 永遠", "拒絕"]' "codex 卡的 MCP gate 不給這張卡"
 assert_eq "$(w t-zh-dec type)" 等待決定; assert_eq "$(w t-zh-dec options)" '["A", "B"]'
 assert_eq "$(w t-zh-auth type)" 等待授權 "值前後有空白"
 assert_eq "$(w t-notype type)" "type 不明" "沒寫 type 不再當決定"
