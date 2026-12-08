@@ -59,12 +59,15 @@ assert_fixed '照 design D：' "$TPL"
 
 # --- ⚠ 先對規格再對 design（logic-map-spec-sort D2、D4、D5、D7）---
 for k in '#### Sorting ⚠ marks against the spec' \
-  '`照規格 <source>`: the code does what the entry says, and no design Dn whose 理由 line names the user says otherwise.' \
-  'When such a Dn does say otherwise, the mark is `bug：違反 design Dn`' \
-  '`bug：違反規格 <source>`: the code does the opposite of what the entry says' \
+  '`照規格 <source>`: the code does what the entry says, and no user'"'"'s Dn says otherwise.' \
+  'When a user'"'"'s Dn does say otherwise, the mark is `bug：違反 design Dn`' \
+  '`bug：違反規格 <source>`: the code does the opposite of what the entry says, and no user'"'"'s Dn decides the same behavior' \
   '`照 design Dn，改規格 <source>`' \
-  'A Dn that is `（agent 自定）` or `協調者代決` never overrides the spec' \
-  'or an entry covers it only in part: sort it against design.md' \
+  'Any other Dn never overrides the spec' \
+  'whose 理由 line names the user (使用者) or cites grill.md or explore.md' \
+  'is never a user'"'"'s Dn, even when it goes on to say 依據使用者' \
+  '協調者代決, 協調者判斷, 協調者代答 or 代答' \
+  'An entry that covers it only in part is `沒經過決定`' \
   'do not read it whole' \
   '`spec-F4.r149 AC4-21`' '`spec-appendix 決策 165`' \
   'Write the same source the same way every time' \
@@ -75,6 +78,10 @@ for k in '#### Sorting ⚠ marks against the spec' \
   'with a `spec:` line, the marks the spec settles'; do
   assert_fixed "$k" "$WARN"
 done
+# 舊句叫違反規格寫成違反 design，跟 D7 衝突；部分涵蓋不再改對 design.md（D2）
+assert_not_fixed 'do not invent a separate label for it' "$SK"
+assert_not_fixed 'or an entry covers it only in part: sort it against design.md' "$SK"
+assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規格 <source>`, not `bug：違反 design Dn`' "$WARN"
 # 規格段排在 design 段前面：先對規格
 spec_at=$(grep -nF '#### Sorting ⚠ marks against the spec' "$SK" | cut -d: -f1)
 design_at=$(grep -nF '#### Sorting ⚠ marks against design.md' "$SK" | cut -d: -f1)
@@ -90,6 +97,16 @@ for k in 'first check that every path on it exists and can be read' \
   'sort every ⚠ mark the spec does not settle against its decisions'; do
   assert_fixed "$k" "$FX/step6"
 done
+# 空目錄也算讀不到（D11）
+assert_fixed 'When one cannot, or a directory on it holds no file' "$FX/step6"
+# 第 6 步的順序：先檢查路徑，再對規格，最後對 design.md
+python3 - "$FX/step6" <<'PY' || fail "第 6 步順序要是 檢查路徑 → 對規格 → 對 design.md"
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+marks = ["first check that every path on it exists", "sort every ⚠ mark against the spec", "sort every ⚠ mark the spec does not settle against its decisions"]
+at = [s.find(m) for m in marks]
+assert -1 not in at and at == sorted(at), at
+PY
 # unslop 不准改的行包含照規格與改規格
 assert_fixed 'the line 照規格：, the line 改規格：' "$STEPS"
 # 標籤帶 design，不跟流程圖的 D 節點撞名
@@ -180,7 +197,7 @@ for k in "$HEADER7" "$HPLINE" '| | | 其他 | | 其他 |' '原本就有'; do ass
 
 # --- Review Findings：五欄、功能欄、不放的欄、決定欄起始值、不進表的分類、沒有項目 ---
 for k in '`| ID | 功能 | 問題 | 影響 | 決定 |`' '`F01 D3`' '`F01 無節點`' 'no 位置, 選項, 現在 or 規格 column' \
-  '「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md' \
+  'starts as 「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark, 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md' \
   '` · gate <id>` or ` · 開卡 <slug>`' 'the merge check reads it' \
   'With no rows, the whole section is the one line 沒有待改的項目.' \
   'gets no Review Findings row' 'A `程式整理` mark is not written into the file' \

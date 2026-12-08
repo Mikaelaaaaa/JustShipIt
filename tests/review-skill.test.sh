@@ -195,8 +195,20 @@ for k in 'Write the `spec:` line only when the card'"'"'s `inbox.md` frontmatter
   'design.md and the card'"'"'s spec are the two exceptions'; do
   assert_fixed "$k" "$MAP"
 done
+# prompt 區塊裡的 spec: 行自己標明有條件
+assert_fixed 'spec: <only when the card'"'"'s inbox.md has `spec:`: those paths, absolute>' "$MAP"
 # 規格讀不到走產表失敗，不拿掉 spec: 行重派
 assert_fixed 'A first line `產表失敗：規格讀不到 <path>` is such a failure. Never drop the `spec:` line and spawn again.' "$MAP"
+# 派產表前先檢查規格路徑；失敗 gate 建議修 spec: 再重跑（D11、D12）
+assert_fixed 'Before spawning, when the card has `spec:`, check every path on it: it exists, and a directory on it holds at least one file. When one fails, spawn nothing and take the failure path of sub-step 3 with `產表失敗：規格讀不到 <path>`.' "$MAP"
+python3 - "$MAP" <<'PY' || fail "派產表前的規格檢查要在 Spawn 之前"
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+a, b = s.find("when the card has `spec:`, check every path on it"), s.find("Spawn one fresh subagent")
+assert -1 < a < b, (a, b)
+PY
+assert_fixed '`產表失敗：規格讀不到 <path>`: `type: decision`, options `修 inbox.md 的 spec: 再重跑 (Recommended)` | `這張不要表，直接放行`' "$MAP"
+grep -F -- '- 修 inbox.md 的 spec: 再重跑:' "$MAP" | grep -qF 'start again from the `mr: none` check before sub-step 1' || fail "修 spec: 之後要從 mr: none 預檢重來"
 for k in 'never build the map in this session' '產表失敗：無 Agent 工具' '`產表失敗：<reason>`' \
   'replaces the one line under `## 邏輯表`' 'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>' 'overwrite the whole line'; do
   assert_fixed "$k" "$MAP"
@@ -348,7 +360,7 @@ for k in '「待決定」 becomes 「待決定 · gate logic-map-undecided-r3」
   '「待決定（沒有 design.md）」 becomes 「待決定（沒有 design.md） · gate logic-map-undecided-r1」'; do
   assert_fixed "$k" "$FX/undecided"
 done
-assert_fixed 'A 「要改：違反 design Dn」 row gets a ` · gate` mark only when it entered the gate because Agent A did not confirm it' "$FX/undecided"
+assert_fixed 'A 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 row gets a ` · gate` mark only when it entered the gate because Agent A did not confirm it' "$FX/undecided"
 assert_not_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
 # --- R2.1 改程式的答案也進待修，pr 與 Stop hook 才擋得到；R2.3 群組編號接現有最大的 R ---
 assert_fixed 'list it under `### 待修（範圍內）` in report.md with its task id' "$FX/answered"

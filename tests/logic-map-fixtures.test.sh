@@ -183,6 +183,10 @@ print("\n".join(e["assertions"]))' "$EV/evals.json" > "$FX/eval8"
 for k in '照規格：' 'spec-M2.r7 AC2-1' '要改：違反規格 spec-M2.r7 AC2-5' '要改：違反 design D3' '待決定' '程式整理' '照程式字面'; do
   assert_grep "$k" "$FX/eval8"
 done
+# 條件表照程式字面寫成 FEEL 的 count(rows)；角色清單不是每次都會被點成 ⚠，只在被點出時檢查
+assert_grep 'count(rows) > 5000' "$FX/eval8"
+assert_not_grep 'len(rows)' "$FX/eval8"
+assert_grep '角色清單若被點出' "$FX/eval8"
 # eval 9 的 spec: 指到不存在的路徑：要停、不寫表、回報第一行是產表失敗
 grep '^9 ' "$FX/evals" | grep -qF 'spec: docs/spec-missing' || fail "eval 9 的 prompt 沒有指到不存在的 spec: 路徑"
 python3 -I -c '

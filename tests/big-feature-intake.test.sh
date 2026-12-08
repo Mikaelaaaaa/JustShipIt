@@ -64,10 +64,14 @@ printf '%s\n' "$S4" | grep -qF '不改 frontmatter' || fail "第 4 步要寫明�
 
 # --- Scenario：殼的 frontmatter 標規格位置（logic-map-spec-sort specs/big-feature-intake）---
 for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上之後' \
-  '加一行 `spec: openspec/changes/<總說明卡>/attachments`' \
+  '每張殼只列它自己功能的規格檔，再加 appendix、shared 這種共用檔' \
+  '總說明卡寫整個目錄 `spec: openspec/changes/<總說明卡>/attachments`' \
+  '對不出殼是哪個功能的規格檔時，列進報告 ①' \
   'frontmatter 的其他行不動' '沒有匯出檔時不寫 `spec:`'; do
   printf '%s\n' "$S4" | grep -qF -- "$k" || fail "第 4 步缺：$k"
 done
+# 殼不寫整個 attachments 目錄：會比到別的功能的驗收條目（D13）
+printf '%s\n' "$S4" | grep -qF '每張殼與總說明卡 inbox.md 的 frontmatter 結尾 `---` 之前加一行 `spec: openspec/changes/<總說明卡>/attachments`' && fail "殼的 spec: 不能是整個 attachments 目錄"
 
 # --- Scenario：第一批由協調者派（正例） ---
 for k in '第一批' 'opsx dispatch' '--queue'; do printf '%s\n' "$S6" | grep -qF -- "$k" || fail "第 6 步缺：$k"; done
