@@ -1105,7 +1105,10 @@ printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n�
 # ow-lost：同樣開了 5 分鐘，但協調者不在、coordinate 已經只發桌面通知叫人回（memo 的 _notified 帶 desktop 前綴）：看板同時列進待處理（design D13）
 D=$(pc10 opsx-workflow ow-lost); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 5)" > "$D/gates.md"
-printf '{"_notified":{"opsx-workflow/ow-lost/gate/g1":"desktop 2026-12-08T10:00:00+08:00","opsx-workflow/ow-fresh/gate/g1":"2026-12-08T10:00:00+08:00"}}' > "$S10/coordinator-memo.json"
+# ow-taken：開了 600 分鐘，協調者 5 分鐘前才收下（memo 記的不帶 desktop 前綴）：寬限從收下起算，不進待處理（design D28）
+D=$(pc10 opsx-workflow ow-taken); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 600)" > "$D/gates.md"
+printf '{"_notified":{"opsx-workflow/ow-lost/gate/g1":"desktop 2026-12-08T10:00:00+08:00","opsx-workflow/ow-fresh/gate/g1":"%s","opsx-workflow/ow-taken/gate/g1":"%s"}}' "$(ago_iso 5)" "$(ago_iso 5)" > "$S10/coordinator-memo.json"
 # ow-stop-a／ow-stop-old：opsx stop 停掉的卡，模式取 stopped_mode；舊條目沒記 stopped_mode 當互動，不當沒派出（D43）
 D=$(pc10 opsx-workflow ow-stop-a); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
@@ -1134,7 +1137,7 @@ features:
       - name: nc-a
         status: pending
 EOF
-printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped","stopped_by":"coordinate"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped","stopped_by":"coordinate"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"},"opsx-workflow/ow-stale":{"pane":"q15","mode":"autopilot"},"opsx-workflow/ow-solo":{"pane":"q27","mode":"autopilot"},"opsx-workflow/ow-fresh":{"pane":"q16","mode":"autopilot"},"opsx-workflow/ow-lost":{"pane":"q26","mode":"autopilot"},"opsx-workflow/ow-noat":{"pane":"q17","mode":"autopilot"},"opsx-workflow/ow-queue":{"pane":"q18","mode":"autopilot"},"opsx-workflow/ow-stop-a":{"pane":"q19","mode":"stopped","stopped_mode":"autopilot"},"opsx-workflow/ow-stop-old":{"pane":"q20","mode":"stopped"},"mr/mr-none":{"pane":"q21","mode":"autopilot"},"mr/mr-run":{"pane":"q22","mode":"autopilot"},"mr/mr-norec":{"pane":"q23","mode":"autopilot"},"mr/mr-fresh":{"pane":"q24","mode":"autopilot"},"mr/mr-stale":{"pane":"q25","mode":"autopilot"}}' > "$S10/dispatch.json"
+printf '{"r/m-merge":{"pane":"q1","mode":"autopilot"},"r/m-gate":{"pane":"q2","mode":"autopilot"},"r/m-review":{"pane":"q3","mode":"autopilot"},"r/m-apply":{"pane":"q4","mode":"autopilot"},"r/m-auto":{"pane":"q5","mode":"autopilot"},"r/m-park":{"pane":"q6","mode":"stopped","stopped_by":"coordinate"},"r/m-wake":{"pane":"q10","mode":"autopilot"},"r/m-park-merged":{"pane":"q11","mode":"stopped","stopped_by":"coordinate"},"r/m-ready-gate":{"pane":"q7","mode":"autopilot"},"r/m-pr-run":{"pane":"q8","mode":"autopilot"},"r/m-block":{"pane":"p9","mode":"autopilot"},"r/m-ready-working":{"pane":"p4","mode":"autopilot"},"r/m-ready-stale":{"pane":"q12","mode":"autopilot"},"opsx-workflow/ow-auto":{"pane":"q13","mode":"autopilot"},"opsx-workflow/ow-inter":{"pane":"q14","mode":"interactive"},"opsx-workflow/ow-stale":{"pane":"q15","mode":"autopilot"},"opsx-workflow/ow-solo":{"pane":"q27","mode":"autopilot"},"opsx-workflow/ow-taken":{"pane":"q28","mode":"autopilot"},"opsx-workflow/ow-fresh":{"pane":"q16","mode":"autopilot"},"opsx-workflow/ow-lost":{"pane":"q26","mode":"autopilot"},"opsx-workflow/ow-noat":{"pane":"q17","mode":"autopilot"},"opsx-workflow/ow-queue":{"pane":"q18","mode":"autopilot"},"opsx-workflow/ow-stop-a":{"pane":"q19","mode":"stopped","stopped_mode":"autopilot"},"opsx-workflow/ow-stop-old":{"pane":"q20","mode":"stopped"},"mr/mr-none":{"pane":"q21","mode":"autopilot"},"mr/mr-run":{"pane":"q22","mode":"autopilot"},"mr/mr-norec":{"pane":"q23","mode":"autopilot"},"mr/mr-fresh":{"pane":"q24","mode":"autopilot"},"mr/mr-stale":{"pane":"q25","mode":"autopilot"}}' > "$S10/dispatch.json"
 J="$(opsx collect --root "$R10" --state "$S10")"; assert_eq "$?" 0 "progress collect rc: $J"
 pclass() { q "$(card "$J" r "$1")" progress_class; }
 # 五類各一張
@@ -1173,6 +1176,7 @@ assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒�
 assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "交判斷的題開了 600 分鐘還沒答掉，回待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-solo)" section)" != "待處理" ] || fail "自己只開 1 題、開了 15 分鐘，但全看板十幾題在排隊，寬限按總數算，不進待處理（design D24）"
 [ "$(q "$(card "$J" opsx-workflow ow-fresh)" section)" != "待處理" ] || fail "交判斷的題開了 5 分鐘，協調者還在週期內，不進待處理"
+[ "$(q "$(card "$J" opsx-workflow ow-taken)" section)" != "待處理" ] || fail "開了 600 分鐘但協調者 5 分鐘前才收下，寬限從收下起算，不進待處理（design D28）"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-lost)" section)" "待處理" "協調者不在、已發桌面通知叫人回的判斷題，寬限內也進待處理（design D13）"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "交判斷的題讀不出開了多久，回待處理"
 msect() { q "$(card "$J" mr "$1")" section; }

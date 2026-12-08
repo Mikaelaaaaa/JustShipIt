@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by（lead 職責 2）。
+# 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
 # 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
 # claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
@@ -45,7 +46,7 @@ opsx_answer() {
 
   # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2；成功印 "dispatched" 或 "undispatched"
   local result
-  result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
+  result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, re, sys, tomllib
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, mcpgrant, safefile
@@ -79,6 +80,12 @@ open_named = [i for i in named if field_of(parts[i], "status") == "open"]
 if by_word and len(open_named) > 1:
     fail("answer: 「%s」對到好幾個 open 的 gate，不猜；請用完整標題：%s" % (gate, "；".join(title_of(parts[i]) for i in open_named)))
 idx = open_named[0] if open_named else None
+# 舊制 coordinate 照抄建議的代答沒人判斷過，協調者重判後要能蓋掉它（design D30）；使用者的答案與帶依據的判斷不開這條路
+redo = None
+if idx is None and e["OPSX_A_BY"] == "coordinator":
+    redo = next((i for i in named if field_of(parts[i], "status") == "answered"
+                 and field_of(parts[i], "answer").startswith("協調者代決，照建議")), None)
+    idx = redo
 if idx is None:
     fail("answer: gate「%s」不是 open（status: %s），不能再回" % (gate, "、".join(field_of(parts[i], "status") or "缺" for i in named)))
 sec = parts[idx]
@@ -153,8 +160,14 @@ elif grant == "this":
         fail("answer: 「這次」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）" % key)
     authz.update(sd, add_once)
 
-sec2 = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", sec, count=1).rstrip("\n")
-sec2 += "\nanswer: %s\nanswered_at: %s\n" % (text, now)
+if redo is not None:
+    # 舊代答可能沒有 answered_at，所以先拿掉再跟新答案一起寫
+    sec2 = re.sub(r"(?m)^answered_at:.*\n?", "", sec)
+    sec2 = re.sub(r"(?m)^answer:.*$", lambda m: "answer: %s\nanswered_at: %s\nprevious_answer: %s" % (text, now, field("answer")),
+                  sec2, count=1).rstrip("\n") + "\n"
+else:
+    sec2 = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", sec, count=1).rstrip("\n")
+    sec2 += "\nanswer: %s\nanswered_at: %s\n" % (text, now)
 if grant: sec2 += "grant: %s\n" % grant
 if idx + 1 < len(parts): sec2 += "\n"
 parts[idx] = sec2

@@ -2391,7 +2391,8 @@ assert_eq "$(notes)" 0 "補送協調者時不發桌面通知：$(cat "$OPSX_FAKE
 OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel')" 0 "協調者收過不再送：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
-# 判斷題退到桌面後協調者回來：補送給協調者接手，另發一則桌面通知告訴使用者不用回；接手後不再發（design D21）
+# 判斷題退到桌面後協調者回來：補送給協調者接手，另發一則桌面通知說協調者接手判斷；接手後不再發（design D21、D27）。
+# memo 記的換成收下的時間，看板的寬限從這裡起算（design D28）
 cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"g1","mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}}]'
 round || fail "judge 接手前 rc: $(cat "$FX/out")"
 assert_eq "$(notes)" 1 "judge 協調者不在先發桌面通知：$(cat "$OPSX_FAKE_LOG")"
@@ -2399,7 +2400,8 @@ assert_eq "$(notes)" 1 "judge 協調者不在先發桌面通知：$(cat "$OPSX_F
 OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 接手 rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel t1 \[demo/a1\] gate g1 要協調者判斷')" 1 "協調者回來要補送判斷題：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(notes)" 1 "補送判斷題要另發一則接手通知：$(cat "$OPSX_FAKE_LOG")"
-assert_grep '^notification show \[demo/a1\] gate g1 協調者已接手，這題不用回 --body ' "$OPSX_FAKE_LOG"
+assert_grep '^notification show \[demo/a1\] gate g1 協調者接手判斷，需要你時會再通知 --body ' "$OPSX_FAKE_LOG"
+case "$(jq -r '._notified["demo/a1/gate/g1"]' "$MEMO")" in 20*) ;; *) fail "接手後 memo 要記收下時間：$(jq -c '._notified' "$MEMO")" ;; esac
 : > "$OPSX_FAKE_LOG"
 OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 接手後 rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel') $(notes)" "0 0" "接手後不再送也不再通知：$(cat "$OPSX_FAKE_LOG")"
@@ -3759,6 +3761,10 @@ bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "要改哪個檔？ → �
   || fail "opsx log rc: $(cat "$FX/log-out")"
 printf '%s\t協調者\t已決定\t自動採用：B\tg1\n' "$TS" >> "$AGD/decisions.tsv"
 ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → B'
+# 協調者補依據後記的列以 gate id 開頭：取代同一題原本的答案，不另列一筆 pane（design D29）
+bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "g1 範圍要不要收窄？ → 協調者判斷：B。依據：ponytail——只收一處" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → 協調者判斷：B。依據：ponytail——只收一處'
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # 誰欄 coordinator 但不是回答的紀錄、誰欄是別人寫的同樣文字都不收
 bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "併入 card-x" --repo "$AG" > "$FX/log-out" 2>&1 || fail "opsx log rc: $(cat "$FX/log-out")"

@@ -164,6 +164,8 @@ memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
 parked = memo.get("_parked", {})
 # coordinate 送不到協調者、只發了桌面通知叫人回的鍵（值帶 coordinate.DESKTOP_ONLY 的前綴 "desktop "）
 desktop_only = {k for k, v in memo.get("_notified", {}).items() if str(v).startswith("desktop ")}
+# 其餘的值是協調者經 channel 收下的時間：判斷題的寬限從這裡起算（design D28）
+received = {k: str(v) for k, v in memo.get("_notified", {}).items() if k not in desktop_only}
 
 # 等級跟 opsx priority 同一個計算，一個 repo 算一次（依賴繼承要看整個 repo）。workplan 壞了：那個 repo 的卡都沒有等級
 # workplan 壞了的 repo plans 為 None：進度照沒設 current milestone 算
@@ -431,7 +433,7 @@ def waiting_of(card, gates, agent_status):
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或交協調者判斷，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判，只有等別張卡的 gate 照舊要人：MR 已經可以合。
 # 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。判斷題派沒派出協調者都判斷，寬限內不算要人。
-# 判斷題開過寬限（一個協調週期乘上全看板開著的判斷題數）還開著，是協調者答不了（不在、暫停、轉給使用者），要人；opened_at 不合格的分不出多久，當成已過寬限
+# 判斷題開過寬限（一個協調週期乘上全看板開著的判斷題數，協調者收下過就從收下時算）還開著，是協調者答不了（不在、暫停、轉給使用者），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
@@ -445,8 +447,9 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
             continue
         if verdict == judge:
             # 已經發桌面通知叫人回，看板要同時列出，不等寬限（design D13）
-            if "%s/%s/gate/%s" % (card["repo"], card["slug"], g["id"]) in desktop_only: return True
-            at = opened[g["id"]]
+            key = "%s/%s/gate/%s" % (card["repo"], card["slug"], g["id"])
+            if key in desktop_only: return True
+            at = received.get(key) or opened[g["id"]]
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
             if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
             continue

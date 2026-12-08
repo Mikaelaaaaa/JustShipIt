@@ -812,8 +812,8 @@ class Round:
         lost = taken = None
         if why == GATE_HUMAN["coordinator-judge"][1]:
             lost = "[%s] gate %s 協調者不在，這題要你回" % (card_key(c), w["gate_id"])
-            # 協調者回來補送時接手這題，告訴先收到桌面通知的人不用回（design D21）
-            taken = "[%s] gate %s 協調者已接手，這題不用回" % (card_key(c), w["gate_id"])
+            # 協調者回來補送時接手這題；協調者之後可能把純產品偏好的題轉回使用者，所以通知不說「不用回」（design D21、D27）
+            taken = "[%s] gate %s 協調者接手判斷，需要你時會再通知" % (card_key(c), w["gate_id"])
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""),
                     lost=lost, taken=taken)
 
@@ -2446,7 +2446,8 @@ def proxy_rows(shell_dir, label):
     """一個殼的 decisions.tsv 裡替使用者答掉的 gate：協調者代答的列（answer.sh 寫的「協調者 已決定 自動採用：<答案> <gate id>」）
     與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。
     同一個 gate id 只列一筆：答案取最後一列，位置照第一次出現（dict 保留插入順序）。gates.md 對不到題目的 gate 不列。
-    協調者在 pane 回 AskUserQuestion 沒有 gate，lead 用 opsx log 記成「coordinator 已決定 <題目> → 協調者判斷：…」，每列照原樣列成「<label>pane <那段文字>」。"""
+    協調者在 pane 回 AskUserQuestion 沒有 gate，lead 用 opsx log 記成「coordinator 已決定 <題目> → 協調者判斷：…」，每列照原樣列成「<label>pane <那段文字>」。
+    同樣格式但開頭是這個殼的 gate id 的列，是協調者補完依據的答案（lead 職責 2），取代那題原本的答案。"""
     try:
         with open(os.path.join(shell_dir, "decisions.tsv"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -2456,7 +2457,11 @@ def proxy_rows(shell_dir, label):
     answers = {}
     for i, r in enumerate(line.split("\t") for line in lines):
         if len(r) >= 4 and r[1] == PANE_WHO and PANE_MARK in r[3]:
-            answers[(PANE_WHO, i)] = r[3]
+            head = r[3].split(" ", 1)[0]
+            if late.gate_section(gates_path, head) is not None:
+                answers[head] = "協調者判斷：" + r[3].split(PANE_MARK, 1)[1]
+            else:
+                answers[(PANE_WHO, i)] = r[3]
             continue
         answer = proxy_answer(r, gates_path)
         if answer is not None:
