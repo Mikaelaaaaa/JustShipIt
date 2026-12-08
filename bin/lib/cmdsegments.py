@@ -28,7 +28,9 @@
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
                             第二行印 refspec 的個數（remote 之後的非選項參數）；-o、--push-option、--receive-pack、--exec 的值不算參數。
                             段裡的子命令是別名時，hooks/security-guard.sh 把 gitdirs 印的別名展開當參數傳進來：一般別名的值
-                            接在指令列的參數前面一起讀；! 開頭的 shell 別名只在值是 git push 指令時讀，其餘印空 remote 與 0。
+                            接在指令列的參數前面一起讀；! 開頭的 shell 別名值是一條單純的 git push 指令（沒有 ; | & ( ) { } $ 反引號 < >）時
+                            也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數，合併的短選項（-uo）最後是 o 時也不算；
+                            長選項照 git 的規則可以縮成唯一前綴（--rep=、--push-opt）。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
@@ -189,7 +191,14 @@ def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
     return tokens[i], tokens[i + 1:]
 
 
-PUSH_VALUE_OPTIONS = ("-o", "--push-option", "--receive-pack", "--exec")
+PUSH_VALUE_LONG = ("repo", "push-option", "receive-pack", "exec")
+SHELL_OPERATORS = re.compile(r"[;|&(){}$`<>\n]")
+
+
+def long_value_option(name: str) -> str:
+    """git 的長選項可以縮成唯一前綴；name 是 -- 後面、= 前面的字，回它對到的吃值選項，對不到或不唯一回空字串。"""
+    hits = [option for option in PUSH_VALUE_LONG if option.startswith(name)]
+    return hits[0] if len(hits) == 1 else ""
 
 
 def git_word_args(text: str) -> tuple[str, list[str]]:
@@ -199,28 +208,46 @@ def git_word_args(text: str) -> tuple[str, list[str]]:
     return ("", []) if start is None else git_subcommand_args(tokens[start:])
 
 
+def shell_alias_push_args(text: str) -> list[str] | None:
+    """! 開頭的 shell 別名去掉 ! 之後的值；值是一條單純的 git push 指令時回 push 之後的 token，其餘回 None。"""
+    tokens = command_tokens(text)
+    if SHELL_OPERATORS.search(text) or not tokens or tokens[0].rsplit("/", 1)[-1] != "git":
+        return None
+    sub, rest = git_subcommand_args(tokens)
+    return rest if sub == "push" else None
+
+
 def push_args(segment: str, expansion: str) -> list[str]:
     """push 段的 [目標 remote, refspec 個數]，見模組說明的 pushargs。"""
+    sub, rest = git_word_args(segment)
+    if sub == "":
+        raise ValueError("pushargs: 段裡沒有 git 字：%r" % segment)
     if expansion.startswith("!"):
-        sub, rest = git_word_args(expansion[1:])
-        if sub != "push":
-            return ["", "0"]
-    else:
-        sub, rest = git_word_args(segment)
-        if sub == "":
-            raise ValueError("pushargs: 段裡沒有 git 字：%r" % segment)
-        if expansion:
-            rest = git_word_args(expansion)[1] + rest
+        if not re.search(r"\bpush\b", expansion):
+            return ["", "0"]    # gitdirs 對每個 shell 別名都印 push 一列，值裡沒有 push 字的別名推不出東西
+        alias_rest = shell_alias_push_args(expansion[1:])
+        if alias_rest is None:
+            return ["!", "0"]
+        rest = alias_rest + rest
+    elif expansion:
+        rest = git_word_args(expansion)[1] + rest
     positionals, repo, i = [], "", 0
     while i < len(rest):
         token = rest[i]
-        if token.startswith("--repo="):
-            repo = token[len("--repo="):]
-        elif token == "--repo" and i + 1 < len(rest):
-            repo, i = rest[i + 1], i + 1
-        elif token in PUSH_VALUE_OPTIONS:
-            i += 1
-        elif not token.startswith("-"):
+        if token.startswith("--"):
+            name, has_value, value = token[2:].partition("=")
+            option = long_value_option(name)
+            if option == "repo" and has_value:
+                repo = value
+            elif option == "repo" and i + 1 < len(rest):
+                repo, i = rest[i + 1], i + 1
+            elif option and not has_value:
+                i += 1
+        elif token.startswith("-"):
+            # -o 的值是下一個 token；合併的短選項（-uo）最後一個字母是 o 時也一樣
+            if token.endswith("o"):
+                i += 1
+        else:
             positionals.append(token)
         i += 1
     # git 的規則：指令列的 remote 參數優先，沒有才用 --repo

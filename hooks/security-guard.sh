@@ -105,14 +105,16 @@ git_config_values() { # <variable> <dir> <git-dir> <git config args...>
 # main/master, push.default matching, or push.default upstream with an upstream of main/master (only when the push
 # names no refspec).
 # The remote and refspec count come from the alias value together with the words after the alias on the command line
-# (cmdsegments.py pushargs); a shell alias is read only when its value is a git push command.
-# shortcut: a shell alias whose value is not a plain git push (a function, a pipeline) is checked as a push with no remote and no refspec; fine until such an alias carries its own remote, then ask for the alias to be written as a git alias.
+# (cmdsegments.py pushargs); a shell alias is read only when its value is a plain git push command, any other shell
+# alias is denied.
 deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansion>
   local args remote refspecs mirror pushes value dst default merge
   args=$(printf '%s' "$4" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushargs "$5") \
     || deny "git push: cmdsegments.py pushargs failed, cannot read the remote of: $4"
   remote="${args%%$'\n'*}"
   refspecs="${args#*$'\n'}"
+  # denied after the argument checks below, so a main refspec or a force push in the alias still gets its own message
+  if [[ "$remote" == '!' ]]; then SHELL_ALIAS_SEG="${SHELL_ALIAS_SEG:-$4}"; return 0; fi
   [[ "$remote" =~ ^[A-Za-z0-9._/@:+-]*$ ]] \
     || deny "git push: cannot read the remote name ($remote), so the push settings of that remote cannot be checked: $4. Write the remote name literally."
   if [[ -z "$remote" ]]; then
@@ -129,8 +131,9 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
     [[ -n "$value" ]] || continue
     dst="${value#+}"
     [[ "$dst" != *:* ]] || dst="${dst#*:}"
-    # a destination with a wildcard maps main to something; only refs/tags/ cannot carry a branch
-    if [[ "$dst" =~ ^(refs/heads/)?(main|master)$ || ( "$dst" == *'*'* && "$dst" != refs/tags/* ) ]]; then
+    # ":" and "+:" are git's matching refspec (dst is empty); git expands a short destination such as heads/main; a
+    # destination with a wildcard maps main to something, and only refs/tags/ cannot carry a branch
+    if [[ "${value#+}" == ':' || "$dst" =~ ^(refs/)?(heads/)?(main|master)$ || ( "$dst" == *'*'* && "$dst" != refs/tags/* ) ]]; then
       deny "Do not push directly to main/master: remote.$remote.push is $value, which sends to main/master. Create a feature branch and open a PR."
     fi
   done <<< "$pushes"
@@ -140,7 +143,7 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
     matching) deny "Do not push directly to main/master: push.default is matching, so a push without a refspec sends every branch that exists on both sides, main/master included. Name the branch to push." ;;
     upstream|tracking)
       git_config_values merge "$1" "$2" --get "branch.$3.merge"
-      [[ ! "$merge" =~ ^refs/heads/(main|master)$ ]] \
+      [[ ! "$merge" =~ ^(refs/)?(heads/)?(main|master)$ ]] \
         || deny "Do not push directly to main/master: push.default is upstream and branch.$3.merge is $merge, so a push without a refspec sends to main/master. Name the branch to push." ;;
   esac
 }
@@ -189,15 +192,18 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   UNKNOWN=""
   ENV_VARS=""
   ENV_SEG=""
-  # A push alias is matched by its name on the command line and by what it expands to; a shell alias only by its value,
-  # since the words after it on the command line are its own arguments, not push's.
+  SHELL_ALIAS_SEG=""
+  # A push alias is matched by its name on the command line and by what it expands to; the words after it on the
+  # command line are push's arguments, shell alias or not (deny_config_push_target denies a shell alias that is not
+  # a plain git push).
   PUSH_WORDS="push"
   ALIAS_PUSH_TEXT=""
   while IFS=$'\x1f' read -r sub word expansion dir gitdir env _ _ after_other seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
     if [[ -n "$expansion" ]]; then ALIAS_PUSH_TEXT="${ALIAS_PUSH_TEXT}"$'\n'"${expansion#!}"; fi
-    if [[ "$word" != push && "$expansion" != '!'* ]]; then PUSH_WORDS="${PUSH_WORDS}|${word//./\\.}"; fi
+    # gitdirs prints a push row for every shell alias; only one whose value names push can push
+    if [[ "$word" != push && ( "$expansion" != '!'* || "$expansion" =~ (^|[^A-Za-z0-9_])push($|[^A-Za-z0-9_]) ) ]]; then PUSH_WORDS="${PUSH_WORDS}|${word//./\\.}"; fi
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
     require_target_repo "$dir" "$gitdir" push "$seg"
@@ -225,8 +231,9 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   if printf '%s\n' "$NORM" | grep -qE "$push_main"; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
   fi
-  # --all（--branches 是它的新名字）與 --mirror 在本機 main 領先時會推 main；只看同一段 push 的參數，分支名 feat/all-tests 不算
-  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--all|--branches|--mirror)([[:space:]]|\$)"; then
+  # --all（--branches 是它的新名字）與 --mirror 在本機 main 領先時會推 main；git 的長選項可以縮成唯一前綴（--mir），
+  # 所以三個名字的每個前綴都算；只看同一段 push 的參數，分支名 feat/all-tests 不算
+  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]]--(a(ll?)?|b(r(a(n(c(h(es?)?)?)?)?)?)?|m(i(r(r(or?)?)?)?)?)([[:space:]]|\$)"; then
     deny "Do not use git push --all, --branches or --mirror: they push main/master along with every other branch. Name the branch to push."
   fi
   # Block force push：只看同一段 push 的參數，後面串的指令自己的 -f 不算；2>&1、&>file 這類重導向裡的 & 不是分段。
@@ -234,6 +241,8 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
     deny "Force push is blocked. Use --force-with-lease if you must overwrite remote history."
   fi
+  [[ -z "$SHELL_ALIAS_SEG" ]] \
+    || deny "git push: the shell alias in $SHELL_ALIAS_SEG is not a plain git push command (a function, a pipeline or several commands), so the remote and the push settings cannot be read. Write it as a git alias (alias.<name> = push ...) or run the full git push command."
 fi
 
 # ── Block git add of .env files ──
