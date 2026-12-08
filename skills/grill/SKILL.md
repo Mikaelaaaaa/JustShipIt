@@ -51,6 +51,7 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 - The parent card, when there is one. A card split out of a bigger one is listed in the parent's `inbox.md` frontmatter as `split_off:` (or `split_into:` on a card split before `split_off` existed); find it with `grep -l '<slug>' <main checkout>/openspec/changes/*/inbox.md` and keep only the hit where the slug is a whole item of the `split_into:` or `split_off:` list (`kb-export` does not match `kb-export-csv`). A sub-change (`openspec/changes/<main>/subs/<sub>/`) names its main change as `parent:` in its own `inbox.md` frontmatter. Read the parent's `explore.md` and `grill.md`. A D the parent card already decided is not asked again; cite it by the parent's slug and D-id where it matters.
 - No parent card: do not look further and do not ask about it.
 - A branch whose basis is a quoted memory or CLAUDE.md rule: re-read the original when you decide it. When the original conflicts with the card's `## 派工指示`, the branch is bucket 3 and gets a gate; do not pick one yourself.
+- Before you 寫每個 D 與選項, the files in the grill row of `../../references/principles/INDEX.md` 固定讀的清單, each in full with Read, once per session.
 - The card's own `grill.md` and `gates.md`, when grill ran on this card before (a gate answer came back, or the pane was relaunched). The Ds already written stay as they are: continue numbering after the last D, and handle only the branches still open in 待決 or waiting on a gate.
 
 ## Reopen 已知 and 不做

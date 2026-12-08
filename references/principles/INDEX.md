@@ -40,3 +40,22 @@ The 24 pstack principles, one file each. Read a principle in full before you cit
 **Meta**
 
 - encode-lessons-in-structure — You catch yourself writing the same instruction a second time. Encode it as a lint, metadata flag, runtime check, or script instead of more text.
+
+## 固定讀的清單
+
+上面的原則碰到才讀；下表這些是固定要讀的。每個時機開工前，用 Read 讀完表中列的檔（全文，不是一行摘要），一個 session 讀一次。`ponytail` 是 `references/principles/ponytail.md`（不屬於 pstack 的 24 條，來源見 UPSTREAM.md），`ponytail-review` 是 `skills/review/references/ponytail-review.md`，其餘是本目錄的同名檔。
+
+| 時機 | 必讀（全文） |
+|---|---|
+| explore 寫方向、grill 寫每個 D 與選項、propose 寫 design.md 每個 D | ponytail、model-the-domain、foundational-thinking、type-system-discipline、boundary-discipline、redesign-from-first-principles |
+| apply 每個 task 開工前 | ponytail、model-the-domain；kind 是 bug-fix 時加 fix-root-causes |
+| apply 或任何站寫 gate 的選項 | 同 grill 那列 |
+| review Agent B | ponytail、ponytail-review |
+| review Agent C | attack-the-premise、test-behavior-not-implementation |
+| 協調者判 gate | 先讀卡片 `spec:` 指的規格，再讀同 grill 那列 |
+
+規格的位置只有一處：卡片 inbox.md frontmatter 的 `spec:` 欄。卡片沒有 `spec:` 欄時只讀原則，視為沒有規格。
+
+每個選項逐一檢查，寫成一行：`<選項> | <規格出處或「規格沒寫」> | <原則檔名：符合／違反> | <結論>`。理由要點名讀過的原則檔，不能只寫最小改動。
+
+原則之間衝突時：資料結構、權限、欄位用途這類問題，model-the-domain、type-system-discipline、foundational-thinking 優先於 ponytail 的「最短 diff」。ponytail 自己也寫了「同樣大小的選項，選 edge case 對的那個」，以及資料遺失的錯誤處理與安全永遠不砍。

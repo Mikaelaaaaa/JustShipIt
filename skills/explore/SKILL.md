@@ -260,6 +260,8 @@ Read `references/ADR-FORMAT.md` for the format. Most ADRs are a single paragraph
 
 When the change has a shell, go through these nine in order. Each condition is a judgment you make from the card, not a question for the user. A skill in the Read column is a `Read` of that path, not a Skill-tool call: the Skill tool refuses it (`../../references/harness-claude-code.md`). Put the step's output in the section named in the last column of the table, and record every step in explore.md's `## 步驟` (see "Ending: explore.md"). A step whose condition does not hold is not dropped; it is recorded as `skip：<which condition did not hold>`.
 
+Before you 寫方向 (the 已知 and 不做 that set the card's direction, and the options under 待決), Read in full the files in the 「explore 寫方向」 row of `../../references/principles/INDEX.md` 固定讀的清單, once per session.
+
 | # | step | do it when | Read | output goes to |
 |---|---|---|---|---|
 | 1 | 讀卡 | always | `inbox.md`, `attachments/` | none |
