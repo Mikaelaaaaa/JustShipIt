@@ -66,6 +66,13 @@ for c in $'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nbody\nEOF\n)"' "git commit 
   'git commit -m "$(echo x)"'; do
   expect_allow "$LEAKY" "$c"
 done
+# 只看 commit 段自己帶的本體（design D5）：後面段的命令替換在 commit 跑完才執行，不算；git 不在放行清單
+for c in $'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)" && echo $(date)' 'git commit -m x && x=$(git rev-parse HEAD)'; do
+  expect_allow "$LEAKY" "$c"
+done
+for c in 'git commit -m "$(git log -1 --format=%s)"' 'echo $(git add -A) && git commit -m x'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
 
 # Scenario: 絕對 --git-dir 在追不了的換目錄之後照常檢查
 expect_allow "$FEATR" "(cd /tmp && true); git --git-dir=$FEATR/.git push origin feat"

@@ -522,15 +522,16 @@ def cd_trackable(outer: str, parts: list[tuple[str, str, str]]) -> bool:
     return True
 
 
-def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bool, env: set[str], session: str,
-                  seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
+def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], here: str | None, track: bool, env: set[str],
+                  session: str, seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
     """依序走過各段，回每個 push／commit 段的 (子命令, 子命令字, 別名展開, 目錄, --git-dir, 生效的 git 環境變數,
     會不會從 work tree 收改動, --work-tree, 前面有沒有 cd、chdir、pushd 以外的段, 段)。track 時照段首的 cd、pushd 疊目錄：
     && 之後的 cd 可能沒執行，只有一種 shell 認得的 cd（chdir、cd -q 等）可能執行了卻失敗，所以從第一個這樣的 cd 起，
     shell 可能停在之後走過的任何一個目錄。&& 鏈裡照最後一個 cd 算；鏈在 ; 或換行斷掉之後，走過的目錄不只一個就算不準。
-    env 是整條指令的 git_env，不空時每一段的目錄都算不出。"""
+    env 是整條指令的 git_env，不空時每一段的目錄都算不出。prints_only 跟 parts 同順序，是這段自己帶的命令替換本體
+    都 message_only：本體在 commit 之前跑，不是的話那個 commit 也當成前面有別的段。"""
     found, visited, other = [], None, False
-    for before, seg, _ in parts:
+    for (before, seg, _), own_ok in zip(parts, prints_only):
         if visited is not None and before in STATEMENT_BREAKS:
             here, visited = (here if len(visited) == 1 else None), None
         tokens = stripped_tokens(seg)
@@ -542,7 +543,8 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], here: str | None, track: bo
                 visited.add(here)
             continue
         for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, tokens, session, seen_aliases):
-            found.append((sub, word, expansion, None if env else target, git_dir, env, scan, work_tree, other, seg))
+            after_other = other or (sub == "commit" and not own_ok)
+            found.append((sub, word, expansion, None if env else target, git_dir, env, scan, work_tree, after_other, seg))
         other = other or not tracked_cd(seg)
     return found
 
@@ -558,22 +560,34 @@ def message_only(body: str) -> bool:
     return True
 
 
+def segments_print_only(skeleton: str, parts: list[tuple[str, str, str]], inner: list[str]) -> list[bool]:
+    """跟 parts 同順序，每段自己帶的命令替換本體是不是都 message_only。本體照出現順序分給帶著 $S 的段；
+    有算術展開（一個 $S 對到零或多個本體）或 $S 數目跟本體數目對不上（指令裡本來就寫了 $S）時分不準，
+    帶 $S 的段都改看整條指令的本體，只會多擋。"""
+    counts = [seg.count(WRITE_SUBST) for _, seg, _ in parts]
+    if "$((" in skeleton or sum(counts) != len(inner):
+        whole = all(message_only(body) for body in inner)
+        return [whole or not n for n in counts]
+    result, k = [], 0
+    for n in counts:
+        result.append(all(message_only(body) for body in inner[k:k + n]))
+        k += n
+    return result
+
+
 def git_dirs(skeleton: str, cwd: str | None, session: str, subshell: bool = False, env: frozenset[str] = frozenset(),
              seen_aliases: frozenset[str] = frozenset()) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
     """外層有換目錄的寫法而追不了（或本身就在子 shell 裡）時，每段從算不準起算，只有 -C 的絕對路徑讀得出。
     命令替換的本體另走一遍，當子 shell：外層換過目錄，看不出本體在哪個 cd 之後執行，從算不準起算；
-    也看不出本體什麼時候跑，所以本體裡的段都當成前面有別的段。commit 段自己帶命令替換時，本體在 commit 之前跑，
-    本體不是 message_only 就當成前面有別的段。
-    shortcut: 不分本體屬於哪一段，整條指令有一個本體不是 message_only 就算，只會多擋，等有人被誤擋再逐段對應。
+    也看不出本體什麼時候跑，所以本體裡的段都當成前面有別的段。commit 段自己帶的命令替換照 segments_print_only 判斷。
     session 是 hook 的 cwd，git 不是命令字而目錄算不出時從這裡讀別名；seen_aliases 是外層 shell 別名已經讀過的別名名。"""
     outer, inner = lift_substitutions(skeleton, WRITE_SUBST)
     parts = split_with_ops(outer)
     moved = any(changes_dir(seg) for _, seg, _ in parts)
     track = not moved or (not subshell and cd_trackable(outer, parts))
     env = set(env) | git_env(skeleton)
-    found = walk_git_dirs(parts, cwd if track else None, track, env, session, seen_aliases)
-    if not all(message_only(body) for body in inner):
-        found = [row[:8] + (True,) + row[9:] if row[0] == "commit" and WRITE_SUBST in row[9] else row for row in found]
+    prints_only = segments_print_only(skeleton, parts, inner)
+    found = walk_git_dirs(parts, prints_only, cwd if track else None, track, env, session, seen_aliases)
     for body in inner:
         found += [row[:8] + (True,) + row[9:] for row in git_dirs(body, None if moved else cwd, session, True, frozenset(env), seen_aliases)]
     return found

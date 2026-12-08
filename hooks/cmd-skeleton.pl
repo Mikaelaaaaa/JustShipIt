@@ -15,7 +15,6 @@ require "$FindBin::Bin/cmd-lex.pl";    # skip_dq、paren_body
 use constant MAX_DEPTH => 3;
 use constant MAX_BYTES => 32768;
 my $SQ = "'";
-my $OPERATOR = qr/[|&;<>()]/;
 my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+)$/;
 # The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
@@ -23,8 +22,12 @@ my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|chdir|pushd)(?:\s+-[PLeqs@]+)*(?:\s+--
 my $EXECUTOR = qr/\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b/;
 # --subshells: the executed parts of strings and heredoc bodies stay wrapped as $(…) instead of being spread out as
 # outer segments, so a cd inside them is not read as a cd of the outer shell (hooks/security-guard.sh, git targets).
-die "cmd-skeleton.pl: the only option is --subshells, got: @ARGV\n" if @ARGV > 1 || (@ARGV && $ARGV[0] ne '--subshells');
-my $SUBSHELLS = @ARGV == 1;
+# --keep-operators: a quoted value with | & ; < > ( ) keeps its text instead of becoming empty quotes. For checks that
+# only look for words and never split on operators (opsx-grant-gate: is the URL localhost).
+my %OPTS = map { $_ => 1 } @ARGV;
+die "cmd-skeleton.pl: the options are --subshells and --keep-operators, got: @ARGV\n" if grep { $_ ne '--subshells' && $_ ne '--keep-operators' } @ARGV;
+my $SUBSHELLS = $OPTS{'--subshells'};
+my $OPERATOR = $OPTS{'--keep-operators'} ? qr/(?!)/ : qr/[|&;<>()]/;
 
 sub inline {
     my ($s) = @_;
