@@ -334,6 +334,8 @@ for k in '`logic-map-undecided-r<N>`' '`type: decision`' 'Recommended' 'not veri
   assert_fixed "$k" "$FX/undecided"
 done
 assert_fixed 'A 「要改：違反規格 <source>」 row that Agent A did not confirm goes into the same gate, quoting Agent A'"'"'s reason, with the options 改程式照規格 <source> | 改規格 <source> 照現在的程式 | 維持現狀，這一列開卡移出.' "$FX/undecided"
+# 改規格只有使用者能選：有這種列的 gate 沒有建議、不標 Recommended，協調者不代答（D38）
+assert_fixed 'A gate that holds such a row has no `建議:` line and no `(Recommended)` label, so it goes to the user: only the user can change the spec, and the coordinator answers only a gate with a recommendation.' "$FX/undecided"
 assert_not_fixed '沒有 design.md，未分類' "$SK"
 # babysit／pr 對現有表跑這條時沒有產表回報：節點取功能欄、位置取條件表那一列
 assert_fixed 'When this run did not build the map (babysit or pr running this rule on the existing map), there is no final report: take each row'"'"'s node from its 功能 cell and its 位置 from that node'"'"'s condition-table row, and write the 2 to 4 options yourself.' "$FX/undecided"

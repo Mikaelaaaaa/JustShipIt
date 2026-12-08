@@ -72,6 +72,7 @@ printf '%s\n' "$S4" | grep -qF '不改 frontmatter' || fail "第 4 步要寫明�
 for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上之後' \
   '每張殼只列它自己功能的規格檔，再加 appendix、shared 這種共用檔' \
   '總說明卡只列 appendix、shared 這種共用檔，不寫整個目錄' \
+  '沒有共用檔時總說明卡不寫 `spec:`，列進報告 ①' \
   '對不出殼是哪個功能的規格檔時，列進報告 ①' \
   'frontmatter 的其他行不動' '沒有匯出檔時不寫 `spec:`'; do
   printf '%s\n' "$S4" | grep -qF -- "$k" || fail "第 4 步缺：$k"
