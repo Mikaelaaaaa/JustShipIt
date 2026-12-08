@@ -87,7 +87,9 @@ assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規�
 assert_fixed '`照 design Dn`: the code does what Dn says, and Dn is a user'"'"'s Dn (see Sorting ⚠ marks against the spec).' "$WARN"
 assert_fixed '(協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者' "$WARN"
 assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its 理由 line says' "$WARN"
-assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator and has no `自動採用：` line under it.' "$WARN"
+assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator, does not say 代答, and has no `自動採用：` line under it.' "$WARN"
+# 理由只寫「代答」、沒寫協調者的 Dn 也標協調者代決（D34）
+assert_fixed 'or its 理由 line says only 代答 with no 協調者 in front of it, since someone still answered for the user,' "$WARN"
 # Dn 底下直接有自動採用，跟被引的題底下有自動採用一樣，標協調者代決（D33）
 assert_fixed 'or a `自動採用：` line sits under Dn itself or under the item it cites: autopilot picked it for the user, as the coordinator would.' "$WARN"
 assert_not_fixed 'such as a Dn with a `自動採用：` line under it.' "$WARN"
