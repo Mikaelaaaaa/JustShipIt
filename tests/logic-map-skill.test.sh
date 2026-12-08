@@ -90,6 +90,9 @@ assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its �
 assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator, does not say 代答, and has no `自動採用：` line under it.' "$WARN"
 # 理由只寫「代答」、沒寫協調者的 Dn 也標協調者代決（D34）
 assert_fixed 'or its 理由 line says only 代答 with no 協調者 in front of it, since someone still answered for the user,' "$WARN"
+# 引用的題找不到：照實標，不猜是 agent 或協調者（D35）
+assert_fixed '- `照 design Dn（引用的題找不到）`: the code does what Dn says, and its 理由 line cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it.' "$WARN"
+assert_fixed '- `照 design Dn`, `照 design Dn（agent 自定）` and `照 design Dn（引用的題找不到）`: one line after that feature'"'"'s condition table' "$WARN"
 # 讀檔限制要准分類規則打開 Dn 引的 grill/explore 那一題（D20）
 assert_fixed 'The exceptions are the file the `design:` line names, the grill.md or explore.md item a design Dn'"'"'s 理由 line cites (to see who answered it), and the paths the `spec:` line names: read them only in step 6, after every condition table is final.' "$SK"
 # Dn 底下直接有自動採用，跟被引的題底下有自動採用一樣，標協調者代決（D33）

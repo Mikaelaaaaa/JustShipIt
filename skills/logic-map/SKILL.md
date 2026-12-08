@@ -178,6 +178,7 @@ design.md numbers its decisions D1, D2, and so on, the same letters as the chart
 
 - `照 design Dn`: the code does what Dn says, and Dn is a user's Dn (see Sorting ⚠ marks against the spec).
 - `照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user's Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator, does not say 代答, and has no `自動採用：` line under it.
+- `照 design Dn（引用的題找不到）`: the code does what Dn says, and its 理由 line cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it.
 - `協調者代決：design Dn`: the code does what Dn says, and its 理由 line says the coordinator decided it (協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者…, or its 理由 line says only 代答 with no 協調者 in front of it, since someone still answered for the user, or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator, or a `自動採用：` line sits under Dn itself or under the item it cites: autopilot picked it for the user, as the coordinator would. The user has not seen this decision; the coordinator answered for them.
 - `bug：違反 design Dn`: the code does the opposite of what Dn says.
 - `沒經過決定`: no D speaks to this behavior.
@@ -191,7 +192,7 @@ Where each class goes:
 - `照規格 <source>`: one line after that feature's condition table, `照規格：D2 照 spec-F4.r149 AC4-21；D5 照 spec-appendix 決策 165`. Leave the line out when nothing goes there.
 - `照 design Dn，改規格 <source>`: Dn goes on the 照 design D line like any `照 design Dn`, and one more line after that feature's condition table names the entry the user overrode, such as `改規格：spec-F4.r149 AC4-21（D4 照 design D9）`, one line per entry, so the user can bring the spec in line.
 - `bug：違反 design Dn` and `沒經過決定`: a Review Findings row. A code that does the opposite of a spec entry is `bug：違反規格 <source>`, not `bug：違反 design Dn`, unless a user's Dn changed the rule (see Sorting ⚠ marks against the spec).
-- `照 design Dn` and `照 design Dn（agent 自定）`: one line after that feature's condition table, `照 design D：D2 照 design D6；D4 照 design D7（agent 自定）`. Leave the line out when nothing goes there.
+- `照 design Dn`, `照 design Dn（agent 自定）` and `照 design Dn（引用的題找不到）`: one line after that feature's condition table, `照 design D：D2 照 design D6；D4 照 design D7（agent 自定）；D5 照 design D8（引用的題找不到）`. Leave the line out when nothing goes there.
 - `協調者代決：design Dn`: one line after that feature's condition table, `協調者代決：design Dn`, so the user still sees the coordinator's answer on the map before merge. It is already decided, so it gets no Review Findings row.
 - `程式整理`: A `程式整理` mark is not written into the file; the final report lists it.
 
