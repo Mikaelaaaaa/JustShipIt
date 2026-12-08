@@ -62,6 +62,13 @@ has "$INTAKE" '不綁需求來源的格式' "intake 段"
 printf '%s\n' "$S3" | grep -qF '不碰 `openspec/changes/`' || fail "第 3 步要寫明初始需求不寫進 openspec/changes/"
 printf '%s\n' "$S4" | grep -qF '不改 frontmatter' || fail "第 4 步要寫明不改 frontmatter"
 
+# --- Scenario：殼的 frontmatter 標規格位置（logic-map-spec-sort specs/big-feature-intake）---
+for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上之後' \
+  '加一行 `spec: openspec/changes/<總說明卡>/attachments`' \
+  'frontmatter 的其他行不動' '沒有匯出檔時不寫 `spec:`'; do
+  printf '%s\n' "$S4" | grep -qF -- "$k" || fail "第 4 步缺：$k"
+done
+
 # --- Scenario：第一批由協調者派（正例） ---
 for k in '第一批' 'opsx dispatch' '--queue'; do printf '%s\n' "$S6" | grep -qF -- "$k" || fail "第 6 步缺：$k"; done
 # R1.5：派工指示的字面要是 coordinate 認得的記號；寫明第一批 propose 完會接著派 apply

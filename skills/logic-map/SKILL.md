@@ -1,6 +1,6 @@
 ---
 name: logic-map
-description: Turn the code one PR changed into a logic map the user can judge the work by — a numbered feature list, a flowchart whose decision nodes are numbered D1…Dn, and a condition table that gives each node its exact condition in FEEL with the file:line it came from. When producing a map, it reads only the code in the PR's diff range, never the spec, the chat, or the commit messages, so the map shows what the code does rather than what anyone meant it to do; only after the condition tables are final does it read the change's design.md, to sort each ⚠ mark against its decisions. Use when a PR is finished and the user wants to check the development work, when the opsx pr stage asks for a logic map, or when someone says "logic map", "邏輯表", "程式邏輯", "畫這支 PR 的邏輯", "他用了哪些邏輯", or "讓我判斷他的開發工作". Also use when the user quotes a line of an existing logic map (a D node, a condition-table row, a Review Findings row, or a sentence of its PR Overview) and asks what a line means, e.g. 「這是啥意思」「邏輯表的 D3 是什麼」「業務說明這句是什麼意思」.
+description: Turn the code one PR changed into a logic map the user can judge the work by — a numbered feature list, a flowchart whose decision nodes are numbered D1…Dn, and a condition table that gives each node its exact condition in FEEL with the file:line it came from. When producing a map, it reads only the code in the PR's diff range, never the spec, the chat, or the commit messages, so the map shows what the code does rather than what anyone meant it to do; only after the condition tables are final does it read the card's project spec and the change's design.md, to sort each ⚠ mark against the spec first and then against design.md's decisions. Use when a PR is finished and the user wants to check the development work, when the opsx pr stage asks for a logic map, or when someone says "logic map", "邏輯表", "程式邏輯", "畫這支 PR 的邏輯", "他用了哪些邏輯", or "讓我判斷他的開發工作". Also use when the user quotes a line of an existing logic map (a D node, a condition-table row, a Review Findings row, or a sentence of its PR Overview) and asks what a line means, e.g. 「這是啥意思」「邏輯表的 D3 是什麼」「業務說明這句是什麼意思」.
 ---
 
 # Logic map
@@ -11,9 +11,9 @@ Write in the user's language (Traditional Chinese unless the request is in anoth
 
 ## Inputs
 
-This section is for producing a map. You get a repo path and a diff range, either `<base>...<head>` or `<base>..<head>`, and an output path. If any of the three is missing, stop and say which one. Use the range exactly as given in every git command: a two-dot range starts at a base commit built to leave out the code of other PRs this branch is stacked on, and turning it into three dots would bring that code back. An optional fourth line, `design: <path>`, names the change's design.md. A missing `design:` line is not a reason to stop.
+This section is for producing a map. You get a repo path and a diff range, either `<base>...<head>` or `<base>..<head>`, and an output path. If any of the three is missing, stop and say which one. Use the range exactly as given in every git command: a two-dot range starts at a base commit built to leave out the code of other PRs this branch is stacked on, and turning it into three dots would bring that code back. An optional fourth line, `design: <path>`, names the change's design.md. A missing `design:` line is not a reason to stop. An optional `spec: <path>, <path>` line names the card's project spec: one or more files or directories, comma-separated. A missing `spec:` line is not a reason to stop.
 
-Do not read `openspec/`, `report.md`, PR descriptions, or commit messages. They say what the author intended. The map exists to show what the code does, so the user can see where the two differ. Reading intent first makes you describe the intent. The one exception is the file the `design:` line names: read it only in step 6, after every condition table is final.
+Do not read `openspec/`, `report.md`, PR descriptions, or commit messages. They say what the author intended. The map exists to show what the code does, so the user can see where the two differ. Reading intent first makes you describe the intent. The exceptions are the file the `design:` line names and the paths the `spec:` line names: read them only in step 6, after every condition table is final.
 
 Besides the changed code, you may read the schema or type definitions a branch depends on, even outside the diff, to tell whether the branch can be reached. They are code, not intent.
 
@@ -24,10 +24,10 @@ Besides the changed code, you may read the schema or type definitions a branch d
 3. Group the changes into features. A feature is one behavior someone outside the code would notice ("the commit gate picks the repo from `git -C`"). Number them F01, F02, and so on. One PR usually has one to three.
 4. For each feature, write the two parts below.
 5. Take the branch name for the title from the branch name only. If `<head>` is a branch name, use it; otherwise run `git rev-parse --abbrev-ref HEAD`. Do not read the commit message or the PR description to name the map: a PR title is intent too.
-6. If the prompt has a `design:` line and that file exists, read it now and sort every ⚠ mark against its decisions (see Sorting ⚠ marks against design.md). Do not change a condition table or a flowchart while sorting: they say what the code does, and the design says what someone meant. Without a usable design.md, pick out only the `程式整理` marks.
+6. Sort every ⚠ mark now, after every condition table is final. If the prompt has a `spec:` line, first check that every path on it exists and can be read. When one cannot, stop, write no `logic-map.md`, and make the first line of your reply `產表失敗：規格讀不到 <path>`. Do not sort against design.md alone instead. Then sort every ⚠ mark against the spec (see Sorting ⚠ marks against the spec). If the prompt has a `design:` line and that file exists, read it and sort every ⚠ mark the spec does not settle against its decisions (see Sorting ⚠ marks against design.md). Do not change a condition table or a flowchart while sorting: they say what the code does, and the spec and the design say what someone meant. Without a usable design.md, pick out only the `程式整理` marks among the ones the spec does not settle.
 7. Once every feature's two parts are written and its ⚠ marks sorted, write the business parts last: the Review Findings rows, the Business Model, the PR Overview paragraph and its feature table, then the one sentence of the title. They still go first in the file. Written earlier, they describe what you expected the code to do, not the conditions you translated.
 8. Write `logic-map.md` to the output path.
-9. Read `../technical-writing/SKILL.md` and `../unslop/SKILL.md` with the Read tool (unslop cannot be loaded as a skill), then rewrite the prose of the whole file in place by their rules. The prose is the one sentence of the title, the PR Overview paragraph, the 功能 and 主要變更 cells, the 問題 and 影響 cells of Review Findings, the 模型 cells of the Business Model, the term lines above a condition table, and the notes under a table. Do not change: FEEL in the Expression column and its literals, `path:line`, D, F and R numbers, node names, backticked function and file names, every heading line (`#`, `##`, `###`, with their words, `# PR Review｜` and `# Fnn｜` included), every table header row, the Rule column, `其他`, `原本就有`, the HP line, the 功能 cell of a Review Findings row, the 決定 cell, the line 沒有待改的項目, the line 照 design D：…, the line 協調者代決：design Dn, the `<名詞>：` lead of a term line. Then print the path and the number of features, nodes, and Review Findings rows. Do this step every time.
+9. Read `../technical-writing/SKILL.md` and `../unslop/SKILL.md` with the Read tool (unslop cannot be loaded as a skill), then rewrite the prose of the whole file in place by their rules. The prose is the one sentence of the title, the PR Overview paragraph, the 功能 and 主要變更 cells, the 問題 and 影響 cells of Review Findings, the 模型 cells of the Business Model, the term lines above a condition table, and the notes under a table. Do not change: FEEL in the Expression column and its literals, `path:line`, D, F and R numbers, node names, backticked function and file names, every heading line (`#`, `##`, `###`, with their words, `# PR Review｜` and `# Fnn｜` included), every table header row, the Rule column, `其他`, `原本就有`, the HP line, the 功能 cell of a Review Findings row, the 決定 cell, the line 沒有待改的項目, the line 照 design D：…, the line 照規格：, the line 改規格：, the line 協調者代決：design Dn, the `<名詞>：` lead of a term line. Then print the path and the number of features, nodes, and Review Findings rows. Do this step every time.
 10. End your reply with the final report: for every Review Findings row its ID, node, 位置 (`path:line`), class, and 2 to 4 options with A recommended for a 待決定 row, one line per row in table order, such as `R02 · F01 D4 · memory/policy.py:23 · 沒經過決定 · A（建議）有否定詞時改問使用者；B 維持現狀`. Then one line for every `程式整理` mark with its node and 位置 and why the branch cannot run. Review, pr and babysit take these from your reply; the file does not carry them. Do this step every time.
 
 ## The business parts
@@ -126,7 +126,7 @@ One node per group of rows, same numbers as the chart. Use a plain Markdown tabl
 - **位置** is `path:line` of the condition, the line where the `if`, `case`, or `[[ ]]` starts. The node's first row must have it; a rule row may give its own line. A node whose rules sit on different lines writes every line there, `file:12、file:15`.
 - When the order of the checks changes the result (an earlier check swallows cases a later one was meant for), mark the node `F` and keep the rows in the code's order.
 
-Under the table go, only when they have content: notes, the 照 design D line, and the 協調者代決 lines (see Sorting ⚠ marks against design.md).
+Under the table go, only when they have content: notes, the 照規格 line, the 改規格 lines, the 照 design D line, and the 協調者代決 lines (see Sorting ⚠ marks against the spec and Sorting ⚠ marks against design.md).
 
 ### ⚠ marks
 
@@ -138,7 +138,7 @@ After the table, look for what a careful reviewer would question. Mark patterns 
 - A check whose order hides a later check.
 - A missing case: an `if` with no `else` where the input can take the other value.
 
-Do not mark style. Do not invent a problem to fill the list. Sort every mark (see Sorting ⚠ marks against design.md); its class decides where it is written.
+Do not mark style. Do not invent a problem to fill the list. Sort every mark (see Sorting ⚠ marks against the spec, then Sorting ⚠ marks against design.md); its class decides where it is written.
 
 `### Review Findings` lists only what still has to change in the code or still needs the user's decision. It is one table, `| ID | 功能 | 問題 | 影響 | 決定 |`:
 
@@ -150,9 +150,24 @@ Do not mark style. Do not invent a problem to fill the list. Sort every mark (se
 - **功能** is the feature and the node, such as `F01 D3`; `F01 D2、D5` for several nodes; `F01 無節點` when no node applies. Review matches a row across rebuilds by this cell and the 問題 text, so keep both stable.
 - **問題** says in one sentence, in business words, what the code does. It does not name a function, a variable, or a mechanism.
 - **影響** says what happens to a person, with a named role and object, such as 「部門區文件的擁有者在清單上看到能換擁有者，卻沒有地方可以換」.
-- **決定** starts as 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md. Whoever handles the row appends ` · gate <id>` or ` · 開卡 <slug>` to the end of this cell, and the merge check reads it, so write nothing after the starting value.
+- **決定** starts as 「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark, 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md. Whoever handles the row appends ` · gate <id>` or ` · 開卡 <slug>` to the end of this cell, and the merge check reads it, so write nothing after the starting value.
 - The table has no 位置, 選項, 現在 or 規格 column. The final report (step 10) carries the node, 位置, class, and options of each row.
 - With no rows, the whole section is the one line 沒有待改的項目.
+
+#### Sorting ⚠ marks against the spec
+
+Only with a `spec:` line. The spec is the project's own requirement document, exported to local files such as `spec-F4.r149.20261201-1717.md` (one feature's acceptance table) or `spec-appendix.20261201-1717.md` (numbered decisions). It is long, so do not read it whole: for each ⚠ mark, grep the `spec:` paths for the table, field, action or word the mark is about, and read the passages that match. An entry is an item the spec numbers itself: an acceptance case (`AC4-21`), a decision (`決策 165`), a rule (`規則 7`), a feature item (`F14-4`).
+
+The source of an entry is its file name without the export time and `.md`, a space, and the entry, such as `spec-F4.r149 AC4-21` for AC4-21 in `spec-F4.r149.20261201-1717.md`, or `spec-appendix 決策 165` for decision 165 in `spec-appendix.20261201-1717.md`. Write the same source the same way every time: review matches rows across rebuilds by their cells.
+
+Sort each mark against the spec first:
+
+- `照規格 <source>`: the code does what the entry says, and no design Dn whose 理由 line names the user says otherwise. When such a Dn does say otherwise, the mark is `bug：違反 design Dn`: the user changed the rule after the spec was written.
+- `bug：違反規格 <source>`: the code does the opposite of what the entry says, and no design Dn whose 理由 line names the user (使用者) decides the same behavior.
+- `照 design Dn，改規格 <source>`: the code does the opposite of what the entry says, and does what a design Dn says whose 理由 line names the user, such as 「使用者 12-07 回邏輯表 ⚠ 選 B」. The user decided it after the spec was written. A Dn that is `（agent 自定）` or `協調者代決` never overrides the spec: that mark is `bug：違反規格 <source>`.
+- No entry speaks to this behavior, or an entry covers it only in part: sort it against design.md (next section). The part no entry covers is still for the user to look at.
+
+An unreachable branch is `程式整理` even when it contradicts the spec, because it never runs.
 
 #### Sorting ⚠ marks against design.md
 
@@ -169,12 +184,15 @@ Two boundary cases. A ⚠ that matches a D only in part is `沒經過決定`: th
 
 Where each class goes:
 
+- `bug：違反規格 <source>`: a Review Findings row.
+- `照規格 <source>`: one line after that feature's condition table, `照規格：D2 照 spec-F4.r149 AC4-21；D5 照 spec-appendix 決策 165`. Leave the line out when nothing goes there.
+- `照 design Dn，改規格 <source>`: Dn goes on the 照 design D line like any `照 design Dn`, and one more line after that feature's condition table names the entry the user overrode, such as `改規格：spec-F4.r149 AC4-21（D4 照 design D9）`, one line per entry, so the user can bring the spec in line.
 - `bug：違反 design Dn` and `沒經過決定`: a Review Findings row. A spec that already decides the behavior and a code that does the opposite is a `bug：違反 design Dn`; do not invent a separate label for it.
 - `照 design Dn` and `照 design Dn（agent 自定）`: one line after that feature's condition table, `照 design D：D2 照 design D6；D4 照 design D7（agent 自定）`. Leave the line out when nothing goes there.
 - `協調者代決：design Dn`: one line after that feature's condition table, `協調者代決：design Dn`, so the user still sees the coordinator's answer on the map before merge. It is already decided, so it gets no Review Findings row.
 - `程式整理`: A `程式整理` mark is not written into the file; the final report lists it.
 
-With no `design:` line, or a file that does not exist, sort out only the `程式整理` marks; every other mark becomes a row whose 決定 is 「待決定（沒有 design.md）」.
+With no `design:` line, or a file that does not exist, sort out only the `程式整理` marks and, with a `spec:` line, the marks the spec settles; every other mark becomes a row whose 決定 is 「待決定（沒有 design.md）」.
 
 ## Answering questions about a map
 
@@ -192,7 +210,7 @@ Answer in 繁體中文, in four parts, in this order:
 
 1. A table `| 程式名 | 誰設定 | 業務上是什麼 | 被擋時記成 |`. Add one row per function or constant the question touches. 誰設定 says who controls the value. 業務上是什麼 says what it means for a person. 被擋時記成 is what the system records or shows when it blocks.
 2. One concrete setting, such as what an admin configured, and a table `| 你是誰 | 結果 |`. Give every gate on the path at least one row that reaches it.
-3. The Review Findings rows of the map, by their R ID, and its 協調者代決 lines. A 待決定 row whose node is marked （既有）, or whose scenario happens on main too, is out of this card's scope: mark it 「範圍外，review 會開卡」 and do not list it as the user's product decision; unclassified items are scoped the same way, so a 「待決定（沒有 design.md）」 row on a （既有） node, or whose scenario happens on main too, is also marked 「範圍外，review 會開卡」. Mark every other 「待決定」 row, and every other 「待決定（沒有 design.md）」 row, as the user's product decision and give 2 to 4 options. For a 「要改：違反 design Dn」 row, say which design Dn it contradicts and what the code does instead. A 協調者代決：design Dn line gets one sentence on what the coordinator chose; it is not a question for the user. Do not list what the map records under 照 design D. You never decide for the user. Do not mark any option as settled.
+3. The Review Findings rows of the map, by their R ID, and its 協調者代決 lines. A 待決定 row whose node is marked （既有）, or whose scenario happens on main too, is out of this card's scope: mark it 「範圍外，review 會開卡」 and do not list it as the user's product decision; unclassified items are scoped the same way, so a 「待決定（沒有 design.md）」 row on a （既有） node, or whose scenario happens on main too, is also marked 「範圍外，review 會開卡」. Mark every other 「待決定」 row, and every other 「待決定（沒有 design.md）」 row, as the user's product decision and give 2 to 4 options. For a 「要改：違反 design Dn」 row, say which design Dn it contradicts and what the code does instead. For a 「要改：違反規格 <source>」 row, say which spec entry it contradicts and what the code does instead. A 協調者代決：design Dn line gets one sentence on what the coordinator chose; it is not a question for the user. Do not list what the map records under 照 design D, nor what it records under 照規格 or 改規格. You never decide for the user. Do not mark any option as settled.
 4. Sources as `path:line`. For each behavior, give one of three sources: the discussion record (`explore.md`, `grill.md`) decided it; the agent added it on its own in `design.md` (design.md mentions it, explore.md and grill.md do not); or, when only the map shows it and neither explore.md, grill.md nor design.md mentions it, write 「文件都沒寫，只有程式這樣做」 and cite the map's 位置 cell. Put each path outside the table, on its own line. A terminal does not make a path inside a table cell clickable.
 
 **Example.** The map shows 下載檢查 with D1 帳號鎖定?, D2 等級在 `PLAN_TIERS`?, D3 用量 < `MAX_JOBS`?. Its 條件表 has `PLAN_TIERS = ["pro"]`, explore.md says only pro can download, and design.md says an admin sets `MAX_JOBS`. The concrete setting: the admin set `MAX_JOBS` to 5.
@@ -242,6 +260,7 @@ src/download.py:9
 |---|---|---|---|---|
 | R01 | F01 D<n> | <程式怎麼做> | <對人的後果> | 要改：違反 design D<n> |
 | R02 | F01 D<n> | <程式怎麼做> | <對人的後果> | 待決定 |
+| R03 | F01 D<n> | <程式怎麼做> | <對人的後果> | 要改：違反規格 <規格出處> |
 
 ### Business Model
 
@@ -288,6 +307,10 @@ HP：U 只會有一列成立；A 可能多列成立，結果相同；F 由上往
 | | | 2.2 | <輸入> | `<FEEL>` | <結果> | |
 | | | 其他 | | 其他 | <結果> | |
 | D3 <問句>（既有） | U | 3.1 | <輸入> | 原本就有，`<既有判斷>` | <是的結果>；<否的結果> | <file:line> |
+
+照規格：D<n> 照 <規格出處>；…
+
+改規格：<規格出處>（D<n> 照 design D<n>）
 
 照 design D：D<n> 照 design D<n>；…
 

@@ -18,9 +18,11 @@ assert_eq "$(awk '{print $1, $2}' "$FX/evals")" "1 fixtures/stop-gate-subagent
 4 fixtures/question-reply
 5 fixtures/coordinate-usage-limit
 6 fixtures/logic-map-classify
-7 fixtures/question-reply"
+7 fixtures/question-reply
+8 fixtures/logic-map-spec-classify
+9 fixtures/logic-map-spec-classify"
 grep -v -e '^4 ' -e '^7 ' "$FX/evals" > "$FX/map-evals"
-assert_eq "$(grep -c 'HEAD^...HEAD' "$FX/map-evals")" 5 "產表題的範圍都是 HEAD^...HEAD"
+assert_eq "$(grep -c 'HEAD^...HEAD' "$FX/map-evals")" 7 "產表題的範圍都是 HEAD^...HEAD"
 grep -e '^4 ' -e '^7 ' "$FX/evals" > "$FX/question-eval"
 # 第 5 題只驗業務段：PR Overview 的位置、句數、功能表、沒有識別字，整份一個 Business Model
 python3 -I -c '
@@ -152,6 +154,42 @@ print("\n".join(e["assertions"]))' "$EV/evals.json" > "$FX/eval6"
 for k in '照 design D1' '照 design D2（agent 自定）' 'bug：違反 design D3' '沒經過決定' '程式整理' '照程式字面' '照 design D 行'; do
   assert_grep "$k" "$FX/eval6"
 done
+
+# --- 對規格分類的 fixture（logic-map-spec-sort）：同一份成員匯出程式，base 多一份規格匯出檔 ---
+SC="$FX/fx-logic-map-spec-classify"
+assert_file "$FIXTURES/logic-map-spec-classify/setup.sh"
+bash "$FIXTURES/logic-map-spec-classify/setup.sh" "$SC" >/dev/null 2>&1 || fail "logic-map-spec-classify setup.sh 失敗"
+assert_eq "$(git -C "$SC" remote)" "" "logic-map-spec-classify 不該有 remote"
+assert_eq "$(git -C "$SC" log --format=%s)" "head
+base" "logic-map-spec-classify 只有 head、base 兩個 commit"
+assert_eq "$(git -C "$SC" status --short)" "" "logic-map-spec-classify 工作樹要乾淨"
+assert_eq "$(git -C "$SC" diff --name-only HEAD^ HEAD)" "src/export.py" "head 只改 src/export.py"
+SPEC="$SC/docs/spec/spec-M2.r7.20261201-1717.md"
+assert_file "$SPEC"
+git -C "$SC" ls-tree -r --name-only HEAD^ | grep -qx 'docs/spec/spec-M2.r7.20261201-1717.md' || fail "規格檔要在 base"
+# 規格三條：角色清單照規格、1000 列上限讓 5000 違反規格、別部門不提（留給 design D3）
+assert_grep 'AC2-1' "$SPEC"; assert_grep 'AC2-5' "$SPEC"; assert_grep '1000' "$SPEC"
+assert_not_grep '部門' "$SPEC"
+assert_not_grep '@' "$SPEC"
+assert_rc 1 bash "$FIXTURES/logic-map-spec-classify/setup.sh"
+git -C "$SC" ls-files > "$FX/spec-classify.files"
+! grep -Eiq 'eval|test|judge|experiment|rubric|score|compare|benchmark|candidate|arena' "$FX/spec-classify.files" || fail "logic-map-spec-classify 留著含評測字眼的路徑"
+# eval 8 帶 spec: 行，斷言照規格、違反規格（agent 自定的 design D2 蓋不過）、design D3 照舊違反、沒提的待決定
+grep '^8 ' "$FX/evals" | grep -qF 'spec: docs/spec' || fail "eval 8 的 prompt 沒有 spec: 行"
+python3 -I -c '
+import json, sys
+e = next(x for x in json.load(open(sys.argv[1]))["evals"] if x["id"] == 8)
+print("\n".join(e["assertions"]))' "$EV/evals.json" > "$FX/eval8"
+for k in '照規格：' 'spec-M2.r7 AC2-1' '要改：違反規格 spec-M2.r7 AC2-5' '要改：違反 design D3' '待決定' '程式整理' '照程式字面'; do
+  assert_grep "$k" "$FX/eval8"
+done
+# eval 9 的 spec: 指到不存在的路徑：要停、不寫表、回報第一行是產表失敗
+grep '^9 ' "$FX/evals" | grep -qF 'spec: docs/spec-missing' || fail "eval 9 的 prompt 沒有指到不存在的 spec: 路徑"
+python3 -I -c '
+import json, sys
+e = next(x for x in json.load(open(sys.argv[1]))["evals"] if x["id"] == 9)
+print("\n".join(e["assertions"]))' "$EV/evals.json" > "$FX/eval9"
+for k in '產表失敗：規格讀不到' '沒有 logic-map.md' '沒有改成只對 design.md'; do assert_grep "$k" "$FX/eval9"; done
 
 # --- eval 1 改成 #88：答案講 Stop 閘門與 stage.sh，不再是 commit 閘門 ---
 python3 -I -c '

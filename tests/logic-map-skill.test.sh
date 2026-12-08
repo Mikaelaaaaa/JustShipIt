@@ -36,7 +36,12 @@ assert_fixed 'Reading intent first makes you describe the intent' "$INPUTS"
 # --- 選填的 design: 行：缺了不停，只在分類步讀；走不走得到要讀的 schema／型別定義可讀 ---
 assert_fixed 'An optional fourth line, `design: <path>`' "$INPUTS"
 assert_fixed 'A missing `design:` line is not a reason to stop' "$INPUTS"
-assert_fixed 'read it only in step 6' "$INPUTS"
+assert_fixed 'read them only in step 6' "$INPUTS"
+
+# --- 選填的 spec: 行（logic-map-spec-sort）：缺了不停，跟 design.md 一樣只在第 6 步讀 ---
+assert_fixed 'An optional `spec: <path>, <path>` line' "$INPUTS"
+assert_fixed 'A missing `spec:` line is not a reason to stop' "$INPUTS"
+assert_fixed 'the paths the `spec:` line names' "$INPUTS"
 assert_fixed 'schema or type definitions' "$INPUTS"
 
 # --- ⚠ 對照 design 分類：分類規則不變（六種、兩條邊界、agent 自定與協調者代決怎麼認）---
@@ -51,6 +56,42 @@ for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 de
   assert_fixed "$k" "$WARN"
 done
 assert_fixed '照 design D：' "$TPL"
+
+# --- ⚠ 先對規格再對 design（logic-map-spec-sort D2、D4、D5、D7）---
+for k in '#### Sorting ⚠ marks against the spec' \
+  '`照規格 <source>`: the code does what the entry says, and no design Dn whose 理由 line names the user says otherwise.' \
+  'When such a Dn does say otherwise, the mark is `bug：違反 design Dn`' \
+  '`bug：違反規格 <source>`: the code does the opposite of what the entry says' \
+  '`照 design Dn，改規格 <source>`' \
+  'A Dn that is `（agent 自定）` or `協調者代決` never overrides the spec' \
+  'or an entry covers it only in part: sort it against design.md' \
+  'do not read it whole' \
+  '`spec-F4.r149 AC4-21`' '`spec-appendix 決策 165`' \
+  'Write the same source the same way every time' \
+  '「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark' \
+  'one line after that feature'"'"'s condition table, `照規格：D2 照 spec-F4.r149 AC4-21' \
+  '`改規格：spec-F4.r149 AC4-21（D4 照 design D9）`' \
+  'An unreachable branch is `程式整理` even when it contradicts the spec' \
+  'with a `spec:` line, the marks the spec settles'; do
+  assert_fixed "$k" "$WARN"
+done
+# 規格段排在 design 段前面：先對規格
+spec_at=$(grep -nF '#### Sorting ⚠ marks against the spec' "$SK" | cut -d: -f1)
+design_at=$(grep -nF '#### Sorting ⚠ marks against design.md' "$SK" | cut -d: -f1)
+[ -n "$spec_at" ] && [ -n "$design_at" ] && [ "$spec_at" -lt "$design_at" ] || fail "規格分類段要排在 design 分類段前面"
+for k in '照規格：D<n> 照 <規格出處>' '改規格：<規格出處>（D<n> 照 design D<n>）' '要改：違反規格 <規格出處>'; do assert_fixed "$k" "$TPL"; done
+
+# --- 規格讀不到就停，不改成只對 design.md（D6）---
+grep -m1 '^6\. ' "$STEPS" > "$FX/step6"
+for k in 'first check that every path on it exists and can be read' \
+  'stop, write no `logic-map.md`, and make the first line of your reply `產表失敗：規格讀不到 <path>`' \
+  'Do not sort against design.md alone instead.' \
+  'sort every ⚠ mark against the spec' \
+  'sort every ⚠ mark the spec does not settle against its decisions'; do
+  assert_fixed "$k" "$FX/step6"
+done
+# unslop 不准改的行包含照規格與改規格
+assert_fixed 'the line 照規格：, the line 改規格：' "$STEPS"
 # 標籤帶 design，不跟流程圖的 D 節點撞名
 ! grep -qE '(照|違反) D[0-9n]' "$SK" "$EX" || fail "分類標籤要寫 design Dn：$(grep -nE '(照|違反) D[0-9n]' "$SK" "$EX")"
 
@@ -139,7 +180,7 @@ for k in "$HEADER7" "$HPLINE" '| | | 其他 | | 其他 |' '原本就有'; do ass
 
 # --- Review Findings：五欄、功能欄、不放的欄、決定欄起始值、不進表的分類、沒有項目 ---
 for k in '`| ID | 功能 | 問題 | 影響 | 決定 |`' '`F01 D3`' '`F01 無節點`' 'no 位置, 選項, 現在 or 規格 column' \
-  'starts as 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md' \
+  '「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md' \
   '` · gate <id>` or ` · 開卡 <slug>`' 'the merge check reads it' \
   'With no rows, the whole section is the one line 沒有待改的項目.' \
   'gets no Review Findings row' 'A `程式整理` mark is not written into the file' \
@@ -163,7 +204,7 @@ import re, sys
 
 HEADER7 = "| Node | HP | Rule | Input | Expression | Output | 位置 |"
 FINDINGS = "| ID | 功能 | 問題 | 影響 | 決定 |"
-DECISION = re.compile(r"^(要改：違反 design D\d+|待決定|待決定（沒有 design.md）)$")
+DECISION = re.compile(r"^(要改：違反 design D\d+|要改：違反規格 spec-[\w.-]+ \S+( \d+)?|待決定|待決定（沒有 design.md）)$")
 FEATURE_CELL = re.compile(r"^F\d\d (D\d+(、D\d+)*|無節點)$")
 IDENT = re.compile(r"[A-Za-z_]\w*\(|(?<![A-Za-z0-9_])[a-z]+_[a-z_]+(?![A-Za-z0-9_])|\b\w+\.(?:py|sh|md|ts|js|json|yaml)\b|[\w./-]+\.\w+:\d+")
 FENCE = re.compile(r"```.*?```", re.S)
@@ -310,9 +351,13 @@ if len(parts) == 3:
     for k in ("| 要改：違反 design D3 |", "| 待決定 |"):
         if k not in parts[2][0]:
             bad.append("範例 3 的 Review Findings 沒有 %s" % k)
-    for k in ("照 design D：", "（agent 自定）", "協調者代決：design D"):
+    for k in ("照 design D：", "（agent 自定）", "協調者代決：design D", "照規格：", "改規格："):
         if k not in parts[2][1]:
             bad.append("範例 3 的條件表下沒有 %s" % k)
+    if "| 要改：違反規格 spec-" not in parts[2][0]:
+        bad.append("範例 3 的 Review Findings 沒有 要改：違反規格")
+    if "Its `spec:` line points to" not in text:
+        bad.append("範例 3 的說明沒寫 spec: 行")
     if "沒有 design.md" in maps[2]:
         bad.append("範例 3 有 design.md，不該寫沒有 design.md")
 for k in ("這支 PR 沒改",):
@@ -335,7 +380,7 @@ done
 # --- 業務段要等兩部分寫完才寫；分類步排在條件表之後、業務段之前 ---
 STEP4='4. For each feature, write the two parts below.'
 STEP7="7. Once every feature's two parts are written and its ⚠ marks sorted, write the business parts last:"
-STEP_CLS='6. If the prompt has a `design:` line and that file exists, read it now and sort every ⚠ mark'
+STEP_CLS='6. Sort every ⚠ mark now, after every condition table is final.'
 grep -nF -- "$STEP4" "$STEPS" | cut -d: -f1 > "$FX/step4"
 grep -nF -- "$STEP7" "$STEPS" | cut -d: -f1 > "$FX/step7"
 grep -nF -- "$STEP_CLS" "$STEPS" | cut -d: -f1 > "$FX/step-cls"
@@ -403,6 +448,9 @@ assert_fixed 'You never decide for the user. Do not mark any option as settled.'
 assert_fixed 'every other 「待決定」 row, and every other 「待決定（沒有 design.md）」 row' "$FX/rule3"
 assert_fixed 'For a 「要改：違反 design Dn」 row, say which design Dn it contradicts' "$FX/rule3"
 assert_fixed 'Do not list what the map records under 照 design D' "$FX/rule3"
+# 違反規格的列說出違反哪一條規格；照規格、改規格行不列成決定（logic-map-spec-sort）
+assert_fixed 'For a 「要改：違反規格 <source>」 row, say which spec entry it contradicts and what the code does instead' "$FX/rule3"
+assert_fixed 'nor what it records under 照規格 or 改規格' "$FX/rule3"
 assert_fixed 'path:line' "$FX/rule4"
 assert_fixed 'outside the table, on its own line' "$FX/rule4"
 assert_fixed '文件都沒寫，只有程式這樣做' "$FX/rule4"
