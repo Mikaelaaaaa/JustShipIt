@@ -87,7 +87,10 @@ assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規�
 assert_fixed '`照 design Dn`: the code does what Dn says, and Dn is a user'"'"'s Dn (see Sorting ⚠ marks against the spec).' "$WARN"
 assert_fixed '(協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者' "$WARN"
 assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its 理由 line says' "$WARN"
-assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn with a `自動採用：` line under it.' "$WARN"
+assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator and has no `自動採用：` line under it.' "$WARN"
+# Dn 底下直接有自動採用，跟被引的題底下有自動採用一樣，標協調者代決（D33）
+assert_fixed 'or a `自動採用：` line sits under Dn itself or under the item it cites: autopilot picked it for the user, as the coordinator would.' "$WARN"
+assert_not_fixed 'such as a Dn with a `自動採用：` line under it.' "$WARN"
 assert_not_fixed 'names neither 使用者 nor grill.md' "$SK"
 # 規格兩處相反：明文修訂的照修訂後那條，沒修訂的標沒經過決定（D25）
 assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise, when a user'"'"'s Dn decides the same behavior, the user has already chosen between them: the mark is `照 design Dn，改規格 <source>` when the code does what that Dn says, and `bug：違反 design Dn` when it does not. Only when no user'"'"'s Dn decides it is the mark `沒經過決定`, and its 問題 cell names both sources, which one is dated later, and that neither revises the other.' "$WARN"
@@ -129,7 +132,7 @@ assert_fixed 'A Dn whose 理由 line says 代答, with or without 協調者 in f
 assert_fixed 'grep the files on the `spec:` paths whose names match `spec-*.md`' "$WARN"
 assert_not_fixed 'grep the `spec:` paths for' "$SK"
 # 引到協調者代答那一題的 Dn 歸協調者代決行（D23）
-assert_fixed 'or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator or has a `自動採用：` line under it' "$WARN"
+assert_fixed 'or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator, or a `自動採用：` line sits under Dn itself or under the item it cites' "$WARN"
 assert_not_fixed 'do not open grill.md' "$SK"
 # 引 grill.md、explore.md 的 Dn 要看實際回答的人（D20）
 assert_fixed 'When the 理由 line cites grill.md or explore.md, open the item it cites, next to design.md: when the answer recorded there was given by the coordinator (協調者代決, 協調者判斷 or 協調者代答) or has a `自動採用：` line under it, the Dn is not a user'"'"'s Dn.' "$WARN"
