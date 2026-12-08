@@ -106,6 +106,9 @@ PROXY_HEADS_OLD = ("協調者代決，照建議：", "照建議：")
 PROXY_TAIL_OLD = "（套用 ponytail 原則：最小改動、不加沒人要的東西）"
 # lead 依 openspec/rules.md 答 gate 的答案開頭（lead 職責 2）
 RULE_HEAD = "依使用者既定規則："
+# 協調者在 pane 回 AskUserQuestion 後用 opsx log 記的列：誰欄是 coordinator，文字是「<題目> → 協調者判斷：<選擇>。依據：…」（lead 職責 2）
+PANE_WHO = "coordinator"
+PANE_MARK = " → 協調者判斷："
 # 代決清單每項附的題目長度
 PROXY_QUESTION_CHARS = 60
 # gates.md 一題裡的欄位行（問題:、選項:、建議: …）：題目的接續行到這種行為止
@@ -2434,7 +2437,8 @@ def proxy_answer(r, gates_path):
 def proxy_rows(shell_dir, label):
     """一個殼的 decisions.tsv 裡替使用者答掉的 gate：協調者代答的列（answer.sh 寫的「協調者 已決定 自動採用：<答案> <gate id>」）
     與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。
-    同一個 gate id 只列一筆：答案取最後一列，位置照第一次出現（dict 保留插入順序）。gates.md 對不到題目的 gate 不列。"""
+    同一個 gate id 只列一筆：答案取最後一列，位置照第一次出現（dict 保留插入順序）。gates.md 對不到題目的 gate 不列。
+    協調者在 pane 回 AskUserQuestion 沒有 gate，lead 用 opsx log 記成「coordinator 已決定 <題目> → 協調者判斷：…」，每列照原樣列成「<label>pane <那段文字>」。"""
     try:
         with open(os.path.join(shell_dir, "decisions.tsv"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -2442,12 +2446,16 @@ def proxy_rows(shell_dir, label):
         return []
     gates_path = os.path.join(shell_dir, "gates.md")
     answers = {}
-    for r in (line.split("\t") for line in lines):
+    for i, r in enumerate(line.split("\t") for line in lines):
+        if len(r) >= 4 and r[1] == PANE_WHO and PANE_MARK in r[3]:
+            answers[(PANE_WHO, i)] = r[3]
+            continue
         answer = proxy_answer(r, gates_path)
         if answer is not None:
             answers[r[4]] = answer
-    questions = {g: proxy_question(gates_path, g) for g in answers}
-    return ["%s%s %s → %s" % (label, g, questions[g], a) for g, a in answers.items() if questions[g] is not None]
+    questions = {g: proxy_question(gates_path, g) for g in answers if isinstance(g, str)}
+    return ["%spane %s" % (label, a) if not isinstance(g, str) else "%s%s %s → %s" % (label, g, questions[g], a)
+            for g, a in answers.items() if not isinstance(g, str) or questions[g] is not None]
 
 
 def proxy_line(card_dir):

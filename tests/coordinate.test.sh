@@ -2373,6 +2373,13 @@ assert_eq "$(notes)" 1 "judge 協調者不在要退回桌面通知：$(cat "$OPS
 assert_grep '^notification show \[demo/a1\] gate g1 協調者不在，這題要你回 --body ' "$OPSX_FAKE_LOG"
 assert_eq "$(count '要協調者判斷 · ')" 0 "協調者不在的桌面通知不寫要協調者判斷：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
+# 協調者在時同一題走 channel：送「gate g1 要協調者判斷」一次，不發桌面通知、不寫「協調者不在」（design D2）
+: > "$OPSX_FAKE_LOG"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 協調者在 rc: $(cat "$FX/out")"
+assert_eq "$(count '^channel t1 \[demo/a1\] gate g1 要協調者判斷')" 1 "judge 協調者在要經 channel 送一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(notes)" 0 "judge 協調者在不發桌面通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '協調者不在')" 0 "judge 協調者在不寫協調者不在：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 # 協調者不在：退回桌面通知，之後開起來經 channel 補送，桌面不重發
 chan_lost "協調者不在"
 round || fail "rc: $(cat "$FX/out")"
@@ -3731,6 +3738,18 @@ rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # grill 或 agent 用 opsx log 記的「依使用者既定規則：」列不是 gate，證據欄不是 gate id，不收（D25）
 bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者既定規則：衝突先修" "grill.md D3" --repo "$AG" > "$FX/log-out" 2>&1 \
   || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv"
+# 協調者在 pane 回 AskUserQuestion（沒有 gate）後用 opsx log 記的列也收，標 pane（design D12）；同殼的 gate 代決照列
+printf '## g1\ntype: decision\nstatus: answered\n問題: 範圍要不要收窄？\n' > "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+printf '%s\t協調者\t已決定\t自動採用：B\tg1\n' "$TS" >> "$AGD/decisions.tsv"
+ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → B'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# 誰欄 coordinator 但不是回答的紀錄、誰欄是別人寫的同樣文字都不收
+bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "併入 card-x" --repo "$AG" > "$FX/log-out" 2>&1 || fail "opsx log rc: $(cat "$FX/log-out")"
+bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "要改哪個檔？ → 協調者判斷：A。依據：ponytail——x" --repo "$AG" > "$FX/log-out" 2>&1 || fail "opsx log rc: $(cat "$FX/log-out")"
 ready_round '代決：無'
 rm -f "$AGD/decisions.tsv"
 # 同一個殼同一個 gate id 只列一筆，答案取最後一列、位置照第一次出現；對不到題目的列不列；去重以殼為單位

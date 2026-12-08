@@ -123,8 +123,8 @@ check_merged() { # <卡目錄>：一個沒去處的 id 印一行
   awk '/^##[ \t]*併入/ && !/^## 併入：[^ \t]+ [^ \t]+[[:space:]]*$/ { print "inbox.md: 併入段標題寫錯：" $0 }' "$d/inbox.md"
 }
 
-# 每個 D（grill.md、design.md）與協調者答的 gate 要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <路徑或段名>」。
-# 「規格沒寫」不是出處，不算。協調者照建議代答（舊開頭「協調者代決，照建議：」）的 gate 也列出來：那是沒判斷過的答案。其他答案是使用者自己的，不查。
+# 每個 D（grill.md、design.md）與協調者答的 gate 要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <含 / 或 .md 的路徑>」「規格「<段名>」」。
+# 「規格沒寫」「規格 第三段」不是可定位的出處，不算。協調者照建議代答（舊開頭「協調者代決，照建議：」）的 gate 也列出來：那是沒判斷過的答案。其他答案是使用者自己的，不查。
 # 只查 created 在 BASIS_SINCE 當天或之後的卡、answered_at 在那之後的 gate。Stop hook 不呼叫：缺依據不該擋人停。
 # shortcut: [已評估] 日期門檻（2026-12-08 是使用者定下 gate 要判斷並寫依據的日子），之前建的卡不追溯；進行中的舊卡都歸檔後拿掉
 BASIS_SINCE=2026-12-08
@@ -143,9 +143,12 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
   [ ${#files[@]} -gt 0 ] || return 0
   awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" '
     BEGIN { n = split(names, nm, "|") }
+    # 看第一個「依據：」；原則檔名外面的反引號、粗體星號不算字。規格要接含 / 或 .md 的路徑，或「」括起的段名
     function named(s,   i) {
-      sub(/^.*依據[：:][ \t]*/, "", s)
-      if (s ~ /^規格[ \t]+[^ \t]/) return 1
+      if (!match(s, /依據[：:]/)) return 0
+      s = substr(s, RSTART + RLENGTH)
+      sub(/^[ \t`*]+/, "", s)
+      if (s ~ /^規格[ \t]*「[^」]+」/ || s ~ /^規格[ \t]+[^ \t「]*(\/|\.md)/) return 1
       for (i = 1; i <= n; i++) if (index(s, nm[i]) == 1) return 1
       return 0
     }

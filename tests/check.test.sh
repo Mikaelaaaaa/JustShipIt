@@ -554,7 +554,7 @@ mk_basis() { # <slug> <created>
   printf '%s' "$d"
 }
 D="$(mk_basis nb 2026-12-09)"
-printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n  - 依據：model-the-domain——身分欄位\n- D2 用 B\n  - 理由：y\n- D5 用 C\n  - 依據：規格 attachments/知識庫.md §3\n- D6 用 D\n  - 依據：ponytail——同樣大小選對的\n- D7 用 E\n  - 依據：規格沒寫\n- D8 用 F\n  - 依據：不採 ponytail\n- D9 用 G\n  - 理由：使用者 2026-12-09 回邏輯表 ⚠ 選 1A\n  - 依據：規格 gates.md logic-map-undecided-r1——使用者回答\n\n## Risks\n\n- 依據：這行不屬於任何 D\n' > "$D/design.md"
+printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n  - 依據：model-the-domain——身分欄位\n- D2 用 B\n  - 理由：y\n- D5 用 C\n  - 依據：規格 attachments/知識庫.md §3\n- D6 用 D\n  - 依據：ponytail——同樣大小選對的\n- D7 用 E\n  - 依據：規格沒寫\n- D8 用 F\n  - 依據：不採 ponytail\n- D9 用 G\n  - 理由：使用者 2026-12-09 回邏輯表 ⚠ 選 1A\n  - 依據：規格 gates.md logic-map-undecided-r1——使用者回答\n- D10 用 H\n  - 依據：`ponytail`——反引號包住\n- D11 用 I\n  - 依據：規格 inbox.md「一句話」——段名\n- D12 用 J\n  - 依據：規格 第三段——沒有路徑\n- D13 用 K\n  - 依據：規格 沒寫——空話\n- D14 用 L\n  - 依據：**model-the-domain**——粗體\n- D15 用 M\n  - 依據：規格「一句話」——只有段名\n\n## Risks\n\n- 依據：這行不屬於任何 D\n' > "$D/design.md"
 printf '## D\n\n- D3 用 E\n  - 依據：最小改動\n' > "$D/grill.md"
 printf '%s\n' '## g1' 'type: decision' 'status: answered' 'answer: 協調者判斷：B。依據：boundary-discipline——A 跨界' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
   '## g2' 'type: decision' 'status: answered' 'answer: 協調者判斷：B' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
@@ -565,7 +565,8 @@ printf '%s\n' '## g1' 'type: decision' 'status: answered' 'answer: 協調者判�
   '## g7' 'type: decision' 'status: open' '' \
   '## g8' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：規格沒寫——比較簡單' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
   '## g9' 'type: decision' 'status: answered' 'answer: 用 B，比較單純' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
-  '## g10' 'type: decision' 'status: answered' 'answer: 用 B。依據：model-the-domain——x' 'answered_at: 2026-12-09T10:00:00+08:00' > "$D/gates.md"
+  '## g10' 'type: decision' 'status: answered' 'answer: 用 B。依據：model-the-domain——x' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g11' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：規格 沒有——x；另見依據：ponytail' 'answered_at: 2026-12-09T10:00:00+08:00' > "$D/gates.md"
 # design D7：decisions.tsv 誰欄是協調者的也算協調者答的（opsx answer --by coordinator 送出、沒寫開頭的答案）；誰欄是你的不算
 printf '%s\t%s\t%s\t%s\t%s\n' 2026-12-09T10:00:00+08:00 協調者 已決定 '自動採用：用 B，比較單純' g9 \
   2026-12-09T10:00:00+08:00 協調者 已決定 '自動採用：用 B。依據：model-the-domain——x' g10 \
@@ -575,7 +576,7 @@ printf '%s\n' '## h1' 'type: decision' 'status: answered' 'answer: 協調者判�
   '## h2' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：model-the-domain——x' 'answered_at: 2026-12-09T10:00:00+08:00' > "$D/subs/s1/gates.md"
 rc=0; out="$(cd "$B" && opsx check nb 2>&1)" || rc=$?
 assert_eq "$rc" 1 "缺依據要非零: $out"
-assert_eq "$(printf '%s\n' "$out" | grep -E '^(subs/s1/)?(design|grill|gates)\.md ' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'design.md D7: 依據沒點名原則檔或規格' 'design.md D8: 依據沒點名原則檔或規格' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'gates.md g8: 依據沒點名原則檔或規格' 'gates.md g9: 缺依據' 'grill.md D3: 依據沒點名原則檔或規格' 'subs/s1/gates.md h1: 缺依據' | sort)" "依據逐項（含子殼 gate）: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^(subs/s1/)?(design|grill|gates)\.md ' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'design.md D7: 依據沒點名原則檔或規格' 'design.md D8: 依據沒點名原則檔或規格' 'design.md D12: 依據沒點名原則檔或規格' 'design.md D13: 依據沒點名原則檔或規格' 'gates.md g11: 依據沒點名原則檔或規格' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'gates.md g8: 依據沒點名原則檔或規格' 'gates.md g9: 缺依據' 'grill.md D3: 依據沒點名原則檔或規格' 'subs/s1/gates.md h1: 缺依據' | sort)" "依據逐項（含子殼 gate）: $out"
 O="$(mk_basis ob 2026-12-01)"
 printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n' > "$O/design.md"
 printf '%s\n' '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' > "$O/gates.md"

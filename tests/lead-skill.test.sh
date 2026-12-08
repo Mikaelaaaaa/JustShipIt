@@ -339,6 +339,12 @@ case "$D2" in *'That rule covers decisions only: a gate with both `needs: run` a
 for k in 'In other repos, a gate that asks whether to open another card' 'every gate in other repos' '協調者判定：範圍內' 'In the opsx-workflow repo'; do
   case "$D2" in *"$k"*) fail "職責 2 不該再有 [$k]" ;; esac
 done
+# 照建議代答的題由協調者重判；答 gate 只用 --by coordinator；pane 回 AskUserQuestion 要記一列（coordinate-no-auto-answer design D11、D12）
+for k in 'For each `照建議代答，沒有判斷` line it prints, judge that gate again the same way and answer it again with `opsx answer --by coordinator`, so its `answer:` line becomes 「協調者判斷：…依據：…」' \
+  'Answer a gate only with `opsx answer --by coordinator`, never by typing the answer into the card'"'"'s pane' \
+  'opsx log <card> coordinator 已決定 "<題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>'; do
+  case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
+done
 # ④ 列協調者自己答掉的題；coordinate 現在會送「要協調者判斷」事件
 for k in 'List every gate you answered in block ④' '要協調者判斷'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac

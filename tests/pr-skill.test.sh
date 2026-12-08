@@ -151,6 +151,8 @@ assert_fixed 'whose who column is 協調者 and whose text starts with `自動�
 assert_fixed 'an answer that starts with 「協調者判斷：」 is kept whole, 依據 included' "$S3"
 assert_fixed 'drop the old 「協調者代決，照建議：」 or 「照建議：」 prefix and the 「（套用 ponytail 原則：最小改動、不加沒人要的東西）」 tail' "$S3"
 assert_fixed '`subs/<子>/decisions.tsv`' "$S3"
+# 協調者在 pane 回 AskUserQuestion 後 opsx log 的列也列（coordinate-no-auto-answer design D12）
+assert_fixed 'the rows whose who column is `coordinator` and whose text contains 「 → 協調者判斷：」, each written `pane <text>`' "$S3"
 assert_fixed '`代決：無`' "$S3"
 # lead 依 rules.md 答掉的 gate 也列（D21）
 assert_fixed 'whose text starts with `依使用者既定規則：`' "$S3"

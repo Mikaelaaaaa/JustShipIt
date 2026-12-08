@@ -307,6 +307,10 @@ for k in 'starts with 「協調者代決」' '協調者 <日期> 代決邏輯表
   '依據：規格 gates.md <gate id>——使用者回答' '依據：規格 gates.md <gate id>——協調者照建議代決'; do
   assert_fixed "$k" "$FX/answered"
 done
+# 依據行不擋 review，列進 report.md 的 ## 依據提示；照建議代答的題由協調者重新判斷（coordinate-no-auto-answer design D9、D11）
+assert_fixed 'A 依據 line (`缺依據`, `依據沒點名原則檔或規格`, `照建議代答，沒有判斷`) does not stop review: copy it under `## 依據提示` in report.md.' "$SK"
+assert_fixed 'A `照建議代答，沒有判斷` gate is cleared only by the coordinator judging it again (`../lead/SKILL.md` duty 2)' "$SK"
+assert_fixed '## 依據提示' "$STEP5"
 assert_fixed 'A 「待決定」 row of the logic map'"'"'s Review Findings is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$STEP5"
 
 # --- R1.1 第 1 輪產表不建出 report.md：router 看到 report.md 會判成 pr（bin/lib/stage.sh） ---
