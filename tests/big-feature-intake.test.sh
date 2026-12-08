@@ -70,8 +70,13 @@ for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上�
   'frontmatter 的其他行不動' '沒有匯出檔時不寫 `spec:`'; do
   printf '%s\n' "$S4" | grep -qF -- "$k" || fail "第 4 步缺：$k"
 done
-# 殼不寫整個 attachments 目錄：會比到別的功能的驗收條目（D13）
-printf '%s\n' "$S4" | grep -qF '每張殼與總說明卡 inbox.md 的 frontmatter 結尾 `---` 之前加一行 `spec: openspec/changes/<總說明卡>/attachments`' && fail "殼的 spec: 不能是整個 attachments 目錄"
+# 殼不寫整個 attachments 目錄：會比到別的功能的驗收條目（D13）。抽出講殼的那句，裡面的 spec: 範例都要指到檔案
+printf '%s\n' "$S4" | grep -o '每張殼只列[^。]*。' > "$FX/shell-spec"
+[ -s "$FX/shell-spec" ] || fail "第 4 步找不到「每張殼只列…」那句"
+grep -qE 'attachments`' "$FX/shell-spec" && fail "殼那句的 spec: 不能停在整個 attachments 目錄：$(cat "$FX/shell-spec")"
+grep -qF 'attachments/spec-' "$FX/shell-spec" || fail "殼那句要舉一個指到規格檔的例子"
+# 加 spec: 是「不改 frontmatter」的唯一例外，寫明了才不會被跳過
+printf '%s\n' "$S4" | grep -qF '這一行是前面「不改 frontmatter」的唯一例外' || fail "第 4 步要寫明 spec: 是不改 frontmatter 的例外"
 
 # --- Scenario：第一批由協調者派（正例） ---
 for k in '第一批' 'opsx dispatch' '--queue'; do printf '%s\n' "$S6" | grep -qF -- "$k" || fail "第 6 步缺：$k"; done

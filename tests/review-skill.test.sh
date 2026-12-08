@@ -200,11 +200,14 @@ assert_fixed 'spec: <only when the card'"'"'s inbox.md has `spec:`: those paths,
 # 規格讀不到走產表失敗，不拿掉 spec: 行重派
 assert_fixed 'A first line `產表失敗：規格讀不到 <path>` is such a failure. Never drop the `spec:` line and spawn again.' "$MAP"
 # 派產表前先檢查規格路徑；失敗 gate 建議修 spec: 再重跑（D11、D12）
-assert_fixed 'Before spawning, when the card has `spec:`, check every path on it: it exists, and a directory on it holds at least one file. When one fails, spawn nothing and take the failure path of sub-step 3 with `產表失敗：規格讀不到 <path>`.' "$MAP"
+assert_fixed 'Before spawning, when the card has `spec:`, make every path on it absolute under the main checkout (the checkout that holds `openspec/`), then check each: it exists, and a directory on it holds at least one file whose name does not start with `.`. When one fails, spawn nothing and take the failure path of sub-step 3 with `產表失敗：規格讀不到 <path>`.' "$MAP"
+# Agent A 拿到的規格路徑是 lead 轉好的絕對路徑（D15）
+assert_fixed 'the spec at the absolute paths the lead writes into its brief (the card'"'"'s `spec:` made absolute under the main checkout, as for the map prompt)' "$STEP2"
+assert_not_fixed '(the spec under the card'"'"'s `spec:` paths)' "$STEP2"
 python3 - "$MAP" <<'PY' || fail "派產表前的規格檢查要在 Spawn 之前"
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-a, b = s.find("when the card has `spec:`, check every path on it"), s.find("Spawn one fresh subagent")
+a, b = s.find("when the card has `spec:`, make every path on it absolute"), s.find("Spawn one fresh subagent")
 assert -1 < a < b, (a, b)
 PY
 assert_fixed '`產表失敗：規格讀不到 <path>`: `type: decision`, options `修 inbox.md 的 spec: 再重跑 (Recommended)` | `這張不要表，直接放行`' "$MAP"

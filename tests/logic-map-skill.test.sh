@@ -65,8 +65,8 @@ for k in '#### Sorting ⚠ marks against the spec' \
   '`照 design Dn，改規格 <source>`' \
   'Any other Dn never overrides the spec' \
   'whose 理由 line names the user (使用者) or cites grill.md or explore.md' \
-  'is never a user'"'"'s Dn, even when it goes on to say 依據使用者' \
-  '協調者代決, 協調者判斷, 協調者代答 or 代答' \
+  'even when it goes on to say 依據使用者…, is never a user'"'"'s Dn' \
+  '(協調者代決, 協調者判斷 or 協調者代答, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決)' \
   'An entry that covers it only in part is `沒經過決定`' \
   'do not read it whole' \
   '`spec-F4.r149 AC4-21`' '`spec-appendix 決策 165`' \
@@ -82,6 +82,17 @@ done
 assert_not_fixed 'do not invent a separate label for it' "$SK"
 assert_not_fixed 'or an entry covers it only in part: sort it against design.md' "$SK"
 assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規格 <source>`, not `bug：違反 design Dn`' "$WARN"
+# design 段用同一個「使用者的 Dn」定義；協調者判斷算代決（D10）；自動採用的 D 不是使用者的（D4）
+assert_fixed '`照 design Dn`: the code does what Dn says, and Dn is a user'"'"'s Dn (see Sorting ⚠ marks against the spec).' "$WARN"
+assert_fixed '(協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者' "$WARN"
+assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its 理由 line says' "$WARN"
+assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and either its 理由 line names neither 使用者 nor grill.md or explore.md, or Dn has a `自動採用：` line under it.' "$WARN"
+assert_not_fixed "and Dn's 理由 line names the user or cites grill.md or explore.md." "$WARN"
+# 同一條規則有好幾個條目時，出處有固定先後（D7）
+assert_fixed 'When several entries say the same rule, cite the feature file'"'"'s entry; cite spec-appendix only when no feature file speaks to it, and spec-shared only when neither does.' "$WARN"
+# 沒有 design.md 時，違反規格的列照樣要改（D14）
+assert_fixed '「待決定（沒有 design.md）」 for a `沒經過決定` mark in a map with no design.md' "$SK"
+assert_not_fixed '「待決定（沒有 design.md）」 for every row of a map with no design.md' "$SK"
 # 規格段排在 design 段前面：先對規格
 spec_at=$(grep -nF '#### Sorting ⚠ marks against the spec' "$SK" | cut -d: -f1)
 design_at=$(grep -nF '#### Sorting ⚠ marks against design.md' "$SK" | cut -d: -f1)
@@ -98,7 +109,7 @@ for k in 'first check that every path on it exists and can be read' \
   assert_fixed "$k" "$FX/step6"
 done
 # 空目錄也算讀不到（D11）
-assert_fixed 'When one cannot, or a directory on it holds no file' "$FX/step6"
+assert_fixed 'When one cannot, or a directory on it holds no file other than hidden ones (a name starting with `.`, such as `.DS_Store`)' "$FX/step6"
 # 第 6 步的順序：先檢查路徑，再對規格，最後對 design.md
 python3 - "$FX/step6" <<'PY' || fail "第 6 步順序要是 檢查路徑 → 對規格 → 對 design.md"
 import sys
@@ -197,7 +208,7 @@ for k in "$HEADER7" "$HPLINE" '| | | 其他 | | 其他 |' '原本就有'; do ass
 
 # --- Review Findings：五欄、功能欄、不放的欄、決定欄起始值、不進表的分類、沒有項目 ---
 for k in '`| ID | 功能 | 問題 | 影響 | 決定 |`' '`F01 D3`' '`F01 無節點`' 'no 位置, 選項, 現在 or 規格 column' \
-  'starts as 「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark, 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md' \
+  'starts as 「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark, 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for a `沒經過決定` mark in a map with no design.md' \
   '` · gate <id>` or ` · 開卡 <slug>`' 'the merge check reads it' \
   'With no rows, the whole section is the one line 沒有待改的項目.' \
   'gets no Review Findings row' 'A `程式整理` mark is not written into the file' \
@@ -221,7 +232,12 @@ import re, sys
 
 HEADER7 = "| Node | HP | Rule | Input | Expression | Output | 位置 |"
 FINDINGS = "| ID | 功能 | 問題 | 影響 | 決定 |"
-DECISION = re.compile(r"^(要改：違反 design D\d+|要改：違反規格 spec-[\w.-]+ \S+( \d+)?|待決定|待決定（沒有 design.md）)$")
+DECISION = re.compile(r"^(要改：違反 design D\d+|要改：違反規格 spec-[A-Za-z0-9-]+(\.r\d+|\.multi-rev)? \S+( \d+)?|待決定|待決定（沒有 design.md）)$")
+# 出處去掉匯出時間與 .md：完整檔名不算
+assert DECISION.match("要改：違反規格 spec-F3.r12 AC3-11")
+assert DECISION.match("要改：違反規格 spec-appendix 決策 165")
+assert not DECISION.match("要改：違反規格 spec-F3.r12.20261201-1717.md AC3-11")
+assert not DECISION.match("要改：違反規格 spec-F3.r12.20261201-1717 AC3-11")
 FEATURE_CELL = re.compile(r"^F\d\d (D\d+(、D\d+)*|無節點)$")
 IDENT = re.compile(r"[A-Za-z_]\w*\(|(?<![A-Za-z0-9_])[a-z]+_[a-z_]+(?![A-Za-z0-9_])|\b\w+\.(?:py|sh|md|ts|js|json|yaml)\b|[\w./-]+\.\w+:\d+")
 FENCE = re.compile(r"```.*?```", re.S)
