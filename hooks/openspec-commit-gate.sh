@@ -28,11 +28,14 @@ persist_re="${git_word}[[:space:]]([^;&|]*[[:space:]])?config[[:space:]]([^;&|]*
 readonly_re='(^|[[:space:]])--(get|get-all|get-regexp|unset|unset-all|list)([[:space:]]|$)'
 # --config-env 與 GIT_CONFIG_* 賦值也能寫入別名；值在環境變數裡讀不出來，出現就當別名寫入（寧可誤擋）
 # 賦值只在命令位置算：export 這類設定指令不用管後面有沒有 git，前綴賦值與 env 要在同一個指令裡接著 git
-cfg_re='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)='
+cfg_name='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)'
+cfg_re="${cfg_name}="
+# export 這類指令的參數可以只寫名字：名字後面接 =、空白、指令分隔或行尾
+cfg_arg_re="${cfg_name}([=[:space:];&|)]|\$)"
 nv_re='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
 pre_re="(^|[;&|({]|"$'\n'")[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|${cmd_pre})*"
 env_alias_re="(${git_word}([[:space:]]+[^;&|]*)?[[:space:]]--config-env([[:space:]=]|\$))"
-env_alias_re+="|(${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*(${nv_re})*${cfg_re})"
+env_alias_re+="|(${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${cfg_arg_re})"
 # env 的選項可以帶值（env -u HOME），env 與賦值之間不逐個解析
 env_alias_re+="|(${pre_re}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${nv_re})*${cfg_re}[^;&|]*${git_word})"
 is_alias=0

@@ -185,7 +185,9 @@ out="$(cgin "$R" "cd $FX/wt>/dev/null && git commit -m x")"; assert_eq "$(decisi
 for c in 'GIT_CONFIG_COUNT=0 pnpm test' 'env GIT_CONFIG_COUNT=0 pnpm test'; do
   out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "沒有 git 的指令不算別名寫入：${c}｜$(reason "$out")"
 done
-for c in 'env -i GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' 'typeset -x GIT_CONFIG_COUNT=1; git ci -m x' 'export GIT_CONFIG_COUNT=1; git ci -m x'; do
+for c in 'env -i GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' 'typeset -x GIT_CONFIG_COUNT=1; git ci -m x' 'export GIT_CONFIG_COUNT=1; git ci -m x' \
+  'GIT_CONFIG_COUNT=1; export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git ci -m x' 'export FOO GIT_CONFIG_COUNT; git ci -m x' \
+  'declare -x GIT_CONFIG_COUNT; git ci -m x' 'export GIT_CONFIG_COUNT&& git ci -m x'; do
   out="$(cgin "$R" "$c")"; assert_eq "$(decision "$out")" deny "GIT_CONFIG_* 設別名要擋：${c}｜$(reason "$out")"
   reason "$out" | grep -q '別名' || fail "deny 要說別名: $(reason "$out")"
 done
