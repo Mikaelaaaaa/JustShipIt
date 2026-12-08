@@ -1198,6 +1198,17 @@ printf '{"v/mm":{"pane":"p-mm","mode":"autopilot","agent":"codex"}}' > "$S8/disp
 J="$(opsx collect --root "$R8" --state "$S8")"; assert_eq "$?" 0 "子 change MCP collect rc: $J"
 assert_eq "$(q "$(sess "$J" v fm)" mains.0.subs.0.waiting.options)" '["這個 repo 永遠", "拒絕"]' "codex 主卡的子 change MCP gate 不給這張卡"
 
+# ---------- 判斷題寬限的總數也數子 change 的判斷題（design D33） ----------
+# z-solo 只開 1 題、開了 15 分鐘；z-sess 的子 change 還有 2 題排在協調者隊伍裡，總數 3，寬限 30 分鐘
+RZ="$FX/code-judge-subs"; SZ="$FX/state-judge-subs"; mkdir -p "$RZ/z/.git" "$SZ"; ROOT="$RZ"
+D=$(mkcard z z-solo); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 15)" > "$D/gates.md"
+D=$(mkcard z z-sess); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"; mkdir -p "$D/subs/zs"
+printf '## s1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 一？\n建議: A\n\n## s2\ntype: decision\nstatus: open\nopened_at: %s\n問題: 二？\n建議: A\n' "$(ago_iso 2)" "$(ago_iso 2)" > "$D/subs/zs/gates.md"
+printf '{"z/z-solo":{"pane":"z1","mode":"autopilot"},"z/z-sess":{"pane":"z2","mode":"autopilot"}}' > "$SZ/dispatch.json"
+J="$(opsx collect --root "$RZ" --state "$SZ")"; assert_eq "$?" 0 "子 change 判斷題 collect rc: $J"
+[ "$(q "$(card "$J" z z-solo)" section)" != "待處理" ] || fail "子 change 的 2 題判斷題也排在協調者隊伍裡，總數 3、寬限 30 分鐘，開了 15 分鐘的題不進待處理（design D33）"
+
 # ---------- 等 agent 接手與最後動靜（subs/waiting-hold-owner specs/board-wait-reason「等待中的卡都有原因」） ----------
 # 其他列（等 b 合併、等 CI、等背景工作、pane 不在、pipeline failed）由上面的 y2、collect-waits-on-section、collect-section-split 釘住
 RH="$FX/code-hold"; SH="$FX/state-hold"; mkdir -p "$RH/w/.git" "$SH/stop-said"; ROOT="$RH"

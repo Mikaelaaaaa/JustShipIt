@@ -527,16 +527,18 @@ for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
 now = os.environ["OPSX_C_NOW"]
 now_dt = datetime.datetime.fromisoformat(now)
-# 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算（design D24）。判斷題的處置只看 gate 與派工模式，用不到 agent 狀態
+# 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算，子 change 的題也排在同一個佇列（design D24、D33）。
+# 判斷題的處置只看 gate 與派工模式，用不到 agent 狀態；子 change 的模式跟主卡
 judge_total = 0
 for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if not line: continue
     repo_, slug_, dir_, archived_ = line.split("\t")[:4]
     if archived_ == "true" or human_stopped("%s/%s" % (repo_, slug_)): continue
     jc = {"mode": mode_of(repo_, slug_), "mcp_card": False}
-    for g in gates_in_force(parse_gates(read(os.path.join(dir_, "gates.md"))), dir_):
-        if g.get("status", "").strip() == "open" and gaterule.decide(waiting_of(jc, [g], None)) == ("coordinator", "judge"):
-            judge_total += 1
+    for gd in [dir_] + [os.path.dirname(p) for p in glob.glob(os.path.join(dir_, "subs", "*", "gates.md"))]:
+        for g in gates_in_force(parse_gates(read(os.path.join(gd, "gates.md"))), gd):
+            if g.get("status", "").strip() == "open" and gaterule.decide(waiting_of(jc, [g], None)) == ("coordinator", "judge"):
+                judge_total += 1
 for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if not line: continue
     repo_, slug_, dir_, archived_, stage_, mrfile, no_mr_ = line.split("\t")
