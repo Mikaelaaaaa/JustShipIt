@@ -218,6 +218,9 @@ assert -1 < a < b, (a, b)
 PY
 assert_fixed '`產表失敗：規格讀不到 <path>`: `type: decision`, options `修 inbox.md 的 spec: 再重跑 (Recommended)` | `這張不要表，直接放行`' "$MAP"
 grep -F -- '- 修 inbox.md 的 spec: 再重跑:' "$MAP" | grep -qF 'start again from the `mr: none` check before sub-step 1' || fail "修 spec: 之後要從 mr: none 預檢重來"
+# 重寫規格欄照 lead intake 的清單：涵蓋的每個功能檔加固定共用檔（D44、D45）
+grep -F -- '- 修 inbox.md 的 spec: 再重跑:' "$MAP" | grep -qF '(for a shell, the spec file of every feature it covers, features merged into it included, plus the shared files on lead'"'"'s fixed list, spec-appendix, spec-shared and spec-design-full, the way lead'"'"'s intake writes them)' || fail "修 spec: 要照 lead intake 的清單（D44、D45）"
+assert_not_fixed 'its own feature file plus the appendix and shared files' "$MAP"
 # 找不到規格檔不重跑，改開沒有建議的 gate 問使用者（D21）
 assert_fixed 'When you cannot find them, do not start again: the files are missing and only the user can export them. Write the next `logic-map-failed-<n>` gate, `type: decision`, options `你匯出規格檔、改好 spec: 後重跑` | `這張不要表，直接放行`, with no `建議:` line and no `(Recommended)` label, and stop.' "$MAP"
 assert_fixed '你匯出規格檔、改好 spec: 後重跑: start again from the `mr: none` check before sub-step 1.' "$MAP"
@@ -337,6 +340,8 @@ assert_fixed 'A 「要改：違反規格 <source>」 row that Agent A did not co
 # 改規格只有使用者能選：有這種列的 gate 沒有建議、不標 Recommended，協調者不代答（D38）
 # 只有那一列要人：另開一個不帶建議的 gate，其他列照舊帶建議（D38、D39）
 assert_fixed 'Such a row does not go into that gate: it goes into its own gate, `logic-map-undecided-r<N+1>`, opened right after it, with no `建議:` line and no `(Recommended)` label, so it goes to the user: only the user can change the spec, and the coordinator answers only a gate with a recommendation. The other rows stay in the first gate with their recommendation, so the coordinator can still answer them. Until both gates are answered and written back, Step 0, `/opsx-workflow:pr` and babysit treat each of the two as the newest `logic-map-undecided-r*` gate.' "$FX/undecided"
+# 同輪沒有其他列時不開第一個 gate、不跳號（D46）
+assert_fixed 'When no other row goes into a gate this round, there is no first gate: the row goes into `logic-map-undecided-r<N>` itself, still with no `建議:` line and no `(Recommended)` label, so no empty gate is opened and no number is skipped.' "$FX/undecided"
 assert_not_fixed 'A gate that holds such a row has no `建議:` line' "$FX/undecided"
 assert_not_fixed '沒有 design.md，未分類' "$SK"
 # babysit／pr 對現有表跑這條時沒有產表回報：節點取功能欄、位置取條件表那一列
