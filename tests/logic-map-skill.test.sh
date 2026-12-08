@@ -108,8 +108,16 @@ for k in 'first check that every path on it exists and can be read' \
   'sort every ⚠ mark the spec does not settle against its decisions'; do
   assert_fixed "$k" "$FX/step6"
 done
-# 空目錄也算讀不到（D11）
-assert_fixed 'When one cannot, or a directory on it holds no file other than hidden ones (a name starting with `.`, such as `.DS_Store`)' "$FX/step6"
+# 空目錄也算讀不到（D11）；只有 spec-*.md 算規格檔（D18）
+assert_fixed 'When one cannot, or a file on it has a name that does not match `spec-*.md`, or a directory on it holds no file whose name matches `spec-*.md` (only those are spec exports), stop' "$FX/step6"
+assert_not_fixed 'no file other than hidden ones' "$SK"
+# 規格沒命中時列出搜過的詞（D19）
+assert_fixed 'write the words you searched for on one line under that feature'"'"'s condition table, `規格沒命中：D3 搜過 匯出上限、5000`, so the user can tell a wording mismatch from a spec that says nothing' "$WARN"
+assert_fixed '規格沒命中：D<n> 搜過 <詞>、<詞>' "$TPL"
+assert_fixed 'the line 規格沒命中：' "$STEPS"
+assert_fixed 'the 規格沒命中 line' "$SK"
+# 引 grill.md、explore.md 的 Dn 要看實際回答的人（D20）
+assert_fixed 'When the 理由 line cites grill.md or explore.md, open the item it cites, next to design.md: when the answer recorded there was given by the coordinator (協調者代決, 協調者判斷 or 協調者代答) or has a `自動採用：` line under it, the Dn is not a user'"'"'s Dn.' "$WARN"
 # 第 6 步的順序：先檢查路徑，再對規格，最後對 design.md
 python3 - "$FX/step6" <<'PY' || fail "第 6 步順序要是 檢查路徑 → 對規格 → 對 design.md"
 import sys

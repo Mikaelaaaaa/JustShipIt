@@ -200,7 +200,7 @@ assert_fixed 'spec: <only when the card'"'"'s inbox.md has `spec:`: those paths,
 # 規格讀不到走產表失敗，不拿掉 spec: 行重派
 assert_fixed 'A first line `產表失敗：規格讀不到 <path>` is such a failure. Never drop the `spec:` line and spawn again.' "$MAP"
 # 派產表前先檢查規格路徑；失敗 gate 建議修 spec: 再重跑（D11、D12）
-assert_fixed 'Before spawning, when the card has `spec:`, make every path on it absolute under the main checkout (the checkout that holds `openspec/`), then check each: it exists, and a directory on it holds at least one file whose name does not start with `.`. When one fails, spawn nothing and take the failure path of sub-step 3 with `產表失敗：規格讀不到 <path>`.' "$MAP"
+assert_fixed 'Before spawning, when the card has `spec:`, make every path on it absolute under the main checkout (the checkout that holds `openspec/`), then check each: it exists, a file on it has a name that matches `spec-*.md`, and a directory on it holds at least one file whose name matches `spec-*.md`. When one fails, spawn nothing and take the failure path of sub-step 3 with `產表失敗：規格讀不到 <path>`.' "$MAP"
 # Agent A 拿到的規格路徑是 lead 轉好的絕對路徑（D15）
 assert_fixed 'the spec at the absolute paths the lead writes into its brief (the card'"'"'s `spec:` made absolute under the main checkout, as for the map prompt)' "$STEP2"
 assert_not_fixed '(the spec under the card'"'"'s `spec:` paths)' "$STEP2"
@@ -214,6 +214,10 @@ assert -1 < a < b, (a, b)
 PY
 assert_fixed '`產表失敗：規格讀不到 <path>`: `type: decision`, options `修 inbox.md 的 spec: 再重跑 (Recommended)` | `這張不要表，直接放行`' "$MAP"
 grep -F -- '- 修 inbox.md 的 spec: 再重跑:' "$MAP" | grep -qF 'start again from the `mr: none` check before sub-step 1' || fail "修 spec: 之後要從 mr: none 預檢重來"
+# 找不到規格檔不重跑，改開沒有建議的 gate 問使用者（D21）
+assert_fixed 'When you cannot find them, do not start again: the files are missing and only the user can export them. Write the next `logic-map-failed-<n>` gate, `type: decision`, options `你匯出規格檔、改好 spec: 後重跑` | `這張不要表，直接放行`, with no `建議:` line and no `(Recommended)` label, and stop.' "$MAP"
+assert_fixed '你匯出規格檔、改好 spec: 後重跑: start again from the `mr: none` check before sub-step 1.' "$MAP"
+assert_not_fixed 'leave the line as it is and start again anyway' "$MAP"
 for k in 'never build the map in this session' '產表失敗：無 Agent 工具' '`產表失敗：<reason>`' \
   'replaces the one line under `## 邏輯表`' 'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>' 'overwrite the whole line'; do
   assert_fixed "$k" "$MAP"
