@@ -566,17 +566,22 @@ printf '%s\n' '## g1' 'type: decision' 'status: answered' 'answer: 協調者判�
   '## g8' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：規格沒寫——比較簡單' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
   '## g9' 'type: decision' 'status: answered' 'answer: 用 B，比較單純' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
   '## g10' 'type: decision' 'status: answered' 'answer: 用 B。依據：model-the-domain——x' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
-  '## g11' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：規格 沒有——x；另見依據：ponytail' 'answered_at: 2026-12-09T10:00:00+08:00' > "$D/gates.md"
+  '## g11' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：規格 沒有——x；另見依據：ponytail' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g12' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' > "$D/gates.md"
 # design D7：decisions.tsv 誰欄是協調者的也算協調者答的（opsx answer --by coordinator 送出、沒寫開頭的答案）；誰欄是你的不算
 printf '%s\t%s\t%s\t%s\t%s\n' 2026-12-09T10:00:00+08:00 協調者 已決定 '自動採用：用 B，比較單純' g9 \
   2026-12-09T10:00:00+08:00 協調者 已決定 '自動採用：用 B。依據：model-the-domain——x' g10 \
-  2026-12-09T10:00:00+08:00 你 已決定 '1 照建議' g4 > "$D/decisions.tsv"
+  2026-12-09T10:00:00+08:00 你 已決定 '1 照建議' g4 \
+  2026-12-09T10:00:00+08:00 coordinator 已決定 '要改哪個檔？ → 協調者判斷：A' '' \
+  2026-12-09T10:00:00+08:00 coordinator 已決定 '要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處' '' \
+  2026-12-09T10:00:00+08:00 coordinator 已決定 '要改哪個檔？ → 協調者判斷：A。依據：最小改動' '' \
+  2026-12-09T10:00:00+08:00 coordinator 已決定 '併入 card-x' '' > "$D/decisions.tsv"
 mkdir -p "$D/subs/s1"
 printf '%s\n' '## h1' 'type: decision' 'status: answered' 'answer: 協調者判斷：A' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
   '## h2' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：model-the-domain——x' 'answered_at: 2026-12-09T10:00:00+08:00' > "$D/subs/s1/gates.md"
 rc=0; out="$(cd "$B" && opsx check nb 2>&1)" || rc=$?
 assert_eq "$rc" 1 "缺依據要非零: $out"
-assert_eq "$(printf '%s\n' "$out" | grep -E '^(subs/s1/)?(design|grill|gates)\.md ' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'design.md D7: 依據沒點名原則檔或規格' 'design.md D8: 依據沒點名原則檔或規格' 'design.md D12: 依據沒點名原則檔或規格' 'design.md D13: 依據沒點名原則檔或規格' 'gates.md g11: 依據沒點名原則檔或規格' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'gates.md g8: 依據沒點名原則檔或規格' 'gates.md g9: 缺依據' 'grill.md D3: 依據沒點名原則檔或規格' 'subs/s1/gates.md h1: 缺依據' | sort)" "依據逐項（含子殼 gate）: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^(subs/s1/)?(design|grill|gates)\.md |^decisions\.tsv ' | sort)" "$(printf '%s\n' 'decisions.tsv 第 4 列: 缺依據' 'decisions.tsv 第 6 列: 依據沒點名原則檔或規格' 'gates.md g12: 照建議代答，沒有判斷' 'design.md D2: 缺依據' 'design.md D7: 依據沒點名原則檔或規格' 'design.md D8: 依據沒點名原則檔或規格' 'design.md D12: 依據沒點名原則檔或規格' 'design.md D13: 依據沒點名原則檔或規格' 'gates.md g11: 依據沒點名原則檔或規格' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'gates.md g8: 依據沒點名原則檔或規格' 'gates.md g9: 缺依據' 'grill.md D3: 依據沒點名原則檔或規格' 'subs/s1/gates.md h1: 缺依據' | sort)" "依據逐項（含子殼 gate）: $out"
 O="$(mk_basis ob 2026-12-01)"
 printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n' > "$O/design.md"
 printf '%s\n' '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' > "$O/gates.md"

@@ -160,7 +160,10 @@ workspaces = load_toml(os.path.join(state, "workspaces.toml")).get("repos", {})
 grants = load_toml(os.path.join(state, "grants.toml")).get("repos", {})
 dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
-parked = (load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}).get("_parked", {})
+memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
+parked = memo.get("_parked", {})
+# coordinate 送不到協調者、只發了桌面通知叫人回的鍵（值帶 coordinate.DESKTOP_ONLY 的前綴 "desktop "）
+desktop_only = {k for k, v in memo.get("_notified", {}).items() if str(v).startswith("desktop ")}
 
 # 等級跟 opsx priority 同一個計算，一個 repo 算一次（依賴繼承要看整個 repo）。workplan 壞了：那個 repo 的卡都沒有等級
 # workplan 壞了的 repo plans 為 None：進度照沒設 current milestone 算
@@ -442,6 +445,8 @@ def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
             if not dispatched: return True
             continue
         if verdict == judge:
+            # 已經發桌面通知叫人回，看板要同時列出，不等寬限（design D13）
+            if "%s/%s/gate/%s" % (card["repo"], card["slug"], g["id"]) in desktop_only: return True
             at = opened[g["id"]]
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
             if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True

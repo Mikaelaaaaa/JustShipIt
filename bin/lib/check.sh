@@ -123,7 +123,7 @@ check_merged() { # <卡目錄>：一個沒去處的 id 印一行
   awk '/^##[ \t]*併入/ && !/^## 併入：[^ \t]+ [^ \t]+[[:space:]]*$/ { print "inbox.md: 併入段標題寫錯：" $0 }' "$d/inbox.md"
 }
 
-# 每個 D（grill.md、design.md）與協調者答的 gate 要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <含 / 或 .md 的路徑>」「規格「<段名>」」。
+# 每個 D（grill.md、design.md）、協調者答的 gate 與協調者在 pane 回答後記的 decisions.tsv 列要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <含 / 或 .md 的路徑>」「規格「<段名>」」。
 # 「規格沒寫」「規格 第三段」不是可定位的出處，不算。協調者照建議代答（舊開頭「協調者代決，照建議：」）的 gate 也列出來：那是沒判斷過的答案。其他答案是使用者自己的，不查。
 # 只查 created 在 BASIS_SINCE 當天或之後的卡、answered_at 在那之後的 gate。Stop hook 不呼叫：缺依據不該擋人停。
 # shortcut: [已評估] 日期門檻（2026-12-08 是使用者定下 gate 要判斷並寫依據的日子），之前建的卡不追溯；進行中的舊卡都歸檔後拿掉
@@ -161,7 +161,8 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     function flushg() {
       if (g != "" && ans != "") {
         if (index(ans, "協調者代決，照建議：") == 1) {
-          if (substr(at, 1, 10) >= since) printf "%s %s: 照建議代答，沒有判斷\n", file, g
+          # 讀不出回答時間就分不出是不是起算日前答的，照樣列出
+          if (at !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ || substr(at, 1, 10) >= since) printf "%s %s: 照建議代答，沒有判斷\n", file, g
         } else if (index(ans, "協調者判斷：") == 1 || ((dir, g) in bycoord)) {
           if (ans !~ /依據[：:]/) printf "%s %s: 缺依據\n", file, g
           else if (!named(ans)) printf "%s %s: 依據沒點名原則檔或規格\n", file, g
@@ -174,7 +175,13 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     FNR == 1 { flushd(); flushg(); file = substr(FILENAME, length(base) + 1); dir = file; sub(/[^\/]*$/, "", dir)
                tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/) }
     # 比對用正規式不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等（「你」== 「協調者」）
-    tsv { nf = split($0, col, "\t"); if (col[2] ~ /^協調者$/) bycoord[dir, col[nf]] = 1; next }
+    tsv { nf = split($0, col, "\t"); if (col[2] ~ /^協調者$/) bycoord[dir, col[nf]] = 1
+          # 協調者在 pane 回 AskUserQuestion 後 opsx log 記的列（lead 職責 2）：沒有 gate，以列號指名
+          if (col[2] ~ /^coordinator$/ && index(col[4], " → 協調者判斷：")) {
+            if (col[4] !~ /依據[：:]/) printf "%s 第 %d 列: 缺依據\n", file, FNR
+            else if (!named(col[4])) printf "%s 第 %d 列: 依據沒點名原則檔或規格\n", file, FNR
+          }
+          next }
     gates && /^## / { flushg(); g = substr($0, 4); sub(/[ \t\r]+$/, "", g); next }
     gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }

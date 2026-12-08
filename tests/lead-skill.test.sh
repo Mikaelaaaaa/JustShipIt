@@ -342,7 +342,9 @@ done
 # 照建議代答的題由協調者重判；答 gate 只用 --by coordinator；pane 回 AskUserQuestion 要記一列（coordinate-no-auto-answer design D11、D12）
 for k in 'For each `照建議代答，沒有判斷` line it prints, judge that gate again the same way and answer it again with `opsx answer --by coordinator`, so its `answer:` line becomes 「協調者判斷：…依據：…」' \
   'Answer a gate only with `opsx answer --by coordinator`, never by typing the answer into the card'"'"'s pane' \
-  'opsx log <card> coordinator 已決定 "<題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>'; do
+  'opsx log <card> coordinator 已決定 "<題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>' \
+  'A pure product preference is one of these fixed types and nothing else: the wording of text a user sees, a colour, or a name (of a feature, a command or a card)' \
+  'Judge every other gate, even when the spec says nothing'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
 # ④ 列協調者自己答掉的題；coordinate 現在會送「要協調者判斷」事件
