@@ -29,7 +29,9 @@ must "$bash_rule" '`merge`, any other action except a list of MCP tool names, or
 
 # --- lead：不合格的 MCP action 只給不准，觸發條件跟 mcpgrant.parse 一樣看任一值 ---
 must "$mcp" 'An approval gate is an MCP gate when any comma-separated value of its `action:` starts with `mcp__`.' "MCP gate 觸發條件"
-must "$mcp" 'When any value is not a full tool name (only the server, a wildcard, an empty value, or a Bash action mixed in, as in `push, mcp__x__y`), give only a 不准 option, and say in it that the agent must rewrite `action:` as full tool names.' "不合格 MCP action"
+must "$mcp" 'When any value is not a full tool name (only the server, a wildcard, an empty value, or a Bash action mixed in, as in `push, mcp__x__y`), the only answer is 不准, and AskUserQuestion needs at least two options, so the gate stays out of the pop-up: list it in block ① with the line `! opsx answer <card> --gate <id> 不准，請把 action: 改寫成完整工具名 mcp__<server>__<tool>`.' "不合格 MCP action"
+reread="$(printf '%s\n' "$ask" | grep -F 'Each time the pop-up returns')"
+must "$reread" 'except a `needs: run` gate, an MCP gate whose `action:` is not a list of full tool names, and a `waits-on` gate whose card has not merged.' "pop-up 回來後重讀的例外"
 
 # --- apply 第 5 列：MCP action 寫法，Bash 動作仍從 deny 訊息抄 ---
 row5="$(grep -F '| 5 | Need the user?' "$APPLY")"
