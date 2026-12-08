@@ -99,7 +99,6 @@ assert_fixed 'which one is dated later, or 日期不明 when an entry carries no
 # 理由寫使用者選的但引用的題找不到，也標引用的題找不到（D40）
 assert_not_fixed 'its 理由 line names nobody who decided it, and it cites' "$WARN"
 assert_not_fixed 'and its 理由 line cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it.' "$WARN"
-assert_fixed '- `照 design Dn`, `照 design Dn（agent 自定）` and `照 design Dn（引用的題找不到）`: one line after that feature'"'"'s condition table' "$WARN"
 # 讀檔限制要准分類規則打開 Dn 引的 grill/explore 那一題（D20）
 assert_fixed 'The exceptions are the file the `design:` line names, the grill.md or explore.md item a design Dn'"'"'s 理由 line cites (to see who answered it), and the paths the `spec:` line names: read them only in step 6, after every condition table is final.' "$SK"
 # Dn 底下直接有自動採用，跟被引的題底下有自動採用一樣，標協調者代決（D33）
@@ -112,7 +111,7 @@ assert_fixed 'When two entries say opposite things, check whether one revises th
 assert_not_fixed 'Otherwise the mark is `沒經過決定`, and its 問題 cell names both sources' "$WARN"
 assert_not_fixed "and Dn's 理由 line names the user or cites grill.md or explore.md." "$WARN"
 # 同一條規則有好幾個條目時，出處有固定先後（D7）
-assert_fixed 'When several entries say the same rule, cite the feature file'"'"'s entry; cite spec-appendix only when no feature file speaks to it, and spec-shared only when neither does.' "$WARN"
+assert_fixed 'When several entries say the same rule, cite the feature file'"'"'s entry; cite spec-appendix only when no feature file speaks to it, spec-shared only when neither does, and spec-design-full only when none of those does.' "$WARN"
 # 沒有 design.md 時，違反規格的列照樣要改（D14）
 assert_fixed '「待決定（沒有 design.md）」 for a `沒經過決定` mark in a map with no design.md' "$SK"
 assert_not_fixed '「待決定（沒有 design.md）」 for every row of a map with no design.md' "$SK"
@@ -152,6 +151,11 @@ assert_not_fixed 'do not open grill.md' "$SK"
 assert_fixed 'When the 理由 line cites grill.md or explore.md, open the item it cites, next to design.md: when the answer recorded there was given by the coordinator (協調者代決, 協調者判斷 or 協調者代答) or has a `自動採用：` line under it, the Dn is not a user'"'"'s Dn.' "$WARN"
 # 被引的那一題找不到時，不算使用者的 Dn（D31）
 assert_fixed 'When the item it cites cannot be found there (a wrong item number, an item since deleted), the Dn is not a user'"'"'s Dn either: nothing shows who answered it.' "$WARN"
+# 被引的題找得到但沒人回答（還在待決）時，也不算使用者的 Dn，照實標（D43）
+assert_fixed 'When the item it cites is there but records no answer (it is still listed under 待決, or nothing under it answers it), the Dn is not a user'"'"'s Dn either: nobody has answered it yet.' "$WARN"
+assert_fixed '- `照 design Dn（引用的題沒人回答）`: the code does what Dn says, its 理由 line neither says the coordinator decided it nor says 代答, no `自動採用：` line sits under Dn, and the grill.md or explore.md item it cites is there but records no answer, so nobody has decided it yet, even when the 理由 line says the user chose it.' "$WARN"
+assert_fixed 'A Dn whose cited item cannot be found or records no answer gets the label below that says so, not this one.' "$WARN"
+assert_fixed '- `照 design Dn`, `照 design Dn（agent 自定）`, `照 design Dn（引用的題找不到）` and `照 design Dn（引用的題沒人回答）`: one line after that feature'"'"'s condition table' "$WARN"
 # 第 6 步的順序：先檢查路徑，再對規格，最後對 design.md
 python3 - "$FX/step6" <<'PY' || fail "第 6 步順序要是 檢查路徑 → 對規格 → 對 design.md"
 import sys
