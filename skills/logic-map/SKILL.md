@@ -176,8 +176,8 @@ An unreachable branch is `程式整理` even when it contradicts the spec, becau
 design.md numbers its decisions D1, D2, and so on, the same letters as the chart's nodes. Every label therefore says `design Dn`; a bare `Dn` always means a node. Compare each ⚠ mark with the decisions and give it one of these:
 
 - `照 design Dn`: the code does what Dn says, and Dn is a user's Dn (see Sorting ⚠ marks against the spec).
-- `照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and either its 理由 line names neither 使用者 nor grill.md or explore.md, or Dn has a `自動採用：` line under it. Judge from Dn alone; do not open grill.md.
-- `協調者代決：design Dn`: the code does what Dn says, and its 理由 line says the coordinator decided it (協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者…. The user has not seen this decision; the coordinator answered for them.
+- `照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and either its 理由 line names neither 使用者 nor grill.md or explore.md, or Dn has a `自動採用：` line under it.
+- `協調者代決：design Dn`: the code does what Dn says, and its 理由 line says the coordinator decided it (協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者…, or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator or has a `自動採用：` line under it. The user has not seen this decision; the coordinator answered for them.
 - `bug：違反 design Dn`: the code does the opposite of what Dn says.
 - `沒經過決定`: no D speaks to this behavior.
 - `程式整理`: the branch cannot be reached, for example the type is wider than the schema allows. It is cleanup, not a risk.

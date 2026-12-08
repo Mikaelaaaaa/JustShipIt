@@ -116,6 +116,9 @@ assert_fixed 'write the words you searched for on one line under that feature'"'
 assert_fixed '規格沒命中：D<n> 搜過 <詞>、<詞>' "$TPL"
 assert_fixed 'the line 規格沒命中：' "$STEPS"
 assert_fixed 'the 規格沒命中 line' "$SK"
+# 引到協調者代答那一題的 Dn 歸協調者代決行（D23）
+assert_fixed 'or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator or has a `自動採用：` line under it' "$WARN"
+assert_not_fixed 'do not open grill.md' "$SK"
 # 引 grill.md、explore.md 的 Dn 要看實際回答的人（D20）
 assert_fixed 'When the 理由 line cites grill.md or explore.md, open the item it cites, next to design.md: when the answer recorded there was given by the coordinator (協調者代決, 協調者判斷 or 協調者代答) or has a `自動採用：` line under it, the Dn is not a user'"'"'s Dn.' "$WARN"
 # 第 6 步的順序：先檢查路徑，再對規格，最後對 design.md
