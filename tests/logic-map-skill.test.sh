@@ -90,7 +90,9 @@ assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its �
 assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn with a `自動採用：` line under it.' "$WARN"
 assert_not_fixed 'names neither 使用者 nor grill.md' "$SK"
 # 規格兩處相反：明文修訂的照修訂後那條，沒修訂的標沒經過決定（D25）
-assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise the mark is `沒經過決定`, and its 問題 cell names both sources, which one is dated later, and that neither revises the other.' "$WARN"
+assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise, when a user'"'"'s Dn decides the same behavior, the user has already chosen between them: the mark is `照 design Dn，改規格 <source>` when the code does what that Dn says, and `bug：違反 design Dn` when it does not. Only when no user'"'"'s Dn decides it is the mark `沒經過決定`, and its 問題 cell names both sources, which one is dated later, and that neither revises the other.' "$WARN"
+# 規格兩處相反但使用者的 Dn 定過：照 Dn 分，不再列待決定（D29）
+assert_not_fixed 'Otherwise the mark is `沒經過決定`, and its 問題 cell names both sources' "$WARN"
 assert_not_fixed "and Dn's 理由 line names the user or cites grill.md or explore.md." "$WARN"
 # 同一條規則有好幾個條目時，出處有固定先後（D7）
 assert_fixed 'When several entries say the same rule, cite the feature file'"'"'s entry; cite spec-appendix only when no feature file speaks to it, and spec-shared only when neither does.' "$WARN"
