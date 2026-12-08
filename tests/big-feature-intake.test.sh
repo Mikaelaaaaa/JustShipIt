@@ -70,7 +70,9 @@ printf '%s\n' "$S4" | grep -qF '不改 frontmatter' || fail "第 4 步要寫明�
 
 # --- Scenario：殼的 frontmatter 標規格位置（logic-map-spec-sort specs/big-feature-intake）---
 for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上之後' \
-  '每張殼只列它自己功能的規格檔，再加共用檔' \
+  '每張殼只列它涵蓋的每一個功能的規格檔，再加共用檔' \
+  '殼併進了別的功能的小項時，那個功能的規格檔也列' \
+  '沒有殼認領的單一功能規格檔，列進報告 ①' \
   '共用檔只認固定清單：檔名以 `spec-appendix`、`spec-shared`、`spec-design-full` 開頭的匯出檔' \
   '不在清單上、也不是單一功能的匯出檔不算共用檔，不寫進 `spec:`，列進報告 ①' \
   '總說明卡只列共用檔，不寫整個目錄' \
@@ -86,6 +88,8 @@ grep -qE 'attachments`' "$FX/shell-spec" && fail "殼那句的 spec: 不能停�
 grep -qF 'attachments/spec-' "$FX/shell-spec" || fail "殼那句要舉一個指到規格檔的例子"
 # 總說明卡也不寫整個目錄，只列共用檔（D32）
 printf '%s\n' "$S4" | grep -qF '`spec: openspec/changes/<總說明卡>/attachments`' && fail "總說明卡的 spec: 不能寫整個 attachments 目錄（D32）"
+# 殼不是只記自己功能的檔：併進來的小項的功能檔也記（D45）
+printf '%s\n' "$S4" | grep -qF '每張殼只列它自己功能的規格檔' && fail "殼要記它涵蓋的每一個功能的規格檔，不只自己功能的（D45）"
 # 共用檔是固定清單，不是舉例（D44）
 printf '%s\n' "$S4" | grep -qF 'appendix、shared 這種共用檔' && fail "共用檔要寫固定清單，不能只舉例（D44）"
 # 加 spec: 是「不改 frontmatter」的唯一例外，寫明了才不會被跳過
