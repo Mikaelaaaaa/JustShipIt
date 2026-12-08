@@ -116,6 +116,10 @@ assert_fixed 'write the words you searched for on one line under that feature'"'
 assert_fixed '規格沒命中：D<n> 搜過 <詞>、<詞>' "$TPL"
 assert_fixed 'the line 規格沒命中：' "$STEPS"
 assert_fixed 'the 規格沒命中 line' "$SK"
+# 只寫「代答」也不是使用者的 Dn（D10）；搜條目只搜 spec-*.md（D18）
+assert_fixed 'A Dn whose 理由 line says 代答, with or without 協調者 in front of it, is not a user'"'"'s Dn either.' "$WARN"
+assert_fixed 'grep the files on the `spec:` paths whose names match `spec-*.md`' "$WARN"
+assert_not_fixed 'grep the `spec:` paths for' "$SK"
 # 引到協調者代答那一題的 Dn 歸協調者代決行（D23）
 assert_fixed 'or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator or has a `自動採用：` line under it' "$WARN"
 assert_not_fixed 'do not open grill.md' "$SK"
