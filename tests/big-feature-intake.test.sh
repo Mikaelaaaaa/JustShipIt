@@ -71,7 +71,7 @@ printf '%s\n' "$S4" | grep -qF '不改 frontmatter' || fail "第 4 步要寫明�
 # --- Scenario：殼的 frontmatter 標規格位置（logic-map-spec-sort specs/big-feature-intake）---
 for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上之後' \
   '每張殼只列它自己功能的規格檔，再加 appendix、shared 這種共用檔' \
-  '總說明卡寫整個目錄 `spec: openspec/changes/<總說明卡>/attachments`' \
+  '總說明卡只列 appendix、shared 這種共用檔，不寫整個目錄' \
   '對不出殼是哪個功能的規格檔時，列進報告 ①' \
   'frontmatter 的其他行不動' '沒有匯出檔時不寫 `spec:`'; do
   printf '%s\n' "$S4" | grep -qF -- "$k" || fail "第 4 步缺：$k"
@@ -81,6 +81,8 @@ printf '%s\n' "$S4" | grep -o '每張殼只列[^。]*。' > "$FX/shell-spec"
 [ -s "$FX/shell-spec" ] || fail "第 4 步找不到「每張殼只列…」那句"
 grep -qE 'attachments`' "$FX/shell-spec" && fail "殼那句的 spec: 不能停在整個 attachments 目錄：$(cat "$FX/shell-spec")"
 grep -qF 'attachments/spec-' "$FX/shell-spec" || fail "殼那句要舉一個指到規格檔的例子"
+# 總說明卡也不寫整個目錄，只列共用檔（D32）
+printf '%s\n' "$S4" | grep -qF '`spec: openspec/changes/<總說明卡>/attachments`' && fail "總說明卡的 spec: 不能寫整個 attachments 目錄（D32）"
 # 加 spec: 是「不改 frontmatter」的唯一例外，寫明了才不會被跳過
 printf '%s\n' "$S4" | grep -qF '這一行是前面「不改 frontmatter」的唯一例外' || fail "第 4 步要寫明 spec: 是不改 frontmatter 的例外"
 
