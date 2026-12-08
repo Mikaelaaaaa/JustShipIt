@@ -135,6 +135,10 @@ for row in 'echo "$(cd /x)"; git push|echo ""$(cd /x); git push' 'bash -c "cd /x
 done
 assert_eq "$(skel 'echo "$(cd /x)"; git push')" 'echo "" ; cd /x ; ; git push' "不帶 --subshells 的骨架照舊攤平"
 printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得的選項要失敗"
+# --keep-operators：含運算子字元的引號值去掉引號、保留內容（授權閘門靠它看到 URL 裡的 localhost）
+for row in "git commit -m 'a|b'@@git commit -m a|b" "echo x'|'y@@echo x|y" 'curl -s "http://localhost:8791/x?a=1&b=2"@@curl -s http://localhost:8791/x?a=1&b=2'; do
+  assert_eq "$(printf '%s' "${row%@@*}" | perl "$SK" --keep-operators)" "${row#*@@}" "--keep-operators：${row%@@*}"
+done
 
 # --- 引號值含 | & ; < > ( ) 時換成空引號，不含的照舊去掉引號 ---
 # 驗收：openspec/changes/guard-git-env-export-forms/specs/skeleton-quoted-operators/spec.md

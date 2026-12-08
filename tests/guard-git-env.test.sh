@@ -73,6 +73,25 @@ done
 for c in 'git commit -m "$(git log -1 --format=%s)"' 'echo $(git add -A) && git commit -m x'; do
   expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
 done
+# 放行清單只認命令字本身與 /bin、/usr/bin 底下的同名命令：別的路徑、改過的 PATH、env 等前綴都可能跑別的程式
+for c in 'git commit -m "$(./cat)"' 'git commit -m "$(bin/cat)"' 'git commit -m "$(PATH=./bin:$PATH cat)"' \
+  'git commit -m "$(/tmp/evil/printf x)"' 'git commit -m "$(env cat msg.txt)"' 'git commit -m "$(command cat msg.txt)"'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+expect_allow "$LEAKY" 'git commit -m "$(/usr/bin/printf x)"'
+# 每個本體分給它自己的段：同一段的第二個本體、前一段的無害替換都不能讓壞本體漏掉；分不準（字面 $S、算術）時看整條
+for c in 'git commit -m "$(echo x)" -m "$(git add -A)"' 'git commit -m "$(echo x)" $SHELL "$(git add -A)"' \
+  'git commit -m "$(echo x)" -m "$((1+$(git add -A)))"' 'echo $(echo a) && git commit -m "$(git add -A)"' \
+  'git commit -m "$((1+$(echo x)+$(git add -A)))" && echo $((2))'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+# commit 在迴圈條件裡會在迴圈本體之後再跑一次，背景執行的 commit 跟後面的段同時跑：都算前面有別的段
+for c in 'until git commit -m x; do git add -A; done' 'while ! git commit -m x; do git add -A; done' 'git commit -m x & git add -A'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+for c in 'if git commit -m x; then echo ok; fi' 'git commit -m x 2>&1' 'git commit -m x &>/dev/null'; do
+  expect_allow "$LEAKY" "$c"
+done
 
 # Scenario: 絕對 --git-dir 在追不了的換目錄之後照常檢查
 expect_allow "$FEATR" "(cd /tmp && true); git --git-dir=$FEATR/.git push origin feat"

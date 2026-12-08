@@ -66,8 +66,9 @@ SET_ALLEXPORT = re.compile(r"-[A-Za-z]*a[A-Za-z]*")
 # env 欄裡代替變數名的記號：匯出的參數讀不出名字（export "$V"、export $(…)），或之後每個賦值都會匯出
 UNREADABLE_EXPORT = "an export whose variable name cannot be read (讀不出變數名)"
 ALLEXPORT = "set -a"
-# commit 訊息的命令替換只用這些命令時不改 index 或 work tree（-m "$(cat <<'EOF' … EOF)"）
-MESSAGE_COMMANDS = ("cat", "echo", "printf")
+# commit 訊息的命令替換只用這些命令時不改 index 或 work tree（-m "$(cat <<'EOF' … EOF)"）。只認寫在段首的字本身：
+# 別的路徑（./cat）、NAME= 前綴（PATH=./bin cat）或 env、command 等前綴都可能跑到別的程式
+MESSAGE_COMMANDS = frozenset(f"{d}{c}" for d in ("", "/bin/", "/usr/bin/") for c in ("cat", "echo", "printf"))
 # bash 的 -P、-L、-e、-@ 與 zsh 的 -q、-s 都不改目標目錄
 CD_FLAGS = re.compile(r"-[PLeqs@]+|--")
 # pushd +N、-N 的目標在目錄堆疊裡，hook 看不到
@@ -529,9 +530,10 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], he
     && 之後的 cd 可能沒執行，只有一種 shell 認得的 cd（chdir、cd -q 等）可能執行了卻失敗，所以從第一個這樣的 cd 起，
     shell 可能停在之後走過的任何一個目錄。&& 鏈裡照最後一個 cd 算；鏈在 ; 或換行斷掉之後，走過的目錄不只一個就算不準。
     env 是整條指令的 git_env，不空時每一段的目錄都算不出。prints_only 跟 parts 同順序，是這段自己帶的命令替換本體
-    都 message_only：本體在 commit 之前跑，不是的話那個 commit 也當成前面有別的段。"""
+    都 message_only：本體在 commit 之前跑，不是的話那個 commit 也當成前面有別的段。commit 在 while、until 的條件裡
+    會在迴圈本體之後再跑，後面接 & 時跟後面的段同時跑，兩種也都當成前面有別的段。"""
     found, visited, other = [], None, False
-    for (before, seg, _), own_ok in zip(parts, prints_only):
+    for (before, seg, after), own_ok in zip(parts, prints_only):
         if visited is not None and before in STATEMENT_BREAKS:
             here, visited = (here if len(visited) == 1 else None), None
         tokens = stripped_tokens(seg)
@@ -543,19 +545,19 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], he
                 visited.add(here)
             continue
         for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, tokens, session, seen_aliases):
-            after_other = other or (sub == "commit" and not own_ok)
+            after_other = other or (sub == "commit" and (not own_ok or after == "&" or seg.split()[0] in ("while", "until")))
             found.append((sub, word, expansion, None if env else target, git_dir, env, scan, work_tree, after_other, seg))
         other = other or not tracked_cd(seg)
     return found
 
 
 def message_only(body: str) -> bool:
-    """命令替換本體只印字：每段的命令字是 cat、echo 或 printf（路徑形式照 basename），沒有寫檔目標，也沒有再巢狀的命令替換。"""
+    """命令替換本體只印字：每段的第一個字在 MESSAGE_COMMANDS 裡，沒有寫檔目標，也沒有再巢狀的命令替換。"""
     if lift_substitutions(body, WRITE_SUBST)[1]:
         return False
     for seg in split_text(body, WRITE_SUBST):
-        kind, targets = segment_command(seg)
-        if kind not in MESSAGE_COMMANDS or targets:
+        words = seg.split()
+        if not words or words[0] not in MESSAGE_COMMANDS or segment_command(seg)[1]:
             return False
     return True
 
