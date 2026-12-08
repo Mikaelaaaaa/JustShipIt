@@ -152,6 +152,11 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
       for (i = 1; i <= n; i++) if (index(s, nm[i]) == 1) return 1
       return 0
     }
+    # 整個檔沒有一行「- D<數字>」時讀不出 D，印提示，不猜其他寫法（design D25）
+    function flushf() {
+      if (dfile != "" && !seen) printf "%s: 找不到「- D<數字>」寫法的決定，依據沒查\n", dfile
+      dfile = ""; seen = 0
+    }
     function flushd() {
       if (d == "") return
       if (!basis) printf "%s %s: 缺依據\n", file, d
@@ -172,8 +177,8 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     }
     # 協調者答的 gate 有兩種送法：opsx answer --by coordinator（decisions.tsv 誰欄是協調者、末欄是 gate id），
     # 或在 pane 打字送出（誰欄記成你，答案以「協調者判斷：」開頭）。兩種都認
-    FNR == 1 { flushd(); flushg(); file = substr(FILENAME, length(base) + 1); dir = file; sub(/[^\/]*$/, "", dir)
-               tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/) }
+    FNR == 1 { flushd(); flushg(); flushf(); file = substr(FILENAME, length(base) + 1); dir = file; sub(/[^\/]*$/, "", dir)
+               tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/); if (!tsv && !gates) dfile = file }
     # 比對用正規式不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等（「你」== 「協調者」）
     tsv { nf = split($0, col, "\t"); if (col[2] ~ /^協調者$/) bycoord[dir, col[nf]] = 1
           # 協調者在 pane 回 AskUserQuestion 後 opsx log 記的列（lead 職責 2）：沒有 gate，以列號指名
@@ -187,9 +192,9 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }
     gates { next }
     /^## / { flushd(); next }
-    /^- D[0-9]+/ { flushd(); match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
+    /^- D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
     d != "" && /^[ \t]+- 依據[：:]/ { basis = 1; if (named($0)) ok = 1 }
-    END { flushd(); flushg() }
+    END { flushd(); flushg(); flushf() }
   ' "${files[@]}"
 }
 

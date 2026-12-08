@@ -390,4 +390,7 @@ grep -E '^7\. ' "$OPSX_ROOT/skills/babysit/SKILL.md" | grep -qF -- "$MARKS" || f
 duty 2 | grep -qF '**Judge the decision gates coordinate hands you; forward the rest.**' || fail "職責 2 標題要照實寫"
 grep -qF 'answer none yourself' "$F" && fail "lead 不能再有舊標題 answer none yourself"
 grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四條斜線"
+# 協調者判斷並回互動卡在 pane 問的 AskUserQuestion（純產品偏好除外）；補依據時記一列帶依據的紀錄（coordinate-no-auto-answer design D22、D23）
+duty 2 | grep -qF 'Judge and answer an AskUserQuestion a card'"'"'s pane asks, on an interactive card as well, the same way as a handed gate; only a pure product preference goes to the user.' || fail "職責 2 要寫協調者判斷並回 pane 的 AskUserQuestion"
+duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordinator 已決定 "<gate id> <題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>`' || fail "職責 2 補依據後要記一列帶依據的紀錄"
 echo ok

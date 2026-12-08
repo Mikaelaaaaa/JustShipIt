@@ -2391,6 +2391,19 @@ assert_eq "$(notes)" 0 "補送協調者時不發桌面通知：$(cat "$OPSX_FAKE
 OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel')" 0 "協調者收過不再送：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
+# 判斷題退到桌面後協調者回來：補送給協調者接手，另發一則桌面通知告訴使用者不用回；接手後不再發（design D21）
+cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"g1","mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}}]'
+round || fail "judge 接手前 rc: $(cat "$FX/out")"
+assert_eq "$(notes)" 1 "judge 協調者不在先發桌面通知：$(cat "$OPSX_FAKE_LOG")"
+: > "$OPSX_FAKE_LOG"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 接手 rc: $(cat "$FX/out")"
+assert_eq "$(count '^channel t1 \[demo/a1\] gate g1 要協調者判斷')" 1 "協調者回來要補送判斷題：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(notes)" 1 "補送判斷題要另發一則接手通知：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^notification show \[demo/a1\] gate g1 協調者已接手，這題不用回 --body ' "$OPSX_FAKE_LOG"
+: > "$OPSX_FAKE_LOG"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 接手後 rc: $(cat "$FX/out")"
+assert_eq "$(count '^channel') $(notes)" "0 0" "接手後不再送也不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 
 # --- channel 出別的錯，下一輪補送（反例）：連上但不回話，逾時不退回桌面、不記 ---
 printf 'silent\nok\n' > "$FX/chan-mode"

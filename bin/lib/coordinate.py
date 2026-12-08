@@ -549,13 +549,14 @@ class Round:
             self.log("ok   workplan 的 change %s 標 done、PR %s 標 merged" % (slug, pr["name"]))
         return True
 
-    def notify(self, c, kind, ident, event, body, scope=None, lost=None):
+    def notify(self, c, kind, ident, event, body, scope=None, lost=None, taken=None):
         """這裡處理不了、要人去處理的事。每輪從狀態重算，送過的鍵記在 _notified，所以事件觸發那輪漏掉的由定時那輪補，也不會重送。
         scope 是去重鍵的前綴，預設是這張卡；feature session 的事屬於整個 session，傳 <repo>/@<feature>。
         先經協調者的 channel 推進它的 session（coordq.channel），不碰輸入框；channel 收不到才發桌面通知。
         只送到桌面的鍵值帶 DESKTOP_ONLY 前綴：協調者之後在的那輪補送，channel 收下才換成時間；桌面通知一個鍵只發一次。
-        herdr 的通知沒有點擊動作，內文要寫去哪裡處理。lost 是退到桌面時改用的標題，沒給就在原標題後加協調者不在的說明。"""
-        self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body, lost)
+        herdr 的通知沒有點擊動作，內文要寫去哪裡處理。lost 是退到桌面時改用的標題，沒給就在原標題後加協調者不在的說明。
+        taken 是補送給協調者後另發的桌面通知標題，告訴先收到桌面通知的人這件事協調者接手了；沒給就不發。"""
+        self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body, lost, taken)
 
     def ensure_pane_watch(self):
         """pane 監看不在跑就在背景起一個（specs/opsx-pane-watch）。判斷靠 pane-watch.lock 拿不拿得到，不看 pid。
@@ -604,7 +605,7 @@ class Round:
             self.coordinator_up = rc == 0
         return self.coordinator_up
 
-    def send_notification(self, key, title, body, lost=None):
+    def send_notification(self, key, title, body, lost=None, taken=None):
         sent = self.memo["_notified"].get(key)
         if sent is not None and not sent.startswith(DESKTOP_ONLY):
             return
@@ -613,6 +614,11 @@ class Round:
         stamp = self.deliver(key, title, body, desktop=sent is None, lost=lost)
         if stamp is None:
             return
+        if sent is not None and taken:
+            # 接手通知發不出去只少一則提醒，協調者已經收下，不重送
+            rc, out, err = self.act(runtime.notify(taken, body))
+            if rc != 0:
+                self.log("?? %s 接手通知發不出去：%s" % (key, (err or out).replace("\n", " ")[:200]))
         self.memo["_notified"][key] = stamp
         # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
         self.save()
@@ -803,11 +809,13 @@ class Round:
 
     def notify_gate(self, c, w, why):
         # 交協調者判斷的題退到桌面時，收到的是使用者：寫「要協調者判斷」會讓人以為不用回
-        lost = None
+        lost = taken = None
         if why == GATE_HUMAN["coordinator-judge"][1]:
             lost = "[%s] gate %s 協調者不在，這題要你回" % (card_key(c), w["gate_id"])
+            # 協調者回來補送時接手這題，告訴先收到桌面通知的人不用回（design D21）
+            taken = "[%s] gate %s 協調者已接手，這題不用回" % (card_key(c), w["gate_id"])
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""),
-                    lost=lost)
+                    lost=lost, taken=taken)
 
     def usage_limit_seen(self, live):
         """派出去、沒在 working 也不是 unknown 的 agent，讀畫面最後 SCREEN_LINES 行，看有沒有用量上限訊息（usage_limit_shown）。

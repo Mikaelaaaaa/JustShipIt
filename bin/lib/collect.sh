@@ -431,15 +431,14 @@ def waiting_of(card, gates, agent_status):
 # 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或交協調者判斷，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判，只有等別張卡的 gate 照舊要人：MR 已經可以合。
 # 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。判斷題派沒派出協調者都判斷，寬限內不算要人。
-# 判斷題開過寬限（一個協調週期乘上同時開著的判斷題數）還開著，是協調者答不了（不在、暫停、轉給使用者），要人；opened_at 不合格的分不出多久，當成已過寬限
+# 判斷題開過寬限（一個協調週期乘上全看板開著的判斷題數）還開著，是協調者答不了（不在、暫停、轉給使用者），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
     ready = bool(card["mr"]) and card["mr"].get("state") == "ready"
     verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
-    # 協調者一輪判斷一題，同時開 n 題時最後一題要等 n 個週期
     judge = ("coordinator", "judge")
-    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v == judge)
+    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * judge_total
     for g, verdict in verdicts:
         if verdict == ("coordinator", "run"):
             if not dispatched: return True
@@ -525,6 +524,16 @@ for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
 now = os.environ["OPSX_C_NOW"]
 now_dt = datetime.datetime.fromisoformat(now)
+# 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算（design D24）。判斷題的處置只看 gate 與派工模式，用不到 agent 狀態
+judge_total = 0
+for line in read(os.path.join(work, "cards.tsv")).split("\n"):
+    if not line: continue
+    repo_, slug_, dir_, archived_ = line.split("\t")[:4]
+    if archived_ == "true" or human_stopped("%s/%s" % (repo_, slug_)): continue
+    jc = {"mode": mode_of(repo_, slug_), "mcp_card": False}
+    for g in gates_in_force(parse_gates(read(os.path.join(dir_, "gates.md"))), dir_):
+        if g.get("status", "").strip() == "open" and gaterule.decide(waiting_of(jc, [g], None)) == ("coordinator", "judge"):
+            judge_total += 1
 for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if not line: continue
     repo_, slug_, dir_, archived_, stage_, mrfile, no_mr_ = line.split("\t")
