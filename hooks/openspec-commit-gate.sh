@@ -35,7 +35,7 @@ cfg_arg_re="${cfg_name}([=[:space:];&|)]|\$)"
 nv_re='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
 pre_re="(^|[;&|({]|"$'\n'")[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|${cmd_pre})*"
 env_alias_re="(${git_word}([[:space:]]+[^;&|]*)?[[:space:]]--config-env([[:space:]=]|\$))"
-env_alias_re+="|(${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${cfg_arg_re})"
+env_alias_re+="|(${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*(${nv_re})*${cfg_re})"
 # env 的選項可以帶值（env -u HOME），env 與賦值之間不逐個解析
 env_alias_re+="|(${pre_re}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${nv_re})*${cfg_re}[^;&|]*${git_word})"
 is_alias=0
@@ -45,6 +45,9 @@ if [[ "$sk" =~ $persist_re ]]; then
   [[ "$alias_span" =~ $readonly_re ]] || is_alias=1
 fi
 [[ "$sk" =~ $env_alias_re ]] && is_alias=1
+# 裸名匯出（export GIT_CONFIG_COUNT）要整條指令有 git 才算，跟 hooks/_git-re.sh 的 GIT_INJECT_EXPORT 一致
+bare_export_re="${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${cfg_arg_re}"
+[[ "$sk" =~ $bare_export_re && "$sk" =~ ${git_word}([[:space:];\&|\)]|\$) ]] && is_alias=1
 m0=''; opts=''
 if [[ "$sk" =~ $commit_re ]]; then
   m0="${BASH_REMATCH[0]}"; opts="${BASH_REMATCH[3]}"
