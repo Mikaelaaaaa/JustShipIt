@@ -91,7 +91,11 @@ assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the
 # 理由只寫「代答」、沒寫協調者的 Dn 也標協調者代決（D34）
 assert_fixed 'or its 理由 line says only 代答 with no 協調者 in front of it, since someone still answered for the user,' "$WARN"
 # 引用的題找不到：照實標，不猜是 agent 或協調者（D35）
-assert_fixed '- `照 design Dn（引用的題找不到）`: the code does what Dn says, its 理由 line does not say the coordinator decided it, and it cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it, even when the 理由 line says the user chose it. A 理由 line that says the coordinator decided it gets `協調者代決：design Dn` even when the item it cites cannot be found.' "$WARN"
+assert_fixed '- `照 design Dn（引用的題找不到）`: the code does what Dn says, its 理由 line neither says the coordinator decided it nor says 代答, no `自動採用：` line sits under Dn, and it cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it, even when the 理由 line says the user chose it. A Dn that the coordinator decided, whose 理由 line says 代答, or that has a `自動採用：` line under it gets `協調者代決：design Dn` even when the item it cites cannot be found.' "$WARN"
+# 自動採用與代答是明寫的事實，先於「引用的題找不到」（D41）
+assert_not_fixed 'A 理由 line that says the coordinator decided it gets `協調者代決：design Dn` even when' "$WARN"
+# 條目沒寫日期時寫「日期不明」，不拿 rev 或匯出時間比（D42）
+assert_fixed 'which one is dated later, or 日期不明 when an entry carries no date of its own (a file'"'"'s rev and export time are not an entry'"'"'s date), and that neither revises the other.' "$WARN"
 # 理由寫使用者選的但引用的題找不到，也標引用的題找不到（D40）
 assert_not_fixed 'its 理由 line names nobody who decided it, and it cites' "$WARN"
 assert_not_fixed 'and its 理由 line cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it.' "$WARN"
@@ -103,7 +107,7 @@ assert_fixed 'or a `自動採用：` line sits under Dn itself or under the item
 assert_not_fixed 'such as a Dn with a `自動採用：` line under it.' "$WARN"
 assert_not_fixed 'names neither 使用者 nor grill.md' "$SK"
 # 規格兩處相反：明文修訂的照修訂後那條，沒修訂的標沒經過決定（D25）
-assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise, when a user'"'"'s Dn decides the same behavior, the user has already chosen between them: the mark is `照 design Dn，改規格 <source>` when the code does what that Dn says, and `bug：違反 design Dn` when it does not. Only when no user'"'"'s Dn decides it is the mark `沒經過決定`, and its 問題 cell names both sources, which one is dated later, and that neither revises the other.' "$WARN"
+assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise, when a user'"'"'s Dn decides the same behavior, the user has already chosen between them: the mark is `照 design Dn，改規格 <source>` when the code does what that Dn says, and `bug：違反 design Dn` when it does not. Only when no user'"'"'s Dn decides it is the mark `沒經過決定`, and its 問題 cell names both sources, which one is dated later' "$WARN"
 # 規格兩處相反但使用者的 Dn 定過：照 Dn 分，不再列待決定（D29）
 assert_not_fixed 'Otherwise the mark is `沒經過決定`, and its 問題 cell names both sources' "$WARN"
 assert_not_fixed "and Dn's 理由 line names the user or cites grill.md or explore.md." "$WARN"
