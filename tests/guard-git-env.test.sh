@@ -40,8 +40,8 @@ for row in "readonly -x GIT_DIR=$MAINR/.git; git push origin HEAD|GIT_DIR" "loca
 done
 
 # Scenario: 沒碰 git 環境變數的指令照常檢查
-for c in "echo GIT_DIR=$MAINR/.git && git push origin feat" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
-  'export PATH="$HOME/bin:$PATH"; git push origin feat' 'set -e; git push origin feat' 'echo "GIT_DIR=x" && git push origin feat'; do
+for c in "git push origin feat && echo GIT_DIR=$MAINR/.git" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
+  'git push origin feat; export PATH="$HOME/bin:$PATH"' 'git push origin feat; set -e' 'git push origin feat && echo "GIT_DIR=x"'; do
   expect_allow "$FEATR" "$c"
 done
 
@@ -52,7 +52,7 @@ for c in 'git add a.txt && git commit -m x' 'git add -u && git commit -m x' 'ech
 done
 
 # Scenario: commit 前面只有換目錄時照常檢查（leaky 的暫存區乾淨，只 commit 暫存區的不讀 work tree）
-for c in 'git commit -m x' "cd $LEAKY && git commit -m x" 'git commit -m x && git push origin feat' "pushd $LEAKY && git commit -m x"; do
+for c in 'git commit -m x' "cd $LEAKY && git commit -m x" 'git commit -m x && echo ok' "pushd $LEAKY && git commit -m x"; do
   expect_allow "$LEAKY" "$c"
 done
 
@@ -94,7 +94,7 @@ for c in 'if git commit -m x; then echo ok; fi' 'git commit -m x 2>&1' 'git comm
 done
 
 # Scenario: 絕對 --git-dir 在追不了的換目錄之後照常檢查
-expect_allow "$FEATR" "(cd /tmp && true); git --git-dir=$FEATR/.git push origin feat"
+expect_deny "$FEATR" "(cd /tmp && true); git --git-dir=$FEATR/.git push origin feat" 'own command'
 expect_deny "$FEATR" "(cd /tmp && true); git --git-dir=$MAINR/.git push origin HEAD" 'Do not push directly to main/master'
 expect_deny "$FEATR" '(cd /tmp && true); git --git-dir=feat-repo/.git push origin feat' 'cannot work out which repo'
 expect_allow "$FEATR" "cd sub && git --git-dir=$FEATR/.git commit -m x"

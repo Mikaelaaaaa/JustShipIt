@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# security-guard：push 前面有別的段就擋、設定決定的目的地是 main 就擋、--all 與 --mirror 擋下。
+# 驗收：openspec/changes/guard-push-target-before-run/specs/guard-push-destination/spec.md
+source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"
+RR="$FX/p"; mkdir -p "$RR"
+# 每一列用自己的 repo：停在 feat 分支，remote origin 與 mir 各指一個 bare repo；設定以逗號分隔的 key=value 寫進去（"none" 是沒有設定）
+# 呼叫在 $(…) 裡跑，計數存檔才不會每次都從頭算
+fresh_repo() { # <settings>
+  local N; N=$(( $(cat "$RR/n" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$RR/n"
+  local d; d="$(mk_repo "p/r$N")"
+  git init -q --bare "$FX/p/o$N.git"; git init -q --bare "$FX/p/m$N.git"
+  git -C "$d" remote add origin "$FX/p/o$N.git"; git -C "$d" remote add mir "$FX/p/m$N.git"
+  git -C "$d" checkout -q -b feat
+  local pair kv
+  if [[ "$1" != none ]]; then
+    IFS=',' read -r -a pair <<< "$1"
+    for kv in "${pair[@]}"; do git -C "$d" config "${kv%%=*}" "${kv#*=}"; done
+  fi
+  printf '%s' "$d"
+}
+at() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
+expect_deny() { # <cwd> <command> <text the reason must hold>
+  local out; out="$(at "$1" "$2")"
+  assert_eq "$(decision "$out")" deny "要擋（$2）: $(reason "$out")"
+  reason "$out" | grep -qF -- "$3" || fail "理由要含 $3（$2）: $(reason "$out")"
+}
+expect_allow() { # <cwd> <command>
+  local out; out="$(at "$1" "$2")"
+  assert_eq "$(decision "$out")" allow "要放行（$2）: $(reason "$out")"
+}
+
+# Requirement: 前面有別的段的 push 擋下
+for c in 'git switch main && git push origin HEAD' 'git checkout main && git push' \
+  'git config remote.origin.push HEAD:refs/heads/main && git push origin' 'git branch -u origin/main && git push' \
+  'git commit -m x && git push origin feat' 'git switch main; git push origin HEAD' 'echo "$(git push origin HEAD)"'; do
+  expect_deny "$(fresh_repo none)" "$c" 'own command'
+done
+D="$(fresh_repo none)"
+expect_allow "$D" "cd $D && git push -u origin feat"
+
+# Requirement: 設定決定的 push 目的地是 main 就擋
+for row in 'remote.origin.push=HEAD:refs/heads/main|git push origin' \
+  'remote.origin.push=refs/heads/feat:refs/heads/main|git push origin feat' \
+  'remote.origin.push=refs/heads/*:refs/heads/*|git push origin' \
+  'remote.origin.mirror=true|git push origin' \
+  'push.default=upstream,branch.feat.remote=origin,branch.feat.merge=refs/heads/main|git push' \
+  'push.default=matching|git push origin' \
+  'remote.origin.push=HEAD:refs/heads/master|git push' \
+  'push.default=tracking,branch.feat.remote=origin,branch.feat.merge=refs/heads/master|git push origin' \
+  'remote.pushDefault=mir,remote.mir.mirror=true|git push' \
+  'branch.feat.pushRemote=mir,remote.mir.push=HEAD:refs/heads/main|git push'; do
+  expect_deny "$(fresh_repo "${row%|*}")" "${row##*|}" 'main/master'
+done
+for row in 'none|git push -u origin feat' \
+  'push.default=upstream,branch.feat.remote=origin,branch.feat.merge=refs/heads/feat|git push' \
+  'remote.origin.push=refs/heads/feat:refs/heads/feat|git push origin' \
+  'push.default=matching|git push origin feat' \
+  'push.default=upstream,branch.feat.remote=origin,branch.feat.merge=refs/heads/main|git push origin feat' \
+  'remote.mir.mirror=true|git push origin feat' \
+  'remote.origin.push=refs/heads/feat:refs/heads/main-fix|git push origin'; do
+  expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
+done
+
+# Requirement: --all 與 --mirror 的 push 擋下
+for c in 'git push --all origin' 'git push --mirror origin' 'git push origin --all'; do
+  expect_deny "$(fresh_repo none)" "$c" 'main/master'
+done
+expect_allow "$(fresh_repo none)" 'git push origin feat/all-tests'
+echo "guard-push-destination ok"

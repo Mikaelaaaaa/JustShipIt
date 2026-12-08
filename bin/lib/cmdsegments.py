@@ -24,6 +24,10 @@
                             兩個參數的 cd 與 pushd ±N，算不準就印空字串。
                             骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
 
+    cmdsegments.py pushargs stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數或 --repo 的值，沒寫是空字串），
+                            第二行印 refspec 的個數（remote 之後的非選項參數）；-o、--push-option、--receive-pack、--exec 的值不算參數。
+                            hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
+
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
 shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
 """
@@ -180,6 +184,32 @@ def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
     if i >= len(tokens):
         return "", []
     return tokens[i], tokens[i + 1:]
+
+
+PUSH_VALUE_OPTIONS = ("-o", "--push-option", "--receive-pack", "--exec")
+
+
+def push_args(segment: str) -> list[str]:
+    """push 段的 [目標 remote, refspec 個數]，見模組說明的 pushargs。"""
+    tokens = command_tokens(segment)
+    start = next(i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git")
+    _, rest = git_subcommand_args(tokens[start:])
+    remote, named, refspecs, i = "", False, 0, 0
+    while i < len(rest):
+        token = rest[i]
+        if token.startswith("--repo="):
+            remote, named = token[len("--repo="):], True
+        elif token == "--repo" and i + 1 < len(rest):
+            remote, named, i = rest[i + 1], True, i + 1
+        elif token in PUSH_VALUE_OPTIONS:
+            i += 1
+        elif not token.startswith("-"):
+            if named:
+                refspecs += 1
+            else:
+                remote, named = token, True
+        i += 1
+    return [remote, str(refspecs)]
 
 
 def command_tokens(segment: str) -> list[str]:
@@ -624,8 +654,10 @@ def main(mode: str, text: str, args: list[str]) -> int:
     elif mode == "segment":
         kind, targets = segment_command(text.strip())
         lines = [kind] + targets
+    elif mode == "pushargs":
+        lines = push_args(text.strip())
     else:
-        print("cmdsegments: 不認得的模式 %r（split、writes、segment 或 gitdirs）" % mode, file=sys.stderr)
+        print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs 或 pushargs）" % mode, file=sys.stderr)
         return 2
     for line in lines:
         print(line)
@@ -634,6 +666,6 @@ def main(mode: str, text: str, args: list[str]) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("用法：cmdsegments.py split|writes|segment|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+        print("用法：cmdsegments.py split|writes|segment|pushargs|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
         sys.exit(2)
     sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))
