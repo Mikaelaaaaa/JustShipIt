@@ -97,6 +97,9 @@ for k in '做到 propose 完成就停' 'opsx release <name>' '不接 apply' 'ops
 hasnt 'P2' "$C6"
 hasnt 'Only a card whose `## 派工指示` contains 「協調者補卡」' "$C6"
 has 'A card without that note continues to apply as usual.' "$C6"
+# 6b 跟第 4 步、Output 用同一條放行規則：gate 行與 decisions.tsv 第 N 列不擋放 pane（design D36）
+has '`opsx check <name>` prints no line other than the gate lines and `decisions.tsv 第 N 列` lines step 4 lets through' "$C6"
+hasnt '`opsx check <name>` prints nothing' "$C6"
 [ -z "$(grep '^### 6c\.' "$P")" ] || fail "6b 併進 6c 之後不能再有 6c 段"
 # --- 「不再開要派 apply 嗎 gate」（反例）：整份檔沒有這題，也沒有叫 propose 寫 dispatch-<name> gate ---
 hasnt '要派 apply 嗎' "$P"
