@@ -1,4 +1,4 @@
-"""opsx coordinate 的一輪：讀 opsx collect，依序收尾已合併的卡、照建議答有建議的 decision gate、通知等人答的 gate、停等依賴的卡、重派死掉的卡、派新卡。
+"""opsx coordinate 的一輪：讀 opsx collect，依序收尾已合併的卡、把有建議的 decision gate 交協調者 session 判斷、通知等人答的 gate、停等依賴的卡、重派死掉的卡、派新卡。
 
 每個動作是一條外部指令（opsx / git / openspec）。推節點（送 /<stage>）是每張卡的 drive 的事，這裡不送。
 合併永遠由人按（板上的「合併」或 forge 網頁），這裡從不呼叫 opsx merge。
@@ -100,11 +100,10 @@ DESKTOP_ONLY = "desktop "
 AGENT_NAME = chain.AGENT_NAME
 # answer.sh --by coordinator 寫進 decisions.tsv 的文字開頭；可以合併通知的代決清單只認這種列
 PROXY_PREFIX = "自動採用："
-# 協調者代答送給 agent 的答案是 PROXY_HEAD + 建議 + PROXY_TAIL；代決清單只列建議本身
-PROXY_HEAD = "協調者代決，照建議："
-# 改版前代答的答案開頭，decisions.tsv 裡還留著這種列
-PROXY_HEAD_OLD = "照建議："
-PROXY_TAIL = "（套用 ponytail 原則：最小改動、不加沒人要的東西）"
+# coordinate 以前照建議機械代答時寫的開頭與結尾，舊卡的 decisions.tsv 還留著這種列；代決清單只列建議本身。
+# 協調者 session 判斷後答的「協調者判斷：…依據：…」整段保留
+PROXY_HEADS_OLD = ("協調者代決，照建議：", "照建議：")
+PROXY_TAIL_OLD = "（套用 ponytail 原則：最小改動、不加沒人要的東西）"
 # lead 依 openspec/rules.md 答 gate 的答案開頭（lead 職責 2）
 RULE_HEAD = "依使用者既定規則："
 # 代決清單每項附的題目長度
@@ -125,8 +124,9 @@ GATE_HUMAN = {
     "approval": ("?? %(key)s gate %(gate)s 要授權，不代答：%(q100)s", "要你授權"),
     "dispatch": ("?? %(key)s gate %(gate)s 是拆卡後的派卡題，不代答，由你在看板派或照派工上限派：%(q100)s", "是派卡題，要你決定派不派"),
     "interactive": ("?? %(key)s gate %(gate)s 是互動模式的卡的決定，不代答：%(q100)s → %(pick60)s", "是互動模式的決定，要你選"),
-    # gaterule.decide 回「協調者代跑」：不記 ??，這題不用人看；通知照樣先送協調者 session
+    # gaterule.decide 回「協調者代跑」或「協調者判斷」：不記 ??，這題不用人看；通知照樣先送協調者 session
     "coordinator-run": ("-- %(key)s gate %(gate)s 交協調者代跑，coordinate 不跑也不答：%(rec100)s", "要協調者代跑"),
+    "coordinator-judge": ("-- %(key)s gate %(gate)s 交協調者判斷，coordinate 不答：%(q100)s", "要協調者判斷"),
 }
 
 
@@ -715,8 +715,8 @@ class Round:
 
     def notify_sub_gates(self, sessions, repo_paths):
         """session 裡子 change 的 open gate（卡本身的 waiting 只帶主 change 的 gate），照 handle_gate 同一套處置，
-        只是 session pane 不停：answer 照建議答，送話由主 change 的 session 轉給 subagent；等別張卡的記 ⏳，
-        等的卡合進 main 那輪才通知人；交協調者代跑與留給人的照 GATE_HUMAN 記一行並通知。"""
+        只是 session pane 不停：等別張卡的記 ⏳，等的卡合進 main 那輪才通知人；交協調者代跑、交協調者判斷與留給人的
+        照 GATE_HUMAN 記一行並通知。"""
         for s in sessions:
             for m in s.get("mains") or []:
                 for sub in m.get("subs") or []:
@@ -724,13 +724,6 @@ class Round:
                     if not w:
                         continue
                     verdict = gaterule.decide(w)
-                    if verdict[0] == "answer":
-                        main = {"repo": s["repo"], "slug": m["slug"], "dispatch": None}
-                        if self.answer_gate(main, repo_paths[s["repo"]], w, verdict[1], sub=sub["slug"]):
-                            # 答案送進主 change 的 pane；主 change 沒有自己的條目時是 session 的 pane
-                            entry = self.dispatch_file.get("%s/%s" % (s["repo"], m["slug"])) or self.dispatch_file.get("%s/@%s" % (s["repo"], s["feature"]))
-                            self.woke((entry or {}).get("pane"))
-                        continue
                     c, top = {"repo": s["repo"], "slug": "%s/%s" % (m["slug"], sub["slug"])}, repo_paths[s["repo"]]
                     q = one_line(w.get("question") or "")[:100]
                     if verdict[0] == "park" and chain.merged_into_main(top, self.workplan(top), verdict[1]):
@@ -740,29 +733,6 @@ class Round:
                         self.log("⏳ %s gate %s 等 %s，session pane 不停：%s" % (card_key(c), w["gate_id"], verdict[1], q))
                     else:
                         self.gate_human(c, w, verdict)
-
-    def answer_gate(self, c, top, w, pick, sub=None):
-        """照建議答 gaterule 回 answer 的 gate（每個 repo 有建議的 decision）。sub 是子 change 名，這時 c 是它的主 change。
-        送不到 agent 就重派；其他失敗記 ?? 並通知人。答成功回 True。"""
-        target = {"repo": c["repo"], "slug": "%s/%s" % (c["slug"], sub) if sub else c["slug"]}
-        text = PROXY_HEAD + pick + PROXY_TAIL
-        args = ["opsx", "answer", c["slug"]] + (["--sub", sub] if sub else []) + ["--gate", w["gate_id"], "--by", "coordinator", "--repo", top, "--", text]
-        rc, out, err = self.act(args)
-        if rc == 0:
-            self.log("ok   %s gate %s 照建議答：%s" % (card_key(target), w["gate_id"], one_line(pick)[:100]))
-            if c["dispatch"]:
-                self.args_checked.add(self.pane_chain(c)[-1])   # 答案剛送進 pane，這輪不再看它的啟動參數
-                self.woke(c["dispatch"].get("pane"))
-            return True
-        if c["dispatch"] and "agent_not_found" in out + err:
-            self.redispatch(c, top, "answer 送不到")
-            return
-        self.log("?? %s gate %s 照建議答不了：%s" % (card_key(target), w["gate_id"], one_line(err)[:200]))
-        # answer.sh 寫完 gates.md 才送話：這行代表題已關，只是 agent 要等下次讀 gates.md 才看到
-        if "gates.md 與 decisions 已寫" in err:
-            self.notify_gate(target, w, "已答、送不進 pane")
-            return
-        self.notify_gate(target, w, "照建議答不了，要你回")
 
     def handed_off(self, c, top):
         """母卡已交接給子卡：pane 歸子卡，不重派、不看啟動參數。子卡全歸檔時開 handed-done gate 問母卡要不要歸檔。
@@ -974,14 +944,11 @@ class Round:
                 self.log("?? %s 的 pane %s 補按了 Enter，輸入框仍是 opsx 送的那句，到 pane 看一下" % ("、".join(matched), pane))
 
     def handle_gate(self, c, top):
-        """派出去的卡的第一個 open gate：照 gaterule.decide 的處置照建議答、停 pane、通知人，或通知協調者 session 代跑。
-        代跑由協調者 session 做，這裡不跑建議裡的指令。"""
+        """派出去的卡的第一個 open gate：照 gaterule.decide 的處置停 pane、通知人，或通知協調者 session 代跑或判斷。
+        代跑與判斷都由協調者 session 做，這裡不跑建議裡的指令、不答 gate。"""
         w, key = c["waiting"], card_key(c)
         verdict = gaterule.decide(w)
         q = w.get("question") or ""
-        if verdict[0] == "answer":
-            self.answer_gate(c, top, w, verdict[1])
-            return
         if verdict[0] == "park" and chain.merged_into_main(top, self.workplan(top), verdict[1]):
             self.log("?? %s gate %s 等的 %s 已合進 main，不停 pane，要你回 gate：%s" % (key, w["gate_id"], verdict[1], q[:100]))
             self.notify_gate(c, w, "等的 %s 已合進 main，要你回" % verdict[1])
@@ -1008,10 +975,10 @@ class Round:
         self.gate_human(c, w, verdict)
 
     def gate_human(self, c, w, verdict):
-        """gaterule 回留給人或協調者代跑的題：照 GATE_HUMAN 記一行並通知。"""
+        """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。"""
         q = w.get("question") or ""
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
-        line, why = GATE_HUMAN["coordinator-run" if verdict[0] == "coordinator" else verdict[1]]
+        line, why = GATE_HUMAN["coordinator-" + verdict[1] if verdict[0] == "coordinator" else verdict[1]]
         self.log(line % {"key": card_key(c), "gate": w["gate_id"], "q100": q[:100], "q120": q[:120], "pick60": pick[:60],
                          "rec100": (w.get("recommended") or "")[:100],
                          "opts60": "、".join(w.get("options") or [])[:60]})
@@ -2453,7 +2420,7 @@ def proxy_answer(r, gates_path):
     if len(r) < 5:
         return None
     if r[1] == "協調者" and r[3].startswith(PROXY_PREFIX):
-        return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEAD).removeprefix(PROXY_HEAD_OLD).removesuffix(PROXY_TAIL)
+        return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEADS_OLD[0]).removeprefix(PROXY_HEADS_OLD[1]).removesuffix(PROXY_TAIL_OLD)
     if r[3].startswith(RULE_HEAD) and r[4] and late.gate_section(gates_path, r[4]) is not None:
         return r[3]
     return None
@@ -2562,10 +2529,10 @@ def one_round(state, dry):
             except DispatchFieldError as e:
                 r.bad_dispatch(c, e)
         elif w and w["type"] not in ("可以合併", "report 待你決定") and not paused:
-            # 沒派出的卡只處理照建議答的題：留給人的看板上就看得到，也沒有 pane 可停
+            # 沒派出的卡只處理交協調者判斷的題：判斷不需要 pane；留給人的看板上就看得到，代跑沒有 worktree 可跑
             verdict = gaterule.decide(w)
-            if verdict[0] == "answer":
-                r.answer_gate(c, repo_paths[c["repo"]], w, verdict[1])
+            if verdict == ("coordinator", "judge"):
+                r.gate_human(c, w, verdict)
         # 推了新 commit 再全綠是新的一次，所以綁 head sha；同一個 head 之後又代答了題，人要看到新的清單，所以也綁清單內容
         if w and w["type"] == "可以合併":
             card_dir = os.path.join(repo_paths[c["repo"]], "openspec", "changes", c["slug"])

@@ -425,22 +425,23 @@ def waiting_of(card, gates, agent_status):
                 "default_if_unanswered": "agent 停在那裡", "confirmed": None, "mode": card["mode"]}
     return None
 
-# 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
+# 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或交協調者判斷，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判，只有等別張卡的 gate 照舊要人：MR 已經可以合。
-# 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
-# 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
+# 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。判斷題派沒派出協調者都判斷，寬限內不算要人。
+# 判斷題開過寬限（一個協調週期乘上同時開著的判斷題數）還開著，是協調者答不了（不在、暫停、轉給使用者），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
     ready = bool(card["mr"]) and card["mr"].get("state") == "ready"
     verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
-    # 協調者每輪只答一題，同時開 n 題時最後一題要等 n 個週期
-    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v[0] == "answer")
+    # 協調者一輪判斷一題，同時開 n 題時最後一題要等 n 個週期
+    judge = ("coordinator", "judge")
+    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v == judge)
     for g, verdict in verdicts:
-        if verdict[0] == "coordinator":
+        if verdict == ("coordinator", "run"):
             if not dispatched: return True
             continue
-        if verdict[0] == "answer":
+        if verdict == judge:
             at = opened[g["id"]]
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
             if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
@@ -695,7 +696,7 @@ def progress_class(c):
     w = c["waiting"]
     # 協調者推「可以合併」也照 waiting.type，計數器跟事件一致
     if w and w["type"] == "可以合併": return "mergeable"
-    # 跟分區同一條判斷（needs_human 看全部 open gate）：派出去的卡交協調者代跑或照建議答的、停 pane 等的卡還沒合的不算等你
+    # 跟分區同一條判斷（needs_human 看全部 open gate）：派出去的卡交協調者代跑或交協調者判斷的、停 pane 等的卡還沒合的不算等你
     if w and c["section"] == "待處理": return "waiting_on_you"
     # 不在「已完成」的 archive 卡只有沒 MR、只差歸檔的那種
     if c["stage"] in ("review", "pr", "babysit", "archive"): return "testing"

@@ -590,13 +590,14 @@ sweep g7 '"type":"等待決定","question":"選哪個","recommended":null,"optio
 sweep g9 '"type":"等待決定","question":"下一步？","recommended":"部署到 host-a","options":["部署到 host-a"]'
 grep '??' "$LOG" | grep -q '是部署／CI／secrets、花錢或對外的決定' || fail "level3 的 ?? 行要寫明理由：$(cat "$LOG")"
 assert_grep '^notification show \[demo/a1\] gate g9 是部署／CI／secrets、花錢或對外的決定' "$OPSX_FAKE_LOG"
-# 以前其他 repo 留給人的有建議決定題，現在每一題照建議答一次、不通知
+# 有建議的決定題交協調者 session 判斷：coordinate 不答，記一行並通知協調者一次
 answered() { # <gate id> <waiting 的其餘欄位 JSON 片段> <建議>
   : > "$OPSX_FAKE_LOG"; : > "$LOG"; rm -f "$MEMO"
   cards '[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"'"$1"'",'"$2"'}}]'
   round || fail "$1 rc: $(cat "$FX/out")"
-  assert_grep "^opsx answer a1 --gate $1 --by coordinator --repo $R -- 協調者代決，照建議：$3（套用 ponytail 原則：最小改動、不加沒人要的東西）\$" "$OPSX_FAKE_LOG"
-  assert_eq "$(count '^notification show')" 0 "$1 照建議答掉不通知：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^opsx answer')" 0 "$1 交協調者判斷，coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
+  grep 'demo/a1' "$LOG" | grep "gate $1 " | grep -q '交協調者判斷' || fail "$1 要記一行交協調者判斷：$(cat "$LOG")"
+  assert_eq "$(count "^notification show \\[demo/a1\\] gate $1 要協調者判斷")" 1 "$1 要通知協調者一次：$(cat "$OPSX_FAKE_LOG")"
 }
 answered g3 '"type":"等待決定","question":"選哪個","recommended":"用 A","options":["用 A","B"]' '用 A'
 answered g4 '"type":"等待決定","question":"這要真機跑一次嗎","recommended":"跑","options":["跑","不跑"]' '跑'
@@ -647,10 +648,10 @@ cards '[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"idl
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "合併類決定題不代答：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep a1 | grep -q gm || fail "合併類決定題要記 ?? 與 gate id：$(cat "$LOG")"
-# 沒有 MR 錨點的合併字不算 MR 合併（gate-rule「講的是 MR 合併」），照建議答；真的合併仍由授權閘門擋、由人在板上按
+# 沒有 MR 錨點的合併字不算 MR 合併（gate-rule「講的是 MR 合併」），交協調者判斷；真的合併仍由授權閘門擋、由人在板上按
 cards '[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","gate_id":"gm","question":"forge 拒絕合併（pipeline 紅），要怎麼做？","recommended":"重跑 pipeline 後重試合併","options":["重跑 pipeline 後重試合併","停"]}}]'
-rm -f "$MEMO"; round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx answer a1 --gate gm ')" 1 "沒有 MR 錨點的合併字照建議答：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; : > "$LOG"; round || fail "rc: $(cat "$FX/out")"
+grep 'gate gm ' "$LOG" | grep -q '交協調者判斷' || fail "沒有 MR 錨點的合併字交協調者判斷：$(cat "$LOG")"
 # 合併字加授權字（授權、允許、ready）是在問要不要合併，交人（派工指示「合併仍交人」）
 for q in '要授權合併嗎？|允許' 'Ready to merge?|yes'; do
   cards '[{"slug":"a1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","gate_id":"gm","question":"'"${q%%|*}"'","recommended":"'"${q#*|}"'","options":["'"${q#*|}"'","停"]}}]'
@@ -723,13 +724,14 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0; grep '??' "$LOG" | grep -q a1 || fail "終端機等輸入記 ??"
 rm -f "$MEMO"
 
-# --- 沒有 waits-on：建議寫了「合併後」也不當等別張卡，不停 pane、照建議答（coordinate-split-park） ---
+# --- 沒有 waits-on：建議寫了「合併後」也不當等別張卡，不停 pane、交協調者判斷（coordinate-split-park） ---
 mkcard p1
 : > "$OPSX_FAKE_LOG"; : > "$LOG"
 cards '[{"slug":"p1","section":"待處理","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"split","question":"照這個拆法建殼、寫 workplan？","recommended":"照這個拆法，forge session 等 grant-gate-levels 合併後再開","options":["照這個拆法","不拆"]}}]'
 round || fail "split rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx stop')" 0 "沒有 waits-on 不停 pane：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx answer p1 --gate split ')" 1 "有建議的 split gate 照建議答：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx answer')" 0 "有建議的 split gate coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
+grep 'gate split ' "$LOG" | grep -q '交協調者判斷' || fail "有建議的 split gate 交協調者判斷：$(cat "$LOG")"
 assert_eq "$(memo_get _parked demo/p1)" "" "split gate 不記 parked：$(cat "$MEMO")"
 rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
 
@@ -2008,17 +2010,17 @@ assert_eq "$(count '^opsx dispatch')" 0 "上限 1、1 個 pane 不派"
 cards '[{"slug":"q1"}]'; panes
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "上限 1、沒有 pane 派"
-# 這輪協調者自己答掉 gate 叫醒的 pane 照佔名額：上限 2，兩個 pane 停在可代答的 opsx decision gate，答完不派 q1
+# 等協調者判斷的 pane 照佔名額：collect 在寬限內把這種卡分在等待中，上限 2，兩個 pane 停在交協調者判斷的 decision gate，不派 q1
 printf '2\n' > "$MW"
 OWW='{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}'
-# wk <slug> <agent_status>：opsx-workflow 的卡，pane w1:<slug>，停在可代答的 gate
-wk() { printf '{"repo":"opsx-workflow","slug":"%s","section":"待處理","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:%s","drive_pid":null},"agent_status":"%s","waiting":%s}' "$1" "$1" "$2" "$OWW"; }
+# wk <slug> <agent_status>：opsx-workflow 的卡，pane w1:<slug>，停在交協調者判斷的 gate
+wk() { printf '{"repo":"opsx-workflow","slug":"%s","section":"等待中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:%s","drive_pid":null},"agent_status":"%s","waiting":%s}' "$1" "$1" "$2" "$OWW"; }
 cards "[$(wk wa1 blocked),$(wk wa2 idle),{\"slug\":\"q1\"}]"
 jq --arg r "$R" '.repo_paths["opsx-workflow"] = $r' "$OPSX_TEST_COLLECT_JSON" > "$FX/ow-collect.json"; mv "$FX/ow-collect.json" "$OPSX_TEST_COLLECT_JSON"
 panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx answer')" 2 "兩個 gate 照建議答：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx dispatch q1 ')" 0 "答掉 gate 叫醒的 pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx answer')" 0 "交協調者判斷的 gate coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch q1 ')" 0 "等協調者判斷的 pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
 # 閒著的 pane 照佔名額，跟 Stop hook 記的停住原因與時間無關（D1）：等背景 subagent 5 分鐘前、等背景工作 30 分鐘前
 SAID="$OPSX_STATE_DIR/stop-said"; mkdir -p "$SAID" "$R/openspec/changes/bg1" "$R/openspec/changes/bg2"; rm -f "$MEMO"
@@ -2058,13 +2060,13 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(dispatched)" "q1" "共用 pane 有一張等背景工作，名額 1：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
 rm -f "$MEMO"
-# 照建議答掉子 change 的 gate，session pane 照佔名額：上限 2，1 個 working pane 加 1 個 session pane 停在可代答的子 change gate
+# 子 change 的 gate 等協調者判斷，session pane 照佔名額：上限 2，1 個 working pane 加 1 個 session pane 停在子 change gate
 cards "[$(held sw working),{\"slug\":\"q1\"}]"
 jq --arg r "$R" --argjson w "$OWW" '.repo_paths["opsx-workflow"] = $r | .sessions = [{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":$w}]}]}]' "$OPSX_TEST_COLLECT_JSON" > "$FX/ow-collect.json"; mv "$FX/ow-collect.json" "$OPSX_TEST_COLLECT_JSON"
 panes '[{"key":"opsx-workflow/@f","pane":"w1:sess","status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx answer om --sub os ')" 1 "子 change 的 gate 照建議答：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx dispatch q1 ')" 0 "答掉子 change gate 叫醒的 session pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx answer')" 0 "子 change 的 gate coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch q1 ')" 0 "等子 change gate 判斷的 session pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
 rm -f "$MEMO"
 # 讀不到 herdr agent list，這輪什麼都不做
@@ -3545,20 +3547,21 @@ for s in sessions:
 print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "other-repo": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
 PY
 }
-# 協調者照建議答決定題（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，other-repo 派出去的卡各答一次
+# 交協調者判斷的題 coordinate 不答（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，other-repo 派出去的卡各通知一次
 owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]' \
   '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
-round || fail "代答 rc: $(cat "$FX/out")"
-assert_grep "^opsx answer oa --gate g1 --by coordinator --repo $OW -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
-assert_grep "^opsx answer ob --gate g1 --by coordinator --repo $OW -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
-assert_grep "^opsx answer om --sub os --gate g1 --by coordinator --repo $OW -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
-assert_grep "^opsx answer oc --gate g1 --by coordinator --repo $AG -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
-assert_eq "$(count '^opsx answer')" 4 "四張各答一次：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^notification show')" 0 "照建議答掉的題不通知：$(cat "$OPSX_FAKE_LOG")"
-grep -q 'opsx-workflow/oa.*g1' "$LOG" || fail "代答要記 log 含卡與 gate：$(cat "$LOG")"
-grep -q 'opsx-workflow/om/os.*g1' "$LOG" || fail "子 change 代答要記 log：$(cat "$LOG")"
-grep -q 'other-repo/oc.*g1' "$LOG" || fail "other-repo 代答要記 log：$(cat "$LOG")"
-grep '??' "$LOG" | grep -q 'gate g1' && fail "照建議答掉的題不記 ??：$(cat "$LOG")"
+round || fail "交判斷 rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx answer')" 0 "coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
+for k in opsx-workflow/oa opsx-workflow/ob opsx-workflow/om/os other-repo/oc; do
+  grep "$k " "$LOG" | grep 'gate g1 ' | grep -q '交協調者判斷' || fail "$k 要記一行交協調者判斷：$(cat "$LOG")"
+  assert_eq "$(count "^notification show \\[$k\\] gate g1 要協調者判斷")" 1 "$k 要通知協調者一次：$(cat "$OPSX_FAKE_LOG")"
+done
+grep '??' "$LOG" | grep -q 'gate g1' && fail "交協調者判斷的題不記 ??：$(cat "$LOG")"
+# 同一題下一輪不重送（反例）：memo 留著，再跑一輪
+: > "$OPSX_FAKE_LOG"
+round || fail "第二輪 rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show')" 0 "同一題下一輪不重送：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx answer')" 0 "第二輪也不答：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # 子 change gate 的處置（Scenario Outline）：照 handle_gate 同一套，session pane 不停
@@ -3572,7 +3575,7 @@ owsub() {
   assert_eq "$(count '^opsx answer')" "$5" "子 change $1 代答次數：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count '^opsx (stop|dispatch)')" 0 "子 change $1 不停 session pane：$(cat "$OPSX_FAKE_LOG")"
 }
-owsub g1 "$OWQ" ok 0 1
+owsub g1 "$OWQ" '--' 1 0
 owsub gw '"type":"等待決定","needs":null,"waits_on":"dep","question":"等 dep 合進 main","recommended":"B","options":["B"]' '⏳' 0 0
 grep -q '?? opsx-workflow/om/os gate gw' "$LOG" && fail "等別張卡的子 change 題不記 ??：$(cat "$LOG")"
 owsub gr '"type":"等待決定","needs":"run","by":"coordinator","waits_on":null,"question":"要跑嗎","recommended":"跑 opsx check","options":["跑 opsx check"]' '--' 1 0
@@ -3610,27 +3613,6 @@ assert_eq "$(count '^notification show')" 1 "互動模式的題通知一次：$(
 grep -q '互動模式的決定' "$OPSX_FAKE_LOG" || fail "通知寫交人理由：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
-# 答不出去就通知人（反例）
-OPSX_TEST_FAIL_answer='answer: gates.md 寫不進去'; export OPSX_TEST_FAIL_answer
-owcards '[{"repo":"other-repo","slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]'
-round || fail "答不出去 rc: $(cat "$FX/out")"
-grep '??' "$LOG" | grep oa | grep -q g1 || fail "答不出去要記 ?? 含 gate id：$(cat "$LOG")"
-assert_eq "$(count '^notification show')" 1 "答不出去通知一次：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx (stop|dispatch)')" 0 "一般失敗不重派：$(cat "$OPSX_FAKE_LOG")"
-# 已寫 gates.md、只有送進 pane 失敗：通知已答，不說要你回
-: > "$OPSX_FAKE_LOG"; rm -f "$MEMO"
-OPSX_TEST_FAIL_answer='answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案'
-round || fail "送不進 pane rc: $(cat "$FX/out")"
-assert_eq "$(count '^notification show .*gate g1 已答、送不進 pane')" 1 "送不進 pane 要通知已答：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '要你回')" 0 "已答的題不叫人回：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^opsx (stop|dispatch)')" 0 "送不進 pane 不重派：$(cat "$OPSX_FAKE_LOG")"
-# 送不到 agent 就重派
-OPSX_TEST_FAIL_answer='agent_not_found'
-rm -f "$MEMO"
-round || fail "送不到 rc: $(cat "$FX/out")"
-assert_grep '^opsx stop oa ' "$OPSX_FAKE_LOG"
-assert_grep '^opsx dispatch oa ' "$OPSX_FAKE_LOG"
-unset OPSX_TEST_FAIL_answer
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
 # 不該代答的 gate 不代答（Scenario Outline，反例）
@@ -3668,13 +3650,14 @@ assert_eq "$(count '^notification show \[opsx-workflow/oa\] gate gw ')" 1 "opsx 
 owcards '[{"slug":"ob","waiting":{"gate_id":"ga","type":"等待授權","needs":null,"waits_on":null,"action":"push","question":"要 push","recommended":null,"options":["這次"]}}]'
 round || fail "沒派出的授權題 rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx (answer|stop)')" 0 "沒派出的授權題不答不停：$(cat "$OPSX_FAKE_LOG")"
-# 其他 repo 沒派出的卡、子 change 的決定題也照建議答
-: > "$OPSX_FAKE_LOG"; rm -f "$MEMO"; mkdir -p "$R/openspec/changes/ob" "$R/openspec/changes/om/subs/os"
+# 其他 repo 沒派出的卡、子 change 的決定題也交協調者判斷
+: > "$OPSX_FAKE_LOG"; : > "$LOG"; rm -f "$MEMO"; mkdir -p "$R/openspec/changes/ob" "$R/openspec/changes/om/subs/os"
 owcards '[{"repo":"demo","slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}}]' \
   '[{"repo":"demo","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
 round || fail "其他 repo 沒派出與子 change rc: $(cat "$FX/out")"
-assert_grep "^opsx answer ob --gate g1 --by coordinator --repo $R -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
-assert_grep "^opsx answer om --sub os --gate g1 --by coordinator --repo $R -- ${BY}A。收窄$PONY\$" "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx answer')" 0 "其他 repo 也不答：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[demo/ob\] gate g1 要協調者判斷')" 1 "其他 repo 沒派出的卡通知協調者：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[demo/om/os\] gate g1 要協調者判斷')" 1 "其他 repo 子 change 通知協調者：$(cat "$OPSX_FAKE_LOG")"
 # 用量上限暫停中不答（邊界）
 printf '{"_usage_limit":{"seen_at":"%s","resets_at":"2099-01-01T00:00:00+08:00"}}' "$(ago 1)" > "$MEMO"
 owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":"用 A","options":["用 A"]}}]' \
@@ -3723,6 +3706,12 @@ printf '## g4\ntype: decision\nstatus: open\n問題: 要等嗎？\n建議: 繼�
 bash "$OPSX_ROOT/bin/opsx" answer a --gate g4 --by coordinator --repo "$AG" -- "照建議：繼續等$PONY" > "$FX/answer-out" 2>&1 \
   || fail "opsx answer g4 rc: $(cat "$FX/answer-out")"
 ready_round '代決：g4 要等嗎？ → 繼續等'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# 協調者 session 判斷後答的列（coordinator-gate-judgment「新列照原樣列」）：開頭與依據整段保留
+printf '## g6\ntype: decision\nstatus: open\n問題: 身分用哪個欄位判斷？\n建議: A\n' >> "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g6 --by coordinator --repo "$AG" -- "協調者判斷：B。依據：model-the-domain——A 拿文字欄當身分" > "$FX/answer-out" 2>&1 \
+  || fail "opsx answer g6 rc: $(cat "$FX/answer-out")"
+ready_round '代決：g6 身分用哪個欄位判斷？ → 協調者判斷：B。依據：model-the-domain——A 拿文字欄當身分'
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # lead 依 rules.md 用真的 opsx answer 答掉的題也列，答案保留「依使用者既定規則：」讓人分得出來（D21）
 printf '## g5\ntype: decision\nstatus: open\n問題: 衝突先修還是先等？\n建議: 先修\n' >> "$AGD/gates.md"

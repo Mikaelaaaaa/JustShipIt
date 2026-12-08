@@ -1,13 +1,14 @@
-"""一個 gate 要通知人、停 pane 等別張卡、交協調者 session 代跑，還是由協調者照建議答；協調者與 collect 共用。
-只看 waiting，不看 repo、不讀檔、不跑指令、不通知。autopilot 與沒派出的卡，有建議的 decision 由協調者照建議答；
-互動模式的卡（waiting 的 mode 是 interactive）的 decision 交使用者，只有一個主 change 的 split 除外；
-approval、第三級、花錢、對外、合併與要人動手的題由使用者答。代跑是照建議跑一次指令、把結果貼回，不是替人做決定。
+"""一個 gate 要通知人、停 pane 等別張卡、交協調者 session 代跑，還是交協調者 session 判斷；協調者與 collect 共用。
+只看 waiting，不看 repo、不讀檔、不跑指令、不通知。autopilot 與沒派出的卡，有建議的 decision 交協調者 session
+查規格、對照原則後作答（建議只是參考，這裡不替它選）；互動模式的卡（waiting 的 mode 是 interactive）的 decision
+交使用者，只有一個主 change 的 split 除外；approval、第三級、花錢、對外、合併與要人動手的題由使用者答。
+代跑是照建議跑一次指令、把結果貼回，不是替人做決定。
 
 decide(waiting) 回傳四種處置之一：
-  ("human", reason)        留給人；reason 是理由代碼，文字由呼叫端對照
-  ("park", waits_on)       等 waits_on 那張卡合進 main
-  ("coordinator", "run")   needs: run 且 by: coordinator，協調者 session 照建議跑
-  ("answer", pick)         協調者照建議答；pick 是建議，沒有建議的題留給人
+  ("human", reason)          留給人；reason 是理由代碼，文字由呼叫端對照
+  ("park", waits_on)         等 waits_on 那張卡合進 main
+  ("coordinator", "run")     needs: run 且 by: coordinator，協調者 session 照建議跑
+  ("coordinator", "judge")   有建議的 decision，協調者 session 判斷後作答；沒有建議的題留給人
 """
 import re
 
@@ -149,4 +150,4 @@ def decide(w):
     # split 帶著建議就只有一個主 change：collect 在兩個以上時拿掉建議
     if w["mode"] == "interactive" and w["gate_id"] != SPLIT_GATE:
         return ("human", "interactive")
-    return ("answer", pick)
+    return ("coordinator", "judge")

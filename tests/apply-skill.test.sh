@@ -85,12 +85,13 @@ has 'When the repo has `tests/run.sh` (only the file name counts, not its conten
 ! grep -qF 'In this repo the command is `bash tests/run.sh' "$SK" || fail "apply SKILL.md 不能無條件寫 bash tests/run.sh"
 ! grep -qF '(`bash tests/run.sh <name>` filters by file name)' "$SK" || fail "apply SKILL.md 的檔名過濾說明要限於有 tests/run.sh 的 repo"
 ! grep -qF 'and read its output file: `tests/run.sh` prints' "$SK" || fail "apply SKILL.md 的 START 進度說明要限於有 tests/run.sh 的 repo"
-# 開 gate 那一步寫明每個 repo 有建議的 decision 由協調者照建議答（specs/opsx-autonomy「agent 規則寫明誰答 gate」）
+# 開 gate 那一步寫明每個 repo 有建議的 decision 交協調者 session 判斷（specs/opsx-autonomy「agent 規則寫明誰答 gate」）
 grep -E '^\| 5 \|' "$SK" > "$FX/apply5"
 grep -qF 'in every repo' "$FX/apply5" || fail "apply 第 5 步要寫 in every repo"
 grep -qF 'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' "$FX/apply5" || fail "apply 第 5 步要寫哪些 decision 仍留給人"
 grep -qF 'deploys, changes CI, touches secrets, spends money or speaks outside the team' "$FX/apply5" || fail "apply 第 5 步要寫第三級、花錢、對外的題仍留給人（D2）"
-grep -qF '協調者代決' "$FX/apply5" || fail "apply 第 5 步要寫代答註「協調者代決」（D3）"
+grep -qF 'the coordinator session judges it against the card'"'"'s spec and the principles and answers within its next round, and the answer starts with 「協調者判斷：」' "$FX/apply5" || fail "apply 第 5 步要寫交協調者判斷、答案以協調者判斷開頭"
+! grep -qF '協調者代決，照建議' "$FX/apply5" || fail "apply 第 5 步不該再寫照建議代答"
 # 代答範圍跟卡的派工模式走：互動模式的 decision 交人，單主 change 的 split 除外（board-column-owners D7）
 grep -qF 'on an interactive card (dispatch mode `interactive`) every decision gate waits for the user, except a split gate with one main change' "$FX/apply5" || fail "apply 第 5 步要寫互動模式的 decision 交人"
 ! grep -qF 'every gate in other repos' "$FX/apply5" || fail "apply 第 5 步不該再把其他 repo 的 gate 都交人"

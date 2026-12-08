@@ -982,7 +982,7 @@ printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n選項: 用 A (R
 # m-review：tasks 全勾、tests 綠
 D=$(pc10 r m-review); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
 printf '{"phase":"apply","tests":"green","at":"2026-11-11T10:00:00+08:00"}' > "$D/status.json"
-# m-apply：派出、apply 中；m-auto：派出（autopilot）、apply 中、有帶建議的決定題：協調者這輪照建議答，不算等你（board-column-owners D7）
+# m-apply：派出、apply 中；m-auto：派出（autopilot）、apply 中、有帶建議的決定題：交協調者判斷，不算等你（board-column-owners D7）
 D=$(pc10 r m-apply); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 ago_iso() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 D=$(pc10 r m-auto); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
@@ -1072,22 +1072,22 @@ EOF
 pc10 n solo >/dev/null
 # nc：有 milestones 沒有 current_milestone，兩張活卡，一張不在 workplan
 mkdir -p "$R10/nc/.git"; pc10 nc nc-a >/dev/null; pc10 nc nc-loose >/dev/null
-# opsx-workflow：協調者照建議答的決定題在答掉之前仍開著，派沒派出都算等你、分區仍是待處理（gate-rule 的 answer 處置）
+# opsx-workflow：交協調者判斷的決定題在答掉之前仍開著，派沒派出都算等你、分區仍是待處理（gate-rule 的 coordinator judge 處置）
 mkdir -p "$R10/opsx-workflow/.git"
 D=$(pc10 opsx-workflow ow-auto); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 1)" > "$D/gates.md"
-# ow-noat：autopilot 派出、可代答的題沒有 opened_at：讀不出開了多久，當成已超過協調者的週期，回待處理（D16）
+# ow-noat：autopilot 派出、交判斷的題沒有 opened_at：讀不出開了多久，當成已超過協調者的週期，回待處理（D16）
 D=$(pc10 opsx-workflow ow-noat); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 D=$(pc10 opsx-workflow ow-free); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
-# ow-free-fresh：沒派出、可代答的題開了 5 分鐘：協調者這輪會答，不進待處理（D9，R13.1）
+# ow-free-fresh：沒派出、交判斷的題開了 5 分鐘：協調者會判斷，不進待處理（D9，R13.1）
 D=$(pc10 opsx-workflow ow-free-fresh); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 5)" > "$D/gates.md"
 # ow-inter：互動模式派出、帶建議的決定題：協調者不代答，進待處理
 D=$(pc10 opsx-workflow ow-inter); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
-# ow-stale／ow-fresh：autopilot 派出、可代答的題開了 15／5 分鐘：協調者一個週期（10 分鐘）沒答掉就回待處理（D9）
+# ow-stale／ow-fresh：autopilot 派出、交判斷的題開了 15／5 分鐘：協調者一個週期（10 分鐘）沒答掉就回待處理（D9）
 D=$(pc10 opsx-workflow ow-stale); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 15)" > "$D/gates.md"
 # ow-queue：同時開 3 題、協調者已答 1 題，剩 2 題開了 15 分鐘：每輪只答一題，排隊中不算超時（R6.3）
@@ -1148,7 +1148,7 @@ assert_eq "$(q "$J" progress.nc.milestone) $(q "$J" progress.nc.goal) $(q "$J" p
 assert_eq "$(q "$P" at)" "$(q "$J" generated_at)"
 # 沒有 workplan 的 repo：milestone null、數全部活卡
 assert_eq "$(q "$J" progress.n.milestone) $(q "$J" progress.n.remaining) $(q "$J" progress.n.not_dispatched_planned) $(q "$(card "$J" n solo)" progress_class)" "null 1 [] not_dispatched"
-# 互動模式的 decision 進待處理（正例）／autopilot 的帶建議 decision 不進待處理（反例）：派出去的 autopilot 卡由協調者這輪照建議答；
+# 互動模式的 decision 進待處理（正例）／autopilot 的帶建議 decision 不進待處理（反例）：派出去的 autopilot 卡交協調者判斷；
 # 沒派出的卡照舊算等你（board-column-owners D7）
 assert_eq "$(q "$(card "$J" opsx-workflow ow-inter)" section) $(q "$(card "$J" opsx-workflow ow-inter)" progress_class)" "待處理 waiting_on_you" "互動模式的 decision 進待處理"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-inter)" waiting.mode) $(q "$(card "$J" opsx-workflow ow-auto)" waiting.mode) $(q "$(card "$J" opsx-workflow ow-free)" waiting.mode)" "interactive autopilot null" "waiting 帶卡的派工模式"
@@ -1159,16 +1159,16 @@ assert_eq "$(q "$(card "$J" opsx-workflow ow-auto)" progress_class) $(q "$(card 
 [ "$(q "$(card "$J" opsx-workflow ow-auto)" section)" != "待處理" ] || fail "autopilot 的帶建議 decision 不進待處理"
 assert_eq "$(q "$(card "$J" opsx-workflow ow-free)" section)" "待處理" "沒派出的卡讀不出開了多久，當成已過寬限，進待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-free-fresh)" section)" != "待處理" ] || fail "沒派出的卡、協調者這輪會答的題不進待處理（D9）"
-assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "可代答的題開了 15 分鐘還沒答掉，回待處理"
-[ "$(q "$(card "$J" opsx-workflow ow-fresh)" section)" != "待處理" ] || fail "可代答的題開了 5 分鐘，協調者還在週期內，不進待處理"
-assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "可代答的題讀不出開了多久，回待處理"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-stale)" section)" "待處理" "交判斷的題開了 15 分鐘還沒答掉，回待處理"
+[ "$(q "$(card "$J" opsx-workflow ow-fresh)" section)" != "待處理" ] || fail "交判斷的題開了 5 分鐘，協調者還在週期內，不進待處理"
+assert_eq "$(q "$(card "$J" opsx-workflow ow-noat)" section)" "待處理" "交判斷的題讀不出開了多久，回待處理"
 msect() { q "$(card "$J" mr "$1")" section; }
 assert_eq "$(q "$(card "$J" mr mr-run)" mr.state)" ready "fixture 真的是 MR 全綠"
 assert_eq "$(msect mr-none)" 待處理 "MR 全綠、沒有 open gate：可以合併，在待處理"
 [ "$(msect mr-run)" != 待處理 ] || fail "MR 全綠、只有派出卡的代跑題：不在待處理"
 assert_eq "$(msect mr-norec)" 待處理 "MR 全綠、沒有建議的決定題：在待處理"
-[ "$(msect mr-fresh)" != 待處理 ] || fail "MR 全綠、照建議答的題開了 2 分鐘：還在寬限內，不在待處理"
-assert_eq "$(msect mr-stale)" 待處理 "MR 全綠、照建議答的題開了 15 分鐘：過了寬限，在待處理"
+[ "$(msect mr-fresh)" != 待處理 ] || fail "MR 全綠、交判斷的題開了 2 分鐘：還在寬限內，不在待處理"
+assert_eq "$(msect mr-stale)" 待處理 "MR 全綠、交判斷的題開了 15 分鐘：過了寬限，在待處理"
 [ "$(q "$(card "$J" opsx-workflow ow-queue)" section)" != "待處理" ] || fail "同時 2 題排隊、開了 15 分鐘，協調者每輪答一題還在進度內，不進待處理"
 grep -q 'ANSWER_GRACE = datetime.timedelta(minutes=10)' "$OPSX_ROOT/bin/lib/collect.sh" && fail "ANSWER_GRACE 不手抄 10 分鐘，讀 gaterule.REDISPATCH_MINUTES"
 
