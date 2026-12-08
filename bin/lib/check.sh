@@ -137,7 +137,7 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     f="$(basename "$f" .md)"; [ "$f" = INDEX ] || names="$names|$f"
   done
   # decisions.tsv 排在 gates.md 前面：awk 要先記下誰欄是協調者的 gate
-  for f in "$1"/decisions.tsv "$1"/subs/*/decisions.tsv "$1"/grill.md "$1"/design.md "$1"/gates.md "$1"/subs/*/gates.md; do
+  for f in "$1"/decisions.tsv "$1"/subs/*/decisions.tsv "$1/grill.md" "$1"/design.md "$1"/gates.md "$1"/subs/*/gates.md; do
     [ -f "$f" ] && files+=("$f")
   done
   [ ${#files[@]} -gt 0 ] || return 0

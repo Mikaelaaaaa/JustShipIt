@@ -30,7 +30,7 @@ done
 grep -qF '卡片沒有 `spec:` 欄時只讀原則，視為沒有規格' "$IDX" || fail "INDEX 要寫明沒有 spec: 欄就是沒有規格"
 
 # 不寫死規格路徑
-! grep -qF 'openspec/changes/knowledge/attachments' "$IDX" || fail "INDEX 不可寫死 Agentory 規格路徑"
+! grep -qF 'openspec/changes/knowledge/attachments' "$IDX" || fail "INDEX 不可寫死某個專案的規格路徑"
 
 # 衝突時架構原則優先；理由要點名原則檔
 grep -qF '資料結構、權限、欄位用途這類問題，model-the-domain、type-system-discipline、foundational-thinking 優先於 ponytail 的「最短 diff」' "$IDX" \
