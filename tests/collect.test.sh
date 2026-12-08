@@ -50,6 +50,9 @@ status: open
 選項: 記憶體 | 檔案 (Recommended) | redis
 建議: 檔案
 證據: 單機
+判斷:
+  記憶體 | 規格沒寫 | ponytail：違反 | 不選
+  檔案 | 規格沒寫 | ponytail：符合 | 選
 風險: 無
 預設: 檔案
 EOF
@@ -143,6 +146,7 @@ assert_eq "$(q "$C" waiting.default_if_unanswered)" "不 push，先做 1.2"; ass
 # 等待決定
 C="$(card "$J" a x3)"; assert_eq "$(q "$C" waiting.type)" 等待決定
 assert_eq "$(q "$C" waiting.options)" '["記憶體", "檔案", "redis"]'; assert_eq "$(q "$C" waiting.recommended)" 檔案
+assert_eq "$(q "$C" waiting.evidence)" 單機 "協調者的 判斷: 區塊不併進證據欄"
 
 # MR 全綠、邏輯表對應 head，但 agent 還在 working：不是可以合併（#196）
 C="$(card "$J" a x4)"; assert_eq "$(q "$C" waiting)" null "agent working 不標可以合併"; assert_eq "$(q "$C" section)" 進行中

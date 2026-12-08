@@ -137,4 +137,7 @@ has '  - 依據：' "$OPSX_ROOT/schemas/opsx/templates/grill.md"
 has 'with their 理由 / 否決 / 依據 lines; every D has a `依據：` line' "$P"
 has 'After writing design.md, run `opsx check <name>` and fill in every D it lists as 缺依據' "$P"
 has 'After answering, run `opsx check <card>`' "$OPSX_ROOT/skills/lead/SKILL.md"
+# design D6：lead 的依據寫法跟檢查一致
+has '依據：規格 <路徑或段名>——<一句理由>' "$OPSX_ROOT/skills/lead/SKILL.md"
+has 'so 「規格沒寫」 and a bare path are not a 依據' "$OPSX_ROOT/skills/lead/SKILL.md"
 echo ok

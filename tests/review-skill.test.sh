@@ -303,7 +303,8 @@ for k in 'design.md' '使用者 <日期> 回邏輯表 ⚠ 選 <選項>' 'review 
 done
 # 協調者代答的題不記成使用者答的
 for k in 'starts with 「協調者代決」' '協調者 <日期> 代決邏輯表 ⚠ 選 <選項>' \
-  'When it starts with 「協調者判斷：」' '協調者 <日期> 判斷邏輯表 ⚠ 選 <選項>' 'a `依據：` line copied from the answer'; do
+  'When it starts with 「協調者判斷：」' '協調者 <日期> 判斷邏輯表 ⚠ 選 <選項>' 'a `依據：` line copied from the answer' \
+  '依據：規格 gates.md <gate id>——使用者回答' '依據：規格 gates.md <gate id>——協調者照建議代決'; do
   assert_fixed "$k" "$FX/answered"
 done
 assert_fixed 'A 「待決定」 row of the logic map'"'"'s Review Findings is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$STEP5"

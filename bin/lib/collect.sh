@@ -210,7 +210,7 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
         agents = None
         errors.append({"source": "herdr", "message": "agent list 讀不懂（要 result.agents）：%s" % e})
 
-FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
+FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|判斷|answer):\s*(.*)$")
 
 # explore 的 split gate 在 `拆法:`（全形冒號也收）底下每個 PR 寫一行 `- main change`（或 `- 主 change`）；兩行以上要人看拆的理由。
 # 證據、問題這些欄位引用到同樣字樣的行不算

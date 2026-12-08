@@ -60,7 +60,7 @@ LOGIC_MAP_FAILED_LIMIT = 3
 SPLIT_GATE = "split"
 # explore 拆卡後問要不要派子卡的 gate id 開頭：派卡是使用者與 coordinate 的派工上限的事，有建議也不代答
 DISPATCH_GATE = "dispatch-"
-# 協調者一個週期的分鐘數：coordinate 每輪照建議答一題、等協調者滿這麼久重開；collect 用它算照建議答的題多久沒答算等人
+# 協調者一個週期的分鐘數：等協調者滿這麼久重開；collect 用它算交協調者判斷的題開著多久算協調者答不了、要人
 REDISPATCH_MINUTES = 10
 # drive、Stop hook 卡住，協調者等背景工作太久、補的 drive 起不來、交接的子卡找不到時寫的 gate 標題
 # （drive-<站>-<n>、卡在接 /<站> [#<n>]、stale-wait-<時間>、drive-down-<時間>、handed-missing[-<時間>]）：建議欄是給人看的提示，不是答案
