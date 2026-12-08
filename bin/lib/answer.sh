@@ -83,8 +83,11 @@ idx = open_named[0] if open_named else None
 # 舊制 coordinate 照抄建議的代答沒人判斷過，協調者重判後要能蓋掉它（design D30）；使用者的答案與帶依據的判斷不開這條路
 redo = None
 if idx is None and e["OPSX_A_BY"] == "coordinator":
-    redo = next((i for i in named if field_of(parts[i], "status") == "answered"
-                 and field_of(parts[i], "answer").startswith("協調者代決，照建議")), None)
+    olds = [i for i in named if field_of(parts[i], "status") == "answered"
+            and field_of(parts[i], "answer").startswith("協調者代決，照建議")]
+    if by_word and len(olds) > 1:
+        fail("answer: 「%s」對到好幾個舊代答，不猜；請用完整標題：%s" % (gate, "；".join(title_of(parts[i]) for i in olds)))
+    redo = olds[0] if olds else None
     idx = redo
 if idx is None:
     fail("answer: gate「%s」不是 open（status: %s），不能再回" % (gate, "、".join(field_of(parts[i], "status") or "缺" for i in named)))

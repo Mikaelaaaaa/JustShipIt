@@ -152,9 +152,9 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
       for (i = 1; i <= n; i++) if (index(s, nm[i]) == 1) return 1
       return 0
     }
-    # 整個檔沒有一行「- D<數字>」時讀不出 D，印提示，不猜其他寫法（design D25）
+    # 只認「- D<數字>」與「### D<數字>」兩種寫法；整個檔兩種都沒有時讀不出 D，印提示，不猜其他寫法（design D32）
     function flushf() {
-      if (dfile != "" && !seen) printf "%s: 找不到「- D<數字>」寫法的決定，依據沒查\n", dfile
+      if (dfile != "" && !seen) printf "%s: 找不到「- D<數字>」或「### D<數字>」寫法的決定，依據沒查\n", dfile
       dfile = ""; seen = 0
     }
     function flushd() {
@@ -191,9 +191,10 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }
     gates { next }
-    /^## / { flushd(); next }
-    /^- D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
-    d != "" && /^[ \t]+- 依據[：:]/ { basis = 1; if (named($0)) ok = 1 }
+    /^(- |### )D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
+    /^#+ / { flushd(); next }
+    # 「- D」的依據行縮排在它底下；「### D」標題底下的依據行從行首寫
+    d != "" && /^[ \t]*- 依據[：:]/ { basis = 1; if (named($0)) ok = 1 }
     END { flushd(); flushg(); flushf() }
   ' "${files[@]}"
 }

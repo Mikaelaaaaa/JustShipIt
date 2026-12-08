@@ -582,13 +582,19 @@ printf '%s\n' '## h1' 'type: decision' 'status: answered' 'answer: 協調者判�
 rc=0; out="$(cd "$B" && opsx check nb 2>&1)" || rc=$?
 assert_eq "$rc" 1 "缺依據要非零: $out"
 assert_eq "$(printf '%s\n' "$out" | grep -E '^(subs/s1/)?(design|grill|gates)\.md |^decisions\.tsv ' | sort)" "$(printf '%s\n' 'decisions.tsv 第 4 列: 缺依據' 'decisions.tsv 第 6 列: 依據沒點名原則檔或規格' 'gates.md g12: 照建議代答，沒有判斷' 'design.md D2: 缺依據' 'design.md D7: 依據沒點名原則檔或規格' 'design.md D8: 依據沒點名原則檔或規格' 'design.md D12: 依據沒點名原則檔或規格' 'design.md D13: 依據沒點名原則檔或規格' 'gates.md g11: 依據沒點名原則檔或規格' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'gates.md g8: 依據沒點名原則檔或規格' 'gates.md g9: 缺依據' 'grill.md D3: 依據沒點名原則檔或規格' 'subs/s1/gates.md h1: 缺依據' | sort)" "依據逐項（含子殼 gate）: $out"
-# design D25：D 寫成「### D1」標題或粗體、整個檔一行「- D<數字>」都沒有時，印一行提示，不猜寫法
+# design D32：認「- D<數字>」與「### D<數字>」兩種寫法，標題底下的依據行不必縮排
 HD="$(mk_basis hd 2026-12-09)"
-printf '## Decisions\n\n### D1 用 A\n\n理由：x\n\n**D2** 用 B\n' > "$HD/design.md"
+printf '## Decisions\n\n### D1 用 A\n\n- 理由：x\n- 依據：model-the-domain——x\n\n### 不是 D 的段\n\n- 依據：model-the-domain——不算 D2 的\n\n### D2 用 B\n\n- 理由：y\n\n### D3 用 C\n\n- 依據：最小改動\n' > "$HD/design.md"
 printf '## D\n\n- D1 用 A\n  - 依據：model-the-domain——x\n' > "$HD/grill.md"
 rc=0; out="$(cd "$B" && opsx check hd 2>&1)" || rc=$?
+assert_eq "$rc" 1 "### D2 缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^(design|grill)\.md' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'design.md D3: 依據沒點名原則檔或規格' | sort)" "### 寫法逐個查依據: $out"
+# 兩種寫法都沒有（粗體）：印一行提示，寫明認得的兩種寫法，不猜其他寫法
+HN="$(mk_basis hn 2026-12-09)"
+printf '## Decisions\n\n**D1** 用 A\n\n依據：model-the-domain——x\n' > "$HN/design.md"
+rc=0; out="$(cd "$B" && opsx check hn 2>&1)" || rc=$?
 assert_eq "$rc" 1 "D 寫法讀不出要非零: $out"
-assert_eq "$(printf '%s\n' "$out" | grep -E '^(design|grill)\.md')" 'design.md: 找不到「- D<數字>」寫法的決定，依據沒查' "只提示讀不出 D 的那個檔: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md: 找不到「- D<數字>」或「### D<數字>」寫法的決定，依據沒查' "只提示讀不出 D 的那個檔: $out"
 O="$(mk_basis ob 2026-12-01)"
 printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n' > "$O/design.md"
 printf '%s\n' '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' > "$O/gates.md"

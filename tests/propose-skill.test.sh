@@ -138,6 +138,8 @@ has 'with their 理由 / 否決 / 依據 lines; every D has a `依據：` line' 
 has 'After writing design.md, run `opsx check <name>` and fill in every D it lists as 缺依據' "$P"
 has 'After answering, run `opsx check <card>`' "$OPSX_ROOT/skills/lead/SKILL.md"
 # design D19：gate 的依據行 propose 補不了，列成提示照常接 apply
+# design D32：讀不出 D 的提示不是協調者的，propose 改寫成兩種認得的寫法之一，再跑 check，沒清掉不往下
+has 'A `找不到「- D<數字>」或「### D<數字>」寫法的決定` line means the check could not read any D in that file: rewrite each D as `- D<n>` or a `### D<n>` heading, then run the check again; do not go on while it prints.' "$P"
 has 'A line about a gate (缺依據 or 依據沒點名原則檔或規格 after a gate id, or 照建議代答，沒有判斷) or a `decisions.tsv 第 N 列` line is the coordinator'"'"'s to clear: list it in your reply as a hint and go on' "$P"
 has '`opsx check <name>` still prints lines other than the gate lines step 4 lets through' "$P"
 has 'except the gate lines step 4 lets through' "$P"
