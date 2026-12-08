@@ -91,7 +91,9 @@ assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the
 # 理由只寫「代答」、沒寫協調者的 Dn 也標協調者代決（D34）
 assert_fixed 'or its 理由 line says only 代答 with no 協調者 in front of it, since someone still answered for the user,' "$WARN"
 # 引用的題找不到：照實標，不猜是 agent 或協調者（D35）
-assert_fixed '- `照 design Dn（引用的題找不到）`: the code does what Dn says, its 理由 line names nobody who decided it, and it cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it. A 理由 line that says the coordinator decided it gets `協調者代決：design Dn` even when the item it cites cannot be found.' "$WARN"
+assert_fixed '- `照 design Dn（引用的題找不到）`: the code does what Dn says, its 理由 line does not say the coordinator decided it, and it cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it, even when the 理由 line says the user chose it. A 理由 line that says the coordinator decided it gets `協調者代決：design Dn` even when the item it cites cannot be found.' "$WARN"
+# 理由寫使用者選的但引用的題找不到，也標引用的題找不到（D40）
+assert_not_fixed 'its 理由 line names nobody who decided it, and it cites' "$WARN"
 assert_not_fixed 'and its 理由 line cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it.' "$WARN"
 assert_fixed '- `照 design Dn`, `照 design Dn（agent 自定）` and `照 design Dn（引用的題找不到）`: one line after that feature'"'"'s condition table' "$WARN"
 # 讀檔限制要准分類規則打開 Dn 引的 grill/explore 那一題（D20）

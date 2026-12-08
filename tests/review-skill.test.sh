@@ -333,9 +333,11 @@ for k in '`logic-map-undecided-r<N>`' '`type: decision`' 'Recommended' 'not veri
   'Any other 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 row, a `程式整理` mark from the final report, the `協調者代決：design Dn` line, the 照 design D line, the 照規格 line and the 改規格 lines never go into the gate.'; do
   assert_fixed "$k" "$FX/undecided"
 done
-assert_fixed 'A 「要改：違反規格 <source>」 row that Agent A did not confirm goes into the same gate, quoting Agent A'"'"'s reason, with the options 改程式照規格 <source> | 改規格 <source> 照現在的程式 | 維持現狀，這一列開卡移出.' "$FX/undecided"
+assert_fixed 'A 「要改：違反規格 <source>」 row that Agent A did not confirm is quoted with Agent A'"'"'s reason and gets the options 改程式照規格 <source> | 改規格 <source> 照現在的程式 | 維持現狀，這一列開卡移出.' "$FX/undecided"
 # 改規格只有使用者能選：有這種列的 gate 沒有建議、不標 Recommended，協調者不代答（D38）
-assert_fixed 'A gate that holds such a row has no `建議:` line and no `(Recommended)` label, so it goes to the user: only the user can change the spec, and the coordinator answers only a gate with a recommendation.' "$FX/undecided"
+# 只有那一列要人：另開一個不帶建議的 gate，其他列照舊帶建議（D38、D39）
+assert_fixed 'Such a row does not go into that gate: it goes into its own gate, `logic-map-undecided-r<N+1>`, opened right after it, with no `建議:` line and no `(Recommended)` label, so it goes to the user: only the user can change the spec, and the coordinator answers only a gate with a recommendation. The other rows stay in the first gate with their recommendation, so the coordinator can still answer them. Until both gates are answered and written back, Step 0, `/opsx-workflow:pr` and babysit treat each of the two as the newest `logic-map-undecided-r*` gate.' "$FX/undecided"
+assert_not_fixed 'A gate that holds such a row has no `建議:` line' "$FX/undecided"
 assert_not_fixed '沒有 design.md，未分類' "$SK"
 # babysit／pr 對現有表跑這條時沒有產表回報：節點取功能欄、位置取條件表那一列
 assert_fixed 'When this run did not build the map (babysit or pr running this rule on the existing map), there is no final report: take each row'"'"'s node from its 功能 cell and its 位置 from that node'"'"'s condition-table row, and write the 2 to 4 options yourself.' "$FX/undecided"
