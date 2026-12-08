@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# security-guard：git 環境變數不追範圍、commit 前面有別的段就擋、絕對 --git-dir 在追不了的換目錄之後照常檢查。
+# 驗收：openspec/changes/guard-git-env-export-forms/specs/guard-git-target-repo/spec.md
+source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"
+RR="$FX/r"; mkdir -p "$RR"
+MAINR="$(mk_repo r/main-repo)"; git -C "$MAINR" checkout -q -B main
+FEATR="$(mk_repo r/feat-repo)"; git -C "$FEATR" checkout -q -b feat
+# leaky：暫存區乾淨；untracked 的 a.txt 與已追蹤的 b.txt 在 work tree 都多了一行金鑰
+LEAKY="$(mk_repo r/leaky)"; printf 'hello\n' > "$LEAKY/b.txt"; git -C "$LEAKY" add b.txt; git -C "$LEAKY" commit -q -m b
+git -C "$LEAKY" checkout -q -b feat
+printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$LEAKY/a.txt"; printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP >> "$LEAKY/b.txt"
+at() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
+expect_deny() { # <cwd> <command> <text the reason must hold>
+  local out; out="$(at "$1" "$2")"
+  assert_eq "$(decision "$out")" deny "要擋（$2）: $(reason "$out")"
+  reason "$out" | grep -qF -- "$3" || fail "理由要含 $3（$2）: $(reason "$out")"
+}
+expect_allow() { # <cwd> <command>
+  local out; out="$(at "$1" "$2")"
+  assert_eq "$(decision "$out")" allow "要放行（$2）: $(reason "$out")"
+}
+
+# Scenario: git 環境變數生效時擋下
+for row in "GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" "env GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" \
+  "export GIT_DIR=$MAINR/.git && git push origin HEAD|GIT_DIR" 'GIT_INDEX_FILE=/tmp/idx git commit -m x|GIT_INDEX_FILE' \
+  "GIT_COMMON_DIR=$MAINR/.git git push origin HEAD|GIT_COMMON_DIR" "GIT_WORK_TREE=$MAINR git commit -m x|GIT_WORK_TREE" \
+  "export GIT_DIR=$MAINR/.git; echo hi; git push origin HEAD|GIT_DIR" $'declare -x GIT_INDEX_FILE=/tmp/idx\ngit commit -m x|GIT_INDEX_FILE' \
+  "FOO=1 GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" "GIT_DIR=$MAINR/.git true; git push origin feat|GIT_DIR"; do
+  expect_deny "$FEATR" "${row%|*}" "${row##*|}"
+done
+
+# Scenario: git 環境變數在指令任何位置出現就擋下
+for row in "readonly -x GIT_DIR=$MAINR/.git; git push origin HEAD|GIT_DIR" "local -x GIT_DIR=$MAINR/.git; git push origin HEAD|GIT_DIR" \
+  "export GIT_DIR+=$MAINR/.git && git push origin HEAD|GIT_DIR" "set -a; GIT_DIR=$MAINR/.git; git push origin HEAD|GIT_DIR" \
+  'set -o allexport && GIT_INDEX_FILE=/tmp/idx && git commit -m x|GIT_INDEX_FILE' \
+  "GIT_DIR=$MAINR/.git bash -c \"git push origin HEAD\"|GIT_DIR" \
+  'export "$V" && git push origin HEAD|讀不出變數名' "export \$(echo GIT_DIR=$MAINR/.git) && git push origin HEAD|讀不出變數名" \
+  "set -ea; GIT_DIR=$MAINR/.git; git push origin HEAD|GIT_DIR" "git push origin feat; GIT_DIR=$MAINR/.git|GIT_DIR"; do
+  expect_deny "$FEATR" "${row%|*}" "${row##*|}"
+done
+
+# Scenario: 沒碰 git 環境變數的指令照常檢查
+for c in "echo GIT_DIR=$MAINR/.git && git push origin feat" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
+  'export PATH="$HOME/bin:$PATH"; git push origin feat' 'set -e; git push origin feat' 'echo "GIT_DIR=x" && git push origin feat'; do
+  expect_allow "$FEATR" "$c"
+done
+
+# Scenario: commit 前面有別的段時擋下
+for c in 'git add a.txt && git commit -m x' 'git add -u && git commit -m x' 'echo key >> b.txt && git commit -am x' \
+  'git config core.worktree /w && git commit -am x' 'git status; git commit -m x' "cd $LEAKY && git add a.txt && git commit -m x"; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+
+# Scenario: commit 前面只有換目錄時照常檢查（leaky 的暫存區乾淨，只 commit 暫存區的不讀 work tree）
+for c in 'git commit -m x' "cd $LEAKY && git commit -m x" 'git commit -m x && git push origin feat' "pushd $LEAKY && git commit -m x"; do
+  expect_allow "$LEAKY" "$c"
+done
+
+# commit 自己的參數帶命令替換：本體在 commit 之前執行。只有 cat／echo／printf 且不寫檔時照常檢查
+# 驗收：openspec/changes/guard-git-env-export-forms/gates.md commit-arg-substitution
+for c in 'git commit -m "$(git add a.txt; echo x)"' 'git commit -m "$(echo k >> b.txt)"' 'git commit -m "$(/usr/bin/git add -A)"' \
+  'git commit -m "$(cat $(git add -A))"' 'git commit -m "$(echo `git add -A`)"' 'git commit -m "$(tee b.txt)"'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+for c in $'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nbody\nEOF\n)"' "git commit -m \"\$(printf 'a\\nb')\"" 'git commit -m "$(/bin/cat msg.txt)"' \
+  'git commit -m "$(echo x)"'; do
+  expect_allow "$LEAKY" "$c"
+done
+# 只看 commit 段自己帶的本體（design D5）：後面段的命令替換在 commit 跑完才執行，不算；git 不在放行清單
+for c in $'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)" && echo $(date)' 'git commit -m x && x=$(git rev-parse HEAD)'; do
+  expect_allow "$LEAKY" "$c"
+done
+for c in 'git commit -m "$(git log -1 --format=%s)"' 'echo $(git add -A) && git commit -m x'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+# 放行清單只認命令字本身與 /bin、/usr/bin 底下的同名命令：別的路徑、改過的 PATH、env 等前綴都可能跑別的程式
+for c in 'git commit -m "$(./cat)"' 'git commit -m "$(bin/cat)"' 'git commit -m "$(PATH=./bin:$PATH cat)"' \
+  'git commit -m "$(/tmp/evil/printf x)"' 'git commit -m "$(env cat msg.txt)"' 'git commit -m "$(command cat msg.txt)"'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+expect_allow "$LEAKY" 'git commit -m "$(/usr/bin/printf x)"'
+# 每個本體分給它自己的段：同一段的第二個本體、前一段的無害替換都不能讓壞本體漏掉；分不準（字面 $S、算術）時看整條
+for c in 'git commit -m "$(echo x)" -m "$(git add -A)"' 'git commit -m "$(echo x)" $SHELL "$(git add -A)"' \
+  'git commit -m "$(echo x)" -m "$((1+$(git add -A)))"' 'echo $(echo a) && git commit -m "$(git add -A)"' \
+  'git commit -m "$((1+$(echo x)+$(git add -A)))" && echo $((2))'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+# commit 在迴圈條件裡會在迴圈本體之後再跑一次，背景執行的 commit 跟後面的段同時跑：都算前面有別的段
+for c in 'until git commit -m x; do git add -A; done' 'while ! git commit -m x; do git add -A; done' 'git commit -m x & git add -A'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+for c in 'if git commit -m x; then echo ok; fi' 'git commit -m x 2>&1' 'git commit -m x &>/dev/null'; do
+  expect_allow "$LEAKY" "$c"
+done
+
+# Scenario: 絕對 --git-dir 在追不了的換目錄之後照常檢查
+expect_allow "$FEATR" "(cd /tmp && true); git --git-dir=$FEATR/.git push origin feat"
+expect_deny "$FEATR" "(cd /tmp && true); git --git-dir=$MAINR/.git push origin HEAD" 'Do not push directly to main/master'
+expect_deny "$FEATR" '(cd /tmp && true); git --git-dir=feat-repo/.git push origin feat' 'cannot work out which repo'
+expect_allow "$FEATR" "cd sub && git --git-dir=$FEATR/.git commit -m x"
+expect_deny "$FEATR" "cd sub && git --git-dir=$FEATR/.git commit -am x" 'cannot work out which repo'
+echo "guard-git-env ok"

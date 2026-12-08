@@ -65,11 +65,12 @@ for row in "GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" "env GIT_DIR=$MAIN
   "GIT_COMMON_DIR=$MAINR/.git git push origin HEAD|GIT_COMMON_DIR" "GIT_WORK_TREE=$MAINR git commit -m x|GIT_WORK_TREE" \
   "export GIT_DIR=$MAINR/.git; echo hi; git push origin HEAD|GIT_DIR" $'declare -x GIT_INDEX_FILE=/tmp/idx\ngit commit -m x|GIT_INDEX_FILE' \
   "FOO=1 GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" 'typeset -x GIT_WORK_TREE=/tmp/w && git commit -m x|GIT_WORK_TREE' \
-  "echo \$(export GIT_DIR=$MAINR/.git) && git push origin HEAD|GIT_DIR"; do
+  "echo \$(export GIT_DIR=$MAINR/.git) && git push origin HEAD|GIT_DIR" \
+  "GIT_DIR=$MAINR/.git true; git push origin feat|GIT_DIR"; do
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "git 環境變數生效要擋（${row%|*}）: $(reason "$out")"
   reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 ${row##*|}: $(reason "$out")"
 done
-for c in "GIT_DIR=$MAINR/.git true; git push origin feat" "echo GIT_DIR=$MAINR/.git && git push origin feat" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
+for c in "echo GIT_DIR=$MAINR/.git && git push origin feat" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
   'GIT_DIR_X=1 git push origin feat'; do
   out="$(sdc "$c")"; assert_eq "$(decision "$out")" allow "git 環境變數沒作用在 push／commit 段要放行（${c}）: $(reason "$out")"
 done
@@ -166,7 +167,8 @@ out="$(sdw "git -C $CLEANW commit -am x")"; assert_eq "$(decision "$out")" allow
 # session cwd 不是 repo、段落目標就是 cwd 時不掃（新 repo 的第一個 commit），帶 --git-dir 而目錄還不存在時照擋
 NOREPO="$FX/norepo"; mkdir -p "$NOREPO"
 sdn() { run_hook security-guard.sh "$(j "$NOREPO" Bash "$(cmdj "$1")")"; }
-for c in 'git init && git add a.txt && git commit -m init' 'git commit -am x'; do
-  out="$(sdn "$c")"; assert_eq "$(decision "$out")" allow "cwd 不是 repo 時不掃（${c}）: $(reason "$out")"
-done
+out="$(sdn 'git commit -am x')"; assert_eq "$(decision "$out")" allow "cwd 不是 repo 時不掃: $(reason "$out")"
+# commit 前面有別的段一律擋，新 repo 的第一個 commit 也要拆開跑
+out="$(sdn 'git init && git add a.txt && git commit -m init')"; assert_eq "$(decision "$out")" deny "git init && git add 之後的 commit 要擋: $(reason "$out")"
+reason "$out" | grep -qF 'run the earlier part as its own command' || fail "理由要請 agent 拆開跑: $(reason "$out")"
 out="$(sdc "mkdir $FX/newd && cd $FX/newd && git --git-dir=$LEAKY/.git commit -m x")"; assert_eq "$(decision "$out")" deny "--git-dir 搭配還不存在的目錄照擋: $(reason "$out")"
