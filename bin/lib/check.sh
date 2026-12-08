@@ -135,11 +135,11 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
   for f in "$OPSX_ROOT"/references/principles/*.md; do
     f="$(basename "$f" .md)"; [ "$f" = INDEX ] || names="$names|$f"
   done
-  for f in grill.md design.md gates.md; do
-    [ -f "$1/$f" ] && files+=("$1/$f")
+  for f in "$1"/grill.md "$1"/design.md "$1"/gates.md "$1"/subs/*/gates.md; do
+    [ -f "$f" ] && files+=("$f")
   done
   [ ${#files[@]} -gt 0 ] || return 0
-  awk -v names="${names#|}" -v since="$BASIS_SINCE" '
+  awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" '
     BEGIN { n = split(names, nm, "|") }
     function named(s,   i) {
       sub(/^.*依據[：:][ \t]*/, "", s)
@@ -163,7 +163,7 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
       }
       g = ""; ans = ""; at = ""
     }
-    FNR == 1 { flushd(); flushg(); file = FILENAME; sub(/^.*\//, "", file); gates = (file == "gates.md") }
+    FNR == 1 { flushd(); flushg(); file = substr(FILENAME, length(base) + 1); gates = (file ~ /gates\.md$/) }
     gates && /^## / { flushg(); g = substr($0, 4); sub(/[ \t\r]+$/, "", g); next }
     gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }

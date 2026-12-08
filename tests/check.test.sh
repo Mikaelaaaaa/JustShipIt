@@ -563,9 +563,12 @@ printf '%s\n' '## g1' 'type: decision' 'status: answered' 'answer: 協調者判�
   '## g5' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-01T10:00:00+08:00' '' \
   '## g6' 'type: decision' 'status: answered' 'answer: 協調者判斷：B。依據：最小改動' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
   '## g7' 'type: decision' 'status: open' > "$D/gates.md"
+mkdir -p "$D/subs/s1"
+printf '%s\n' '## h1' 'type: decision' 'status: answered' 'answer: 協調者判斷：A' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## h2' 'type: decision' 'status: answered' 'answer: 協調者判斷：A。依據：model-the-domain——x' 'answered_at: 2026-12-09T10:00:00+08:00' > "$D/subs/s1/gates.md"
 rc=0; out="$(cd "$B" && opsx check nb 2>&1)" || rc=$?
 assert_eq "$rc" 1 "缺依據要非零: $out"
-assert_eq "$(printf '%s\n' "$out" | grep -E '^(design|grill|gates)\.md ' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'grill.md D3: 依據沒點名原則檔或規格' | sort)" "依據逐項: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^(subs/s1/)?(design|grill|gates)\.md ' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'grill.md D3: 依據沒點名原則檔或規格' 'subs/s1/gates.md h1: 缺依據' | sort)" "依據逐項（含子殼 gate）: $out"
 O="$(mk_basis ob 2026-12-01)"
 printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n' > "$O/design.md"
 printf '%s\n' '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' > "$O/gates.md"
