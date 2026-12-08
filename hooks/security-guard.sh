@@ -89,54 +89,57 @@ require_target_repo() { # <dir> <git-dir> <subcommand> <segment>
     || deny "git $3: the target ${2:-$1} is not a git repo, so the push and credential checks cannot read it: $4. Write the repo path literally."
 }
 
-# Prints the values of one git config query in the segment's target. Exit 1 (key missing) prints nothing; any other
-# failure is denied with git's stderr, since an empty answer would pass the push.
-git_config_values() { # <dir> <git-dir> <git config args...>
+# Stores the output of one git config query in the segment's target into the named variable. Exit 1 (key missing)
+# stores nothing; any other failure is denied with git's stderr, since an empty answer would pass the push. Call it as
+# a plain command, never inside $(…): deny exits the shell it runs in.
+git_config_values() { # <variable> <dir> <git-dir> <git config args...>
   local out rc=0
-  out=$(git_at "$1" "$2" config "${@:3}" 2>/dev/null) || rc=$?
+  out=$(git_at "$2" "$3" config "${@:4}" 2>/dev/null) || rc=$?
   if [[ "$rc" != 0 && "$rc" != 1 ]]; then
-    deny "git push: git config ${*:3} failed in ${2:-$1}, git said: $(git_at "$1" "$2" config "${@:3}" 2>&1 >/dev/null)"
+    deny "git push: git config ${*:4} failed in ${3:-$2}, git said: $(git_at "$2" "$3" config "${@:4}" 2>&1 >/dev/null)"
   fi
-  printf '%s' "$out"
+  printf -v "$1" '%s' "$out"
 }
 
 # Denies a push whose destination git takes from config: a mirror remote, a remote.<r>.push value that maps to
 # main/master, push.default matching, or push.default upstream with an upstream of main/master (only when the push
 # names no refspec).
-# shortcut: a shell alias is checked as a push with no remote and no refspec, and a plain alias reads only the words after it on the command line, not its own arguments; fine until a push alias carries its own remote, then read the alias value.
+# The remote and refspec count come from the alias value together with the words after the alias on the command line
+# (cmdsegments.py pushargs); a shell alias is read only when its value is a git push command.
+# shortcut: a shell alias whose value is not a plain git push (a function, a pipeline) is checked as a push with no remote and no refspec; fine until such an alias carries its own remote, then ask for the alias to be written as a git alias.
 deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansion>
-  local args remote refspecs value dst merge
-  if [[ "$5" == '!'* ]]; then
-    args=$'\n0'
-  else
-    args=$(printf '%s' "$4" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushargs) \
-      || deny "git push: cmdsegments.py pushargs failed, cannot read the remote of: $4"
-  fi
+  local args remote refspecs mirror pushes value dst default merge
+  args=$(printf '%s' "$4" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushargs "$5") \
+    || deny "git push: cmdsegments.py pushargs failed, cannot read the remote of: $4"
   remote="${args%%$'\n'*}"
   refspecs="${args#*$'\n'}"
   [[ "$remote" =~ ^[A-Za-z0-9._/@:+-]*$ ]] \
     || deny "git push: cannot read the remote name ($remote), so the push settings of that remote cannot be checked: $4. Write the remote name literally."
   if [[ -z "$remote" ]]; then
-    remote=$(git_config_values "$1" "$2" --get "branch.$3.pushRemote")
-    [[ -n "$remote" ]] || remote=$(git_config_values "$1" "$2" --get remote.pushDefault)
-    [[ -n "$remote" ]] || remote=$(git_config_values "$1" "$2" --get "branch.$3.remote")
+    git_config_values remote "$1" "$2" --get "branch.$3.pushRemote"
+    [[ -n "$remote" ]] || git_config_values remote "$1" "$2" --get remote.pushDefault
+    [[ -n "$remote" ]] || git_config_values remote "$1" "$2" --get "branch.$3.remote"
     remote="${remote:-origin}"
   fi
-  [[ "$(git_config_values "$1" "$2" --bool --get "remote.$remote.mirror")" != true ]] \
+  git_config_values mirror "$1" "$2" --bool --get "remote.$remote.mirror"
+  [[ "$mirror" != true ]] \
     || deny "Do not push directly to main/master: remote $remote is a mirror remote (remote.$remote.mirror), so a push sends every branch including main/master. Create a feature branch and open a PR."
+  git_config_values pushes "$1" "$2" --get-all "remote.$remote.push"
   while IFS= read -r value; do
     [[ -n "$value" ]] || continue
     dst="${value#+}"
     [[ "$dst" != *:* ]] || dst="${dst#*:}"
-    if [[ "$dst" =~ ^(refs/heads/)?(main|master)$ || "$dst" =~ ^refs/heads/.*\* ]]; then
+    # a destination with a wildcard maps main to something; only refs/tags/ cannot carry a branch
+    if [[ "$dst" =~ ^(refs/heads/)?(main|master)$ || ( "$dst" == *'*'* && "$dst" != refs/tags/* ) ]]; then
       deny "Do not push directly to main/master: remote.$remote.push is $value, which sends to main/master. Create a feature branch and open a PR."
     fi
-  done <<< "$(git_config_values "$1" "$2" --get-all "remote.$remote.push")"
+  done <<< "$pushes"
   [[ "$refspecs" == 0 ]] || return 0
-  case "$(git_config_values "$1" "$2" --get push.default)" in
+  git_config_values default "$1" "$2" --get push.default
+  case "$default" in
     matching) deny "Do not push directly to main/master: push.default is matching, so a push without a refspec sends every branch that exists on both sides, main/master included. Name the branch to push." ;;
     upstream|tracking)
-      merge=$(git_config_values "$1" "$2" --get "branch.$3.merge")
+      git_config_values merge "$1" "$2" --get "branch.$3.merge"
       [[ ! "$merge" =~ ^refs/heads/(main|master)$ ]] \
         || deny "Do not push directly to main/master: push.default is upstream and branch.$3.merge is $merge, so a push without a refspec sends to main/master. Name the branch to push." ;;
   esac
@@ -222,9 +225,9 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   if printf '%s\n' "$NORM" | grep -qE "$push_main"; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
   fi
-  # --all 與 --mirror 在本機 main 領先時會推 main；只看同一段 push 的參數，分支名 feat/all-tests 不算
-  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--all|--mirror)([[:space:]]|\$)"; then
-    deny "Do not use git push --all or --mirror: they push main/master along with every other branch. Name the branch to push."
+  # --all（--branches 是它的新名字）與 --mirror 在本機 main 領先時會推 main；只看同一段 push 的參數，分支名 feat/all-tests 不算
+  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--all|--branches|--mirror)([[:space:]]|\$)"; then
+    deny "Do not use git push --all, --branches or --mirror: they push main/master along with every other branch. Name the branch to push."
   fi
   # Block force push：只看同一段 push 的參數，後面串的指令自己的 -f 不算；2>&1、&>file 這類重導向裡的 & 不是分段。
   # --force、含 f 的短選項組合（-uf、-fu）、+ 開頭的 refspec 都是強制推送；--force-with-lease、--force-if-includes 不是

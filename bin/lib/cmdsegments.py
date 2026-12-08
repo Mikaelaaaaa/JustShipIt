@@ -24,8 +24,11 @@
                             兩個參數的 cd 與 pushd ±N，算不準就印空字串。
                             骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
 
-    cmdsegments.py pushargs stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數或 --repo 的值，沒寫是空字串），
+    cmdsegments.py pushargs [別名展開]
+                            stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
                             第二行印 refspec 的個數（remote 之後的非選項參數）；-o、--push-option、--receive-pack、--exec 的值不算參數。
+                            段裡的子命令是別名時，hooks/security-guard.sh 把 gitdirs 印的別名展開當參數傳進來：一般別名的值
+                            接在指令列的參數前面一起讀；! 開頭的 shell 別名只在值是 git push 指令時讀，其餘印空 remote 與 0。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
@@ -189,27 +192,41 @@ def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
 PUSH_VALUE_OPTIONS = ("-o", "--push-option", "--receive-pack", "--exec")
 
 
-def push_args(segment: str) -> list[str]:
+def git_word_args(text: str) -> tuple[str, list[str]]:
+    """一段指令裡第一個 git 字之後的 (子命令, 子命令之後的 token)；沒有 git 字時回 ("", [])。"""
+    tokens = command_tokens(text)
+    start = next((i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"), None)
+    return ("", []) if start is None else git_subcommand_args(tokens[start:])
+
+
+def push_args(segment: str, expansion: str) -> list[str]:
     """push 段的 [目標 remote, refspec 個數]，見模組說明的 pushargs。"""
-    tokens = command_tokens(segment)
-    start = next(i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git")
-    _, rest = git_subcommand_args(tokens[start:])
-    remote, named, refspecs, i = "", False, 0, 0
+    if expansion.startswith("!"):
+        sub, rest = git_word_args(expansion[1:])
+        if sub != "push":
+            return ["", "0"]
+    else:
+        sub, rest = git_word_args(segment)
+        if sub == "":
+            raise ValueError("pushargs: 段裡沒有 git 字：%r" % segment)
+        if expansion:
+            rest = git_word_args(expansion)[1] + rest
+    positionals, repo, i = [], "", 0
     while i < len(rest):
         token = rest[i]
         if token.startswith("--repo="):
-            remote, named = token[len("--repo="):], True
+            repo = token[len("--repo="):]
         elif token == "--repo" and i + 1 < len(rest):
-            remote, named, i = rest[i + 1], True, i + 1
+            repo, i = rest[i + 1], i + 1
         elif token in PUSH_VALUE_OPTIONS:
             i += 1
         elif not token.startswith("-"):
-            if named:
-                refspecs += 1
-            else:
-                remote, named = token, True
+            positionals.append(token)
         i += 1
-    return [remote, str(refspecs)]
+    # git 的規則：指令列的 remote 參數優先，沒有才用 --repo
+    if positionals:
+        return [positionals[0], str(len(positionals) - 1)]
+    return [repo, "0"]
 
 
 def command_tokens(segment: str) -> list[str]:
@@ -644,8 +661,8 @@ def main(mode: str, text: str, args: list[str]) -> int:
                                "1" if scan else "", work_tree or "", "1" if after_other else "",
                                seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
         return 0
-    if args:
-        print("cmdsegments: %s 不吃參數，拿到 %r" % (mode, args), file=sys.stderr)
+    if args and (mode != "pushargs" or len(args) > 1):
+        print("cmdsegments: %s 不吃參數（pushargs 吃一個別名展開），拿到 %r" % (mode, args), file=sys.stderr)
         return 2
     if mode == "split":
         lines = split_text(text, SPLIT_SUBST)
@@ -655,7 +672,7 @@ def main(mode: str, text: str, args: list[str]) -> int:
         kind, targets = segment_command(text.strip())
         lines = [kind] + targets
     elif mode == "pushargs":
-        lines = push_args(text.strip())
+        lines = push_args(text.strip(), args[0] if args else "")
     else:
         print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs 或 pushargs）" % mode, file=sys.stderr)
         return 2

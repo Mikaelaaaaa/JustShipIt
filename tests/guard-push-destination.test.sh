@@ -47,8 +47,20 @@ for row in 'remote.origin.push=HEAD:refs/heads/main|git push origin' \
   'push.default=matching|git push origin' \
   'remote.origin.push=HEAD:refs/heads/master|git push' \
   'push.default=tracking,branch.feat.remote=origin,branch.feat.merge=refs/heads/master|git push origin' \
-  'remote.pushDefault=mir,remote.mir.mirror=true|git push' \
-  'branch.feat.pushRemote=mir,remote.mir.push=HEAD:refs/heads/main|git push'; do
+  'remote.pushDefault=mir,branch.feat.remote=origin,remote.mir.mirror=true|git push' \
+  'branch.feat.pushRemote=mir,remote.pushDefault=origin,remote.mir.push=HEAD:refs/heads/main|git push' \
+  'remote.origin.push=refs/*:refs/*|git push origin' \
+  'remote.origin.push=*:*|git push origin' \
+  'remote.origin.mirror=true|git push --repo=mir origin' \
+  'remote.origin.mirror=true|git push origin --repo=mir' \
+  'remote.origin.push=refs/heads/feat:refs/heads/main|git push --repo=mir origin feat' \
+  'remote.mir.mirror=true|git push --repo=mir' \
+  'remote.mir.mirror=true|git push --repo mir' \
+  'push.default=matching|git push --repo=origin origin' \
+  'remote.origin.mirror=true|git push -o x origin' \
+  'remote.origin.mirror=true|git push --receive-pack x origin' \
+  'alias.pm=push mir,remote.mir.mirror=true|git pm' \
+  'alias.pp=push mir feat,remote.mir.push=refs/heads/feat:refs/heads/main|git pp'; do
   expect_deny "$(fresh_repo "${row%|*}")" "${row##*|}" 'main/master'
 done
 for row in 'none|git push -u origin feat' \
@@ -57,12 +69,16 @@ for row in 'none|git push -u origin feat' \
   'push.default=matching|git push origin feat' \
   'push.default=upstream,branch.feat.remote=origin,branch.feat.merge=refs/heads/main|git push origin feat' \
   'remote.mir.mirror=true|git push origin feat' \
-  'remote.origin.push=refs/heads/feat:refs/heads/main-fix|git push origin'; do
+  'remote.origin.push=refs/heads/feat:refs/heads/main-fix|git push origin' \
+  'remote.mir.mirror=true|git push -o x origin feat' \
+  'alias.pf=push origin feat,push.default=matching|git pf'; do
   expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
 done
+# git config 讀失敗（不是 key 不存在）要 deny，帶 git 的 stderr，不能當成沒有設定
+expect_deny "$(fresh_repo remote.origin.mirror=maybe)" 'git push origin' 'git said'
 
 # Requirement: --all 與 --mirror 的 push 擋下
-for c in 'git push --all origin' 'git push --mirror origin' 'git push origin --all'; do
+for c in 'git push --all origin' 'git push --mirror origin' 'git push origin --all' 'git push --branches origin'; do
   expect_deny "$(fresh_repo none)" "$c" 'main/master'
 done
 expect_allow "$(fresh_repo none)" 'git push origin feat/all-tests'
