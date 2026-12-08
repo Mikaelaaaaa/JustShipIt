@@ -167,6 +167,7 @@ Sort each mark against the spec first:
 - `照規格 <source>`: the code does what the entry says, and no user's Dn says otherwise. When a user's Dn does say otherwise, the mark is `bug：違反 design Dn`: the user changed the rule after the spec was written.
 - `bug：違反規格 <source>`: the code does the opposite of what the entry says, and no user's Dn decides the same behavior.
 - `照 design Dn，改規格 <source>`: the code does the opposite of what the entry says, and does what a user's Dn says, such as one whose 理由 line is 「使用者 12-07 回邏輯表 ⚠ 選 B」. The user decided it after the spec was written. Any other Dn never overrides the spec: that mark is `bug：違反規格 <source>`.
+- `bug：違反 design Dn`: the code does the opposite of what the entry says, a user's Dn decides the same behavior, and the code does not do what that Dn says either. The user's Dn is the rule now, so the code is changed to follow it.
 - No entry speaks to this behavior: sort it against design.md (next section), and write the words you searched for on one line under that feature's condition table, `規格沒命中：D3 搜過 匯出上限、5000`, so the user can tell a wording mismatch from a spec that says nothing. An entry that covers it only in part is `沒經過決定`: the part no entry covers is still for the user to look at.
 
 An unreachable branch is `程式整理` even when it contradicts the spec, because it never runs.

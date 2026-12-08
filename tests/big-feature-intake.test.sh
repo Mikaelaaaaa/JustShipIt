@@ -14,6 +14,8 @@ has() { grep -qF -- "$2" "$1" || fail "$3 缺：$2"; }
 # --- 匯出檔名帶 spec- 前綴，產表只認 spec-*.md（logic-map-spec-sort D22）---
 has "$INTAKE" '檔名 `spec-<章節>.r<rev>.<YYYYMMDD-HHMM>.md`' "intake 匯出檔名"
 ! grep -qF '檔名 `<章節>.r<rev>' "$INTAKE" || fail "intake 匯出檔名少了 spec- 前綴"
+! grep -qF 'attachments/<章節>.r<rev>' "$INTAKE" || fail "intake 第 3 步範例附件路徑少了 spec- 前綴（D27）"
+has "$INTAKE" 'attachments/spec-<章節>.r<rev>.<YYYYMMDD-HHMM>.md' "intake 第 3 步範例附件路徑"
 
 # --- Scenario：lead skill 有 intake 段（正例） ---
 for k in '單一需求' '不先開一張大卡' '能獨立上線、要分開審' '`## split` gate'; do has "$INTAKE" "$k" "intake 段"; done

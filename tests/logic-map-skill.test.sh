@@ -120,6 +120,8 @@ assert_fixed 'write the words you searched for on one line under that feature'"'
 assert_fixed '規格沒命中：D<n> 搜過 <詞>、<詞>' "$TPL"
 assert_fixed 'the line 規格沒命中：' "$STEPS"
 assert_fixed 'the 規格沒命中 line' "$SK"
+# 程式、規格、使用者的 Dn 三方都不同：照使用者的 Dn 改（D26）
+assert_fixed '`bug：違反 design Dn`: the code does the opposite of what the entry says, a user'"'"'s Dn decides the same behavior, and the code does not do what that Dn says either. The user'"'"'s Dn is the rule now, so the code is changed to follow it.' "$WARN"
 # 只寫「代答」也不是使用者的 Dn（D10）；搜條目只搜 spec-*.md（D18）
 assert_fixed 'A Dn whose 理由 line says 代答, with or without 協調者 in front of it, is not a user'"'"'s Dn either.' "$WARN"
 assert_fixed 'grep the files on the `spec:` paths whose names match `spec-*.md`' "$WARN"
