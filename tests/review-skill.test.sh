@@ -204,6 +204,8 @@ assert_fixed 'Before spawning, when the card has `spec:`, make every path on it 
 # Agent A 拿到的規格路徑是 lead 轉好的絕對路徑（D15）
 assert_fixed 'the spec at the absolute paths the lead writes into its brief (the card'"'"'s `spec:` made absolute under the main checkout, as for the map prompt)' "$STEP2"
 assert_not_fixed '(the spec under the card'"'"'s `spec:` paths)' "$STEP2"
+# 搬標記時比對決定欄前拿掉規格出處的 .r<rev>，重新匯出後標記仍搬得過去（D28）
+assert_fixed 'Compare the two 決定 cells with the `.r<rev>` of every spec source taken out, such as `spec-F4 AC4-21` for `spec-F4.r149 AC4-21`, so a row still matches after the spec is exported again under a new rev; the new row keeps the source the map wrote.' "$MAP"
 # 卡有 spec: 時，非使用者的 Dn 跟規格相反、程式照規格做，Agent A 不算違反（D16）
 assert_fixed 'When the card has `spec:`, code that follows a spec entry does not violate a Dn that says otherwise unless that Dn is a user'"'"'s Dn, as `../logic-map/SKILL.md` defines it; only a user'"'"'s Dn overrides the spec.' "$STEP2"
 python3 - "$MAP" <<'PY' || fail "派產表前的規格檢查要在 Spawn 之前"
