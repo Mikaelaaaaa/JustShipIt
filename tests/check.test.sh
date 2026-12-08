@@ -545,4 +545,30 @@ mk_wp "mr: 42"
 out="$(cd "$M" && opsx check c 2>&1)" && fail "沒有 MR 網址時 mr: 42 照報: $out"
 printf '## MR\nhttps://github.com/o/r/pull/42 · opened 2026-11-18 · auto-merge: no\n' > "$M/openspec/changes/c/report.md"
 out="$(cd "$M" && opsx check c 2>&1)" || fail "report.md 有 MR 網址時 mr: 42 不報: $out"
+
+# --- 依據檢查：驗收 openspec/changes/coordinate-no-auto-answer/subs/basis-check/specs/decision-basis-check/spec.md「依據檢查逐項」「舊卡不追溯」「Stop hook 不擋」 ---
+B="$(mk_repo basis)"
+mk_basis() { # <slug> <created>
+  local d="$B/openspec/changes/$1"; mkdir -p "$d"
+  printf 'schema: opsx\nkind: dev\ncreated: %s\n' "$2" > "$d/.openspec.yaml"
+  printf '%s' "$d"
+}
+D="$(mk_basis nb 2026-12-09)"
+printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n  - 依據：model-the-domain——身分欄位\n- D2 用 B\n  - 理由：y\n- D5 用 C\n  - 依據：規格 attachments/知識庫.md §3\n- D6 用 D\n  - 依據：ponytail——同樣大小選對的\n\n## Risks\n\n- 依據：這行不屬於任何 D\n' > "$D/design.md"
+printf '## D\n\n- D3 用 E\n  - 依據：最小改動\n' > "$D/grill.md"
+printf '%s\n' '## g1' 'type: decision' 'status: answered' 'answer: 協調者判斷：B。依據：boundary-discipline——A 跨界' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g2' 'type: decision' 'status: answered' 'answer: 協調者判斷：B' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g4' 'type: decision' 'status: answered' 'answer: 1 照建議' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g5' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-01T10:00:00+08:00' '' \
+  '## g6' 'type: decision' 'status: answered' 'answer: 協調者判斷：B。依據：最小改動' 'answered_at: 2026-12-09T10:00:00+08:00' '' \
+  '## g7' 'type: decision' 'status: open' > "$D/gates.md"
+rc=0; out="$(cd "$B" && opsx check nb 2>&1)" || rc=$?
+assert_eq "$rc" 1 "缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^(design|grill|gates)\.md ' | sort)" "$(printf '%s\n' 'design.md D2: 缺依據' 'gates.md g2: 缺依據' 'gates.md g3: 照建議代答，沒有判斷' 'gates.md g6: 依據沒點名原則檔或規格' 'grill.md D3: 依據沒點名原則檔或規格' | sort)" "依據逐項: $out"
+O="$(mk_basis ob 2026-12-01)"
+printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n' > "$O/design.md"
+printf '%s\n' '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' > "$O/gates.md"
+out="$(cd "$B" && opsx check ob 2>&1)" || fail "舊卡不追溯: $out"
+! grep -q 'check_basis' "$H/openspec-stop-gate.sh" || fail "Stop hook 不呼叫 check_basis"
 echo ok

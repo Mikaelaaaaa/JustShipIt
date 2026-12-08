@@ -47,7 +47,7 @@ for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 de
   'A ⚠ that matches a D only in part is `沒經過決定`' \
   'An unreachable branch is `程式整理` even when it contradicts a D' \
   'its 理由 line names neither 使用者 nor grill.md or explore.md' \
-  '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決 or 協調者代答' '代答 means the same as 代決'; do
+  '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答 or 協調者判斷' '代答 and 判斷 mean the same as 代決 here'; do
   assert_fixed "$k" "$WARN"
 done
 assert_fixed '照 design D：' "$TPL"

@@ -127,4 +127,14 @@ done
 # Scenario：propose 的 spec 規則那行不重抄
 grep -qF '每個 THEN 只寫' "$FX/specs-rule" && fail "propose 的 Specs follow 那行不重抄 THEN 規則"
 has 'references/gherkin.md' "$FX/specs-rule"
+
+# 驗收 subs/basis-check/specs/decision-basis-check/spec.md「grill 與 propose 寫明依據行」「只寫最小改動不算」「兩支 skill 都呼叫」
+GR="$OPSX_ROOT/skills/grill/SKILL.md"
+has '  - 依據：<principle file name, or 規格 <path or section>>' "$GR"
+has '**Every D has a 依據 line.**' "$GR"
+has '依據不能只寫「最小改動」' "$GR"
+has '  - 依據：' "$OPSX_ROOT/schemas/opsx/templates/grill.md"
+has 'with their 理由 / 否決 / 依據 lines; every D has a `依據：` line' "$P"
+has 'After writing design.md, run `opsx check <name>` and fill in every D it lists as 缺依據' "$P"
+has 'After answering, run `opsx check <card>`' "$OPSX_ROOT/skills/lead/SKILL.md"
 echo ok
