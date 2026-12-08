@@ -297,6 +297,11 @@ out="$(gg Bash "$(cmdj 'pnpm test:ring0')")"; assert_eq "$(decision "$out")" all
 out="$(gg Bash "$(cmdj 'curl -s http://localhost:3000/api/health')")"; assert_eq "$(decision "$out")" allow "grant: localhost 不算外部"
 out="$(gg Bash "$(cmdj 'curl https://api.example.com/x')")"; assert_eq "$(decision "$out")" deny "grant: 外部 API"
 out="$(gg Bash "$(cmdj 'curl https://litellm.acmecorp.cc/v1/models')")"; assert_eq "$(decision "$out")" deny "grant: 只有 localhost 與 127.0.0.1 算本機，litellm 風格網域也是外部"
+# 引號 URL 含 & 時骨架只剩空引號，本機判斷照樣認得 localhost 與 127.0.0.1
+for row in 'curl -s "http://localhost:8791/api/collect?a=1&b=2"|allow' 'curl -s "http://127.0.0.1:3000/x?a=1&b=2"|allow' \
+  'curl -s "https://example.com/x?a=1&b=2"|deny'; do
+  out="$(gg Bash "$(cmdj "${row%|*}")")"; assert_eq "$(decision "$out")" "${row##*|}" "grant: 引號 URL 含 &（${row%|*}）: $(reason "$out")"
+done
 out="$(gg Write '{"file_path":"/x/.env.local","content":"A=1"}')"; assert_eq "$(decision "$out")" deny "grant: 寫 .env"
 out="$(gg Write '{"file_path":"/x/.env.example","content":"A="}')"; assert_eq "$(decision "$out")" allow "grant: .env.example 可以"
 out="$(gg Edit '{"file_path":"/x/.gitlab-ci.yml","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" deny "grant: 改 CI 第三級"
@@ -972,7 +977,7 @@ out="$(sdc "$FX" 'cd ./.claude/worktrees/x && git commit -m "fix: clean"')"; ass
 CWT="$(mk_repo claude-wt)"
 out="$(sdc "$FX" 'cd ./claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
 out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
-out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
+out="$(sd 'git commit -m "fix: clean" -- skills/claude-x.md')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
 # 署名寫法 → 擋（舊版擋得到的都要擋得到）
 out="$(sd 'git commit -m "feat: x" -m "Co-Authored-By: Claude <noreply@anthropic.com>"')"; assert_eq "$(decision "$out")" deny "guard: -m 含署名"

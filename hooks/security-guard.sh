@@ -30,13 +30,14 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
 # GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one
-# "<subcommand>US<word>US<expansion>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<segment>" line per
+# "<subcommand>US<word>US<expansion>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<after other>US<segment>" line per
 # segment (US is \x1f), where <word> is the subcommand as written, an alias name when an alias points at push or commit,
 # and <expansion> is what the alias runs ("git push --force", or "!git push origin HEAD:main" for a shell alias; empty when
 # it is no alias): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it
 # out, and such a segment is denied rather than checked against the cwd. "takes work tree" is 1 when the commit picks up
 # changes from the work tree as it runs (-a, paths, -i, -o, -p, unknown options, or a shell alias whose arguments cannot
-# be read); work tree is the --work-tree path, ? when it cannot be read.
+# be read); work tree is the --work-tree path, ? when it cannot be read. "after other" is 1 when a segment other than cd,
+# chdir or pushd comes before it in the command, or it sits inside $(…) or bash -c.
 load_git_targets() { # <subcommand>
   [[ -n "${GIT_TARGETS+set}" ]] && return 0
   # shellcheck source=/dev/null
@@ -57,9 +58,10 @@ deny_unknown_target() { # <subcommand> <segment>
   [[ -z "$2" ]] || deny "git $1: cannot work out which repo this segment acts on: $2 (a variable, quoted path with spaces, ~, cd -, a glob, a relative cd that does not start with ./ or ../ (CDPATH can send it elsewhere), cd with two arguments, pushd +N or -N, chdir or cd -q / -s / -e / -@ before ; or a newline (one of bash and zsh rejects it, so the shell may stay where it was), git run through another command, or a command that changes directory in a way the hook does not follow: only a plain cd at the start of a segment joined by && ; or newlines is followed, not one inside if / for / while / { }, after || or in a pipeline, the background, a subshell, eval or source). Write the repo path literally with git -C, write a cd path as absolute or starting with ./, use a path without spaces, or split the command so the cd runs on its own."
 }
 
-# GIT_DIR and friends point git at another HEAD or index than the one the hook would read, so the segment is denied.
+# GIT_DIR and friends point git at another HEAD or index than the one the hook would read. Where in the command they are
+# set is not followed, so any of them anywhere denies every push and commit segment.
 deny_git_env() { # <subcommand> <variables> <segment>
-  [[ -z "$2" ]] || deny "git $1: $2 is set for this segment, so the push and credential checks cannot tell which repo it acts on: $3. Drop $2 and name the repo with git -C <repo> or git --git-dir=<repo>/.git."
+  [[ -z "$2" ]] || deny "git $1: this command uses $2, which can point git at another repo or index than the one the push and credential checks read: $3. Do not set it in this command; name the repo with git -C <repo> or git --git-dir=<repo>/.git."
 }
 
 # Runs git on the segment's target: its --git-dir when it has one, otherwise the directory. With --git-dir and no
@@ -135,7 +137,7 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   # since the words after it on the command line are its own arguments, not push's.
   PUSH_WORDS="push"
   ALIAS_PUSH_TEXT=""
-  while IFS=$'\x1f' read -r sub word expansion dir gitdir env _ _ seg; do
+  while IFS=$'\x1f' read -r sub word expansion dir gitdir env _ _ _ seg; do
     [[ "$sub" == push ]] || continue
     FOUND=1
     if [[ -n "$expansion" ]]; then ALIAS_PUSH_TEXT="${ALIAS_PUSH_TEXT}"$'\n'"${expansion#!}"; fi
@@ -207,15 +209,16 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE
   ENV_VARS=""
   ENV_SEG=""
   SCANNED_WORK_TREE=""
-  while IFS=$'\x1f' read -r sub _ _ dir gitdir env takes_wt wt seg; do
+  while IFS=$'\x1f' read -r sub _ _ dir gitdir env takes_wt wt after_other seg; do
     [[ "$sub" == commit ]] || continue
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
+    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command stages or writes (git add, a redirect, git config) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own."
     [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"
-    # The session cwd before git init (git init && git add a.txt && git commit) has no repo for git diff to read,
-    # and nothing has been committed there yet, so the segment is not scanned.
+    # A session cwd that is not a repo yet has no index for git diff to read, and nothing has been committed there,
+    # so the segment is not scanned.
     [[ -z "$gitdir" && "$dir" == "$CWD" ]] && ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 && continue
     add_diff STAGED_DIFF "$dir" "$gitdir" "$seg" diff --cached --unified=0 --no-color
     # The commit takes changes from the work tree as it runs, so the unstaged changes of tracked files are scanned too.

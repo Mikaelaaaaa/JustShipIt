@@ -146,6 +146,20 @@ action_granted() { # <action>：整串逐條查授權時已放行的 action
   for a in ${GRANTED_ACTIONS[@]+"${GRANTED_ACTIONS[@]}"}; do [ "$a" = "$1" ] && return 0; done
   return 1
 }
+# 骨架把含 | & ; < > ( ) 的引號值換成空引號，帶查詢字串的 URL 連 localhost 一起不見。所以外部呼叫另外照保留引號內容的骨架
+# 逐段判斷：那裡有一段呼叫網路又不是 localhost 或 127.0.0.1，才算有外部呼叫
+URL_CHECKED=0; URL_EXTERNAL=0
+url_external_segment() {
+  if [ "$URL_CHECKED" = 0 ]; then
+    local segs s
+    URL_CHECKED=1
+    segs="$(printf '%s' "$sk_url" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)" || deny "opsx 授權閘門：拆不開指令的段（${OPSX_PY} cmdsegments.py split 失敗），先擋下"
+    while IFS= read -r s; do
+      if printf '%s' "$s" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$s" | grep -qE "$RE_LOCAL"; then URL_EXTERNAL=1; fi
+    done <<< "$segs"
+  fi
+  [ "$URL_EXTERNAL" = 1 ]
+}
 UNCOVERED=""; UNCOVERED_ACTION=""
 WRITE_GRANTED=()   # bash_write_checks 查過授權、放行的寫檔目標；小指令的重導向與 cp、mv、tee 的目標都在這裡才算涵蓋
 write_target_ok() { # <目標>：已授權，或是這幾個裝置本身
@@ -165,7 +179,7 @@ first_uncovered_segment() {
       matched=1
       if ! action_granted "${L2_ACTIONS[$i]}"; then UNCOVERED="$seg"; UNCOVERED_ACTION="${L2_ACTIONS[$i]}"; return 0; fi
     done
-    if printf '%s' "$seg" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$seg" | grep -qE "$RE_LOCAL"; then
+    if printf '%s' "$seg" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$seg" | grep -qE "$RE_LOCAL" && url_external_segment; then
       matched=1
       if ! action_granted external; then UNCOVERED="$seg"; UNCOVERED_ACTION=external; return 0; fi
     fi
@@ -291,6 +305,7 @@ if [ "$tool" = "Bash" ]; then
   # 第二級比對指令骨架（引號與 heredoc 內的字樣不算）。merge_gate 與訊息仍讀原文。
   l3="$(cmd_l3text "$cmd" | tr '\n' ' ')" || deny "opsx 授權閘門：perl 執行失敗，讀不到指令內容，先擋下。確認 perl 可用"
   sk="$(cmd_skeleton "$cmd" | tr '\n' ' ')" || deny "opsx 授權閘門：perl 執行失敗，讀不到指令骨架，先擋下。確認 perl 可用"
+  sk_url="$(printf '%s' "$cmd" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --keep-operators | tr '\n' ' ')" || deny "opsx 授權閘門：perl 執行失敗，讀不到指令骨架，先擋下。確認 perl 可用"
   # 第三級（merge 放行後不 exit，其餘檢查照跑）
   if printf '%s' "$l3" | grep -qE '(glab mr merge|gh pr merge)'; then
     [ "$UNMAPPED" = 1 ] && level3 "merge"
@@ -349,7 +364,7 @@ if [ "$tool" = "Bash" ]; then
   printf '%s' "$sk" | grep -qE "$RE_DELETE" && level2 delete "刪檔（rm -r/-f）"
   printf '%s' "$sk" | grep -qE "$RE_INSTALL" && level2 install "裝套件"
   printf '%s' "$sk" | grep -qE "$RE_REBASE" && level2 rebase "git rebase"
-  printf '%s' "$sk" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$sk" | grep -qE "$RE_LOCAL" && level2 external "呼叫外部 API"
+  printf '%s' "$sk_url" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$sk_url" | grep -qE "$RE_LOCAL" && level2 external "呼叫外部 API"
   # 寫檔目標：Edit / Write 查的 env 與 test-path，改用 Bash 寫（重導向、tee、cp、mv、git mv）也一樣要查。先用骨架裡有沒有這些字眼擋掉大多數指令，不白起 python
   if printf '%s' "$sk" | grep -qE '>|tee|(cp|mv)[[:space:]]'; then bash_write_checks; fi
   # 一段有授權不能替整串放行：串起來的指令每一段都要有授權、屬於不用授權的小指令、或在 dispatch 給這個 agent 的 settings allow 裡
