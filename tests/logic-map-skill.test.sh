@@ -51,7 +51,7 @@ awk 'index($0,"### ⚠ marks")==1{on=1} /^## /{on=0} on' "$SK" > "$WARN"
 for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 design Dn`' '`沒經過決定`' '`程式整理`' \
   'A ⚠ that matches a D only in part is `沒經過決定`' \
   'An unreachable branch is `程式整理` even when it contradicts a D' \
-  'its 理由 line names neither 使用者 nor grill.md or explore.md' \
+  'Dn is not a user'"'"'s Dn' \
   '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決 or 協調者代答' '代答 means the same as 代決'; do
   assert_fixed "$k" "$WARN"
 done
@@ -64,7 +64,8 @@ for k in '#### Sorting ⚠ marks against the spec' \
   '`bug：違反規格 <source>`: the code does the opposite of what the entry says, and no user'"'"'s Dn decides the same behavior' \
   '`照 design Dn，改規格 <source>`' \
   'Any other Dn never overrides the spec' \
-  'whose 理由 line names the user (使用者) or cites grill.md or explore.md' \
+  'whose 理由 line says the user answered or chose it, such as 「使用者 12-08 回邏輯表 ⚠ 選 1A」 or 「使用者定匯出上限 5000」, or cites grill.md or explore.md' \
+  'A 使用者 that means the product'"'"'s end user, as in 「使用者常一次匯出很多筆」, does not count.' \
   'even when it goes on to say 依據使用者…, is never a user'"'"'s Dn' \
   '(協調者代決, 協調者判斷 or 協調者代答, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決)' \
   'An entry that covers it only in part is `沒經過決定`' \
@@ -86,7 +87,10 @@ assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規�
 assert_fixed '`照 design Dn`: the code does what Dn says, and Dn is a user'"'"'s Dn (see Sorting ⚠ marks against the spec).' "$WARN"
 assert_fixed '(協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者' "$WARN"
 assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its 理由 line says' "$WARN"
-assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and either its 理由 line names neither 使用者 nor grill.md or explore.md, or Dn has a `自動採用：` line under it.' "$WARN"
+assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn with a `自動採用：` line under it.' "$WARN"
+assert_not_fixed 'names neither 使用者 nor grill.md' "$SK"
+# 規格兩處相反：明文修訂的照修訂後那條，沒修訂的標沒經過決定（D25）
+assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise the mark is `沒經過決定`, and its 問題 cell names both sources, which one is dated later, and that neither revises the other.' "$WARN"
 assert_not_fixed "and Dn's 理由 line names the user or cites grill.md or explore.md." "$WARN"
 # 同一條規則有好幾個條目時，出處有固定先後（D7）
 assert_fixed 'When several entries say the same rule, cite the feature file'"'"'s entry; cite spec-appendix only when no feature file speaks to it, and spec-shared only when neither does.' "$WARN"
