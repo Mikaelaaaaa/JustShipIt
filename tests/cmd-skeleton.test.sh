@@ -136,10 +136,22 @@ done
 assert_eq "$(skel 'echo "$(cd /x)"; git push')" 'echo "" ; cd /x ; ; git push' "不帶 --subshells 的骨架照舊攤平"
 printf 'x' | perl "$SK" --bogus 2>/dev/null && fail "cmd-skeleton.pl 不認得的選項要失敗"
 
+# --- 引號值含 | & ; < > ( ) 時換成空引號，不含的照舊去掉引號 ---
+# 驗收：openspec/changes/guard-git-env-export-forms/specs/skeleton-quoted-operators/spec.md
+for row in "git commit -m 'a|b' a.txt|git commit -m '' a.txt" "git commit -m x '>notes.txt'|git commit -m x ''" \
+  "git commit -m x ';' a.txt|git commit -m x '' a.txt" 'git commit -m "a&b" a.txt|git commit -m "" a.txt' \
+  "git commit -m '(wip)' a.txt|git commit -m '' a.txt" "git commit -m '<' a.txt|git commit -m '' a.txt" \
+  $'echo \'<<EOF\'\ngit commit -m x\nEOF|echo \'\'\ngit commit -m x\nEOF' \
+  "git push origin 'main'|git push origin main" 'git push "--force" origin feat|git push --force origin feat' \
+  "git commit -m 'a b' a.txt|git commit -m '' a.txt" "git push origin 'HEAD:main'|git push origin HEAD:main" \
+  "echo x'|'y|echo x''y" "g'i't push origin feat|git push origin feat"; do
+  assert_eq "$(skel "${row%|*}")" "${row##*|}" "骨架：${row%|*}"
+done
+
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
 # 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
 # 印「子命令 目錄」：只印目錄的話，算不出（空目錄）跟整段消失分不出來
-gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 1,2 | tr '\037' ' '; }
+gitdir() { printf '%s' "$2" | perl "$SK" --subshells | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitdirs "$1" | cut -d $'\x1f' -f 1,4 | tr '\037' ' '; }
 gitsub() { case "$1" in *"git commit"*) echo commit ;; *) echo push ;; esac; }
 for row in 'chdir /r/main-repo && git push origin HEAD|/r/main-repo' 'chdir /r/main-repo; git push origin HEAD|' \
   'cd -q /r/main-repo; git push origin HEAD|' $'cd -s /r/main-repo\ngit push origin HEAD|' 'cd -e /r/main-repo; git push origin HEAD|' \

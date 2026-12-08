@@ -1,7 +1,7 @@
 #!/usr/bin/env perl
 # 讀 stdin 的 Bash 指令，印出「真的會執行的部分」（指令骨架）。hooks/_lib.sh 的 cmd_skeleton 呼叫它。
-#   單、雙引號字串換成空字串，但不含空白的（"main"、'--force'）去掉引號保留內容，
-#   因為那是被引號包住的參數，不是一段文字；
+#   單、雙引號字串換成空字串，但不含空白也不含 | & ; < > ( ) 的（"main"、'--force'）去掉引號保留內容，
+#   因為那是被引號包住的參數，不是一段文字；含這些字元的值去掉引號就會被後面的 hook 當成運算子或重導向；
 #   heredoc 本體移除，但餵給直譯器（bash、sh、psql、ssh 等）的本體會被執行，整段保留；沒加引號的 delimiter 其本體內的 $(…) 也會執行，一併保留；
 #   例外（字串裡的內容真的會執行，遞迴處理）：bash|sh|zsh|dash|ksh（可帶任意旗標）-c <字串>、eval <字串>、雙引號內的 $(…) 與反引號；
 #   $'…' 原樣保留。
@@ -15,6 +15,7 @@ require "$FindBin::Bin/cmd-lex.pl";    # skip_dq、paren_body
 use constant MAX_DEPTH => 3;
 use constant MAX_BYTES => 32768;
 my $SQ = "'";
+my $OPERATOR = qr/[|&;<>()]/;
 my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+)$/;
 # The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
@@ -243,13 +244,13 @@ sub skeleton {
         }
         # 前一個字不是程式碼（引號裡、跳脫的字）就不當緊貼字的片段開頭
         if ($c eq $SQ && $prev =~ /[\w]/ && substr($mask, $i - 1, 1) eq '1') {
-            # g''it、g'i't：緊貼著字的單引號片段是指令字的一部分，沒有空白就去掉引號；
+            # g''it、g'i't：緊貼著字的單引號片段是指令字的一部分，沒有空白就去掉引號，含運算子字元時（x'|'y）換成 ''；
             # 其他的（don't … it's）保留兩個引號，片段裡的 " 不能被當成雙引號開頭，片段裡的 g\it 照樣還原。
             # 片段不是新的一層求值，遞迴不加深度
             my $end = index $s, $SQ, $i + 1;
             if ($end >= 0) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
-                $out .= $body =~ /^[^\s\\\$`"']*$/ ? $body : $SQ . skeleton($body, $depth) . $SQ;
+                $out .= $body !~ /^[^\s\\\$`"']*$/ ? $SQ . skeleton($body, $depth) . $SQ : $body =~ $OPERATOR ? "''" : $body;
                 $i = $end + 1;
                 next;
             }
@@ -266,7 +267,7 @@ sub skeleton {
                 my $body = substr $s, $i + 1, $end - $i - 1;
                 if ($ansi) { $out .= "$SQ$body$SQ" }
                 elsif (substr($out, -80) =~ $RUNS_STRING) { $out .= inline(skeleton($body, $depth + 1)) }
-                else { $out .= $body =~ /^\S*$/ ? $body : "''" }
+                else { $out .= $body =~ /^\S*$/ && $body !~ $OPERATOR ? $body : "''" }
                 $i = $end + 1;
                 next;
             }
@@ -280,7 +281,7 @@ sub skeleton {
                 if (substr($out, -80) =~ $RUNS_STRING) {
                     (my $plain = $body) =~ s/\\(["\\\$`])/$1/g;
                     $out .= inline(skeleton($plain, $depth + 1));
-                } elsif ($body =~ /^[^\s\\\$`]*$/) {
+                } elsif ($body =~ /^[^\s\\\$`]*$/ && $body !~ $OPERATOR) {
                     $out .= $body;
                 } else {
                     $out .= '""';

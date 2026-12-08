@@ -972,7 +972,7 @@ out="$(sdc "$FX" 'cd ./.claude/worktrees/x && git commit -m "fix: clean"')"; ass
 CWT="$(mk_repo claude-wt)"
 out="$(sdc "$FX" 'cd ./claude-wt && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: cd 後的目錄名"
 out="$(sd "git -C $CWT commit -m \"fix: clean\"")"; assert_eq "$(decision "$out")" allow "guard: -C 後的目錄名"
-out="$(sd 'git add skills/claude-x.md && git commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
+out="$(sd 'git commit -m "fix: clean" -- skills/claude-x.md')"; assert_eq "$(decision "$out")" allow "guard: 檔名含 claude"
 out="$(sd 'git commit -F /private/tmp/claude-502/msg.txt')"; assert_eq "$(decision "$out")" allow "guard: -F 路徑含 claude"
 # 署名寫法 → 擋（舊版擋得到的都要擋得到）
 out="$(sd 'git commit -m "feat: x" -m "Co-Authored-By: Claude <noreply@anthropic.com>"')"; assert_eq "$(decision "$out")" deny "guard: -m 含署名"
