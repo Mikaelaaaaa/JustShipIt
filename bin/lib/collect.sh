@@ -381,7 +381,7 @@ def waiting_of(card, gates, agent_status):
         base = {"gate_id": g["id"], "question": g.get("問題"), "recommended": g.get("建議"), "items": g["items"], "evidence": g.get("證據"),
                 "risk": g.get("風險"), "default_if_unanswered": g.get("預設"), "confirmed": g.get("已確認"),
                 "needs": "run" if g.get("needs") == "run" else None,
-                "by": "coordinator" if g.get("by") == "coordinator" else None,
+                "by": g.get("by") if g.get("by") in ("coordinator", "user") else None,
                 "waits_on": g.get("waits-on") or None, "mode": card["mode"]}
         gtype = gatetype.normalize(g.get("type", ""))
         if gtype is None:

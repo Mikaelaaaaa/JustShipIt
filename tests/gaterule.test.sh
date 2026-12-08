@@ -94,6 +94,10 @@ assert_eq "$(decide '{"gate_id": "split", "mode": "interactive", "options": ["�
 assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "autopilot 合併仍交人"
 assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "recommended": "重試 glab mr merge 12"}')" "('human', 'merge')" "interactive 合併照原理由"
 assert_eq "$(decide '{"gate_id": "q1", "mode": "interactive", "options": ["B", "C"]}')" "('human', 'no-rec')" "interactive 沒建議照原理由"
+# 協調者轉給使用者的題（gate 帶 by: user）不再是判斷題，留給人（design D35）；by: coordinator 的決定題照舊交判斷
+assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "用 A", "by": "user"}')" "('human', 'forwarded')" "協調者轉出的題留給人"
+assert_eq "$(decide '{"gate_id": "q1", "mode": null, "recommended": "用 A", "by": "user"}')" "('human', 'forwarded')" "沒派出的卡、協調者轉出的題留給人"
+assert_eq "$(decide '{"gate_id": "q1", "mode": "autopilot", "recommended": "用 A", "by": "coordinator"}')" "('coordinator', 'judge')" "by: coordinator 但沒有 needs: run 的決定題照舊交判斷"
 # 沒給 mode 時不猜（反例）：缺 mode 鍵報錯，訊息帶欄位名
 NOMODE="$(OPSX_LIB="$OPSX_ROOT/bin/lib" python3 -I -c '
 import os, sys

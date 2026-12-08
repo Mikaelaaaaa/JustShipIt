@@ -150,4 +150,7 @@ def decide(w):
     # split 帶著建議就只有一個主 change：collect 在兩個以上時拿掉建議
     if w["mode"] == "interactive" and w["gate_id"] != SPLIT_GATE:
         return ("human", "interactive")
+    # 協調者判斷後轉給使用者的純產品偏好題，等的人已經是使用者
+    if w.get("by") == "user":
+        return ("human", "forwarded")
     return ("coordinator", "judge")

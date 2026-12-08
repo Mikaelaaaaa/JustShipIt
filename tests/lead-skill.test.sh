@@ -320,6 +320,7 @@ for k in 'every repo' 'decision' '協調者判斷：' '依據：' 'spec:' 'Recom
   '`<選項> | <規格出處或「規格沒寫」> | <原則檔名：符合／違反> | <結論>`' \
   'Permissions, data structures and what a field is used for are judged by the spec and the principles and answered' \
   'a pure product preference' 'forward the gate to the user in block ①' \
+  'add the line `by: user` to that gate in gates.md with Edit' \
   '④' 'approval' 'Every other gate is the user'"'"'s' \
   'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' '①' \
   'deploys, changes CI, touches secrets, spends money or speaks outside the team'; do

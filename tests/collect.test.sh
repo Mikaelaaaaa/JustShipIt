@@ -1208,6 +1208,17 @@ printf '## s1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 一？\n建�
 printf '{"z/z-solo":{"pane":"z1","mode":"autopilot"},"z/z-sess":{"pane":"z2","mode":"autopilot"}}' > "$SZ/dispatch.json"
 J="$(opsx collect --root "$RZ" --state "$SZ")"; assert_eq "$?" 0 "子 change 判斷題 collect rc: $J"
 [ "$(q "$(card "$J" z z-solo)" section)" != "待處理" ] || fail "子 change 的 2 題判斷題也排在協調者隊伍裡，總數 3、寬限 30 分鐘，開了 15 分鐘的題不進待處理（design D33）"
+# z-fwd：協調者 1 分鐘前把文案題轉給使用者（by: user）：不等寬限，立刻待處理；它也不算進判斷題總數（design D35）
+D=$(mkcard z z-fwd); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
+printf '## f1\ntype: decision\nstatus: open\nopened_at: %s\nby: user\n問題: 按鈕文案？\n建議: 用「送出」\n' "$(ago_iso 1)" > "$D/gates.md"
+printf '{"z/z-solo":{"pane":"z1","mode":"autopilot"},"z/z-sess":{"pane":"z2","mode":"autopilot"},"z/z-fwd":{"pane":"z3","mode":"autopilot"}}' > "$SZ/dispatch.json"
+J="$(opsx collect --root "$RZ" --state "$SZ")"; assert_eq "$?" 0 "轉出題 collect rc: $J"
+assert_eq "$(q "$(card "$J" z z-fwd)" section)" "待處理" "協調者轉給使用者的題不等寬限，立刻列進待處理（design D35）"
+# z-sess 的子 change 剩 1 題、z-solo 1 題：判斷題總數 2、寬限 20 分鐘，z-solo 開了 25 分鐘就該回待處理；z-fwd 被算進去會讓總數變 3、寬限 30 分鐘
+printf '## s1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 一？\n建議: A\n' "$(ago_iso 2)" > "$RZ/z/openspec/changes/z-sess/subs/zs/gates.md"
+printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 25)" > "$RZ/z/openspec/changes/z-solo/gates.md"
+J="$(opsx collect --root "$RZ" --state "$SZ")"; assert_eq "$?" 0 "轉出題總數 collect rc: $J"
+assert_eq "$(q "$(card "$J" z z-solo)" section)" "待處理" "轉給使用者的題不算進判斷題總數：總數 2、寬限 20 分鐘，開了 25 分鐘的題回待處理（design D35）"
 
 # ---------- 等 agent 接手與最後動靜（subs/waiting-hold-owner specs/board-wait-reason「等待中的卡都有原因」） ----------
 # 其他列（等 b 合併、等 CI、等背景工作、pane 不在、pipeline failed）由上面的 y2、collect-waits-on-section、collect-section-split 釘住

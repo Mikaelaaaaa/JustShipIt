@@ -128,6 +128,7 @@ GATE_HUMAN = {
     "approval": ("?? %(key)s gate %(gate)s 要授權，不代答：%(q100)s", "要你授權"),
     "dispatch": ("?? %(key)s gate %(gate)s 是拆卡後的派卡題，不代答，由你在看板派或照派工上限派：%(q100)s", "是派卡題，要你決定派不派"),
     "interactive": ("?? %(key)s gate %(gate)s 是互動模式的卡的決定，不代答：%(q100)s → %(pick60)s", "是互動模式的決定，要你選"),
+    "forwarded": ("?? %(key)s gate %(gate)s 是協調者判斷後轉給你的純產品偏好題：%(q100)s → %(pick60)s", "協調者轉給你，要你選"),
     # gaterule.decide 回「協調者代跑」或「協調者判斷」：不記 ??，這題不用人看；通知照樣先送協調者 session
     "coordinator-run": ("-- %(key)s gate %(gate)s 交協調者代跑，coordinate 不跑也不答：%(rec100)s", "要協調者代跑"),
     "coordinator-judge": ("-- %(key)s gate %(gate)s 交協調者判斷，coordinate 不答：%(q100)s", "要協調者判斷"),
