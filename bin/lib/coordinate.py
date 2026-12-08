@@ -109,6 +109,7 @@ RULE_HEAD = "依使用者既定規則："
 # 協調者在 pane 回 AskUserQuestion 後用 opsx log 記的列：誰欄是 coordinator，文字是「<題目> → 協調者判斷：<選擇>。依據：…」（lead 職責 2）
 PANE_WHO = "coordinator"
 PANE_MARK = " → 協調者判斷："
+REBASIS_HEAD = "補依據 "
 # 代決清單每項附的題目長度
 PROXY_QUESTION_CHARS = 60
 # gates.md 一題裡的欄位行（問題:、選項:、建議: …）：題目的接續行到這種行為止
@@ -2447,7 +2448,8 @@ def proxy_rows(shell_dir, label):
     與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。
     同一個 gate id 只列一筆：答案取最後一列，位置照第一次出現（dict 保留插入順序）。gates.md 對不到題目的 gate 不列。
     協調者在 pane 回 AskUserQuestion 沒有 gate，lead 用 opsx log 記成「coordinator 已決定 <題目> → 協調者判斷：…」，每列照原樣列成「<label>pane <那段文字>」。
-    同樣格式但開頭是這個殼的 gate id 的列，是協調者補完依據的答案（lead 職責 2），取代那題原本的答案。"""
+    同樣格式但開頭是「補依據 <這個殼的 gate id> 」的列，是協調者補完依據的答案（lead 職責 2），取代那題原本的答案；
+    沒有這個標記的列即使第一個詞碰巧是 gate id，也照原樣列成 pane。"""
     try:
         with open(os.path.join(shell_dir, "decisions.tsv"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -2457,8 +2459,8 @@ def proxy_rows(shell_dir, label):
     answers = {}
     for i, r in enumerate(line.split("\t") for line in lines):
         if len(r) >= 4 and r[1] == PANE_WHO and PANE_MARK in r[3]:
-            head = r[3].split(" ", 1)[0]
-            if late.gate_section(gates_path, head) is not None:
+            head = r[3][len(REBASIS_HEAD):].split(" ", 1)[0] if r[3].startswith(REBASIS_HEAD) else None
+            if head is not None and late.gate_section(gates_path, head) is not None:
                 answers[head] = "協調者判斷：" + r[3].split(PANE_MARK, 1)[1]
             else:
                 answers[(PANE_WHO, i)] = r[3]

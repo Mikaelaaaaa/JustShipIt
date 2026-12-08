@@ -3761,10 +3761,14 @@ bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "要改哪個檔？ → �
   || fail "opsx log rc: $(cat "$FX/log-out")"
 printf '%s\t協調者\t已決定\t自動採用：B\tg1\n' "$TS" >> "$AGD/decisions.tsv"
 ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → B'
-# 協調者補依據後記的列以 gate id 開頭：取代同一題原本的答案，不另列一筆 pane（design D29）
-bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "g1 範圍要不要收窄？ → 協調者判斷：B。依據：ponytail——只收一處" --repo "$AG" > "$FX/log-out" 2>&1 \
+# pane 回答的題目碰巧以 gate id 開頭、沒有「補依據」標記：照原樣列成 pane，不蓋掉 g1 的答案（design D34）
+bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "g1 之後先做哪張？ → 協調者判斷：甲。依據：ponytail——先小的" --repo "$AG" > "$FX/log-out" 2>&1 \
   || fail "opsx log rc: $(cat "$FX/log-out")"
-ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → 協調者判斷：B。依據：ponytail——只收一處'
+ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → B；pane g1 之後先做哪張？ → 協調者判斷：甲。依據：ponytail——先小的'
+# 協調者補依據後記的列以「補依據 <gate id> 」開頭：取代同一題原本的答案，不另列一筆 pane（design D29、D34）
+bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "補依據 g1 範圍要不要收窄？ → 協調者判斷：B。依據：ponytail——只收一處" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：pane 要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處；g1 範圍要不要收窄？ → 協調者判斷：B。依據：ponytail——只收一處；pane g1 之後先做哪張？ → 協調者判斷：甲。依據：ponytail——先小的'
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # 誰欄 coordinator 但不是回答的紀錄、誰欄是別人寫的同樣文字都不收
 bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "併入 card-x" --repo "$AG" > "$FX/log-out" 2>&1 || fail "opsx log rc: $(cat "$FX/log-out")"
