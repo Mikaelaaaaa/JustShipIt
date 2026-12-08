@@ -47,9 +47,13 @@ for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 de
   'A ⚠ that matches a D only in part is `沒經過決定`' \
   'An unreachable branch is `程式整理` even when it contradicts a D' \
   'its 理由 line names neither 使用者 nor grill.md or explore.md' \
-  '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答 or 協調者判斷' '代答 and 判斷 mean the same as 代決 here'; do
+  '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答, 協調者 … 代決 or 協調者 … 代答' \
+  'or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷' \
+  'A 理由 that has 協調者 and 判斷 anywhere else, such as 協調者判斷不了，使用者選 A, is not the coordinator'; do
   assert_fixed "$k" "$WARN"
 done
+# 理由中間出現「協調者」「判斷」不算協調者判斷（design D17）
+assert_not_fixed '協調者 … 判斷' "$WARN"
 assert_fixed '照 design D：' "$TPL"
 # 標籤帶 design，不跟流程圖的 D 節點撞名
 ! grep -qE '(照|違反) D[0-9n]' "$SK" "$EX" || fail "分類標籤要寫 design Dn：$(grep -nE '(照|違反) D[0-9n]' "$SK" "$EX")"
