@@ -18,6 +18,7 @@ ask="$(section '## 怎麼問 gate' "$LEAD")"
 mcp="$(printf '%s\n' "$ask" | grep -F 'mcp__<server>__<tool>')"
 [ -n "$mcp" ] || fail "怎麼問 gate 沒有提到 mcp__<server>__<tool> 的那一條"
 must "$mcp" 'its options are `--grant card`, `--grant repo` and 不准, never `--grant this` and never an approve option without `--grant`' "MCP gate 選項"
+must "$mcp" 'When `--grant card` is not offered, say in the question that this card'"'"'s current pane cannot read a `--grant repo` grant and gets it only when the card is dispatched again as autopilot claude.' "拿不到 card 時講明"
 must "$mcp" 'Offer `--grant card` only when the card is in dispatch.json with a mode other than `mode: stopped` or `interactive` and an agent other than codex (an entry with no agent is claude); `--grant repo` needs none of that.' "card 條件"
 
 # --- lead：九個 Bash 動作原句仍在；「一定有准」與「其他 action」都寫明 MCP 例外 ---
