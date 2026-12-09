@@ -112,7 +112,7 @@ assert_not_fixed 'a table with a header row and a separator row' "$SK"
 assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$STEP4"
 assert_fixed 'then run the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on it' "$STEP"
 # D20：表已是最新 head、不重產時，沒開卡的要改列也跑 must fix
-assert_fixed 'On that same map, a 「要改：違反 design Dn」 row without ` · 開卡 <slug>` runs the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on the existing map; when it sends the card to `/opsx-workflow:apply`, do not push' "$STEP4"
+assert_fixed 'On that same map, a 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 row without ` · 開卡 <slug>` runs the **Logic map, must fix** rule of `../review/SKILL.md` Step 4 on the existing map; when it sends the card to `/opsx-workflow:apply`, do not push' "$STEP4"
 # 「不看 auto-merge」
 assert_fixed 'whether or not the MR has auto-merge' "$STEP4"
 assert_fixed 'before any request that turns auto-merge back on' "$STEP4"

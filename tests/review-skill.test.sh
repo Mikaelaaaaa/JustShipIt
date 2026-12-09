@@ -180,14 +180,51 @@ blocks = [b for b in re.findall(r"```\n(.*?)```", text, re.S) if b.lstrip().star
 if len(blocks) != 1:
     sys.exit("找不到以 repo: 開頭的 prompt 區塊")
 lines = [l.strip() for l in blocks[0].strip().splitlines()]
-want = ["repo: ", "range: <the line `opsx map-range <slug> --repo <main checkout>` printed>", "output: <map path>", "design: <absolute path of", "Load "]
-if len(lines) != 5 or not all(l.startswith(w) for l, w in zip(lines, want)) or "../logic-map/SKILL.md" not in lines[4]:
+want = ["repo: ", "range: <the line `opsx map-range <slug> --repo <main checkout>` printed>", "output: <map path>", "design: <absolute path of", "spec: <", "Load "]
+if len(lines) != 6 or not all(l.startswith(w) for l, w in zip(lines, want)) or "../logic-map/SKILL.md" not in lines[5]:
     sys.exit("prompt：%r" % lines)
 PY
 grep -F 'Nothing else goes into the prompt' "$MAP" > "$FX/map-deny"
-for k in 'spec' 'proposal' 'report' 'tasks' 'explore' 'grill' 'conversation' 'PR title or description'; do
+for k in 'proposal' 'report' 'tasks' 'explore' 'grill' 'conversation' 'PR title or description'; do
   grep -qF -- "$k" "$FX/map-deny" || fail "產表步禁止清單缺 $k"
 done
+# 卡有 spec: 才寫 spec: 行（logic-map-spec-sort specs/review-logic-map「產表 prompt 帶卡的規格」）
+for k in 'Write the `spec:` line only when the card'"'"'s `inbox.md` frontmatter has `spec:`' \
+  'Without it, leave the line out and the prompt is five lines.' \
+  'each path in that field made absolute under the main checkout, comma-separated' \
+  'design.md and the card'"'"'s spec are the two exceptions'; do
+  assert_fixed "$k" "$MAP"
+done
+# prompt 區塊裡的 spec: 行自己標明有條件
+assert_fixed 'spec: <only when the card'"'"'s inbox.md has `spec:`: those paths, absolute>' "$MAP"
+# 規格讀不到走產表失敗，不拿掉 spec: 行重派
+assert_fixed 'A first line `產表失敗：規格讀不到 <path>` is such a failure. Never drop the `spec:` line and spawn again.' "$MAP"
+# 派產表前先檢查規格路徑；失敗 gate 建議修 spec: 再重跑（D11、D12）
+assert_fixed 'Before spawning, when the card has `spec:`, make every path on it absolute under the main checkout (the checkout that holds `openspec/`), then check each: it exists, a file on it has a name that matches `spec-*.md`, and a directory on it holds at least one file whose name matches `spec-*.md`. When one fails, spawn nothing and take the failure path of sub-step 3 with `產表失敗：規格讀不到 <path>`.' "$MAP"
+# Agent A 拿到的規格路徑是 lead 轉好的絕對路徑（D15）
+assert_fixed 'the spec at the absolute paths the lead writes into its brief (the card'"'"'s `spec:` made absolute under the main checkout, as for the map prompt)' "$STEP2"
+assert_not_fixed '(the spec under the card'"'"'s `spec:` paths)' "$STEP2"
+# 搬標記時比對決定欄前拿掉規格出處的 .r<rev>，重新匯出後標記仍搬得過去（D28）
+assert_fixed 'Compare the two 問題 cells and the two 決定 cells with the `.r<rev>` of every spec source taken out, such as `spec-F4 AC4-21` for `spec-F4.r149 AC4-21`, so a row still matches after the spec is exported again under a new rev; the new row keeps the cells the map wrote.' "$MAP"
+# 問題欄比對也拿掉 .r<rev>：規格自相矛盾那種列的問題欄寫兩個帶版本號的出處（D30）
+assert_not_fixed 'Compare the two 決定 cells with the `.r<rev>`' "$MAP"
+# 卡有 spec: 時，非使用者的 Dn 跟規格相反、程式照規格做，Agent A 不算違反（D16）
+assert_fixed 'When the card has `spec:`, code that follows a spec entry does not violate a Dn that says otherwise unless that Dn is a user'"'"'s Dn, as `../logic-map/SKILL.md` defines it; only a user'"'"'s Dn overrides the spec.' "$STEP2"
+python3 - "$MAP" <<'PY' || fail "派產表前的規格檢查要在 Spawn 之前"
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+a, b = s.find("when the card has `spec:`, make every path on it absolute"), s.find("Spawn one fresh subagent")
+assert -1 < a < b, (a, b)
+PY
+assert_fixed '`產表失敗：規格讀不到 <path>`: `type: decision`, options `修 inbox.md 的 spec: 再重跑 (Recommended)` | `這張不要表，直接放行`' "$MAP"
+grep -F -- '- 修 inbox.md 的 spec: 再重跑:' "$MAP" | grep -qF 'start again from the `mr: none` check before sub-step 1' || fail "修 spec: 之後要從 mr: none 預檢重來"
+# 重寫規格欄照 lead intake 的清單：涵蓋的每個功能檔加固定共用檔（D44、D45）
+grep -F -- '- 修 inbox.md 的 spec: 再重跑:' "$MAP" | grep -qF '(for a shell, the spec file of every feature it covers, features merged into it included, plus the shared files on lead'"'"'s fixed list, spec-appendix, spec-shared and spec-design-full, the way lead'"'"'s intake writes them)' || fail "修 spec: 要照 lead intake 的清單（D44、D45）"
+assert_not_fixed 'its own feature file plus the appendix and shared files' "$MAP"
+# 找不到規格檔不重跑，改開沒有建議的 gate 問使用者（D21）
+assert_fixed 'When you cannot find them, do not start again: the files are missing and only the user can export them. Write the next `logic-map-failed-<n>` gate, `type: decision`, options `你匯出規格檔、改好 spec: 後重跑` | `這張不要表，直接放行`, with no `建議:` line and no `(Recommended)` label, and stop.' "$MAP"
+assert_fixed '你匯出規格檔、改好 spec: 後重跑: start again from the `mr: none` check before sub-step 1.' "$MAP"
+assert_not_fixed 'leave the line as it is and start again anyway' "$MAP"
 for k in 'never build the map in this session' '產表失敗：無 Agent 工具' '`產表失敗：<reason>`' \
   'replaces the one line under `## 邏輯表`' 'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>' 'overwrite the whole line'; do
   assert_fixed "$k" "$MAP"
@@ -274,7 +311,10 @@ for k in 'comment' '留言' 'gh pr' 'glab api'; do assert_not_fixed "$k" "$MAP";
 assert_fixed '## 邏輯表' "$STEP5"
 
 # --- bug 類 ⚠ 交 Agent A 確認；沒確認的進 Dismissed ---
-assert_fixed 'Also confirm every Review Findings row of the logic map whose 決定 is 「要改：違反 design Dn」' "$STEP2"
+assert_fixed 'Also confirm every Review Findings row of the logic map whose 決定 is 「要改：違反 design Dn」 or 「要改：違反規格 <source>」' "$STEP2"
+assert_fixed 'the design Dn or the spec entry it names' "$STEP2"
+# 違反規格的列跟違反 design 的列一樣處理（logic-map-spec-sort specs/review-logic-map）
+assert_fixed 'an ordinary MUST_FIX against its design Dn or spec entry' "$STEP3"
 assert_fixed 'with the node and 位置 the map subagent'"'"'s final report gives for it' "$STEP2"
 assert_fixed 'A logic-map bug item that Agent A does not confirm goes to Dismissed, with Agent A'"'"'s reason, and its row also goes into the Step 4 gate by the **Logic map, undecided** rule: the map and the reviewer disagree, so the user decides.' "$STEP3"
 # --- D16：pr、babysit 重產出的要改列送回 apply（specs/review-logic-map「重產出的要改列送回 apply」）---
@@ -283,6 +323,8 @@ for k in 'When `/opsx-workflow:pr` or babysit rebuilds the map' 'without a ` · 
   'still lists the row' 'goes into a `logic-map-undecided-r<N>` gate'; do
   assert_fixed "$k" "$FX/mustfix"
 done
+assert_fixed 'a 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 row is left without' "$FX/mustfix"
+assert_fixed 'with `驗收：` naming design Dn or the spec entry' "$FX/mustfix"
 
 # --- 待決定與「待決定（沒有 design.md）」的列進同一個 gate，選項取自產表回報；要改、程式整理、協調者代決與照 design D 不進
 # （logic-map-findings-format/subs/findings-merge-check specs/review-logic-map「一個 gate 列全部」）---
@@ -291,9 +333,16 @@ for k in '`logic-map-undecided-r<N>`' '`type: decision`' 'Recommended' 'not veri
   'First scope each Review Findings row whose 決定 is 「待決定」 or 「待決定（沒有 design.md）」' \
   'give each the 2 to 4 options the map subagent'"'"'s final report gives for it' \
   'A 「要改：違反 design Dn」 row that Agent A did not confirm goes into the same gate' \
-  'Any other 「要改：違反 design Dn」 row, a `程式整理` mark from the final report, the `協調者代決：design Dn` line and the 照 design D line never go into the gate.'; do
+  'Any other 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 row, a `程式整理` mark from the final report, the `協調者代決：design Dn` line, the 照 design D line, the 照規格 line and the 改規格 lines never go into the gate.'; do
   assert_fixed "$k" "$FX/undecided"
 done
+assert_fixed 'A 「要改：違反規格 <source>」 row that Agent A did not confirm is quoted with Agent A'"'"'s reason and gets the options 改程式照規格 <source> | 改規格 <source> 照現在的程式 | 維持現狀，這一列開卡移出.' "$FX/undecided"
+# 改規格只有使用者能選：有這種列的 gate 沒有建議、不標 Recommended，協調者不代答（D38）
+# 只有那一列要人：另開一個不帶建議的 gate，其他列照舊帶建議（D38、D39）
+assert_fixed 'Such a row does not go into that gate: it goes into its own gate, `logic-map-undecided-r<N+1>`, opened right after it, with no `建議:` line and no `(Recommended)` label, so it goes to the user: only the user can change the spec, and the coordinator answers only a gate with a recommendation. The other rows stay in the first gate with their recommendation, so the coordinator can still answer them. Until both gates are answered and written back, Step 0, `/opsx-workflow:pr` and babysit treat each of the two as the newest `logic-map-undecided-r*` gate.' "$FX/undecided"
+# 同輪沒有其他列時不開第一個 gate、不跳號（D46）
+assert_fixed 'When no other row goes into a gate this round, there is no first gate: the row goes into `logic-map-undecided-r<N>` itself, still with no `建議:` line and no `(Recommended)` label, so no empty gate is opened and no number is skipped.' "$FX/undecided"
+assert_not_fixed 'A gate that holds such a row has no `建議:` line' "$FX/undecided"
 assert_not_fixed '沒有 design.md，未分類' "$SK"
 # babysit／pr 對現有表跑這條時沒有產表回報：節點取功能欄、位置取條件表那一列
 assert_fixed 'When this run did not build the map (babysit or pr running this rule on the existing map), there is no final report: take each row'"'"'s node from its 功能 cell and its 位置 from that node'"'"'s condition-table row, and write the 2 to 4 options yourself.' "$FX/undecided"
@@ -339,7 +388,7 @@ for k in '「待決定」 becomes 「待決定 · gate logic-map-undecided-r3」
   '「待決定（沒有 design.md）」 becomes 「待決定（沒有 design.md） · gate logic-map-undecided-r1」'; do
   assert_fixed "$k" "$FX/undecided"
 done
-assert_fixed 'A 「要改：違反 design Dn」 row gets a ` · gate` mark only when it entered the gate because Agent A did not confirm it' "$FX/undecided"
+assert_fixed 'A 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 row gets a ` · gate` mark only when it entered the gate because Agent A did not confirm it' "$FX/undecided"
 assert_not_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
 # --- R2.1 改程式的答案也進待修，pr 與 Stop hook 才擋得到；R2.3 群組編號接現有最大的 R ---
 assert_fixed 'list it under `### 待修（範圍內）` in report.md with its task id' "$FX/answered"
@@ -416,7 +465,7 @@ assert_not_fixed 'move its 決定 cell to the new row' "$FX/step1b"
 assert_fixed '`/opsx-workflow:pr` and babysit move the marks the same way, since they run these sub-steps.' "$FX/step1b"
 # Scenario：skill 寫明從 subagent 回報取位置（specs/review-logic-map）
 assert_fixed 'Then read the map'"'"'s `### Review Findings` rows and the map subagent'"'"'s final report, which gives each row'"'"'s node, 位置, class and options' "$FX/step1b"
-assert_fixed 'a row whose 決定 is 「要改：違反 design Dn」 goes to Agent A with the node and 位置 the report gives' "$FX/step1b"
+assert_fixed 'a row whose 決定 is 「要改：違反 design Dn」 or 「要改：違反規格 <source>」 goes to Agent A with the node and 位置 the report gives' "$FX/step1b"
 assert_fixed 'a row whose 決定 is 「待決定」 or 「待決定（沒有 design.md）」 goes to Step 4' "$FX/step1b"
 assert_not_fixed '要看的地方' "$SK"
 # Scenario：新表寫成；subagent 沒寫新表

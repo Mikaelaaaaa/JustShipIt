@@ -1092,7 +1092,7 @@ out="$(sdc "$LK" "false && cd $FR; git commit -m x")"; assert_eq "$(decision "$o
 out="$(sdc "$FR" "if cd $LK; then git commit -m x; fi")"; assert_eq "$(decision "$out")" deny "guard if 之後的 cd 要掃那個 repo 的憑證"
 # 一定生效的寫法照舊放行
 for c in "cd $FR && git commit -m \"\$(cat <<'EOF'"$'\n'"x"$'\n'"EOF"$'\n'")\"" "cd $FR; git push origin feat" \
-  "[ -d $FR ] && cd $FR && git push origin feat"; do
+  "cd $FR && cd ./ && git push origin feat"; do
   out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" allow "guard 一定生效的 cd 照舊放行：${c}：$(reason "$out")"
 done
 out="$(sdc "$FR" "git push origin feat 2>&1 | tail -1")"; assert_eq "$(decision "$out")" allow "guard: 沒有 cd 的管線照舊放行：$(reason "$out")"
@@ -1112,9 +1112,10 @@ done
 for c in "ssh h <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD" "python3 <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD"; do
   out="$(sdc "$MR" "$c")"; assert_eq "$(decision "$out")" deny "guard 直譯器 heredoc 裡的 cd（cwd 在 main）：${c}"
 done
-out="$(sdc "$FR" "cat <<EOF"$'\n'"cd $MR"$'\n'"EOF"$'\n'"git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: cat heredoc 本體裡的 cd 字照舊不算：$(reason "$out")"
+out="$(sdc "$FR" "cat <<EOF"$'\n'"cd $MR"$'\n'"EOF"$'\n'"git push origin feat")"; assert_eq "$(decision "$out")" deny "guard: cat heredoc 在前面是別的段，push 要單獨一條：$(reason "$out")"
+reason "$out" | grep -q 'own command' || fail "guard: cat heredoc 在前面的理由要說 push 單獨一條：$(reason "$out")"
 # R3.2（D7）：只有整個字是 cd 的才算換目錄
-out="$(sdc "$FR" "git add docs/cd && git push origin feat")"; assert_eq "$(decision "$out")" allow "guard: 參數路徑以 cd 結尾不算換目錄：$(reason "$out")"
+out="$(sdc "$FR" "cd docs/cd && git push origin feat")"; assert_eq "$(decision "$out")" deny "guard: docs/cd 是目錄名，cd 進去之後的相對目錄算不準：$(reason "$out")"
 out="$(sdc "$MR" "noglob cd $FR && git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: noglob cd 是不在段首的 cd，要擋"
 # R2.3：-C 的絕對路徑不靠前面的目錄
 out="$(sdc "$MR" 'cd "$X" && git -C '"$FR"' push origin feat')"; assert_eq "$(decision "$out")" allow "guard: cd 算不準之後 -C 絕對路徑照讀：$(reason "$out")"

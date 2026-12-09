@@ -38,6 +38,9 @@ ROWS = [
     ("12-07 交給開發 agent，還沒改", U),
     ("要改：違反 design D8 · 開卡 agent-20261207-1800", None),
     ("開卡 agent-20261207-1800 是之後的事", U),
+    # 違反規格的列跟違反 design 的列一樣擋（logic-map-spec-sort）
+    ("要改：違反規格 spec-F4.r149 AC4-21", F),
+    ("要改：違反規格 spec-F4.r149 AC4-21 · 開卡 agent-20261208-1200", None),
 ]
 for decision, want in ROWS:
     got = card(table(decision))

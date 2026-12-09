@@ -1,6 +1,6 @@
 # Logic map examples
 
-Three complete maps. The first two are real opsx code at `main` 6312881, produced without a `design:` line, so every Review Findings row reads 待決定（沒有 design.md）. The third is a product feature, to show the format outside opsx, with its ⚠ marks sorted against a design.md; it ends with the final report of step 10.
+Three complete maps. The first two are real opsx code at `main` 6312881, produced without a `design:` line, so every Review Findings row reads 待決定（沒有 design.md）. The third is a product feature, to show the format outside opsx, with its ⚠ marks sorted against a spec and then a design.md; it ends with the final report of step 10.
 
 ---
 
@@ -250,6 +250,14 @@ The prompt's `design:` line points to a design.md with five decisions:
 - D4 超過預算時先移除沒明講、最久沒更新的偏好。理由：使用者在 grill 選 B。
 - D5 一次回答最多帶進 500 個 token 的偏好。理由：協調者代決，照建議。
 
+Its `spec:` line points to the product spec export `spec-F3.r12.20261201-1717.md`, which has three entries that speak to this code:
+
+- AC3-4 健康、宗教、政治類的偏好，使用者明確同意才存。
+- AC3-9 超過預算時，先移除相關度最低的偏好。
+- AC3-11 只有一個偏好就超過預算時，截短它、至少帶進一個。
+
+The map sorts each ⚠ mark against the spec first. F01 D2 does what AC3-4 says, so it goes on the 照規格 line. F02 D1 removes by the order design D4 sets, not the one AC3-9 sets; D4's 理由 names the user, so it is 照 design D4 and the 改規格 line names AC3-9. F02 D1 also empties the list instead of shortening the one preference, the opposite of AC3-11, and no design D the user decided says otherwise, so R03 is 要改：違反規格. R01 and R02 are not in the spec and are sorted against design.md.
+
 D2 的理由沒有使用者，也沒引 grill 或 explore，所以照它做的標「agent 自定」。D5 的理由寫協調者代決，所以照它做的寫在條件表下的協調者代決行，不進 Review Findings。memory/schema.sql:9 把 `explicit_consent` 定成 `BOOLEAN NOT NULL`，所以同意欄位是空值的分支是程式整理，不寫進檔案。
 
 # PR Review｜記住使用者偏好（feat/remember-preferences/mikaela-lin）
@@ -271,7 +279,7 @@ D2 的理由沒有使用者，也沒引 grill 或 explore，所以照它做的�
 |---|---|---|---|---|
 | R01 | F01 D4 | 訊息有「以後都」就直接覆蓋舊偏好，否定句也一樣。 | 使用者存過「早餐喝黑咖啡」，現在說「以後都不要喝黑咖啡了」，系統沒問就把舊偏好換掉。 | 待決定 |
 | R02 | F01 D5 | 訊息有「今天」就把到期設成當天晚上。 | 使用者說「我今天開始吃素」，隔天助理就不再用這項偏好。 | 要改：違反 design D3 |
-| R03 | F02 D1 | 一直移除到總長度不超過預算，清單移光也不提示。 | 使用者只有一個超過 500 個 token 的偏好時，回答一個偏好都沒用上，也沒有紀錄。 | 待決定 |
+| R03 | F02 D1 | 一直移除到總長度不超過預算，清單移光也不提示。 | 使用者只有一個超過 500 個 token 的偏好時，回答一個偏好都沒用上，也沒有紀錄。 | 要改：違反規格 spec-F3.r12 AC3-11 |
 
 ### Business Model
 
@@ -347,7 +355,9 @@ HP：U 只會有一列成立；A 可能多列成立，結果相同；F 由上往
 | D5 只限今天? | U | 5.1 | 訊息 | `contains(msg, "今天")` | 到期 = 今天 23:59 | memory/store.py:41 |
 | | | 其他 | | 其他 | 不設到期 | |
 
-照 design D：D1 照 design D2（agent 自定）；D2 照 design D1
+照規格：D2 照 spec-F3.r12 AC3-4
+
+照 design D：D1 照 design D2（agent 自定）
 
 # F02｜把偏好帶進回答
 
@@ -384,6 +394,8 @@ HP：U 只會有一列成立；A 可能多列成立，結果相同；F 由上往
 
 優先度最低的是 `sort(ctx, function(a,b) a.explicit < b.explicit or (a.explicit = b.explicit and a.updated_at < b.updated_at))` 的第一個。
 
+改規格：spec-F3.r12 AC3-9（D1 照 design D4）
+
 照 design D：D1 的移除順序照 design D4
 
 協調者代決：design D5
@@ -393,6 +405,6 @@ The final report that ends the reply for this map (step 10):
 ```
 R01 · F01 D4 · memory/policy.py:23 · 沒經過決定 · A（建議）有否定詞時改問使用者；B 維持現狀
 R02 · F01 D5 · memory/store.py:41 · bug：違反 design D3
-R03 · F02 D1 · memory/context.py:27 · 沒經過決定 · A（建議）至少截短留下最高優先的一個，並記一筆；B 維持現狀
+R03 · F02 D1 · memory/context.py:27 · bug：違反規格 spec-F3.r12 AC3-11
 程式整理 · F01 D3 · memory/policy.py:20 · 同意欄位是空值時改問使用者的分支走不到：memory/schema.sql:9 把欄位定成不可為空
 ```

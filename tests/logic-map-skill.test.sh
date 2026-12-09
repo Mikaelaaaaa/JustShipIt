@@ -36,7 +36,12 @@ assert_fixed 'Reading intent first makes you describe the intent' "$INPUTS"
 # --- 選填的 design: 行：缺了不停，只在分類步讀；走不走得到要讀的 schema／型別定義可讀 ---
 assert_fixed 'An optional fourth line, `design: <path>`' "$INPUTS"
 assert_fixed 'A missing `design:` line is not a reason to stop' "$INPUTS"
-assert_fixed 'read it only in step 6' "$INPUTS"
+assert_fixed 'read them only in step 6' "$INPUTS"
+
+# --- 選填的 spec: 行（logic-map-spec-sort）：缺了不停，跟 design.md 一樣只在第 6 步讀 ---
+assert_fixed 'An optional `spec: <path>, <path>` line' "$INPUTS"
+assert_fixed 'A missing `spec:` line is not a reason to stop' "$INPUTS"
+assert_fixed 'the paths the `spec:` line names' "$INPUTS"
 assert_fixed 'schema or type definitions' "$INPUTS"
 
 # --- ⚠ 對照 design 分類：分類規則不變（六種、兩條邊界、agent 自定與協調者代決怎麼認）---
@@ -46,7 +51,7 @@ awk 'index($0,"### ⚠ marks")==1{on=1} /^## /{on=0} on' "$SK" > "$WARN"
 for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 design Dn`' '`沒經過決定`' '`程式整理`' \
   'A ⚠ that matches a D only in part is `沒經過決定`' \
   'An unreachable branch is `程式整理` even when it contradicts a D' \
-  'its 理由 line names neither 使用者 nor grill.md or explore.md' \
+  'Dn is not a user'"'"'s Dn' \
   '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答, 協調者 … 代決 or 協調者 … 代答' \
   'or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷' \
   'A 理由 that has 協調者 and 判斷 anywhere else, such as 協調者判斷不了，使用者選 A, is not the coordinator'; do
@@ -55,6 +60,116 @@ done
 # 理由中間出現「協調者」「判斷」不算協調者判斷（design D17）
 assert_not_fixed '協調者 … 判斷' "$WARN"
 assert_fixed '照 design D：' "$TPL"
+
+# --- ⚠ 先對規格再對 design（logic-map-spec-sort D2、D4、D5、D7）---
+for k in '#### Sorting ⚠ marks against the spec' \
+  '`照規格 <source>`: the code does what the entry says, and no user'"'"'s Dn says otherwise.' \
+  'When a user'"'"'s Dn does say otherwise, the mark is `bug：違反 design Dn`' \
+  '`bug：違反規格 <source>`: the code does the opposite of what the entry says, and no user'"'"'s Dn decides the same behavior' \
+  '`照 design Dn，改規格 <source>`' \
+  'Any other Dn never overrides the spec' \
+  'whose 理由 line says the user answered or chose it, such as 「使用者 12-08 回邏輯表 ⚠ 選 1A」 or 「使用者定匯出上限 5000」, or cites grill.md or explore.md' \
+  'A 使用者 that means the product'"'"'s end user, as in 「使用者常一次匯出很多筆」, does not count.' \
+  'even when it goes on to say 依據使用者…, is never a user'"'"'s Dn' \
+  '(協調者代決, 協調者判斷 or 協調者代答, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決)' \
+  'An entry that covers it only in part is `沒經過決定`' \
+  'do not read it whole' \
+  '`spec-F4.r149 AC4-21`' '`spec-appendix 決策 165`' \
+  'Write the same source the same way every time' \
+  '「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark' \
+  'one line after that feature'"'"'s condition table, `照規格：D2 照 spec-F4.r149 AC4-21' \
+  '`改規格：spec-F4.r149 AC4-21（D4 照 design D9）`' \
+  'An unreachable branch is `程式整理` even when it contradicts the spec' \
+  'with a `spec:` line, the marks the spec settles'; do
+  assert_fixed "$k" "$WARN"
+done
+# 舊句叫違反規格寫成違反 design，跟 D7 衝突；部分涵蓋不再改對 design.md（D2）
+assert_not_fixed 'do not invent a separate label for it' "$SK"
+assert_not_fixed 'or an entry covers it only in part: sort it against design.md' "$SK"
+assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規格 <source>`, not `bug：違反 design Dn`' "$WARN"
+# design 段用同一個「使用者的 Dn」定義；協調者判斷算代決（D10）；自動採用的 D 不是使用者的（D4）
+assert_fixed '`照 design Dn`: the code does what Dn says, and Dn is a user'"'"'s Dn (see Sorting ⚠ marks against the spec).' "$WARN"
+assert_fixed '(代答 means the same as 代決), or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷, even when it goes on to say 依據使用者' "$WARN"
+assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its 理由 line says' "$WARN"
+assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator, does not say 代答, and has no `自動採用：` line under it.' "$WARN"
+# 理由只寫「代答」、沒寫協調者的 Dn 也標協調者代決（D34）
+assert_fixed 'or its 理由 line says only 代答 with no 協調者 in front of it, since someone still answered for the user,' "$WARN"
+# 引用的題找不到：照實標，不猜是 agent 或協調者（D35）
+assert_fixed '- `照 design Dn（引用的題找不到）`: the code does what Dn says, its 理由 line neither says the coordinator decided it nor says 代答, no `自動採用：` line sits under Dn, and it cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it, even when the 理由 line says the user chose it. A Dn that the coordinator decided, whose 理由 line says 代答, or that has a `自動採用：` line under it gets `協調者代決：design Dn` even when the item it cites cannot be found.' "$WARN"
+# 自動採用與代答是明寫的事實，先於「引用的題找不到」（D41）
+assert_not_fixed 'A 理由 line that says the coordinator decided it gets `協調者代決：design Dn` even when' "$WARN"
+# 條目沒寫日期時寫「日期不明」，不拿 rev 或匯出時間比（D42）
+assert_fixed 'which one is dated later, or 日期不明 when an entry carries no date of its own (a file'"'"'s rev and export time are not an entry'"'"'s date), and that neither revises the other.' "$WARN"
+# 理由寫使用者選的但引用的題找不到，也標引用的題找不到（D40）
+assert_not_fixed 'its 理由 line names nobody who decided it, and it cites' "$WARN"
+assert_not_fixed 'and its 理由 line cites a grill.md or explore.md item that cannot be found there, so nothing shows who decided it.' "$WARN"
+# 讀檔限制要准分類規則打開 Dn 引的 grill/explore 那一題（D20）
+assert_fixed 'The exceptions are the file the `design:` line names, the grill.md or explore.md item a design Dn'"'"'s 理由 line cites (to see who answered it), and the paths the `spec:` line names: read them only in step 6, after every condition table is final.' "$SK"
+# Dn 底下直接有自動採用，跟被引的題底下有自動採用一樣，標協調者代決（D33）
+assert_fixed 'or a `自動採用：` line sits under Dn itself or under the item it cites: autopilot picked it for the user, as the coordinator would.' "$WARN"
+assert_not_fixed 'such as a Dn with a `自動採用：` line under it.' "$WARN"
+assert_not_fixed 'names neither 使用者 nor grill.md' "$SK"
+# 規格兩處相反：明文修訂的照修訂後那條，沒修訂的標沒經過決定（D25）
+assert_fixed 'When two entries say opposite things, check whether one revises the other in writing, such as an appendix decision that says 修訂 F4-12: then the revising entry is the rule, and nothing is asked. Otherwise, when a user'"'"'s Dn decides the same behavior, the user has already chosen between them: the mark is `照 design Dn，改規格 <source>` when the code does what that Dn says, and `bug：違反 design Dn` when it does not. Only when no user'"'"'s Dn decides it is the mark `沒經過決定`, and its 問題 cell names both sources, which one is dated later' "$WARN"
+# 規格兩處相反但使用者的 Dn 定過：照 Dn 分，不再列待決定（D29）
+assert_not_fixed 'Otherwise the mark is `沒經過決定`, and its 問題 cell names both sources' "$WARN"
+assert_not_fixed "and Dn's 理由 line names the user or cites grill.md or explore.md." "$WARN"
+# 同一條規則有好幾個條目時，出處有固定先後（D7）
+assert_fixed 'When several entries say the same rule, cite the feature file'"'"'s entry; cite spec-appendix only when no feature file speaks to it, spec-shared only when neither does, and spec-design-full only when none of those does.' "$WARN"
+# 沒有 design.md 時，違反規格的列照樣要改（D14）
+assert_fixed '「待決定（沒有 design.md）」 for a `沒經過決定` mark in a map with no design.md' "$SK"
+assert_not_fixed '「待決定（沒有 design.md）」 for every row of a map with no design.md' "$SK"
+# 規格段排在 design 段前面：先對規格
+spec_at=$(grep -nF '#### Sorting ⚠ marks against the spec' "$SK" | cut -d: -f1)
+design_at=$(grep -nF '#### Sorting ⚠ marks against design.md' "$SK" | cut -d: -f1)
+[ -n "$spec_at" ] && [ -n "$design_at" ] && [ "$spec_at" -lt "$design_at" ] || fail "規格分類段要排在 design 分類段前面"
+for k in '照規格：D<n> 照 <規格出處>' '改規格：<規格出處>（D<n> 照 design D<n>）' '要改：違反規格 <規格出處>'; do assert_fixed "$k" "$TPL"; done
+
+# --- 規格讀不到就停，不改成只對 design.md（D6）---
+grep -m1 '^6\. ' "$STEPS" > "$FX/step6"
+for k in 'first check that every path on it exists and can be read' \
+  'stop, write no `logic-map.md`, and make the first line of your reply `產表失敗：規格讀不到 <path>`' \
+  'Do not sort against design.md alone instead.' \
+  'sort every ⚠ mark against the spec' \
+  'sort every ⚠ mark the spec does not settle against its decisions'; do
+  assert_fixed "$k" "$FX/step6"
+done
+# 空目錄也算讀不到（D11）；只有 spec-*.md 算規格檔（D18）
+assert_fixed 'When one cannot, or a file on it has a name that does not match `spec-*.md`, or a directory on it holds no file whose name matches `spec-*.md` (only those are spec exports), stop' "$FX/step6"
+assert_not_fixed 'no file other than hidden ones' "$SK"
+# 規格沒命中時列出搜過的詞（D19）
+assert_fixed 'write the words you searched for on one line under that feature'"'"'s condition table, `規格沒命中：D3 搜過 匯出上限、5000`, so the user can tell a wording mismatch from a spec that says nothing' "$WARN"
+assert_fixed '規格沒命中：D<n> 搜過 <詞>、<詞>' "$TPL"
+assert_fixed 'the line 規格沒命中：' "$STEPS"
+assert_fixed 'the 規格沒命中 line' "$SK"
+# 程式、規格、使用者的 Dn 三方都不同：照使用者的 Dn 改（D26）
+assert_fixed '`bug：違反 design Dn`: the code does the opposite of what the entry says, a user'"'"'s Dn decides the same behavior, and the code does not do what that Dn says either. The user'"'"'s Dn is the rule now, so the code is changed to follow it.' "$WARN"
+# 只寫「代答」也不是使用者的 Dn（D10）；搜條目只搜 spec-*.md（D18）
+assert_fixed 'A Dn whose 理由 line says 代答, with or without 協調者 in front of it, is not a user'"'"'s Dn either.' "$WARN"
+assert_fixed 'grep the files on the `spec:` paths whose names match `spec-*.md`' "$WARN"
+assert_not_fixed 'grep the `spec:` paths for' "$SK"
+# 引到協調者代答那一題的 Dn 歸協調者代決行（D23）
+assert_fixed 'or its 理由 line cites grill.md or explore.md and the item it cites was answered by the coordinator, or a `自動採用：` line sits under Dn itself or under the item it cites' "$WARN"
+assert_not_fixed 'do not open grill.md' "$SK"
+# 引 grill.md、explore.md 的 Dn 要看實際回答的人（D20）
+assert_fixed 'When the 理由 line cites grill.md or explore.md, open the item it cites, next to design.md: when the answer recorded there was given by the coordinator (協調者代決, 協調者判斷 or 協調者代答) or has a `自動採用：` line under it, the Dn is not a user'"'"'s Dn.' "$WARN"
+# 被引的那一題找不到時，不算使用者的 Dn（D31）
+assert_fixed 'When the item it cites cannot be found there (a wrong item number, an item since deleted), the Dn is not a user'"'"'s Dn either: nothing shows who answered it.' "$WARN"
+# 被引的題找得到但沒人回答（還在待決）時，也不算使用者的 Dn，照實標（D43）
+assert_fixed 'When the item it cites is there but records no answer (it is still listed under 待決, or nothing under it answers it), the Dn is not a user'"'"'s Dn either: nobody has answered it yet.' "$WARN"
+assert_fixed '- `照 design Dn（引用的題沒人回答）`: the code does what Dn says, its 理由 line neither says the coordinator decided it nor says 代答, no `自動採用：` line sits under Dn, and the grill.md or explore.md item it cites is there but records no answer, so nobody has decided it yet, even when the 理由 line says the user chose it.' "$WARN"
+assert_fixed 'A Dn whose cited item cannot be found or records no answer gets the label below that says so, not this one.' "$WARN"
+assert_fixed '- `照 design Dn`, `照 design Dn（agent 自定）`, `照 design Dn（引用的題找不到）` and `照 design Dn（引用的題沒人回答）`: one line after that feature'"'"'s condition table' "$WARN"
+# 第 6 步的順序：先檢查路徑，再對規格，最後對 design.md
+python3 - "$FX/step6" <<'PY' || fail "第 6 步順序要是 檢查路徑 → 對規格 → 對 design.md"
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+marks = ["first check that every path on it exists", "sort every ⚠ mark against the spec", "sort every ⚠ mark the spec does not settle against its decisions"]
+at = [s.find(m) for m in marks]
+assert -1 not in at and at == sorted(at), at
+PY
+# unslop 不准改的行包含照規格與改規格
+assert_fixed 'the line 照規格：, the line 改規格：' "$STEPS"
 # 標籤帶 design，不跟流程圖的 D 節點撞名
 ! grep -qE '(照|違反) D[0-9n]' "$SK" "$EX" || fail "分類標籤要寫 design Dn：$(grep -nE '(照|違反) D[0-9n]' "$SK" "$EX")"
 
@@ -143,7 +258,7 @@ for k in "$HEADER7" "$HPLINE" '| | | 其他 | | 其他 |' '原本就有'; do ass
 
 # --- Review Findings：五欄、功能欄、不放的欄、決定欄起始值、不進表的分類、沒有項目 ---
 for k in '`| ID | 功能 | 問題 | 影響 | 決定 |`' '`F01 D3`' '`F01 無節點`' 'no 位置, 選項, 現在 or 規格 column' \
-  'starts as 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for every row of a map with no design.md' \
+  'starts as 「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark, 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for a `沒經過決定` mark in a map with no design.md' \
   '` · gate <id>` or ` · 開卡 <slug>`' 'the merge check reads it' \
   'With no rows, the whole section is the one line 沒有待改的項目.' \
   'gets no Review Findings row' 'A `程式整理` mark is not written into the file' \
@@ -167,7 +282,12 @@ import re, sys
 
 HEADER7 = "| Node | HP | Rule | Input | Expression | Output | 位置 |"
 FINDINGS = "| ID | 功能 | 問題 | 影響 | 決定 |"
-DECISION = re.compile(r"^(要改：違反 design D\d+|待決定|待決定（沒有 design.md）)$")
+DECISION = re.compile(r"^(要改：違反 design D\d+|要改：違反規格 spec-[A-Za-z0-9-]+(\.r\d+|\.multi-rev)? \S+( \d+)?|待決定|待決定（沒有 design.md）)$")
+# 出處去掉匯出時間與 .md：完整檔名不算
+assert DECISION.match("要改：違反規格 spec-F3.r12 AC3-11")
+assert DECISION.match("要改：違反規格 spec-appendix 決策 165")
+assert not DECISION.match("要改：違反規格 spec-F3.r12.20261201-1717.md AC3-11")
+assert not DECISION.match("要改：違反規格 spec-F3.r12.20261201-1717 AC3-11")
 FEATURE_CELL = re.compile(r"^F\d\d (D\d+(、D\d+)*|無節點)$")
 IDENT = re.compile(r"[A-Za-z_]\w*\(|(?<![A-Za-z0-9_])[a-z]+_[a-z_]+(?![A-Za-z0-9_])|\b\w+\.(?:py|sh|md|ts|js|json|yaml)\b|[\w./-]+\.\w+:\d+")
 FENCE = re.compile(r"```.*?```", re.S)
@@ -314,9 +434,13 @@ if len(parts) == 3:
     for k in ("| 要改：違反 design D3 |", "| 待決定 |"):
         if k not in parts[2][0]:
             bad.append("範例 3 的 Review Findings 沒有 %s" % k)
-    for k in ("照 design D：", "（agent 自定）", "協調者代決：design D"):
+    for k in ("照 design D：", "（agent 自定）", "協調者代決：design D", "照規格：", "改規格："):
         if k not in parts[2][1]:
             bad.append("範例 3 的條件表下沒有 %s" % k)
+    if "| 要改：違反規格 spec-" not in parts[2][0]:
+        bad.append("範例 3 的 Review Findings 沒有 要改：違反規格")
+    if "Its `spec:` line points to" not in text:
+        bad.append("範例 3 的說明沒寫 spec: 行")
     if "沒有 design.md" in maps[2]:
         bad.append("範例 3 有 design.md，不該寫沒有 design.md")
 for k in ("這支 PR 沒改",):
@@ -339,7 +463,7 @@ done
 # --- 業務段要等兩部分寫完才寫；分類步排在條件表之後、業務段之前 ---
 STEP4='4. For each feature, write the two parts below.'
 STEP7="7. Once every feature's two parts are written and its ⚠ marks sorted, write the business parts last:"
-STEP_CLS='6. If the prompt has a `design:` line and that file exists, read it now and sort every ⚠ mark'
+STEP_CLS='6. Sort every ⚠ mark now, after every condition table is final.'
 grep -nF -- "$STEP4" "$STEPS" | cut -d: -f1 > "$FX/step4"
 grep -nF -- "$STEP7" "$STEPS" | cut -d: -f1 > "$FX/step7"
 grep -nF -- "$STEP_CLS" "$STEPS" | cut -d: -f1 > "$FX/step-cls"
@@ -407,6 +531,9 @@ assert_fixed 'You never decide for the user. Do not mark any option as settled.'
 assert_fixed 'every other 「待決定」 row, and every other 「待決定（沒有 design.md）」 row' "$FX/rule3"
 assert_fixed 'For a 「要改：違反 design Dn」 row, say which design Dn it contradicts' "$FX/rule3"
 assert_fixed 'Do not list what the map records under 照 design D' "$FX/rule3"
+# 違反規格的列說出違反哪一條規格；照規格、改規格行不列成決定（logic-map-spec-sort）
+assert_fixed 'For a 「要改：違反規格 <source>」 row, say which spec entry it contradicts and what the code does instead' "$FX/rule3"
+assert_fixed 'nor what it records under 照規格 or 改規格' "$FX/rule3"
 assert_fixed 'path:line' "$FX/rule4"
 assert_fixed 'outside the table, on its own line' "$FX/rule4"
 assert_fixed '文件都沒寫，只有程式這樣做' "$FX/rule4"
