@@ -28,7 +28,10 @@ persist_re="${git_word}[[:space:]]([^;&|]*[[:space:]])?config[[:space:]]([^;&|]*
 readonly_re='(^|[[:space:]])--(get|get-all|get-regexp|unset|unset-all|list)([[:space:]]|$)'
 # --config-env 與 GIT_CONFIG_* 賦值也能寫入別名；值在環境變數裡讀不出來，出現就當別名寫入（寧可誤擋）
 # 賦值只在命令位置算：export 這類設定指令不用管後面有沒有 git，前綴賦值與 env 要在同一個指令裡接著 git
-cfg_re='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)='
+cfg_name='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)'
+cfg_re="${cfg_name}="
+# export 這類指令的參數可以只寫名字：名字後面接 =、空白、指令分隔或行尾
+cfg_arg_re="${cfg_name}([=[:space:];&|)]|\$)"
 nv_re='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
 pre_re="(^|[;&|({]|"$'\n'")[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|${cmd_pre})*"
 env_alias_re="(${git_word}([[:space:]]+[^;&|]*)?[[:space:]]--config-env([[:space:]=]|\$))"
@@ -42,6 +45,9 @@ if [[ "$sk" =~ $persist_re ]]; then
   [[ "$alias_span" =~ $readonly_re ]] || is_alias=1
 fi
 [[ "$sk" =~ $env_alias_re ]] && is_alias=1
+# 裸名匯出（export GIT_CONFIG_COUNT）要整條指令有 git 才算，跟 hooks/_git-re.sh 的 GIT_INJECT_EXPORT 一致
+bare_export_re="${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${cfg_arg_re}"
+[[ "$sk" =~ $bare_export_re && "$sk" =~ ${git_word}([[:space:];\&|\)]|\$) ]] && is_alias=1
 m0=''; opts=''
 if [[ "$sk" =~ $commit_re ]]; then
   m0="${BASH_REMATCH[0]}"; opts="${BASH_REMATCH[3]}"
