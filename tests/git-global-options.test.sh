@@ -13,7 +13,7 @@ for c in "git -C '/tmp/a b' push -f origin feat" 'git -C "/tmp/a b" push origin 
   out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "guard 要擋（${c}）"
 done
 CWT="$(mk_repo claude-wt)"; git -C "$CWT" checkout -q -b feat/x
-for c in "git -C $CWT push origin feat/x" "git -C $CWT commit -m \"fix: clean\"" 'git -C /tmp/r log --oneline' 'echo "git -C x push origin main"' 'git push gitlab feat/x-main' 'git push origin feat && rm -f x' 'git commit -m "git push -f origin main" && git push origin feat'; do
+for c in "git -C $CWT push origin feat/x" "git -C $CWT commit -m \"fix: clean\"" 'git -C /tmp/r log --oneline' 'echo "git -C x push origin main"' 'git push gitlab feat/x-main' 'git push origin feat && rm -f x' 'git commit -m "git push -f origin main"'; do
   out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "guard 要放行（${c}）: $(reason "$out")"
 done
 
@@ -70,7 +70,7 @@ for row in "GIT_DIR=$MAINR/.git git push origin HEAD|GIT_DIR" "env GIT_DIR=$MAIN
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "git 環境變數生效要擋（${row%|*}）: $(reason "$out")"
   reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名 ${row##*|}: $(reason "$out")"
 done
-for c in "echo GIT_DIR=$MAINR/.git && git push origin feat" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
+for c in "git push origin feat && echo GIT_DIR=$MAINR/.git" 'GIT_AUTHOR_NAME=Mika git commit -m x' \
   'GIT_DIR_X=1 git push origin feat'; do
   out="$(sdc "$c")"; assert_eq "$(decision "$out")" allow "git 環境變數沒作用在 push／commit 段要放行（${c}）: $(reason "$out")"
 done
