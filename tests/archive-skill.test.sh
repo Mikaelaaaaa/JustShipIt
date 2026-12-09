@@ -10,6 +10,8 @@ S5="$FX/s5"; sec "### 5. Perform the archive" > "$S5"; [ -s "$S5" ] || fail "arc
 grep -qF 'opsx check <name>' "$S5" || fail "步驟 5 搬檔前要跑 opsx check <name>"
 grep -qF '## 併入' "$S5" || fail "步驟 5 要說明 opsx check 擋的是沒去處的 ## 併入 項目"
 grep -qF 'opsx split-out' "$S5" || fail "步驟 5 要說明擋下時用 opsx split-out"
+# 依據行不擋 archive，列成提示（coordinate-no-auto-answer design D9）
+grep -qF 'A 依據 line (`缺依據`, `依據沒點名原則檔或規格`, `照建議代答，沒有判斷`, `找不到「- D<數字>」或「### D<數字>」寫法的決定`) does not stop archive' "$S5" || fail "步驟 5 要寫依據行不擋 archive"
 # 捨棄路徑先寫 outcome: declined，check 才會檢查沒有 tasks.md 的卡
 a="$(grep -nF 'outcome: declined' "$S3" | head -1 | cut -d: -f1)"
 [ -n "$a" ] || fail "步驟 3 的捨棄路徑要寫 outcome: declined"

@@ -10,7 +10,7 @@ opsx_check() {
   [ -n "$top" ] || die "check: 不在 git repo 裡"
   local dir="$top/openspec/changes/$1"
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
-  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1")"; cand="$(check_blast "$top" "$dir")" || exit 2
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1"; check_basis "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
   [ -z "$cand" ] || printf '%s\n' "$cand"
   [ -z "$out$gherkin" ] && return 0
@@ -121,6 +121,82 @@ check_merged() { # <卡目錄>：一個沒去處的 id 印一行
   done < <(awk '/^##([^#]|$)/ { inside = ($0 ~ /^##[ \t]*併入/); next } inside && /^- id: [^ ]+ *$/ { sub(/^- id: /, ""); sub(/ +$/, ""); print }' "$d/inbox.md")
   # 跟 inboxmerge.py 的 MERGED 與 MERGED_HEAD 同一套辨識：## 後零格或多格空白都算併入段，形狀不對就點名
   awk '/^##[ \t]*併入/ && !/^## 併入：[^ \t]+ [^ \t]+[[:space:]]*$/ { print "inbox.md: 併入段標題寫錯：" $0 }' "$d/inbox.md"
+}
+
+# 每個 D（grill.md、design.md）、協調者答的 gate 與協調者在 pane 回答後記的 decisions.tsv 列要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <含 / 或 .md 的路徑>」「規格「<段名>」」。
+# 「規格沒寫」「規格 第三段」不是可定位的出處，不算。協調者照建議代答（舊開頭「協調者代決，照建議：」）的 gate 也列出來：那是沒判斷過的答案。其他答案是使用者自己的，不查。
+# 只查 created 在 BASIS_SINCE 當天或之後的卡、answered_at 在那之後的 gate。Stop hook 不呼叫：缺依據不該擋人停。
+# shortcut: [已評估] 日期門檻（2026-12-08 是使用者定下 gate 要判斷並寫依據的日子），之前建的卡不追溯；進行中的舊卡都歸檔後拿掉
+BASIS_SINCE=2026-12-08
+check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺什麼>」
+  [ -f "$1/.openspec.yaml" ] || return 0
+  local created; created="$(sed -n 's/^created:[[:space:]]*//p' "$1/.openspec.yaml" | head -1)"
+  [ -n "$created" ] && ! [[ "$created" < "$BASIS_SINCE" ]] || return 0
+  local f names="" files=()
+  for f in "$OPSX_ROOT"/references/principles/*.md; do
+    f="$(basename "$f" .md)"; [ "$f" = INDEX ] || names="$names|$f"
+  done
+  # decisions.tsv 排在 gates.md 前面：awk 要先記下誰欄是協調者的 gate
+  for f in "$1"/decisions.tsv "$1"/subs/*/decisions.tsv "$1/grill.md" "$1"/design.md "$1"/gates.md "$1"/subs/*/gates.md; do
+    [ -f "$f" ] && files+=("$f")
+  done
+  [ ${#files[@]} -gt 0 ] || return 0
+  awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" '
+    BEGIN { n = split(names, nm, "|") }
+    # 看第一個「依據：」；原則檔名外面的反引號、粗體星號不算字。規格要接含 / 或 .md 的路徑，或「」括起的段名
+    function named(s,   i) {
+      if (!match(s, /依據[：:]/)) return 0
+      s = substr(s, RSTART + RLENGTH)
+      sub(/^[ \t`*]+/, "", s)
+      if (s ~ /^規格[ \t]*「[^」]+」/ || s ~ /^規格[ \t]+[^ \t「]*(\/|\.md)/) return 1
+      for (i = 1; i <= n; i++) if (index(s, nm[i]) == 1) return 1
+      return 0
+    }
+    # 只認「- D<數字>」與「### D<數字>」兩種寫法；整個檔兩種都沒有時讀不出 D，印提示，不猜其他寫法（design D32）
+    function flushf() {
+      if (dfile != "" && !seen) printf "%s: 找不到「- D<數字>」或「### D<數字>」寫法的決定，依據沒查\n", dfile
+      dfile = ""; seen = 0
+    }
+    function flushd() {
+      if (d == "") return
+      if (!basis) printf "%s %s: 缺依據\n", file, d
+      else if (!ok) printf "%s %s: 依據沒點名原則檔或規格\n", file, d
+      d = ""
+    }
+    function flushg() {
+      if (g != "" && ans != "") {
+        if (index(ans, "協調者代決，照建議：") == 1) {
+          # 讀不出回答時間就分不出是不是起算日前答的，照樣列出
+          if (at !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ || substr(at, 1, 10) >= since) printf "%s %s: 照建議代答，沒有判斷\n", file, g
+        } else if (index(ans, "協調者判斷：") == 1 || ((dir, g) in bycoord)) {
+          if (ans !~ /依據[：:]/) printf "%s %s: 缺依據\n", file, g
+          else if (!named(ans)) printf "%s %s: 依據沒點名原則檔或規格\n", file, g
+        }
+      }
+      g = ""; ans = ""; at = ""
+    }
+    # 協調者答的 gate 有兩種送法：opsx answer --by coordinator（decisions.tsv 誰欄是協調者、末欄是 gate id），
+    # 或在 pane 打字送出（誰欄記成你，答案以「協調者判斷：」開頭）。兩種都認
+    FNR == 1 { flushd(); flushg(); flushf(); file = substr(FILENAME, length(base) + 1); dir = file; sub(/[^\/]*$/, "", dir)
+               tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/); if (!tsv && !gates) dfile = file }
+    # 比對用正規式不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等（「你」== 「協調者」）
+    tsv { nf = split($0, col, "\t"); if (col[2] ~ /^協調者$/) bycoord[dir, col[nf]] = 1
+          # 協調者在 pane 回 AskUserQuestion 後 opsx log 記的列（lead 職責 2）：沒有 gate，以列號指名
+          if (col[2] ~ /^coordinator$/ && index(col[4], " → 協調者判斷：")) {
+            if (col[4] !~ /依據[：:]/) printf "%s 第 %d 列: 缺依據\n", file, FNR
+            else if (!named(col[4])) printf "%s 第 %d 列: 依據沒點名原則檔或規格\n", file, FNR
+          }
+          next }
+    gates && /^## / { flushg(); g = substr($0, 4); sub(/[ \t\r]+$/, "", g); next }
+    gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
+    gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }
+    gates { next }
+    /^(- |### )D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
+    /^#+ / { flushd(); next }
+    # 「- D」的依據行縮排在它底下；「### D」標題底下的依據行從行首寫
+    d != "" && /^[ \t]*- 依據[：:]/ { basis = 1; if (named($0)) ok = 1 }
+    END { flushd(); flushg(); flushf() }
+  ' "${files[@]}"
 }
 
 # 步驟名與順序要跟 skills/explore/SKILL.md 的 Steps 表、schemas/opsx/templates/explore.md 一致

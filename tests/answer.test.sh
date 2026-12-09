@@ -56,6 +56,38 @@ out="$(opsx answer x --gate g2 --by someone "選 檔案" 2>&1)"; rc=$?; [ $rc -n
 awk '/^## g2/{f=1} /^## g3/{f=0} f' "$C/gates.md" | grep -q '^status: open' || fail "--by 不合法時 g2 不該被動到"
 out="$(opsx answer x --gate g2 --by coordinator "選 檔案" 2>&1)"; assert_eq "$?" 0 "answer --by coordinator: $out"
 assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2-5)" $'協調者\t已決定\t自動採用：選 檔案\tg2'
+# 舊式照建議代答（design D30）：只有 --by coordinator 能重答，新答案蓋掉 answer／answered_at，舊答案留成 previous_answer，照常送 agent、記 decisions.tsv
+cp "$C/gates.md" "$FX/pre-redo.md"
+printf '## r1\ntype: decision\nstatus: answered\n問題: 選哪個\nanswer: 協調者代決，照建議：1A\nanswered_at: 2026-12-08T17:00:00+08:00\n寫回: 2026-12-08 · D1\n\n## u1\ntype: decision\nstatus: answered\nanswer: 我選 B\nanswered_at: 2026-12-08T17:00:00+08:00\n\n## j1\ntype: decision\nstatus: answered\nanswer: 協調者判斷：A。依據：ponytail——x\nanswered_at: 2026-12-08T17:00:00+08:00\n' > "$C/gates.md"
+: > "$OPSX_FAKE_LOG"
+out="$(opsx answer x --gate r1 "選 檔案" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "不帶 --by 不能重答舊代答: $out"
+out="$(opsx answer x --gate r1 --by coordinator "協調者判斷：1B。依據：model-the-domain——y" 2>&1)"; assert_eq "$?" 0 "重答舊代答: $out"
+awk '/^## r1/{f=1} /^## u1/{f=0} f' "$C/gates.md" > "$FX/r1.txt"
+assert_grep '^status: answered$' "$FX/r1.txt"
+assert_grep '^answer: 協調者判斷：1B。依據：model-the-domain——y$' "$FX/r1.txt"
+assert_grep '^previous_answer: 協調者代決，照建議：1A$' "$FX/r1.txt"
+assert_not_grep '^answered_at: 2026-12-08T17:00:00' "$FX/r1.txt"
+assert_grep '^寫回: 2026-12-08 · D1$' "$FX/r1.txt"
+assert_eq "$(grep -c '^answer: ' "$FX/r1.txt")" 1 "只留一行 answer"
+assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2-5)" $'協調者\t已決定\t自動採用：協調者判斷：1B。依據：model-the-domain——y\tr1'
+assert_grep '^agent prompt x 協調者判斷：1B' "$OPSX_FAKE_LOG"
+# 使用者親答的、已帶依據的協調者答案、已重答過的舊代答都拒收，gates.md 不變
+cp "$C/gates.md" "$FX/before.md"
+out="$(opsx answer x --gate u1 --by coordinator "協調者判斷：A。依據：ponytail——z" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "使用者答案不能被協調者覆寫: $out"
+echo "$out" | grep -q '不是 open' || fail "訊息要含「不是 open」: $out"
+out="$(opsx answer x --gate j1 --by coordinator "協調者判斷：B。依據：ponytail——z" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "帶依據的協調者答案不能重答: $out"
+out="$(opsx answer x --gate r1 --by coordinator "協調者判斷：1C。依據：ponytail——z" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "重答過的不能再重答: $out"
+cmp -s "$C/gates.md" "$FX/before.md" || fail "拒收時 gates.md 不該變"
+# 第一個詞對到兩題以上的舊代答：不猜、列出候選、gates.md 不變（design D31）
+printf '## R1 甲\ntype: decision\nstatus: answered\nanswer: 協調者代決，照建議：A\n\n## R1 乙\ntype: decision\nstatus: answered\nanswer: 協調者代決，照建議：B\n' > "$C/gates.md"
+cp "$C/gates.md" "$FX/before.md"
+out="$(opsx answer x --gate R1 --by coordinator "協調者判斷：C。依據：ponytail——z" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "對到兩題舊代答要退出非零: $out"
+echo "$out" | grep -q 'R1 甲' && echo "$out" | grep -q 'R1 乙' || fail "訊息要列出兩個標題: $out"
+cmp -s "$C/gates.md" "$FX/before.md" || fail "對到兩題時 gates.md 不該變"
+out="$(opsx answer x --gate 'R1 乙' --by coordinator "協調者判斷：C。依據：ponytail——z" 2>&1)"; assert_eq "$?" 0 "完整標題可重答: $out"
+awk '/^## /{n++} n==2' "$C/gates.md" | grep -q '^previous_answer: 協調者代決，照建議：B$' || fail "完整標題只重答乙: $(cat "$C/gates.md")"
+awk '/^## /{n++} n==1' "$C/gates.md" | grep -q '^answer: 協調者代決，照建議：A$' || fail "甲不該被動到: $(cat "$C/gates.md")"
+cp "$FX/pre-redo.md" "$C/gates.md"
 
 # --- 不存在的 gate：退出非零，什麼都不動 ---
 cp "$C/gates.md" "$FX/before.md"; cp "$C/decisions.tsv" "$FX/before.tsv"; : > "$OPSX_FAKE_LOG"

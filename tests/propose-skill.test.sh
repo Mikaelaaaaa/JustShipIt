@@ -97,6 +97,9 @@ for k in '做到 propose 完成就停' 'opsx release <name>' '不接 apply' 'ops
 hasnt 'P2' "$C6"
 hasnt 'Only a card whose `## 派工指示` contains 「協調者補卡」' "$C6"
 has 'A card without that note continues to apply as usual.' "$C6"
+# 6b 跟第 4 步、Output 用同一條放行規則：gate 行與 decisions.tsv 第 N 列不擋放 pane（design D36）
+has '`opsx check <name>` prints no line other than the gate lines and `decisions.tsv 第 N 列` lines step 4 lets through' "$C6"
+hasnt '`opsx check <name>` prints nothing' "$C6"
 [ -z "$(grep '^### 6c\.' "$P")" ] || fail "6b 併進 6c 之後不能再有 6c 段"
 # --- 「不再開要派 apply 嗎 gate」（反例）：整份檔沒有這題，也沒有叫 propose 寫 dispatch-<name> gate ---
 hasnt '要派 apply 嗎' "$P"
@@ -127,4 +130,26 @@ done
 # Scenario：propose 的 spec 規則那行不重抄
 grep -qF '每個 THEN 只寫' "$FX/specs-rule" && fail "propose 的 Specs follow 那行不重抄 THEN 規則"
 has 'references/gherkin.md' "$FX/specs-rule"
+
+# 驗收 subs/basis-check/specs/decision-basis-check/spec.md「grill 與 propose 寫明依據行」「只寫最小改動不算」「兩支 skill 都呼叫」
+GR="$OPSX_ROOT/skills/grill/SKILL.md"
+has '  - 依據：<principle file name, or 規格 <path or section>>' "$GR"
+has '**Every D has a 依據 line.**' "$GR"
+has '依據不能只寫「最小改動」' "$GR"
+has '  - 依據：' "$OPSX_ROOT/schemas/opsx/templates/grill.md"
+has 'with their 理由 / 否決 / 依據 lines; every D has a `依據：` line' "$P"
+has 'After writing design.md, run `opsx check <name>` and fill in every D it lists as 缺依據' "$P"
+has 'After answering, run `opsx check <card>`' "$OPSX_ROOT/skills/lead/SKILL.md"
+# design D19：gate 的依據行 propose 補不了，列成提示照常接 apply
+# design D32：讀不出 D 的提示不是協調者的，propose 改寫成兩種認得的寫法之一，再跑 check，沒清掉不往下
+has 'A `找不到「- D<數字>」或「### D<數字>」寫法的決定` line means the check could not read any D in that file: rewrite each D as `- D<n>` or a `### D<n>` heading, then run the check again; do not go on while it prints.' "$P"
+has 'A line about a gate (缺依據 or 依據沒點名原則檔或規格 after a gate id, or 照建議代答，沒有判斷) or a `decisions.tsv 第 N 列` line is the coordinator'"'"'s to clear: list it in your reply as a hint and go on' "$P"
+has '`opsx check <name>` still prints lines other than the gate lines step 4 lets through' "$P"
+has 'except the gate lines step 4 lets through' "$P"
+# design D6：lead 的依據寫法跟檢查一致
+has '依據：規格 <路徑或「段名」>——<一句理由>' "$OPSX_ROOT/skills/lead/SKILL.md"
+has 'so 「規格沒寫」, 「規格 第三段」 and a bare path are not a 依據' "$OPSX_ROOT/skills/lead/SKILL.md"
+# design D10：規格後接含 / 或 .md 的路徑，或「」括起的段名；grill 與模板寫法一致
+has '(`規格 <path with / or .md>` or `規格「<section>」`)' "$GR"
+has '「規格 <含 / 或 .md 的路徑>」或「規格「<段名>」」' "$OPSX_ROOT/schemas/opsx/templates/grill.md"
 echo ok

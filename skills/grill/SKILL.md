@@ -51,6 +51,7 @@ Read all of these before the first question. A dispatch worktree has no `openspe
 - The parent card, when there is one. A card split out of a bigger one is listed in the parent's `inbox.md` frontmatter as `split_off:` (or `split_into:` on a card split before `split_off` existed); find it with `grep -l '<slug>' <main checkout>/openspec/changes/*/inbox.md` and keep only the hit where the slug is a whole item of the `split_into:` or `split_off:` list (`kb-export` does not match `kb-export-csv`). A sub-change (`openspec/changes/<main>/subs/<sub>/`) names its main change as `parent:` in its own `inbox.md` frontmatter. Read the parent's `explore.md` and `grill.md`. A D the parent card already decided is not asked again; cite it by the parent's slug and D-id where it matters.
 - No parent card: do not look further and do not ask about it.
 - A branch whose basis is a quoted memory or CLAUDE.md rule: re-read the original when you decide it. When the original conflicts with the card's `## 派工指示`, the branch is bucket 3 and gets a gate; do not pick one yourself.
+- Before you 寫每個 D 與選項, the files in the grill row of `../../references/principles/INDEX.md` 固定讀的清單, each in full with Read, once per session.
 - The card's own `grill.md` and `gates.md`, when grill ran on this card before (a gate answer came back, or the pane was relaunched). The Ds already written stay as they are: continue numbering after the last D, and handle only the branches still open in 待決 or waiting on a gate.
 
 ## Reopen 已知 and 不做
@@ -146,6 +147,7 @@ When every branch is either resolved into 已知 or answered, write `openspec/ch
 - D1 <one-sentence decision>
   - 理由：<why this, in the user's terms>
   - 否決：<the alternative> 因為 <reason>
+  - 依據：<principle file name, or 規格 <path or section>>——<one sentence>
 - D2 …
 
 ## 未決
@@ -156,6 +158,7 @@ Rules that keep this file useful downstream:
 
 - **D-ids are permanent.** Propose copies D1…Dn into design.md's Decisions section as-is, and review checks each D against the code by id. Never renumber, never reuse a number for a different decision.
 - **A D is something the user chose.** It comes from an answer to a question you asked, or from a 已知 fact the user confirmed when it changed the picture. Parameters that merely follow from a D (which helper to reuse, the retry count that falls out of a stated time limit) are not new Ds; they go into that D's 理由 line or are left for apply to work out. A grill.md full of Ds the user never saw is a design doc wearing a disguise.
+- **Every D has a 依據 line.** It names a principle file you read (its name in `references/principles/` without `.md`, such as `model-the-domain` or `ponytail`) or the spec it rests on (`規格 <path with / or .md>` or `規格「<section>」`), then one sentence on how it applies. 依據不能只寫「最小改動」: that names no file, and `opsx check` lists such a D.
 - **One decision per D.** If an answer settles two things, write two Ds.
 - **Questions that surface mid-grill are asked the same way.** If answering one branch reveals another real choice (a scope the user's words left open, a term that collides with CONTEXT.md), ask it, one at a time. If you cannot get an answer in this run, it goes back into explore.md's 待決 with the options you would offer, so the next /grill picks it up. It does not become a note at the bottom of grill.md, and it does not become a D by default.
 - **未決 is not a parking lot.** Only things that genuinely need a run to settle, each with its verification plan. If you can settle it now with bucket 1 or 2, do that instead.

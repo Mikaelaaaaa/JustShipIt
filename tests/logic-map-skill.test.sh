@@ -52,9 +52,13 @@ for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 de
   'A ⚠ that matches a D only in part is `沒經過決定`' \
   'An unreachable branch is `程式整理` even when it contradicts a D' \
   'Dn is not a user'"'"'s Dn' \
-  '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決 or 協調者代答' '代答 means the same as 代決'; do
+  '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答, 協調者 … 代決 or 協調者 … 代答' \
+  'or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷' \
+  'A 理由 that has 協調者 and 判斷 anywhere else, such as 協調者判斷不了，使用者選 A, is not the coordinator'; do
   assert_fixed "$k" "$WARN"
 done
+# 理由中間出現「協調者」「判斷」不算協調者判斷（design D17）
+assert_not_fixed '協調者 … 判斷' "$WARN"
 assert_fixed '照 design D：' "$TPL"
 
 # --- ⚠ 先對規格再對 design（logic-map-spec-sort D2、D4、D5、D7）---
@@ -85,7 +89,7 @@ assert_not_fixed 'or an entry covers it only in part: sort it against design.md'
 assert_fixed 'A code that does the opposite of a spec entry is `bug：違反規格 <source>`, not `bug：違反 design Dn`' "$WARN"
 # design 段用同一個「使用者的 Dn」定義；協調者判斷算代決（D10）；自動採用的 D 不是使用者的（D4）
 assert_fixed '`照 design Dn`: the code does what Dn says, and Dn is a user'"'"'s Dn (see Sorting ⚠ marks against the spec).' "$WARN"
-assert_fixed '(協調者代決 or 協調者代答, 協調者判斷, or 協調者 … 代決 or 協調者 … 代答; 代答 means the same as 代決), even when it goes on to say 依據使用者' "$WARN"
+assert_fixed '(代答 means the same as 代決), or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷, even when it goes on to say 依據使用者' "$WARN"
 assert_fixed 'Nor is a Dn with a `自動採用：` line under it, whatever its 理由 line says' "$WARN"
 assert_fixed '`照 design Dn（agent 自定）`: the code does what Dn says, the coordinator did not decide Dn, autopilot did not pick it, and Dn is not a user'"'"'s Dn (see Sorting ⚠ marks against the spec), such as a Dn whose 理由 line names neither the user nor the coordinator, does not say 代答, and has no `自動採用：` line under it.' "$WARN"
 # 理由只寫「代答」、沒寫協調者的 Dn 也標協調者代決（D34）

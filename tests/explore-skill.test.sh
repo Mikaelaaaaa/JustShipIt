@@ -183,7 +183,7 @@ for k in '- 1 讀卡：done' '- 8 待決：待決' '- 9 unslop：done'; do
   has "$k" "$ENDING"
   has "$k" "$TPL"
 done
-# split gate 在每個 repo 由協調者照建議答（specs/opsx-autonomy「agent 規則寫明誰答 gate」）
+# split gate 在每個 repo 交協調者 session 判斷（specs/opsx-autonomy「agent 規則寫明誰答 gate」）
 has 'in every repo' "$SPLIT"
 has 'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' "$SPLIT"
 ! grep -qF 'in other repos the user answers it' "$SK" || fail "explore SKILL.md 不該再寫其他 repo 的 split gate 交人"
@@ -199,7 +199,7 @@ has 'gate 答掉前不建殼' "$CONFIRM"
 has '沒有建議的（有第二張主 change）交使用者' "$CONFIRM"
 ! grep -qF '使用者點頭前' "$WS" || fail "work-split.md 不該再寫使用者點頭前：有建議的拆法 gate 由協調者答"
 has 'gate 答掉前不建殼、不寫 workplan；autopilot 也一樣' "$CONFIRM"
-has '在任何 repo 都由協調者照建議答' "$CONFIRM"
+has '在任何 repo 都交協調者 session 判斷後作答' "$CONFIRM"
 has '例如建議或問題裡提到要人動手、MR 合併、第三級動作、花錢、對外、needs: run' "$CONFIRM"
 has '判斷以 `bin/lib/gaterule.py` 的 `decide()` 為準' "$CONFIRM"
 ! grep -qF '卡住的 gate 除外' "$WS" || fail "work-split.md 例外要寫成舉例、以 decide() 為準，不能再逐條列成完整清單"
@@ -210,8 +210,8 @@ awk '/答成照這個拆法後/{a=NR} /^1\. 原卡就是主 change/{b=NR} END{ex
 # --- board-driven-automation/subs/plan-skill-text specs/work-split「拆法 gate 的答覆決定建不建殼」---
 section "Splitting a big card" > "$FX/split2"
 # docs-lead-reflect-text specs/work-split「拆法段列出第三級」「不答清單不再只有五種」
-grep -F 'one with a single main change the coordinator answers' "$FX/split2" > "$FX/split-coord"
-[ -s "$FX/split-coord" ] || fail "拆法段找不到協調者答拆法 gate 那一句"
+grep -F 'one with a single main change goes to the coordinator session, which judges it' "$FX/split2" > "$FX/split-coord"
+[ -s "$FX/split-coord" ] || fail "拆法段找不到拆法 gate 交協調者判斷那一句"
 has 'carries `needs: run`' "$FX/split-coord"
 has 'deploys, changes CI, touches secrets, spends money or speaks outside the team' "$FX/split-coord"
 for k in 'Once confirmed, in this order' 'answered 不拆: record 不拆 in explore.md, create no shell' 'answered 改拆法 or accepts only part of it: create no shell' 'rewrite the same `## split` gate with the revised split'; do

@@ -160,7 +160,12 @@ workspaces = load_toml(os.path.join(state, "workspaces.toml")).get("repos", {})
 grants = load_toml(os.path.join(state, "grants.toml")).get("repos", {})
 dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
-parked = (load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}).get("_parked", {})
+memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
+parked = memo.get("_parked", {})
+# coordinate 送不到協調者、只發了桌面通知叫人回的鍵（值帶 coordinate.DESKTOP_ONLY 的前綴 "desktop "）
+desktop_only = {k for k, v in memo.get("_notified", {}).items() if str(v).startswith("desktop ")}
+# 其餘的值是協調者經 channel 收下的時間：判斷題的寬限從這裡起算（design D28）
+received = {k: str(v) for k, v in memo.get("_notified", {}).items() if k not in desktop_only}
 
 # 等級跟 opsx priority 同一個計算，一個 repo 算一次（依賴繼承要看整個 repo）。workplan 壞了：那個 repo 的卡都沒有等級
 # workplan 壞了的 repo plans 為 None：進度照沒設 current milestone 算
@@ -210,7 +215,7 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
         agents = None
         errors.append({"source": "herdr", "message": "agent list 讀不懂（要 result.agents）：%s" % e})
 
-FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|answer):\s*(.*)$")
+FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|判斷|answer):\s*(.*)$")
 
 # explore 的 split gate 在 `拆法:`（全形冒號也收）底下每個 PR 寫一行 `- main change`（或 `- 主 change`）；兩行以上要人看拆的理由。
 # 證據、問題這些欄位引用到同樣字樣的行不算
@@ -376,7 +381,7 @@ def waiting_of(card, gates, agent_status):
         base = {"gate_id": g["id"], "question": g.get("問題"), "recommended": g.get("建議"), "items": g["items"], "evidence": g.get("證據"),
                 "risk": g.get("風險"), "default_if_unanswered": g.get("預設"), "confirmed": g.get("已確認"),
                 "needs": "run" if g.get("needs") == "run" else None,
-                "by": "coordinator" if g.get("by") == "coordinator" else None,
+                "by": g.get("by") if g.get("by") in ("coordinator", "user") else None,
                 "waits_on": g.get("waits-on") or None, "mode": card["mode"]}
         gtype = gatetype.normalize(g.get("type", ""))
         if gtype is None:
@@ -425,23 +430,26 @@ def waiting_of(card, gates, agent_status):
                 "default_if_unanswered": "agent 停在那裡", "confirmed": None, "mode": card["mode"]}
     return None
 
-# 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或協調者照建議答，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
+# 全部 open gate 都是「等別張卡合進 main」、交協調者代跑或交協調者判斷，就不用人現在處理（跟 progress_class、coordinate 的 handle_gate 同一條判斷）；
 # 沒有 open gate（MR 可合併、終端機等輸入）一律要人；MR 可合併但有 open gate 時照 gate 判，只有等別張卡的 gate 照舊要人：MR 已經可以合。
-# 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。照建議答的題派沒派出協調者都答，寬限內不算要人。
-# 照建議答的題開過寬限（一個協調週期乘上同時開著的可代答題數）還開著，是協調者答不了（opsx answer 失敗、暫停），要人；opened_at 不合格的分不出多久，當成已過寬限
+# 代跑題只在卡派出去時跳過：沒派出或已停的卡，代跑題沒人會跑。判斷題派沒派出協調者都判斷，寬限內不算要人。
+# 判斷題開過寬限（一個協調週期乘上全看板開著的判斷題數，協調者收下過就從收下時算）還開著，是協調者答不了（不在、暫停、轉給使用者），要人；opened_at 不合格的分不出多久，當成已過寬限
 def needs_human(card, gates, agent_status, top, prs, dispatched, opened):
     open_gates = [g for g in gates if g.get("status", "").strip() == "open"]
     if not open_gates: return True
     ready = bool(card["mr"]) and card["mr"].get("state") == "ready"
     verdicts = [(g, gaterule.decide(waiting_of(card, [g], agent_status))) for g in open_gates]
-    # 協調者每輪只答一題，同時開 n 題時最後一題要等 n 個週期
-    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * sum(1 for _, v in verdicts if v[0] == "answer")
+    judge = ("coordinator", "judge")
+    grace = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES) * judge_total
     for g, verdict in verdicts:
-        if verdict[0] == "coordinator":
+        if verdict == ("coordinator", "run"):
             if not dispatched: return True
             continue
-        if verdict[0] == "answer":
-            at = opened[g["id"]]
+        if verdict == judge:
+            # 已經發桌面通知叫人回，看板要同時列出，不等寬限（design D13）
+            key = "%s/%s/gate/%s" % (card["repo"], card["slug"], g["id"])
+            if key in desktop_only: return True
+            at = received.get(key) or opened[g["id"]]
             # 讀不出開了多久就當成已過寬限，免得協調者沒答掉的題永遠不回到人手上
             if not at or now_dt - datetime.datetime.fromisoformat(at) >= grace: return True
             continue
@@ -519,6 +527,18 @@ for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
 now = os.environ["OPSX_C_NOW"]
 now_dt = datetime.datetime.fromisoformat(now)
+# 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算，子 change 的題也排在同一個佇列（design D24、D33）。
+# 判斷題的處置只看 gate 與派工模式，用不到 agent 狀態；子 change 的模式跟主卡
+judge_total = 0
+for line in read(os.path.join(work, "cards.tsv")).split("\n"):
+    if not line: continue
+    repo_, slug_, dir_, archived_ = line.split("\t")[:4]
+    if archived_ == "true" or human_stopped("%s/%s" % (repo_, slug_)): continue
+    jc = {"mode": mode_of(repo_, slug_), "mcp_card": False}
+    for gd in [dir_] + [os.path.dirname(p) for p in glob.glob(os.path.join(dir_, "subs", "*", "gates.md"))]:
+        for g in gates_in_force(parse_gates(read(os.path.join(gd, "gates.md"))), gd):
+            if g.get("status", "").strip() == "open" and gaterule.decide(waiting_of(jc, [g], None)) == ("coordinator", "judge"):
+                judge_total += 1
 for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if not line: continue
     repo_, slug_, dir_, archived_, stage_, mrfile, no_mr_ = line.split("\t")
@@ -695,7 +715,7 @@ def progress_class(c):
     w = c["waiting"]
     # 協調者推「可以合併」也照 waiting.type，計數器跟事件一致
     if w and w["type"] == "可以合併": return "mergeable"
-    # 跟分區同一條判斷（needs_human 看全部 open gate）：派出去的卡交協調者代跑或照建議答的、停 pane 等的卡還沒合的不算等你
+    # 跟分區同一條判斷（needs_human 看全部 open gate）：派出去的卡交協調者代跑或交協調者判斷的、停 pane 等的卡還沒合的不算等你
     if w and c["section"] == "待處理": return "waiting_on_you"
     # 不在「已完成」的 archive 卡只有沒 MR、只差歸檔的那種
     if c["stage"] in ("review", "pr", "babysit", "archive"): return "testing"
