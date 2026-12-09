@@ -11,6 +11,12 @@ INTAKE="$FX/intake"; awk '/^## 大功能 intake$/{f=1;next} /^## /{f=0} f' "$LEA
 [ -s "$INTAKE" ] || fail "lead skill 沒有 ## 大功能 intake 段"
 has() { grep -qF -- "$2" "$1" || fail "$3 缺：$2"; }
 
+# --- 匯出檔名帶 spec- 前綴，產表只認 spec-*.md（logic-map-spec-sort D22）---
+has "$INTAKE" '檔名 `spec-<章節>.r<rev>.<YYYYMMDD-HHMM>.md`' "intake 匯出檔名"
+! grep -qF '檔名 `<章節>.r<rev>' "$INTAKE" || fail "intake 匯出檔名少了 spec- 前綴"
+! grep -qF 'attachments/<章節>.r<rev>' "$INTAKE" || fail "intake 第 3 步範例附件路徑少了 spec- 前綴（D27）"
+has "$INTAKE" 'attachments/spec-<章節>.r<rev>.<YYYYMMDD-HHMM>.md' "intake 第 3 步範例附件路徑"
+
 # --- Scenario：lead skill 有 intake 段（正例） ---
 for k in '單一需求' '不先開一張大卡' '能獨立上線、要分開審' '`## split` gate'; do has "$INTAKE" "$k" "intake 段"; done
 
@@ -61,6 +67,33 @@ has "$INTAKE" '不綁需求來源的格式' "intake 段"
 # --- Scenario：初始需求寫在殼外、不改 frontmatter（反例） ---
 printf '%s\n' "$S3" | grep -qF '不碰 `openspec/changes/`' || fail "第 3 步要寫明初始需求不寫進 openspec/changes/"
 printf '%s\n' "$S4" | grep -qF '不改 frontmatter' || fail "第 4 步要寫明不改 frontmatter"
+
+# --- Scenario：殼的 frontmatter 標規格位置（logic-map-spec-sort specs/big-feature-intake）---
+for k in '第 1 步有匯出檔時，總說明卡開好、印出的 slug 對上之後' \
+  '每張殼只列它涵蓋的每一個功能的規格檔，再加共用檔' \
+  '殼併進了別的功能的小項時，那個功能的規格檔也列' \
+  '沒有殼認領的單一功能規格檔，列進報告 ①' \
+  '共用檔只認固定清單：檔名以 `spec-appendix`、`spec-shared`、`spec-design-full` 開頭的匯出檔' \
+  '不在清單上、也不是單一功能的匯出檔不算共用檔，不寫進 `spec:`，列進報告 ①' \
+  '總說明卡只列共用檔，不寫整個目錄' \
+  '沒有共用檔時總說明卡不寫 `spec:`，列進報告 ①' \
+  '對不出殼是哪個功能的規格檔時，列進報告 ①' \
+  'frontmatter 的其他行不動' '沒有匯出檔時不寫 `spec:`'; do
+  printf '%s\n' "$S4" | grep -qF -- "$k" || fail "第 4 步缺：$k"
+done
+# 殼不寫整個 attachments 目錄：會比到別的功能的驗收條目（D13）。抽出講殼的那句，裡面的 spec: 範例都要指到檔案
+printf '%s\n' "$S4" | grep -o '每張殼只列[^。]*。' > "$FX/shell-spec"
+[ -s "$FX/shell-spec" ] || fail "第 4 步找不到「每張殼只列…」那句"
+grep -qE 'attachments`' "$FX/shell-spec" && fail "殼那句的 spec: 不能停在整個 attachments 目錄：$(cat "$FX/shell-spec")"
+grep -qF 'attachments/spec-' "$FX/shell-spec" || fail "殼那句要舉一個指到規格檔的例子"
+# 總說明卡也不寫整個目錄，只列共用檔（D32）
+printf '%s\n' "$S4" | grep -qF '`spec: openspec/changes/<總說明卡>/attachments`' && fail "總說明卡的 spec: 不能寫整個 attachments 目錄（D32）"
+# 殼不是只記自己功能的檔：併進來的小項的功能檔也記（D45）
+printf '%s\n' "$S4" | grep -qF '每張殼只列它自己功能的規格檔' && fail "殼要記它涵蓋的每一個功能的規格檔，不只自己功能的（D45）"
+# 共用檔是固定清單，不是舉例（D44）
+printf '%s\n' "$S4" | grep -qF 'appendix、shared 這種共用檔' && fail "共用檔要寫固定清單，不能只舉例（D44）"
+# 加 spec: 是「不改 frontmatter」的唯一例外，寫明了才不會被跳過
+printf '%s\n' "$S4" | grep -qF '這一行是前面「不改 frontmatter」的唯一例外' || fail "第 4 步要寫明 spec: 是不改 frontmatter 的例外"
 
 # --- Scenario：第一批由協調者派（正例） ---
 for k in '第一批' 'opsx dispatch' '--queue'; do printf '%s\n' "$S6" | grep -qF -- "$k" || fail "第 6 步缺：$k"; done

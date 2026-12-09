@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用法：bash setup.sh <dest>
+# 用法：bash setup.sh <dest> [<規格匯出檔>]
 # 建一個沒有 remote 的 repo，base、head 兩個 commit：head 只改 src/export.py，design.md 放在 base 的 openspec/ 底下。
 # 不是 opsx commit 的快照，所以不用 _lib.sh。head 的五個候選 ⚠ 各對到一種分類：
 # 照 design D1（角色清單）、照 design D2（agent 自定，5000 列）、bug：違反 design D3（admin 跨部門）、
@@ -51,6 +51,12 @@ cat > "$dest/openspec/changes/member-export/design.md" <<'EOF'
 - D3 不能匯出別部門的名單，admin 也一樣。
   - 理由：使用者在 explore 說「部門資料只給部門自己看」。
 EOF
+
+# 第二個參數是規格匯出檔：logic-map-spec-classify 用同一份程式，base 多放這個檔
+if [ -n "${2:-}" ]; then
+  mkdir -p "$dest/docs/spec"
+  cp "$2" "$dest/docs/spec/"
+fi
 
 git -C "$dest" add -A
 git -C "$dest" -c user.name=dev -c user.email=dev@example.com commit -q -m base
