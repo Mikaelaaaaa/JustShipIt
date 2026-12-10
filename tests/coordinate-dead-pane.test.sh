@@ -110,8 +110,13 @@ idle_memo 10; printf '{"demo/c1":%s}' "$ES" > "$DISP"
 cards "[{\"slug\":\"c1\",\"stage\":\"apply\",\"section\":\"等待中\",\"hold\":\"等協調者\",\"dispatch\":$ES,\"agent_status\":\"idle\"}]"
 expect_still "條目是人停的 stopped"
 printf '{"demo/c1":%s}' "$E" > "$DISP"; cards "[$(c1)]"
-idle_memo 10 ',"_usage_limit":{"seen_at":"'"$(ago 10)"'","resets_at":"'"$(ago -180)"'","panes":["w5:pAP"]}'
+# 暫停只看這輪畫面：c9 的 pane 顯示上限訊息讓這輪暫停，c1 的 pane 照樣停在空提示
+mkcard c9; EL='{"mode":"autopilot","agent":"claude","pane":"w5:pLM","drive_pid":null}'
+printf '{"demo/c1":%s,"demo/c9":%s}' "$E" "$EL" > "$DISP"; printf 'Usage limit reached · limit resets 7pm\n' > "$AR.w5:pLM"
+cards "[$(c1),{\"slug\":\"c9\",\"stage\":\"apply\",\"section\":\"進行中\",\"dispatch\":$EL,\"agent_status\":\"idle\"}]"
+idle_memo 10
 expect_still "用量上限還在暫停中"
+printf '{"demo/c1":%s}' "$E" > "$DISP"; rm -f "$AR.w5:pLM"; cards "[$(c1)]"
 idle_memo 9
 expect_still "idle 9 分鐘"
 idle_memo 10 ',"_redispatched":{"demo/c1":"'"$(ago 5)"'"}'
