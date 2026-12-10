@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# PreToolUse(Bash)：git commit 時，branch 要對到卡且 tasks.md 有勾才放行；子殼 branch（<主>--<子>）只要求 tasks.md 存在。
+# PreToolUse(Bash)：git commit 時，branch 要對到卡且 tasks.md 有勾，已勾 task 的「測試：」「相關：」檔都有跑在這次內容上的綠紀錄才放行；
+# 子殼 branch（<主>--<子>）不要求勾，改查子殼 tasks.md 每個 task 的檔與子殼自己的紀錄。
 # repo 沒有 workplan.yaml → 不擋（印一行「閘門未啟用」）。對不到 → deny；訊息帶 [no-change] 放行並記 bypass.log。
 # 只看 branch 不看 index（Acmecorp-AI 的 pathspec commit 照用）。要求檔 §8.5。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
@@ -288,14 +289,47 @@ d="$(card_dir)"
 if [ -z "$d" ]; then
   deny "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"
 fi
-case "$(card_slug)" in
+slug="$(card_slug)"
+case "$slug" in
   *--*)
-    # 子殼的 subagent 在 isolation worktree 寫不到主 repo 的 subs/<子>/tasks.md，勾由 session 疊上 PR branch 時做
-    # shortcut: [已評估] 子殼 commit 不檢查有沒有勾，空 commit 也放行, 等有心跳或子殼 status 回報後改成要求 status.json 的 step >= 1
-    [ -f "$d/tasks.md" ] || deny "opsx commit 閘門：${d#"$top"/} 沒有 tasks.md。先 /opsx-workflow:propose 寫出子殼的 tasks.md 再 commit；不屬於 task 的改動加 [no-change]。" ;;
+    # 子殼的 subagent 在 isolation worktree 寫不到主 repo 的 subs/<子>/tasks.md、勾不到，所以每個 task 都查
+    [ -f "$d/tasks.md" ] || deny "opsx commit 閘門：${d#"$top"/} 沒有 tasks.md。先 /opsx-workflow:propose 寫出子殼的 tasks.md 再 commit；不屬於 task 的改動加 [no-change]。"
+    which_tasks=all ;;
   *)
     if [ "$(tasks_done "$d")" -eq 0 ]; then
       deny "opsx commit 閘門：${d#"$top"/} 的 tasks.md 還沒有任何勾（$( [ -f "$d/tasks.md" ] && echo '有 tasks.md 但全未勾' || echo '沒有 tasks.md' )）。先 /opsx-workflow:apply 做完一個 task 並勾起來再 commit；不屬於 task 的改動加 [no-change]。"
-    fi ;;
+    fi
+    which_tasks=checked ;;
 esac
-exit 0
+
+# 測試紀錄：task 的「測試：」「相關：」檔都要有跑在這次要 commit 的內容上的綠紀錄（opsx test-record verdict 判定）
+[ -n "${OPSX_PY:-}" ] || deny "opsx commit 閘門：讀不到 python，沒辦法判定測試紀錄，先擋下。${OPSX_PY_ERR:-}"
+tf_rc=0
+tf_out="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" "$which_tasks" 2>&1)" || tf_rc=$?
+if [ "$tf_rc" = 2 ]; then
+  deny "opsx commit 閘門：${d#"$top"/}/tasks.md 這些 task 的「測試：」沒有列出任何測試檔：
+${tf_out}
+列出測試檔的路徑，或沒有可驗收行為時寫「測試：無 · <原因>」。"
+fi
+[ "$tf_rc" = 0 ] || deny "opsx commit 閘門：讀 ${d#"$top"/}/tasks.md 的測試檔失敗（退出 ${tf_rc}）：${tf_out}"
+[ -n "$tf_out" ] || exit 0
+files=()
+while IFS= read -r f; do files+=("$f"); done <<< "$tf_out"
+v_rc=0
+v_out="$(bash "$OPSX_ROOT/bin/opsx" test-record verdict "$slug" --repo "$(hook_cwd)" "${files[@]}" 2>&1)" || v_rc=$?
+[ "$v_rc" = 0 ] && exit 0
+wt="$(git -C "$(hook_cwd)" rev-parse --show-toplevel)"
+bad=''; runs=''
+while IFS=$'\t' read -r f st why; do
+  case "$st" in red|missing) ;; *) continue ;; esac
+  bad="${bad}- ${f}：${st}（${why}）"$'\n'
+  b="${f##*/}"
+  if [[ "$b" == *.test.sh ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh ${b%.test.sh}"
+  elif [[ "$b" == *.py ]]; then r="pytest $f"
+  else r="pnpm vitest run $f"; fi
+  runs="${runs}- ${r}"$'\n'
+done <<< "$v_out"
+[ -n "$bad" ] || deny "opsx commit 閘門：判定測試紀錄失敗（退出 ${v_rc}）：${v_out}"
+deny "opsx commit 閘門：${d#"$top"/}/tasks.md 的 task 列的測試，沒有跑在這次要 commit 的內容上的綠紀錄（passed≥1、skipped=0、failed=0）：
+${bad}在 worktree 根單獨跑下面的指令（不接管線、不先 cd，hook 才記得到），全綠再 commit：
+${runs}有勾 task 的改動不能用 [no-change]。"

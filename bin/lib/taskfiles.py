@@ -1,0 +1,75 @@
+"""tasks.md 每個 task 的「測試：」「相關：」列出的檔，給 commit 閘門交給 opsx test-record verdict。specs/commit-gate-test-record/spec.md。
+
+用法：$OPSX_PY -I taskfiles.py <tasks.md> checked|all
+    checked 只看已勾的 task（一般卡），all 看每個 task（子殼：子殼的 subagent 勾不到）。
+    每個檔印一行，去重、照出現順序；「測試：」開頭是「無」的那行不算。
+    「測試：」不是「無」開頭卻讀不出任何檔時，每個這種 task 印一行 <task 編號><TAB><那行內容>，退出 2。
+"""
+from __future__ import annotations
+
+import re
+import sys
+
+TASK = re.compile(r"^\s*- \[([ x])\] (\S+)")
+SUB = re.compile(r"^\s+- (測試|相關)：(.*)$")
+# 括號註記可能含分隔符（「（ring0；附註）」），要先拿掉再拆
+NOTE = re.compile(r"（[^）]*）|\([^)]*\)")
+SEP = re.compile(r"[；、，;,]")
+TEST_NAME = re.compile(r"\.test\.|\.spec\.|^test_.*\.py$|_test\.")
+SPACE = re.compile(r"\s")
+NO_FILE = 2
+
+
+def tokens(body: str) -> list:
+    """一行「測試：」或「相關：」的內容拆成檔名；含空白的是指令或說明，不算檔。"""
+    files = []
+    for tok in SEP.split(NOTE.sub("", body).replace("`", "")):
+        tok = tok.strip()
+        if not tok or SPACE.search(tok):
+            continue
+        base = tok.rsplit("/", 1)[-1]
+        if "/" in tok or TEST_NAME.search(base):
+            files.append(tok)
+    return files
+
+
+def collect(lines: list, mode: str) -> tuple:
+    files, bad = [], []
+    task, checked = None, False
+    for line in lines:
+        m = TASK.match(line)
+        if m is not None:
+            task, checked = m.group(2), m.group(1) == "x"
+            continue
+        if line.startswith("#"):
+            task = None
+            continue
+        m = SUB.match(line)
+        if m is None or task is None or (mode == "checked" and not checked):
+            continue
+        kind, body = m.group(1), m.group(2).strip()
+        if kind == "測試" and body.startswith("無"):
+            continue
+        found = tokens(body)
+        if kind == "測試" and not found:
+            bad.append("%s\t%s" % (task, line.strip()))
+        files.extend(f for f in found if f not in files)
+    return files, bad
+
+
+def main(argv: list) -> int:
+    if len(argv) != 3 or argv[2] not in ("checked", "all"):
+        print("usage: taskfiles.py <tasks.md> checked|all", file=sys.stderr)
+        return 64
+    with open(argv[1], encoding="utf-8") as f:
+        files, bad = collect(f.read().splitlines(), argv[2])
+    if bad:
+        print("\n".join(bad))
+        return NO_FILE
+    if files:
+        print("\n".join(files))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
