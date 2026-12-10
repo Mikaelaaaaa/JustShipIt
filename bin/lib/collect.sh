@@ -9,7 +9,8 @@
 #       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
-# 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch, status, agent_status, mr,
+# 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch,
+#        mode（gaterule 看的派工模式，同 waiting.mode：條目的 mode，停掉的取停之前的；卡沒條目時看所屬 feature 的 session 條目；沒派出或已放掉是 null）, status, agent_status, mr,
 #        source, upstream, stale, priority{level, reason, overridden}（已歸檔或算不出來時 null）,
 #        dedup_checked（inbox frontmatter 的判過重複記號，opsx dedup 寫；沒有或空值時 null）,
 #        notes[{at, text}]（inbox.md ## 派工指示，舊的在前）,
@@ -119,10 +120,8 @@ import datetime, glob, json, os, re, sys, tomllib
 sys.path.insert(0, os.environ["OPSX_C_LIB"])
 import chain
 import coordq
+import gatefile
 import gaterule
-import gatetype
-import grantactions
-import mcpgrant
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
@@ -215,35 +214,7 @@ if os.path.exists(agents_path) and not os.environ["OPSX_C_HERDR_ERR"]:
         agents = None
         errors.append({"source": "herdr", "message": "agent list 讀不懂（要 result.agents）：%s" % e})
 
-FIELD = re.compile(r"^(type|needs|by|waits-on|blocks-from|action|status|opened_at|answered_at|問題|建議|選項|證據|風險|預設|已確認|判斷|answer):\s*(.*)$")
-
-# explore 的 split gate 在 `拆法:`（全形冒號也收）底下每個 PR 寫一行 `- main change`（或 `- 主 change`）；兩行以上要人看拆的理由。
-# 證據、問題這些欄位引用到同樣字樣的行不算
-SPLIT_HEAD = re.compile(r"^拆法[:：]")
-SPLIT_MAIN = re.compile(r"^\s*- (main|主) change ")
-# 邏輯表 ⚠ gate 在 `選項:` 底下逐項寫「<題號> … A … | B …」，題號後接空白、.、) 或 、
-OPTION_ITEM = re.compile(r"^\s*[0-9]+[\s.)、]")
-
-def parse_gates(text):
-    gates, cur, key = [], None, None
-    for line in text.split("\n"):
-        if line.startswith("## "):
-            cur = {"id": line[3:].strip(), "main_changes": 0, "items": []}; gates.append(cur); key = None; continue
-        if cur is None: continue
-        m = FIELD.match(line)
-        if m:
-            key = m.group(1); cur[key] = m.group(2).strip()
-            continue
-        if SPLIT_HEAD.match(line):
-            key = "拆法"
-            continue
-        if key == "拆法" and SPLIT_MAIN.match(line):
-            cur["main_changes"] += 1
-        elif key == "選項" and OPTION_ITEM.match(line):
-            cur["items"].append(line.strip())
-        if key in ("已確認", "證據", "問題") and line.strip():
-            cur[key] = (cur[key] + "\n" + line.strip()).strip()
-    return gates
+parse_gates, gates_in_force = gatefile.parse_gates, gatefile.gates_in_force
 
 OPENED_AT_SLACK = datetime.timedelta(seconds=60)   # 同一秒寫入與時鐘誤差
 
@@ -370,51 +341,10 @@ def merge_blockers(card, agent_status):
 # MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表舊了、格式不對、全套沒過）時才是要人看 report
 REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.STALE_MAP, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
 
-# 跟 stage.sh 的 st_gates_file_count 同一條：blocks-from: apply 的 gate 在卡還沒有 tasks.md 時不算等人
-def gates_in_force(gates, d):
-    if os.path.exists(os.path.join(d, "tasks.md")): return gates
-    return [g for g in gates if g.get("blocks-from") != "apply"]
-
 def waiting_of(card, gates, agent_status):
     for g in gates:
         if g.get("status", "").strip() != "open": continue
-        base = {"gate_id": g["id"], "question": g.get("問題"), "recommended": g.get("建議"), "items": g["items"], "evidence": g.get("證據"),
-                "risk": g.get("風險"), "default_if_unanswered": g.get("預設"), "confirmed": g.get("已確認"),
-                "needs": "run" if g.get("needs") == "run" else None,
-                "by": g.get("by") if g.get("by") in ("coordinator", "user") else None,
-                "waits_on": g.get("waits-on") or None, "mode": card["mode"]}
-        gtype = gatetype.normalize(g.get("type", ""))
-        if gtype is None:
-            return {"type": "type 不明", "action": None, "options": [], **base}
-        if gtype == gatetype.APPROVAL:
-            # action 不在閘門會查的動作內（含 merge、沒寫）時 answer --grant 一定失敗，授權選項就不要給；
-            # MCP 工具名清單只有卡層與 repo 層（mcpgrant），不合格的只留拒絕
-            action_error = None
-            try:
-                mcp = mcpgrant.parse(g.get("action") or "")
-            except ValueError as e:
-                mcp = None
-                action_error = "「%s」不是完整的 MCP 工具名 mcp__<server>__<tool>，只能拒絕；請 agent 改寫 action" % e.args[0]
-            if g.get("action") in grantactions.ACTIONS:
-                opts = ["這次", "這張卡", "這個 repo 永遠", "拒絕"]
-            elif mcp and not card["mcp_card"]:
-                opts = ["這個 repo 永遠", "拒絕"]
-            elif mcp:
-                opts = ["這張卡", "這個 repo 永遠", "拒絕"]
-            else:
-                opts = ["拒絕"]
-            return {"type": "等待授權", "action": g.get("action"), "action_error": action_error, "options": opts, **base}
-        opts = [o.strip() for o in (g.get("選項") or "").split("|") if o.strip()]
-        # 兩張以上主 change 的拆法要人看理由：explore 忘了刪的 (Recommended) 或建議都不算建議
-        many_mains = g["id"] == gaterule.SPLIT_GATE and g["main_changes"] >= 2
-        rec = None if many_mains else base["recommended"]
-        cleaned = []
-        for o in opts:
-            if "(Recommended)" in o:
-                o = o.replace("(Recommended)", "").strip()
-                if not many_mains: rec = rec or o
-            cleaned.append(o)
-        return {"type": "等待決定", "action": None, "options": cleaned, **{**base, "recommended": rec}}
+        return gatefile.waiting(g, card["mode"], card["mcp_card"])
     blockers = merge_blockers(card, agent_status) if card["mr"] else None
     if blockers == []:
         return {"type": "可以合併", "action": "merge", "gate_id": None, "needs": None, "options": ["合併"], "question": "MR 五條件全綠", "recommended": "合併",
@@ -587,7 +517,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         "stage": c["stage"], "section": section, "hold": hold, "archived": c["archived"],
         "since": frontmatter(inbox, "found") or (re.search(r"^created:\s*(\S+)", read(os.path.join(d, ".openspec.yaml")), re.M) or [None, None])[1],
         "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-        "dispatch": disp, "status": status, "last_moved_at": last_moved_of(status_at_of(status, status_path), stopped, answered),
+        "dispatch": disp, "mode": c["mode"], "status": status, "last_moved_at": last_moved_of(status_at_of(status, status_path), stopped, answered),
         "agent_status": agent_status, "mr": c["mr"],
         "grants_repo": grants.get(c["repo"]), "path": d,
         "source": frontmatter(inbox, "source"), "upstream": frontmatter(inbox, "upstream"), "stale": frontmatter(inbox, "stale") == "true",

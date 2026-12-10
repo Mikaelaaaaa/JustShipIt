@@ -16,8 +16,11 @@ base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派",
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None, "last_moved_at": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
-# 跟 collect 一樣，waiting 帶卡的派工模式
+# 跟 collect 一樣，卡與 waiting 都帶卡的派工模式
 for c in out:
+    # 測試只寫 pane 的派工條目沒有 mode，卡的 mode 給 None
+    if "mode" not in c:
+        c["mode"] = c["dispatch"].get("mode") if c["dispatch"] else None
     if c["waiting"] is not None and "mode" not in c["waiting"]:
         c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
 print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": []}, ensure_ascii=False))

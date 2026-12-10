@@ -31,6 +31,7 @@ import priority  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 import submit  # noqa: E402
+import todo  # noqa: E402
 import workplanwrite  # noqa: E402
 
 # 討論卡：派工指示有一條含這句。開卡端寫的是「做到 propose 完成就停（留在待指派），不要 apply」，檔裡只放前半句，括號裡改了也認得
@@ -670,6 +671,11 @@ class Round:
             self.log("?? 待處理變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
             return
         self.memo["_todo"] = now
+
+    def log_coordinator_todo(self, data):
+        """協調者待辦每輪從本輪的看板資料重算（todo.items），一件記一行；不另跑 collect。"""
+        for label, gate, kind, _ in todo.items(data):
+            self.log("todo %s %s %s" % (label, gate, kind))
 
     def forget_waiting(self, c, live):
         """卡沒在等人了：清掉它 gate 與 blocked 的通知紀錄，同一個 pane 之後再卡、或 gate id 被重用時才會再通知。
@@ -2523,6 +2529,7 @@ def one_round(state, dry):
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
     r.ensure_pane_watch()
     r.remember_coordinator()
+    r.log_coordinator_todo(data)
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
