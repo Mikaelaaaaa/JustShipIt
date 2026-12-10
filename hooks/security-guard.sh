@@ -225,9 +225,33 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   ALIAS_DEFAULT=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the git alias. Make sure perl works."
   ALIAS_KEEP=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the git alias. Make sure perl works."
   NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}"$'\n'"${ALIAS_DEFAULT}"$'\n'"${ALIAS_KEEP}"
-  # 同一段 push 內，refspec 目標是 main / master 才算；分支名只含 main 片段、push 以外的 main 字樣不算（hooks/opsx-grant-gate.sh 同一條）
+  # The checks above read config with git config, which never sees a -c or --config-env value given to this one command,
+  # so any of them between git and push is denied, whatever the key.
+  if printf '%s\n%s\n' "$SKELETON" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space:]]|--config-env([[:space:]=]|\$))([^;&|]*[[:space:]])?(${PUSH_WORDS})([[:space:]]|\$)"; then
+    deny "git push: a one-off -c or --config-env setting is not seen by the checks, which read the repo config before the command runs, and it can change where the push goes. Write the setting into the repo config (git config <key> <value>) as its own command, then run git push on its own."
+  fi
+  # The hook reads the push arguments before the shell expands them, and @{…} is resolved by git as it runs. The raw
+  # command is read, because the skeleton blanks quoted text; only the arguments of the same push segment count.
+  if printf '%s\n%s\n' "$COMMAND" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*([\$\`]|@\\{)"; then
+    deny "git push: the arguments use \$, a backquote or @{…} (a variable, command substitution or a ref git resolves as it runs), so the destination is only known once the command runs. Write the remote and the branch name literally."
+  fi
+  # A wildcard destination can map main onto the remote's main; only refs/tags/ cannot carry a branch. Without a colon the
+  # destination is the source. The same rule as remote.<r>.push in deny_config_push_target.
+  while IFS= read -r seg; do
+    read -r -a words <<< "$seg"
+    for w in "${words[@]}"; do
+      [[ "$w" != -* ]] || continue
+      dst="${w#+}"
+      dst="${dst##*:}"
+      if [[ "$dst" == *'*'* && "$dst" != refs/tags/* ]]; then
+        deny "git push: the refspec $w has a wildcard destination, which can send main/master along with other branches. Name the branch to push."
+      fi
+    done
+  done < <(printf '%s\n' "$NORM" | grep -oE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*" || true)
+  # 同一段 push 內，refspec 目標是 main / master（或 git 會補成 refs/heads/main 的 heads/main）才算；分支名只含 main 片段、
+  # push 以外的 main 字樣不算。擋直推 main 以 security-guard 為準：hooks/opsx-grant-gate.sh 的 push_main 只用來分授權等級，認得的寫法比這裡少。
   # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
-  push_main="${GIT_PRE}(${PUSH_WORDS})"'\b[^;&|]*[[:space:]:+"'"'"'](refs/heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'
+  push_main="${GIT_PRE}(${PUSH_WORDS})"'\b[^;&|]*[[:space:]:+"'"'"'](refs/heads/|heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'
   if printf '%s\n' "$NORM" | grep -qE "$push_main"; then
     deny "Do not push directly to main/master. Create a feature branch and open a PR."
   fi

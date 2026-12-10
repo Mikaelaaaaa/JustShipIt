@@ -325,7 +325,8 @@ if [ "$tool" = "Bash" ]; then
   fi
   printf '%s' "$l3n" | grep -qE "${push_args}--(receive-pack|exec)(=|[[:space:]]|\$)" && level3 "push 帶會執行程式的參數"
   printf '%s' "$l3n" | grep -qE "${push_args}--all([[:space:]]|\$)" && level3 "push --all"
-  # 同一段 push 內，refspec 目標是 main / master 才算；分支名只含 main 片段、push 以外的 main 字樣不算（hooks/security-guard.sh 同一條）
+  # 同一段 push 內，refspec 目標是 main / master 才算；分支名只含 main 片段、push 以外的 main 字樣不算。這裡只用來分授權等級，
+  # 擋直推 main 以 security-guard 為準（hooks/security-guard.sh 的 push_main 另外認 heads/main 簡寫與其他藏住目的地的寫法）
   push_main="${GIT_PUSH}\\b[^;&|]*[[:space:]:+\"']"'(refs/heads/)?(main|master)([^A-Za-z0-9._/:-]|$)'
   printf '%s' "$l3n" | grep -qE "$push_main" && level3 "push main"
   # 帶程式的 ssh 指令（GIT_SSH_COMMAND、core.sshCommand）讓 push 去執行任意程式：push 授權蓋不掉
