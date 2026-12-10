@@ -1642,7 +1642,7 @@ assert_eq "$(count '^opsx dispatch')" 0 "畫面仍顯示訊息不派：$(cat "$O
 assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 0 "畫面仍顯示訊息不送恢復通知"
 printf 'ok\n' > "$AR"
 
-# 記過訊息的 pane 這輪畫面讀不到：算沒顯示訊息，照樣恢復（gate review-r1-unread-pane）
+# 記過訊息的 pane 這輪畫面讀不到：算沒顯示訊息，暫停解除
 printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w1:p1"]}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
 OPSX_TEST_AGENT_READ_FAIL=1 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "讀不到畫面照樣恢復派卡：$(cat "$OPSX_FAKE_LOG")"

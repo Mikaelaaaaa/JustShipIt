@@ -117,6 +117,12 @@ cards "[$(c1),{\"slug\":\"q1\"}]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(memo_get _usage_limit seen_at)" "" "停住訊息在後不記暫停：$(cat "$MEMO")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "停住訊息在後照常派卡：$(cat "$LOG")"
+# 暫停中唯一記過訊息的 pane 按了 esc：畫面沒有算數的上限訊息就恢復，記下的時刻還沒到照樣派
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 10)" "$(ago -180)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "esc 後恢復派卡：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "esc 後送一次恢復通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "esc 後恢復清掉暫停紀錄：$(cat "$MEMO")"
 
 # --- 送了繼續的 pane 這輪照佔名額：上限 1，c1 被叫醒，q1 不派（specs/dispatch-concurrency「名額滿了協調者不派新卡」） ---
 rm -f "$MEMO"; printf '%s\n' "$STOP" > "$AR"; printf '1\n' > "$OPSX_STATE_DIR/max-working"
