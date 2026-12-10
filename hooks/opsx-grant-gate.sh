@@ -259,6 +259,36 @@ is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo
   case "$(repo_rel "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) return 0 ;; esac
   return 1
 }
+is_ci_path() { # <路徑>：Edit／Write 與 Bash 寫檔共用；APFS 預設不分大小寫
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in .gitlab-ci.yml|*/.gitlab-ci.yml|.github/workflows/*|*/.github/workflows/*) return 0 ;; esac
+  return 1
+}
+
+RE_CI_PATH='\.gitlab-ci\.yml|\.github/workflows'
+# 唯讀、不寫檔的命令字；提到 CI 路徑的段只有這些（與下面的 git 唯讀子命令）放行
+RE_CI_READERS='^(cat|head|tail|less|more|grep|egrep|fgrep|rg|awk|sed|ls|wc|diff|file|stat|jq|yq)$'
+RE_CI_GIT_READ='^[[:space:]]*git[[:space:]]+(log|show|diff|ls-files|status|blame|grep)([[:space:]]|$)'
+# 提到 CI 路徑的每一段：寫檔目標是 CI 檔、命令不在唯讀清單、或 CI 路徑藏在骨架讀不到的引號裡，就是第三級
+ci_write_check() {
+  local sk_ci seg out kind t
+  sk_ci="$(cmd_skeleton "$cmd")"
+  printf '%s' "$sk_ci" | grep -qiE "$RE_CI_PATH" || level3 "改 CI / secrets（CI 路徑在讀不出來的引號裡，分不出是不是寫 CI）"
+  while IFS= read -r seg; do
+    printf '%s' "$seg" | grep -qiE "$RE_CI_PATH" || continue
+    out="$(printf '%s' "$seg" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" segment)" || level3 "改 CI / secrets（讀不懂提到 CI 檔的指令）"
+    kind="$(printf '%s\n' "$out" | head -n 1)"
+    while IFS= read -r t; do
+      [ -n "$t" ] || continue
+      case "$t" in *\"*|*\'*) level3 "改 CI / secrets（提到 CI 檔、寫檔目標讀不出來：${t}）" ;; esac
+      is_ci_path "$t" && level3 "改 CI / secrets（Bash 寫 ${t}）"
+    done < <(printf '%s\n' "$out" | tail -n +2)
+    [ "$kind" = writer ] && continue
+    [[ $kind =~ $RE_CI_READERS ]] && continue
+    printf '%s' "$seg" | grep -qE "$RE_CI_GIT_READ" && continue
+    level3 "改 CI / secrets（${kind:-?} 碰 CI 檔）"
+  done < <(printf '%s' "$sk_ci" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)
+  return 0
+}
 
 # Bash 指令的寫檔目標（cmdsegments.py writes）套用 Edit / Write 同一套 env 與 test-path 判斷。
 # 目錄讀不出來（含變數、命令替換、萬用字元、~、..）而檔名是 env 或測試檔時 deny；檔名本身讀不出來的不管。
@@ -335,7 +365,9 @@ if [ "$tool" = "Bash" ]; then
   fi
   printf '%s' "$l3" | grep -qiE '(^|\s|/)deploy(\.sh)?(\s|$)' && level3 "deploy"
   printf '%s' "$l3" | grep -qiE 'drop\s+(table|database|schema)|truncate\s+table|db:reset' && level3 "刪資料"
-  printf '%s' "$l3" | grep -qiE 'sops\s+(-e|--encrypt|edit)|\.gitlab-ci\.yml|\.github/workflows' && level3 "改 CI / secrets"
+  printf '%s' "$l3" | grep -qiE 'sops\s+(-e|--encrypt|edit)' && level3 "改 CI / secrets"
+  # CI 檔只看寫檔目標：只讀或只在參數裡提到 CI 路徑的指令不算改 CI
+  printf '%s' "$l3" | grep -qiE "$RE_CI_PATH" && ci_write_check
   # 權限檔不放 rm：派工的 session（OPSX_CARD 的卡是 autopilot／drive，subagent 繼承這個 env）送出形狀嚴格的普通 rm 才在這裡明說放行。
   # 單行、只有 rm 一段、旗標只有 -v／-i、參數只含一般路徑字元且不以 - 開頭；其他寫法不出聲，交給 dontAsk 拒
   RE_PLAIN_RM='^rm( -[vi]+)*( [A-Za-z0-9._/@+=,:][A-Za-z0-9._/@+=,:-]*)+$'
@@ -366,7 +398,7 @@ if [ "$tool" = "Bash" ]; then
   printf '%s' "$sk" | grep -qE "$RE_REBASE" && level2 rebase "git rebase"
   printf '%s' "$sk_url" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$sk_url" | grep -qE "$RE_LOCAL" && level2 external "呼叫外部 API"
   # 寫檔目標：Edit / Write 查的 env 與 test-path，改用 Bash 寫（重導向、tee、cp、mv、git mv）也一樣要查。先用骨架裡有沒有這些字眼擋掉大多數指令，不白起 python
-  if printf '%s' "$sk" | grep -qE '>|tee|(cp|mv)[[:space:]]'; then bash_write_checks; fi
+  if printf '%s' "$sk" | grep -qE '>|tee|(cp|mv|sed)[[:space:]]'; then bash_write_checks; fi
   # 一段有授權不能替整串放行：串起來的指令每一段都要有授權、屬於不用授權的小指令、或在 dispatch 給這個 agent 的 settings allow 裡
   if [ "$GRANTED" = 1 ]; then
     [ "$MERGE_GATED" = 1 ] && allow
@@ -382,9 +414,7 @@ fi
 if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ]; then
   [ -n "$file" ] || exit 0
   shopt -s nocasematch   # APFS 預設不分大小寫：.Env 與 .env 是同一個檔
-  case "$file" in
-    *.gitlab-ci.yml|*/.github/workflows/*) level3 "改 CI / secrets（${file}）" ;;
-  esac
+  is_ci_path "$file" && level3 "改 CI / secrets（${file}）"
   is_secrets_path "$file" && level3 "改 CI / secrets（${file}）"
   case "$file" in
     *.env.example) exit 0 ;;

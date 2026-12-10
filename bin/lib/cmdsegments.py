@@ -3,9 +3,9 @@
     cmdsegments.py split    stdin 一條骨架，每一段印一行。段以 &&、||、;、|、&、換行與子 shell 括號分隔；
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
-    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
+    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數，sed -i 改寫的檔；
                             命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。
-    cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
+    cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv、sed -i 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
                             --git-dir、生效的 git 環境變數（逗號分隔）、會不會從 work tree 收改動（commit 帶 -a、路徑等印 1，其餘空字串）、
@@ -34,7 +34,7 @@
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
-shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
+shortcut: 只認 >、>>、tee、cp、mv、git mv、sed -i 的目的地；install、ln、rsync、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
 """
 from __future__ import annotations
 
@@ -56,6 +56,8 @@ PLACEHOLDER = "\0"
 SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time")
+SED_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place(=.*)?")
+SED_SCRIPT_FLAGS = ("-e", "-f", "--expression", "--file")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path")
 GIT_TARGETED = ("push", "commit")
@@ -185,6 +187,20 @@ def positional(tokens: list[str]) -> list[str]:
     return [t for t in tokens if not t.startswith("-")]
 
 
+def sed_files(tokens: list[str]) -> list[str]:
+    """sed -i 改寫的檔：-e／-f 帶的值是腳本，沒有 -e／-f 時第一個參數是腳本，其餘都是檔。"""
+    files, scripted, skip = [], False, False
+    for t in tokens:
+        if skip:
+            skip = False
+            continue
+        if t in SED_SCRIPT_FLAGS:
+            scripted, skip = True, True
+        elif not t.startswith("-"):
+            files.append(t)
+    return files if scripted else files[1:]
+
+
 def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
     """git 之後略過全域選項（-C、-c 等帶一個值），回 (子命令, 子命令之後的 token)。"""
     i = 1
@@ -276,7 +292,7 @@ def command_tokens(segment: str) -> list[str]:
 
 
 def segment_command(segment: str) -> tuple[str, list[str]]:
-    """回 (命令種類, 寫檔目標們)。cp、mv、tee、git mv 的種類是 writer，其餘是命令字的 basename，空段是空字串。
+    """回 (命令種類, 寫檔目標們)。cp、mv、tee、git mv、sed -i 的種類是 writer，其餘是命令字的 basename，空段是空字串。
     留在目標裡的 "" 代表骨架拿掉了一塊，呼叫者看到引號就知道這個路徑讀不全。"""
     targets = [m.group(1) or m.group(2) for m in REDIRECT.finditer(segment)]
     tokens = command_tokens(segment)
@@ -288,6 +304,8 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
     if word in ("cp", "mv"):
         args = positional(tokens[1:])
         return "writer", targets + (args[-1:] if len(args) >= 2 else [])
+    if word == "sed" and any(SED_IN_PLACE.fullmatch(t) for t in tokens[1:]):
+        return "writer", targets + sed_files(tokens[1:])
     if word == "git":
         sub, rest = git_subcommand_args(tokens)
         args = positional(rest)
