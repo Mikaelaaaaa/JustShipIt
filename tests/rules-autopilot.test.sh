@@ -37,6 +37,8 @@ has "$r" '跑一次'
 has "$r" 'push'
 has "$r" 'ring3'
 has "$r" '重開 pane'
+# 白名單形狀由 coordinate 跑，其他照舊由協調者 session 跑（coordinate-runs-mechanical-gates）
+has "$r" '建議是 pnpm vitest run <檔…>、pnpm exec vitest run <檔…>、pnpm exec tsc --noEmit [-p <路徑>]、pnpm typecheck:budget 的由 coordinate 自己跑、照實貼回，其他由協調者 session 跑'
 BY="$(printf '%s' "$r" | tr '；' '\n' | grep -F 'by: coordinator')"
 case "$BY" in *代答*) fail "寫 by: coordinator 的那句不該說代答：$BY" ;; esac
 # 開 decision gate 前先讀已定規則，規則推不出照舊開 gate；approval gate 是授權，規則不代給（board-column-owners settled-rules-list、D19）

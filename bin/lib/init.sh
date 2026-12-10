@@ -270,9 +270,14 @@ init_check() {
 install_launch_jobs() { # <state> <bindir>
   local state="$1" bindir="$2" lc="${OPSX_LAUNCHCTL:-launchctl}"
   if ! command -v "$lc" >/dev/null 2>&1; then say "init --global: 沒有 launchctl（不是 macOS），每日同步與 coordinate 略過，要跑就手動 opsx sync / opsx coordinate"; return; fi
-  local path d
+  local path d tool tooldirs=()
   path="$bindir:/opt/homebrew/bin"
-  for d in "$(dirname "$(cat "$state/python")")" "$(dirname "$(command -v openspec 2>/dev/null || echo /usr/bin/x)")" /usr/local/bin /usr/bin /bin; do
+  # coordinate 代跑白名單指令要 nvm 的 node 與 pnpm（跟 node 同目錄）；claude 也記進來
+  for tool in node claude; do
+    if d="$(command -v "$tool")"; then tooldirs+=("$(dirname "$d")")
+    else say "init --global: PATH 上找不到 ${tool}，coordinate 的 launchd PATH 沒帶它的目錄；裝好後重跑 opsx init --global"; fi
+  done
+  for d in "$(dirname "$(cat "$state/python")")" "$(dirname "$(command -v openspec 2>/dev/null || echo /usr/bin/x)")" ${tooldirs[@]+"${tooldirs[@]}"} /usr/local/bin /usr/bin /bin; do
     case ":$path:" in *":$d:"*) ;; *) path="$path:$d" ;; esac
   done
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.sync sync 每日同步 "每天 09:00" \

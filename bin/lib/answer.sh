@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
-# --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by（lead 職責 2）。
+# --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
 # 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。

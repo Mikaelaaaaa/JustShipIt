@@ -709,6 +709,26 @@ for wj in '"type":"等待決定","action":null,"gate_id":"gc1","question":"跑�
   assert_grep '^notification show \[demo/a1\] gate gc[12] 要協調者代跑' "$OPSX_FAKE_LOG"
   assert_eq "$(count '^notification show')" 1 "代跑題通知一次：$(cat "$OPSX_FAKE_LOG")"
 done
+# 白名單形狀的代跑題由 coordinate 在卡的 worktree 跑、跑完作答；不在白名單的照舊不答（coordinate-runs-mechanical-gates）
+mkdir -p "$FX/wt-a1" "$FX/pnpmbin"
+printf '#!/usr/bin/env bash\necho "Tests  1 passed (1)"\n' > "$FX/pnpmbin/pnpm"; chmod +x "$FX/pnpmbin/pnpm"
+printf '{"demo/a1":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$FX/wt-a1" > "$DISP"
+# run_gate_a1 <gate id> <建議>
+run_gate_a1() {
+  printf '## %s\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: %s\n' "$1" "$2" > "$R/openspec/changes/a1/gates.md"
+  cards '[{"slug":"a1","section":"進行中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","action":null,"gate_id":"'"$1"'","question":"跑一下","recommended":"'"$2"'","needs":"run","by":"coordinator","options":[]}}]'
+  PATH="$FX/pnpmbin:$PATH" OPSX_TEST_REAL="answer vitest-queue" round || fail "$1 rc: $(cat "$FX/out")"
+}
+run_gate_a1 gw "pnpm vitest run a.test.ts"
+n=0; until grep -q '^opsx answer a1 --gate gw ' "$OPSX_FAKE_LOG" || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "$(count '^opsx answer a1 --gate gw ')" 1 "白名單代跑題跑完作答一次：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^opsx answer a1 --gate gw --repo .* -- 協調者代跑：pnpm vitest run a.test.ts → exit 0' "$OPSX_FAKE_LOG"
+assert_eq "$(count '^notification show')" 0 "白名單代跑題不通知：$(cat "$OPSX_FAKE_LOG")"
+run_gate_a1 g9 "git push gitlab HEAD"
+sleep 0.5
+assert_eq "$(count '^opsx answer')" 0 "不在白名單的代跑題不作答：$(cat "$OPSX_FAKE_LOG")"
+assert_grep ' -- demo/a1 gate g9 交協調者代跑' "$LOG"
+rm -f "$DISP" "$R/openspec/changes/a1/gates.md"
 
 # --- 答 gate：drive 與 Stop hook 寫的卡住 gate 只通知，不把「建議」或選項送進 pane ---
 for gid in "drive-review-1" "卡在接 /apply #1" "卡在接 /review"; do

@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ import drivepid  # noqa: E402
 import gaterule  # noqa: E402
 import jsonfile  # noqa: E402
 import late  # noqa: E402
+import mechrun  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
 import runtime  # noqa: E402
@@ -673,9 +675,34 @@ class Round:
         self.memo["_todo"] = now
 
     def log_coordinator_todo(self, data):
-        """協調者待辦每輪從本輪的看板資料重算（todo.items），一件記一行；不另跑 collect。"""
-        for label, gate, kind, _ in todo.items(data):
+        """協調者待辦每輪從本輪的看板資料重算（todo.items），一件記一行；不另跑 collect。回這輪的待辦。"""
+        items = todo.items(data)
+        for label, gate, kind, _ in items:
             self.log("todo %s %s %s" % (label, gate, kind))
+        return items
+
+    def run_mechanical(self, items, repo_paths):
+        """建議符合白名單形狀（mechrun.command）的 run 待辦，在 dispatch.json 記的卡的 worktree 背景跑，跑完由子程序作答。
+        這輪不等；同一個 gate 已有子程序在跑就不再起。"""
+        for label, gate, kind, rec in items:
+            argv = mechrun.command(rec) if kind == "run" else None
+            if argv is None:
+                continue
+            repo, slug = label.split("/")[:2]
+            key, sub = "%s/%s" % (repo, slug), label[len(repo) + len(slug) + 2:]
+            entry = self.dispatch_file.get(key)
+            if not entry or entry.get("mode") == "stopped":
+                continue
+            wt, cmd = entry.get("worktree"), shlex.join(argv)
+            if not wt or not os.path.isdir(wt):
+                self.log("?? %s gate %s 的卡沒有 worktree 可跑（dispatch.json 記 %s），不代跑：%s" % (label, gate, wt, cmd))
+                continue
+            if self.dry:
+                self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
+            elif mechrun.start(self.state, repo_paths[repo], slug, sub, gate, wt, label, cmd):
+                self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
+            else:
+                self.log("-- 代跑 %s %s 還在跑，不重起" % (label, gate))
 
     def forget_waiting(self, c, live):
         """卡沒在等人了：清掉它 gate 與 blocked 的通知紀錄，同一個 pane 之後再卡、或 gate id 被重用時才會再通知。
@@ -999,8 +1026,12 @@ class Round:
         self.gate_human(c, w, verdict)
 
     def gate_human(self, c, w, verdict):
-        """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。"""
+        """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。
+        白名單形狀的代跑題由 run_mechanical 跑、子程序作答，不通知任何人。"""
         q = w.get("question") or ""
+        if verdict == ("coordinator", "run") and mechrun.command(w.get("recommended")) is not None:
+            self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
+            return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
         line, why = GATE_HUMAN["coordinator-" + verdict[1] if verdict[0] == "coordinator" else verdict[1]]
         self.log(line % {"key": card_key(c), "gate": w["gate_id"], "q100": q[:100], "q120": q[:120], "pick60": pick[:60],
@@ -2529,8 +2560,8 @@ def one_round(state, dry):
     r.log("== coordinator 開始" + ("（dry）" if r.dry else ""))
     r.ensure_pane_watch()
     r.remember_coordinator()
-    r.log_coordinator_todo(data)
     repo_paths = data["repo_paths"]
+    r.run_mechanical(r.log_coordinator_todo(data), repo_paths)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
     r.close_gone_released()

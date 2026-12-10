@@ -149,6 +149,12 @@ MR17="$(printf '%s\n' "$DUTIES" | grep -F '17. **Mergeable report.**')"
 case "$MR17" in *'Never set auto-merge on your own'*) ;; *) fail "職責 17 要寫協調者不自己發起設 auto-merge：$MR17" ;; esac
 FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Judge the decision gates')"
 case "$FG" in *'`by: coordinator`'*) ;; *) fail "duty 2 開頭要寫明代跑結果是例外：$FG" ;; esac
+# 白名單形狀的 run gate 由 coordinate 自己跑、照實作答，協調者不跑；其他照舊由協調者 session 跑（coordinate-runs-mechanical-gates）
+case "$FG" in *'answers no gate itself, except a run gate whose 建議 has a whitelisted shape'*) ;; *) fail "duty 2 開頭要寫 coordinate 只答白名單 run gate：$FG" ;; esac
+for s in '`pnpm vitest run <files…>`' '`pnpm exec vitest run <files…>`' '`pnpm exec tsc --noEmit [-p <path>]`' '`pnpm typecheck:budget`' \
+  'coordinate runs and answers it itself' 'green or red, so do not run it' 'Any other gate with both `needs: run` and `by: coordinator` is yours to run'; do
+  case "$RUN" in *"$s"*) ;; *) fail "代跑段缺白名單例外：$s" ;; esac
+done
 # 跳卡回來後重讀 open gate：只問能進跳卡的（不是 needs: run、不是 waits-on），子 change 的 gate 也讀、用 --sub 回
 RR="$(printf '%s\n' "$ASK" | grep -F 'status: open')"
 for s in 'needs: run' 'waits-on' 'subs/' '--sub'; do

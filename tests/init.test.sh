@@ -684,6 +684,42 @@ assert_grep "^bootout gui/$(id -u)/com.opsx.sync\$" "$OPSX_FAKE_LOG"; assert_gre
 outn="$(OPSX_LAUNCHCTL="$FX/no-such-launchctl" opsx init --global 2>&1)"; assert_eq "$?" 0 "no launchctl rc: $outn"
 case "$outn" in *略過*) ;; *) fail "沒有 launchctl 要說略過：$outn" ;; esac
 
+# path_without <指令名> <替身目錄>：印 PATH，含那支指令的目錄換成替身目錄（symlink 原目錄裡除了它的每個檔），同目錄的其他指令照樣找得到
+path_without() {
+  python3 -I - "$PATH" "$2" "$1" <<'PY'
+import os, sys
+path, base, name = sys.argv[1], sys.argv[2], sys.argv[3]
+dirs = []
+for i, d in enumerate(path.split(":")):
+    if not os.access(os.path.join(d, name), os.X_OK):
+        dirs.append(d)
+        continue
+    stand_in = os.path.join(base, str(i))
+    os.makedirs(stand_in)
+    for f in os.listdir(d):
+        if f != name:
+            os.symlink(os.path.join(d, f), os.path.join(stand_in, f))
+    dirs.append(stand_in)
+print(":".join(dirs))
+PY
+}
+# --- coordinate 的 launchd PATH 帶上 init 當下 node 與 claude 的目錄（coordinate 代跑 pnpm 要 node；coordinate-runs-mechanical-gates）---
+mkdir -p "$FX/fake/nvm/bin" "$FX/fake/local/bin"
+printf '#!/usr/bin/env bash\n' > "$FX/fake/nvm/bin/node"; printf '#!/usr/bin/env bash\n' > "$FX/fake/local/bin/claude"
+chmod +x "$FX/fake/nvm/bin/node" "$FX/fake/local/bin/claude"
+outp="$(PATH="$FX/fake/nvm/bin:$FX/fake/local/bin:$PATH" opsx init --global 2>&1)"; assert_eq "$?" 0 "帶 node、claude 的 init --global rc：$outp"
+CP="$(PL="$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist" pl EnvironmentVariables.PATH)"
+for d in "$FX/fake/nvm/bin" "$FX/fake/local/bin"; do
+  case ":$CP:" in *":$d:"*) ;; *) fail "coordinate plist 的 PATH 少了 ${d}：$CP" ;; esac
+done
+# --- 找不到 claude 要說，plist 照樣寫出 ---
+NOCLAUDE="$(path_without claude "$FX/noclaude")"
+PATH="$NOCLAUDE" command -v claude >/dev/null && fail "替身 PATH 不該找得到 claude：$NOCLAUDE"
+rm -f "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist"
+outp="$(PATH="$NOCLAUDE" opsx init --global 2>&1)"; assert_eq "$?" 0 "沒有 claude 時 init --global rc：$outp"
+printf '%s\n' "$outp" | grep 'claude' | grep -q '找不到' || fail "要有一行說找不到 claude：$outp"
+assert_file "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist"
+
 # python 路徑：相同就不動，不同就覆寫並印新舊
 outg="$(opsx init --global 2>&1)"; case "$outg" in *"python 已有"*) ;; *) fail "路徑相同要說已有：$outg" ;; esac
 printf '/nonexistent/python3\n' > "$OPSX_STATE_DIR/python"
@@ -831,24 +867,8 @@ cat "$FX"/orca-*.log > "$FX/orca-all.log"
 assert_grep "^repo add" "$FX/orca-all.log"
 assert_not_grep "--external-worktree-visibility" "$FX/orca-all.log"
 assert_not_grep "^repo set" "$FX/orca-all.log"
-# PATH 上沒有 orca：印略過、rc 0。含 orca 的目錄換成替身目錄（symlink 原目錄裡除了 orca 的每個檔），同目錄的 git、openspec 等照樣找得到
-NOORCA="$(python3 -I - "$PATH" "$FX/noorca" <<'PY'
-import os, sys
-path, base = sys.argv[1], sys.argv[2]
-dirs = []
-for i, d in enumerate(path.split(":")):
-    if not os.access(os.path.join(d, "orca"), os.X_OK):
-        dirs.append(d)
-        continue
-    stand_in = os.path.join(base, str(i))
-    os.makedirs(stand_in)
-    for name in os.listdir(d):
-        if name != "orca":
-            os.symlink(os.path.join(d, name), os.path.join(stand_in, name))
-    dirs.append(stand_in)
-print(":".join(dirs))
-PY
-)"
+# PATH 上沒有 orca：印略過、rc 0。含 orca 的目錄換成替身目錄，同目錄的 git、openspec 等照樣找得到
+NOORCA="$(path_without orca "$FX/noorca")"
 command -v git >/dev/null || fail "測試前提：PATH 上要有 git"
 PATH="$NOORCA" command -v orca >/dev/null && fail "替身 PATH 不該找得到 orca：$NOORCA"
 PATH="$NOORCA" command -v git >/dev/null || fail "替身 PATH 要保留 git：$NOORCA"
