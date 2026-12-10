@@ -152,6 +152,25 @@ printf 'echo new\n' > "$R/src/new.sh"
 [ "$(fp)" != "$F1" ] || fail "新增未追蹤檔 src/new.sh，指紋要變"
 git -C "$R" clean -qf -- src/new.sh
 assert_eq "$(fp)" "$F1" "移掉未追蹤檔指紋回到 F1"
+# 指紋看內容不看 commit 狀態：跑完測試再 commit 同一份內容，紀錄照樣算數
+printf 'echo b\n' > "$R/src/a.sh"
+printf 'echo c\n' > "$R/src/c.sh"
+F2="$(fp)"
+git -C "$R" add src/a.sh src/c.sh
+assert_eq "$(fp)" "$F2" "stage 了指紋不變"
+git -C "$R" commit -qm b -- src/a.sh src/c.sh
+assert_eq "$(fp)" "$F2" "commit 同一份內容，指紋不變"
+# pathspec commit 只 commit 一部分：其他沒 commit 的改動仍算在指紋裡
+printf 'echo d\n' > "$R/src/a.sh"
+printf 'echo e\n' > "$R/src/c.sh"
+F3="$(fp)"
+git -C "$R" commit -qm d -- src/a.sh
+assert_eq "$(fp)" "$F3" "pathspec commit 後，沒 commit 的 src/c.sh 仍在指紋裡"
+git -C "$R" checkout -q -- src/c.sh
+[ "$(fp)" != "$F3" ] || fail "丟掉 src/c.sh 的改動，指紋要變"
+git -C "$R" reset -q --hard HEAD~2
+git -C "$R" clean -qf -- src/c.sh
+assert_eq "$(fp)" "$F1" "回到原本的內容，指紋回到 F1"
 
 # ---------- 判定一個檔（一般＋邊界場景每列）----------
 mkdir -p "$R/openspec/changes/vcard"

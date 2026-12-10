@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import authz  # noqa: E402
@@ -195,8 +196,8 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
 
 
-def git(cwd: str, *args: str) -> bytes:
-    p = subprocess.run(["git", "-C", cwd, *args], capture_output=True)
+def git(cwd: str, *args: str, env: dict | None = None) -> bytes:
+    p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, env=env)
     if p.returncode != 0:
         raise SystemExit("opsx test-record: git %s 在 %s 失敗：%s" % (" ".join(args), cwd, p.stderr.decode("utf-8", "replace").strip()))
     return p.stdout
@@ -207,25 +208,23 @@ def worktree_top(cwd: str) -> str:
 
 
 def fingerprint(wt: str) -> str:
-    """HEAD 的 tree、git diff HEAD、未追蹤且沒被 ignore 的檔。openspec/ 被 exclude，不算進去，勾 tasks.md 不會讓紀錄失效。"""
-    h = hashlib.sha256()
-    h.update(git(wt, "rev-parse", "HEAD^{tree}"))
-    h.update(b"\0")
-    h.update(git(wt, "diff", "HEAD", "--binary", "--no-ext-diff"))
-    for name in sorted(git(wt, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")):
-        if not name:
-            continue
-        path = os.path.join(wt, os.fsdecode(name))
-        h.update(b"\0" + name + b"\0")
-        if os.path.islink(path):
-            h.update(os.fsencode(os.readlink(path)))
-        elif os.path.isdir(path):
-            # 未追蹤的巢狀 repo 列成 <dir>/，git 自己也不往裡看
-            continue
+    """工作樹內容的 tree id：已追蹤檔的現況加上未追蹤且沒被 ignore 的檔，用一份暫存 index 跑 git add -A 再 write-tree。
+    只看內容，所以跑完測試再 stage 或 commit 同一份內容，指紋不變；openspec/ 被 exclude，勾 tasks.md 也不變。"""
+    index = os.path.join(wt, git(wt, "rev-parse", "--git-path", "index").decode("utf-8").strip())
+    fd, tmp = tempfile.mkstemp(prefix="opsx-fingerprint-")
+    os.close(fd)
+    try:
+        # 從真的 index 起步，git add 才能用它的 stat 快取，不用把每個檔重讀一次
+        if os.path.exists(index):
+            shutil.copyfile(index, tmp)
         else:
-            with open(path, "rb") as f:
-                h.update(hashlib.sha256(f.read()).digest())
-    return h.hexdigest()
+            os.unlink(tmp)
+        env = dict(os.environ, GIT_INDEX_FILE=tmp)
+        git(wt, "add", "-A", env=env)
+        return git(wt, "write-tree", env=env).decode("utf-8").strip()
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def store_path(main_top: str, card: str) -> str:
