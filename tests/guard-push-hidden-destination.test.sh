@@ -53,6 +53,13 @@ done
 for c in "git push origin 'refs/tags/*:refs/tags/*'" 'git push origin feat' "git push origin 'refs/tags/v1-*'"; do
   expect_allow "$c"
 done
+# 帶值選項的值不是 refspec（D10）
+for c in 'git push origin feat -o merge_request.title=*WIP*' "git push -o 'x*y' origin feat" \
+  "git push --push-option 'a*' origin feat" "git push -uo 'x*' origin feat"; do
+  expect_allow "$c"
+done
+# 選項的值跳過之後，後面的萬用字元 refspec 照擋
+expect_deny "git push -o x origin 'refs/heads/*'" 'wildcard'
 
 # Requirement: 簡寫的目的地 heads/main 算推 main
 for c in 'git push origin HEAD:heads/main' 'git push origin feat:heads/master' "git push origin 'HEAD:heads/main'"; do

@@ -26,12 +26,13 @@
 
     cmdsegments.py pushargs [別名展開]
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
-                            第二行印 refspec 的個數（remote 之後的非選項參數）；-o、--push-option、--receive-pack、--exec 的值不算參數。
+                            第二行印 refspec 的個數（remote 之後的非選項參數），第三行起每行一個 refspec；
+                            -o、--push-option、--receive-pack、--exec 的值不算參數。
                             段裡的子命令是別名時，hooks/security-guard.sh 把 gitdirs 印的別名展開當參數傳進來：一般別名的值
                             接在指令列的參數前面一起讀；! 開頭的 shell 別名值是一條單純的 git push 指令（沒有 ; | & ( ) { } $ 反引號 < >）時
                             也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數，合併的短選項（-uo）最後是 o 時也不算；
                             長選項照 git 的規則可以縮成唯一前綴（--rep=、--push-opt）。
-                            hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
+                            hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec、refspec 的目的地。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
 shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
@@ -222,7 +223,7 @@ def shell_alias_push_args(text: str) -> list[str] | None:
 
 
 def push_args(segment: str, expansion: str) -> list[str]:
-    """push 段的 [目標 remote, refspec 個數]，見模組說明的 pushargs。"""
+    """push 段的 [目標 remote, refspec 個數, refspec…]，見模組說明的 pushargs。"""
     sub, rest = git_word_args(segment)
     if sub == "":
         raise ValueError("pushargs: 段裡沒有 git 字：%r" % segment)
@@ -256,7 +257,7 @@ def push_args(segment: str, expansion: str) -> list[str]:
         i += 1
     # git 的規則：指令列的 remote 參數優先，沒有才用 --repo
     if positionals:
-        return [positionals[0], str(len(positionals) - 1)]
+        return [positionals[0], str(len(positionals) - 1), *positionals[1:]]
     return [repo, "0"]
 
 

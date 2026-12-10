@@ -108,13 +108,25 @@ git_config_values() { # <variable> <dir> <git-dir> <git config args...>
 # (cmdsegments.py pushargs); a shell alias is read only when its value is a plain git push command, any other shell
 # alias is denied.
 deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansion>
-  local args remote refspecs mirror pushes value dst default merge
+  local args remote rest refspecs refspec mirror pushes value dst default merge
   args=$(printf '%s' "$4" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushargs "$5") \
     || deny "git push: cmdsegments.py pushargs failed, cannot read the remote of: $4"
   remote="${args%%$'\n'*}"
-  refspecs="${args#*$'\n'}"
+  rest="${args#*$'\n'}"
+  refspecs="${rest%%$'\n'*}"
   # denied after the argument checks below, so a main refspec or a force push in the alias still gets its own message
   if [[ "$remote" == '!' ]]; then SHELL_ALIAS_SEG="${SHELL_ALIAS_SEG:-$4}"; return 0; fi
+  # A wildcard destination can map main onto the remote's main; only refs/tags/ cannot carry a branch. Without a colon the
+  # destination is the source. Option values (-o x*) are not refspecs, which is why pushargs reads them.
+  if [[ "$refspecs" != 0 ]]; then
+    while IFS= read -r refspec; do
+      dst="${refspec#+}"
+      dst="${dst##*:}"
+      if [[ "$dst" == *'*'* && "$dst" != refs/tags/* ]]; then
+        deny "git push: the refspec $refspec has a wildcard destination, which can send main/master along with other branches. Name the branch to push."
+      fi
+    done <<< "${rest#*$'\n'}"
+  fi
   [[ "$remote" =~ ^[A-Za-z0-9._/@:+-]*$ ]] \
     || deny "git push: cannot read the remote name ($remote), so the push settings of that remote cannot be checked: $4. Write the remote name literally."
   if [[ -z "$remote" ]]; then
@@ -235,19 +247,6 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   if printf '%s\n%s\n' "$COMMAND" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*([\$\`]|@\\{)"; then
     deny "git push: the arguments use \$, a backquote or @{…} (a variable, command substitution or a ref git resolves as it runs), so the destination is only known once the command runs. Write the remote and the branch name literally."
   fi
-  # A wildcard destination can map main onto the remote's main; only refs/tags/ cannot carry a branch. Without a colon the
-  # destination is the source. The same rule as remote.<r>.push in deny_config_push_target.
-  while IFS= read -r seg; do
-    read -r -a words <<< "$seg"
-    for w in "${words[@]}"; do
-      [[ "$w" != -* ]] || continue
-      dst="${w#+}"
-      dst="${dst##*:}"
-      if [[ "$dst" == *'*'* && "$dst" != refs/tags/* ]]; then
-        deny "git push: the refspec $w has a wildcard destination, which can send main/master along with other branches. Name the branch to push."
-      fi
-    done
-  done < <(printf '%s\n' "$NORM" | grep -oE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*" || true)
   # 同一段 push 內，refspec 目標是 main / master（或 git 會補成 refs/heads/main 的 heads/main）才算；分支名只含 main 片段、
   # push 以外的 main 字樣不算。擋直推 main 以 security-guard 為準：hooks/opsx-grant-gate.sh 的 push_main 只用來分授權等級，認得的寫法比這裡少。
   # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
