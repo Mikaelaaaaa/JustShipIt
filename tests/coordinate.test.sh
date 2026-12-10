@@ -6,6 +6,7 @@ R="$(mk_repo demo)"          # 真 git 建好 fixture 之後才換成 fake git
 mkdir -p "$R/openspec/changes"
 REAL_GIT="$(command -v git)"
 use_fakes opsx git openspec gh glab herdr
+use_fake_oneshot
 export OPSX_FAKE_LOG="$FX/fake.log" OPSX_TEST_COLLECT_JSON="$FX/collect.json"
 LOG="$OPSX_STATE_DIR/coordinator.log"; MEMO="$OPSX_STATE_DIR/coordinator-memo.json"; DISP="$OPSX_STATE_DIR/dispatch.json"
 # symlink-safe-writes：沙盒內的人把固定檔名換成指向 VICTIM 的 symlink，沙盒外的 coordinate 不能寫到它
@@ -600,8 +601,8 @@ answered() { # <gate id> <waiting 的其餘欄位 JSON 片段> <建議>
   round || fail "$1 rc: $(cat "$FX/out")"
   assert_eq "$(count '^opsx answer')" 0 "$1 交協調者判斷，coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
   grep 'demo/a1' "$LOG" | grep "gate $1 " | grep -q '交協調者判斷' || fail "$1 要記一行交協調者判斷：$(cat "$LOG")"
-  # 這裡協調者不在，通知退到桌面，標題寫實情（design D2）
-  assert_eq "$(count "^notification show \\[demo/a1\\] gate $1 協調者不在，這題要你回")" 1 "$1 要通知一次：$(cat "$OPSX_FAKE_LOG")"
+  # 判斷題交一次性 claude（one-shot-judge-wake），不經頻道也不發桌面通知
+  assert_eq "$(count "^notification show \\[demo/a1\\] gate $1 ")" 0 "$1 不通知：$(cat "$OPSX_FAKE_LOG")"
 }
 answered g3 '"type":"等待決定","question":"選哪個","recommended":"用 A","options":["用 A","B"]' '用 A'
 answered g4 '"type":"等待決定","question":"這要真機跑一次嗎","recommended":"跑","options":["跑","不跑"]' '跑'
@@ -2388,20 +2389,13 @@ printf 'token\n' > "$FX/chan-mode"
 OPSX_TEST_COORDINATOR_UP=1 chan_lost "fake channel 回 token 錯誤"
 assert_eq "$(count '^channel t1 \[demo/a1\] gate g1 ')" 1 "token 錯誤那次有連上：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$FX/chan-mode"
-# 協調者不在時交協調者判斷的題：桌面通知寫實情「協調者不在，這題要你回」，不寫「要協調者判斷」（design D2）
+# 交協調者判斷的題交一次性 claude（one-shot-judge-wake）：協調者不在、在都不送 channel、不發桌面通知
 rm -f "$MEMO"
 cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"g1","mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}}]'
 round || fail "judge 協調者不在 rc: $(cat "$FX/out")"
-assert_eq "$(notes)" 1 "judge 協調者不在要退回桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_grep '^notification show \[demo/a1\] gate g1 協調者不在，這題要你回 --body ' "$OPSX_FAKE_LOG"
-assert_eq "$(count '要協調者判斷 · ')" 0 "協調者不在的桌面通知不寫要協調者判斷：$(cat "$OPSX_FAKE_LOG")"
-rm -f "$MEMO"
-# 協調者在時同一題走 channel：送「gate g1 要協調者判斷」一次，不發桌面通知、不寫「協調者不在」（design D2）
-: > "$OPSX_FAKE_LOG"
+assert_eq "$(count '^channel') $(notes)" "0 0" "judge 協調者不在不送也不通知：$(cat "$OPSX_FAKE_LOG")"
 OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 協調者在 rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate g1 要協調者判斷')" 1 "judge 協調者在要經 channel 送一次：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(notes)" 0 "judge 協調者在不發桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '協調者不在')" 0 "judge 協調者在不寫協調者不在：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^channel') $(notes)" "0 0" "judge 協調者在不送也不通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 # 協調者不在：退回桌面通知，之後開起來經 channel 補送，桌面不重發
 chan_lost "協調者不在"
@@ -2414,22 +2408,6 @@ assert_eq "$(notes)" 0 "補送協調者時不發桌面通知：$(cat "$OPSX_FAKE
 OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel')" 0 "協調者收過不再送：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
-# 判斷題退到桌面後協調者回來：補送給協調者接手，另發一則桌面通知說協調者接手判斷；接手後不再發（design D21、D27）。
-# memo 記的換成收下的時間，看板的寬限從這裡起算（design D28）
-cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"g1","mode":null,"question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]}}]'
-round || fail "judge 接手前 rc: $(cat "$FX/out")"
-assert_eq "$(notes)" 1 "judge 協調者不在先發桌面通知：$(cat "$OPSX_FAKE_LOG")"
-: > "$OPSX_FAKE_LOG"
-OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 接手 rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate g1 要協調者判斷')" 1 "協調者回來要補送判斷題：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(notes)" 1 "補送判斷題要另發一則接手通知：$(cat "$OPSX_FAKE_LOG")"
-assert_grep '^notification show \[demo/a1\] gate g1 協調者接手判斷，需要你時會再通知 --body ' "$OPSX_FAKE_LOG"
-case "$(jq -r '._notified["demo/a1/gate/g1"]' "$MEMO")" in 20*) ;; *) fail "接手後 memo 要記收下時間：$(jq -c '._notified' "$MEMO")" ;; esac
-: > "$OPSX_FAKE_LOG"
-OPSX_TEST_COORDINATOR_UP=1 round || fail "judge 接手後 rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel') $(notes)" "0 0" "接手後不再送也不再通知：$(cat "$OPSX_FAKE_LOG")"
-rm -f "$MEMO"
-
 # --- channel 出別的錯，下一輪補送（反例）：連上但不回話，逾時不退回桌面、不記 ---
 printf 'silent\nok\n' > "$FX/chan-mode"
 cards "$HUMAN"
@@ -3604,14 +3582,14 @@ for s in sessions:
 print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "other-repo": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
 PY
 }
-# 交協調者判斷的題 coordinate 不答（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，other-repo 派出去的卡各通知一次
+# 交協調者判斷的題 coordinate 不答（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，other-repo 派出去的卡都只記一行、不通知（交一次性 claude）
 owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}}]' \
   '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
 round || fail "交判斷 rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "coordinate 不答：$(cat "$OPSX_FAKE_LOG")"
 for k in opsx-workflow/oa opsx-workflow/ob opsx-workflow/om/os other-repo/oc; do
   grep "$k " "$LOG" | grep 'gate g1 ' | grep -q '交協調者判斷' || fail "$k 要記一行交協調者判斷：$(cat "$LOG")"
-  assert_eq "$(count "^notification show \\[$k\\] gate g1 協調者不在，這題要你回")" 1 "$k 要通知協調者一次：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count "^notification show \\[$k\\] gate g1 ")" 0 "$k 不通知：$(cat "$OPSX_FAKE_LOG")"
 done
 grep '??' "$LOG" | grep -q 'gate g1' && fail "交協調者判斷的題不記 ??：$(cat "$LOG")"
 # 同一題下一輪不重送（反例）：memo 留著，再跑一輪
@@ -3632,7 +3610,7 @@ owsub() {
   assert_eq "$(count '^opsx answer')" "$5" "子 change $1 代答次數：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count '^opsx (stop|dispatch)')" 0 "子 change $1 不停 session pane：$(cat "$OPSX_FAKE_LOG")"
 }
-owsub g1 "$OWQ" '--' 1 0
+owsub g1 "$OWQ" '--' 0 0
 owsub gw '"type":"等待決定","needs":null,"waits_on":"dep","question":"等 dep 合進 main","recommended":"B","options":["B"]' '⏳' 0 0
 grep -q '?? opsx-workflow/om/os gate gw' "$LOG" && fail "等別張卡的子 change 題不記 ??：$(cat "$LOG")"
 owsub gr '"type":"等待決定","needs":"run","by":"coordinator","waits_on":null,"question":"要跑嗎","recommended":"跑 opsx check","options":["跑 opsx check"]' '--' 1 0
@@ -3713,8 +3691,10 @@ owcards '[{"repo":"demo","slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}}]' \
   '[{"repo":"demo","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
 round || fail "其他 repo 沒派出與子 change rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "其他 repo 也不答：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^notification show \[demo/ob\] gate g1 協調者不在，這題要你回')" 1 "其他 repo 沒派出的卡通知協調者：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '^notification show \[demo/om/os\] gate g1 協調者不在，這題要你回')" 1 "其他 repo 子 change 通知協調者：$(cat "$OPSX_FAKE_LOG")"
+for k in demo/ob demo/om/os; do
+  grep "$k " "$LOG" | grep 'gate g1 ' | grep -q '交協調者判斷' || fail "$k 要記一行交協調者判斷：$(cat "$LOG")"
+done
+assert_eq "$(count '^notification show \[demo/(ob|om/os)\] gate g1 ')" 0 "其他 repo 的判斷題交一次性，不通知：$(cat "$OPSX_FAKE_LOG")"
 # 用量上限暫停中不答（邊界）
 printf '{"_usage_limit":{"seen_at":"%s","resets_at":"2099-01-01T00:00:00+08:00"}}' "$(ago 1)" > "$MEMO"
 owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":"用 A","options":["用 A"]}}]' \

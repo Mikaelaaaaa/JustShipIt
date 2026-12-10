@@ -1,0 +1,229 @@
+"""判斷型待辦交一次性 claude -p：prompt 由程式放齊判斷材料，背景跑完讀 usage，超過上限、出錯或沒作答就把 gate 轉給使用者。
+
+一次只有一個一次性：coordinate 拿到 oneshot.lock 才起子程序，把鎖的 fd 交給子程序帶著跑到處理完結果；
+子程序死了 kernel 放掉鎖，下一輪 judge 待辦還在就再起。長駐協調者在 working 時 coordinate 不起（主 change design D8）。
+用法：oneshot.py run <state>（coordinate 起的子程序）｜ oneshot.py measure <情境目錄>（scripts/measure-one-shot.sh）
+"""
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gatefile  # noqa: E402
+import mechrun  # noqa: E402
+import runtime  # noqa: E402
+import safefile  # noqa: E402
+import todo  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PLAYBOOK = os.path.join(ROOT, "skills", "lead", "references", "one-shot.md")
+PRINCIPLES_DIR = os.path.join(ROOT, "references", "principles")
+# references/principles/INDEX.md 固定讀的清單「協調者判 gate」那列（同 grill 那列）；tests/coordinator-one-shot.test.sh 對照 INDEX
+PRINCIPLES = ("ponytail", "model-the-domain", "foundational-thinking", "type-system-discipline", "boundary-discipline", "redesign-from-first-principles")
+TOKEN_LIMIT = 10000
+# 輸入、輸出與 cache 都算進一次叫醒的 token
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+MAX_TURNS = 8
+ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)", "Read")
+LOCK = "oneshot.lock"
+JOB = "oneshot-job.json"
+OUT = "oneshot.out"
+SPEC_LINE = re.compile(r"^spec:\s*(\S.*?)\s*$", re.M)
+OVER = "超過 %d token" % TOKEN_LIMIT
+FAILED = "一次性出錯"
+UNANSWERED = "沒有作答"
+
+
+def argv():
+    # 提示走 stdin：--allowedTools 吃後面所有參數
+    return ["claude", "-p", "--bare", "--no-session-persistence", "--output-format", "json", "--max-turns", str(MAX_TURNS),
+            "--system-prompt-file", PLAYBOOK, "--tools", "Bash,Read", "--allowedTools", *ALLOWED]
+
+
+def spec_of(card_dir):
+    """卡 inbox.md frontmatter 的 spec: 值；沒有 inbox.md、沒有 frontmatter 或沒有這欄就是沒有規格（INDEX.md 固定讀的清單）。"""
+    try:
+        with open(os.path.join(card_dir, "inbox.md"), encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return None
+    parts = text.split("---\n", 2)
+    if not text.startswith("---\n") or len(parts) < 3:
+        return None
+    m = SPEC_LINE.search(parts[1])
+    return m.group(1) if m else None
+
+
+def section(gates_text, gate_id):
+    """gates.md 裡 ## <gate_id> 那一段（到下一個 ## 為止）。"""
+    out = None
+    for line in gates_text.split("\n"):
+        if line.startswith("## "):
+            if out is not None:
+                break
+            if line[3:].strip() == gate_id:
+                out = []
+        if out is not None:
+            out.append(line)
+    if out is None:
+        raise ValueError("gates.md 沒有 gate %s" % gate_id)
+    return "\n".join(out).rstrip("\n")
+
+
+def split_label(label):
+    """<repo>/<slug>[/<子 change>] → (slug, 子 change 或空字串)。"""
+    parts = label.split("/")
+    return parts[1], "/".join(parts[2:])
+
+
+def answer_command(top, label, gate_id):
+    slug, sub = split_label(label)
+    return "opsx answer %s%s --gate %s --by coordinator --repo %s -- \"協調者判斷：<選擇>。依據：<依據>\"" % (
+        slug, " --sub " + sub if sub else "", gate_id, top)
+
+
+def prompt(top, rows):
+    """rows：[(todo 項, gate 所在目錄, 卡目錄)]。每題的 todo 行、作答指令、spec: 路徑、gate 整段，最後是原則檔全文。"""
+    out = ["這輪要判斷的 gate 有 %d 題，照 playbook 逐題判斷。repo 主 checkout：%s" % (len(rows), top)]
+    for i, (item, gate_dir, card_dir) in enumerate(rows, 1):
+        label, gate_id = item[0], item[1]
+        with open(os.path.join(gate_dir, "gates.md"), encoding="utf-8") as f:
+            text = section(f.read(), gate_id)
+        spec = spec_of(card_dir)
+        out += ["", "## 第 %d 題 %s %s" % (i, label, gate_id), "todo：" + "\t".join(item),
+                "作答：" + answer_command(top, label, gate_id),
+                "規格：%s（%s）" % (spec, os.path.join(top, spec)) if spec else "規格：沒有 spec:，視為沒有規格",
+                "gate 整段（%s）：" % os.path.join(gate_dir, "gates.md"), text]
+    out += ["", "## 原則檔（協調者判 gate 固定讀的清單）"]
+    for name in PRINCIPLES:
+        with open(os.path.join(PRINCIPLES_DIR, name + ".md"), encoding="utf-8") as f:
+            out += ["", "### %s" % name, f.read().rstrip("\n")]
+    return "\n".join(out) + "\n"
+
+
+def start(state, top, text, gates):
+    """沒有一次性在跑就背景起一個（不等它）回 True；已有在跑的回 False。gates：[(卡標籤, gate 所在目錄, gate id)]。"""
+    with safefile.open_lock(os.path.join(state, LOCK)) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        safefile.write_atomic(os.path.join(state, JOB), json.dumps({"top": top, "prompt": text, "gates": gates}, ensure_ascii=False))
+        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "run", state], stdin=subprocess.DEVNULL, stdout=out,
+                         stderr=out, start_new_session=True, pass_fds=(lock.fileno(),))
+    return True
+
+
+def usage_total(stdout):
+    """(token 加總, is_error)。輸出不是預期的 JSON 時丟 ValueError，訊息點名缺的欄位。"""
+    try:
+        result = json.loads(stdout)
+    except json.JSONDecodeError as e:
+        raise ValueError("輸出不是 JSON：%s" % e) from e
+    if not isinstance(result, dict) or "usage" not in result or "is_error" not in result:
+        raise ValueError("輸出沒有 usage 或 is_error：%s" % stdout[:200])
+    missing = [k for k in USAGE_FIELDS if k not in result["usage"]]
+    if missing:
+        raise ValueError("usage 缺 %s：%s" % ("、".join(missing), json.dumps(result["usage"])))
+    return sum(result["usage"][k] for k in USAGE_FIELDS), result["is_error"] is True
+
+
+def run_reason(stdout):
+    """(整輪轉人的原因或 None, 說明)。超過上限優先於出錯：超過時答了也要人看。"""
+    try:
+        total, is_error = usage_total(stdout)
+    except ValueError as e:
+        return FAILED, str(e)
+    if total > TOKEN_LIMIT:
+        return OVER, "用了 %d token" % total
+    if is_error:
+        return FAILED, "用了 %d token，is_error" % total
+    return None, "用了 %d token" % total
+
+
+def gate_status(gate_dir, gate_id):
+    """gate 的 status；卡在一次性跑的期間歸檔（gates.md 不在）或 gate 被刪了回 None。"""
+    try:
+        with open(os.path.join(gate_dir, "gates.md"), encoding="utf-8") as f:
+            gates = gatefile.parse_gates(f.read())
+    except FileNotFoundError:
+        return None
+    return next((g.get("status", "").strip() for g in gates if g["id"] == gate_id), None)
+
+
+def mark_user(gate_dir, gate_id):
+    """在 gate 那段加 by: user（已有 by: 行就換掉），board 與 todo 就把它當成等使用者。"""
+    path = os.path.join(gate_dir, "gates.md")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    head = next(i for i, line in enumerate(lines) if line.startswith("## ") and line[3:].strip() == gate_id)
+    end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    by = next((i for i in range(head + 1, end) if lines[i].startswith("by:")), None)
+    if by is None:
+        lines.insert(head + 1, "by: user")
+    else:
+        lines[by] = "by: user"
+    safefile.write_atomic(path, "\n".join(lines))
+
+
+def run(state):
+    with open(os.path.join(state, JOB), encoding="utf-8") as f:
+        job = json.load(f)
+    p = subprocess.run(argv(), input=job["prompt"], cwd=job["top"], capture_output=True, text=True, errors="replace")
+    reason, detail = run_reason(p.stdout)
+    for label, gate_dir, gate_id in job["gates"]:
+        status = gate_status(gate_dir, gate_id)
+        if status is None:
+            mechrun.log(state, "-- %s gate %s 在一次性跑的期間不在了，不轉人" % (label, gate_id))
+            continue
+        why = reason or (UNANSWERED if status == "open" else None)
+        if why is None:
+            continue
+        mark_user(gate_dir, gate_id)
+        title = "[%s] gate %s 轉給你：%s" % (label, gate_id, why)
+        body = "%s；一次性的回覆：%s" % (detail, " ".join(p.stdout.split())[:200] or " ".join(p.stderr.split())[:200])
+        n = subprocess.run(runtime.notify(title, body, sound="request"), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        mechrun.log(state, ("?? " if n.returncode else "ok   ") + "%s gate %s 加 by: user 轉給使用者（%s）%s" % (
+            label, gate_id, why, "，通知發不出去：" + " ".join((n.stderr or n.stdout).split())[:200] if n.returncode else ""))
+    mechrun.log(state, "ok   一次性結束：exit %d，%s" % (p.returncode, detail))
+    return 0
+
+
+def measure(scenarios):
+    """每個情境目錄是一個假 repo：複製到暫存目錄，照 coordinate 的方式組 prompt 起一次一次性，印 <情境>\t<token 加總>。
+    任一情境超過上限或讀不出 usage 就非 0 結束。"""
+    worst = 0
+    for name in sorted(os.listdir(scenarios)):
+        with tempfile.TemporaryDirectory() as tmp:
+            top = os.path.join(os.path.realpath(tmp), name)
+            shutil.copytree(os.path.join(scenarios, name), top)
+            changes = os.path.join(top, "openspec", "changes")
+            cards = [{"repo": name, "slug": s, "path": os.path.join(changes, s), "archived": False, "hold": None, "mode": None, "dispatch": None}
+                     for s in sorted(os.listdir(changes))]
+            dirs = {label: d for c in cards for label, d in todo.shells(c)}
+            items = [i for i in todo.items({"cards": cards}) if i[2] == "judge"]
+            if not items:
+                raise ValueError("情境 %s 沒有 judge 待辦" % name)
+            rows = [(i, dirs[i[0]], os.path.join(changes, split_label(i[0])[0])) for i in items]
+            p = subprocess.run(argv(), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
+        try:
+            total, _ = usage_total(p.stdout)
+        except ValueError as e:
+            print("%s\t讀不出 usage（exit %d）：%s %s" % (name, p.returncode, e, " ".join(p.stderr.split())[:200]))
+            worst = 1
+            continue
+        print("%s\t%d" % (name, total) + ("\t超過 %d" % TOKEN_LIMIT if total > TOKEN_LIMIT else ""))
+        if total > TOKEN_LIMIT:
+            worst = 1
+    return worst
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("run", "measure"):
+        sys.exit("usage: oneshot.py run <state> | oneshot.py measure <情境目錄>")
+    sys.exit(run(sys.argv[2]) if sys.argv[1] == "run" else measure(sys.argv[2]))

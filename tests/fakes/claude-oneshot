@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# 假 claude -p（一次性協調者、量測 script 用）：狀態都在 $OPSX_FAKE_CLAUDE_DIR。
+# 第 n 次呼叫：argv 與 cwd 記一行 JSON 到 calls，stdin 存成 stdin.<n>；
+# hold 檔在就等它消失（目錄被刪也結束），模擬一次性還在跑；
+# answer.<n> 或 answer 在就用 bash 跑它（測試在裡面叫真的 opsx answer）；
+# 印 out.<n> 或 out（--output-format json 的結果），都沒有就印 usage 全 0 的成功結果；以 rc 檔的值結束，沒有就 0。
+d="${OPSX_FAKE_CLAUDE_DIR:?}"
+n=$(( $(cat "$d/calls" 2>/dev/null | wc -l) + 1 ))
+cat > "$d/stdin.$n"
+python3 -I -c 'import json, os, sys; print(json.dumps({"cwd": os.getcwd(), "argv": sys.argv[1:]}, ensure_ascii=False))' "$@" >> "$d/calls"
+while [ -f "$d/hold" ] && [ -d "$d" ]; do sleep 0.1; done
+for f in "$d/answer.$n" "$d/answer"; do
+  if [ -f "$f" ]; then bash "$f"; break; fi
+done
+if [ -f "$d/out.$n" ]; then cat "$d/out.$n"
+elif [ -f "$d/out" ]; then cat "$d/out"
+else printf '%s\n' '{"type":"result","is_error":false,"result":"","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}'
+fi
+exit "$(cat "$d/rc" 2>/dev/null || echo 0)"

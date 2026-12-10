@@ -260,6 +260,13 @@ for s in 'No patrol of your own' 'You act on events and on the user'"'"'s messag
   'Before each report, read `coordinator_stale` from the board data as `## 讀看板與 CI` says' 'list 協調者停了 in block ①'; do
   case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
 done
+# 被叫醒先跑 opsx todo，判斷型待辦交一次性 claude（coordinator-one-shot「長駐協調者被叫醒先看待辦」）
+for s in 'When an event or the user wakes you, run `opsx todo` first' \
+  'A `judge` line is handled by the one-shot `claude -p` that `opsx coordinate` starts' 'do not answer it yourself'; do
+  case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
+done
+# 叫醒時不讀整份看板（反例）
+case "$D19" in *'/api/collect'*) fail "職責 19 不能叫醒時讀整份 /api/collect — $D19" ;; esac
 # 事件照舊處理：職責 1 收事件還在
 duty 1 | grep -qF 'Take in events' || fail "職責 1 收事件要保留"
 for s in 'opsx merge' 'glab mr merge' 'gh pr merge' 'CronCreate' 'herdr pane send-keys' 'herdr agent prompt' 'opsx relaunch'; do

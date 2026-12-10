@@ -45,6 +45,14 @@ use_fakes() {
   local f; for f in "$@"; do printf '#!/usr/bin/env bash\nexec bash "%s/tests/fakes/%s" "$@"\n' "$OPSX_ROOT" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
   export PATH="$FX/fakebin:$PATH"
 }
+# 假 claude -p（tests/fakes/claude-oneshot）放上 PATH，狀態在 $OPSX_FAKE_CLAUDE_DIR。
+# 預設帶 hold 檔：coordinate 起的一次性一直「在跑」，不會在背景改 gates.md 或發通知；要看結果的測試自己刪 hold
+use_fake_oneshot() {
+  mkdir -p "$FX/oneshotbin" "$FX/claude-oneshot"
+  printf '#!/usr/bin/env bash\nexec bash "%s/tests/fakes/claude-oneshot" "$@"\n' "$OPSX_ROOT" > "$FX/oneshotbin/claude"; chmod +x "$FX/oneshotbin/claude"
+  export PATH="$FX/oneshotbin:$PATH" OPSX_FAKE_CLAUDE_DIR="$FX/claude-oneshot"
+  : > "$OPSX_FAKE_CLAUDE_DIR/hold"
+}
 # 假 herdr 的 $OPSX_FAKE_LOG 把參數接成一行，分不出參數邊界。這支放在它前面，另外把每次呼叫的參數用 \x1f 分隔
 # 記進 $OPSX_FAKE_LOG.sep，再交給假 herdr。要比對「argv 逐字相同」的測試在 use_fakes herdr 之後呼叫。
 use_herdr_argv_log() {

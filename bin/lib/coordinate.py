@@ -28,6 +28,7 @@ import gaterule  # noqa: E402
 import jsonfile  # noqa: E402
 import late  # noqa: E402
 import mechrun  # noqa: E402
+import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
 import runtime  # noqa: E402
@@ -185,6 +186,8 @@ class Round:
         self.drives_started = 0
         self.worktrees = {}
         self.coordinator_up = None
+        # 長駐協調者這輪的 herdr agent_status；不在是 None，讀不懂是 "unknown"（remember_coordinator 填）
+        self.coordinator_status = None
         # 這輪畫面停在 Automatic continue stopped 的卡，一個 pane 一張（usage_limit_seen 讀畫面時收集）
         self.auto_stopped = []
         # 這輪讀過畫面的 pane 與它的分類（classify_screen）；working、unknown 的不讀，不在這裡
@@ -554,14 +557,13 @@ class Round:
             self.log("ok   workplan 的 change %s 標 done、PR %s 標 merged" % (slug, pr["name"]))
         return True
 
-    def notify(self, c, kind, ident, event, body, scope=None, lost=None, taken=None):
+    def notify(self, c, kind, ident, event, body, scope=None):
         """這裡處理不了、要人去處理的事。每輪從狀態重算，送過的鍵記在 _notified，所以事件觸發那輪漏掉的由定時那輪補，也不會重送。
         scope 是去重鍵的前綴，預設是這張卡；feature session 的事屬於整個 session，傳 <repo>/@<feature>。
         先經協調者的 channel 推進它的 session（coordq.channel），不碰輸入框；channel 收不到才發桌面通知。
         只送到桌面的鍵值帶 DESKTOP_ONLY 前綴：協調者之後在的那輪補送，channel 收下才換成時間；桌面通知一個鍵只發一次。
-        herdr 的通知沒有點擊動作，內文要寫去哪裡處理。lost 是退到桌面時改用的標題，沒給就在原標題後加協調者不在的說明。
-        taken 是補送給協調者後另發的桌面通知標題，告訴先收到桌面通知的人這件事協調者接手了；沒給就不發。"""
-        self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body, lost, taken)
+        herdr 的通知沒有點擊動作，內文要寫去哪裡處理；退到桌面時標題後加協調者不在的說明。"""
+        self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body)
 
     def ensure_pane_watch(self):
         """pane 監看不在跑就在背景起一個（specs/opsx-pane-watch）。判斷靠 pane-watch.lock 拿不拿得到，不看 pid。
@@ -580,15 +582,19 @@ class Round:
 
     def remember_coordinator(self):
         """每輪開頭查一次協調者：在就把它的 Claude session id 記進 coordinator.json（SessionStart hook 憑它把名字掛回換過的 pane），
-        同時填好這輪的 coordinator_up，之後不再多查。dry 不寫檔。"""
+        同時填好這輪的 coordinator_up 與 coordinator_status，之後不再多查。dry 不寫檔。"""
         rc, out, _ = self.run(runtime.get(agent=COORDINATOR))
         self.coordinator_up = rc == 0
-        if rc != 0 or self.dry:
+        if rc != 0:
             return
         try:
             agent = json.loads(out)["result"]["agent"]
+            self.coordinator_status = agent["agent_status"]
         except (json.JSONDecodeError, KeyError, TypeError):
+            self.coordinator_status = "unknown"
             self.log("?? 協調者 %s 的 herdr agent get 讀不懂，這輪沒記 session id：%s" % (COORDINATOR, out.replace("\n", " ")[:200]))
+            return
+        if self.dry:
             return
         sid = coordq.session_of(agent)
         if not sid:
@@ -610,25 +616,20 @@ class Round:
             self.coordinator_up = rc == 0
         return self.coordinator_up
 
-    def send_notification(self, key, title, body, lost=None, taken=None):
+    def send_notification(self, key, title, body):
         sent = self.memo["_notified"].get(key)
         if sent is not None and not sent.startswith(DESKTOP_ONLY):
             return
         if sent is not None and not self.coordinator_reachable():
             return
-        stamp = self.deliver(key, title, body, desktop=sent is None, lost=lost)
+        stamp = self.deliver(key, title, body, desktop=sent is None)
         if stamp is None:
             return
-        if sent is not None and taken:
-            # 接手通知發不出去只少一則提醒，協調者已經收下，不重送
-            rc, out, err = self.act(runtime.notify(taken, body))
-            if rc != 0:
-                self.log("?? %s 接手通知發不出去：%s" % (key, (err or out).replace("\n", " ")[:200]))
         self.memo["_notified"][key] = stamp
         # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
         self.save()
 
-    def deliver(self, key, title, body, desktop=True, lost=None):
+    def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
         送到 channel 回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
         line = "%s：%s" % (title, body)
@@ -643,7 +644,7 @@ class Round:
             if not desktop:
                 return None
             self.log("?? 協調者 %s 對不到活著的 pane，%s 改發桌面錯誤：%s" % (COORDINATOR, key, why.replace("\n", " ")[:200]))
-            rc, out, err = self.act(runtime.notify(lost or coordq.lost_title(title), body, sound="request"))
+            rc, out, err = self.act(runtime.notify(coordq.lost_title(title), body, sound="request"))
             why = "" if rc == 0 else (err or out)
             result = "sent" if rc == 0 else "error"
             stamp = DESKTOP_ONLY + stamp
@@ -703,6 +704,29 @@ class Round:
                 self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
             else:
                 self.log("-- 代跑 %s %s 還在跑，不重起" % (label, gate))
+
+    def wake_one_shot(self, items, data):
+        """judge 待辦交一次性 claude -p（oneshot）：長駐協調者在 working 時不起，免得兩邊答同一題；已有一次性在跑也不起。
+        一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout；別的 repo 等它結束後的那輪。"""
+        judge = [i for i in items if i[2] == "judge"]
+        if not judge:
+            return
+        if self.coordinator_status in ("working", "unknown"):
+            self.log("-- 判斷待辦 %d 件，長駐協調者是 %s，這輪不起一次性" % (len(judge), self.coordinator_status))
+            return
+        repo = judge[0][0].split("/")[0]
+        mine = [i for i in judge if i[0].split("/")[0] == repo]
+        top = data["repo_paths"][repo]
+        shells = {label: d for c in data["cards"] for label, d in todo.shells(c)}
+        card_dirs = {card_key(c): c["path"] for c in data["cards"]}
+        rows = [(i, shells[i[0]], card_dirs["/".join(i[0].split("/")[:2])]) for i in mine]
+        gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
+        if self.dry:
+            self.log("DRY 起一次性判斷 %s" % gates)
+        elif oneshot.start(self.state, top, oneshot.prompt(top, rows), [(i[0], shells[i[0]], i[1]) for i in mine]):
+            self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
+        else:
+            self.log("-- 一次性還在跑，不重起：%s" % gates)
 
     def forget_waiting(self, c, live):
         """卡沒在等人了：清掉它 gate 與 blocked 的通知紀錄，同一個 pane 之後再卡、或 gate id 被重用時才會再通知。
@@ -843,14 +867,7 @@ class Round:
         self.notify(c, "gate", gate_id, "交接的子卡 %s 找不到" % names, "看板：母卡在待處理，gate %s" % gate_id)
 
     def notify_gate(self, c, w, why):
-        # 交協調者判斷的題退到桌面時，收到的是使用者：寫「要協調者判斷」會讓人以為不用回
-        lost = taken = None
-        if why == GATE_HUMAN["coordinator-judge"][1]:
-            lost = "[%s] gate %s 協調者不在，這題要你回" % (card_key(c), w["gate_id"])
-            # 協調者回來補送時接手這題；協調者之後可能把純產品偏好的題轉回使用者，所以通知不說「不用回」（design D21、D27）
-            taken = "[%s] gate %s 協調者接手判斷，需要你時會再通知" % (card_key(c), w["gate_id"])
-        self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""),
-                    lost=lost, taken=taken)
+        self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""))
 
     def usage_limit_seen(self, live):
         """派出去、沒在 working 也不是 unknown 的 agent，讀畫面最後 SCREEN_LINES 行，看有沒有用量上限訊息（usage_limit_shown）。
@@ -1027,7 +1044,7 @@ class Round:
 
     def gate_human(self, c, w, verdict):
         """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。
-        白名單形狀的代跑題由 run_mechanical 跑、子程序作答，不通知任何人。"""
+        白名單形狀的代跑題由 run_mechanical 跑、子程序作答，判斷題由 wake_one_shot 交一次性，都只記一行、不通知任何人。"""
         q = w.get("question") or ""
         if verdict == ("coordinator", "run") and mechrun.command(w.get("recommended")) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
@@ -1037,7 +1054,8 @@ class Round:
         self.log(line % {"key": card_key(c), "gate": w["gate_id"], "q100": q[:100], "q120": q[:120], "pick60": pick[:60],
                          "rec100": (w.get("recommended") or "")[:100],
                          "opts60": "、".join(w.get("options") or [])[:60]})
-        self.notify_gate(c, w, why)
+        if verdict != ("coordinator", "judge"):
+            self.notify_gate(c, w, why)
 
     def open_stale_wait_gate(self, c, top):
         """停在等背景工作超過上限的卡開一個 decision gate；同一次停住（同一個 stopped.at）開過就不再開，答過也不開。
@@ -2561,7 +2579,9 @@ def one_round(state, dry):
     r.ensure_pane_watch()
     r.remember_coordinator()
     repo_paths = data["repo_paths"]
-    r.run_mechanical(r.log_coordinator_todo(data), repo_paths)
+    items = r.log_coordinator_todo(data)
+    r.run_mechanical(items, repo_paths)
+    r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
     r.close_gone_released()
