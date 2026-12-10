@@ -3,6 +3,8 @@
 # 所以「下一步是什麼」只有一個答案。要求檔 §8.3 Router 表。
 source "$(dirname "${BASH_SOURCE[0]}")/check.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"   # primary_remote；hooks/_lib.sh 只 source 這支
+source "$(dirname "${BASH_SOURCE[0]}")/python.sh"
+ST_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # slug 含 `--` 是子殼：<主>--<子> 對到 changes/<主>/subs/<子>。只印路徑，不檢查存在
 st_card_dir() { # <top> <slug>
@@ -30,6 +32,39 @@ st_card_kind() {
   done < "$1/.openspec.yaml"
 }
 st_status_tests() { local d="$1"; [ -f "$d/status.json" ] && jq -r '.tests // "unknown"' "$d/status.json" 2>/dev/null || printf 'unknown'; }
+# 卡的測試綠不綠，只看紀錄 hook 從真實輸出寫的紀錄（opsx test-record verdict），不看 agent 自報的 status.json tests。
+# 查 tasks.md 每個 task 的「測試：」「相關：」檔；全綠回 0 不印，否則印一行說明回 1。
+# 指紋取卡的 worktree：dispatch.json 記了就用它；沒派出的卡在主 checkout 上做，就用主 checkout。
+# 設了 ST_VERDICT_DIR（collect）就把結果寫進 <ST_VERDICT_DIR>/<repo>/<slug>：第一行 green 或 red，第二行說明。看板讀它，不再算第二次指紋。
+st_tests_verdict() { # <top> <slug>
+  local msg rc=0
+  msg="$(st_tests_verdict_run "$1" "$2")" || rc=$?
+  if [ -n "${ST_VERDICT_DIR:-}" ]; then
+    mkdir -p "$ST_VERDICT_DIR/${1##*/}"
+    printf '%s\n%s\n' "$([ "$rc" = 0 ] && echo green || echo red)" "$msg" > "$ST_VERDICT_DIR/${1##*/}/$2"
+  fi
+  printf '%s' "$msg"
+  return "$rc"
+}
+st_tests_verdict_run() { # <top> <slug>
+  local top="$1" slug="$2" d wt="" list out rc=0 f st why bad=""
+  local files=()
+  d="$(st_card_dir "$top" "$slug")"
+  [ -f "$d/tasks.md" ] || return 0
+  if [ -z "${OPSX_PY:-}" ] && ! opsx_python_load; then printf '判定不了測試紀錄：%s' "$OPSX_PY_ERR"; return 1; fi
+  [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${top##*/}/${slug%%--*}" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")"
+  [ -n "$wt" ] && [ -d "$wt" ] || wt="$top"
+  list="$("$OPSX_PY" -I "$ST_LIB/taskfiles.py" "$d/tasks.md" all 2>&1)" || { printf '「測試：」行讀不出測試檔：%s' "${list//$'\n'/；}"; return 1; }
+  [ -n "$list" ] || return 0
+  while IFS= read -r f; do files+=("$f"); done <<< "$list"
+  out="$("$OPSX_PY" -I "$ST_LIB/testrecord.py" verdict "$top" "$wt" "$slug" "${files[@]}" 2>&1)" || rc=$?
+  [ "$rc" = 0 ] && return 0
+  while IFS=$'\t' read -r f st why; do
+    case "$st" in red|missing) bad="${bad}${bad:+；}${f} ${st}（${why}）" ;; esac
+  done <<< "$out"
+  printf '%s' "${bad:-判定測試紀錄失敗：${out}}"
+  return 1
+}
 st_review_running() { local d="$1"; [ -f "$d/status.json" ] && jq -e '.phase == "review" and .step < .total' "$d/status.json" >/dev/null 2>&1; }
 # 主殼有子 change 的 subagent 在背景做：子殼名在主殼某個未勾 task 行的編號之後、status.json 的 worker 是 subagent-* 且 step < total、at 在過去 120 分鐘內。
 # 已疊的子殼 status.json 不會更新，所以「未疊」只認主殼 tasks.md 的勾選；收到 DONE 後 session 把子殼 status 寫成 n/n，等疊的時候不算在跑。
@@ -244,7 +279,7 @@ stage_of() { # <top> <slug>
   fi
   if [ -f "$d/tasks.md" ]; then
     if [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s\n' "$slug" "$kind" "$reads"; return; fi
-    if [ "$(st_status_tests "$d")" != green ]; then printf 'apply · %s · %s · %s（tasks 全勾但 tests 不是 green：先把測試補到綠）\n' "$slug" "$kind" "$reads"; return; fi
+    if ! why="$(st_tests_verdict "$top" "$slug")"; then printf 'apply · %s · %s · %s（tasks 全勾但測試紀錄不是全綠：%s。前景跑這些檔、不接 pipe，hook 才記得到）\n' "$slug" "$kind" "$reads" "$why"; return; fi
     printf 'review · %s · %s · skills/review/SKILL.md · skills/review/references/ponytail-review.md\n' "$slug" "$kind"; return
   fi
   if [ -f "$d/explore.md" ]; then

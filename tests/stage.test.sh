@@ -13,7 +13,7 @@ card() { # card <slug> [kind]：kind 空就不寫 kind 行
 pending() { printf '## 已知\n- x\n\n## 待決\n- 要不要 A？\n\n## 不做\n' > "$C/$1/explore.md"; }
 nopending() { printf '## 已知\n- x\n\n## 待決\n<!-- 無 -->\n- \n（沒有）\n\n## 不做\n- y\n' > "$C/$1/explore.md"; }
 tasks_open() { printf '## 1\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/$1/tasks.md"; }
-tasks_done() { printf '## 1\n- [x] 1.1 a\n  - [x] 1.2 b\n' > "$C/$1/tasks.md"; }
+tasks_done() { printf '## 1\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n  - [x] 1.2 b\n' > "$C/$1/tasks.md"; }
 tests_is() { printf '{"phase":"apply","step":2,"total":2,"tests":"%s"}\n' "$2" > "$C/$1/status.json"; }
 
 # 每種站點一張
@@ -36,7 +36,7 @@ card prop-chore-grilled chore; pending prop-chore-grilled; printf '# grill\n' > 
 card apply-open dev; tasks_open apply-open
 card apply-red refactoring; tasks_done apply-red; tests_is apply-red red
 card apply-nostatus dev; tasks_done apply-nostatus
-card review-green perf; tasks_done review-green; tests_is review-green green
+card review-green perf; tasks_done review-green; tests_is review-green green; green_records "$R" review-green
 card pr-ready dev; tasks_done pr-ready; printf '# report\n沒有 MR\n' > "$C/pr-ready/report.md"
 card pr-notasks dev; printf '# report\n' > "$C/pr-notasks/report.md"
 card apply-back dev; tasks_open apply-back; printf '# report\n' > "$C/apply-back/report.md"
@@ -117,8 +117,8 @@ prop-grilled|propose · prop-grilled · dev · skills/propose/SKILL.md
 prop-legacy|propose · prop-legacy · dev · skills/propose/SKILL.md
 prop-chore-grilled|propose · prop-chore-grilled · chore · skills/propose/SKILL.md
 apply-open|apply · apply-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md
-apply-red|apply · apply-red · refactoring · skills/apply/SKILL.md · skills/apply/references/playbooks/refactoring.md · skills/tdd/SKILL.md（tasks 全勾但 tests 不是 green：先把測試補到綠）
-apply-nostatus|apply · apply-nostatus · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（tasks 全勾但 tests 不是 green：先把測試補到綠）
+apply-red|apply · apply-red · refactoring · skills/apply/SKILL.md · skills/apply/references/playbooks/refactoring.md · skills/tdd/SKILL.md（tasks 全勾但測試紀錄不是全綠：tests/a.test.sh missing（沒有跑在目前內容上的紀錄）。前景跑這些檔、不接 pipe，hook 才記得到）
+apply-nostatus|apply · apply-nostatus · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（tasks 全勾但測試紀錄不是全綠：tests/a.test.sh missing（沒有跑在目前內容上的紀錄）。前景跑這些檔、不接 pipe，hook 才記得到）
 review-green|review · review-green · perf · skills/review/SKILL.md · skills/review/references/ponytail-review.md
 pr-ready|pr · pr-ready · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md
 pr-notasks|pr · pr-notasks · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md
