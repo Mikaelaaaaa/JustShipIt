@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# opsx answer 回 needs: run gate 時，把貼回的測試輸出寫成 source answer 的紀錄。specs/answer-test-output/spec.md。
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+use_fakes herdr
+export OPSX_FAKE_LOG="$FX/fake.log"; : > "$OPSX_FAKE_LOG"
+F="$OPSX_ROOT/tests/fixtures/test-run-record"
+PY="$(cat "$OPSX_STATE_DIR/python")"
+
+R="$(mk_repo demo)"
+printf 'openspec/\n' >> "$R/.git/info/exclude"
+mkdir -p "$R/tests"
+printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
+git -C "$R" add tests
+git -C "$R" commit -qm tests
+mk_change "$R" demo-card
+C="$R/openspec/changes/demo-card"
+J="$OPSX_STATE_DIR-protected/test-runs/demo/demo-card.jsonl"
+mkdir -p "$OPSX_STATE_DIR"
+printf '{"demo/demo-card":{"mode":"autopilot","pane":"p4","agent":"claude","grants":[],"worktree":"%s"}}' "$R" > "$OPSX_STATE_DIR/dispatch.json"
+cd "$R"
+
+gates() { cat > "$C/gates.md" <<'EOF'
+## ring3-run
+type: decision
+status: open
+needs: run
+問題: 跑 ring3
+建議: pnpm vitest run --project ring3 a.test.ts
+
+## pick
+type: decision
+status: open
+問題: 選一個
+選項: A (Recommended) | B
+建議: A
+EOF
+}
+lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+counts() { jq -r "$1"' | "\(.passed) \(.skipped) \(.failed)"'; }
+FP="$("$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$R")"
+
+# ---------- 貼回的輸出寫成紀錄（每列）----------
+while IFS='|' read -r fx want; do
+  gates
+  n="$(lines "$J")"
+  opsx answer demo-card --gate ring3-run -- "$(cat "$F/$fx")" >/dev/null || fail "answer 退出非 0：$fx"
+  assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$fx"
+  rec="$(tail -n 1 "$J")"
+  assert_eq "$(printf '%s' "$rec" | jq -r .source)" answer "source：$fx"
+  assert_eq "$(printf '%s' "$rec" | counts .totals)" "$want" "totals：$fx"
+  assert_eq "$(printf '%s' "$rec" | jq -r .fingerprint)" "$FP" "指紋取卡 worktree 當下：$fx"
+  assert_grep '^status: answered' "$C/gates.md"
+done <<'EOF'
+vitest-pass.txt|3 0 0
+vitest-skipped.txt|0 5 0
+pytest-default.txt|4 1 0
+EOF
+
+# 紀錄寫進去之後 verdict 讀得到
+opsx test-record verdict demo-card --repo "$R" tests/test_a.py | grep -q $'\tred\tskipped 1' || fail "answer 寫的紀錄 verdict 要讀得到"
+
+# ---------- 不寫紀錄的情況：答案照寫 ----------
+while IFS='|' read -r gate text; do
+  gates
+  n="$(lines "$J")"
+  opsx answer demo-card --gate "$gate" -- "$text" >/dev/null || fail "answer 退出非 0：$gate $text"
+  assert_eq "$(lines "$J")" "$n" "不該寫紀錄：$gate $text"
+  grep -qF "answer: $(printf '%s' "$text" | head -n 1)" "$C/gates.md" || fail "答案要照寫：$gate $text"
+done <<'EOF'
+ring3-run|跑過了，綠
+ring3-run|ring3 不在本機跑，交給 GitLab CI
+EOF
+
+# 不是 needs: run 的 gate，答案裡有測試輸出也不解析
+gates
+n="$(lines "$J")"
+opsx answer demo-card --gate pick -- "$(cat "$F/vitest-pass.txt")" >/dev/null || fail "answer 退出非 0：pick"
+assert_eq "$(lines "$J")" "$n" "非 needs: run 的 gate 不寫紀錄"
+assert_grep '^status: answered' "$C/gates.md"
+
+# 卡沒派出（dispatch.json 沒有 worktree）：不寫紀錄，stderr 說明，答案照寫
+gates
+printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
+n="$(lines "$J")"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "沒 worktree 時 answer 不能失敗"
+assert_eq "$(lines "$J")" "$n" "沒 worktree 不寫紀錄"
+printf '%s' "$err" | grep -q 'worktree' || fail "stderr 要說沒有 worktree：$err"
+assert_grep '^status: answered' "$C/gates.md"
+
+echo "answer-test-output ok"

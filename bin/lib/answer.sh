@@ -185,9 +185,13 @@ out = "dispatched" if dispatched else "undispatched"
 if dispatched and agent == "claude" and forge_grant: out += " relaunch"
 elif agent == "claude" and mcp_relaunch: out += " relaunch mcp"
 elif mcp and dispatched: out += " mcp-unread"
+# 第一行給 bash 判斷要不要把答案當測試輸出解析
+print("needs-run" if field("needs") == "run" else "-")
 print(out)
 PY
 )" || exit 2
+  local needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
+  [ "$needs_run" != needs-run ] || answer_record_output "$repo" "$slug" "$sub" "$answer"
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
   elif [ -n "$by" ]; then log_row "$d" 協調者 已決定 "自動採用：$answer" "$gate"
   else log_row "$d" 你 已決定 "$answer" "$gate"; fi
@@ -225,6 +229,22 @@ PY
   else
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}；這張卡沒派出，沒有 agent 可以通知，派出時它會讀 gates.md"
   fi
+}
+
+# needs: run 的答案若貼了測試輸出，用紀錄 hook 同一套解析器寫成 source answer 的紀錄，指紋取卡 worktree 當下。
+# 認不得（只說跑過、交給 CI）就不寫；這一步失敗不擋答案，只在 stderr 說這次沒有紀錄。
+answer_record_output() { # <repo> <slug> <sub> <答案原文>
+  local wt="" card="$2${3:+--$3}" rc=0 err
+  [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "$1/$2" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")"
+  if [ -z "$wt" ] || [ ! -d "$wt" ]; then
+    printf 'answer: %s 在 dispatch.json 沒有 worktree，貼回的輸出沒寫成測試紀錄\n' "$2" >&2
+    return 0
+  fi
+  err="$(printf '%s\n' "$4" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$card" --repo "$wt" --cmd "" 2>&1 >/dev/null)" || rc=$?
+  if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+    printf 'answer: 貼回的輸出沒寫成測試紀錄（退出 %s）：%s\n' "$rc" "$err" >&2
+  fi
+  return 0
 }
 
 # 只有確定是這張卡的 drive 才算活著：ps 讀不到時分不出來，當成沒有，交人手動

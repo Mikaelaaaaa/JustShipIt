@@ -1,7 +1,7 @@
 """測試執行紀錄的唯一讀寫與判定口：解析測試輸出、算工作樹指紋、寫受保護位置、判定每個檔。specs/test-run-record/spec.md。
 
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
-    $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令>    輸出從 stdin；不是測試指令或認不得輸出時退出 3、不寫
+    $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令>    輸出從 stdin；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令可以是空字串
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
 <cwd> 是指令跑的目錄：指紋取它所在的 worktree，輸出裡的相對路徑從它算。卡是 slug，子殼是 <主>--<子>。
@@ -252,15 +252,23 @@ def load_records(path: str) -> list:
 def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, output: str) -> int:
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
-    kind = command_kind(cmd)
-    if kind is None:
-        print("opsx test-record: 不是測試指令，不寫紀錄：%s" % cmd, file=sys.stderr)
-        return NOT_RECOGNISED
-    wt = worktree_top(cwd)
-    parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
-    if parsed is None:
-        print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
-        return NOT_RECOGNISED
+    if source == "answer" and not cmd:
+        # 人貼回的輸出沒有指令：照總結行認格式，先認到的算
+        wt = worktree_top(cwd)
+        parsed = next((p for p in (PARSERS[k](output, [], cwd, wt) for k in ("vitest", "runsh", "pytest")) if p is not None), None)
+        if parsed is None:
+            print("opsx test-record: 貼回的答案裡沒有認得的測試輸出，不寫紀錄", file=sys.stderr)
+            return NOT_RECOGNISED
+    else:
+        kind = command_kind(cmd)
+        if kind is None:
+            print("opsx test-record: 不是測試指令，不寫紀錄：%s" % cmd, file=sys.stderr)
+            return NOT_RECOGNISED
+        wt = worktree_top(cwd)
+        parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
+        if parsed is None:
+            print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
+            return NOT_RECOGNISED
     files, totals = parsed
     rec = {"at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "source": source, "cmd": cmd,
            "fingerprint": fingerprint(wt), "files": files, "totals": totals}
