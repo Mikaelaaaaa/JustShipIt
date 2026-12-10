@@ -9,6 +9,7 @@ FEATR="$(mk_repo r/feat-repo)"; git -C "$FEATR" checkout -q -b feat
 LEAKY="$(mk_repo r/leaky)"; printf 'hello\n' > "$LEAKY/b.txt"; git -C "$LEAKY" add b.txt; git -C "$LEAKY" commit -q -m b
 git -C "$LEAKY" checkout -q -b feat
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$LEAKY/a.txt"; printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP >> "$LEAKY/b.txt"
+RUNS_TEXT_PHRASE='whose file or text can set git environment variables or GIT_CONFIG_* (run it as its own command)'
 at() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
 expect_deny() { # <cwd> <command> <text the reason must hold>
   local out; out="$(at "$1" "$2")"
@@ -117,17 +118,18 @@ for row in "command -p export GIT_DIR=$MAINR/.git && git push origin HEAD|GIT_DI
   expect_deny "$FEATR" "${row%|*}" "${row##*|}"
 done
 # Scenario: 相近但不設定 git 環境的寫法照常放行
-for c in 'command -v git && git push origin feat' 'set -e; git push origin feat' 'shopt -s nullglob; git push origin feat' \
-  'setopt noallexport; git push origin feat' 'unsetopt allexport; git push origin feat' 'shopt -u allexport; git push origin feat' \
-  'command -V git; git push origin feat'; do
+for c in 'git push origin feat && command -v git' 'git push origin feat; set -e' 'git push origin feat; shopt -s nullglob' \
+  'git push origin feat; setopt noallexport' 'git push origin feat; unsetopt allexport' 'git push origin feat; shopt -u allexport' \
+  'git push origin feat; command -V git'; do
   expect_allow "$FEATR" "$c"
 done
 # Scenario: source、. 或 eval 跟 push 在同一條指令就擋下
 for c in "source ./envfile && git -C $FEATR push origin HEAD" ". $FEATR/envfile; git -C $FEATR push origin HEAD" \
   "eval export GIT_DIR=$MAINR/.git && git -C $FEATR push origin HEAD" "source ./envfile; git --git-dir=$FEATR/.git push origin HEAD" \
   "if source ./envfile; then git -C $FEATR push origin HEAD; fi" "git -C $FEATR push origin HEAD; source ./envfile"; do
-  expect_deny "$FEATR" "$c" 'source'
+  expect_deny "$FEATR" "$c" "$RUNS_TEXT_PHRASE"
 done
+expect_deny "$LEAKY" 'source ./envfile; git commit -m x' "$RUNS_TEXT_PHRASE"
 # Scenario: 沒有 source、. 或 eval 的 -C push 照常檢查
 expect_allow "$FEATR" "git -C $FEATR push origin HEAD"
 
@@ -149,4 +151,50 @@ expect_deny "$LEAKY" 'git commit -m x | git add -A' 'run the earlier part as its
 for c in 'git commit -m x | tail' 'git commit -m x | cat' 'git commit -m x | tee log.txt | cat'; do
   expect_allow "$LEAKY" "$c"
 done
+# guard-env-more-spellings
+# allexport 照開關方向判斷：列裡用 ${n}DIR 拼名字，指令裡沒有完整的 GIT_DIR 字樣，擋下來自 allexport 本身
+READ_MAIN="n=GIT_; read \${n}DIR <<< $MAINR/.git; git push origin HEAD"
+for c in "unsetopt noallexport; $READ_MAIN" "set +o noallexport; $READ_MAIN" "set -eo allexport; $READ_MAIN" \
+  "setopt -a; $READ_MAIN" "setopt -m '*xport*'; $READ_MAIN" "unsetopt NO_ALL_EXPORT; $READ_MAIN"; do
+  expect_deny "$FEATR" "$c" 'set -a'
+done
+for c in 'git push origin feat; set +o allexport' 'git push origin feat; set -euo pipefail'; do
+  expect_allow "$FEATR" "$c"
+done
+# trap 跟 source、eval 一樣：文字在目前 shell 執行，骨架讀不到內容
+expect_deny "$FEATR" "trap 'export GIT_DIR=$MAINR/.git' DEBUG; git push origin HEAD" 'trap'
+expect_deny "$LEAKY" "trap 'git add -A' DEBUG; git commit -m x" 'trap'
+expect_deny "$FEATR" 'trap "$T" EXIT; git push origin HEAD' "$RUNS_TEXT_PHRASE"
+expect_allow "$FEATR" "trap 'echo done' EXIT; ls"
+# 命令字前綴與讀不出的命令字
+for c in "noglob export GIT_DIR=$MAINR/.git; git push origin HEAD" "nocorrect export GIT_DIR=$MAINR/.git; git push origin HEAD" \
+  "time -p export GIT_DIR=$MAINR/.git; git push origin HEAD" "- export GIT_DIR=$MAINR/.git; git push origin HEAD" \
+  "\$x GIT_DIR=$MAINR/.git; git push origin HEAD"; do
+  expect_deny "$FEATR" "$c" 'GIT_DIR'
+done
+expect_deny "$FEATR" 'noglob git push origin main' 'Do not push directly to main/master'
+for c in 'noglob git push origin feat' 'time -p git push origin feat' \
+  'git push origin feat; command -v export "$V"' 'git push origin feat; command -V export "$V"'; do
+  expect_allow "$FEATR" "$c"
+done
+# 讀不出的命令字會換目錄，之後的 push 目標本來就算不出；參數不是 git 環境變數時理由是這個，不是 git 環境變數
+expect_deny "$FEATR" 'git push origin feat; $x FOO=1' 'cannot work out which repo'
+# 看名字：沒被引號收掉、含 git 環境變數名的字，命令字不是 echo、printf 就擋
+expect_deny "$FEATR" 'git log --grep GIT_DIR && git push origin feat' 'GIT_DIR'
+expect_deny "$LEAKY" "read GIT_WORK_TREE <<< $MAINR; git commit -am x" 'GIT_WORK_TREE'
+expect_deny "$LEAKY" ': ${GIT_INDEX_FILE:=/tmp/idx}; git commit -m x' 'GIT_INDEX_FILE'
+expect_deny "$FEATR" 'n=GIT_COMMON_DIR; git push origin feat' 'GIT_COMMON_DIR'
+expect_deny "$LEAKY" 'git log --grep=GIT_INDEX_FILE | tail && git commit -m x' 'GIT_INDEX_FILE'
+for c in "git push origin feat && echo GIT_DIR=$MAINR/.git" 'git push origin feat && echo "GIT_DIR=x"' 'git push origin feat && printf GIT_DIR' \
+  'git push origin feat && echo MY_GIT_DIRS=1' "git push origin feat && git log --grep 'GIT DIR x'"; do
+  expect_allow "$FEATR" "$c"
+done
+# commit 管線：段裡任何 git 字的子命令寫 index 才擋，管線以 & 結尾也擋
+for c in 'git commit -m x | timeout 9 git add -A' 'git commit -m x | cat & git add -A' 'git commit -m x | git pull' \
+  'git commit -m x | git rebase main' 'git commit -m x | git switch -' 'git commit -m x | git am p.patch' \
+  'git commit -m x | git sparse-checkout set d' 'git commit -m x | git submodule update' 'git add -A | git commit -m x' \
+  'git commit -m x |& git add -A' 'git status || git add -A && git commit -m x'; do
+  expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
+done
+expect_allow "$LEAKY" 'git commit -m x | timeout 9 git log -1'
 echo "guard-git-env ok"
