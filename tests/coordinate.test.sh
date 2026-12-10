@@ -1625,7 +1625,7 @@ assert_eq "$(memo_get _usage_limit resets_at)" "" "恢復後清掉 _usage_limit"
 
 # 畫面乾淨就恢復，不看記下的重置時刻（10 分鐘前、null、一小時後、三天後）
 for resets in "\"$(ago 10)\"" null "\"$(ahead 60)\"" "\"$(ahead 4320)\""; do
-  printf '{"_usage_limit":{"seen_at":"%s","resets_at":%s}}' "$(ago 10)" "$resets" > "$MEMO"
+  printf '{"_usage_limit":{"seen_at":"%s","resets_at":%s,"panes":["w1:p1"]}}' "$(ago 10)" "$resets" > "$MEMO"
   round || fail "rc: $(cat "$FX/out")"
   assert_eq "$(count '^opsx dispatch q1 ')" 1 "resets_at=$resets 畫面乾淨要派：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "resets_at=$resets 恢復通知一次：$(cat "$OPSX_FAKE_LOG")"
@@ -1641,6 +1641,13 @@ assert_eq "$(count '^opsx dispatch')" 0 "畫面仍顯示訊息不派：$(cat "$O
 [ -n "$(memo_get _usage_limit seen_at)" ] || fail "畫面仍顯示訊息要留著暫停紀錄：$(cat "$MEMO")"
 assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 0 "畫面仍顯示訊息不送恢復通知"
 printf 'ok\n' > "$AR"
+
+# 記過訊息的 pane 這輪畫面讀不到：算沒顯示訊息，照樣恢復（gate review-r1-unread-pane）
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w1:p1"]}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
+OPSX_TEST_AGENT_READ_FAIL=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "讀不到畫面照樣恢復派卡：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "讀不到畫面送一次恢復通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "讀不到畫面恢復後清掉 _usage_limit：$(cat "$MEMO")"
 
 # 警告（grace allowance）不算暫停
 rm -f "$MEMO"
