@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# 測試執行紀錄：hooks/test-run-record.sh、opsx test-record add / verdict、工作樹指紋。specs/test-run-record/spec.md。
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+export CLAUDE_PLUGIN_ROOT="$OPSX_ROOT"
+F="$OPSX_ROOT/tests/fixtures/test-run-record"
+PY="$(cat "$OPSX_STATE_DIR/python")"
+
+# 真的 opsx repo 用 .git/info/exclude 排除 openspec/，fixture 照做
+R="$(mk_repo demo)"
+printf 'openspec/\n' >> "$R/.git/info/exclude"
+mkdir -p "$R/src" "$R/tests"
+printf 'echo a\n' > "$R/src/a.sh"
+printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
+git -C "$R" add src tests
+git -C "$R" commit -qm src
+mk_change "$R" demo-card
+printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
+STORE="$OPSX_STATE_DIR-protected/test-runs/demo"
+J="$STORE/demo-card.jsonl"
+
+payload() { # <cwd> <event> <command> <輸出檔>：PostToolUse 的輸出在 tool_response，PostToolUseFailure 的在 error（第一行 Exit code N）
+  "$PY" -I -c '
+import json, sys
+cwd, event, cmd, path = sys.argv[1:5]
+out = open(path, encoding="utf-8").read()
+d = {"session_id": "s1", "cwd": cwd, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": cmd}}
+if event == "PostToolUseFailure":
+    d["error"] = "Exit code 1\n" + out
+    d["is_interrupt"] = False
+else:
+    d["tool_response"] = {"stdout": out, "stderr": "", "interrupted": False, "isImage": False}
+print(json.dumps(d))' "$@"
+}
+hook() { payload "$@" | bash "$OPSX_ROOT/hooks/test-run-record.sh"; }
+lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+counts() { jq -r "$1"' | "\(.passed) \(.skipped) \(.failed)"'; }
+fp() { "$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$R"; }
+verdict() { opsx test-record verdict "$@"; }
+
+F1="$(fp)"
+[ -n "$F1" ] || fail "指紋是空的"
+
+# ---------- 各種輸出解析成紀錄（一般＋邊界場景每列）----------
+while IFS='|' read -r cmd fx event want file fwant; do
+  n="$(lines "$J")"
+  out="$(hook "$R" "$event" "$cmd" "$F/$fx")" || fail "hook 退出非 0：$cmd"
+  assert_eq "$out" "" "hook 不輸出東西：$cmd"
+  assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$cmd"
+  rec="$(tail -n 1 "$J")"
+  assert_eq "$(printf '%s' "$rec" | counts .totals)" "$want" "totals：$cmd"
+  assert_eq "$(printf '%s' "$rec" | jq -r .cmd)" "$cmd" "cmd 照原文"
+  assert_eq "$(printf '%s' "$rec" | jq -r .source)" "hook" "source"
+  assert_eq "$(printf '%s' "$rec" | jq -r .fingerprint)" "$F1" "fingerprint 是跑的當下：$cmd"
+  printf '%s' "$rec" | jq -e '.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")' >/dev/null || fail "at 不是 ISO 時間：$rec"
+  if [ "$file" = - ]; then
+    assert_eq "$(printf '%s' "$rec" | jq '.files | length')" 0 "沒有檔：$cmd"
+  else
+    assert_eq "$(printf '%s' "$rec" | counts ".files[\"$file\"]")" "$fwant" "$file 的計數：$cmd"
+  fi
+done <<'EOF'
+pnpm vitest run a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pnpm vitest run --project ring3 r.integration.test.ts|vitest-skipped.txt|PostToolUse|0 5 0|packages/db/src/queries/__tests__/record-visibility.integration.test.ts|0 5 0
+bash tests/run.sh hooks|runsh-pass.txt|PostToolUse|1 0 0|hooks|1 0 0
+pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+uv run pytest -q tests/test_a.py|pytest-q.txt|PostToolUse|4 0 0|tests/test_a.py|4 0 0
+python -m pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+python3 -m pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+opsx vitest-queue 'pnpm vitest run a.test.ts'|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pnpm vitest run a.test.ts|vitest-fail.txt|PostToolUseFailure|2 0 1|a.test.ts|2 0 1
+bash tests/run.sh nomatch|runsh-none.txt|PostToolUse|0 0 0|-|-
+EOF
+# vitest-queue 改寫時用 printf %q（反斜線跳脫空白），一樣認得
+n="$(lines "$J")"
+hook "$R" PostToolUse 'opsx vitest-queue pnpm\ vitest\ run\ a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 退出非 0：%q 形式"
+assert_eq "$(lines "$J")" "$((n + 1))" "printf %q 形式的 vitest-queue 也要寫"
+
+# ---------- 認不出的輸出不寫紀錄 ----------
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUseFailure 'pnpm vitest run a.test.ts' "$F/vitest-none.txt")" || fail "認不出的輸出 hook 不能報錯"
+assert_eq "$out" "" "認不出的輸出 hook 不輸出"
+assert_eq "$(lines "$J")" "$n" "認不出的輸出不寫紀錄"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$F/vitest-none.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "add 認不出輸出退出 3"
+assert_grep '不認得' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "add 認不出也不寫"
+
+# ---------- 不是測試指令不寫紀錄，也不算指紋 ----------
+REAL_GIT="$(command -v git)"
+mkdir -p "$FX/gitspy"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/git.log"\nexec "%s" "$@"\n' "$FX" "$REAL_GIT" > "$FX/gitspy/git"
+chmod +x "$FX/gitspy/git"
+n="$(lines "$J")"
+: > "$FX/git.log"
+out="$(payload "$R" PostToolUse 'git status' /dev/null | PATH="$FX/gitspy:$PATH" bash "$OPSX_ROOT/hooks/test-run-record.sh")" || fail "git status hook 報錯"
+assert_eq "$out" "" "git status hook 不輸出"
+assert_eq "$(lines "$J")" "$n" "git status 不寫紀錄"
+assert_eq "$(cat "$FX/git.log")" "" "git status：hook 一個 git 都不該叫（沒算指紋）"
+rc=0; PATH="$FX/gitspy:$PATH" opsx test-record add --card demo-card --repo "$R" --cmd 'git status' < /dev/null 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "add 給非測試指令退出 3"
+assert_grep '不是測試指令' "$FX/err"
+assert_not_grep 'diff' "$FX/git.log"
+assert_not_grep 'ls-files' "$FX/git.log"
+assert_eq "$(lines "$J")" "$n" "add 給非測試指令不寫"
+# 有 shell 運算子（管線、重導、串接）的不算：輸出可能被濾掉、目錄可能換掉
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts | tail -5' "$F/vitest-pass.txt" >/dev/null || fail "管線 hook 報錯"
+hook "$R" PostToolUse 'cd x && pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "&& hook 報錯"
+assert_eq "$(lines "$J")" "$n" "有 shell 運算子的指令不寫紀錄"
+
+# ---------- 對不到卡不寫紀錄 ----------
+P="$(mk_repo plain)"
+git -C "$P" checkout -q -b main
+mkdir -p "$P/openspec/changes/demo-card"
+out="$(hook "$P" PostToolUse 'bash tests/run.sh hooks' "$F/runsh-pass.txt")" || fail "對不到卡 hook 報錯"
+assert_eq "$out" "" "對不到卡 hook 不輸出"
+assert_no_file "$OPSX_STATE_DIR-protected/test-runs/plain"
+
+# ---------- 寫入受保護位置並重寫摘要 ----------
+n="$(lines "$J")"
+hook "$R" PostToolUse 'bash tests/run.sh hooks' "$F/runsh-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "受保護位置的 jsonl 多一行"
+S="$R/openspec/changes/demo-card/test-runs.json"
+assert_file "$S"
+assert_eq "$(jq '.runs | length' "$S")" "$((n + 1))" "摘要列出每一筆"
+assert_eq "$(jq -c '.runs[-1]' "$S")" "$(tail -n 1 "$J" | jq -c .)" "摘要的最後一筆就是剛寫的這筆"
+
+# ---------- 改摘要不影響判定 ----------
+mkdir -p "$R/openspec/changes/other-card"
+printf '{"card":"other-card","runs":[{"at":"2026-12-10T10:00:00+08:00","source":"hook","cmd":"pnpm vitest run a.test.ts","fingerprint":"%s","files":{"a.test.ts":{"passed":3,"skipped":0,"failed":0}},"totals":{"passed":3,"skipped":0,"failed":0}}]}\n' "$F1" > "$R/openspec/changes/other-card/test-runs.json"
+rc=0; out="$(verdict other-card --repo "$R" a.test.ts)" || rc=$?
+assert_eq "$(printf '%s' "$out" | cut -f1,2)" "a.test.ts	missing" "摘要寫全綠也不算"
+assert_eq "$rc" 1 "missing 退出 1"
+
+# ---------- 子殼 branch 記到子殼的檔 ----------
+mkdir -p "$R/openspec/changes/demo-card/subs/sub-a"
+printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/subs/sub-a/tasks.md"
+git -C "$R" checkout -q -b feat/demo-card--sub-a/mikaela
+hook "$R" PostToolUse 'bash tests/run.sh hooks' "$F/runsh-pass.txt" >/dev/null || fail "子殼 hook 報錯"
+assert_eq "$(lines "$STORE/demo-card--sub-a.jsonl")" 1 "紀錄寫進 demo-card--sub-a.jsonl"
+assert_file "$R/openspec/changes/demo-card/subs/sub-a/test-runs.json"
+git -C "$R" checkout -q feat/demo-card/mikaela
+
+# ---------- 工作樹指紋 ----------
+assert_eq "$(fp)" "$F1" "什麼都沒改，指紋不變"
+printf 'echo b\n' > "$R/src/a.sh"
+[ "$(fp)" != "$F1" ] || fail "改了被追蹤的 src/a.sh，指紋要變"
+git -C "$R" checkout -q -- src/a.sh
+assert_eq "$(fp)" "$F1" "改回來指紋回到 F1"
+printf '## 1. x\n\n- [x] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
+assert_eq "$(fp)" "$F1" "只勾 openspec/ 的 tasks.md，指紋不變"
+printf 'echo new\n' > "$R/src/new.sh"
+[ "$(fp)" != "$F1" ] || fail "新增未追蹤檔 src/new.sh，指紋要變"
+git -C "$R" clean -qf -- src/new.sh
+assert_eq "$(fp)" "$F1" "移掉未追蹤檔指紋回到 F1"
+
+# ---------- 判定一個檔（一般＋邊界場景每列）----------
+mkdir -p "$R/openspec/changes/vcard"
+vout() { # <passed> <skipped> <failed>：vitest 的單檔輸出，只寫非 0 的部分，跟 vitest 一樣
+  local t=$(($1 + $2 + $3)) fl sum=""
+  fl="($t tests"; [ "$2" = 0 ] || fl="$fl | $2 skipped"; [ "$3" = 0 ] || fl="$fl | $3 failed"; fl="$fl)"
+  [ "$3" = 0 ] || sum="$3 failed"
+  [ "$1" = 0 ] || sum="${sum:+$sum | }$1 passed"
+  [ "$2" = 0 ] || sum="${sum:+$sum | }$2 skipped"
+  [ -n "$sum" ] && sum="$sum ($t)" || sum="no tests"
+  printf ' RUN  v2.1.8 /Users/dev/code/demo\n\n ✓ a.test.ts %s 3ms\n\n      Tests  %s\n' "$fl" "$sum"
+}
+add_v() { vout "$2" "$3" "$4" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd 'pnpm vitest run a.test.ts' || fail "add 失敗：$*"; }
+while read -r p s f want reason; do
+  add_v vcard "$p" "$s" "$f"
+  rc=0; out="$(verdict vcard --repo "$R" a.test.ts)" || rc=$?
+  assert_eq "$(printf '%s' "$out" | cut -f1,2)" "a.test.ts	$want" "$p/$s/$f"
+  if [ "$want" = green ]; then assert_eq "$rc" 0 "green 退出 0"; else assert_eq "$rc" 1 "red 退出 1"; fi
+  [ "$reason" = - ] || assert_eq "$(printf '%s' "$out" | cut -f3)" "$reason" "red 的原因：$p/$s/$f"
+done <<'EOF'
+3 0 0 green -
+0 5 0 red skipped 5
+2 0 1 red failed 1
+0 0 0 red 0 cases
+3 1 0 red skipped 1
+1 0 0 green -
+EOF
+assert_eq "$(tail -n 1 "$STORE/vcard.jsonl" | jq -r .source)" answer "--source answer 照記"
+
+# ---------- 指紋不同的紀錄不算 ----------
+add_v vcard 3 0 0
+verdict vcard --repo "$R" a.test.ts >/dev/null || fail "前提：同指紋全綠"
+printf 'echo b\n' > "$R/src/a.sh"
+rc=0; out="$(verdict vcard --repo "$R" a.test.ts)" || rc=$?
+assert_eq "$(printf '%s' "$out" | cut -f1,2)" "a.test.ts	missing" "指紋不同的全綠紀錄不算"
+assert_eq "$rc" 1
+git -C "$R" checkout -q -- src/a.sh
+
+# ---------- 較新的紅紀錄蓋過較舊的綠紀錄 ----------
+add_v vcard 3 0 0
+add_v vcard 2 0 1
+rc=0; out="$(verdict vcard --repo "$R" a.test.ts)" || rc=$?
+assert_eq "$(printf '%s' "$out" | cut -f1,2)" "a.test.ts	red" "較新的紅蓋過較舊的綠"
+
+# ---------- 檔名對法：tests/run.sh 的名字、多個檔、沒紀錄的卡 ----------
+rc=0; out="$(verdict demo-card --repo "$R" tests/hooks.test.sh)" || rc=$?
+assert_eq "$out" "tests/hooks.test.sh	green	passed 1" "tests/hooks.test.sh 對到 run.sh 的 hooks"
+assert_eq "$rc" 0
+rc=0; out="$(verdict demo-card --repo "$R" tests/hooks.test.sh nothing.test.ts)" || rc=$?
+assert_eq "$(printf '%s\n' "$out" | cut -f2 | tr '\n' ' ')" "green missing " "每個檔一行"
+assert_eq "$rc" 1 "有一個不綠就退出 1"
+rc=0; verdict no-such-card --repo "$R" a.test.ts >/dev/null || rc=$?
+assert_eq "$rc" 1 "沒有 jsonl 的卡：missing"
+
+# ---------- hooks.json 註冊 ----------
+for ev in PostToolUse PostToolUseFailure; do
+  t="$(jq -r --arg ev "$ev" '.hooks[$ev][] | select(.matcher=="Bash") | .hooks[] | select(.command | contains("test-run-record.sh")) | .timeout' "$OPSX_ROOT/hooks/hooks.json")"
+  [ -n "$t" ] || fail "hooks.json 的 $ev Bash 要掛 test-run-record.sh"
+  [ "$t" -le 20 ] || fail "$ev 的 timeout $t 超過 20"
+done
+
+echo "test-run-record ok"
