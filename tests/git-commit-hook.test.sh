@@ -100,12 +100,15 @@ git -C "$R" checkout -q -b feat/nocard/u
 blocked "$R" 'git commit -m x'
 grep -q 'feat/nocard/u' "$FX/err" || fail "stderr 要含 branch 名: $(cat "$FX/err")"
 
-# --- 子殼有 tasks.md 就放行 ---
-mkdir -p "$C/subs/sub"; printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/subs/sub/tasks.md"
+# --- 子殼：每個 task 的測試檔都要有綠紀錄才放行（跟 PreToolUse 閘門同一段判定） ---
+mkdir -p "$C/subs/sub"; printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/s.test.sh\n' > "$C/subs/sub/tasks.md"
 git -C "$R" checkout -q -b feat/card--sub/mikaela
+blocked "$R" 'git commit -m x'
+grep -q 'tests/s.test.sh' "$FX/err" || fail "子殼沒紀錄要列出檔: $(cat "$FX/err")"
 stage "$R"; h="$(head_of "$R")"
+green_records "$R" card--sub
 ( cd "$R" && env -u CLAUDECODE OPSX_CARD=m git commit -q -m x ) 2>"$FX/err"
-[ "$(head_of "$R")" != "$h" ] || fail "子殼有 tasks.md 要放行: $(cat "$FX/err")"
+[ "$(head_of "$R")" != "$h" ] || fail "子殼有綠紀錄要放行: $(cat "$FX/err")"
 rm "$C/subs/sub/tasks.md"
 blocked "$R" 'git commit -m x'
 grep -q 'tasks.md' "$FX/err" || fail "子殼沒有 tasks.md 要說原因: $(cat "$FX/err")"
@@ -171,13 +174,21 @@ assert_eq "$(head_of "$W")" "$h" "linked worktree 主殼未勾要擋下: $(cat "
 grep -q 'opsx commit 閘門' "$FX/err" || fail "linked worktree 擋下要印閘門訊息: $(cat "$FX/err")"
 
 # --- 主殼有勾就放行，量一次耗時 ---
-printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture，測試紀錄的判定在下面另測\n' > "$C/tasks.md"
 agent "$W" 'git commit -q -m x'
 [ "$(head_of "$W")" != "$h" ] || fail "linked worktree 主殼有勾要放行: $(cat "$FX/err")"
-stage "$R"; h="$(head_of "$R")"
+# 已勾 task 沒有「測試：」行：擋，要它補檔名或寫「測試：無 · <原因>」
+printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+blocked "$R" 'git commit -m x'
+grep -q '測試：無' "$FX/err" || fail "沒有測試行要說怎麼補: $(cat "$FX/err")"
+# 已勾 task 列的測試檔沒有紀錄：擋並列出檔；補上綠紀錄就放行
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"
+blocked "$R" 'git commit -m x'
+grep -q 'tests/a.test.sh' "$FX/err" || fail "沒紀錄要列出檔: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"; green_records "$R" card
 t0="$EPOCHREALTIME"; agent "$R" 'git commit -q -m x'; t1="$EPOCHREALTIME"
-[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾要放行: $(cat "$FX/err")"
-stage "$R"; h="$(head_of "$R")"
+[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾、有綠紀錄要放行: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"; green_records "$R" card
 agent "$N" "time -p cd $R && git commit -q -m x"
 [ "$(head_of "$R")" != "$h" ] || fail "主殼有勾時 time -p cd 要放行: $(cat "$FX/err")"
 echo "agent commit 耗時 $(( (${t1/./} - ${t0/./}) / 1000 )) ms" >&2

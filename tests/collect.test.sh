@@ -57,7 +57,7 @@ status: open
 預設: 檔案
 EOF
 # x4：MR 全綠、已派出
-D=$(mkcard a x4); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(mkcard a x4); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '{"phase":"pr","step":"5","total":"5","label":"可以合併","tests":"green","at":"2026-11-05T10:00:00+08:00"}' > "$D/status.json"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/a/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/x4/logic-map.md · aaa1111\n' > "$D/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$D/logic-map.md"
 # x5：archive；另外塞 3 張更舊的，cap 設 2 時只留最新 2 張
@@ -77,7 +77,7 @@ D=$(mkcard a x9 "關掉的"); printf -- '---\ntype: 功能\nsource: gitlab:a#412
 # y3：只有 inbox，但已派出 → 待指派（還沒到 apply）
 mkcard b y3 >/dev/null
 # y2：MR pipeline 紅、已派出
-D=$(mkcard b y2); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(mkcard b y2); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/b/-/merge_requests/8\n' > "$D/report.md"
 
 printf '[repos]\n"a" = "develop"\n' > "$OPSX_STATE_DIR/workspaces.toml"
@@ -766,7 +766,7 @@ s=[s for s in d["sessions"] if s["repo"]==sys.argv[1] and s["feature"]==sys.argv
 print(json.dumps(s[0],ensure_ascii=False) if s else "null")' "$2" "$3"; }
 ROOT_SAVED="$ROOT"; ROOT="$R6"
 # bt：主 change 在 review（tasks 全勾、tests green），底下三個子殼
-D=$(mkcard s bt); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"; printf '{"phase":"review","tests":"green"}' > "$D/status.json"
+D=$(mkcard s bt); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"; printf '{"phase":"review","tests":"green"}' > "$D/status.json"
 mkdir -p "$D/subs/ct" "$D/subs/as" "$D/subs/ui"
 printf '# p\n' > "$D/subs/ct/proposal.md"; printf '## 1\n\n- [ ] 1.1 a\n' > "$D/subs/ct/tasks.md"; printf '[]' > "$D/subs/ct/status.json"   # 合法 JSON 但不是 object
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n選項: A | B (Recommended)\n' > "$D/subs/as/gates.md"
@@ -881,7 +881,7 @@ mr21() { # <slug> <邏輯表那一行，空字串表示沒有這一段> [review 
   local d="$RM/m/openspec/changes/$1"; mkdir -p "$d"
   printf 'schema: opsx\ncreated: 2026-11-17\nkind: bug-fix\n' > "$d/.openspec.yaml"
   printf -- '---\ntype: bug\nsource: me\nfound: 2026-11-17\n---\n\n## 一句話\n\n%s\n' "$1" > "$d/inbox.md"
-  printf '## 1\n\n- [x] 1.1 a\n' > "$d/tasks.md"
+  printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$d/tasks.md"
   printf '# Review · %s · 第 1 輪\n\n## 四桶\n%s\n## MR\nhttps://gitlab.example.com/acmecorp/m/-/merge_requests/21\n' "$1" "${3:-$'### 待修（範圍內）\n### Consider\n### Noted\n'}" > "$d/report.md"
   [ -z "$2" ] || printf '\n## 邏輯表\n%s\n' "$2" >> "$d/report.md"
   printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$d/logic-map.md"
@@ -975,7 +975,7 @@ pc10() { # <repo> <slug> [frontmatter 行…]：建殼，印目錄
 }
 printf 'schema: opsx\n' > "$R10/r/openspec/changes/archive/2026-11-01-arch-x/.openspec.yaml"
 # m-merge：MR 五條件綠、邏輯表對應 head、agent 不在 working
-D=$(pc10 r m-merge); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(pc10 r m-merge); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/m-merge/logic-map.md · aaa1111\n' > "$D/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$D/logic-map.md"
 # m-gate：派出，needs: run 的 gate（純函式說留給人）
 D=$(pc10 r m-gate); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
@@ -984,7 +984,7 @@ printf '## g1\ntype: decision\nstatus: open\nneeds: run\n問題: 跑 x？\n建�
 D=$(pc10 r m-free); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n選項: 用 A (Recommended) | 用 B\n' > "$D/gates.md"
 # m-review：tasks 全勾、tests 綠
-D=$(pc10 r m-review); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(pc10 r m-review); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '{"phase":"apply","tests":"green","at":"2026-11-11T10:00:00+08:00"}' > "$D/status.json"
 # m-apply：派出、apply 中；m-auto：派出（autopilot）、apply 中、有帶建議的決定題：交協調者判斷，不算等你（board-column-owners D7）
 D=$(pc10 r m-apply); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
@@ -1001,16 +1001,16 @@ printf '## g1\ntype: decision\nstatus: open\nwaits-on: done-x\n問題: 等 done-
 D=$(pc10 r m-park-merged); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
 printf '## g1\ntype: decision\nstatus: open\nwaits-on: done-x\n問題: 等 done-x\n建議: 等 done-x 合併後繼續\n' > "$D/gates.md"
 # m-ready-gate：派出、MR 全綠、邏輯表對應 head，另有 open 的 gate：不是可合併，算等你
-D=$(pc10 r m-ready-gate); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(pc10 r m-ready-gate); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/m-ready-gate/logic-map.md · aaa1111\n' > "$D/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$D/logic-map.md"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n' > "$D/gates.md"
 # m-ready-working：MR 全綠、邏輯表對應 head，pane p4 還在 working；m-ready-stale：邏輯表的 sha 不是 MR head
-D=$(pc10 r m-ready-working); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(pc10 r m-ready-working); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/m-ready-working/logic-map.md · aaa1111\n' > "$D/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$D/logic-map.md"
-D=$(pc10 r m-ready-stale); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
+D=$(pc10 r m-ready-stale); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/m-ready-stale/logic-map.md · 9f8e7d6\n' > "$D/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$D/logic-map.md"
 # m-pr-run：派出、stage pr、needs: run 的 gate：等你排在測試中之前
-D=$(pc10 r m-pr-run); printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"; printf '# report\n' > "$D/report.md"
+D=$(pc10 r m-pr-run); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$D/tasks.md"; printf '# report\n' > "$D/report.md"
 printf '## g1\ntype: decision\nstatus: open\nneeds: run\n問題: 跑 x？\n建議: bash x.sh\n' > "$D/gates.md"
 # m-block：派出、沒 gate、herdr 說 pane p9 blocked：終端機等待輸入算等你
 D=$(pc10 r m-block); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"
@@ -1117,7 +1117,7 @@ printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n建議: 用 A\n'
 # mr：派出、MR 五條件全綠的卡，待處理照 open gate 判（agent-20261121-1042）
 mkdir -p "$R10/mr/.git"
 mrcard() { # <slug> [gates.md 內容]
-  local d; d=$(pc10 mr "$1"); printf '## 1\n\n- [x] 1.1 a\n' > "$d/tasks.md"
+  local d; d=$(pc10 mr "$1"); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$d/tasks.md"
   printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/7\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · aaa1111\n' "$1" > "$d/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$d/logic-map.md"
   [ -z "${2:-}" ] || printf '%b' "$2" > "$d/gates.md"
 }

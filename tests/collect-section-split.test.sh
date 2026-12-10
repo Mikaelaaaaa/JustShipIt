@@ -27,7 +27,7 @@ base() { # <slug>：只有 inbox 的卡（stage explore）
 grill_card() { base "$1"; printf '## 已知\n\n- x\n\n## 待決\n\n- 選 a 還是 b\n\n## 不做\n\n- x\n\n%b' "$STEPS" > "$CH/$1/explore.md"; }
 propose_card() { grill_card "$1"; printf '## 決策\n\n- D1 a\n' > "$CH/$1/grill.md"; printf '## 已知\n\n- x\n\n## 待決\n\n## 不做\n\n- x\n\n%b' "$STEPS" > "$CH/$1/explore.md"; }
 apply_card() { base "$1"; printf '## 1\n\n- [ ] 1.1 a\n' > "$CH/$1/tasks.md"; }
-review_card() { base "$1"; printf '## 1\n\n- [x] 1.1 a\n' > "$CH/$1/tasks.md"; printf '{"phase":"apply","step":1,"total":1,"label":"x","tests":"green"}' > "$CH/$1/status.json"; }
+review_card() { base "$1"; printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$CH/$1/tasks.md"; printf '{"phase":"apply","step":1,"total":1,"label":"x","tests":"green"}' > "$CH/$1/status.json"; }
 pr_card() { review_card "$1"; printf '# report\n' > "$CH/$1/report.md"; }
 babysit_card() { # <slug> <iid> <mr json>
   review_card "$1"

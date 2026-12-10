@@ -302,34 +302,5 @@ case "$slug" in
     which_tasks=checked ;;
 esac
 
-# 測試紀錄：task 的「測試：」「相關：」檔都要有跑在這次要 commit 的內容上的綠紀錄（opsx test-record verdict 判定）
-[ -n "${OPSX_PY:-}" ] || deny "opsx commit 閘門：讀不到 python，沒辦法判定測試紀錄，先擋下。${OPSX_PY_ERR:-}"
-tf_rc=0
-tf_out="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" "$which_tasks" 2>&1)" || tf_rc=$?
-if [ "$tf_rc" = 2 ]; then
-  deny "opsx commit 閘門：${d#"$top"/}/tasks.md 這些 task 的「測試：」沒有列出任何測試檔：
-${tf_out}
-列出測試檔的路徑，或沒有可驗收行為時寫「測試：無 · <原因>」。"
-fi
-[ "$tf_rc" = 0 ] || deny "opsx commit 閘門：讀 ${d#"$top"/}/tasks.md 的測試檔失敗（退出 ${tf_rc}）：${tf_out}"
-[ -n "$tf_out" ] || exit 0
-files=()
-while IFS= read -r f; do files+=("$f"); done <<< "$tf_out"
-v_rc=0
-v_out="$(bash "$OPSX_ROOT/bin/opsx" test-record verdict "$slug" --repo "$(hook_cwd)" "${files[@]}" 2>&1)" || v_rc=$?
-[ "$v_rc" = 0 ] && exit 0
-wt="$(git -C "$(hook_cwd)" rev-parse --show-toplevel)"
-bad=''; runs=''
-while IFS=$'\t' read -r f st why; do
-  case "$st" in red|missing) ;; *) continue ;; esac
-  bad="${bad}- ${f}：${st}（${why}）"$'\n'
-  b="${f##*/}"
-  if [[ "$b" == *.test.sh ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh ${b%.test.sh}"
-  elif [[ "$b" == *.py ]]; then r="pytest $f"
-  else r="pnpm vitest run $f"; fi
-  runs="${runs}- ${r}"$'\n'
-done <<< "$v_out"
-[ -n "$bad" ] || deny "opsx commit 閘門：判定測試紀錄失敗（退出 ${v_rc}）：${v_out}"
-deny "opsx commit 閘門：${d#"$top"/}/tasks.md 的 task 列的測試，沒有跑在這次要 commit 的內容上的綠紀錄（passed≥1、skipped=0、failed=0）：
-${bad}在 worktree 根單獨跑下面的指令（不接管線、不先 cd，hook 才記得到），全綠再 commit：
-${runs}有勾 task 的改動不能用 [no-change]。"
+msg="$(commit_record_check "$top" "$d" "$which_tasks" "$slug")" || deny "$msg"
+exit 0

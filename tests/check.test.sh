@@ -229,7 +229,7 @@ git -C "$R" checkout -q -b feat/f-wait/mikaela
 printf '## g1\ntype: decision\nstatus: open\n' > "$R/openspec/changes/f-wait/gates.md"
 assert_eq "$(stop)" "" "stop: 有 open gate 時事實欄位不擋"
 rm "$R/openspec/changes/f-wait/gates.md"
-printf '## 1. x\n\n- [x] 1.1 a\n' > "$R/openspec/changes/f-wait/tasks.md"   # review 在跑時 task 都已勾
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$R/openspec/changes/f-wait/tasks.md"   # review 在跑時 task 都已勾
 printf '{"phase":"review","step":2,"total":7,"tests":"green"}' > "$R/openspec/changes/f-wait/status.json"
 assert_eq "$(stop)" "" "stop: review 在跑時事實欄位不擋"
 rm "$R/openspec/changes/f-wait/status.json"

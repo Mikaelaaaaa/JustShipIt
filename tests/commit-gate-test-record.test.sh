@@ -120,6 +120,14 @@ assert_eq "$(decision "$out")" deny "測試行沒有檔要擋"
 has "$out" "測試：無 · <原因>" || fail "要說明改寫成 測試：無 · <原因>：$(reason "$out")"
 has "$out" "1.1" || fail "要點名哪個 task：$(reason "$out")"
 
+# ---------- 已勾 task 沒有「測試：」行，擋下；沒勾的 task 不查 ----------
+printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R\n- [x] 1.2 b\n  - 測試：無 · 純文件\n- [ ] 1.3 c\n' > "$C/tasks.md"
+out="$(cg "git commit -m 'feat: a'")"
+assert_eq "$(decision "$out")" deny "已勾 task 沒有測試行要擋"
+has "$out" "1.1" || fail "要點名沒有測試行的 task：$(reason "$out")"
+has "$out" "測試：無 · <原因>" || fail "要說明補檔名或寫 測試：無 · <原因>：$(reason "$out")"
+has "$out" "1.3" && fail "沒勾的 task 不該點名：$(reason "$out")"
+
 # ---------- 沒有勾的卡照舊擋 ----------
 printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"
 out="$(cg "git commit -m 'feat: a'")"

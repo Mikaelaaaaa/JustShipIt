@@ -13,7 +13,7 @@ card() { # card <slug> [kind]：kind 空就不寫 kind 行
 pending() { printf '## 已知\n- x\n\n## 待決\n- 要不要 A？\n\n## 不做\n' > "$C/$1/explore.md"; }
 nopending() { printf '## 已知\n- x\n\n## 待決\n<!-- 無 -->\n- \n（沒有）\n\n## 不做\n- y\n' > "$C/$1/explore.md"; }
 tasks_open() { printf '## 1\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/$1/tasks.md"; }
-tasks_done() { printf '## 1\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n  - [x] 1.2 b\n' > "$C/$1/tasks.md"; }
+tasks_done() { printf '## 1\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n  - [x] 1.2 b\n    - 測試：無 · fixture\n' > "$C/$1/tasks.md"; }
 tests_is() { printf '{"phase":"apply","step":2,"total":2,"tests":"%s"}\n' "$2" > "$C/$1/status.json"; }
 
 # 每種站點一張
