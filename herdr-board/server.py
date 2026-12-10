@@ -9,8 +9,9 @@ GET /healthz     回 {"ok": true, "app": "opsx-board", "pid": <本行程 pid>, "
                  token_fp 讓 open-board.sh 認出 board-token 檔換過、這支 server 的網址會一直 401。
 GET /api/collect 回上一次 `opsx collect` 的結果（成功或失敗），超過 CACHE_S 秒就在背景刷新；--collect 給了檔就回那個檔（測試用）。
                  同一時間只跑一支 collect。server 剛啟動還沒有結果、或結果舊過 STALE_MAX_S 時，GET 等新的一輪跑完。
-                 動作 POST 呼叫過 opsx 後，或背景監看到卡檔（status.json、gates.md、inbox.md）、dispatch.json、stop-said/ 變了，
-                 快取作廢並在背景開跑一輪，之後的 GET 等到那之後才開始的那輪結果。沒有請求、檔也沒變時不跑。
+                 動作 POST 呼叫過 opsx 後快取作廢並在背景開跑一輪，之後的 GET 等到動作之後才開始的那輪結果。
+                 背景監看到卡檔（status.json、gates.md、inbox.md）、dispatch.json、stop-said/ 變了，只在背景開跑一輪，GET 不等。
+                 沒有請求、檔也沒變時不跑。
 GET /api/log[?since=<iso>] 回 `opsx timeline [--since …]` 的輸出（紀錄 tab、抽屜、banner 用，開才拉，不快取）。
 GET /api/card-files?card=<repo>/<slug>[&path=<相對路徑>] 列出或讀取卡目錄底下的檔。卡目錄取 collect 結果裡那張卡的 path，repo 要在 repo_paths 裡；
                  沒給 path 回 {ok, files[{p, s}], subs}，給了回 {ok, p, s, t}，超過 MAX_FILE 改回 {ok, p, s, big}。
@@ -133,6 +134,8 @@ class Config:
         self.invalidated_at = 0.0
         # 最近一次成功的 collect 回的 repo_paths：監看卡檔要看哪些 repo
         self.repos: dict = {}
+        # 卡檔在 collect 跑的時候變了：這輪跑完再補一輪。不動 invalidated_at，GET 照舊先回快取
+        self.dirty = False
 
 
 def collect_once(cfg: Config, env: dict, started: float) -> None:
@@ -151,6 +154,8 @@ def collect_once(cfg: Config, env: dict, started: float) -> None:
                 status, payload = 200, json.loads(r["stdout"])
             except json.JSONDecodeError as e:
                 status, payload = 502, {"error": "opsx collect 回的不是 JSON：%s" % e}
+            if status == 200 and not isinstance(payload, dict):
+                status, payload = 502, {"error": "opsx collect 回的 JSON 不是物件，是 %s" % type(payload).__name__}
     finally:
         with cfg.cond:
             cfg.cached = (time.monotonic(), started, status, payload)
@@ -158,7 +163,8 @@ def collect_once(cfg: Config, env: dict, started: float) -> None:
                 cfg.repos = payload.get("repo_paths") or {}   # 舊版 collect 或測試 shim 沒給 repo_paths：沒有 repo 可看
             cfg.running = False
             # 跑到一半有動作作廢了快取：這輪不一定看得到動作寫的檔，馬上再跑一輪給動作之後的 GET
-            if started <= cfg.invalidated_at:
+            if started <= cfg.invalidated_at or cfg.dirty:
+                cfg.dirty = False
                 kick(cfg, env)
             cfg.cond.notify_all()
 
@@ -198,14 +204,18 @@ def signature(state: pathlib.Path, repos: list[str]) -> tuple:
 
 
 def watch(cfg: Config, env: dict) -> None:
-    """背景 thread：卡檔或狀態檔一變就作廢快取。repo 清單變了（第一次 collect 回來）只記下，不算卡變了。"""
+    """背景 thread：卡檔或狀態檔一變就在背景跑一輪 collect。repo 清單變了（第一次 collect 回來）只記下，不算卡變了。"""
     last_repos, last = None, None
     while True:
         with cfg.cond:
             repos = sorted(cfg.repos.values())
         sig = signature(cfg.state, repos)
         if repos == last_repos and sig != last:
-            invalidate(cfg, env)
+            with cfg.cond:
+                if cfg.running:
+                    cfg.dirty = True
+                else:
+                    kick(cfg, env)
         last_repos, last = repos, sig
         time.sleep(WATCH_S)
 
