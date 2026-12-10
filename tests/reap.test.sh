@@ -164,4 +164,36 @@ out="$(reap_direct 2>&1)"; assert_eq "$?" 0 "stop 沒關成: $out"
 assert_eq "$(grep '^pane close' "$OPSX_FAKE_LOG")" "pane close w1:p9" "stop 沒關成的條目照關"
 python3 -I -c 'import json,sys;assert json.load(open(sys.argv[1]))["r/old"]["reaped_at"]' "$OPSX_STATE_DIR/dispatch.json" || fail "stop 沒關成、關了要寫 reaped_at"
 
+# 孤兒依 agent 狀態關不關（Scenario Outline）：collect 判 r/row 的 w1:p7 是孤兒，原因、dispatch.json 的 mode、agent 狀態照列給
+cat > "$FX/fake-opsx-row" <<EOF
+cat "$FX/row-collect.json"
+EOF
+# row <原因> <mode> <狀態> <關的次數> [reap.log 那列要依序含的字]
+row() {
+  printf '{"orphans":[{"pane":"w1:p7","cwd":"/x","agent_status":"%s","repo":"r","slug":"row","reason":"%s"}],"cards":[],"errors":[],"repo_paths":{"r":"%s/r"}}' "$3" "$1" "$FX" > "$FX/row-collect.json"
+  printf '{"r/row":{"pane":"w1:p7","mode":"%s"}}' "$2" > "$OPSX_STATE_DIR/dispatch.json"
+  : > "$OPSX_FAKE_LOG"; rm -f "$OPSX_STATE_DIR/reap.log"
+  out="$(python3 -I "$OPSX_ROOT/bin/lib/reap.py" "$OPSX_STATE_DIR" "$FX/fake-opsx-row" 2>&1)"; assert_eq "$?" 0 "reap $1 $2 $3: $out"
+  assert_eq "$(closed w1:p7)" "$4" "$1 $2 $3 關 $4 次：$(cat "$OPSX_FAKE_LOG")"
+  if [ "$4" = 1 ]; then
+    python3 -I -c 'import json,sys;assert json.load(open(sys.argv[1]))["r/row"]["reaped_at"]' "$OPSX_STATE_DIR/dispatch.json" || fail "$1 $2 $3 關了要記 reaped_at"
+  else
+    python3 -I -c 'import json,sys;assert "reaped_at" not in json.load(open(sys.argv[1]))["r/row"]' "$OPSX_STATE_DIR/dispatch.json" || fail "$1 $2 $3 沒關不記 reaped_at"
+    assert_grep "r/row w1:p7.*$5" "$OPSX_STATE_DIR/reap.log"
+  fi
+}
+# 一般場景
+row archived autopilot done 1
+row archived autopilot idle 1
+row archived autopilot working 0 working
+row archived autopilot blocked 0 blocked
+row released autopilot done 1
+# 邊界場景
+row card-missing autopilot done 1
+row split autopilot done 1
+row archived interactive done 0 'done.*interactive'
+row archived interactive idle 1
+row stopped autopilot done 0 done
+row session-done autopilot done 0 done
+
 echo "ok reap"

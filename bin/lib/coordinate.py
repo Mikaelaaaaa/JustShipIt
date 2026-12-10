@@ -28,6 +28,7 @@ import jsonfile  # noqa: E402
 import late  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
+import reap  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 import submit  # noqa: E402
@@ -45,8 +46,9 @@ MAX_DISPATCH = 6
 DEFAULT_MAX_WORKING = 8
 # 可派待指派的下限預設值，低於它才從收件匣補卡；<state>/inbox-floor 可改
 DEFAULT_INBOX_FLOOR = 2
-# herdr 回報這些狀態就是 pane 上有 agent，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）
-LIVE_AGENT = ("working", "idle", "blocked", "done")
+# herdr 回報這些狀態就是 pane 上有 agent 在用，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）或卡已結束（finished_panes）。
+# done 是 agent 跑完一輪停下，不佔名額
+LIVE_AGENT = ("working", "idle", "blocked")
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 # apply 之前的站別（collect.sh PRE_APPLY）：派出去的卡 pane 在工作時 collect 分到進行中，其餘分到待指派
@@ -289,6 +291,11 @@ class Round:
             self.log("-- %s 合併 %d 分鐘了 agent 還 %s，沒人會 /opsx-workflow:archive，這裡收尾" % (key, minutes, c["agent_status"]))
             return True
         self.log("?? %s 合併 %d 分鐘了還沒歸檔，agent 是 %s，要人看它卡在哪" % (key, minutes, c["agent_status"]))
+        # 只寫 log 等於沒交給人：每次合併通知一次。working、blocked 不送，blocked 另有 pane-watch 通知
+        if c["agent_status"] in ("idle", "done"):
+            why = "卡上有 open gate" if c["open_gates"] else "dispatch 的 mode 是 interactive"
+            self.notify(c, "merged-waiting", c["mr"]["merged_at"], "合併後等人收尾",
+                        "%s 合併 %d 分鐘了還沒歸檔：%s，agent 是 %s，不會自己收尾" % (key, minutes, why, c["agent_status"]))
         return False
 
     def no_late_commits(self, top, c):
@@ -1969,17 +1976,23 @@ def released_keys(cards):
     return {card_key(c) for c in cards if waits_outside(c)}
 
 
-def live_panes(entries, agents, released):
+def finished_panes(orphans):
+    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算，session-done 照佔。"""
+    return {o["pane"] for o in orphans if o["reason"] in reap.CARD_FINISHED}
+
+
+def live_panes(entries, agents, released, finished):
     """dispatch.json 的條目與 herdr agent list 裡佔派工名額的 pane 集合。協調者與 opsx dispatch 的警告共用這個數法。
     一筆條目讓它的 pane 佔名額：條目沒停、沒被 opsx 關掉，記了 worktree，herdr 有這個 pane 的 agent 而且狀態在 LIVE_AGENT 裡，
-    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，而且條目的 key 不在 released（released_keys：卡在等外部）裡。
+    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，條目的 key 不在 released（released_keys：卡在等外部）裡，
+    而且 pane 不在 finished（finished_panes：卡已結束的孤兒）裡。
     比 cwd 是因為 herdr 會重用 pane id，只憑 id 會把別人的 pane 算進來。
     同一個 pane 代管幾張卡都只算一次，要每張都在等外部才讓出。"""
     by_pane = {a.get("pane_id"): a for a in agents}
     busy = set()
     for key, e in entries.items():
         a = by_pane.get(e["pane"]) if e.get("pane") else None
-        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released:
+        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released or e["pane"] in finished:
             continue
         if a.get("agent_status") in LIVE_AGENT and chain.in_worktree(a, e["worktree"]):
             busy.add(e["pane"])
@@ -2525,7 +2538,7 @@ def one_round(state, dry):
     r.remember_coordinator()
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
-    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
+    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]
