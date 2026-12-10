@@ -47,7 +47,8 @@ done
 # Requirement: 命令列上目的地含萬用字元的 push 擋下
 for c in "git push origin 'refs/heads/*:refs/heads/*'" "git push origin 'refs/*:refs/*'" "git push origin '*:*'" \
   "git push origin 'refs/heads/*'" "git push origin 'refs/heads/feat-*:refs/heads/feat-*'" \
-  "git push origin '+refs/heads/*:refs/heads/*'"; do
+  "git push origin '+refs/heads/*:refs/heads/*'" "git push origin feat 'refs/heads/*'" \
+  "git push origin 'refs/tags/*:refs/heads/*'"; do
   expect_deny "$c" 'wildcard'
 done
 for c in "git push origin 'refs/tags/*:refs/tags/*'" 'git push origin feat' "git push origin 'refs/tags/v1-*'"; do
@@ -60,6 +61,12 @@ for c in 'git push origin feat -o merge_request.title=*WIP*' "git push -o 'x*y' 
 done
 # 選項的值跳過之後，後面的萬用字元 refspec 照擋
 expect_deny "git push -o x origin 'refs/heads/*'" 'wildcard'
+# 經 git 別名推：別名展開是 shell 引號寫法，refspec 要去引號後再判斷
+D="$(fresh_repo)"; git -C "$D" config alias.pt 'push origin refs/tags/*'
+out="$(at "$D" 'git pt')"; assert_eq "$(decision "$out")" allow "別名推 tag 萬用字元要放行: $(reason "$out")"
+D="$(fresh_repo)"; git -C "$D" config alias.ph 'push origin refs/heads/*'
+out="$(at "$D" 'git ph')"; assert_eq "$(decision "$out")" deny "別名推分支萬用字元要擋"
+reason "$out" | grep -qF wildcard || fail "別名推分支萬用字元的理由要含 wildcard: $(reason "$out")"
 
 # Requirement: 簡寫的目的地 heads/main 算推 main
 for c in 'git push origin HEAD:heads/main' 'git push origin feat:heads/master' "git push origin 'HEAD:heads/main'"; do

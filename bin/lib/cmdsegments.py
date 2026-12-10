@@ -235,7 +235,8 @@ def push_args(segment: str, expansion: str) -> list[str]:
             return ["!", "0"]
         rest = alias_rest + rest
     elif expansion:
-        rest = git_word_args(expansion)[1] + rest
+        # alias_subcommands 用 shlex.join 組出展開，照 shell 規則切才會去掉引號
+        rest = git_subcommand_args(shlex.split(expansion))[1] + rest
     positionals, repo, i = [], "", 0
     while i < len(rest):
         token = rest[i]
