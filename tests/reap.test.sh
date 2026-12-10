@@ -195,5 +195,15 @@ row archived interactive done 0 'done.*interactive'
 row archived interactive idle 1
 row stopped autopilot done 0 done
 row session-done autopilot done 0 done
+row released interactive done 1
+row card-missing interactive done 0 'done.*interactive'
+
+# 條目在 collect 之後被刪、agent done：照常結束、不關，跟 idle 的同一種時間差
+printf '{"orphans":[{"pane":"w1:p7","cwd":"/x","agent_status":"done","repo":"r","slug":"row","reason":"archived"}],"cards":[],"errors":[],"repo_paths":{"r":"%s/r"}}' "$FX" > "$FX/row-collect.json"
+printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
+: > "$OPSX_FAKE_LOG"; rm -f "$OPSX_STATE_DIR/reap.log"
+out="$(python3 -I "$OPSX_ROOT/bin/lib/reap.py" "$OPSX_STATE_DIR" "$FX/fake-opsx-row" 2>&1)"; assert_eq "$?" 0 "done 條目已刪: $out"
+assert_eq "$(closed w1:p7)" 0 "done 條目已刪不能關：$(cat "$OPSX_FAKE_LOG")"
+assert_grep "r/row.*條目已換 pane" "$OPSX_STATE_DIR/reap.log"
 
 echo "ok reap"

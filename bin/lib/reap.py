@@ -169,7 +169,7 @@ def main():
             done = o["agent_status"] == "done"
             if o["pane"] in protected:
                 r.skip(o, "pane %s 上還有活著的卡，不關" % o["pane"])
-            # interactive 是人自己的 session：停在 done 由人關
+            # interactive 是人自己的 session：停在 done 由人關。條目可能在 collect 之後被刪，交給 close 記「條目已換 pane」
             elif done and o["reason"] in CARD_FINISHED and (dispatch.get("%s/%s" % (o["repo"], o["slug"])) or {}).get("mode") == "interactive":
                 r.skip(o, "pane %s 的 agent 是 done，條目是 interactive，由人關" % o["pane"])
             # 放掉的 pane 是 propose 做完才放的、卡已結束的 agent 跑完 /archive 停在 done：done 也是做完了
