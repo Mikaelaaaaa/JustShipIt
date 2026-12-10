@@ -23,8 +23,8 @@ for c in 'git -c alias.ci=commit ci -m x' 'git -c alias.p=push p origin HEAD' 'g
 done
 # 沒有設定注入的 -c、引號裡提到的設定注入照常判斷
 for c in 'git -c user.name=x commit -m y' 'git commit -m "git -c alias.ci=commit ci"' 'echo GIT_CONFIG_COUNT=1' 'git log --grep=alias.ci' \
-  'export GIT_CONFIG_COUNT' 'export GIT_CONFIG_NOSYSTEM; git push origin feat' 'export GIT_CONFIG_COUNTER; git push origin feat' \
-  'echo GIT_CONFIG_COUNT; git push origin feat'; do
+  'export GIT_CONFIG_COUNT' 'git push origin feat; export GIT_CONFIG_NOSYSTEM' 'git push origin feat; export GIT_CONFIG_COUNTER' \
+  'git push origin feat; echo GIT_CONFIG_COUNT'; do
   out="$(at "$FEAT" "$c")"; assert_eq "$(decision "$out")" allow "沒有設定注入要放行（${c}）: $(reason "$out")"
 done
 
