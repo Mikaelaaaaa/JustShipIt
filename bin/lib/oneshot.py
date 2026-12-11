@@ -196,7 +196,8 @@ def run(state):
 
 def measure(scenarios):
     """每個情境目錄是一個假 repo：複製到暫存目錄，照 coordinate 的方式組 prompt 起一次一次性，印 <情境>\t<token 加總>。
-    任一情境超過上限或讀不出 usage 就非 0 結束。"""
+    任一情境超過上限、讀不出 usage、is_error 或用了 0 token 就非 0 結束：沒登入的 claude -p 回 is_error 且 usage 全 0，
+    真的呼叫過不會是 0。"""
     worst = 0
     for name in sorted(os.listdir(scenarios)):
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,9 +213,15 @@ def measure(scenarios):
             rows = [(i, dirs[i[0]], os.path.join(changes, split_label(i[0])[0])) for i in items]
             p = subprocess.run(argv(), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
         try:
-            total, _ = usage_total(p.stdout)
+            total, is_error = usage_total(p.stdout)
         except ValueError as e:
             print("%s\t讀不出 usage（exit %d）：%s %s" % (name, p.returncode, e, " ".join(p.stderr.split())[:200]))
+            worst = 1
+            continue
+        if is_error or total == 0:
+            # 沒有 result 欄位與 result 是空字串一樣，都是沒有文字可印
+            text = " ".join(str(json.loads(p.stdout).get("result", "")).split())[:200]
+            print("%s\t失敗（exit %d，is_error=%s，%d token）：%s" % (name, p.returncode, is_error, total, text))
             worst = 1
             continue
         print("%s\t%d" % (name, total) + ("\t超過 %d" % TOKEN_LIMIT if total > TOKEN_LIMIT else ""))

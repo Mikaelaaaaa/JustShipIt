@@ -28,4 +28,20 @@ bash "$SCRIPT" > "$FX/out" 2>&1; rc=$?
 [ "$rc" -ne 0 ] || fail "有一種超過要非 0 結束：$(cat "$FX/out")"
 grep -qE "^3-judge	11000" "$FX/out" || fail "輸出要有 3-judge 與 11000：$(cat "$FX/out")"
 
+# ========== 沒登入：is_error 且 usage 全 0 要失敗，印 result 與 exit code（反例）==========
+rm -f "$C/calls" "$C"/stdin.* "$C/out.2"
+printf '%s\n' '{"type":"result","is_error":true,"result":"Not logged in · Please run /login","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}' > "$C/out"
+echo 1 > "$C/rc"
+bash "$SCRIPT" > "$FX/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] || fail "is_error 要非 0 結束：$(cat "$FX/out")"
+assert_eq "$(grep -c 'Not logged in' "$FX/out")" 3 "三種情境都印 result：$(cat "$FX/out")"
+grep -q 'exit 1' "$FX/out" || fail "要印 claude 的 exit code：$(cat "$FX/out")"
+grep -qE "^1-judge	0$" "$FX/out" && fail "is_error 不能印成 0 token 的成功行：$(cat "$FX/out")"
+
+# ========== is_error 為假但 usage 加總 0 也失敗（反例）==========
+rm -f "$C/calls" "$C"/stdin.* "$C/out" "$C/rc"
+bash "$SCRIPT" > "$FX/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] || fail "0 token 要非 0 結束：$(cat "$FX/out")"
+assert_eq "$(grep -c '0 token' "$FX/out")" 3 "三種情境都說 0 token：$(cat "$FX/out")"
+
 echo "one-shot-measure ok"
