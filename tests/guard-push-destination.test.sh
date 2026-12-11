@@ -79,6 +79,9 @@ for row in 'remote.origin.push=HEAD:refs/heads/main|git push origin' \
   'remote.-mo.mirror=true|git push --end-of-options -mo feat' \
   'remote.--.mirror=true|git push --end-of-options -- feat' \
   'alias.pm=push -- -mo,remote.-mo.mirror=true|git pm feat' \
+  'alias.sp=!git push --,remote.-mo.mirror=true|git sp -mo feat' \
+  'remote.mir.mirror=true|git push -o -- mir feat' \
+  'push.default=matching|git push -- origin' \
   'remote.origin.push=:|git push origin' \
   'remote.origin.push=+:|git push origin' \
   'remote.origin.push=HEAD:heads/main|git push origin' \
@@ -106,7 +109,8 @@ for row in 'none|git push -u origin feat' \
   'remote.mir.mirror=true|git push -uo x origin feat' \
   'remote.mir.mirror=true|git push -ox origin mir' \
   'remote.mir.mirror=true|git push --recurse-submodules=check origin mir' \
-  'remote.-mo.mirror=true|git push -- origin -mo'; do
+  'remote.-mo.mirror=true|git push -- origin -mo' \
+  'push.default=matching|git push -- origin feat'; do
   expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
 done
 # git config 讀失敗（不是 key 不存在）要 deny，帶 git 的 stderr，不能當成沒有設定
