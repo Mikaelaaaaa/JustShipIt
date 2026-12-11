@@ -33,9 +33,11 @@ MERGE_WORD = re.compile(r"合併|merge", re.IGNORECASE)
 MR_ANCHOR = re.compile(
     r"(?<![a-z])(mr|pr)s?(?![a-z])|merge[ _-]request|pull[ _-]request|[!#][0-9]+|(?<!origin/)(?<![a-z])(main|master)(?![a-z])",
     re.IGNORECASE)
-# 把 main 合進這張卡自己的分支、解合併衝突的說法（git merge --abort、merge gitlab/main、合併衝突）是本地同步，不是合併 MR
+# 把 main 合進這張卡自己的分支、解合併衝突的說法（git merge --abort、merge gitlab/main、合併衝突）是本地同步，不是合併 MR。
+# 光寫的 merge main 常是「把 MR 合進 main」，所以要有 git 或 remote 前綴才剝
 BRANCH_SYNC = re.compile(
-    r"git merge --(abort|continue)|(git )?merge (--[a-z-]+ )*([a-z0-9_-]+/)?(main|master)(?![a-z])"
+    r"git merge --(abort|continue)|git merge (--[a-z-]+ )*([a-z0-9_-]+/)?(main|master)(?![a-z0-9_-])"
+    r"|merge (--[a-z-]+ )*[a-z0-9_-]+/(main|master)(?![a-z0-9_-])"
     r"|(合併|merge) ?衝突|merge conflicts?|把 ?([a-z0-9_-]+/)?(main|master) ?(合併|併|合)進",
     re.IGNORECASE)
 # 合併字旁邊有授權字（要授權合併嗎、Ready to merge?）是在問要不要合併，沒有 MR 錨點也交人
