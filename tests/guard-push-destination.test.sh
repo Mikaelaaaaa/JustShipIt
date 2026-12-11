@@ -106,6 +106,29 @@ done
 # git config 讀失敗（不是 key 不存在）要 deny，帶 git 的 stderr，不能當成沒有設定
 expect_deny "$(fresh_repo remote.origin.mirror=maybe)" 'git push origin' 'git said'
 
+# Requirement: push 參數照 shell 交給 git 的字讀
+for row in 'remote.mir.mirror=true|git push -\-repo mir' \
+  'remote.mir.mirror=true|git push --repo\=mir' \
+  'push.default=matching|git push origin 2>/dev/null' \
+  'push.default=matching|git push origin >/dev/null 2>&1' \
+  'remote.mir.mirror=true|git push \-\-repo mir' \
+  'push.default=matching|git push origin > /dev/null' \
+  'remote.mir.mirror=true|git push 2>/dev/null mir' \
+  'push.default=matching|git push origin>/dev/null' \
+  'remote.-.mirror=true|git push - feat'; do
+  expect_deny "$(fresh_repo "${row%|*}")" "${row##*|}" 'main/master'
+done
+for row in 'none|git push origin feat 2>/dev/null' \
+  'push.default=matching|git push origin feat >/dev/null 2>&1' \
+  'push.default=matching|git push 2>/dev/null origin feat' \
+  'none|git push 2>/dev/null' \
+  'remote.feat.mirror=true|git push - feat'; do
+  expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
+done
+for c in 'git push mi\ r feat' 'git push origin\>x feat'; do
+  expect_deny "$(fresh_repo none)" "$c" 'cannot read the remote'
+done
+
 # Requirement: --all 與 --mirror 的 push 擋下
 for c in 'git push --all origin' 'git push --mirror origin' 'git push origin --all' 'git push --branches origin' \
   'git push --al origin' 'git push --mir origin' 'git push --bran origin'; do

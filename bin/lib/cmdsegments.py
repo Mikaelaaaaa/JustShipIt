@@ -33,6 +33,9 @@
                             也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數：短選項群組裡第一個 o 之後還有字時那些字是它的值（-oo、-ox），
                             o 在群組最後時下一個字才是它的值（-uo x）；
                             長選項照 git 的規則可以縮成唯一前綴（--rep=、--push-opt）。
+                            參數照 git 收到的字讀：重導向（2>/dev/null、> 檔名、origin>檔名 裡的 >檔名）不算參數，
+                            引號外的反斜線跳脫照 bash 還原（-\-repo 是 --repo，\> 是字面的 >），單獨的 - 是參數不是選項。
+                            讀不成一個字（跳脫的空白被照空白切開）時以非 0 結束。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
@@ -201,6 +204,13 @@ def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
 
 PUSH_VALUE_LONG = ("repo", "push-option", "receive-pack", "exec", "recurse-submodules")
 SHELL_OPERATORS = re.compile(r"[;|&(){}$`<>\n]")
+# 讀得成一個字：每個反斜線後面都有字元；最後單獨一個反斜線是跳脫的空白被照空白切斷了
+ESCAPED_WORD = re.compile(r"(?:\\.|[^\\])*")
+# 第一個沒跳脫的 < 或 > 之前的部分
+BEFORE_REDIRECT = re.compile(r"(?:\\.|[^\\<>])*")
+# 重導向符號前面不算參數的部分：fd 數字、{名字}，或空的
+REDIRECT_FD = re.compile(r"\d*|\{[A-Za-z_][A-Za-z0-9_]*\}")
+ESCAPE = re.compile(r"\\(.)")
 
 
 def long_value_option(name: str) -> str:
@@ -209,16 +219,39 @@ def long_value_option(name: str) -> str:
     return hits[0] if len(hits) == 1 else ""
 
 
+def git_words(tokens: list[str]) -> list[str]:
+    """骨架 token 換成 bash 交給程式的字：拿掉重導向（符號後面沒字時連下一個 token），引號外的 \\X 還原成 X。
+    跳脫的 \\< \\> 是字面字元，不是重導向。讀不成一個字（最後單獨一個反斜線）時 raise ValueError。"""
+    words, i = [], 0
+    while i < len(tokens):
+        token = tokens[i]
+        if not ESCAPED_WORD.fullmatch(token):
+            raise ValueError("pushargs: 讀不出一個字（跳脫的空白）：%r" % token)
+        pos = BEFORE_REDIRECT.match(token).end()
+        if pos == len(token):
+            words.append(ESCAPE.sub(r"\1", token))
+            i += 1
+            continue
+        # &>file 的 & 是符號的一部分
+        if token[pos] == ">" and token[pos - 1:pos] == "&" and ESCAPED_WORD.fullmatch(token[:pos - 1]):
+            pos -= 1
+        if not REDIRECT_FD.fullmatch(token[:pos]):
+            words.append(ESCAPE.sub(r"\1", token[:pos]))     # origin>/dev/null：bash 先切出 origin 這個字
+        op = REDIRECT_OP.match(token, pos)
+        i += 2 if op.end() == len(token) else 1
+    return words
+
+
 def git_word_args(text: str) -> tuple[str, list[str]]:
-    """一段指令裡第一個 git 字之後的 (子命令, 子命令之後的 token)；沒有 git 字時回 ("", [])。"""
-    tokens = command_tokens(text)
+    """一段指令裡第一個 git 字之後的 (子命令, 子命令之後的字)；沒有 git 字時回 ("", [])。"""
+    tokens = git_words(command_tokens(text))
     start = next((i for i, t in enumerate(tokens) if t.rsplit("/", 1)[-1] == "git"), None)
     return ("", []) if start is None else git_subcommand_args(tokens[start:])
 
 
 def shell_alias_push_args(text: str) -> list[str] | None:
     """! 開頭的 shell 別名去掉 ! 之後的值；值是一條單純的 git push 指令時回 push 之後的 token，其餘回 None。"""
-    tokens = command_tokens(text)
+    tokens = git_words(command_tokens(text))
     if SHELL_OPERATORS.search(text) or not tokens or tokens[0].rsplit("/", 1)[-1] != "git":
         return None
     sub, rest = git_subcommand_args(tokens)
@@ -251,7 +284,7 @@ def push_args(segment: str, expansion: str) -> list[str]:
                 repo, i = rest[i + 1], i + 1
             elif option and not has_value:
                 i += 1
-        elif token.startswith("-"):
+        elif token.startswith("-") and token != "-":
             # 短選項群組裡第一個 o 吃掉它後面的字當值，o 在群組最後時才吃下一個 token
             if token.find("o") == len(token) - 1:
                 i += 1
