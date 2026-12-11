@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Stop：協調者 session 還有開著、歸協調者的 gate（gaterule.decide 判給協調者判斷，或卡已派出的代跑題）時擋停，
+# 逐行列出 <repo>/<slug> <gate id>。協調者是 session_id 等於 $OPSX_STATE_DIR/coordinator.json 記的那個；別的 session 比完就放行。
+# 同一組 gate 連續擋 3 次後放行並寫停住紀錄；讀不到判斷要的資料時原因寫 stderr、以 1 結束（Claude Code 只顯示 stderr，照樣放行）。
+# specs/coordinator-stop-gate/spec.md。
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+# shellcheck source=/dev/null
+source "$OPSX_ROOT/bin/lib/common.sh"
+
+MAX_BLOCKS=3
+f="$OPSX_STATE_DIR/coordinator.json"
+[ -f "$f" ] || exit 0
+if ! known="$(jq -er '.session_id' "$f" 2>/dev/null)"; then
+  echo "opsx：$f 讀不懂（沒有 session_id），協調者的 Stop 檢查沒跑" >&2
+  exit 1
+fi
+[ "$known" = "$(jqr '.session_id')" ] || exit 0
+
+state="$OPSX_STATE_DIR/stop-chain/coordinator"
+said="$OPSX_STATE_DIR/stop-said/coordinator"
+if ! owed="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/gateowed.py" "${OPSX_CODE_ROOT:-$HOME/code}" "$OPSX_STATE_DIR")"; then
+  echo "opsx：協調者的 Stop 檢查讀不到 gate，這次放行" >&2
+  exit 1
+fi
+if [ -z "$owed" ]; then
+  rm -f "$state"
+  exit 0
+fi
+
+fp="$(printf '%s\n' "$owed" | sort | cksum | tr -d ' ')"
+n=0; last_fp=""
+[ -f "$state" ] && read -r n last_fp < "$state"
+[ "$last_fp" = "$fp" ] || n=0
+if [ "$n" -ge "$MAX_BLOCKS" ]; then
+  mkdir -p "$(dirname "$said")"
+  printf '連續 %s 次擋停，歸協調者的 gate 還開著，放行\n%s\n' "$MAX_BLOCKS" "$(now_iso)" | opsx_replace "$said"
+  rm -f "$state"
+  exit 0
+fi
+mkdir -p "$(dirname "$state")"
+printf '%s %s\n' "$((n + 1))" "$fp" | opsx_replace "$state"
+stop_block "opsx：協調者還有歸你的 gate 開著，判完、代跑完或轉成 by: user 再停：
+$owed"

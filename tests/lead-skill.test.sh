@@ -394,4 +394,10 @@ grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四
 # 協調者判斷並回互動卡在 pane 問的 AskUserQuestion（純產品偏好除外）；補依據時記一列帶依據的紀錄（coordinate-no-auto-answer design D22、D23）
 duty 2 | grep -qF 'Judge and answer an AskUserQuestion a card'"'"'s pane asks, on an interactive card as well, the same way as a handed gate; only a pure product preference goes to the user.' || fail "職責 2 要寫協調者判斷並回 pane 的 AskUserQuestion"
 duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordinator 已決定 "補依據 <gate id> <題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>`' || fail "職責 2 補依據後要記一列帶依據的紀錄"
+# coordinator-no-idle-stop D3、D11：職責 2 寫明歸協調者的 gate 開著時 Stop 會被擋、怎麼清掉；職責 19 不變
+duty 2 | grep -qF 'While a gate that is yours stays open (a judge gate, or a `by: coordinator` run on a dispatched card), the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
+duty 2 | grep -qF 'Answering it, running it, adding `by: user` to it or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
+duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡要留著"
+# coordinator-no-idle-stop D4：回報的數字與結論附證據來源
+grep -qF 'Every number and every conclusion in a report names the command or file it came from, next to it.' "$F" || fail "Report format 要寫數字與結論附證據來源"
 echo ok
