@@ -857,7 +857,8 @@ class Round:
         return hits, max(times) if times else None
 
     def usage_limit_paused(self, live):
-        """用量上限到了就暫停：不派、不重派、不處理 gate。暫停到記下的重置時刻過了、而且沒有 agent 畫面還顯示訊息。
+        """用量上限到了就暫停：不派、不重派、不處理 gate。暫停只看這輪的畫面：有 pane 顯示上限訊息就暫停，沒有就恢復。
+        進入暫停時記下的重置時刻只當「重置時刻過了仍暫停」通知的起算點，不決定暫不暫停。
         重置時刻只在進入暫停時記一次：訊息還在時每輪重算會一直往後推（時刻過了還顯示，算出來是明天）。"""
         panes, resets_at = self.usage_limit_seen(live)
         held = self.memo.get("_usage_limit")
@@ -880,8 +881,6 @@ class Round:
                 self.log("?? 重置時刻已過 %d 分鐘（讀不出時刻就從進入暫停起算），pane %s 還顯示上限訊息，繼續暫停" % (USAGE_LIMIT_STALE_MINUTES, "、".join(panes)))
                 self.send_notification("usage-limit/stale/" + held["seen_at"], "[usage-limit] 重置時刻過了仍暫停",
                                        "pane %s 還顯示上限訊息；看過它再回板上" % "、".join(panes))
-            return True
-        if held and held["resets_at"] and self.now < datetime.datetime.fromisoformat(held["resets_at"]):
             return True
         if held:
             self.log("ok   用量已重置，恢復派卡與重派")

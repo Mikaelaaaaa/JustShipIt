@@ -8,7 +8,6 @@ mkcard card-a
 printf '{"demo/card-a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null}}' > "$DISP"
 
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(seconds=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
-ahead() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()+datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 LIMIT="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import coordinate; print(coordinate.STALE_WAIT_SECONDS)' "$OPSX_ROOT/bin/lib")"
 SUB="$R/openspec/changes/card-a/subs/sub-x"
 # sub_status <worker> <step> <total> <秒數>：子 change 的 status.json，最後一次更新在 <秒數> 秒前
@@ -88,8 +87,8 @@ row "等背景工作（apply 站）" 9000 idle 1
 rm -rf "$R/openspec/changes/card-a/subs"
 
 # 用量上限暫停：不開
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
-row "等背景工作（apply 站）" 9000 idle 0
+rm -f "$MEMO"; printf 'Usage limit reached · limit resets 7pm\n' > "$FX/limit.txt"
+OPSX_TEST_AGENT_READ="$FX/limit.txt" row "等背景工作（apply 站）" 9000 idle 0
 rm -f "$MEMO"
 
 # 這輪 check_args 剛 relaunch 過這個 pane：開頭讀到的 idle 已過時，不開，下一輪再看

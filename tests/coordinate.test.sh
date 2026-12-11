@@ -1623,10 +1623,31 @@ assert_eq "$(count '^notification show')" 1 "恢復通知一次"
 assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | grep -vc '^agent prompt opsx-coordinator ' || true)" 0 "不代送繼續（送協調者 session 的通知不算）"
 assert_eq "$(memo_get _usage_limit resets_at)" "" "恢復後清掉 _usage_limit"
 
-# 時刻沒到，畫面乾淨也不派
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
+# 畫面乾淨就恢復，不看記下的重置時刻（10 分鐘前、null、一小時後、三天後）
+for resets in "\"$(ago 10)\"" null "\"$(ahead 60)\"" "\"$(ahead 4320)\""; do
+  printf '{"_usage_limit":{"seen_at":"%s","resets_at":%s,"panes":["w1:p1"]}}' "$(ago 10)" "$resets" > "$MEMO"
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch q1 ')" 1 "resets_at=$resets 畫面乾淨要派：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "resets_at=$resets 恢復通知一次：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(memo_get _usage_limit seen_at)" "" "resets_at=$resets 恢復後清掉 _usage_limit：$(cat "$MEMO")"
+  assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | grep -vc '^agent prompt opsx-coordinator ' || true)" 0 "resets_at=$resets 不代送繼續"
+done
+
+# 重置時刻已過但畫面仍顯示訊息：繼續暫停（反例）
+printf '%s\n' "$LIMIT_MSG" > "$AR"
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 70)" "$(ago 10)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "重置時刻沒到不派"
+assert_eq "$(count '^opsx dispatch')" 0 "畫面仍顯示訊息不派：$(cat "$OPSX_FAKE_LOG")"
+[ -n "$(memo_get _usage_limit seen_at)" ] || fail "畫面仍顯示訊息要留著暫停紀錄：$(cat "$MEMO")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 0 "畫面仍顯示訊息不送恢復通知"
+printf 'ok\n' > "$AR"
+
+# 記過訊息的 pane 這輪畫面讀不到：算沒顯示訊息，暫停解除
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w1:p1"]}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
+OPSX_TEST_AGENT_READ_FAIL=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "讀不到畫面照樣恢復派卡：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "讀不到畫面送一次恢復通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "讀不到畫面恢復後清掉 _usage_limit：$(cat "$MEMO")"
 
 # 警告（grace allowance）不算暫停
 rm -f "$MEMO"
@@ -2519,10 +2540,12 @@ stuck_push '"idle"' "threads:2" "要求修改" "要求修改" "有沒解的討�
 stuck_push '"idle"' "state:closed" "已關閉" "已關閉" "關掉沒合併、idle"
 stuck_push null "pipeline:failed" "CI 紅" " CI 紅" "pipeline failed、herdr 查不到"
 # 用量上限暫停中：通知人不是派工，照推
-rm -f "$MEMO"; printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"; printf 'ok\n' > "$AR"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')"
+# 卡派在 w1:p1、畫面顯示上限訊息：這輪暫停，不交回 agent，照舊通知人
+rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"; printf '{"demo/m":%s}' "$D" > "$DISP"
+OPSX_TEST_AGENT_READ="$AR" stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$D"
 [ -n "$(memo_get _usage_limit resets_at)" ] || fail "這輪要是用量上限暫停中：$(cat "$MEMO")"
 assert_eq "$(stuck_n ' CI 紅')" 1 "用量上限暫停中照推：$(cat "$OPSX_FAKE_LOG")"
+printf '{}' > "$DISP"
 # 卡沒派過（dispatch 是 null）
 rm -f "$MEMO"; stk null "$(mrj pipeline:failed '"CI 紅"')" null
 assert_eq "$(stuck_n ' CI 紅')" 1 "dispatch 是 null 照推：$(cat "$OPSX_FAKE_LOG")"
@@ -2619,8 +2642,8 @@ hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 0 1 "原因換成衝突�
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 11)" 1 0 "原因換成衝突：合計交回 1 次，還能再交回一次"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 "換成衝突但 CI 紅 10 分鐘內剛交回：先等 agent"
 # 用量上限暫停中不交回（R3.2）：pane 沒額度，送了也白送，也不記次數
-rm -f "$MEMO"; printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"; printf 'ok\n' > "$AR"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
+rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"
+OPSX_TEST_AGENT_READ="$AR" stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
 [ -n "$(memo_get _usage_limit resets_at)" ] || fail "這輪要是用量上限暫停中：$(cat "$MEMO")"
 assert_eq "$(babysat)" 0 "暫停中不交回：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(jq -r '._handed_back["demo/m"] // "none"' "$MEMO")" none "暫停中不記交回次數：$(cat "$MEMO")"
@@ -3690,10 +3713,11 @@ assert_eq "$(count '^opsx answer')" 0 "其他 repo 也不答：$(cat "$OPSX_FAKE
 assert_eq "$(count '^notification show \[demo/ob\] gate g1 協調者不在，這題要你回')" 1 "其他 repo 沒派出的卡通知協調者：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^notification show \[demo/om/os\] gate g1 協調者不在，這題要你回')" 1 "其他 repo 子 change 通知協調者：$(cat "$OPSX_FAKE_LOG")"
 # 用量上限暫停中不答（邊界）
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"2099-01-01T00:00:00+08:00"}}' "$(ago 1)" > "$MEMO"
+# oa 派在 w1:p1、畫面顯示上限訊息：這輪暫停
+rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"; printf '{"opsx-workflow/oa":%s}' "$D" > "$DISP"
 owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":"用 A","options":["用 A"]}}]' \
   '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
-round || fail "暫停中 rc: $(cat "$FX/out")"
+OPSX_TEST_AGENT_READ="$AR" round || fail "暫停中 rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "用量上限暫停中不答：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
