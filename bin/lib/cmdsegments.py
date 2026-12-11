@@ -27,10 +27,11 @@
 
     cmdsegments.py pushargs [別名展開]
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
-                            第二行印 refspec 的個數（remote 之後的非選項參數）；-o、--push-option、--receive-pack、--exec 的值不算參數。
+                            第二行印 refspec 的個數（remote 之後的非選項參數）；-o、--push-option、--receive-pack、--exec、--recurse-submodules 的值不算參數。
                             段裡的子命令是別名時，hooks/security-guard.sh 把 gitdirs 印的別名展開當參數傳進來：一般別名的值
                             接在指令列的參數前面一起讀；! 開頭的 shell 別名值是一條單純的 git push 指令（沒有 ; | & ( ) { } $ 反引號 < >）時
-                            也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數，合併的短選項（-uo）最後是 o 時也不算；
+                            也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數：短選項群組裡第一個 o 之後還有字時那些字是它的值（-oo、-ox），
+                            o 在群組最後時下一個字才是它的值（-uo x）；
                             長選項照 git 的規則可以縮成唯一前綴（--rep=、--push-opt）。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
 
@@ -198,7 +199,7 @@ def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
     return tokens[i], tokens[i + 1:]
 
 
-PUSH_VALUE_LONG = ("repo", "push-option", "receive-pack", "exec")
+PUSH_VALUE_LONG = ("repo", "push-option", "receive-pack", "exec", "recurse-submodules")
 SHELL_OPERATORS = re.compile(r"[;|&(){}$`<>\n]")
 
 
@@ -251,8 +252,8 @@ def push_args(segment: str, expansion: str) -> list[str]:
             elif option and not has_value:
                 i += 1
         elif token.startswith("-"):
-            # -o 的值是下一個 token；合併的短選項（-uo）最後一個字母是 o 時也一樣
-            if token.endswith("o"):
+            # 短選項群組裡第一個 o 吃掉它後面的字當值，o 在群組最後時才吃下一個 token
+            if token.find("o") == len(token) - 1:
                 i += 1
         else:
             positionals.append(token)
