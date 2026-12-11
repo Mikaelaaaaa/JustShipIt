@@ -33,6 +33,8 @@
                             也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數：短選項群組裡第一個 o 之後還有字時那些字是它的值（-oo、-ox），
                             o 在群組最後時下一個字才是它的值（-uo x）；
                             長選項照 git 的規則可以縮成唯一前綴（--rep=、--push-opt）。
+                            第一個全字的 -- 或 --end-of-options 之後沒有選項，剩下的字全是參數（-- -mo feat 的 remote 是 -mo）；
+                            別名展開的字接在指令列前面，所以別名值裡的標記也算。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
@@ -242,6 +244,9 @@ def push_args(segment: str, expansion: str) -> list[str]:
     positionals, repo, i = [], "", 0
     while i < len(rest):
         token = rest[i]
+        if token in ("--", "--end-of-options"):
+            positionals += rest[i + 1:]
+            break
         if token.startswith("--"):
             name, has_value, value = token[2:].partition("=")
             option = long_value_option(name)
