@@ -1905,15 +1905,19 @@ class Round:
                 if live:
                     self.log("-- %s 的 feature %s 不開 session：%s 已經單卡派著" % (repo, name, "、".join(live)))
                     continue
-                # 停了或放掉的單卡不會自己合併，擋整個 feature 就永遠不開；只把它從 --only 拿掉，它的分支留給它自己
+                # 停了、放掉或 pane 已收的單卡不會自己合併，擋整個 feature 就永遠不開；只把它從 --only 拿掉，它的分支留給它自己
                 released = [s for s in single if self.dispatch_file["%s/%s" % (repo, s)].get("released_at")]
-                stopped = [s for s in single if s not in released]
+                stopped = [s for s in single if s not in released and self.dispatch_file["%s/%s" % (repo, s)].get("mode") == "stopped"]
+                orphaned = [s for s in single if s not in released and s not in stopped]
                 if released:
                     self.log("-- %s 的 feature %s 不交 %s：放掉了、worktree 還在，照單卡派" % (repo, name, "、".join(released)))
                 if stopped:
                     self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(stopped)))
+                if orphaned:
+                    self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，要人看" % (repo, name, "、".join(orphaned)))
                 if single and not slugs:
-                    self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(single)))
+                    if released or stopped:
+                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released + stopped)))
                     continue
                 levels = [(s, self.level(top, s)) for s in slugs]
                 held = ["%s %s" % (s, got["error"]) for s, got in levels if "error" in got]
