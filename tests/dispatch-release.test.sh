@@ -71,7 +71,7 @@ e = {"mode": "autopilot", "pane": "w1:p1", "worktree": wt, "released_at": "2026-
 assert not chain.session_alive(e), e
 assert chain.session_alive({"mode": "autopilot", "pane": "w1:p1"})
 agents = [{"pane_id": "w1:p1", "agent_status": "working", "cwd": wt}]
-assert coordinate.live_panes({"o/a": e}, agents, set()) == set()
+assert coordinate.live_panes({"o/a": e}, agents, set(), set()) == set()
 PY
 
 # ---------- collect：dispatch null、待指派、孤兒理由 released；reap idle 才收 ----------
@@ -152,8 +152,8 @@ import json, sys
 top = sys.argv[1]
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
         "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
-print(json.dumps({"repo_paths": {"demo": top}, "errors": [],
-                  "cards": [dict(base, slug=s, path="%s/openspec/changes/%s" % (top, s)) for s in sys.argv[2:]]}))
+print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "orphans": [],
+                  "cards":[dict(base, slug=s, path="%s/openspec/changes/%s" % (top, s)) for s in sys.argv[2:]]}))
 PY
 NOW_AT="$(python3 -I -c 'import datetime; print(datetime.datetime.now().astimezone().isoformat(timespec="seconds"))')"
 W="$C/.claude/worktrees"
@@ -268,7 +268,7 @@ import json, sys
 top = sys.argv[1]
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
         "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
-print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "cards": [dict(base, slug="c-rel", path="%s/openspec/changes/c-rel" % top)]}))
+print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "orphans": [], "cards": [dict(base, slug="c-rel", path="%s/openspec/changes/c-rel" % top)]}))
 PY
 printf '{"demo/c-rel":{"mode":"autopilot","agent":"claude","pane":"w1:p5","worktree":"%s","released_at":"%s","reaped_at":"%s"}}' "$C/.claude/worktrees/c-rel" "$R_AT" "$R_AT" > "$DISP"
 printf '{}' > "$OPSX_STATE_DIR/coordinator-memo.json"; : > "$OPSX_FAKE_LOG"; : > "$OPSX_STATE_DIR/coordinator.log"

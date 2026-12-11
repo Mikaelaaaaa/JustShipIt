@@ -117,9 +117,9 @@ for row in "command -p export GIT_DIR=$MAINR/.git && git push origin HEAD|GIT_DI
   expect_deny "$FEATR" "${row%|*}" "${row##*|}"
 done
 # Scenario: 相近但不設定 git 環境的寫法照常放行
-for c in 'command -v git && git push origin feat' 'set -e; git push origin feat' 'shopt -s nullglob; git push origin feat' \
-  'setopt noallexport; git push origin feat' 'unsetopt allexport; git push origin feat' 'shopt -u allexport; git push origin feat' \
-  'command -V git; git push origin feat'; do
+for c in 'git push origin feat && command -v git' 'git push origin feat; set -e' 'git push origin feat; shopt -s nullglob' \
+  'git push origin feat; setopt noallexport' 'git push origin feat; unsetopt allexport' 'git push origin feat; shopt -u allexport' \
+  'git push origin feat; command -V git'; do
   expect_allow "$FEATR" "$c"
 done
 # Scenario: source、. 或 eval 跟 push 在同一條指令就擋下

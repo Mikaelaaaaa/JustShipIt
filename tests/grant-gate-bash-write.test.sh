@@ -35,6 +35,15 @@ card_grants '["env"]'
 out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "有 env 授權: $(reason "$out")"
 card_grants '[]'
 
+# 選項結束標記：第一個全字的 -- 之後全是參數（git mv 另認 --end-of-options），以 - 開頭的目標也要查
+for c in 'cp /tmp/k -- -a.env' 'mv /tmp/k -- -b.env' 'echo K=v | tee -- -c.env' 'git mv k -- -d.env' 'git mv --end-of-options k -e.env' 'cp -- /tmp/k -f.env' 'cp /tmp/k -- -- -g.env' 'echo K=v | tee -a -- -h.env'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "-- 之後的寫檔目標要查（${c}）: $(cat "$FX/hook.err")"
+  reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（${c}）: $(reason "$out")"
+done
+for c in 'cp -f -- /tmp/k app/.env.example' 'echo hi | tee -a -- out.log'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "標記之前的選項不是目標（${c}）: $(reason "$out")"
+done
+
 # 偵測的洞：重導向黏在字後、命令字前有前綴或括號、tab、整個被引號包住的目標
 for c in 'echo K=v>app/.env' 'cat /tmp/k>app/.env' 'echo x>src/newdir/a.test.ts' '(cp a app/x.env)' 'FOO=1 cp a app/x.env' '/bin/cp a app/x.env' 'command cp a app/x.env' "$(printf 'cp\ta app/x.env')" 'echo ok && echo K=v&>app/.env' 'git --git-dir x mv a src/newdir/a.test.ts'; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "Bash 寫入偵測要認得（${c}）: $(cat "$FX/hook.err")"

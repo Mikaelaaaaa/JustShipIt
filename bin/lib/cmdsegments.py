@@ -4,7 +4,8 @@
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
     cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
-                            命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。
+                            命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。tee、cp、mv 的第一個全字的 --
+                            （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
@@ -27,10 +28,11 @@
     cmdsegments.py pushargs [別名展開]
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
                             第二行印 refspec 的個數（remote 之後的非選項參數），第三行起每行一個 refspec；
-                            -o、--push-option、--receive-pack、--exec 的值不算參數。
+                            -o、--push-option、--receive-pack、--exec、--recurse-submodules 的值不算參數。
                             段裡的子命令是別名時，hooks/security-guard.sh 把 gitdirs 印的別名展開當參數傳進來：一般別名的值
                             接在指令列的參數前面一起讀；! 開頭的 shell 別名值是一條單純的 git push 指令（沒有 ; | & ( ) { } $ 反引號 < >）時
-                            也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數，合併的短選項（-uo）最後是 o 時也不算；
+                            也這樣讀，其餘（函式、管線、串接）第一行印 !，第二行印 0。-o 的值不算參數：短選項群組裡第一個 o 之後還有字時那些字是它的值（-oo、-ox），
+                            o 在群組最後時下一個字才是它的值（-uo x）；
                             長選項照 git 的規則可以縮成唯一前綴（--rep=、--push-opt）。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec、refspec 的目的地。
 
@@ -182,8 +184,10 @@ def split_text(text: str, repl: str) -> list[str]:
     return segments
 
 
-def positional(tokens: list[str]) -> list[str]:
-    return [t for t in tokens if not t.startswith("-")]
+def positional(tokens: list[str], markers: tuple[str, ...] = ("--",)) -> list[str]:
+    """不以 - 開頭的字；第一個標記字之後的字全是參數，以 - 開頭的也是。"""
+    end = next((i for i, t in enumerate(tokens) if t in markers), len(tokens))
+    return [t for t in tokens[:end] if not t.startswith("-")] + tokens[end + 1:]
 
 
 def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
@@ -196,7 +200,7 @@ def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
     return tokens[i], tokens[i + 1:]
 
 
-PUSH_VALUE_LONG = ("repo", "push-option", "receive-pack", "exec")
+PUSH_VALUE_LONG = ("repo", "push-option", "receive-pack", "exec", "recurse-submodules")
 SHELL_OPERATORS = re.compile(r"[;|&(){}$`<>\n]")
 
 
@@ -250,8 +254,8 @@ def push_args(segment: str, expansion: str) -> list[str]:
             elif option and not has_value:
                 i += 1
         elif token.startswith("-"):
-            # -o 的值是下一個 token；合併的短選項（-uo）最後一個字母是 o 時也一樣
-            if token.endswith("o"):
+            # 短選項群組裡第一個 o 吃掉它後面的字當值，o 在群組最後時才吃下一個 token
+            if token.find("o") == len(token) - 1:
                 i += 1
         else:
             positionals.append(token)
@@ -292,7 +296,7 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
         return "writer", targets + (args[-1:] if len(args) >= 2 else [])
     if word == "git":
         sub, rest = git_subcommand_args(tokens)
-        args = positional(rest)
+        args = positional(rest, ("--", "--end-of-options"))
         if sub == "mv":
             return "writer", targets + (args[-1:] if len(args) >= 2 else [])
     return word, targets

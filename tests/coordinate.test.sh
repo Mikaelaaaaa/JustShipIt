@@ -17,11 +17,11 @@ fake_channel "$FX/chan.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
 "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import json, socket, sys
 s = socket.socket(); s.bind(("127.0.0.1", 0)); json.dump({"port": s.getsockname()[1], "token": "t1"}, open(sys.argv[1], "w"))' "$FX/chan-dead.json"
 
-# cards '<卡的 JSON 陣列，只寫跟預設不同的欄位>' ['<errors JSON 陣列>']：寫成 opsx collect 的輸出
+# cards '<卡的 JSON 陣列，只寫跟預設不同的欄位>' ['<errors JSON 陣列>'] ['<orphans JSON 陣列>']：寫成 opsx collect 的輸出
 cards() {
-  python3 -I - "$R" "$1" "${2:-[]}" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
+  python3 -I - "$R" "$1" "${2:-[]}" "${3:-[]}" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
-top, given, errors = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+top, given, errors, orphans = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4])
 base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None, "last_moved_at": None}
@@ -30,7 +30,7 @@ out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c 
 for c in out:
     if c["waiting"] is not None and "mode" not in c["waiting"]:
         c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
-print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": errors}, ensure_ascii=False))
+print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": errors, "orphans": orphans}, ensure_ascii=False))
 PY
 }
 mkcard() { local s; for s in "$@"; do mkdir -p "$R/openspec/changes/$s"; printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$s/tasks.md"; done; }
@@ -511,6 +511,40 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "done 但有 open gate 不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'agent 是 done' || fail "done 有 open gate 要記 ??：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 合併後等人的卡通知一次：過了寬限、agent idle 或 done、因為 open gate 或 interactive 不收尾 ---
+waitn() { count '^(channel t1|notification show) \[demo/g\] 合併後等人收尾'; }
+gated() { merged g "$1" "$D" "\"$2\"" | sed 's/^{/{"open_gates":[{"id":"g9","opened_at":null}],/'; }
+rm -f "$MEMO"; M40="$(ago 40)"
+cards "[$(gated "$M40" done)]"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "等人的卡不收尾：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'demo/g' || fail "等人的卡照舊記 ??：$(cat "$LOG")"
+assert_eq "$(count '^channel t1 \[demo/g\] 合併後等人收尾')" 1 "協調者收到一則：$(cat "$OPSX_FAKE_LOG")"
+grep '^channel t1 \[demo/g\] 合併後等人收尾' "$OPSX_FAKE_LOG" | grep -q '合併後等人收尾.*demo/g.*open gate' || fail "內文要寫卡名與 open gate：$(cat "$OPSX_FAKE_LOG")"
+grep '^channel t1 \[demo/g\] 合併後等人收尾' "$OPSX_FAKE_LOG" | grep -q '40 分鐘' || fail "內文要寫合併幾分鐘：$(cat "$OPSX_FAKE_LOG")"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+grep '??' "$LOG" | grep -q 'demo/g' || fail "下一輪照舊記 ??：$(cat "$LOG")"
+assert_eq "$(waitn)" 0 "同一張卡不重複通知：$(cat "$OPSX_FAKE_LOG")"
+# 合併後誰收到通知（Scenario Outline）：協調者不在，退成桌面通知
+rm -f "$MEMO"; cards "[$(merged g "$(ago 40)" "$D" '"idle"')]"
+printf '{"demo/g":{"mode":"interactive","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*interactive')" 1 "idle、interactive 送一則，內文含 interactive：$(cat "$OPSX_FAKE_LOG")"
+printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
+rm -f "$MEMO"; cards "[$(gated "$(ago 40)" done)]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*open gate')" 1 "done、open gate 送一則，內文含 open gate：$(cat "$OPSX_FAKE_LOG")"
+for row in "40 working" "10 done" "40 blocked"; do
+  rm -f "$MEMO"; cards "[$(gated "$(ago "${row% *}")" "${row#* }")]"
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(waitn)" 0 "合併 ${row% *} 分鐘、agent ${row#* }、有 open gate 不送：$(cat "$OPSX_FAKE_LOG")"
+done
+rm -f "$MEMO"; cards "[$(merged g "$(ago 40)" "$D" '"done"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_eq "$(waitn)" 0 "沒有 open gate、autopilot 照舊收尾、不送：$(cat "$OPSX_FAKE_LOG")"
+cp "$WP0" "$R/openspec/workplan.yaml"; rm -f "$MEMO"
 
 # --- 收尾：沒派過的卡（dispatch.json 沒有）不收尾，留給人 ---
 rm -f "$DISP"
@@ -1623,10 +1657,31 @@ assert_eq "$(count '^notification show')" 1 "恢復通知一次"
 assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | grep -vc '^agent prompt opsx-coordinator ' || true)" 0 "不代送繼續（送協調者 session 的通知不算）"
 assert_eq "$(memo_get _usage_limit resets_at)" "" "恢復後清掉 _usage_limit"
 
-# 時刻沒到，畫面乾淨也不派
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
+# 畫面乾淨就恢復，不看記下的重置時刻（10 分鐘前、null、一小時後、三天後）
+for resets in "\"$(ago 10)\"" null "\"$(ahead 60)\"" "\"$(ahead 4320)\""; do
+  printf '{"_usage_limit":{"seen_at":"%s","resets_at":%s,"panes":["w1:p1"]}}' "$(ago 10)" "$resets" > "$MEMO"
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch q1 ')" 1 "resets_at=$resets 畫面乾淨要派：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "resets_at=$resets 恢復通知一次：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(memo_get _usage_limit seen_at)" "" "resets_at=$resets 恢復後清掉 _usage_limit：$(cat "$MEMO")"
+  assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | grep -vc '^agent prompt opsx-coordinator ' || true)" 0 "resets_at=$resets 不代送繼續"
+done
+
+# 重置時刻已過但畫面仍顯示訊息：繼續暫停（反例）
+printf '%s\n' "$LIMIT_MSG" > "$AR"
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 70)" "$(ago 10)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "重置時刻沒到不派"
+assert_eq "$(count '^opsx dispatch')" 0 "畫面仍顯示訊息不派：$(cat "$OPSX_FAKE_LOG")"
+[ -n "$(memo_get _usage_limit seen_at)" ] || fail "畫面仍顯示訊息要留著暫停紀錄：$(cat "$MEMO")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 0 "畫面仍顯示訊息不送恢復通知"
+printf 'ok\n' > "$AR"
+
+# 記過訊息的 pane 這輪畫面讀不到：算沒顯示訊息，暫停解除
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w1:p1"]}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"
+OPSX_TEST_AGENT_READ_FAIL=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "讀不到畫面照樣恢復派卡：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "讀不到畫面送一次恢復通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "讀不到畫面恢復後清掉 _usage_limit：$(cat "$MEMO")"
 
 # 警告（grace allowance）不算暫停
 rm -f "$MEMO"
@@ -1798,6 +1853,10 @@ assert_eq "$(count '^opsx dispatch')" 0 "8 個 idle pane 照佔滿：$(cat "$OPS
 full 8 8
 # 名額欄用上限驗數字：上限 1 時名額 0 只派得出 q1、q2 記達上限 1；等合併與等 CI 那列上限 5 時名額 4 只派得出 q1
 printf '1\n' > "$MW"
+cards "[$(held_n 8 done){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(dispatched)" "q1" "8 個 done pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
+full 1 1
 cards "[$(waitc_n 8 idle 待處理 null w){\"slug\":\"q1\"},{\"slug\":\"q2\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(dispatched)" "q1" "卡都在待處理的 idle pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
@@ -1875,21 +1934,32 @@ full 8 8
 mkcard wg
 cards "[$(held_n 7 working)$(waitc wg done 等待中 '"等背景工作"' w1:wg "{\"reason\":\"等背景工作（bash tests/run.sh）\",\"at\":\"$(ago 180)\"}"),{\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "等背景工作停住 3 小時、agent done 照佔名額：$(cat "$OPSX_FAKE_LOG")"
-full 8 8
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "等背景工作停住 3 小時、agent done 不佔名額：$(cat "$OPSX_FAKE_LOG")"
 # 條目停了、agent 還在工作：只靠 mode 判
 cards "[$(held_n 7 working){\"slug\":\"st1\",\"section\":\"待處理\",\"dispatch\":null,\"agent_status\":null},{\"slug\":\"q1\"}]"; panes '[{"key":"demo/st1","pane":"w1:st1","status":"working","entry":{"mode":"stopped"}}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "stopped 的卡讓出名額：$(cat "$OPSX_FAKE_LOG")"
-cards "[$(held_n 7 working){\"slug\":\"ar1\",\"section\":\"進行中\",\"archived\":true,\"dispatch\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w1:ar1\",\"drive_pid\":null},\"agent_status\":\"working\"},{\"slug\":\"q1\"}]"; panes
+# 卡已結束：collect 把它的 pane 判成孤兒，不看 agent 狀態都不佔名額。orph <slug> <agent_status> <reason>：collect 的一筆孤兒
+orph() { printf '{"pane":"w1:%s","cwd":"%s/wt/w1_%s/src","agent_status":"%s","repo":"demo","slug":"%s","reason":"%s"}' "$1" "$FX" "$1" "$2" "$1" "$3"; }
+arc() { printf '{"slug":"%s","section":"進行中","archived":true,"dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:%s","drive_pid":null},"agent_status":"%s"}' "$1" "$1" "$2"; }
+cards "[$(held_n 7 working)$(arc ar2 blocked),{\"slug\":\"q1\"}]" '[]' "[$(orph ar2 blocked archived)]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "歸檔、agent working 的卡照 agent 狀態佔名額：$(cat "$OPSX_FAKE_LOG")"
-full 8 8
-cards "[$(held_n 7 working){\"slug\":\"ar2\",\"section\":\"進行中\",\"archived\":true,\"dispatch\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w1:ar2\",\"drive_pid\":null},\"agent_status\":\"blocked\"},{\"slug\":\"q1\"}]"; panes
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "已歸檔、agent blocked 的孤兒不佔名額：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 7 working)$(arc ar3 idle),{\"slug\":\"q1\"}]" '[]' "[$(orph ar3 idle archived)]"; panes
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch')" 0 "歸檔、agent blocked 的卡照佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "已歸檔、agent idle 的孤兒在 reap 關之前也不佔名額：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 7 working){\"slug\":\"q1\"}]" '[]' "[$(orph cm1 working card-missing)]"; panes '[{"key":"demo/cm1","pane":"w1:cm1","status":"working"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "卡目錄已不在、agent working 的孤兒不佔名額：$(cat "$OPSX_FAKE_LOG")"
+cards "[$(held_n 7 working)$(held sp1 idle | sed 's/^{/{"stage":"split",/'),{\"slug\":\"q1\"}]" '[]' "[$(orph sp1 idle split)]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "stage 是 split、agent idle 的孤兒不佔名額：$(cat "$OPSX_FAKE_LOG")"
+# 共用 pane 上還有活卡 B：collect 不判孤兒，照佔名額
+cards "[$(held_n 7 working)$(arc sha working | sed 's/w1:sha/w1:shab/'),$(held shb working w1:shab),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch')" 0 "共用 pane 上 A 已歸檔、B 還在做，照佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 8 8
-cards "[$(held_n 7 working){\"slug\":\"sm1\",\"section\":\"待處理\"},{\"slug\":\"sm2\",\"section\":\"待處理\"},{\"slug\":\"q1\"}]"
+cards "[$(held_n 7 working){\"slug\":\"sm1\",\"section\":\"待處理\"},{\"slug\":\"sm2\",\"section\":\"待處理\"},{\"slug\":\"q1\"}]" '[]' "[$(orph sm working session-done | sed 's/"slug":"sm"/"slug":"@sm"/')]"
 panes '[{"key":"demo/@sm","pane":"w1:sm","status":"working"},{"key":"demo/sm1","pane":"w1:sm","status":"working","entry":{"mode":"stopped","via":"@sm"}},{"key":"demo/sm2","pane":"w1:sm","status":"working","entry":{"mode":"stopped","via":"@sm"}}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "成員全停、session 條目沒停，session pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
@@ -2025,11 +2095,11 @@ assert_eq "$(count '^opsx dispatch q1 ')" 0 "等協調者判斷的 pane 佔名�
 full 2 2
 # 閒著的 pane 照佔名額，跟 Stop hook 記的停住原因與時間無關（D1）：等背景 subagent 5 分鐘前、等背景工作 30 分鐘前
 SAID="$OPSX_STATE_DIR/stop-said"; mkdir -p "$SAID" "$R/openspec/changes/bg1" "$R/openspec/changes/bg2"; rm -f "$MEMO"
-cards "[$(held bg1 idle),$(held bg2 done),{\"slug\":\"q1\"}]"; panes
+cards "[$(held bg1 idle),$(held bg2 idle),{\"slug\":\"q1\"}]"; panes
 printf '等背景 subagent（reviewer 3 個）\n%s\n' "$(ago 5)" > "$SAID/demo-bg1"
 printf '等背景工作（bash tests/run.sh）\n%s\n' "$(ago 30)" > "$SAID/demo-bg2"
 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^opsx dispatch q1 ')" 0 "在跑背景工作的 idle、done pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch q1 ')" 0 "在跑背景工作的 idle pane 佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 2 2
 # 停住超過 2 小時也照佔：bg1 移到 130 分鐘前，名額 2，q1、q2 都不派
 printf '等背景 subagent（reviewer 3 個）\n%s\n' "$(ago 130)" > "$SAID/demo-bg1"
@@ -2519,10 +2589,12 @@ stuck_push '"idle"' "threads:2" "要求修改" "要求修改" "有沒解的討�
 stuck_push '"idle"' "state:closed" "已關閉" "已關閉" "關掉沒合併、idle"
 stuck_push null "pipeline:failed" "CI 紅" " CI 紅" "pipeline failed、herdr 查不到"
 # 用量上限暫停中：通知人不是派工，照推
-rm -f "$MEMO"; printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"; printf 'ok\n' > "$AR"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')"
+# 卡派在 w1:p1、畫面顯示上限訊息：這輪暫停，不交回 agent，照舊通知人
+rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"; printf '{"demo/m":%s}' "$D" > "$DISP"
+OPSX_TEST_AGENT_READ="$AR" stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$D"
 [ -n "$(memo_get _usage_limit resets_at)" ] || fail "這輪要是用量上限暫停中：$(cat "$MEMO")"
 assert_eq "$(stuck_n ' CI 紅')" 1 "用量上限暫停中照推：$(cat "$OPSX_FAKE_LOG")"
+printf '{}' > "$DISP"
 # 卡沒派過（dispatch 是 null）
 rm -f "$MEMO"; stk null "$(mrj pipeline:failed '"CI 紅"')" null
 assert_eq "$(stuck_n ' CI 紅')" 1 "dispatch 是 null 照推：$(cat "$OPSX_FAKE_LOG")"
@@ -2619,8 +2691,8 @@ hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 0 1 "原因換成衝突�
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 11)" 1 0 "原因換成衝突：合計交回 1 次，還能再交回一次"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 "換成衝突但 CI 紅 10 分鐘內剛交回：先等 agent"
 # 用量上限暫停中不交回（R3.2）：pane 沒額度，送了也白送，也不記次數
-rm -f "$MEMO"; printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ahead 60)" > "$MEMO"; printf 'ok\n' > "$AR"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
+rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"
+OPSX_TEST_AGENT_READ="$AR" stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
 [ -n "$(memo_get _usage_limit resets_at)" ] || fail "這輪要是用量上限暫停中：$(cat "$MEMO")"
 assert_eq "$(babysat)" 0 "暫停中不交回：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(jq -r '._handed_back["demo/m"] // "none"' "$MEMO")" none "暫停中不記交回次數：$(cat "$MEMO")"
@@ -3197,7 +3269,7 @@ rm -f "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; printf '{}' > "$DISP"
 
 # --- 子 change 的 gate：卡的 waiting 只帶主 change 的，session 裡子 change 的 open gate 也要記 ?? 並通知一次，不代答 ---
 SUBW='{"type":"等待決定","mode":null,"needs":"run","gate_id":"eval-run-r1","question":"要在 sandbox 外跑 eval","recommended":"跑","options":["跑"]}'
-printf '%s' '{"repo_paths":{"demo":"'"$R"'"},"cards":[],"errors":[],"sessions":[{"repo":"demo","feature":"f","mains":[{"slug":"m1","subs":[{"slug":"s1","waiting":'"$SUBW"'},{"slug":"s2","waiting":null}]}]}]}' > "$OPSX_TEST_COLLECT_JSON"
+printf '%s' '{"repo_paths":{"demo":"'"$R"'"},"cards":[],"errors":[],"orphans":[],"sessions":[{"repo":"demo","feature":"f","mains":[{"slug":"m1","subs":[{"slug":"s1","waiting":'"$SUBW"'},{"slug":"s2","waiting":null}]}]}]}' > "$OPSX_TEST_COLLECT_JSON"
 round || fail "子 change gate rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep -q 'demo/m1/s1 gate eval-run-r1 要人在終端機跑指令' || fail "子 change 的 gate 要記 ??：$(cat "$LOG")"
 assert_eq "$(count '^notification show')" 1 "子 change 的 gate 通知一次：$(cat "$OPSX_FAKE_LOG")"
@@ -3575,7 +3647,7 @@ for s in sessions:
         for sub in m.get("subs") or []:
             if sub.get("waiting") and "mode" not in sub["waiting"]:
                 sub["waiting"]["mode"] = None
-print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "other-repo": ag}, "cards": out, "errors": [], "sessions": sessions}, ensure_ascii=False))
+print(json.dumps({"repo_paths": {"demo": demo, "opsx-workflow": ow, "other-repo": ag}, "cards": out, "errors": [], "orphans": [], "sessions": sessions}, ensure_ascii=False))
 PY
 }
 # 交協調者判斷的題 coordinate 不答（Scenario Outline）：opsx-workflow 派出去的卡、沒派出的卡、子 change，other-repo 派出去的卡各通知一次
@@ -3690,10 +3762,11 @@ assert_eq "$(count '^opsx answer')" 0 "其他 repo 也不答：$(cat "$OPSX_FAKE
 assert_eq "$(count '^notification show \[demo/ob\] gate g1 協調者不在，這題要你回')" 1 "其他 repo 沒派出的卡通知協調者：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^notification show \[demo/om/os\] gate g1 協調者不在，這題要你回')" 1 "其他 repo 子 change 通知協調者：$(cat "$OPSX_FAKE_LOG")"
 # 用量上限暫停中不答（邊界）
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"2099-01-01T00:00:00+08:00"}}' "$(ago 1)" > "$MEMO"
+# oa 派在 w1:p1、畫面顯示上限訊息：這輪暫停
+rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"; printf '{"opsx-workflow/oa":%s}' "$D" > "$DISP"
 owcards '[{"slug":"oa","dispatch":'"$D"',"agent_status":"idle","waiting":{"gate_id":"g1",'"$OWQ"'}},{"slug":"ob","waiting":{"gate_id":"g1",'"$OWQ"'}},{"repo":"other-repo","slug":"oc","dispatch":'"${D/w1:p1/w1:p9}"',"agent_status":"idle","waiting":{"gate_id":"g1","type":"等待決定","needs":null,"waits_on":null,"question":"選哪個","recommended":"用 A","options":["用 A"]}}]' \
   '[{"repo":"opsx-workflow","feature":"f","mains":[{"slug":"om","subs":[{"slug":"os","waiting":{"gate_id":"g1",'"$OWQ"'}}]}]}]'
-round || fail "暫停中 rc: $(cat "$FX/out")"
+OPSX_TEST_AGENT_READ="$AR" round || fail "暫停中 rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx answer')" 0 "用量上限暫停中不答：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
