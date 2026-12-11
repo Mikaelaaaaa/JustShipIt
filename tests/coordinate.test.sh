@@ -3828,6 +3828,17 @@ bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者既定規則：衝突�
   || fail "opsx log rc: $(cat "$FX/log-out")"
 ready_round '代決：無'
 rm -f "$AGD/decisions.tsv"
+# 代決清單列出照裁示答的題（正例）：協調者照使用者先前的裁示用 opsx answer 答，答案保留「依使用者裁示：」與引的時間（gate-attach-user-rulings D10）
+printf '## g7\ntype: decision\nstatus: open\n問題: 館員管理者算不算 site_admin？\n建議: 不算\n' >> "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g7 --repo "$AG" -- "依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00）" > "$FX/answer-out" 2>&1 \
+  || fail "opsx answer g7 rc: $(cat "$FX/answer-out")"
+ready_round '代決：g7 館員管理者算不算 site_admin？ → 依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00）'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# 不是 gate 答案的同開頭列不列（反例）：opsx log 記的「依使用者裁示：」證據欄不是 gate id
+bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者裁示：館員管理者只認 library_admin" "grill.md D3" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv"
 # 協調者在 pane 回 AskUserQuestion（沒有 gate）後用 opsx log 記的列也收，標 pane（design D12）；同殼的 gate 代決照列
 printf '## g1\ntype: decision\nstatus: answered\n問題: 範圍要不要收窄？\n' > "$AGD/gates.md"
 bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處" --repo "$AG" > "$FX/log-out" 2>&1 \

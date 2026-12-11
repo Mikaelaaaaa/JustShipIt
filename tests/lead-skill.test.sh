@@ -366,6 +366,12 @@ case "$D2" in *'on a card that is not interactive; an approval gate, and every g
 # 規則答的範圍跟協調者代答一樣：協調者不答的那幾類，規則也不答（D37）
 case "$D2" in *'Nor do the rules answer a gate `opsx coordinate` leaves open: one that needs your hands, a merge, has no recommendation, is a stuck gate, deploys, changes CI, touches secrets, spends money or speaks outside the team'*) ;; *) fail "職責 2 要寫規則不答協調者也不答的題（含沒有建議、卡住類）" ;; esac
 case "$D2" in *'The rules answer only a decision gate that has options and a recommendation, on a card that is not interactive'*) ;; *) fail "職責 2 要寫規則只答有選項、有建議的 decision 題（D42）" ;; esac
+# 職責 2 要先讀使用者裁示（正例）、不照被覆蓋的舊裁示答（反例）：放在職責 2 最後（gate-attach-user-rulings D9、D10）
+LAST2="${D2##*How to ask: see \`## 怎麼問 gate\`.}"
+for k in 'decisions.tsv' '使用者裁示' '依使用者裁示：<裁示原文>（decisions.tsv <時間>）' 'without `--by`' \
+  'When a later user ruling on the same point exists, follow the later one, not the earlier'; do
+  case "$LAST2" in *"$k"*) ;; *) fail "職責 2 最後一句缺 [$k]：$LAST2" ;; esac
+done
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
