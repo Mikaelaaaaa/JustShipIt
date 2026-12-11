@@ -58,6 +58,7 @@ assert_grep '^kind: bug-fix$' "$R/openspec/changes/retry-backoff/.openspec.yaml"
 [ -d "$R/.claude/worktrees/retry-backoff" ] || fail "worktree 沒開"
 git -C "$R/.claude/worktrees/retry-backoff" rev-parse --is-inside-work-tree >/dev/null || fail "worktree 要是一棵 git worktree"
 case "$out" in *"到一般 terminal 跑"*) fail "worktree add 成功時不說到一般 terminal 跑：$out" ;; esac
+case "$out" in *"單獨下"*) fail "worktree add 成功時不說單獨下：$out" ;; esac
 assert_eq "$(git -C "$R/.claude/worktrees/retry-backoff" rev-parse --abbrev-ref HEAD)" "fix/retry-backoff/mikaela" "branch 命名"
 # herdr 呼叫順序：tab create（在 w1）→ agent start（帶 model + settings）→ agent prompt /propose（explore 待決空 → propose）
 assert_grep '^tab create --workspace w1 --cwd .*retry-backoff --label retry-backoff' "$OPSX_FAKE_LOG"
@@ -914,5 +915,7 @@ chmod 755 "$WR/.git/worktrees"
 [ "$rc" -ne 0 ] || fail "worktree add 失敗要退出非零：$out $(cat "$FX/wt.err")"
 assert_grep 'git worktree add 失敗' "$FX/wt.err"
 assert_grep '到一般 terminal 跑' "$FX/wt.err"
+# 協調者單獨下就在沙盒外（排除 opsx dispatch *）：先指向單獨下 --queue，仍失敗才到一般 terminal
+assert_grep '單獨.*opsx dispatch c --queue.*到一般 terminal 跑' "$FX/wt.err"
 assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
 echo ok
