@@ -28,6 +28,12 @@ E='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","drive_pid":null}'
 printf '{"demo/c1":%s}' "$E" > "$DISP"
 c1() { printf '{"slug":"c1","section":"進行中","dispatch":%s,"agent_status":"%s"}' "$E" "${1:-idle}"; }
 cards "[$(c1)]"
+# 暫停只看這輪畫面：c9 的 pane 顯示上限訊息讓這輪暫停，c1 的 pane 照樣停在 Automatic continue stopped
+mkcard c9
+EL='{"mode":"autopilot","agent":"claude","pane":"w5:pLM","drive_pid":null}'
+c9() { printf '{"slug":"c9","section":"進行中","dispatch":%s,"agent_status":"idle"}' "$EL"; }
+limit_on_c9() { printf '{"demo/c1":%s,"demo/c9":%s}' "$E" "$EL" > "$DISP"; printf 'Usage limit reached · limit resets 7pm\n' > "$AR.w5:pLM"; }
+limit_off() { printf '{"demo/c1":%s}' "$E" > "$DISP"; rm -f "$AR.w5:pLM"; }
 
 # --- 換帳號後停住的 pane 收到繼續（正例） ---
 rm -f "$MEMO"; printf '  ⎿  Interrupted\n%s\n' "$STOP" > "$AR"
@@ -60,10 +66,12 @@ throttle 3 0
 throttle 30 0
 assert_eq "$(count '^opsx dispatch c1 ')" 1 "送過 30 分鐘還停著改重派：$(cat "$OPSX_FAKE_LOG")"
 # 暫停中不重派，照舊再送繼續
-printf '{"_continued":{"w5:pAP":"%s"},"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 30)" "$(ago 40)" "$(ago -180)" > "$MEMO"
+printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 30)" > "$MEMO"
+limit_on_c9; cards "[$(c1),$(c9)]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(conts)" 1 "暫停中送過 30 分鐘還停著再送一次：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx dispatch c1 ')" 0 "暫停中不重派"
+limit_off; cards "[$(c1)]"
 # 畫面續上了就忘掉送過的紀錄，下次停住重新從送繼續開始
 printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 3)" > "$MEMO"; printf '⏺ 接著做\n' > "$AR"
 round || fail "rc: $(cat "$FX/out")"
@@ -83,12 +91,13 @@ sys.exit(1 if bad else 0)
 PY
 
 # --- 用量上限暫停中也送繼續（正例），不派卡 ---
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ago 10)" "$(ago -180)" > "$MEMO"
+rm -f "$MEMO"
 printf '%s\n' "$STOP" > "$AR"
-cards "[$(c1),{\"slug\":\"q1\"}]"
+limit_on_c9; cards "[$(c1),$(c9),{\"slug\":\"q1\"}]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(conts)" 1 "暫停中也送繼續：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx dispatch')" 0 "暫停中不派卡"
+limit_off
 
 # --- 沒有停住訊息不送（反例） ---
 rm -f "$MEMO"; printf 'Usage limit reached · continuing automatically at 7pm\n' > "$AR"
@@ -108,6 +117,12 @@ cards "[$(c1),{\"slug\":\"q1\"}]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(memo_get _usage_limit seen_at)" "" "停住訊息在後不記暫停：$(cat "$MEMO")"
 assert_eq "$(count '^opsx dispatch q1 ')" 1 "停住訊息在後照常派卡：$(cat "$LOG")"
+# 暫停中唯一記過訊息的 pane 按了 esc：畫面沒有算數的上限訊息就恢復，記下的時刻還沒到照樣派
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w5:pAP"]}}' "$(ago 10)" "$(ago -180)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "esc 後恢復派卡：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[usage-limit\] 用量已重置')" 1 "esc 後送一次恢復通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _usage_limit seen_at)" "" "esc 後恢復清掉暫停紀錄：$(cat "$MEMO")"
 
 # --- 送了繼續的 pane 這輪照佔名額：上限 1，c1 被叫醒，q1 不派（specs/dispatch-concurrency「名額滿了協調者不派新卡」） ---
 rm -f "$MEMO"; printf '%s\n' "$STOP" > "$AR"; printf '1\n' > "$OPSX_STATE_DIR/max-working"

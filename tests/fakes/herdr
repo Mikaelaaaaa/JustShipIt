@@ -80,12 +80,15 @@ case "$1 $2" in
   # OPSX_TEST_AGENT_READ 指到一個檔：當畫面內容（coordinate 偵測用量上限、讀協調者輸入框用）；OPSX_TEST_AGENT_READ_FAIL 設了就回錯誤
   # OPSX_TEST_AGENT_READ_ONCE 指向的檔存在時，第一次讀輸入框（--source visible）回它的內容並刪掉，之後照上面
   # （補 Enter 前後讀到不同畫面）。coordinate 每輪先讀的 10 行畫面不吃掉它
+  # 畫面檔旁邊有 <畫面檔>.<pane id> 時，那個 pane 讀它：同一輪不同 pane 顯示不同畫面
   "agent read")
     [ -z "${OPSX_TEST_AGENT_READ_FAIL:-}" ] || herdr_err pane_not_found read
+    scr="${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"
+    if [ -f "$scr.$3" ]; then scr="$scr.$3"; fi
     if [ -n "${OPSX_TEST_AGENT_READ_ONCE:-}" ] && [ -f "$OPSX_TEST_AGENT_READ_ONCE" ] && [ "$4 $5" = "--source visible" ]; then cat "$OPSX_TEST_AGENT_READ_ONCE"; rm -f "$OPSX_TEST_AGENT_READ_ONCE"
     # --lines N 跟真的 herdr 一樣只給畫面最後 N 行
-    elif [ "${4:-}" = --lines ]; then tail -n "$5" "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"
-    else cat "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"; fi ;;
+    elif [ "${4:-}" = --lines ]; then tail -n "$5" "$scr"
+    else cat "$scr"; fi ;;
   # OPSX_TEST_PROMPT_ERR / OPSX_TEST_WAIT_ERR 指到一個檔，每行一個 herdr 錯誤碼：每次呼叫取走第一行，是 ok 或檔空了就照常成功
   # opsx-coordinator 預設不存在（agent_not_found）；OPSX_TEST_COORDINATOR_UP 設了、或 agent start 起過它才在，OPSX_TEST_COORD_ERR 指到一個檔時每次取走一行錯誤碼
   "agent prompt")

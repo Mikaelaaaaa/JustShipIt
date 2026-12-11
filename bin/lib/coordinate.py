@@ -28,6 +28,7 @@ import jsonfile  # noqa: E402
 import late  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
+import reap  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 import submit  # noqa: E402
@@ -45,8 +46,9 @@ MAX_DISPATCH = 6
 DEFAULT_MAX_WORKING = 8
 # 可派待指派的下限預設值，低於它才從收件匣補卡；<state>/inbox-floor 可改
 DEFAULT_INBOX_FLOOR = 2
-# herdr 回報這些狀態就是 pane 上有 agent，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）
-LIVE_AGENT = ("working", "idle", "blocked", "done")
+# herdr 回報這些狀態就是 pane 上有 agent 在用，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）或卡已結束（finished_panes）。
+# done 是 agent 跑完一輪停下，不佔名額
+LIVE_AGENT = ("working", "idle", "blocked")
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 # apply 之前的站別（collect.sh PRE_APPLY）：派出去的卡 pane 在工作時 collect 分到進行中，其餘分到待指派
@@ -289,6 +291,11 @@ class Round:
             self.log("-- %s 合併 %d 分鐘了 agent 還 %s，沒人會 /opsx-workflow:archive，這裡收尾" % (key, minutes, c["agent_status"]))
             return True
         self.log("?? %s 合併 %d 分鐘了還沒歸檔，agent 是 %s，要人看它卡在哪" % (key, minutes, c["agent_status"]))
+        # 只寫 log 等於沒交給人：每次合併通知一次。working、blocked 不送，blocked 另有 pane-watch 通知
+        if c["agent_status"] in ("idle", "done"):
+            why = "卡上有 open gate" if c["open_gates"] else "dispatch 的 mode 是 interactive"
+            self.notify(c, "merged-waiting", c["mr"]["merged_at"], "合併後等人收尾",
+                        "%s 合併 %d 分鐘了還沒歸檔：%s，agent 是 %s，不會自己收尾" % (key, minutes, why, c["agent_status"]))
         return False
 
     def no_late_commits(self, top, c):
@@ -857,7 +864,8 @@ class Round:
         return hits, max(times) if times else None
 
     def usage_limit_paused(self, live):
-        """用量上限到了就暫停：不派、不重派、不處理 gate。暫停到記下的重置時刻過了、而且沒有 agent 畫面還顯示訊息。
+        """用量上限到了就暫停：不派、不重派、不處理 gate。暫停只看這輪的畫面：有 pane 顯示上限訊息就暫停，沒有就恢復。
+        進入暫停時記下的重置時刻只當「重置時刻過了仍暫停」通知的起算點，不決定暫不暫停。
         重置時刻只在進入暫停時記一次：訊息還在時每輪重算會一直往後推（時刻過了還顯示，算出來是明天）。"""
         panes, resets_at = self.usage_limit_seen(live)
         held = self.memo.get("_usage_limit")
@@ -880,8 +888,6 @@ class Round:
                 self.log("?? 重置時刻已過 %d 分鐘（讀不出時刻就從進入暫停起算），pane %s 還顯示上限訊息，繼續暫停" % (USAGE_LIMIT_STALE_MINUTES, "、".join(panes)))
                 self.send_notification("usage-limit/stale/" + held["seen_at"], "[usage-limit] 重置時刻過了仍暫停",
                                        "pane %s 還顯示上限訊息；看過它再回板上" % "、".join(panes))
-            return True
-        if held and held["resets_at"] and self.now < datetime.datetime.fromisoformat(held["resets_at"]):
             return True
         if held:
             self.log("ok   用量已重置，恢復派卡與重派")
@@ -1969,17 +1975,23 @@ def released_keys(cards):
     return {card_key(c) for c in cards if waits_outside(c)}
 
 
-def live_panes(entries, agents, released):
+def finished_panes(orphans):
+    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算，session-done 照佔。"""
+    return {o["pane"] for o in orphans if o["reason"] in reap.CARD_FINISHED}
+
+
+def live_panes(entries, agents, released, finished):
     """dispatch.json 的條目與 herdr agent list 裡佔派工名額的 pane 集合。協調者與 opsx dispatch 的警告共用這個數法。
     一筆條目讓它的 pane 佔名額：條目沒停、沒被 opsx 關掉，記了 worktree，herdr 有這個 pane 的 agent 而且狀態在 LIVE_AGENT 裡，
-    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，而且條目的 key 不在 released（released_keys：卡在等外部）裡。
+    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，條目的 key 不在 released（released_keys：卡在等外部）裡，
+    而且 pane 不在 finished（finished_panes：卡已結束的孤兒）裡。
     比 cwd 是因為 herdr 會重用 pane id，只憑 id 會把別人的 pane 算進來。
     同一個 pane 代管幾張卡都只算一次，要每張都在等外部才讓出。"""
     by_pane = {a.get("pane_id"): a for a in agents}
     busy = set()
     for key, e in entries.items():
         a = by_pane.get(e["pane"]) if e.get("pane") else None
-        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released:
+        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released or e["pane"] in finished:
             continue
         if a.get("agent_status") in LIVE_AGENT and chain.in_worktree(a, e["worktree"]):
             busy.add(e["pane"])
@@ -2525,7 +2537,7 @@ def one_round(state, dry):
     r.remember_coordinator()
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
-    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
+    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]
