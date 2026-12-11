@@ -80,7 +80,8 @@ for row in 'remote.origin.push=HEAD:refs/heads/main|git push origin' \
   'remote.--.mirror=true|git push --end-of-options -- feat' \
   'alias.pm=push -- -mo,remote.-mo.mirror=true|git pm feat' \
   'alias.sp=!git push --,remote.-mo.mirror=true|git sp -mo feat' \
-  'remote.mir.mirror=true|git push -o -- mir feat' \
+  'remote.mir.mirror=true|git push -o -- -u mir feat' \
+  'remote.mir.mirror=true|git push --repo=mir --' \
   'push.default=matching|git push -- origin' \
   'remote.origin.push=:|git push origin' \
   'remote.origin.push=+:|git push origin' \
