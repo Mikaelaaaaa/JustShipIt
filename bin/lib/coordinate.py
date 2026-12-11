@@ -517,14 +517,12 @@ class Round:
         jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(drop_entry, key=session_key))
         del self.dispatch_file[session_key]
 
-    def mark_merged(self, top, slug):
-        """workplan 裡這個 change 標 done；它的 PR 每個 change 都 done 了才標 merged，依賴它的卡這輪就派得出去。
-        不在 workplan 裡的卡沒東西要標。"""
-        path = os.path.join(top, "openspec", "workplan.yaml")
+    def merged_marks(self, top, slug):
+        """卡合併後 workplan 要改的 (PR, 要寫的項目, 跟著標 done 的已歸檔兄弟, 還沒 done 的兄弟)；只留和現值不同的項目。
+        不在 workplan 裡是 None。"""
         pr = pr_of(self.workplan(top), slug)
         if pr is None:
-            self.log("-- %s 不在 %s，沒有 PR 要標 merged" % (slug, path))
-            return True
+            return None
         names = [x.get("name") for x in pr.get("changes") or []]
         if slug not in names:
             # 主 change 合併：PR 標 merged，還沒 done 的子 change 一起標 done
@@ -536,6 +534,21 @@ class Round:
             archived = [n for n in unfinished if chain.is_archived(top, n)]
             pending = [n for n in unfinished if n not in archived]
             marks = [("changes", n, "done") for n in [slug] + archived] + ([] if pending else [("prs", pr["name"], "merged")])
+        now = {("changes", x.get("name")): x.get("status") for x in pr.get("changes") or []}
+        now[("prs", pr["name"])] = pr.get("status")
+        return pr, [m for m in marks if now[m[:2]] != m[2]], archived, pending
+
+    def mark_merged(self, top, slug):
+        """workplan 裡這個 change 標 done；它的 PR 每個 change 都 done 了才標 merged，依賴它的卡這輪就派得出去。
+        不在 workplan 裡的卡沒東西要標；都已是要標的值就不寫檔、不記 log。"""
+        path = os.path.join(top, "openspec", "workplan.yaml")
+        got = self.merged_marks(top, slug)
+        if got is None:
+            self.log("-- %s 不在 %s，沒有 PR 要標 merged" % (slug, path))
+            return True
+        pr, marks, archived, pending = got
+        if not marks:
+            return True
         if self.dry:
             self.log("DRY workplan %s 標 %s" % (path, "、".join("%s %s" % (n, v) for _, n, v in marks)))
             return True
@@ -2541,6 +2554,15 @@ def one_round(state, dry):
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]
+    # 收不收尾都先標 workplan，依賴它的卡才不被擋；opsx late 每次都 git fetch，有東西要標才跑
+    late_ok = {}
+    for c in merged:
+        top = repo_paths[c["repo"]]
+        got = r.merged_marks(top, c["slug"])
+        if got and got[1]:
+            late_ok[card_key(c)] = r.no_late_commits(top, c)
+            if late_ok[card_key(c)]:
+                r.mark_merged(top, c["slug"])
     orphans = []
     for c in merged:
         if card_key(c) not in r.dispatch_file:
@@ -2548,7 +2570,7 @@ def one_round(state, dry):
             r.log("?? %s 已合併但從沒派過，歸檔留給人%s" % (card_key(c), "；在等它的 PR：" + "、".join(waiting) if waiting else ""))
         elif owner_gone(c) or r.nobody_archiving(c):
             orphans.append(c)
-    orphans = [c for c in orphans if r.no_late_commits(repo_paths[c["repo"]], c)]
+    orphans = [c for c in orphans if (late_ok[card_key(c)] if card_key(c) in late_ok else r.no_late_commits(repo_paths[c["repo"]], c))]
     done = []
     for repo in sorted({c["repo"] for c in orphans}):
         done += r.clean_up(repo_paths[repo], [c for c in orphans if c["repo"] == repo])
