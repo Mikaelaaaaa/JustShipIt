@@ -4,7 +4,8 @@
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
     cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
-                            命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。
+                            命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。tee、cp、mv 的第一個全字的 --
+                            （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
@@ -181,8 +182,10 @@ def split_text(text: str, repl: str) -> list[str]:
     return segments
 
 
-def positional(tokens: list[str]) -> list[str]:
-    return [t for t in tokens if not t.startswith("-")]
+def positional(tokens: list[str], markers: tuple[str, ...] = ("--",)) -> list[str]:
+    """不以 - 開頭的字；第一個標記字之後的字全是參數，以 - 開頭的也是。"""
+    end = next((i for i, t in enumerate(tokens) if t in markers), len(tokens))
+    return [t for t in tokens[:end] if not t.startswith("-")] + tokens[end + 1:]
 
 
 def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
@@ -290,7 +293,7 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
         return "writer", targets + (args[-1:] if len(args) >= 2 else [])
     if word == "git":
         sub, rest = git_subcommand_args(tokens)
-        args = positional(rest)
+        args = positional(rest, ("--", "--end-of-options"))
         if sub == "mv":
             return "writer", targets + (args[-1:] if len(args) >= 2 else [])
     return word, targets
