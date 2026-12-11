@@ -40,8 +40,9 @@ UNANSWERED = "沒有作答"
 
 
 def argv():
-    # 提示走 stdin：--allowedTools 吃後面所有參數
-    return ["claude", "-p", "--bare", "--no-session-persistence", "--output-format", "json", "--max-turns", str(MAX_TURNS),
+    # 提示走 stdin：--allowedTools 吃後面所有參數。
+    # --safe-mode 不載 CLAUDE.md、skills、hooks、MCP，認證照常；--bare 只認 ANTHROPIC_API_KEY，讀不到使用者的登入
+    return ["claude", "-p", "--safe-mode", "--no-session-persistence", "--output-format", "json", "--max-turns", str(MAX_TURNS),
             "--system-prompt-file", PLAYBOOK, "--tools", "Bash,Read", "--allowedTools", *ALLOWED]
 
 

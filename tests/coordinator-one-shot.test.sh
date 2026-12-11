@@ -93,6 +93,8 @@ import json, os, sys
 call = json.loads(open(sys.argv[1]).readline())
 argv = call["argv"]
 assert "-p" in argv, argv
+# --bare 不讀 OAuth 登入（只認 ANTHROPIC_API_KEY），--safe-mode 一樣不載 CLAUDE.md 與 hooks、認證照常
+assert "--safe-mode" in argv and "--bare" not in argv, argv
 assert argv[argv.index("--output-format") + 1] == "json", argv
 assert argv[argv.index("--system-prompt-file") + 1] == os.path.join(sys.argv[2], "skills/lead/references/one-shot.md"), argv
 i = argv.index("--allowedTools")
