@@ -230,7 +230,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_mr_unknown", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
+        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_mr_unknown", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt", "_archive_sent"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -283,6 +283,7 @@ class Round:
         ago = self.now - datetime.datetime.fromisoformat(c["mr"]["merged_at"])
         minutes = ago.total_seconds() // 60
         if ago <= datetime.timedelta(minutes=ARCHIVE_GRACE_MINUTES):
+            self.send_archive(c)
             self.log("⏳ %s 已合併，等它自己 /opsx-workflow:archive" % key)
             return False
         # idle、done 也可能是在等人回 gate，或互動模式的人暫時離開：那兩種不收，收了等於替人答 gate、關掉人的 session
@@ -297,6 +298,27 @@ class Round:
             self.notify(c, "merged-waiting", c["mr"]["merged_at"], "合併後等人收尾",
                         "%s 合併 %d 分鐘了還沒歸檔：%s，agent 是 %s，不會自己收尾" % (key, minutes, why, c["agent_status"]))
         return False
+
+    def send_archive(self, c):
+        """寬限內 agent idle 或 done、不在等人（open gate、interactive、stopped），每次合併送一次 /opsx-workflow:archive <slug>。
+        _archive_sent 記 merged_at，重新合併（merged_at 不同）算新的一次；送失敗不記，下一輪再送。"""
+        key = card_key(c)
+        mode = self.dispatch_file[key].get("mode")
+        if c["agent_status"] not in ("idle", "done") or c["open_gates"] or mode in ("interactive", "stopped"):
+            return
+        if self.memo["_archive_sent"].get(key) == c["mr"]["merged_at"]:
+            return
+        text = "/opsx-workflow:archive %s" % c["slug"]
+        path = os.path.join(self.state, "dispatch.json")
+        rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=path))
+        if rc != 0:
+            self.log("?? %s 已合併，送 /opsx-workflow:archive 失敗：%s" % (key, (err or out)[:200]))
+            return
+        self.memo["_archive_sent"][key] = c["mr"]["merged_at"]
+        self.woke(self.dispatch_file[key].get("pane"))
+        self.log("ok   %s 已合併、agent %s，送了 %s" % (key, c["agent_status"], text))
+        if not self.dry:
+            self.confirm_sent(key, text)
 
     def no_late_commits(self, top, c):
         """合併後分支沒有多出的 commit（或多出的已經有人答了 gate）才回 True，卡才收尾；收尾會刪分支，多出的 commit 本機就沒了。
@@ -2541,6 +2563,9 @@ def one_round(state, dry):
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]
+    merged_keys = {card_key(c) for c in merged}
+    for k in [k for k in r.memo["_archive_sent"] if k not in merged_keys]:
+        del r.memo["_archive_sent"][k]
     orphans = []
     for c in merged:
         if card_key(c) not in r.dispatch_file:
