@@ -20,7 +20,7 @@ out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c 
 for c in out:
     if c["waiting"] is not None and "mode" not in c["waiting"]:
         c["waiting"]["mode"] = c["dispatch"]["mode"] if c["dispatch"] else None
-print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": []}, ensure_ascii=False))
+print(json.dumps({"repo_paths": {"demo": top}, "cards": out, "errors": [], "orphans": []}, ensure_ascii=False))
 PY
 }
 mkcard() { local s; for s in "$@"; do mkdir -p "$R/openspec/changes/$s"; printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$s/tasks.md"; done; }
