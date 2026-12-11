@@ -74,6 +74,11 @@ for row in 'remote.origin.push=HEAD:refs/heads/main|git push origin' \
   'remote.mir.mirror=true|git push -oo mir feat' \
   'remote.mir.mirror=true|git push -uoo mir feat' \
   'remote.mir.mirror=true|git push --recurse-submodules check mir feat' \
+  'remote.mir.mirror=true|git push --recurse check mir feat' \
+  'remote.-mo.mirror=true|git push -- -mo feat' \
+  'remote.-mo.mirror=true|git push --end-of-options -mo feat' \
+  'remote.--.mirror=true|git push --end-of-options -- feat' \
+  'alias.pm=push -- -mo,remote.-mo.mirror=true|git pm feat' \
   'remote.origin.push=:|git push origin' \
   'remote.origin.push=+:|git push origin' \
   'remote.origin.push=HEAD:heads/main|git push origin' \
@@ -100,7 +105,8 @@ for row in 'none|git push -u origin feat' \
   'remote.origin.push=refs/tags/*:refs/tags/*|git push origin feat' \
   'remote.mir.mirror=true|git push -uo x origin feat' \
   'remote.mir.mirror=true|git push -ox origin mir' \
-  'remote.mir.mirror=true|git push --recurse-submodules=check origin mir'; do
+  'remote.mir.mirror=true|git push --recurse-submodules=check origin mir' \
+  'remote.-mo.mirror=true|git push -- origin -mo'; do
   expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
 done
 # git config 讀失敗（不是 key 不存在）要 deny，帶 git 的 stderr，不能當成沒有設定
