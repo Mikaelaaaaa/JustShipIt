@@ -843,7 +843,7 @@ class Round:
         except (OSError, UnicodeDecodeError) as e:
             self.log("?? %s gate %s 的使用者裁示讀不到：%s" % (card_key(c), w["gate_id"], e))
             return " · 使用者裁示：讀不到（%s）" % e
-        return " · 使用者裁示：" + one_line(note) if note else ""
+        return " · 使用者裁示：" + note if note else ""
 
     def usage_limit_seen(self, live):
         """派出去、沒在 working 也不是 unknown 的 agent，讀畫面最後 SCREEN_LINES 行，看有沒有用量上限訊息（usage_limit_shown）。
@@ -2470,7 +2470,7 @@ def proxy_answer(r, gates_path):
         return None
     if r[1] == "協調者" and r[3].startswith(PROXY_PREFIX):
         return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEADS_OLD[0]).removeprefix(PROXY_HEADS_OLD[1]).removesuffix(PROXY_TAIL_OLD)
-    if r[3].startswith(RULE_HEADS) and r[4] and late.gate_section(gates_path, r[4]) is not None:
+    if any(h in r[3] for h in RULE_HEADS) and r[4] and late.gate_section(gates_path, r[4]) is not None:
         return r[3]
     return None
 

@@ -8,17 +8,16 @@ import re
 PER_ITEM = 3
 MIN_SHARED = 4
 USER_WHO = "你"
-RELAY_WHO = ("coordinator", "協調者")
-RELAY_HEAD = "使用者"
-# 代跑結果是協調者回貼的指令輸出；兩種「依…」開頭的是協調者轉述，原文另有一列
-NOT_RULING = ("代跑結果", "依使用者裁示：", "依使用者既定規則：")
+# 不帶 --by 的 opsx answer 都記成「你」：代跑結果是協調者回貼的指令輸出，其餘是協調者照裁示或規則答的轉述。
+# 多列 gate 的答案以「1C 2C」開頭，所以標記出現在哪都算
+NOT_RULING = ("代跑結果", "依使用者裁示：", "使用者既定規則")
 # 路徑、commit hash 與題號說的不是內容：邏輯表每次重建，同一個 R 編號就換一件事
 NOISE = re.compile(r"\S*/\S*|(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])|(?<![0-9A-Za-z_])[RDF][0-9]+(?:\.[0-9]+)?(?![0-9A-Za-z_])")
-# 協調者轉述時每列開頭都有「使用者 <日期>…：」，不去掉的話任兩筆都多兩個共同詞
-SPEAKER = re.compile(r"^使用者\s*[0-9]{4}-[0-9]{2}-[0-9]{2}[^：:]{0,10}[：:]")
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 CJK = re.compile(r"[一-鿿]+")
 ITEM = re.compile(r"^\s*[0-9]+\.\s")
+ASKING = re.compile(r"^還需要你答\s*[:：]")
+QUESTION = re.compile(r"^問題\s*[:：]")
 # gate 段落裡不是題目內容的欄位行
 CONTROL = re.compile(r"^(type|status|opened_at|answered_at|answer|寫回|判斷|needs|by|waits-on|action|blocks-from):")
 # 逐列題目在下一個欄位行結束（「建議:」「風險:」這類）
@@ -44,50 +43,49 @@ def run_gate_ids(gates_text):
 
 
 def user_rulings(tsv_text, skip_gates):
-    """decisions.tsv 裡使用者說的話，回 [(行號, 時間, 原文)]。答 skip_gates 裡 gate 的列不算。"""
+    """decisions.tsv 裡使用者自己的列，回 [(行號, 時間, 誰欄, 原文)]。協調者寫的列即使自稱「使用者…」也不算；答 skip_gates 裡 gate 的列不算。"""
     out = []
     for n, line in enumerate(tsv_text.split("\n"), 1):
         r = line.split("\t")
-        if len(r) < 4 or r[3].startswith(NOT_RULING):
+        if len(r) < 4 or r[1] != USER_WHO or r[2] != "已決定" or any(m in r[3] for m in NOT_RULING):
             continue
         if len(r) > 4 and r[4].strip() in skip_gates:
             continue
-        if (r[1] == USER_WHO and r[2] == "已決定") or (r[1] in RELAY_WHO and r[3].startswith(RELAY_HEAD)):
-            out.append((n, r[0], r[3]))
+        out.append((n, r[0], r[1], r[3]))
     return out
 
 
 def gate_items(section):
-    """gate 段落裡要比對的題目：有「1. 」這種逐列就一列一題，沒有就整段（去掉欄位控制行）一題。"""
+    """gate 段落裡要比對的題目：問題一題，加上「還需要你答：」底下每個「1. 」編號列各一題；沒有這種編號列就整段（去掉欄位控制行）一題。"""
     lines = [line for line in section.split("\n")[1:] if not CONTROL.match(line)]
-    items, cur = [], None
+    items, cur, asking = [], None, False
     for line in lines:
-        if ITEM.match(line):
+        if ASKING.match(line):
+            asking, cur = True, None
+        elif FIELD.match(line):
+            asking, cur = False, None
+        elif asking and ITEM.match(line):
             cur = [line]
             items.append(cur)
-        elif cur is not None and FIELD.match(line):
-            cur = None
         elif cur is not None:
             cur.append(line)
-    return ["\n".join(i) for i in items] or ["\n".join(lines)]
+    if not items:
+        return ["\n".join(lines)]
+    return [line for line in lines if QUESTION.match(line)] + ["\n".join(i) for i in items]
 
 
 def attach(section, rulings):
-    """要附的裁示，照行號排：[((行號, 時間, 原文), [被它覆蓋的行號])]。
-    逐題取共同詞至少 MIN_SHARED 的前 PER_ITEM 筆；一筆之後有同主題（共同詞至少 MIN_SHARED）較晚的裁示時，換成最晚那筆。"""
-    toks = {r[0]: tokens(SPEAKER.sub("", r[2])) for r in rulings}
-    latest = {}
-    for i, r in enumerate(rulings):
-        later = [x for x in rulings[i + 1:] if len(toks[r[0]] & toks[x[0]]) >= MIN_SHARED]
-        latest[r[0]] = later[-1] if later else r
+    """要附的裁示，照行號排：[((行號, 時間, 誰欄, 原文), [被它覆蓋的行號])]。
+    逐題取共同詞至少 MIN_SHARED 的前 PER_ITEM 筆；這一題也對到的較晚裁示裡有同主題（共同詞至少 MIN_SHARED）的，換成最晚那筆。"""
+    toks = {r[0]: tokens(r[3]) for r in rulings}
     picked = {}
     for item in gate_items(section):
         t = tokens(item)
-        scored = sorted(((len(t & toks[r[0]]), -r[0], r) for r in rulings), reverse=True)
-        for score, _, r in scored[:PER_ITEM]:
-            if score < MIN_SHARED:
-                break
-            keep = latest[r[0]]
+        matched = [r for r in rulings if len(t & toks[r[0]]) >= MIN_SHARED]
+        scored = sorted(((len(t & toks[r[0]]), -r[0], r) for r in matched), reverse=True)
+        for _, _, r in scored[:PER_ITEM]:
+            later = [x for x in matched if x[0] > r[0] and len(toks[r[0]] & toks[x[0]]) >= MIN_SHARED]
+            keep = later[-1] if later else r
             covered = picked.setdefault(keep[0], (keep, set()))[1]
             if keep is not r:
                 covered.add(r[0])
@@ -95,11 +93,11 @@ def attach(section, rulings):
 
 
 def render(label, attached):
-    """一個來源的附註：「<label>第 N 行 <時間> <原文>（覆蓋第 M 行）」，多筆以「；」接起。"""
+    """一個來源的附註：「<label>第 N 行 <時間> <誰欄>：<原文>（覆蓋第 M 行）」，多筆以「；」接起。"""
     parts = []
-    for (n, at, text), covered in attached:
+    for (n, at, who, text), covered in attached:
         note = "（覆蓋第 %s 行）" % "、".join(str(c) for c in covered) if covered else ""
-        parts.append("%s第 %d 行 %s %s%s" % (label, n, at, text, note))
+        parts.append("%s第 %d 行 %s %s：%s%s" % (label, n, at, who, text, note))
     return "；".join(parts)
 
 
@@ -123,7 +121,7 @@ def for_gate(sources, gate_dir, gate_id):
         return ""
     notes = []
     for label, d in sources:
-        skip = run_gate_ids(read(os.path.join(d, "gates.md"))) | {gate_id}
+        skip = run_gate_ids(read(os.path.join(d, "gates.md"))) | ({gate_id} if d == gate_dir else set())
         note = render(label, attach(section, user_rulings(read(os.path.join(d, "decisions.tsv")), skip)))
         if note:
             notes.append(note)

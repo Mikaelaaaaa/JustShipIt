@@ -3834,6 +3834,12 @@ bash "$OPSX_ROOT/bin/opsx" answer a --gate g7 --repo "$AG" -- "依使用者裁�
   || fail "opsx answer g7 rc: $(cat "$FX/answer-out")"
 ready_round '代決：g7 館員管理者算不算 site_admin？ → 依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00）'
 rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# 多列 gate 照裁示答時標記不在開頭也列（gate-attach-user-rulings D14）
+printf '## g8\ntype: decision\nstatus: open\n問題: 邏輯表兩列待決定\n建議: 1A 2A\n' >> "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g8 --repo "$AG" -- "1C（依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00））" > "$FX/answer-out" 2>&1 \
+  || fail "opsx answer g8 rc: $(cat "$FX/answer-out")"
+ready_round '代決：g8 邏輯表兩列待決定 → 1C（依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00））'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # 不是 gate 答案的同開頭列不列（反例）：opsx log 記的「依使用者裁示：」證據欄不是 gate id
 bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者裁示：館員管理者只認 library_admin" "grill.md D3" --repo "$AG" > "$FX/log-out" 2>&1 \
   || fail "opsx log rc: $(cat "$FX/log-out")"
