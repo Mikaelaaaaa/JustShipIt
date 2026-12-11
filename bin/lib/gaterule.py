@@ -28,10 +28,15 @@ MR_MERGE = re.compile(
     r"|(合併|merge) ?((mr|pr)s?|![0-9]+)(?![a-z0-9])|(?<![a-z])((mr|pr)s?|![0-9]+) ?(合併|merge)"
     r"|合進 ?main(?![a-z])|merge (into|to) main(?![a-z])|按合併|合 ?[!#][0-9]",
     re.IGNORECASE)
-# 白名單沒寫到的說法改看兩個訊號：同時有合併字眼與 MR 錨點才算。origin/main 是本地同步，不算錨點
+# 白名單沒寫到的說法改看兩個訊號：先拿掉 BRANCH_SYNC 比中的說法，剩下的同時有合併字眼與 MR 錨點才算。origin/main 是本地同步，不算錨點
 MERGE_WORD = re.compile(r"合併|merge", re.IGNORECASE)
 MR_ANCHOR = re.compile(
     r"(?<![a-z])(mr|pr)s?(?![a-z])|merge[ _-]request|pull[ _-]request|[!#][0-9]+|(?<!origin/)(?<![a-z])(main|master)(?![a-z])",
+    re.IGNORECASE)
+# 把 main 合進這張卡自己的分支、解合併衝突的說法（git merge --abort、merge gitlab/main、合併衝突）是本地同步，不是合併 MR
+BRANCH_SYNC = re.compile(
+    r"git merge --(abort|continue)|(git )?merge (--[a-z-]+ )*([a-z0-9_-]+/)?(main|master)(?![a-z])"
+    r"|(合併|merge) ?衝突|merge conflicts?|把 ?([a-z0-9_-]+/)?(main|master) ?(合併|併|合)進",
     re.IGNORECASE)
 # 合併字旁邊有授權字（要授權合併嗎、Ready to merge?）是在問要不要合併，沒有 MR 錨點也交人
 MERGE_AUTH = re.compile(r"授權|允許|可以|同意|批准|(?<![a-z])(ready|now|should)(?![a-z])", re.IGNORECASE)
@@ -68,7 +73,8 @@ STUCK_GATE = re.compile(r"drive-[a-z]+-[0-9]+|卡在接 /[a-z]+( #[0-9]+)?|stale
 
 
 def is_mr_merge(text):
-    return bool(MR_MERGE.search(text) or (MERGE_WORD.search(text) and MR_ANCHOR.search(text)))
+    rest = BRANCH_SYNC.sub(" ", text)
+    return bool(MR_MERGE.search(text) or (MERGE_WORD.search(rest) and MR_ANCHOR.search(rest)))
 
 
 def chosen_option(recommended, options):
