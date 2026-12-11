@@ -39,6 +39,8 @@ def serve(c, log_path, mode_path):
             c.recv(1)
         elif mode == "token" or raw.partition(" ")[0] != "t1":
             c.sendall("error: token 不對\n".encode("utf-8"))
+        elif not raw.partition(" ")[2]:
+            c.sendall("error: 事件是空的\n".encode("utf-8"))
         else:
             c.sendall(b"ok\n")
 

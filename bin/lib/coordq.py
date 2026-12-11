@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import channelserver  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 
@@ -161,6 +162,15 @@ def channel(state, line):
     if answer.startswith("error: token"):
         return "unavailable", "channel 回：%s" % answer
     return "error", "channel 回：%s" % (answer or "（沒回話就關了）")
+
+
+def probe(state):
+    """只送 token、不帶事件，看 channel server 活不活著；server 回「事件是空的」算活著（回 sent），不推任何事件進 session。
+    其餘結果與原因同 channel。"""
+    result, why = channel(state, "")
+    if why == "channel 回：" + channelserver.EMPTY:
+        return "sent", ""
+    return result, why
 
 
 def main(argv):

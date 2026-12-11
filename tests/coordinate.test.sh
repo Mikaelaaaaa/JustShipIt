@@ -44,8 +44,8 @@ round() {
   if [ -n "${OPSX_TEST_COORDINATOR_UP:-}" ] && [ "${OPSX_TEST_CHAN:-}" != none ]; then cp "${OPSX_TEST_CHAN:-$FX/chan.json}" "$CHAN"; else rm -f "$CHAN"; fi
   bash "$OPSX_ROOT/bin/opsx" coordinate "$@" > "$FX/out" 2>&1
 }
-# 待處理變化的桌面通知只在 coordinate-todo-notify 驗：卡進出待處理的測試數事件通知時不算它
-count() { grep -vE '^notification show (待處理 [0-9]+ 張|待處理清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
+# 待處理變化的桌面通知只在 coordinate-todo-notify 驗，協調者斷線／恢復與整條線停了只在 coordinator-reachability 驗：數事件通知時不算它們
+count() { grep -vE '^notification show (待處理 [0-9]+ 張 |待處理清空 |協調者斷線，|協調者已恢復 |整條線停了，)' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 # 預設的卡 drive 已自己收工：連跑幾輪的案例不會混進補 drive 的動作與通知。補 drive 的案例用 DN
@@ -707,8 +707,9 @@ for wj in '"type":"等待決定","action":null,"gate_id":"gc1","question":"跑�
   assert_eq "$(count 'chmod')" 0 "coordinate 不自己跑建議：$(cat "$OPSX_FAKE_LOG")"
   assert_grep ' -- demo/a1 gate gc[12] 交協調者代跑' "$LOG"
   assert_eq "$(grep -c '?? demo/a1 gate gc[12]' "$LOG")" 0 "代跑題不記 ??：$(cat "$LOG")"
-  assert_grep '^notification show \[demo/a1\] gate gc[12] 要協調者代跑' "$OPSX_FAKE_LOG"
-  assert_eq "$(count '^notification show')" 1 "代跑題通知一次：$(cat "$OPSX_FAKE_LOG")"
+  # 協調者不在，代跑題不各發桌面通知：斷線通知一次帶待辦件數（coordinator-reachability）
+  assert_eq "$(count '^notification show')" 0 "代跑題送不到不發桌面：$(cat "$OPSX_FAKE_LOG")"
+  assert_not_grep 'demo/a1/gate/gc' "$MEMO"
 done
 # 白名單形狀的代跑題由 coordinate 在卡的 worktree 跑、跑完作答；不在白名單的照舊不答（coordinate-runs-mechanical-gates）
 mkdir -p "$FX/wt-a1" "$FX/pnpmbin"
@@ -3613,7 +3614,8 @@ owsub() {
 owsub g1 "$OWQ" '--' 0 0
 owsub gw '"type":"等待決定","needs":null,"waits_on":"dep","question":"等 dep 合進 main","recommended":"B","options":["B"]' '⏳' 0 0
 grep -q '?? opsx-workflow/om/os gate gw' "$LOG" && fail "等別張卡的子 change 題不記 ??：$(cat "$LOG")"
-owsub gr '"type":"等待決定","needs":"run","by":"coordinator","waits_on":null,"question":"要跑嗎","recommended":"跑 opsx check","options":["跑 opsx check"]' '--' 1 0
+# 協調者不在：代跑題不各發桌面通知，由斷線通知帶件數（coordinator-reachability）
+owsub gr '"type":"等待決定","needs":"run","by":"coordinator","waits_on":null,"question":"要跑嗎","recommended":"跑 opsx check","options":["跑 opsx check"]' '--' 0 0
 grep -q '?? opsx-workflow/om/os gate gr' "$LOG" && fail "交協調者代跑的子 change 題不記 ??：$(cat "$LOG")"
 # 同一題第二輪不再通知
 : > "$OPSX_FAKE_LOG"; round || fail "子 change 第二輪 rc: $(cat "$FX/out")"

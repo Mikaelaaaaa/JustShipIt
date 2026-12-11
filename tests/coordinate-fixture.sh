@@ -29,7 +29,7 @@ PY
 }
 mkcard() { local s; for s in "$@"; do mkdir -p "$R/openspec/changes/$s"; printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/$s/tasks.md"; done; }
 round() { : > "$OPSX_FAKE_LOG"; : > "$LOG"; bash "$OPSX_ROOT/bin/opsx" coordinate "$@" > "$FX/out" 2>&1; }
-# 待處理變化的桌面通知只在 coordinate-todo-notify 驗：卡進出待處理的測試數事件通知時不算它
-count() { grep -vE '^notification show (待處理 [0-9]+ 張|待處理清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
+# 待處理變化的桌面通知只在 coordinate-todo-notify 驗，協調者斷線／恢復與整條線停了只在 coordinator-reachability 驗：數事件通知時不算它們
+count() { grep -vE '^notification show (待處理 [0-9]+ 張 |待處理清空 |協調者斷線，|協調者已恢復 |整條線停了，)' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 D='{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null}'
