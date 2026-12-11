@@ -84,6 +84,16 @@ assert_eq "$rc" 3 "add 認不出輸出退出 3"
 assert_grep '不認得' "$FX/err"
 assert_eq "$(lines "$J")" "$n" "add 認不出也不寫"
 
+# ---------- 背景跑（hook 當下 stdout 是空的）與逾時轉背景（只有 START）都不能變成綠 ----------
+# 實測 hook-probe 12-10：run_in_background 的 PostToolUse stdout 長度 0；逾時轉背景的 stdout 只有「START hooks」
+printf '' > "$FX/empty.txt"
+hook "$R" PostToolUse 'bash tests/run.sh stage' "$FX/empty.txt" >/dev/null || fail "背景跑 hook 不能報錯"
+hook "$R" PostToolUse 'pnpm vitest run bg.test.ts' "$FX/empty.txt" >/dev/null || fail "背景跑 vitest hook 不能報錯"
+hook "$R" PostToolUse 'bash tests/run.sh hooks' "$F/runsh-timeout.txt" >/dev/null || fail "逾時轉背景 hook 不能報錯"
+assert_eq "$(verdict demo-card --repo "$R" tests/stage.test.sh bg.test.ts | cut -f2 | sort -u | tr '\n' ' ')" "missing " "背景跑沒有紀錄"
+# runsh-pass 前面已記過 hooks 綠；同一份內容逾時那次不蓋掉它，但也不新增一筆綠
+assert_eq "$(tail -n 1 "$J" | jq -r '.files.hooks // "none"')" none "逾時只有 START 不記 hooks 的結果"
+
 # ---------- 不是測試指令不寫紀錄，也不算指紋 ----------
 REAL_GIT="$(command -v git)"
 mkdir -p "$FX/gitspy"
