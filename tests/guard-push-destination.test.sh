@@ -74,6 +74,15 @@ for row in 'remote.origin.push=HEAD:refs/heads/main|git push origin' \
   'remote.mir.mirror=true|git push -oo mir feat' \
   'remote.mir.mirror=true|git push -uoo mir feat' \
   'remote.mir.mirror=true|git push --recurse-submodules check mir feat' \
+  'remote.mir.mirror=true|git push --recurse check mir feat' \
+  'remote.-mo.mirror=true|git push -- -mo feat' \
+  'remote.-mo.mirror=true|git push --end-of-options -mo feat' \
+  'remote.--.mirror=true|git push --end-of-options -- feat' \
+  'alias.pm=push -- -mo,remote.-mo.mirror=true|git pm feat' \
+  'alias.sp=!git push --,remote.-mo.mirror=true|git sp -mo feat' \
+  'remote.mir.mirror=true|git push -o -- -u mir feat' \
+  'remote.mir.mirror=true|git push --repo=mir --' \
+  'push.default=matching|git push -- origin' \
   'remote.origin.push=:|git push origin' \
   'remote.origin.push=+:|git push origin' \
   'remote.origin.push=HEAD:heads/main|git push origin' \
@@ -100,11 +109,67 @@ for row in 'none|git push -u origin feat' \
   'remote.origin.push=refs/tags/*:refs/tags/*|git push origin feat' \
   'remote.mir.mirror=true|git push -uo x origin feat' \
   'remote.mir.mirror=true|git push -ox origin mir' \
-  'remote.mir.mirror=true|git push --recurse-submodules=check origin mir'; do
+  'remote.mir.mirror=true|git push --recurse-submodules=check origin mir' \
+  'remote.-mo.mirror=true|git push -- origin -mo' \
+  'push.default=matching|git push -- origin feat'; do
   expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
 done
 # git config 讀失敗（不是 key 不存在）要 deny，帶 git 的 stderr，不能當成沒有設定
 expect_deny "$(fresh_repo remote.origin.mirror=maybe)" 'git push origin' 'git said'
+
+# Requirement: push 參數照 shell 交給 git 的字讀
+for row in 'remote.mir.mirror=true|git push -\-repo mir' \
+  'remote.mir.mirror=true|git push --repo\=mir' \
+  'push.default=matching|git push origin 2>/dev/null' \
+  'push.default=matching|git push origin >/dev/null 2>&1' \
+  'remote.mir.mirror=true|git push \-\-repo mir' \
+  'push.default=matching|git push origin > /dev/null' \
+  'remote.mir.mirror=true|git push 2>/dev/null mir' \
+  'push.default=matching|git push origin>/dev/null' \
+  'remote.-.mirror=true|git push - feat'; do
+  expect_deny "$(fresh_repo "${row%|*}")" "${row##*|}" 'main/master'
+done
+for row in 'none|git push origin feat 2>/dev/null' \
+  'push.default=matching|git push origin feat >/dev/null 2>&1' \
+  'push.default=matching|git push 2>/dev/null origin feat' \
+  'none|git push 2>/dev/null' \
+  'remote.feat.mirror=true|git push - feat'; do
+  expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
+done
+# 加了引號或反斜線的數字接重導向是參數，不是 fd；沒加的才是 fd
+for row in "remote.2.mirror=true|git push '2'>/dev/null" 'remote.2.mirror=true|git push "2">/dev/null' \
+  'remote.2.mirror=true|git push \2>/dev/null' "remote.2.mirror=true|git push ''2>/dev/null" \
+  "remote.12.mirror=true|git push 1'2'>/dev/null" "push.default=matching|git push origin>/dev/null 2>&1"; do
+  expect_deny "$(fresh_repo "${row%|*}")" "${row##*|}" 'main/master'
+done
+for row in 'remote.2.mirror=true|git push origin feat 2>/dev/null' "remote.2.mirror=true|git push 'origin' 'feat' 2>/dev/null" \
+  "push.default=matching|git push origin '2'>/dev/null"; do
+  expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
+done
+# >|、<>、&> 也是重導向，後面的字照樣是參數；&> 前面的數字不是 fd。指令裡有 |，所以照第一個 | 切
+for row in 'remote.mir.mirror=true|git push >|/dev/null mir' 'remote.mir.mirror=true|git push >| /dev/null mir' \
+  'remote.mir.mirror=true|git push 2>|/dev/null mir' 'remote.mir.mirror=true|git push <> /dev/null mir' \
+  'remote.mir.mirror=true|git push 0<>/dev/null mir' "remote.2.mirror=true|git push '2'&>/dev/null" \
+  'remote.2.mirror=true|git push 2&>/dev/null' "remote.2.mirror=true|git push '2'</dev/null" \
+  'push.default=matching|git push origin&>/dev/null' 'push.default=matching|git push origin >|/dev/null' \
+  'push.default=matching|git push origin # push the branch' 'remote.mir.mirror=true|git push mir # feat'; do
+  expect_deny "$(fresh_repo "${row%%|*}")" "${row#*|}" 'main/master'
+done
+for c in 'git push origin feat >|/dev/null' 'git push origin feat <>/dev/null' 'git push origin feat &>/dev/null' \
+  'git push # push the branch'; do
+  expect_allow "$(fresh_repo none)" "$c"
+done
+# 12>f 在 bash 是 fd、在 zsh 是參數，讀不準就擋；加了引號的 {x} 是 remote 名，不是 fd
+expect_deny "$(fresh_repo remote.12.mirror=true)" 'git push 12>/dev/null' 'cannot read the remote'
+expect_deny "$(fresh_repo none)" "git push '{x}'>/dev/null" 'cannot read the remote'
+# 單引號裡的反斜線是字面字元：remote 名是 m\ir，不是 mir
+D="$(fresh_repo none)"; git -C "$D" config 'remote.m\ir.mirror' true
+for c in "git push 'm\\ir' feat" "git push 'm\\-ir' feat"; do
+  expect_deny "$D" "$c" 'cannot read the remote'
+done
+for c in 'git push mi\ r feat' 'git push origin\>x feat'; do
+  expect_deny "$(fresh_repo none)" "$c" 'cannot read the remote'
+done
 
 # Requirement: --all 與 --mirror 的 push 擋下
 for c in 'git push --all origin' 'git push --mirror origin' 'git push origin --all' 'git push --branches origin' \
