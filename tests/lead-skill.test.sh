@@ -379,6 +379,9 @@ case "$LAST2" in *'a row whose who column is coordinator or 協調者 is not the
 case "$LAST2" in *'A ruling answers only the gates a rule may answer: a decision gate with options and a recommendation that `opsx coordinate` handed you, on a card that is not interactive; an approval gate and every gate of an interactive card still go to the user.'*) ;; *) fail "職責 2 最後要寫照裁示答的範圍：$LAST2" ;; esac
 # 多列 gate 照裁示答的每列寫法（gate-attach-user-rulings D14）
 case "$LAST2" in *'On a gate with numbered rows, write each row you answer by a ruling as 「<列號><選項>（依使用者裁示：<裁示原文>（decisions.tsv <時間>））」.'*) ;; *) fail "職責 2 要寫多列 gate 照裁示答的寫法：$LAST2" ;; esac
+# 多列 gate 只要有一列是協調者自己判斷就帶 --by coordinator；代跑題的答案不是裁示（gate-attach-user-rulings R4.3）
+case "$LAST2" in *'When you judged even one row yourself, answer the whole gate with `opsx answer --by coordinator` as 「協調者判斷：…依據：…」 and write the rows a ruling or a rule answers inside it; leave `--by` out only when every row is answered by a ruling or a rule.'*) ;; *) fail "職責 2 要寫混合的多列 gate 帶 --by coordinator：$LAST2" ;; esac
+case "$LAST2" in *'rows `你 已決定` that are not a 代跑結果, do not answer a gate with `needs: run` or `by: coordinator`, and do not cite a ruling or a rule'*) ;; *) fail "職責 2 要排除答代跑題的列：$LAST2" ;; esac
 # 「只用 --by coordinator 答」點名兩個不帶 --by 的例外，不跟最後一句矛盾（gate-attach-user-rulings D10）
 case "$D2" in *'the 代決 list finds your answers by the who column that flag writes. The two exceptions are answers that are the user'"'"'s, not your judgment: 「依使用者既定規則：」 and 「依使用者裁示：」 use `opsx answer` without `--by`.'*) ;; *) fail "職責 2 只用 --by coordinator 那句要點名兩個例外" ;; esac
 

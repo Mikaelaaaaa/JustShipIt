@@ -12,7 +12,7 @@ USER_WHO = "你"
 # 多列 gate 的答案以「1C 2C」開頭，所以標記出現在哪都算
 NOT_RULING = ("代跑結果", "依使用者裁示：", "使用者既定規則")
 # 路徑、commit hash 與題號說的不是內容：邏輯表每次重建，同一個 R 編號就換一件事
-NOISE = re.compile(r"\S*/\S*|(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])|(?<![0-9A-Za-z_])[RDF][0-9]+(?:\.[0-9]+)?(?![0-9A-Za-z_])")
+NOISE = re.compile(r"[0-9A-Za-z_.-]*/[0-9A-Za-z_./-]*|(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])|(?<![0-9A-Za-z_])[RDF][0-9]+(?:\.[0-9]+)?(?![0-9A-Za-z_])")
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 CJK = re.compile(r"[一-鿿]+")
 ITEM = re.compile(r"^\s*[0-9]+\.\s")
@@ -20,8 +20,8 @@ ASKING = re.compile(r"^還需要你答\s*[:：]")
 QUESTION = re.compile(r"^問題\s*[:：]")
 # gate 段落裡不是題目內容的欄位行
 CONTROL = re.compile(r"^(type|status|opened_at|answered_at|answer|寫回|判斷|needs|by|waits-on|action|blocks-from):")
-# 逐列題目在下一個欄位行結束（「建議:」「風險:」這類）
-FIELD = re.compile(r"^[^\s:：]{1,8}[:：]")
+# 逐列題目在下一個 gate 欄位行結束；題目底下沒縮排的「A：照舊」不是欄位
+FIELD = re.compile(r"^(問題|已確認|選項|建議|證據|風險|預設)\s*[:：]")
 
 
 def tokens(text):
@@ -42,8 +42,8 @@ def run_gate_ids(gates_text):
     return ids
 
 
-def user_rulings(tsv_text, skip_gates):
-    """decisions.tsv 裡使用者自己的列，回 [(行號, 時間, 誰欄, 原文)]。協調者寫的列即使自稱「使用者…」也不算；答 skip_gates 裡 gate 的列不算。"""
+def user_rulings(tsv_text, skip_gates, label=""):
+    """decisions.tsv 裡使用者自己的列，回 [(行號, 時間, 誰欄, 原文, 來源標籤)]。協調者寫的列即使自稱「使用者…」也不算；答 skip_gates 裡 gate 的列不算。"""
     out = []
     for n, line in enumerate(tsv_text.split("\n"), 1):
         r = line.split("\t")
@@ -51,7 +51,7 @@ def user_rulings(tsv_text, skip_gates):
             continue
         if len(r) > 4 and r[4].strip() in skip_gates:
             continue
-        out.append((n, r[0], r[1], r[3]))
+        out.append((n, r[0], r[1], r[3], label))
     return out
 
 
@@ -75,29 +75,32 @@ def gate_items(section):
 
 
 def attach(section, rulings):
-    """要附的裁示，照行號排：[((行號, 時間, 誰欄, 原文), [被它覆蓋的行號])]。
-    逐題取共同詞至少 MIN_SHARED 的前 PER_ITEM 筆；這一題也對到的較晚裁示裡有同主題（共同詞至少 MIN_SHARED）的，換成最晚那筆。"""
-    toks = {r[0]: tokens(r[3]) for r in rulings}
+    """要附的裁示，照 rulings 的順序（早到晚）排：[(裁示, [被它覆蓋的裁示])]。
+    逐題取共同詞至少 MIN_SHARED 的前 PER_ITEM 筆；這一題也對到的較晚裁示裡有同主題（共同詞至少 MIN_SHARED，隔著中間那筆相連也算）的，換成最晚那筆。"""
+    toks = [tokens(r[3]) for r in rulings]
     picked = {}
     for item in gate_items(section):
         t = tokens(item)
-        matched = [r for r in rulings if len(t & toks[r[0]]) >= MIN_SHARED]
-        scored = sorted(((len(t & toks[r[0]]), -r[0], r) for r in matched), reverse=True)
-        for _, _, r in scored[:PER_ITEM]:
-            later = [x for x in matched if x[0] > r[0] and len(toks[r[0]] & toks[x[0]]) >= MIN_SHARED]
-            keep = later[-1] if later else r
-            covered = picked.setdefault(keep[0], (keep, set()))[1]
-            if keep is not r:
-                covered.add(r[0])
-    return [(r, sorted(covered)) for _, (r, covered) in sorted(picked.items())]
+        matched = [i for i in range(len(rulings)) if len(t & toks[i]) >= MIN_SHARED]
+        for i in sorted(matched, key=lambda i: (-len(t & toks[i]), i))[:PER_ITEM]:
+            topic = [i]
+            for x in matched:
+                if x > i and any(len(toks[x] & toks[y]) >= MIN_SHARED for y in topic):
+                    topic.append(x)
+            picked.setdefault(topic[-1], set()).update(topic[:-1])
+    return [(rulings[i], [rulings[c] for c in sorted(covered)]) for i, covered in sorted(picked.items())]
 
 
-def render(label, attached):
-    """一個來源的附註：「<label>第 N 行 <時間> <誰欄>：<原文>（覆蓋第 M 行）」，多筆以「；」接起。"""
+def where(ruling):
+    return "%s第 %d 行" % (ruling[4], ruling[0])
+
+
+def render(attached):
+    """附註：「<來源標籤>第 N 行 <時間> <誰欄>：<原文>（覆蓋<來源標籤>第 M 行）」，多筆以「；」接起。"""
     parts = []
-    for (n, at, who, text), covered in attached:
-        note = "（覆蓋第 %s 行）" % "、".join(str(c) for c in covered) if covered else ""
-        parts.append("%s第 %d 行 %s %s：%s%s" % (label, n, at, who, text, note))
+    for r, covered in attached:
+        note = "（覆蓋%s）" % "、".join(where(c) for c in covered) if covered else ""
+        parts.append("%s %s %s：%s%s" % (where(r), r[1], r[2], r[3], note))
     return "；".join(parts)
 
 
@@ -119,10 +122,9 @@ def for_gate(sources, gate_dir, gate_id):
             section = part
     if section is None:
         return ""
-    notes = []
+    rulings = []
     for label, d in sources:
         skip = run_gate_ids(read(os.path.join(d, "gates.md"))) | ({gate_id} if d == gate_dir else set())
-        note = render(label, attach(section, user_rulings(read(os.path.join(d, "decisions.tsv")), skip)))
-        if note:
-            notes.append(note)
-    return "；".join(notes)
+        rulings += user_rulings(read(os.path.join(d, "decisions.tsv")), skip, label)
+    # shortcut: 時間照字串比，各份都由 opsx log 寫成同一個時區；哪天有別的時區寫入再改成解析後比
+    return render(attach(section, sorted(rulings, key=lambda r: r[1])))

@@ -38,7 +38,7 @@ sys.path.insert(0, sys.argv[1])
 import rulings
 got = rulings.attach(sys.argv[2], rulings.user_rulings(sys.argv[4], {sys.argv[3]}))
 for r, covered in got:
-    print(r[0], "覆蓋", ",".join(str(n) for n in covered) or "-")
+    print(r[0], "覆蓋", ",".join(str(c[0]) for c in covered) or "-")
 PY
 }
 row() { printf '2026-12-10T%s+08:00\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}"; }
@@ -170,6 +170,53 @@ tsv="$(row 10:00:01 你 已決定 '甲乙丙丁戊 春夏秋冬東')
 $(row 10:00:02 你 已決定 '春夏秋冬東 金木水火土')"
 assert_eq "$(pick "$ONE" g4 "$tsv")" "1 覆蓋 -" "這題沒對到較晚那筆，較早那筆不被換掉"
 
+# 三筆同主題連鎖只附最晚那筆（D11）：第 1、2 行重疊，第 2、3 行重疊，第 1、3 行不重疊
+CHAINED='## g3
+type: decision
+status: open
+問題: 甲乙丙丁戊 春夏秋冬東 金木水火土
+選項: A (Recommended) | B
+建議: A
+'
+tsv="$(row 10:00:01 你 已決定 '甲乙丙丁戊')
+$(row 10:00:02 你 已決定 '甲乙丙丁戊 春夏秋冬東')
+$(row 10:00:03 你 已決定 '春夏秋冬東 金木水火土')"
+assert_eq "$(pick "$CHAINED" g3 "$tsv" | tr '\n' ' ')" "3 覆蓋 1,2 " "連鎖覆蓋只附第 3 行"
+
+# 用「/」並列的中文不是路徑（D1）：照樣切出詞；真的路徑照舊去掉
+SLASH='## g2
+type: decision
+status: open
+問題: 新增/取代/移除附件
+選項: A (Recommended) | B
+建議: A
+'
+assert_eq "$(pick "$SLASH" g2 "$(row 10:00:00 你 已決定 '新增/取代/移除附件都算用量')")" "1 覆蓋 -" "用 / 並列的中文要切出詞"
+PATHS='## g1
+type: decision
+status: open
+問題: bin/lib/coordinate.py tests/run.sh docs/setup.md skills/lead/SKILL.md 要改嗎
+選項: A (Recommended) | B
+建議: A
+'
+assert_eq "$(pick "$PATHS" g1 "$(row 10:00:00 你 已決定 'bin/lib/coordinate.py tests/run.sh docs/setup.md skills/lead/SKILL.md 照舊')")" "" "只有路徑相同不附"
+
+# 題目底下沒縮排的「A：照舊」不是欄位行，不截斷後面的題（D12）；「已確認」底下的編號列不算一題
+ASKED='## g0
+type: decision
+status: open
+問題: 兩列待決定
+已確認:
+1. 子丑寅卯辰巳
+還需要你答:
+1. 甲乙丙丁戊
+A：照舊
+2. 春夏秋冬東
+建議: 1A
+'
+assert_eq "$(pick "$ASKED" g0 "$(row 10:00:00 你 已決定 '春夏秋冬東')")" "1 覆蓋 -" "沒縮排的「A：照舊」之後的第 2 題仍算一題"
+assert_eq "$(pick "$ASKED" g0 "$(row 10:00:00 你 已決定 '子丑寅卯辰巳')")" "" "只跟「已確認」編號列重疊的裁示不附"
+
 # ---------- 接上 coordinate：送給協調者的那一行 ----------
 J='{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"lm-r3","mode":null,"question":"邏輯表重建後有兩列待決定，請逐列回答","recommended":"照推薦","options":["1B 2A","其他"]}'
 A1="$R/openspec/changes/a1"; mkcard a1
@@ -182,6 +229,12 @@ up_round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行 2026-12-10T10:51:25\+08:00 你：R02 維持')" 1 "channel 行要附第 1 行：$(cat "$OPSX_FAKE_LOG")"
 # 整列附上不截斷（D1）：第 1 行超過 100 字，結尾也要送到
 assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行.*筆數寫進部署報告')" 1 "裁示要整列附上：$(cat "$OPSX_FAKE_LOG")"
+
+# 這題自己先前的答案不附（D2）：同一張卡的 tsv 有答 lm-r3 的「你」列
+row 12:00:00 你 已決定 "$LIB" lm-r3 >> "$A1/decisions.tsv"
+rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行')" 1 "第 1 行照附：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '第 2 行')" 0 "這題自己的答案不附：$(cat "$OPSX_FAKE_LOG")"
 
 # 沒派出的卡也附
 rm -f "$MEMO"; cards '[{"slug":"a1","section":"待指派","waiting":'"$J"'}]'
@@ -242,5 +295,15 @@ assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*�
 row 11:00:00 你 已決定 "$LIB" lm-r3 >> "$M/decisions.tsv"
 rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：主 change 第 2 行')" 1 "主 change 同名 gate 的答案要附：$(cat "$OPSX_FAKE_LOG")"
+
+# 子、主兩份裁示合在一起照時間判斷覆蓋（gate logic-map-undecided-r2 1A）：哪一份的較晚就附哪一筆，註明覆蓋另一份的哪一行
+S1="$M/subs/s1"
+row 10:00:00 你 已決定 "$LIB" > "$S1/decisions.tsv"
+row 11:00:00 你 已決定 "改成$LIB" > "$M/decisions.tsv"
+rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：主 change 第 1 行 2026-12-10T11:00:00\+08:00 你：.*（覆蓋第 1 行）$')" 1 "主 change 較晚：只附主 change 那筆：$(cat "$OPSX_FAKE_LOG")"
+row 12:00:00 你 已決定 "$LIB" > "$S1/decisions.tsv"
+rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行 2026-12-10T12:00:00\+08:00 你：.*（覆蓋主 change 第 1 行）$')" 1 "子 change 較晚：只附子 change 那筆：$(cat "$OPSX_FAKE_LOG")"
 
 echo "PASS coordinate-user-rulings"

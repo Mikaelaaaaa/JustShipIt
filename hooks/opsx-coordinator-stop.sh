@@ -9,7 +9,12 @@ source "$OPSX_ROOT/bin/lib/common.sh"
 
 MAX_BLOCKS=3
 f="$OPSX_STATE_DIR/coordinator.json"
-[ -f "$f" ] || exit 0
+if [ ! -f "$f" ]; then
+  # opsx lead 開過協調者才有啟動指紋；沒開過就沒有人要檢查，不出聲
+  [ -f "$OPSX_STATE_DIR/coordinator-launch.cksum" ] || exit 0
+  echo "opsx：沒有 ${f}，認不出哪個 session 是協調者，協調者的 Stop 檢查沒跑；opsx coordinate 下一輪會補寫" >&2
+  exit 1
+fi
 if ! known="$(jq -er '.session_id' "$f" 2>/dev/null)"; then
   echo "opsx：$f 讀不懂（沒有 session_id），協調者的 Stop 檢查沒跑" >&2
   exit 1

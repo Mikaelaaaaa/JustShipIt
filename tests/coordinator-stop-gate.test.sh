@@ -131,8 +131,14 @@ grep -qF 'card-a' "$ERR" || fail "stderr 要提 card-a: $(cat "$ERR")"
 fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
 rm -f "$J"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "沒有身分檔要放行: $out"
-assert_eq "$(rc)" 0 "沒有身分檔退出 0"
-assert_eq "$(cat "$ERR")" "" "沒有身分檔 stderr 要空"
+assert_eq "$(rc)" 0 "沒開過協調者退出 0"
+assert_eq "$(cat "$ERR")" "" "沒開過協調者 stderr 要空"
+# opsx lead 開過協調者、身分檔卻不在：認不出誰是協調者，放行但說檢查沒跑（coordinator-no-idle-stop D1）
+printf 'args 1\nsettings 2\n' > "$OPSX_STATE_DIR/coordinator-launch.cksum"
+out="$(stop coord)"; rm -f "$OPSX_STATE_DIR/coordinator-launch.cksum"
+assert_eq "$(decision "$out")" allow "開過協調者、沒有身分檔要放行: $out"
+assert_eq "$(rc)" 1 "開過協調者、沒有身分檔退出 1（Claude Code 才顯示 stderr）"
+grep -F 'coordinator.json' "$ERR" | grep -qF '檢查沒跑' || fail "stderr 要說身分檔不在、檢查沒跑: $(cat "$ERR")"
 
 # --- hooks.json 掛在 Stop ---
 jq -e '.hooks.Stop[].hooks[] | select(.command | contains("opsx-coordinator-stop.sh"))' "$H/hooks.json" >/dev/null || fail "hooks.json 的 Stop 要掛 opsx-coordinator-stop.sh"

@@ -2527,12 +2527,13 @@ def proxy_question(gates_path, gate_id):
 
 def proxy_answer(r, gates_path):
     """代決列的答案：協調者代答只留建議本身；lead 依 rules.md 或照使用者裁示答的保留 RULE_HEADS 的開頭，讓人分得出依據是什麼。
-    RULE_HEADS 的列第 5 欄要是 gates_path 裡的 gate id：opsx log 也會記這些開頭，第 5 欄放的是證據。不是代決列回 None。"""
+    RULE_HEADS 的列誰欄要是「你」（不帶 --by 的 opsx answer 寫的）、第 5 欄要是 gates_path 裡的 gate id：
+    worker 與 grill 也會用 opsx log 記這些開頭，那是引用，不是答案。不是代決列回 None。"""
     if len(r) < 5:
         return None
     if r[1] == "協調者" and r[3].startswith(PROXY_PREFIX):
         return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEADS_OLD[0]).removeprefix(PROXY_HEADS_OLD[1]).removesuffix(PROXY_TAIL_OLD)
-    if any(h in r[3] for h in RULE_HEADS) and r[4] and late.gate_section(gates_path, r[4]) is not None:
+    if r[1] == rulings.USER_WHO and any(h in r[3] for h in RULE_HEADS) and r[4] and late.gate_section(gates_path, r[4]) is not None:
         return r[3]
     return None
 

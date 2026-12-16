@@ -4052,6 +4052,12 @@ bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者裁示：館員管理�
   || fail "opsx log rc: $(cat "$FX/log-out")"
 ready_round '代決：無'
 rm -f "$AGD/decisions.tsv"
+# worker 引用 gate 答案的列不列（反例）：證據欄是真的 gate id，但誰欄不是「你」（gate-attach-user-rulings D14）
+printf '## g9\ntype: decision\nstatus: answered\n問題: 衝突先修還是先等？\n' > "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" log a claude 已決定 "照 g9 的答案做：依使用者既定規則：衝突先修" "g9" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # 協調者在 pane 回 AskUserQuestion（沒有 gate）後用 opsx log 記的列也收，標 pane（design D12）；同殼的 gate 代決照列
 printf '## g1\ntype: decision\nstatus: answered\n問題: 範圍要不要收窄？\n' > "$AGD/gates.md"
 bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處" --repo "$AG" > "$FX/log-out" 2>&1 \
