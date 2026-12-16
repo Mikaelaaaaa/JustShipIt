@@ -22,6 +22,7 @@
 #        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
 #          跟 sessions[] 同鍵同算法；不在任何 feature 底下時自成一個：feature 是 slug、主 change 是卡自己、子 change 0/0、standalone true，
 #          看板照它把 current null 寫成「已封存」而不是「已合併」）,
+#        needs_you（卡上有要你回的題：待處理的卡，加上 pane 在工作、waiting 照 needs_human 要人的進行中卡；協調者的通知照這欄）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
 #   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
@@ -457,14 +458,17 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     status_path = os.path.join(d, "status.json")
     status = load_json(status_path, None)
     answered = answered_at_of(gates, gates_path)
-    hold = None
+    hold, needs_you = None, False
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"
     # 人停就是往後排：有 open gate 也不進待處理，gate 照樣列在 open_gates，重新派時還在
     elif gateowed.human_stopped(dispatch, parked, key): section, hold = "等待中", DEFERRED
     # 進行中要等於實際在工作的 pane 數：pane 寫完 gate 還在跑就不算等人，停下後下一輪才進待處理；blocked 是停在終端機提示等人，不算。
     # 待 relaunch 的卡 pane 在跑也拿不到 MCP，照下面的規則
-    elif agent_status == "working" and not c["relaunch_pending"]: section = "進行中"
-    elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
+    # 卡上要你回的題不因 pane 在跑而延後通知：needs_you 照同一條 needs_human 判斷
+    elif agent_status == "working" and not c["relaunch_pending"]:
+        section = "進行中"
+        needs_you = bool(waiting) and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened)
+    elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section, needs_you = "待處理", True
     # 准了 MCP 而 pane 還沒 relaunch：哪個階段都一樣在等 drive
     elif c["relaunch_pending"]: section, hold = "等待中", "等 relaunch"
     # apply 之前的卡大多做到 propose 就停，herdr 讀不到時當成沒在動，不把進行中算多
@@ -477,7 +481,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     else: section = "待指派"
     cards.append({
         "repo": c["repo"], "slug": c["slug"], "title": one_liner(inbox) or c["slug"], "kind": kind_of(d),
-        "stage": c["stage"], "section": section, "hold": hold, "archived": c["archived"],
+        "stage": c["stage"], "section": section, "hold": hold, "needs_you": needs_you, "archived": c["archived"],
         "since": frontmatter(inbox, "found") or (re.search(r"^created:\s*(\S+)", read(os.path.join(d, ".openspec.yaml")), re.M) or [None, None])[1],
         "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
         "dispatch": disp, "status": status, "last_moved_at": last_moved_of(status_at_of(status, status_path), stopped, answered),

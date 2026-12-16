@@ -413,6 +413,9 @@ duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordi
 duty 2 | grep -qF 'While a gate that is yours stays open (a judge gate, or a `by: coordinator` run on a dispatched card), the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
 duty 2 | grep -qF 'Answering it, running it, adding `by: user` to it or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
 duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡要留著"
+# 區塊 ① 看 needs_you、不看欄位：pane 還在跑的卡有要你回的題也要列（board-working-count-live gate notify-working-gate）
+case "$BOARD" in *'Block ① covers every card whose `needs_you` is true, whatever its column: a card in 進行中 can hold a gate the user has to answer while its pane keeps working.'*) ;; *) fail "讀看板要寫區塊 ① 看 needs_you、不看欄位" ;; esac
+
 # coordinator-no-idle-stop D4：回報的數字與結論附證據來源
 grep -qF 'Every number and every conclusion in a report names the command or file it came from, next to it.' "$F" || fail "Report format 要寫數字與結論附證據來源"
 echo ok

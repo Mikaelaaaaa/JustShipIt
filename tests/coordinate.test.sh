@@ -22,7 +22,7 @@ cards() {
   python3 -I - "$R" "$1" "${2:-[]}" "${3:-[]}" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top, given, errors, orphans = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4])
-base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
+base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "needs_you": False, "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None, "last_moved_at": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
@@ -41,7 +41,7 @@ round() {
   bash "$OPSX_ROOT/bin/opsx" coordinate "$@" > "$FX/out" 2>&1
 }
 # 待處理變化的桌面通知只在 coordinate-todo-notify 驗：卡進出待處理的測試數事件通知時不算它
-count() { grep -vE '^notification show (待處理 [0-9]+ 張|待處理清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
+count() { grep -vE '^notification show (等你 [0-9]+ 題|等你的題清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 # 預設的卡 drive 已自己收工：連跑幾輪的案例不會混進補 drive 的動作與通知。補 drive 的案例用 DN
@@ -3841,7 +3841,7 @@ owcards() {
   python3 -I - "$R" "$OW" "$AG" "$1" "${2:-[]}" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 demo, ow, ag, given, sessions = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), json.loads(sys.argv[5])
-base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "archived": False,
+base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "needs_you": True, "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None, "last_moved_at": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "other-repo": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]

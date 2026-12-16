@@ -698,9 +698,9 @@ class Round:
         return stamp
 
     def notify_todo(self, cards):
-        """待處理只歸使用者（D12）：集合跟上一輪記下的不同就發一則桌面通知。不走 send_notification，那會先送給協調者。
-        送失敗不更新 _todo，下一輪再送；dry 時 act 不真的送，save 也不寫。"""
-        now = sorted(card_key(c) for c in cards if c["section"] == "待處理")
+        """等你回的題只歸使用者（D12）：needs_you 的卡集合跟上一輪記下的不同就發一則桌面通知。不走 send_notification，那會先送給協調者。
+        集合不看欄位：pane 還在工作的進行中卡，卡上有要你回的題也算。送失敗不更新 _todo，下一輪再送；dry 時 act 不真的送，save 也不寫。"""
+        now = sorted(card_key(c) for c in cards if c["needs_you"])
         # 沒有 _todo 是第一次跑，當作上一輪是空的
         before = self.memo.get("_todo", [])
         if now == before:
@@ -712,10 +712,10 @@ class Round:
             parts.append("新增：" + "、".join(added))
         if removed:
             parts.append("移除：" + "、".join(removed))
-        title = "待處理 %d 張" % len(now) if now else "待處理清空"
+        title = "等你 %d 題" % len(now) if now else "等你的題清空"
         rc, out, err = self.act(runtime.notify(title, "；".join(parts), sound="request"))
         if rc != 0:
-            self.log("?? 待處理變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
+            self.log("?? 等你回的題變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
             return
         self.memo["_todo"] = now
 

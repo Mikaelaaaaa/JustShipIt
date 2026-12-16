@@ -742,7 +742,7 @@ printf 'created: 2026-11-07\n\nfeatures:\n  - name: cc\n    prs:\n      - name: 
 python3 -I - "$CC" "$R" > "$FX/cc-collect.json" <<'PY'
 import json, sys
 cc, r = sys.argv[1], sys.argv[2]
-base = {"kind": "dev", "stage": "apply", "archived": False, "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None,
+base = {"kind": "dev", "stage": "apply", "needs_you": False, "archived": False, "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None,
         "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 def card(repo, top, slug, **kw):
     return {**base, "repo": repo, "slug": slug, "path": "%s/openspec/changes/%s" % (top, slug), **kw}
