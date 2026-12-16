@@ -72,6 +72,21 @@ assert_grep '^agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wa
 assert_eq "$(sed -n 3p "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "gate 回完要先等 agent settle 再送 prompt"
 unset OPSX_TEST_ON_WAIT
 
+# --- needs: run 的 gate 不經 hook 寫進來（codex、Bash）：drive 等答覆前記下內容指紋，opsx answer 才比得出內容變了沒；子殼沒有 worktree 只說一聲 ---
+GJ="$OPSX_STATE_DIR-protected/test-runs/Acmecorp-CS/retry-backoff.gates.jsonl"
+[ ! -e "$GJ" ] || fail "沒有 needs: run 的 gate 不記"
+cp "$OPSX_STATE_DIR/dispatch.json" "$FX/dispatch.before"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[],"worktree":"%s"}}' "$R" > "$OPSX_STATE_DIR/dispatch.json"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"; mkdir -p "$C/subs/api"
+printf '## ring3\ntype: decision\nstatus: open\nneeds: run\nopened_at: 2026-12-16T12:00:00+08:00\n' | tee "$C/subs/api/gates.md" > "$C/gates.md"
+export OPSX_TEST_ON_WAIT="$FX/on_wait.sh"
+printf 'case "$*" in *"--until working"*) rm -f "%s/gates.md" "%s/subs/api/gates.md" ;; esac\n' "$C" "$C" > "$FX/on_wait.sh"
+out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ needs: run gate: $out"
+unset OPSX_TEST_ON_WAIT
+assert_eq "$(jq -r '"\(.gate) \(.opened_at)"' "$GJ")" "ring3 2026-12-16T12:00:00+08:00" "drive 要記一筆開 gate 時的內容: $out"
+echo "$out" | grep -q 'subs/api/gates.md 開 gate 時的內容沒記下來' || fail "記不下來要說: $out"
+rm -rf "$C/subs"; cp "$FX/dispatch.before" "$OPSX_STATE_DIR/dispatch.json"
+
 reset_apply() { : > "$OPSX_FAKE_LOG"; printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md" "$C/gates.md"; }
 
 # --- herdr agent_blocked → 不再 prompt，改成等人在 pane 處理完 ---

@@ -54,5 +54,5 @@ case "$slug" in
     fi
     which_tasks=checked ;;
 esac
-msg="$(commit_record_check "$top" "$d" "$which_tasks" "$slug")" || block "$msg"
+msg="$(commit_record_check "$top" "$d" "$which_tasks" "$slug" index)" || block "$msg"
 exit 0

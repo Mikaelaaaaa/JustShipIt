@@ -185,13 +185,21 @@ out = "dispatched" if dispatched else "undispatched"
 if dispatched and agent == "claude" and forge_grant: out += " relaunch"
 elif agent == "claude" and mcp_relaunch: out += " relaunch mcp"
 elif mcp and dispatched: out += " mcp-unread"
-# 第一行給 bash 判斷要不要把答案當測試輸出解析
+# 前三行給 bash 判斷要不要把答案當測試輸出解析，以及是哪一個 gate（--gate 可以只給標題第一個詞，這裡印完整標題）
 print("needs-run" if field("needs") == "run" else "-")
+print(title_of(sec))
+print(field("opened_at"))
 print(out)
 PY
 )" || exit 2
-  local needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
-  [ "$needs_run" != needs-run ] || answer_record_output "$repo" "$slug" "$sub" "$answer"
+  local needs_run title opened_at unrecorded=""
+  needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
+  title="${result%%$'\n'*}"; result="${result#*$'\n'}"
+  opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
+  if [ "$needs_run" = needs-run ]; then
+    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at")"
+    [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
+  fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
   elif [ -n "$by" ]; then log_row "$d" 協調者 已決定 "自動採用：$answer" "$gate"
   else log_row "$d" 你 已決定 "$answer" "$gate"; fi
@@ -222,7 +230,7 @@ PY
       note="（授權已寫，但這個 pane 讀不到，之後派的 autopilot claude pane 才有那支工具）"
     fi
     local prefix="${via:+[$slug] }"; [ -z "$sub" ] || prefix="[$slug/$sub] "
-    runtime_prompt "$repo/$slug" "$prefix$answer$note" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
+    runtime_prompt "$repo/$slug" "$prefix$answer$note${unrecorded:+（${unrecorded}）}" nowait >/dev/null || die "answer: gates.md 與 decisions 已寫，但 herdr agent prompt 失敗；agent 下次讀 gates.md 會看到答案"
     [ -n "$pending" ] || [ -z "$relaunch_failed" ] || die "answer: 授權已寫、答案已送，但 relaunch 失敗，pane 讀不到新的 MCP allow：${relaunch_err}
 修好之後跑 opsx relaunch $slug --repo $top"
     say "answer: $slug 的 $gate 已回「${answer}」${grant:+（grant: ${grant}）}，已送進 agent"
@@ -232,18 +240,19 @@ PY
 }
 
 # needs: run 的答案若貼了測試輸出，用紀錄 hook 同一套解析器寫成 source answer 的紀錄，指紋取卡 worktree 當下。
-# 認不得（只說跑過、交給 CI）就不寫；這一步失敗不擋答案，只在 stderr 說這次沒有紀錄。
-answer_record_output() { # <repo> <slug> <sub> <答案原文>
-  local wt="" card="$2${3:+--$3}" rc=0 err
-  [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "$1/$2" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")"
-  if [ -z "$wt" ] || [ ! -d "$wt" ]; then
-    printf 'answer: %s 在 dispatch.json 沒有 worktree，貼回的輸出沒寫成測試紀錄\n' "$2" >&2
+# 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫也不說。
+# 沒寫成時印一行原因，給 stderr 與送給 agent 的話用；這一步失敗不擋答案，一律回 0。
+answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at>
+  local wt rc=0 err
+  if ! wt="$(st_card_worktree "$1" "$2")"; then
+    printf '找不到 %s 的 worktree，貼回的輸出沒寫成測試紀錄' "$2"
     return 0
   fi
-  err="$(printf '%s\n' "$4" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$card" --repo "$wt" --cmd "" 2>&1 >/dev/null)" || rc=$?
-  if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
-    printf 'answer: 貼回的輸出沒寫成測試紀錄（退出 %s）：%s\n' "$rc" "$err" >&2
-  fi
+  err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
+  case "$rc" in
+    0|3) ;;
+    *) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
+  esac
   return 0
 }
 

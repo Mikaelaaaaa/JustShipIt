@@ -259,8 +259,8 @@ is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo
   case "$(repo_rel "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) return 0 ;; esac
   return 1
 }
-is_ci_path() { # <路徑>：Edit／Write 與 Bash 寫檔共用；APFS 預設不分大小寫
-  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in .gitlab-ci.yml|*/.gitlab-ci.yml|.github/workflows/*|*/.github/workflows/*) return 0 ;; esac
+is_ci_path() { # <路徑>：Edit／Write 與 Bash 寫檔共用；APFS 預設不分大小寫。deploy.gitlab-ci.yml 這種被引入的設定檔也算
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *.gitlab-ci.yml|.github/workflows/*|*/.github/workflows/*) return 0 ;; esac
   return 1
 }
 
@@ -268,11 +268,14 @@ RE_CI_PATH='\.gitlab-ci\.yml|\.github/workflows'
 # 唯讀、不寫檔的命令字；提到 CI 路徑的段只有這些（與下面的 git 唯讀子命令）放行
 RE_CI_READERS='^(cat|head|tail|less|more|grep|egrep|fgrep|rg|awk|sed|ls|wc|diff|file|stat|jq|yq)$'
 RE_CI_GIT_READ='^[[:space:]]*git[[:space:]]+(log|show|diff|ls-files|status|blame|grep)([[:space:]]|$)'
-# 提到 CI 路徑的每一段：寫檔目標是 CI 檔、命令不在唯讀清單、或 CI 路徑藏在骨架讀不到的引號裡，就是第三級
+# 提到 CI 路徑的每一段：寫檔目標是 CI 檔、搬走 CI 檔、命令不在唯讀清單、CI 路徑藏在骨架讀不到的引號裡，
+# 或 CI 檔名經管線餵給 xargs、sh 這類程式，就是第三級
 ci_write_check() {
-  local sk_ci seg out kind t
+  local sk_ci seg out kind t fed
   sk_ci="$(cmd_skeleton "$cmd")"
   printf '%s' "$sk_ci" | grep -qiE "$RE_CI_PATH" || level3 "改 CI / secrets（CI 路徑在讀不出來的引號裡，分不出是不是寫 CI）"
+  fed="$(printf '%s' "$sk_ci" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" piped)" || level3 "改 CI / secrets（讀不懂提到 CI 檔的管線）"
+  printf '%s' "$fed" | grep -qiE "$RE_CI_PATH" && level3 "改 CI / secrets（CI 檔經管線交給 xargs、sh 這類程式執行）"
   while IFS= read -r seg; do
     printf '%s' "$seg" | grep -qiE "$RE_CI_PATH" || continue
     out="$(printf '%s' "$seg" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" segment)" || level3 "改 CI / secrets（讀不懂提到 CI 檔的指令）"
@@ -282,7 +285,11 @@ ci_write_check() {
       case "$t" in *\"*|*\'*) level3 "改 CI / secrets（提到 CI 檔、寫檔目標讀不出來：${t}）" ;; esac
       is_ci_path "$t" && level3 "改 CI / secrets（Bash 寫 ${t}）"
     done < <(printf '%s\n' "$out" | tail -n +2)
-    [ "$kind" = writer ] && continue
+    # mv 的來源也會消失，所以提到 CI 檔的 mv 不管在哪一端都算；cp、tee 讀 CI 檔寫到別處不算
+    if [ "$kind" = writer ]; then
+      printf '%s' "$seg" | grep -qE '(^|[[:space:]/])mv[[:space:]]' && level3 "改 CI / secrets（mv 搬動 CI 檔）"
+      continue
+    fi
     [[ $kind =~ $RE_CI_READERS ]] && continue
     printf '%s' "$seg" | grep -qE "$RE_CI_GIT_READ" && continue
     level3 "改 CI / secrets（${kind:-?} 碰 CI 檔）"

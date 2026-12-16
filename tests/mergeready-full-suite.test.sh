@@ -15,6 +15,10 @@ ROWS = [
     ("全套：pass=140 fail=0 · abc1234", False),
     ("全套：running · abc1234", True),
     ("全套：pass=139 fail=1 · abc1234", True),
+    # tests/run.sh 的總結行帶 skip；跳過的檔不算紅
+    ("全套：pass=139 fail=0 skip=1 · abc1234", False),
+    ("全套：pass=138 fail=1 skip=1（main 也紅：tests/x.test.sh）· abc1234", False),
+    ("全套：pass=138 fail=1 skip=1 · abc1234", True),
     ("全套：pass=140 fail=0 · 9f8e7d6", True),
     ("全套：pass=139 fail=1（main 也紅：tests/x.test.sh）· abc1234", False),
     ("全套：pass=138 fail=2（main 也紅：tests/x.test.sh）· abc1234", True),

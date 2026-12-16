@@ -1,11 +1,14 @@
 """測試執行紀錄的唯一讀寫與判定口：解析測試輸出、算工作樹指紋、寫受保護位置、判定每個檔。specs/test-run-record/spec.md。
 
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
-    $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令>    輸出從 stdin；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令可以是空字串
+    $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at>
+        輸出從 stdin；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令可以是空字串。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
+    $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
 <cwd> 是指令跑的目錄：指紋取它所在的 worktree，輸出裡的相對路徑從它算。卡是 slug，子殼是 <主>--<子>。
 紀錄只追加在 <OPSX_STATE_DIR>-protected/test-runs/<repo>/<卡>.jsonl；卡資料夾的 test-runs.json 是寫入時順手重寫的顯示用摘要，判定不讀。
+開 gate 時的指紋在同一個資料夾的 <卡>.gates.jsonl。
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import authz  # noqa: E402
 import safefile  # noqa: E402
 
 NOT_RECOGNISED = 3
+NOT_SAME_CONTENT = 4
 
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 OPERATOR = re.compile(r"^[();<>|&]+$")
@@ -40,15 +44,19 @@ VITEST_TOTAL_SUFFIX = re.compile(r"\s*\(\d+\)$")
 VITEST_WORDS = {"passed": "passed", "failed": "failed", "skipped": "skipped", "todo": "skipped"}
 COUNT = re.compile(r"^(\d+) ([a-z]+)$")
 
-RUNSH_FILE = re.compile(r"^(PASS|FAIL) (\S+) \(\d+s\)$")
-RUNSH_TOTAL = re.compile(r"^pass=(\d+) fail=(\d+)$")
+RUNSH_FILE = re.compile(r"^(PASS|FAIL|SKIP) (\S+) \(\d+s\)$")
+RUNSH_TOTAL = re.compile(r"^pass=(\d+) fail=(\d+)(?: skip=(\d+))?$")
+RUNSH_WORDS = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}
+# tests/run.sh 也跑這個資料夾的 test_*.py，紀錄裡只叫 test_<名>
+RUNSH_PY_DIR = "herdr-board/tests"
 
 PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
 PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExX]+)\s*(?:\[\s*\d+%\])?$")
-# xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過
+# xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
-                "skipped": "skipped", "xfailed": "skipped"}
-PYTEST_IGNORED = {"deselected", "warning", "warnings", "rerun", "reruns"}
+                "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped"}
+PYTEST_IGNORED = {"warning", "warnings", "rerun", "reruns"}
+PYTEST_DESELECTED = re.compile(r"(\d+) deselected")
 PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped"}
 
 
@@ -151,19 +159,19 @@ def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
     for line in output.splitlines():
         m = RUNSH_TOTAL.match(line)
         if m is not None:
-            totals = {"passed": int(m.group(1)), "skipped": 0, "failed": int(m.group(2))}
+            totals = {"passed": int(m.group(1)), "skipped": int(m.group(3) or 0), "failed": int(m.group(2))}
             continue
         m = RUNSH_FILE.match(line)
         if m is not None:
-            # run.sh 沒有案例數：一個檔通過算 passed 1，失敗算 failed 1
-            add_counts(files, m.group(2), {"passed": int(m.group(1) == "PASS"), "skipped": 0, "failed": int(m.group(1) == "FAIL")})
+            # run.sh 沒有案例數：一個檔算 1 個案例
+            add_counts(files, m.group(2), {**zero(), RUNSH_WORDS[m.group(1)]: 1})
     if totals is None:
         return None
     return files, totals
 
 
 def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
-    totals = None
+    totals, body = None, ""
     for line in reversed(output.splitlines()):
         m = PYTEST_SUMMARY.match(line)
         if m is None:
@@ -184,12 +192,16 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         for ch in m.group(2):
             c[PYTEST_CHARS[ch]] += 1
         add_counts(files, rel(m.group(1), cwd, wt), c)
-    if not files:
-        # -q 沒有每檔一行：檔名取參數裡存在的測試檔，每個檔記這次的總計
-        for a in args:
-            path = a.split("::", 1)[0]
-            if path.endswith(".py") and os.path.isfile(os.path.join(cwd, path)):
-                files[rel(path, cwd, wt)] = dict(totals)
+    if files:
+        # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
+        m = PYTEST_DESELECTED.search(body)
+        for c in files.values():
+            c["skipped"] += int(m.group(1)) if m else 0
+        return files, totals
+    # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
+    paths = {p for p in (a.split("::", 1)[0] for a in args) if os.path.exists(os.path.join(cwd, p))}
+    if len(paths) == 1 and next(iter(paths)).endswith(".py"):
+        files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
     return files, totals
 
 
@@ -214,9 +226,10 @@ def fingerprint(wt: str) -> str:
     fd, tmp = tempfile.mkstemp(prefix="opsx-fingerprint-")
     os.close(fd)
     try:
-        # 從真的 index 起步，git add 才能用它的 stat 快取，不用把每個檔重讀一次
+        # 從真的 index 起步，git add 才能用它的 stat 快取，不用把每個檔重讀一次。
+        # copy2 留住 mtime：git 靠 index 的 mtime 找出同一秒寫入的檔來重讀，mtime 變新就會漏看大小相同的改動
         if os.path.exists(index):
-            shutil.copyfile(index, tmp)
+            shutil.copy2(index, tmp)
         else:
             os.unlink(tmp)
         env = dict(os.environ, GIT_INDEX_FILE=tmp)
@@ -248,7 +261,49 @@ def load_records(path: str) -> list:
     return records
 
 
-def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, output: str) -> int:
+def append_record(path: str, rec: dict) -> list:
+    """在受保護位置的 jsonl 接一行，回全部的紀錄。"""
+    protected = authz.protected_dir(os.environ["OPSX_STATE_DIR"])
+    try:
+        os.makedirs(protected, mode=0o700, exist_ok=True)
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with safefile.open_lock(path + ".lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with safefile.open_append(path) as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            return load_records(path)
+    except PermissionError as e:
+        raise SystemExit("opsx: 受保護位置 %s 寫不進去（%s）；這個動作要在沙盒外跑（hook 或 opsx answer），不能在 agent 的沙盒裡跑" % (protected, e)) from e
+
+
+def now_iso() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def gates_path(main_top: str, card: str) -> str:
+    return store_path(main_top, card)[:-len(".jsonl")] + ".gates.jsonl"
+
+
+def opened_fingerprint(path: str, gate: str, opened_at: str):
+    """開這個 gate 時記的指紋；同名的 gate 重開過，所以認標題加 opened_at。沒記到回 None。"""
+    return next((r["fingerprint"] for r in load_records(path) if (r["gate"], r["opened_at"]) == (gate, opened_at)), None)
+
+
+def gate(main_top: str, cwd: str, card: str, gates_md: str) -> int:
+    """開著的 needs: run gate 各記一次當下的指紋；記過的不動，之後改了內容才比得出來。"""
+    import gateowed  # 只有這個動作要讀 gates.md，add 與 verdict 每次跑測試都用，不多載一串模組
+    path = gates_path(main_top, card)
+    with open(gates_md, encoding="utf-8") as f:
+        waiting = [g for g in gateowed.parse_gates(f.read()) if g.get("status") == "open" and g.get("needs") == "run"]
+    new = [g for g in waiting if opened_fingerprint(path, g["id"], g.get("opened_at", "")) is None]
+    if new:
+        fp = fingerprint(worktree_top(cwd))
+        for g in new:
+            append_record(path, {"gate": g["id"], "opened_at": g.get("opened_at", ""), "fingerprint": fp, "at": now_iso()})
+    return 0
+
+
+def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, gate_id: str, opened_at: str, output: str) -> int:
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
     if source == "answer" and not cmd:
@@ -269,30 +324,27 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
     files, totals = parsed
-    rec = {"at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "source": source, "cmd": cmd,
-           "fingerprint": fingerprint(wt), "files": files, "totals": totals}
-    path = store_path(main_top, card)
-    protected = authz.protected_dir(os.environ["OPSX_STATE_DIR"])
-    try:
-        os.makedirs(protected, mode=0o700, exist_ok=True)
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        with safefile.open_lock(path + ".lock") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            with safefile.open_append(path) as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            runs = load_records(path)
-    except PermissionError as e:
-        raise SystemExit("opsx: 受保護位置 %s 寫不進去（%s）；這個動作要在沙盒外跑（hook 或 opsx answer），不能在 agent 的沙盒裡跑" % (protected, e)) from e
+    fp = fingerprint(wt)
+    if gate_id:
+        was = opened_fingerprint(gates_path(main_top, card), gate_id, opened_at)
+        if was != fp:
+            print("開 gate 之後內容變了，貼回的輸出測的不是現在的內容，要在現在的內容上重跑" if was else
+                  "沒有記到開 gate 時的內容，不知道貼回的輸出測的是不是現在的內容，要重開 gate 再跑一次", file=sys.stderr)
+            return NOT_SAME_CONTENT
+    runs = append_record(store_path(main_top, card), {"at": now_iso(), "source": source, "cmd": cmd, "fingerprint": fp, "files": files, "totals": totals})
     safefile.write_atomic(os.path.join(card_dir, "test-runs.json"), json.dumps({"card": card, "runs": runs}, ensure_ascii=False, indent=1) + "\n")
     return 0
 
 
 def match_keys(f: str) -> set:
-    """查詢的檔名在紀錄裡可能的寫法：原樣、正規化後；tests/<名>.test.sh 在 tests/run.sh 的紀錄裡只叫 <名>。"""
-    keys = {f, os.path.normpath(f)}
+    """查詢的檔名在紀錄裡可能的寫法：原樣、正規化後；tests/<名>.test.sh 與 herdr-board/tests/test_<名>.py 在 tests/run.sh 的紀錄裡只有檔名去掉副檔名。"""
+    norm = os.path.normpath(f)
+    keys = {f, norm}
     base = os.path.basename(f)
     if base.endswith(".test.sh"):
         keys.add(base[:-len(".test.sh")])
+    if os.path.dirname(norm) == RUNSH_PY_DIR and base.endswith(".py"):
+        keys.add(base[:-len(".py")])
     return keys
 
 
@@ -330,14 +382,17 @@ def verdict(main_top: str, cwd: str, card: str, files: list) -> int:
     return 0 if all_green else 1
 
 
-USAGE = ("usage: testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令>（輸出從 stdin）"
+USAGE = ("usage: testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at>（輸出從 stdin）"
+         " · gate <主 repo 根> <cwd> <卡> <gates.md>"
          " · verdict <主 repo 根> <cwd> <卡> [<檔>…] · fingerprint <cwd>")
 
 
 def main(argv: list) -> int:
     verb = argv[1] if len(argv) > 1 else ""
-    if verb == "add" and len(argv) == 8:
-        return add(*argv[2:8], sys.stdin.buffer.read().decode("utf-8"))
+    if verb == "add" and len(argv) == 10:
+        return add(*argv[2:10], sys.stdin.buffer.read().decode("utf-8"))
+    if verb == "gate" and len(argv) == 6:
+        return gate(*argv[2:6])
     if verb == "verdict" and len(argv) >= 5:
         return verdict(argv[2], argv[3], argv[4], argv[5:])
     if verb == "fingerprint" and len(argv) == 3:

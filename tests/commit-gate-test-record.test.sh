@@ -128,6 +128,35 @@ has "$out" "1.1" || fail "要點名沒有測試行的 task：$(reason "$out")"
 has "$out" "測試：無 · <原因>" || fail "要說明補檔名或寫 測試：無 · <原因>：$(reason "$out")"
 has "$out" "1.3" && fail "沒勾的 task 不該點名：$(reason "$out")"
 
+# ---------- herdr-board/tests/test_<名>.py 對得到 tests/run.sh 記的 test_<名>，缺紀錄時給 run.sh 的指令 ----------
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：herdr-board/tests/test_server.py\n' > "$C/tasks.md"
+reset
+out="$(cg "git commit -m 'feat: a'")"
+assert_eq "$(decision "$out")" deny "python 測試沒紀錄要擋"
+has "$out" "bash tests/run.sh test_server" || fail "要給 run.sh 的指令，不是 pytest：$(reason "$out")"
+rec demo-card PASS test_server
+out="$(cg "git commit -m 'feat: a'")"; assert_eq "$(decision "$out")" allow "run.sh 記的 test_server 要對到：$(reason "$out")"
+# 別的資料夾的同名檔不是 run.sh 跑的，不能沾光
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：other/test_server.py\n' > "$C/tasks.md"
+assert_eq "$(decision "$(cg "git commit -m 'feat: a'")")" deny "other/test_server.py 不是 run.sh 跑的"
+
+# ---------- 「測試：」「相關：」裡不像測試檔的路徑：說明要改，不列成缺紀錄 ----------
+while IFS='|' read -r tests related bad; do
+  reset; rec demo-card PASS a
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n  - 相關：%s\n' "$tests" "$related" > "$C/tasks.md"
+  out="$(cg "git commit -m 'feat: a'")"
+  assert_eq "$(decision "$out")" deny "不像測試檔的路徑要說明：${bad}"
+  has "$out" "不像測試檔" || fail "要說 $bad 不像測試檔：$(reason "$out")"
+  has "$out" "$bad" || fail "要點名 ${bad}：$(reason "$out")"
+  has "$out" "1.1" || fail "要點名 task：$(reason "$out")"
+  ! has "$out" "${bad}：missing" || fail "不該把 $bad 當成缺紀錄的測試：$(reason "$out")"
+done <<'EOF'
+tests/a.test.sh|src/a.sh|src/a.sh
+tests/a.test.sh、src/a.sh||src/a.sh
+tests/a.test.sh|tests/|tests/
+src/a.sh||src/a.sh
+EOF
+
 # ---------- 沒有勾的卡照舊擋 ----------
 printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"
 out="$(cg "git commit -m 'feat: a'")"

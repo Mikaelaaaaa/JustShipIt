@@ -46,7 +46,7 @@
       {
         "matcher": "Edit|Write",
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/gate-timestamp.sh\"", "timeout": 3 }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/gate-timestamp.sh\"", "timeout": 20 }
         ]
       }
     ],

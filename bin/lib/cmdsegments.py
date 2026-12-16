@@ -3,10 +3,12 @@
     cmdsegments.py split    stdin 一條骨架，每一段印一行。段以 &&、||、;、|、&、換行與子 shell 括號分隔；
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
-    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數，sed -i 改寫的檔；
+    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數，sed -i 改寫的檔，
+                            yq -i 與 awk -i inplace 的每個非選項參數（分不出哪個是運算式，都算候選）；
                             命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。tee、cp、mv 的第一個全字的 --
                             （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
-    cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv、sed -i 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
+    cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv、sed -i、yq -i、awk -i inplace 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
+    cmdsegments.py piped    stdin 一條骨架，每個從管線吃輸入去執行的程式（xargs、parallel、sh、bash 等）印一行它前面的上游段。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
                             --git-dir、生效的 git 環境變數（逗號分隔）、會不會從 work tree 收改動（commit 帶 -a、路徑等印 1，其餘空字串）、
@@ -67,7 +69,12 @@ SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob", "nocorrect", "-")
 SED_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place(=.*)?")
-SED_SCRIPT_FLAGS = ("-e", "-f", "--expression", "--file")
+# -e、-f 前面可以併不吃值的短選項（-ne）；-i 後面的字是備份副檔名，所以 i 不在裡面。長選項可以縮成前綴（--expr=）
+SED_SCRIPT_FLAG = re.compile(r"(?:-[nErsuz]*[ef]|--(?:e[a-z]*|fi[a-z]*)(?==|$))=?(?P<value>.*)")
+YQ_IN_PLACE = re.compile(r"-[A-Za-z]*i[A-Za-z]*|--in-?place(=.*)?")
+AWK_IN_PLACE = re.compile(r"(-i|--include=)?inplace(\.awk)?")
+# 從標準輸入讀到什麼就執行什麼，或拿它當參數去跑別的程式
+STDIN_EXECUTORS = ("xargs", "parallel", "sh", "bash", "zsh", "dash", "ksh")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path")
 GIT_TARGETED = ("push", "commit")
@@ -200,17 +207,41 @@ def positional(tokens: list[str], markers: tuple[str, ...] = ("--",)) -> list[st
 
 
 def sed_files(tokens: list[str]) -> list[str]:
-    """sed -i 改寫的檔：-e／-f 帶的值是腳本，沒有 -e／-f 時第一個參數是腳本，其餘都是檔。"""
+    """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。"""
     files, scripted, skip = [], False, False
     for t in tokens:
         if skip:
             skip = False
             continue
-        if t in SED_SCRIPT_FLAGS:
-            scripted, skip = True, True
+        m = SED_SCRIPT_FLAG.fullmatch(t)
+        if m:
+            scripted, skip = True, not m.group("value")
         elif not t.startswith("-"):
             files.append(t)
     return files if scripted else files[1:]
+
+
+def rewrites_in_place(word: str, tokens: list[str]) -> bool:
+    """yq -i、awk -i inplace：平常只讀的命令帶了就地改寫的選項。"""
+    if word == "yq":
+        return any(YQ_IN_PLACE.fullmatch(t) for t in tokens)
+    return word in ("awk", "gawk") and any(AWK_IN_PLACE.fullmatch(t) for t in tokens)
+
+
+def piped_to_exec(text: str) -> list[str]:
+    """餵給 xargs、parallel、sh 這類程式的上游：同一條管線裡排在它前面的段，一個這種程式一行。
+    上游帶命令替換時本體分不出是哪一段的，整條指令的本體都算上游，只會多擋。"""
+    outer, inner = lift_substitutions(text, WRITE_SUBST)
+    found, upstream = [], []
+    for _, seg, after in split_with_ops(outer):
+        tokens = stripped_tokens(seg)
+        if upstream and tokens and tokens[0].rsplit("/", 1)[-1] in STDIN_EXECUTORS:
+            fed = " | ".join(upstream)
+            found.append(" ".join([fed] + (inner if WRITE_SUBST in fed else [])).replace("\n", " "))
+        upstream = upstream + [seg] if after == "|" else []
+    for body in inner:
+        found += piped_to_exec(body)
+    return found
 
 
 def git_subcommand_args(tokens: list[str]) -> tuple[str, list[str]]:
@@ -348,7 +379,7 @@ def strip_prefixes(tokens: list[str]) -> list[str]:
 
 
 def segment_command(segment: str) -> tuple[str, list[str]]:
-    """回 (命令種類, 寫檔目標們)。cp、mv、tee、git mv、sed -i 的種類是 writer，其餘是命令字的 basename，空段是空字串。
+    """回 (命令種類, 寫檔目標們)。cp、mv、tee、git mv、sed -i、yq -i、awk -i inplace 的種類是 writer，其餘是命令字的 basename，空段是空字串。
     留在目標裡的 "" 代表骨架拿掉了一塊，呼叫者看到引號就知道這個路徑讀不全。"""
     targets = [m.group(1) or m.group(2) for m in REDIRECT.finditer(segment)]
     tokens = command_tokens(segment)
@@ -362,6 +393,8 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
         return "writer", targets + (args[-1:] if len(args) >= 2 else [])
     if word == "sed" and any(SED_IN_PLACE.fullmatch(t) for t in tokens[1:]):
         return "writer", targets + sed_files(tokens[1:])
+    if rewrites_in_place(word, tokens[1:]):
+        return "writer", targets + positional(tokens[1:])
     if word == "git":
         sub, rest = git_subcommand_args(tokens)
         args = positional(rest, ("--", "--end-of-options"))
@@ -855,10 +888,12 @@ def main(mode: str, text: str, args: list[str]) -> int:
     elif mode == "segment":
         kind, targets = segment_command(text.strip())
         lines = [kind] + targets
+    elif mode == "piped":
+        lines = piped_to_exec(text)
     elif mode == "pushargs":
         lines = push_args(text.strip(), args[0] if args else "")
     else:
-        print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs 或 pushargs）" % mode, file=sys.stderr)
+        print("cmdsegments: 不認得的模式 %r（split、writes、segment、piped、gitdirs 或 pushargs）" % mode, file=sys.stderr)
         return 2
     for line in lines:
         print(line)
@@ -867,6 +902,6 @@ def main(mode: str, text: str, args: list[str]) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("用法：cmdsegments.py split|writes|segment|pushargs|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+        print("用法：cmdsegments.py split|writes|segment|piped|pushargs|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
         sys.exit(2)
     sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))

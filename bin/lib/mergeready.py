@@ -34,7 +34,7 @@ SEPARATOR = re.compile(r"^\|[\s:|-]*-[\s:|-]*\|$")
 MAP_LINE = re.compile(r"^openspec/changes/(\S+)/logic-map\.md · ([0-9a-f]{7,40})$")
 SUITE_FOUND = re.compile(r"^(?:[-*]\s*)?全套\s*[:：]")
 SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})$")
-SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?:\s*（main 也紅：([^）]*)）)?$")
+SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?: skip=\d+)?(?:\s*（main 也紅：([^）]*)）)?$")
 
 
 def agent_status_of(agents, pane):

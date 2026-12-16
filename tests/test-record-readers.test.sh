@@ -48,6 +48,27 @@ out="$(sg)"
 assert_eq "$(printf '%s' "$out" | jq -r '.decision // "allow"')" block "紀錄是 skip，Stop 要擋：$out"
 printf '%s' "$out" | jq -r .reason | grep -q 'skipped 5' || fail "Stop 訊息要寫出 skipped 5：$out"
 
+# ---------- 自己開 worktree 做的卡：Stop 閘門與 hook 判站別照 session 所在的 worktree 算指紋 ----------
+mk_change "$R" own-card; git -C "$R" checkout -q feat/demo-card/mikaela
+OC="$R/openspec/changes/own-card"
+printf 'schema: opsx\nkind: dev\n' > "$OC/.openspec.yaml"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R\n  - 測試：tests/a.test.sh\n' > "$OC/tasks.md"
+OW="$FX/own-wt"; git -C "$R" worktree add -q "$OW" feat/own-card/mikaela
+echo own > "$OW/own.txt"   # 內容跟主 checkout 不同，指紋就不同
+own_sg() { printf '{"cwd":"%s","stop_hook_active":false}' "$OW" | bash "$OPSX_ROOT/hooks/openspec-stop-gate.sh" 2>/dev/null | jq -r '.reason // "放行"'; }
+own_stage() { printf '{"cwd":"%s"}' "$OW" | bash -c 'source "$1/hooks/_lib.sh"; card_stage' _ "$OPSX_ROOT"; }
+opsx test-record add --source hook --card own-card --repo "$OW" --cmd 'bash tests/run.sh a' < "$FX/a-pass.txt" || fail "own-card 寫綠紀錄失敗"
+for entry in '{}' "{\"demo/own-card\":{\"mode\":\"interactive\",\"worktree\":\"$R\"}}"; do
+  printf '%s' "$entry" > "$OPSX_STATE_DIR/dispatch.json"
+  s="$(own_stage)"; case "$s" in "review · own-card"*) ;; *) fail "session 的 worktree 綠，hook 判站別要是 review（dispatch：${entry}）：$s" ;; esac
+  s="$(own_sg)"; printf '%s' "$s" | grep -q '還沒 review' || fail "session 的 worktree 綠，Stop 要往 review 推（dispatch：${entry}）：$s"
+done
+# 反過來：紀錄跑在主 checkout 的內容上，session 的 worktree 沒跑過，就不算
+rm "$OPSX_STATE_DIR-protected/test-runs/demo/own-card.jsonl" "$OPSX_STATE_DIR/dispatch.json"
+opsx test-record add --source hook --card own-card --repo "$R" --cmd 'bash tests/run.sh a' < "$FX/a-pass.txt" || fail "own-card 寫主 checkout 的紀錄失敗"
+s="$(own_sg)"; printf '%s' "$s" | grep -q 'tests/a.test.sh missing' || fail "紀錄不在 session 的內容上，Stop 要擋：$s"
+git -C "$R" worktree remove --force "$OW"
+
 # ---------- apply 與 review 讀 verdict、skip 算 FAIL ----------
 assert_grep 'opsx test-record verdict' "$APPLY"
 assert_grep 'opsx test-record verdict' "$REVIEW"
@@ -78,6 +99,10 @@ CM="$main_top/CLAUDE.md"
 if [ -f "$CM" ]; then
   assert_grep '規則 ↔ 由什麼擋' "$CM"
   grep -E '^\| 卡上測試要有紀錄才能 commit \|' "$CM" | grep -q 'openspec-commit-gate.sh' || fail "表要列卡上測試要有紀錄，由 commit 閘門擋"
+  # 表寫的要跟 hook 真的做的一樣：[no-change] 在查紀錄之前就放行，AI 署名由 security-guard 擋
+  row="$(grep -E '^\| 卡上測試要有紀錄才能 commit \|' "$CM")"
+  case "$row" in *也過不了*) fail "[no-change] 會放行，表不能寫過不了：$row" ;; *'[no-change]'*bypass.log*) ;; *) fail "表要寫 [no-change] 放行並記 bypass.log：$row" ;; esac
+  grep -E '^\| commit 不加 AI 署名 \|' "$CM" | grep -q 'hooks/security-guard.sh' || fail "表要寫 AI 署名由 hooks/security-guard.sh 擋"
   # 每列的「由什麼擋」是存在的 hook／腳本，或「無」
   sed -n '/^## 規則 ↔ 由什麼擋/,/^## 慣例/p' "$CM" | grep -E '^\| ' | tail -n +2 | awk -F'|' '{print $3}' > "$FX/blockers"
   [ -s "$FX/blockers" ] || fail "對照表沒有資料列"

@@ -23,6 +23,17 @@ st_slug_conflict() { # <top> <分支卡> <pane 卡>
     && return 1
   printf '分支推出 %s，pane 的卡是 %s' "$2" "$3"
 }
+# 印 needs: run 的指令該跑在哪個 worktree：卡是 dispatch.json 記的那個；子殼（<主>--<子>）是 checkout 著子殼 branch 的那個，
+# 不拿主卡的頂替，內容不同。找不到回 1 不印
+st_card_worktree() { # <top> <卡>
+  local wt=""
+  case "$2" in
+    *--*) wt="$(git -C "$1" worktree list --porcelain | awk -v c="$2" '/^worktree /{ w = substr($0, 10) } /^branch / && index($0, "/" c "/") && f == "" { f = w } END { print f }')" ;;
+    *) [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${1##*/}/$2" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")" ;;
+  esac
+  [ -n "$wt" ] && [ -d "$wt" ] || return 1
+  printf '%s' "$wt"
+}
 # 第一個 kind: 行冒號後的空白剝掉、其餘照原樣（含 \r、尾端空白）；最後一行沒有換行時印出來也不帶換行，跟 sed 一樣
 st_card_kind() {
   local line eol
@@ -34,11 +45,11 @@ st_card_kind() {
 st_status_tests() { local d="$1"; [ -f "$d/status.json" ] && jq -r '.tests // "unknown"' "$d/status.json" 2>/dev/null || printf 'unknown'; }
 # 卡的測試綠不綠，只看紀錄 hook 從真實輸出寫的紀錄（opsx test-record verdict），不看 agent 自報的 status.json tests。
 # 查 tasks.md 每個 task 的「測試：」「相關：」檔；全綠回 0 不印，否則印一行說明回 1。
-# 指紋取卡的 worktree：dispatch.json 記了就用它；沒派出的卡在主 checkout 上做，就用主 checkout。
+# 指紋取哪個 worktree：hook 給 session 所在的那個（自己開 worktree 做的卡 dispatch.json 沒有）；沒給就用 dispatch.json 記的，再沒有用主 checkout。
 # 設了 ST_VERDICT_DIR（collect）就把結果寫進 <ST_VERDICT_DIR>/<repo>/<slug>：第一行 green 或 red，第二行說明。看板讀它，不再算第二次指紋。
-st_tests_verdict() { # <top> <slug>
+st_tests_verdict() { # <top> <slug> [session 的 worktree]
   local msg rc=0
-  msg="$(st_tests_verdict_run "$1" "$2")" || rc=$?
+  msg="$(st_tests_verdict_run "$1" "$2" "${3:-}")" || rc=$?
   if [ -n "${ST_VERDICT_DIR:-}" ]; then
     mkdir -p "$ST_VERDICT_DIR/${1##*/}"
     printf '%s\n%s\n' "$([ "$rc" = 0 ] && echo green || echo red)" "$msg" > "$ST_VERDICT_DIR/${1##*/}/$2"
@@ -46,13 +57,13 @@ st_tests_verdict() { # <top> <slug>
   printf '%s' "$msg"
   return "$rc"
 }
-st_tests_verdict_run() { # <top> <slug>
-  local top="$1" slug="$2" d wt="" list out rc=0 f st why bad=""
+st_tests_verdict_run() { # <top> <slug> [session 的 worktree]
+  local top="$1" slug="$2" d wt="${3:-}" list out rc=0 f st why bad=""
   local files=()
   d="$(st_card_dir "$top" "$slug")"
   [ -f "$d/tasks.md" ] || return 0
   if [ -z "${OPSX_PY:-}" ] && ! opsx_python_load; then printf '判定不了測試紀錄：%s' "$OPSX_PY_ERR"; return 1; fi
-  [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${top##*/}/${slug%%--*}" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")"
+  [ -n "$wt" ] || [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${top##*/}/${slug%%--*}" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")"
   [ -n "$wt" ] && [ -d "$wt" ] || wt="$top"
   list="$("$OPSX_PY" -I "$ST_LIB/taskfiles.py" "$d/tasks.md" all 2>&1)" || { printf '「測試：」行讀不出測試檔：%s' "${list//$'\n'/；}"; return 1; }
   [ -n "$list" ] || return 0
@@ -256,7 +267,7 @@ st_split_into() {
 }
 
 # 印「階段 · slug · kind · Read 清單」。沒卡印 explore。
-stage_of() { # <top> <slug>
+stage_of() { # <top> <slug> [session 的 worktree]
   local top="$1" slug="$2" d kind why
   d="$(st_card_dir "$1" "$2")"
   if [ -z "$slug" ] || [ ! -d "$d" ]; then printf 'explore · （沒有對到卡，先建殼）· — · skills/explore/SKILL.md\n'; return; fi
@@ -279,7 +290,7 @@ stage_of() { # <top> <slug>
   fi
   if [ -f "$d/tasks.md" ]; then
     if [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s\n' "$slug" "$kind" "$reads"; return; fi
-    if ! why="$(st_tests_verdict "$top" "$slug")"; then printf 'apply · %s · %s · %s（tasks 全勾但測試紀錄不是全綠：%s。前景跑這些檔、不接 pipe，hook 才記得到）\n' "$slug" "$kind" "$reads" "$why"; return; fi
+    if ! why="$(st_tests_verdict "$top" "$slug" "${3:-}")"; then printf 'apply · %s · %s · %s（tasks 全勾但測試紀錄不是全綠：%s。前景跑這些檔、不接 pipe，hook 才記得到）\n' "$slug" "$kind" "$reads" "$why"; return; fi
     printf 'review · %s · %s · skills/review/SKILL.md · skills/review/references/ponytail-review.md\n' "$slug" "$kind"; return
   fi
   if [ -f "$d/explore.md" ]; then
@@ -289,7 +300,7 @@ stage_of() { # <top> <slug>
   fi
   printf 'explore · %s · %s · skills/explore/SKILL.md\n' "$slug" "$kind"
 }
-stage_name() { local s; s="$(stage_of "$1" "$2")"; printf '%s\n' "${s%% *}"; }
+stage_name() { local s; s="$(stage_of "$1" "$2" "${3:-}")";printf '%s\n' "${s%% *}"; }
 
 st_gates_total() { [ -f "$1/gates.md" ] || { printf 0; return; }; grep -c '^## ' "$1/gates.md" || true; }
 # drive 送出階段指令前後各取一次，不同就算「有動」：階段、status.json 的 at、tasks 勾數、gate 數。

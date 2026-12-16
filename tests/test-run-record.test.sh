@@ -162,6 +162,16 @@ printf 'echo new\n' > "$R/src/new.sh"
 [ "$(fp)" != "$F1" ] || fail "新增未追蹤檔 src/new.sh，指紋要變"
 git -C "$R" clean -qf -- src/new.sh
 assert_eq "$(fp)" "$F1" "移掉未追蹤檔指紋回到 F1"
+# 跟 index 同一秒寫入、大小相同的改動也要看得到：git 靠 index 的 mtime 認這種檔，暫存 index 要保留它
+printf 'echo b\n' > "$R/src/a.sh"
+touch -r "$R/.git/index" "$R/src/a.sh"
+git -C "$R" add src/a.sh; FB="$(fp)"
+printf 'echo z\n' > "$R/src/a.sh"
+touch -r "$R/.git/index" "$R/src/a.sh"
+sleep 1.1
+[ "$(fp)" != "$FB" ] || fail "同一秒、同大小的改動，指紋要變"
+git -C "$R" reset -q --hard
+assert_eq "$(fp)" "$F1" "還原後指紋回到 F1"
 # 指紋看內容不看 commit 狀態：跑完測試再 commit 同一份內容，紀錄照樣算數
 printf 'echo b\n' > "$R/src/a.sh"
 printf 'echo c\n' > "$R/src/c.sh"
@@ -234,6 +244,44 @@ assert_eq "$(printf '%s\n' "$out" | cut -f2 | tr '\n' ' ')" "green missing " "�
 assert_eq "$rc" 1 "有一個不綠就退出 1"
 rc=0; verdict no-such-card --repo "$R" a.test.ts >/dev/null || rc=$?
 assert_eq "$rc" 1 "沒有 jsonl 的卡：missing"
+
+# ---------- 沒真的跑的案例不能讓檔變綠（R1.5、R1.6、R2.1）：漏掉的一次列完 ----------
+mkdir -p "$R/openspec/changes/rcard" "$FX/runner/tests"
+missed=""
+expect() { # <說明> <檔> <想要的「狀態 原因」>
+  local got; got="$(verdict rcard --repo "$R" "$2" | cut -f2,3 | tr '\t' ' ')" || true
+  [ "$got" = "$3" ] || missed="$missed"$'\n'"  $1：$2 想要「${3}」，拿到「${got}」"
+}
+add_r() { opsx test-record add --card rcard --repo "$R" --cmd "$1" < "$2" || missed="$missed"$'\n'"  add 失敗：$1"; }
+printf 'def test_b():\n    pass\n' > "$R/tests/test_b.py"
+# pytest 用 -m 篩掉的案例：有沒有每檔一行都要紅
+printf 'tests/test_a.py ..                 [100%%]\n\n======= 2 passed, 3 deselected in 0.02s =======\n' > "$FX/desel.txt"
+add_r 'pytest tests/test_a.py -m "not db"' "$FX/desel.txt"; expect "每檔一行加 deselected" tests/test_a.py "red skipped 3"
+printf '..                                 [100%%]\n2 passed, 3 deselected in 0.02s\n' > "$FX/desel-q.txt"
+add_r 'pytest -q tests/test_b.py -m "not db"' "$FX/desel-q.txt"; expect "-q 加 deselected" tests/test_b.py "red skipped 3"
+printf '5 deselected in 0.01s\n' > "$FX/desel-all.txt"
+add_r 'pytest -q tests/test_a.py -m "not db"' "$FX/desel-all.txt"; expect "全部 deselected" tests/test_a.py "red skipped 5"
+# pytest -q 一次跑兩個檔：分不出各檔幾個案例，不寫每檔紀錄；單檔照寫
+printf 'def test_b():\n    assert True\n' > "$R/tests/test_b.py"
+printf '....                               [100%%]\n4 passed in 0.02s\n' > "$FX/q4.txt"
+add_r 'pytest -q tests/test_a.py tests/test_b.py' "$FX/q4.txt"
+expect "-q 兩個檔" tests/test_a.py "missing 沒有跑在目前內容上的紀錄"
+expect "-q 兩個檔" tests/test_b.py "missing 沒有跑在目前內容上的紀錄"
+add_r 'pytest -q tests/test_a.py tests' "$FX/q4.txt"; expect "-q 一個檔加一個資料夾" tests/test_a.py "missing 沒有跑在目前內容上的紀錄"
+add_r 'pytest -q tests/test_a.py' "$FX/q4.txt"; expect "-q 單檔" tests/test_a.py "green passed 4"
+# tests/run.sh：測試檔以 77 退出是跳過，不算通過也不算失敗
+cp "$OPSX_ROOT/tests/run.sh" "$FX/runner/tests/run.sh"
+printf 'echo "no database"; exit 77\n' > "$FX/runner/tests/skipped.test.sh"
+printf 'exit 0\n' > "$FX/runner/tests/fine.test.sh"
+rc=0; bash "$FX/runner/tests/run.sh" > "$FX/runsh-skip.txt" 2>&1 || rc=$?
+[ "$rc" = 0 ] || missed="$missed"$'\n'"  只有跳過時 run.sh 要退出 0，拿到 $rc"
+grep -qE '^SKIP skipped \([0-9]+s\)$' "$FX/runsh-skip.txt" || missed="$missed"$'\n'"  run.sh 要印 SKIP skipped：$(cat "$FX/runsh-skip.txt")"
+grep -q '^    no database$' "$FX/runsh-skip.txt" || missed="$missed"$'\n'"  跳過的原因要印出來"
+[ "$(tail -n 1 "$FX/runsh-skip.txt")" = "pass=1 fail=0 skip=1" ] || missed="$missed"$'\n'"  總結行要有 skip 數：$(tail -n 1 "$FX/runsh-skip.txt")"
+add_r 'bash tests/run.sh' "$FX/runsh-skip.txt"
+expect "run.sh 跳過" tests/skipped.test.sh "red skipped 1"
+expect "run.sh 通過" tests/fine.test.sh "green passed 1"
+[ -z "$missed" ] || fail "沒真的跑的案例：$missed"
 
 # ---------- hooks.json 註冊 ----------
 for ev in PostToolUse PostToolUseFailure; do

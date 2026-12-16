@@ -35,13 +35,20 @@ status: open
 建議: A
 EOF
 }
+# 開 gate：agent 用 Write 寫完，PostToolUse hook 補 opened_at 並記下當時的指紋
+clock=10
+opened() { # [gates.md]：每次往後一秒，重開同名的 gate 才分得開
+  clock=$((clock + 1))
+  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "${1:-$C/gates.md}" \
+    | CLAUDE_PLUGIN_ROOT="$OPSX_ROOT" OPSX_NOW="2026-12-16T12:00:${clock}+08:00" bash "$OPSX_ROOT/hooks/gate-timestamp.sh" >/dev/null
+}
 lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 counts() { jq -r "$1"' | "\(.passed) \(.skipped) \(.failed)"'; }
 FP="$("$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$R")"
 
 # ---------- 貼回的輸出寫成紀錄（每列）----------
 while IFS='|' read -r fx want; do
-  gates
+  gates; opened
   n="$(lines "$J")"
   opsx answer demo-card --gate ring3-run -- "$(cat "$F/$fx")" >/dev/null || fail "answer 退出非 0：$fx"
   assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$fx"
@@ -77,6 +84,45 @@ n="$(lines "$J")"
 opsx answer demo-card --gate pick -- "$(cat "$F/vitest-pass.txt")" >/dev/null || fail "answer 退出非 0：pick"
 assert_eq "$(lines "$J")" "$n" "非 needs: run 的 gate 不寫紀錄"
 assert_grep '^status: answered' "$C/gates.md"
+
+# ---------- 開 gate 之後內容變了，貼回的輸出測的不是現在的內容：不寫，stderr 與送給 agent 的話都說明，答案照寫 ----------
+gates; opened
+printf 'def test_a():\n    assert True\n' > "$R/tests/test_a.py"
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "內容變了時 answer 不能失敗"
+assert_eq "$(lines "$J")" "$n" "內容變了不寫紀錄"
+printf '%s' "$err" | grep -q '開 gate 之後內容變了' || fail "stderr 要說內容變了：$err"
+grep -q '開 gate 之後內容變了' "$OPSX_FAKE_LOG" || fail "agent 要知道沒寫成紀錄：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^status: answered' "$C/gates.md"
+# 開著的 gate 再寫一次 gates.md，記的還是第一次的指紋，不會換成新的
+gates; opened
+git -C "$R" checkout -q -- tests/test_a.py
+opened
+n="$(lines "$J")"
+opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" >/dev/null 2>&1 || fail "answer 退出非 0：改過內容"
+assert_eq "$(lines "$J")" "$n" "重寫 gates.md 不能換掉開 gate 時的指紋"
+# 沒記到開 gate 時的指紋：不知道測的是不是現在的內容，不寫並說明
+gates
+n="$(lines "$J")"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "沒記到指紋時 answer 不能失敗"
+assert_eq "$(lines "$J")" "$n" "沒記到指紋不寫紀錄"
+printf '%s' "$err" | grep -q '沒有記到開 gate 時的內容' || fail "stderr 要說沒記到：$err"
+
+# ---------- 子殼的答案：指紋取子殼 branch 所在的 worktree，不是主卡的 ----------
+S="$C/subs/api"; mkdir -p "$S"
+git -C "$R" branch feat/demo-card--api/mikaela
+SW="$FX/sub-wt"; git -C "$R" worktree add -q "$SW" feat/demo-card--api/mikaela
+echo sub > "$SW/sub.txt"
+SJ="$OPSX_STATE_DIR-protected/test-runs/demo/demo-card--api.jsonl"
+gates; mv "$C/gates.md" "$S/gates.md"; opened "$S/gates.md"
+opsx answer demo-card --sub api --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" >/dev/null || fail "answer 退出非 0：子殼"
+assert_eq "$(lines "$SJ")" 1 "子殼要有一筆紀錄"
+assert_eq "$(jq -r .fingerprint "$SJ")" "$("$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$SW")" "子殼的指紋取子殼的 worktree"
+git -C "$R" worktree remove --force "$SW"
+gates; mv "$C/gates.md" "$S/gates.md"; opened "$S/gates.md"
+err="$(opsx answer demo-card --sub api --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "子殼沒 worktree 時 answer 不能失敗"
+assert_eq "$(lines "$SJ")" 1 "子殼的 worktree 不在就不寫，不拿主卡的頂替"
+printf '%s' "$err" | grep -q 'worktree' || fail "stderr 要說找不到 worktree：$err"
 
 # 卡沒派出（dispatch.json 沒有 worktree）：不寫紀錄，stderr 說明，答案照寫
 gates

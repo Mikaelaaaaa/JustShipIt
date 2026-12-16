@@ -102,7 +102,7 @@ $missing
       printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用 Edit 或 Write 寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
       return 0
     fi
-    if ! why="$(st_tests_verdict "$(repo_top)" "$slug")"; then
+    if ! why="$(st_tests_verdict "$(repo_top)" "$slug" "$(session_wt)")"; then
       printf '%s' "apply|opsx：$slug tasks 全勾，但測試紀錄不是全綠：${why}。在 worktree 根前景跑這些測試檔（指令後不接 pipe 或重導，hook 才記得到），全綠再停。"
       return 0
     fi
@@ -248,7 +248,7 @@ say_once() { # <一行> [去重檔，預設 $said.sent]
 d="$(card_dir)"
 [ -n "$d" ] || exit 0
 slug="$(card_slug)"
-stage="$(stage_name "$(repo_top)" "$slug")"
+stage="$(stage_name "$(repo_top)" "$slug" "$(session_wt)")"
 case "$stage" in
   explore|grill|propose|apply|review|pr|babysit) ;;
   # 沒有 MR 的卡 review 完就該歸檔；workplan 標 merged 的 archive 站不推

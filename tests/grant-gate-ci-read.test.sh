@@ -27,6 +27,48 @@ out="$(gg 'cat ".github/workflows/my ci.yml"')"; assert_eq "$(decision "$out")" 
 # 寫檔目標讀不出來、指令又提到 CI 檔：擋
 out="$(gg 'echo x > "$D/.gitlab-ci.yml"')"; assert_eq "$(decision "$out")" deny "目標讀不出來的 CI 寫入要擋: $(reason "$out")"
 
+# 就地改寫、搬走、把 CI 檔名餵給會執行指令的程式：都算改 CI。漏掉的一次列完
+missed=""
+while IFS= read -r c; do
+  out="$(gg "$c")"
+  { [ "$(decision "$out")" = deny ] && reason "$out" | grep -qF '改 CI'; } || missed="$missed"$'\n'"  $c"
+done <<'EOF'
+sed -i --expression=s/a/b/ .gitlab-ci.yml
+sed -i -es/a/b/ .gitlab-ci.yml
+sed -i --file=fix.sed .gitlab-ci.yml
+sed -i -ffix.sed .gitlab-ci.yml
+sed -ne s/a/b/p -i .gitlab-ci.yml
+sed -i.bak -e s/a/b/ .github/workflows/ci.yml
+yq -i .a=1 .gitlab-ci.yml
+yq -Pi .a=1 .github/workflows/ci.yml
+yq --inplace '.a = 1' .gitlab-ci.yml
+awk -i inplace '{print}' .gitlab-ci.yml
+awk -iinplace 1 .gitlab-ci.yml
+awk --include=inplace 1 .gitlab-ci.yml
+mv .gitlab-ci.yml /tmp/old-ci.yml
+git mv .gitlab-ci.yml old-ci.yml
+git -C . mv .github/workflows/ci.yml old-ci.yml
+command mv .gitlab-ci.yml /tmp/old-ci.yml
+ls .gitlab-ci.yml | xargs rm
+ls .github/workflows/ci.yml | sort | sudo xargs rm
+cat .gitlab-ci.yml | sh
+cat .gitlab-ci.yml | /bin/bash
+ls .gitlab-ci.yml | parallel rm
+echo $(ls .gitlab-ci.yml | xargs rm)
+echo $(ls .gitlab-ci.yml) | xargs rm
+echo x > deploy.gitlab-ci.yml
+sed -i s/a/b/ ci/deploy.gitlab-ci.yml
+EOF
+[ -z "$missed" ] || fail "這些要判改 CI：$missed"
+
+# 長得像、但只是讀：不擋
+for c in "sed -n --expression=/ring3/p .gitlab-ci.yml" 'yq .stages .gitlab-ci.yml' "awk '{print}' .gitlab-ci.yml" 'cat .gitlab-ci.yml | grep sh' 'cat .gitlab-ci.yml | sort | head -5' 'cat .gitlab-ci.yml; ls docs | xargs wc -l' 'cat deploy.gitlab-ci.yml'; do
+  out="$(gg "$c")"
+  ! reason "$out" | grep -qF '改 CI' || fail "讀 CI 檔不該判改 CI（${c}）: $(reason "$out")"
+done
+out="$(run_hook opsx-grant-gate.sh "$(j "$R" Edit "$(printf '{"file_path":"%s/deploy.gitlab-ci.yml","old_string":"a","new_string":"b"}' "$R")")")"
+assert_eq "$(decision "$out")" deny "Edit 寫 deploy.gitlab-ci.yml 要擋: $(reason "$out")"
+
 # Edit／Write 寫 CI 檔仍被擋
 out="$(run_hook opsx-grant-gate.sh "$(j "$R" Edit "$(printf '{"file_path":"%s/.gitlab-ci.yml","old_string":"a","new_string":"b"}' "$R")")")"
 assert_eq "$(decision "$out")" deny "Edit 寫 CI 檔要擋: $(reason "$out")"

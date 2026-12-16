@@ -3,7 +3,7 @@
 用法：$OPSX_PY -I taskfiles.py <tasks.md> checked|all
     checked 只看已勾的 task（一般卡），all 看每個 task（子殼：子殼的 subagent 勾不到）。
     每個檔印一行，去重、照出現順序；「測試：」開頭是「無」的那行不算。
-    「測試：」不是「無」開頭卻讀不出任何檔，或要查的 task 沒有「測試：」行時，每個這種 task 印一行 <task 編號><TAB><那行內容或原因>，退出 2。
+    「測試：」不是「無」開頭卻讀不出任何檔、要查的 task 沒有「測試：」行、或列了不像測試檔的路徑時，每處印一行 <task 編號><TAB><原因>，退出 2。
 """
 from __future__ import annotations
 
@@ -20,17 +20,18 @@ SPACE = re.compile(r"\s")
 NO_FILE = 2
 
 
-def tokens(body: str) -> list:
-    """一行「測試：」或「相關：」的內容拆成檔名；含空白的是指令或說明，不算檔。"""
-    files = []
+def tokens(body: str) -> tuple:
+    """一行「測試：」或「相關：」的內容拆成 (測試檔, 不像測試檔的路徑)；含空白的是指令或說明，兩邊都不算。"""
+    files, others = [], []
     for tok in SEP.split(NOTE.sub("", body).replace("`", "")):
         tok = tok.strip()
         if not tok or SPACE.search(tok):
             continue
-        base = tok.rsplit("/", 1)[-1]
-        if "/" in tok or TEST_NAME.search(base):
+        if TEST_NAME.search(tok.rsplit("/", 1)[-1]):
             files.append(tok)
-    return files
+        elif "/" in tok:
+            others.append(tok)
+    return files, others
 
 
 def collect(lines: list, mode: str) -> tuple:
@@ -54,9 +55,12 @@ def collect(lines: list, mode: str) -> tuple:
         has_test = has_test or kind == "測試"
         if kind == "測試" and body.startswith("無"):
             continue
-        found = tokens(body)
-        if kind == "測試" and not found:
-            bad.append("%s\t%s" % (task, line.strip()))
+        found, others = tokens(body)
+        for path in others:
+            # 原始碼或資料夾永遠不會有測試紀錄，當成測試檔就永遠 commit 不了
+            bad.append("%s\t「%s：」的 %s 不像測試檔，換成測試檔的路徑或拿掉" % (task, kind, path))
+        if kind == "測試" and not found and not others:
+            bad.append("%s\t讀不出測試檔：%s" % (task, line.strip()))
         files.extend(f for f in found if f not in files)
     return files, bad
 

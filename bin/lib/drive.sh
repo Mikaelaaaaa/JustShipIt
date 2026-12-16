@@ -76,6 +76,7 @@ opsx_drive() {
     fi
     if [ "$(st_open_gates "$d")" -gt 0 ]; then
       say "drive: $slug 有 $(st_open_gates "$d") 個 gate 等人，等板上回覆"
+      drive_gate_content "$d"
       if [ -z "$watch" ]; then   # 答案送進 agent 之前記基準指紋，答完驗「重做」有沒有動
         watch="$(drive_gate_open "$d")"; [ -z "$watch" ] || watch_fp="$(stage_fingerprint "$top" "$slug")"
       fi
@@ -273,6 +274,15 @@ pane_state() { # <repo> <slug>：pane 尾巴是 API 錯誤（error）、有背�
 }
 drive_gate_open() { # <card dir>：第一個 open 的 drive-<stage>-<n> 或 Stop hook 的「卡在接 /<stage>[ #<n>]」gate 的標題，沒有印空
   awk '/^## /{id = substr($0, 4)} /^status:[ \t]*open[ \t]*$/ && id ~ /^(drive-[a-z]+-[0-9]+|卡在接 \/[a-z]+( #[0-9]+)?)$/ {print id; exit}' "$1/gates.md"
+}
+# needs: run 的 gate 記下現在的內容指紋（記過的不動）：codex 卡與用 Bash 寫的 gates.md 不經 gate-timestamp hook。
+# 記不下來只說一聲，opsx answer 那時不寫紀錄並說明
+drive_gate_content() { # <card dir>
+  local f
+  for f in "$1/gates.md" "$1"/subs/*/gates.md; do
+    [ -f "$f" ] && grep -qE '^needs:[[:blank:]]*run[[:blank:]]*$' "$f" || continue
+    bash "$OPSX_ROOT/bin/opsx" test-record gate "$f" || say "drive: $f 開 gate 時的內容沒記下來"
+  done
 }
 gate_field() { # <card dir> <gate id> <欄位>：該 gate 的欄位值，沒有印空
   awk -v id="$2" -v k="$3" '/^## /{cur = (substr($0, 4) == id)} cur && index($0, k ":") == 1 {sub(/^[^:]*:[ \t]*/, ""); print; exit}' "$1/gates.md"

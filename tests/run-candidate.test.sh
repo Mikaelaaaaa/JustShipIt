@@ -76,7 +76,7 @@ mkdir -p "$FX/res-under/t"
 refuse under-res "$FX/res-under/t" "$FX/res-under"
 assert_grep "is under $(real "$FX/res-under")" "$FX/under-res.err"
 
-[ -n "$NT" ] || { echo "SKIP run-candidate end-to-end: no usable temp base:$skip_why"; echo ok; exit 0; }
+[ -n "$NT" ] || { echo "SKIP run-candidate end-to-end: no usable temp base:$skip_why"; exit 77; }
 
 # 單輪題（grill 1 empty-pending-still-grills），沒有 API key：只跑一次，帶 --setting-sources project,local / --session-id / --settings，不帶 --bare，prompt 逐字相同
 res="$FX/results-single"
