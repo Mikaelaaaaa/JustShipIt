@@ -147,6 +147,38 @@ assert_eq "$(decision "$out")" allow "開過協調者、沒有身分檔要放行
 assert_eq "$(rc)" 1 "開過協調者、沒有身分檔退出 1（Claude Code 才顯示 stderr）"
 grep -F 'coordinator.json' "$ERR" | grep -qF '檢查沒跑' || fail "stderr 要說身分檔不在、檢查沒跑: $(cat "$ERR")"
 
+# --- 略過的 repo 要說出來，其餘照查（邏輯表 R02 選 2A）---
+only_demo() { printf '[[source]]\npath = "%s"\n' "$R" > "$OPSX_STATE_DIR/sources.toml"; }
+mkdir -p "$FX/one/twin/openspec/changes" "$FX/one/twin/.git" "$FX/two/twin/openspec/changes" "$FX/two/twin/.git"
+printf '[[source]]\npath = "%s"\n[[source]]\npath = "%s"\n' "$FX/one/twin" "$FX/two/twin" >> "$OPSX_STATE_DIR/sources.toml"
+fresh; dispatched autopilot
+out="$(stop coord)"; assert_eq "$(decision "$out")" allow "同名 repo 放行: $out"
+assert_eq "$(rc)" 1 "同名 repo 退出 1（Claude Code 才顯示 stderr）"
+grep -qF 'twin' "$ERR" || fail "stderr 要提 twin: $(cat "$ERR")"
+gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+out="$(stop coord)"; assert_eq "$(decision "$out")" block "其餘 repo 照查、照擋: $out"
+reason "$out" | grep -qF 'demo/card-a g1' || fail "擋停訊息要列 demo/card-a g1: $out"
+grep -qF 'twin' "$ERR" || fail "擋停時 stderr 也要提 twin: $(cat "$ERR")"
+out="$(stop coord)"; out="$(stop coord)"; out="$(stop coord)"
+assert_eq "$(decision "$out")" allow "擋滿三次放行: $out"
+assert_eq "$(rc)" 1 "擋滿三次放行時有略過的 repo 也退出 1"
+
+only_demo; fresh; dispatched autopilot
+mkdir -p "$FX/locked/openspec/changes" "$FX/locked/.git"
+printf '[[source]]\npath = "%s"\n' "$FX/locked" >> "$OPSX_STATE_DIR/sources.toml"
+chmod 000 "$FX/locked"
+out="$(stop coord)"; chmod 755 "$FX/locked"
+assert_eq "$(decision "$out")" allow "讀不了的 repo 放行: $out"
+assert_eq "$(rc)" 1 "讀不了的 repo 退出 1"
+grep -qF 'locked' "$ERR" || fail "stderr 要提 locked: $(cat "$ERR")"
+
+only_demo; fresh; dispatched autopilot
+mkdir -p "$FX/plain/openspec/changes"
+printf '[[source]]\npath = "%s"\n' "$FX/plain" >> "$OPSX_STATE_DIR/sources.toml"
+out="$(stop coord)"; assert_eq "$(rc)" 0 "沒有 .git 的資料夾不算 repo，退出 0: $(cat "$ERR")"
+assert_eq "$(cat "$ERR")" "" "沒有 .git 的資料夾不印"
+only_demo
+
 # --- hooks.json 掛在 Stop ---
 jq -e '.hooks.Stop[].hooks[] | select(.command | contains("opsx-coordinator-stop.sh"))' "$H/hooks.json" >/dev/null || fail "hooks.json 的 Stop 要掛 opsx-coordinator-stop.sh"
 echo ok

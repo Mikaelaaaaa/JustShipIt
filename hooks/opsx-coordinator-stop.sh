@@ -23,13 +23,17 @@ fi
 
 state="$OPSX_STATE_DIR/stop-chain/coordinator"
 said="$OPSX_STATE_DIR/stop-said/coordinator"
-if ! owed="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/gateowed.py" "${OPSX_CODE_ROOT:-$HOME/code}" "$OPSX_STATE_DIR")"; then
-  echo "opsx：協調者的 Stop 檢查讀不到 gate，這次放行" >&2
-  exit 1
-fi
+rc=0
+owed="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/gateowed.py" "${OPSX_CODE_ROOT:-$HOME/code}" "$OPSX_STATE_DIR")" || rc=$?
+# 3 是查完了但有 repo 略過，原因已在 stderr；放行時要以 1 結束，Claude Code 才顯示
+case "$rc" in
+  0) allow_rc=0 ;;
+  3) allow_rc=1 ;;
+  *) echo "opsx：協調者的 Stop 檢查讀不到 gate，這次放行" >&2; exit 1 ;;
+esac
 if [ -z "$owed" ]; then
   rm -f "$state"
-  exit 0
+  exit "$allow_rc"
 fi
 
 fp="$(printf '%s\n' "$owed" | sort | cksum | tr -d ' ')"
@@ -40,7 +44,7 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
   mkdir -p "$(dirname "$said")"
   printf '連續 %s 次擋停，歸協調者的 gate 還開著，放行\n%s\n' "$MAX_BLOCKS" "$(now_iso)" | opsx_replace "$said"
   rm -f "$state"
-  exit 0
+  exit "$allow_rc"
 fi
 mkdir -p "$(dirname "$state")"
 printf '%s %s\n' "$((n + 1))" "$fp" | opsx_replace "$state"

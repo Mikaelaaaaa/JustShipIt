@@ -215,8 +215,11 @@ def main(argv):
     except ValueError as e:
         print(sync.sources_message(e), file=sys.stderr)
         return 2
-    # 同名衝突與讀不了的 repo 只缺那幾個 repo，看板的 errors 會列；這裡照掃其餘的
-    repos = sync.scan_repos(root, sources)[0]
+    repos, conflicts, _, unread = sync.scan_repos(root, sources)
+    # 同名與讀不了的 repo 只缺那幾個，其餘照掃。unread 也收沒有 .git 的資料夾，那不算 repo，不印
+    skipped = [sync.conflict_message(n, p) for n, p in conflicts.items()] + [m for m in unread.values() if "讀不了" in m]
+    for m in skipped:
+        print("這個 repo 沒檢查：%s" % m, file=sys.stderr)
     try:
         dispatch = load_json(state / "dispatch.json")
         parked = load_json(state / "coordinator-memo.json").get("_parked", {})
@@ -233,7 +236,7 @@ def main(argv):
         return 2
     for repo, slug, gate_id, _ in found:
         print("%s/%s %s" % (repo, slug, gate_id))
-    return 0
+    return 3 if skipped else 0
 
 
 if __name__ == "__main__":

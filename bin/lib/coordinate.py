@@ -718,7 +718,7 @@ class Round:
             parts.append("新增：" + "、".join(added))
         if removed:
             parts.append("移除：" + "、".join(removed))
-        title = "等你 %d 題" % len(now) if now else "等你的題清空"
+        title = "等你 %d 張卡" % len(now) if now else "等你的題清空"
         rc, out, err = self.act(runtime.notify(title, "；".join(parts), sound="request"))
         if rc != 0:
             self.log("?? 等你回的題變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])

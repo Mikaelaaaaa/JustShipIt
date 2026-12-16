@@ -372,6 +372,8 @@ for k in 'decisions.tsv' '使用者裁示' '依使用者裁示：<裁示原文>�
   'When a later user ruling on the same point exists, follow the later one, not the earlier'; do
   case "$LAST2" in *"$k"*) ;; *) fail "職責 2 最後一句缺 [$k]：$LAST2" ;; esac
 done
+# 既定規則與卡上的裁示矛盾時照日期較晚的（dispatch-sandbox-error-hint D14）
+case "$LAST2" in *'When a rule in `openspec/rules.md` and a user ruling on this card contradict each other, follow the one with the later date: a rule carries its date in the parentheses at the end of its line, a ruling in the time column of decisions.tsv.'*) ;; *) fail "職責 2 要寫規則與裁示矛盾時照較晚的：$LAST2" ;; esac
 # 只有誰欄是「你」的列是使用者裁示，協調者自稱轉述的列不算（gate-attach-user-rulings D15）
 case "$LAST2" in *'coordinator rows starting 「使用者」'*) fail "職責 2 不該再把協調者寫的「使用者…」列當裁示" ;; esac
 case "$LAST2" in *'a row whose who column is coordinator or 協調者 is not the user'"'"'s words, even when its text starts 「使用者」'*) ;; *) fail "職責 2 要寫協調者列不是使用者原話：$LAST2" ;; esac

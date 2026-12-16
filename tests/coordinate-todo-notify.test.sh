@@ -11,7 +11,7 @@ memo_todo() {
 }
 # todo <卡名…>：這一輪等你回的卡，其餘欄位用 fixture 預設
 todo() { local s out=""; for s in "$@"; do out="$out${out:+,}{\"slug\":\"$s\",\"section\":\"待處理\",\"needs_you\":true}"; done; cards "[$out]"; }
-notes() { grep -E '^notification show (等你 [0-9]+ 題|等你的題清空)' "$OPSX_FAKE_LOG" || true; }
+notes() { grep -E '^notification show (等你 [0-9]+ 張卡|等你的題清空)' "$OPSX_FAKE_LOG" || true; }
 # keys <卡名…>：memo 裡的寫法，卡名照字母序給
 keys() { local s out=""; for s in "$@"; do out="$out${out:+ }demo/$s"; done; printf '%s' "$out"; }
 saved() { python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["_todo"]))' "$MEMO"; }
@@ -19,13 +19,13 @@ printf '{}' > "$DISP"
 
 # ========== 集合有變化才發（Scenario Outline）==========
 # 上一輪|這一輪|次數|通知要含的字（空格分開，- 是無）
-for row in "a|a b|1|等你_2_題 新增：demo/b" \
-           "a b|a|1|等你_1_題 移除：demo/b" \
+for row in "a|a b|1|等你_2_張卡 新增：demo/b" \
+           "a b|a|1|等你_1_張卡 移除：demo/b" \
            "a b|a b|0|-" \
            "a||1|等你的題清空 移除：demo/a" \
-           "none|a|1|等你_1_題 新增：demo/a" \
+           "none|a|1|等你_1_張卡 新增：demo/a" \
            "none||0|-" \
-           "a|b|1|等你_1_題 新增：demo/b 移除：demo/a"; do
+           "a|b|1|等你_1_張卡 新增：demo/b 移除：demo/a"; do
   IFS='|' read -r before now n want <<< "$row"
   memo_todo $before
   todo $now
@@ -43,7 +43,7 @@ done
 memo_todo none
 cards '[{"slug":"w","section":"進行中","agent_status":"working","needs_you":true}]'
 round || fail "進行中 rc: $(cat "$FX/out")"
-notes | grep -qF '等你 1 題' || fail "進行中但等你回的卡要通知：$(cat "$OPSX_FAKE_LOG")"
+notes | grep -qF '等你 1 張卡' || fail "進行中但等你回的卡要通知：$(cat "$OPSX_FAKE_LOG")"
 notes | grep -qF '新增：demo/w' || fail "通知含 demo/w：$(notes)"
 
 # ========== 沒有要你回的題不通知（反例）==========
