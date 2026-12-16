@@ -3,7 +3,8 @@
 #   單、雙引號字串換成空字串，但不含空白也不含 | & ; < > ( ) 的（"main"、'--force'）去掉引號保留內容，
 #   因為那是被引號包住的參數，不是一段文字；含這些字元的值去掉引號就會被後面的 hook 當成運算子或重導向；
 #   heredoc 本體移除，但餵給直譯器（bash、sh、psql、ssh 等）的本體會被執行，整段保留；沒加引號的 delimiter 其本體內的 $(…) 也會執行，一併保留；
-#   例外（字串裡的內容真的會執行，遞迴處理）：bash|sh|zsh|dash|ksh（可帶任意旗標）-c <字串>、eval <字串>、雙引號內的 $(…) 與反引號；
+#   例外（字串裡的內容真的會執行，遞迴處理）：bash|sh|zsh|dash|ksh（可帶任意旗標）-c <字串>、eval <字串>、env -S <字串>、雙引號內的 $(…) 與反引號；
+#   這三種命令後面的字串不加引號、空白用反斜線跳脫（bash -c git\ push）時也一樣；
 #   $'…' 原樣保留。
 #   遞迴超過 MAX_DEPTH 層就把該段原樣留下：寧可誤擋，不放行。
 use strict;
@@ -15,7 +16,7 @@ require "$FindBin::Bin/cmd-lex.pl";    # skip_dq、paren_body
 use constant MAX_DEPTH => 3;
 use constant MAX_BYTES => 32768;
 my $SQ = "'";
-my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+)$/;
+my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+|\benv\s(?:[^;&|]*\s)?(?:-\w*S|--split-string)[\s=]*)$/;
 # The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
 my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|chdir|pushd)(?:\s+-[PLeqs@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
@@ -219,6 +220,17 @@ sub strip_heredocs {
     return $out . substr($s, $copied);
 }
 
+# Whether the text ends where bash -c, eval or env -S takes the string it runs. Reads only the last 256 characters:
+# a scan of the whole output at every quote would be quadratic.
+sub runs_string { return substr($_[0], -256) =~ $RUNS_STRING }
+
+# git\ push: a shell word with a blank escaped outside quotes
+sub has_escaped_blank {
+    my ($w) = @_;
+    $w =~ s/'[^']*'|"[^"]*"//g;
+    return $w =~ /\\[ \t]/;
+}
+
 sub skeleton {
     my ($s, $depth) = @_;
     return $s if $depth > MAX_DEPTH;
@@ -226,13 +238,29 @@ sub skeleton {
     my ($out, $i, $n) = ('', 0, length $s);
     my ($dq_open, $esc_end, $mask) = (0, -1, code_mask($s));
     my $lit_end = -1;    # 最後一個引號或跳脫片段在 $out 裡的結尾
+    my $word_end = 0;    # 會執行的字串位置上，已經看過有沒有跳脫空白的字到哪裡結束；同一個字只看一次
     while ($i < $n) {
         my $c = substr $s, $i, 1;
+        # bash -c git\ push、env -Sgit\ push：空白被跳脫，整串是一個字，這個字就是會執行的字串
+        if ($i && $i >= $word_end && $c !~ /\s/ && substr($s, $i - 1, 1) =~ /[\sS=]/ && substr($mask, $i, 1) ne 'c' && runs_string($out)) {
+            pos($s) = $i;
+            if ($s =~ /\G$HEREDOC_WORD/gc) {
+                $word_end = pos $s;
+                my $word = substr $s, $i, $word_end - $i;
+                if (has_escaped_blank($word)) {
+                    $out .= inline(skeleton(unquote_word($word), $depth + 1));
+                    $lit_end = length $out;
+                    $i = $word_end;
+                    next;
+                }
+            }
+        }
         if ($c eq '\\') {
             my $next = substr $s, $i + 1, 1;
-            # c\ommit、g\it：bash 把 \o 當 o，一律還原，不管前面接什麼前綴；只有 commit 閘門讀的目錄（$DIR_ARG）保留跳脫，
-            # 閘門靠它認出讀不出來的目錄。只看 $out 最後 256 字：每個反斜線都掃整串 $out 會變成二次方
-            if ($next =~ /^\w$/ && substr($out, -256) !~ $DIR_ARG) { $out .= $next }
+            # c\ommit、g\it、-\-no-pager、--git-dir\=x：bash 把 \o、\-、\= 當 o、-、=，一律還原，不管前面接什麼前綴；
+            # 只有 commit 閘門讀的目錄（$DIR_ARG）保留跳脫，閘門靠它認出讀不出來的目錄。空白、運算子這類會改切字的跳脫不還原。
+            # 只看 $out 最後 256 字：每個反斜線都掃整串 $out 會變成二次方
+            if ($next =~ /^[\w=-]$/ &&substr($out, -256) !~ $DIR_ARG) { $out .= $next }
             elsif ($next eq "\n") { }                     # 行尾續行：bash 把反斜線與換行整個拿掉
             else { $out .= "\\$next" }
             $lit_end = length $out if $next ne "\n";
@@ -248,7 +276,7 @@ sub skeleton {
             next;
         }
         # 前一個字不是程式碼（引號裡、跳脫的字）就不當緊貼字的片段開頭
-        if ($c eq $SQ && $prev =~ /[\w]/ && substr($mask, $i - 1, 1) eq '1') {
+        if ($c eq $SQ && $prev =~ /[\w]/ && substr($mask, $i - 1, 1) eq '1' && !runs_string($out)) {
             # g''it、g'i't：緊貼著字的單引號片段是指令字的一部分，沒有空白就去掉引號，含運算子字元時（x'|'y）換成 ''；
             # 其他的（don't … it's）保留兩個引號，片段裡的 " 不能被當成雙引號開頭，片段裡的 g\it 照樣還原。
             # 片段不是新的一層求值，遞迴不加深度
@@ -264,7 +292,7 @@ sub skeleton {
         # 迴圈走到的 ' 不會是被跳脫的（反斜線分支一次吃兩個字元），所以 \\' 的 ' 是真引號；\$' 的 $ 被跳脫了，不是 $'…'
         # $$' 的 $$ 是 PID，後面的 ' 是一般單引號
         my $ansi = $prev eq '$' && $i != $esc_end && ($i < 2 || substr($s, $i - 2, 1) ne '$');
-        if ($c eq $SQ && $prev !~ /\w/) {
+        if ($c eq $SQ && ($prev !~ /\w/ || runs_string($out))) {
             my $end = $i + 1;
             if ($ansi) { $end += substr($s, $end, 1) eq '\\' ? 2 : 1 while $end < $n && substr($s, $end, 1) ne $SQ }
             else { $end = index $s, $SQ, $end }
@@ -272,7 +300,7 @@ sub skeleton {
             if ($end >= 0) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
                 if ($ansi) { $out .= "$SQ$body$SQ" }
-                elsif (substr($out, -80) =~ $RUNS_STRING) { $out .= inline(skeleton($body, $depth + 1)) }
+                elsif (runs_string($out)) { $out .= inline(skeleton($body, $depth + 1)) }
                 elsif ($body =~ /^\S*$/ && $body !~ $OPERATOR) { $out .= $body =~ s{\\}{\\\\}gr }    # 單引號裡的反斜線是字面字元，去掉引號後要寫成 \\
                 else { $out .= "''" }
                 $lit_end = length $out;
@@ -286,7 +314,7 @@ sub skeleton {
             $dq_open = $end >= $n;
             if ($end < $n) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
-                if (substr($out, -80) =~ $RUNS_STRING) {
+                if (runs_string($out)) {
                     (my $plain = $body) =~ s/\\(["\\\$`])/$1/g;
                     $out .= inline(skeleton($plain, $depth + 1));
                 } elsif ($body =~ /^[^\s\\\$`]*$/ && $body !~ $OPERATOR) {

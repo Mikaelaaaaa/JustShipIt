@@ -111,4 +111,27 @@ for t in Write Edit; do
   out="$(wr "$t" "$SR/secrets/a.yaml")"; assert_eq "$(decision "$out")" deny "${t}：symlink 的 secrets 要當第三級擋: $(reason "$out")"
 done
 out="$(gg "printf x > $SR/secrets/a.yaml")"; assert_eq "$(decision "$out")" deny "Bash：symlink 的 secrets 要當第三級擋: $(reason "$out")"
+
+# 驗收：openspec/changes/guard-escape-fixes/specs/grant-gate-segments/spec.md
+# 重導向不算參數、跳脫要還原；macOS 的 cp、mv、tee 在第一個檔名之後不認選項，以 - 開頭的字也是檔名
+for c in 'cp /tmp/k app/.env 2>/dev/null' 'mv a app/b.env 2>/dev/null' 'git mv a app/b.env 2>/dev/null' 'cp /tmp/k -- app/.env > /dev/null' \
+  'cp a app/b.env 1>&2' 'cp a app/b.env <in' 'cp a app/b.env 12>log' '2>/dev/null cp a app/b.env' '\cp a app/b.env' 'git 2>/dev/null mv a app/b.env' \
+  'cp /etc/hosts -x.env' 'echo hi | tee a.txt -t.env' 'mv m.txt -m.env' 'cp /tmp/k -\- -x.env' \
+  'echo K=v | tee -- -c.env --' 'cp /tmp/k -- -- -g.env' 'git mv --end-of-options -- a -f.env'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "寫檔目標後面有重導向或跳脫也要授權（${c}）: $(cat "$FX/hook.err")"
+  reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（${c}）: $(reason "$out")"
+done
+for c in 'cp a b 2>/dev/null' 'cp app/.env /tmp/env.bak' 'git mv --end-of-options a b' 'cp a b -f' 'cp a\ b c' 'echo hi | tee out.log >/dev/null' \
+  'cp src/*.txt out/' 'cat *.log > all.log'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "目的地不是受管的檔案，不該出聲（${c}）: $(reason "$out")$(cat "$FX/hook.err")"
+done
+card_grants '["env"]'
+out="$(gg 'cp /tmp/x app/.env 2>/dev/null')"; assert_eq "$(decision "$out")" allow "已授權的寫檔後面有重導向要放行: $(reason "$out")"
+card_grants '[]'
+# 檔名帶萬用字元：執行時才知道寫到哪個檔，env 授權也蓋不掉
+for c in 'echo K=v > app/.en*' 'cp /tmp/k app/.en?' 'echo K=v > app/.[e]nv' 'echo x > out*.log'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "檔名帶萬用字元的寫檔要擋（${c}）"
+  reason "$out" | grep -qF '字面檔名' || fail "deny 要請 agent 寫字面檔名（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "${c##* }" || fail "deny 要寫出目標（${c}）: $(reason "$out")"
+done
 echo "grant-gate-bash-write ok"

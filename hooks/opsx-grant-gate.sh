@@ -273,6 +273,9 @@ bash_write_checks() {
     # 跟 Edit / Write 同一組 secrets 樣式
     is_secrets_path "$abs" && level3 "改 CI / secrets（Bash 寫 ${t}）"
     name="${t##*/}"; dir="${t%/*}"; [ "$dir" = "$t" ] && dir=""
+    case "$name" in
+      *[*?[]*) deny "opsx 授權閘門：Bash 寫「${t}」，檔名帶萬用字元，執行時才知道寫到哪個檔，先擋下。改用字面檔名" ;;
+    esac
     # 檔名整個被引號包住（骨架把含 $ 或空白的字串換成 ""）：原文提到 env 或測試檔的樣子就當成讀不到，不放行
     case "$name" in
       *\"*|*\'*)

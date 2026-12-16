@@ -181,4 +181,24 @@ done
 assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo && git push origin feat')" "push /r/feat-repo" "gitdirs：chdir 換到 feature repo"
 assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo; chdir /r/feat-repo; git push origin HEAD')" "push " "gitdirs：算不出之後再 chdir，; 之後仍算不出"
 assert_eq "$(gitdir /r/feat-repo 'cd sub && git status')" "" "gitdirs：沒有 push／commit 不印"
+
+# --- 引號外的 \- 與 \= 跟 bash 一樣還原；讀目錄的位置與會改切字的跳脫照舊保留 ---
+# 驗收：openspec/changes/guard-escape-fixes/specs/git-global-options/spec.md「骨架只還原選項字元，其他跳脫照舊」
+for row in 'git -\-no-pager push|git --no-pager push' 'git --git-dir\=x push|git --git-dir=x push' 'git \-C x push|git -C x push' \
+  'echo a\ b|echo a\ b' 'echo a\;b|echo a\;b' 'git -C a\-b commit -m x|git -C a\-b commit -m x' \
+  'git --git-dir=a\-b commit|git --git-dir=a\-b commit' 'cd a\-b|cd a\-b' 'echo a\.b|echo a\.b'; do
+  assert_eq "$(skel "${row%%|*}")" "${row#*|}" "骨架：${row%%|*}"
+done
+
+# --- env -S 的字串、以及 bash -c／eval／env -S 後面用跳脫空白寫的字，都照會執行的命令展開 ---
+# 驗收：openspec/changes/guard-escape-fixes/specs/guard-git-target-repo/spec.md「會執行的字串裡的 push 照 push 判斷」
+for row in "env -S 'git push x'|env -S \$(git push x)" 'env -S"git push x"|env -S$(git push x)' "env -S'git push x'|env -S\$(git push x)" \
+  "env --split-string='git push x'|env --split-string=\$(git push x)" "env -vS 'git push x'|env -vS \$(git push x)" \
+  "env -i A=1 -S 'git push x'|env -i A=1 -S \$(git push x)" 'env -S git\ push\ x|env -S $(git push x)' 'env -Sgit\ push\ x|env -S$(git push x)' \
+  'env --split-string=git\ push\ x|env --split-string=$(git push x)' 'bash -c git\ push\ x|bash -c $(git push x)' \
+  'eval git\ push\ x|eval $(git push x)' 'bash -c git\ "push"\ x; ls|bash -c $(git push x); ls' 'bash -c git\ -C\ /a\\\ b\ push|bash -c $(git -C /a\ b push)' \
+  "env FOO='a b' git push x|env FOO='' git push x" 'env FOO=a\ b git push x|env FOO=a\ b git push x' 'bash -c "cd /a\ b"|bash -c $(cd /a\ b)' \
+  '# eval a\ b|# eval a\ b' 'bash -c ls|bash -c ls'; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "會執行的字串：${row%%|*}"
+done
 echo "cmd-skeleton ok"

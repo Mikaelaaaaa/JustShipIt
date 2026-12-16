@@ -206,4 +206,31 @@ expect_allow "$LEAKY" 'git commit -m x | timeout 9 git log -1'
 for c in 'git commit -m x | cat && git add -A' 'git commit -m x | cat || git add -A'; do
   expect_allow "$LEAKY" "$c"
 done
+
+# 驗收：openspec/changes/guard-escape-fixes/specs/guard-git-target-repo/spec.md「會執行的字串裡的 push 照 push 判斷」
+for c in "env -S 'git push origin main'" "env -vS 'git push origin main'" "env -i A=1 -S 'git push origin main'" \
+  'env -S git\ push\ origin\ main' 'bash -c git\ push\ origin\ main'; do
+  expect_deny "$MAINR" "$c" 'main/master'
+done
+for c in 'eval git\ push\ origin\ main' 'env -S"git push origin main"' "env -S'git push origin main'" "env --split-string='git push origin main'"; do
+  expect_deny "$MAINR" "$c" 'git push'
+done
+expect_deny "$FEATR" "env -S 'GIT_DIR=$MAINR/.git git push origin HEAD'" 'GIT_DIR'
+expect_deny "$FEATR" "env -S 'git push origin feat'" 'own command'
+# 同一份 spec「字串裡沒有 push 或不是命令字串時不擋」
+for c in "env -S 'echo hi'" 'env FOO=1 git push origin feat' "env FOO='a b' git push origin feat" 'bash -c ls\ a\ b'; do
+  expect_allow "$FEATR" "$c"
+done
+
+# 同一份 spec「背景執行的 push 或 commit 擋下」：放背景的部分跟其他段同時跑，檢查讀到的分支與暫存區可能已經變了
+for c in 'git push origin HEAD & git checkout main' '{ git commit -m x; } & git add -A' '(git commit -m x) & git add -A' \
+  '{ git push origin HEAD; } & git checkout main' '(git push origin HEAD) & git checkout main' 'git push origin HEAD | cat & git checkout main' \
+  'if git commit -m x; then :; fi & git add -A' 'git push origin feat &'; do
+  expect_deny "$FEATR" "$c" 'background'
+done
+# 同一份 spec「沒有放背景的指令照常判斷」
+for c in 'git push origin feat' 'git commit -m x && echo done' 'git push origin feat 2>&1' 'git push origin feat &> /dev/null' \
+  'git push origin feat |& cat' 'git commit -m "a & b"' 'npm start & echo hi' 'git push origin feat 2>&1 | tail -1' 'git push origin feat # a & b'; do
+  expect_allow "$FEATR" "$c"
+done
 echo "guard-git-env ok"
