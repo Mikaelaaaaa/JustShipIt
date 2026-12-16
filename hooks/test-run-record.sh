@@ -9,16 +9,16 @@ cmd="$(hook_cmd)"
 printf '%s' "$cmd" | grep -qE 'vitest|pnpm[[:space:]]+test|tests/run\.sh|pytest' || exit 0
 d="$(card_dir)"
 [ -n "$d" ] || exit 0
-ev="$(hook_event)"
+ev="$(hook_event)"; failed=""
 case "$ev" in
   PostToolUse) out="$(jqr '.tool_response.stdout')"$'\n'"$(jqr '.tool_response.stderr')" ;;
   PostToolUseFailure)
-    out="$(jqr '.error')"
+    out="$(jqr '.error')"; failed=--failed
     if [[ "${out%%$'\n'*}" =~ ^Exit\ code\ [0-9]+$ ]]; then out="${out#*$'\n'}"; fi ;;
   *) exit 0 ;;
 esac
 rc=0
-err="$(printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook --card "$(card_slug)" --repo "$(hook_cwd)" --cmd "$cmd" 2>&1 >/dev/null)" || rc=$?
+err="$(printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook ${failed:+"$failed"} --card "$(card_slug)" --repo "$(hook_cwd)" --cmd "$cmd" 2>&1 >/dev/null)" || rc=$?
 # 退出 3 是不是測試指令或認不得輸出，本來就不寫；其他失敗要讓 agent 知道這次沒有紀錄
 if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
   ctx "$ev" "opsx 測試紀錄沒寫進去（退出 ${rc}）：${err}。這次測試不算數，修好後重跑同一條測試指令。"

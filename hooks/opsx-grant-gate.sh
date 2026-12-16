@@ -260,20 +260,32 @@ is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo
   return 1
 }
 is_ci_path() { # <路徑>：Edit／Write 與 Bash 寫檔共用；APFS 預設不分大小寫。deploy.gitlab-ci.yml 這種被引入的設定檔也算
-  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *.gitlab-ci.yml|.github/workflows/*|*/.github/workflows/*) return 0 ;; esac
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *.gitlab-ci.yml|.github/workflows|*/.github/workflows|.github/workflows/*|*/.github/workflows/*) return 0 ;; esac
   return 1
 }
 
 RE_CI_PATH='\.gitlab-ci\.yml|\.github/workflows'
-# 唯讀、不寫檔的命令字；提到 CI 路徑的段只有這些（與下面的 git 唯讀子命令）放行
-RE_CI_READERS='^(cat|head|tail|less|more|grep|egrep|fgrep|rg|awk|sed|ls|wc|diff|file|stat|jq|yq)$'
+# 唯讀、不寫檔的命令字；提到 CI 路徑的段只有這些（與下面的 git 唯讀子命令）放行。awk、sed 另外要過 ci_filter_check
+RE_CI_READERS='^(cat|head|tail|more|grep|egrep|fgrep|rg|awk|sed|ls|wc|diff|file|stat|jq|yq)$'
 RE_CI_GIT_READ='^[[:space:]]*git[[:space:]]+(log|show|diff|ls-files|status|blame|grep)([[:space:]]|$)'
-# 提到 CI 路徑的每一段：寫檔目標是 CI 檔、搬走 CI 檔、命令不在唯讀清單、CI 路徑藏在骨架讀不到的引號裡，
+# git 唯讀子命令裡會寫檔或跑程式的選項：--output（長選項可以縮成前綴）、git grep 的 -O 與 --open-files-in-pager
+RE_CI_GIT_WRITE='[[:space:]](--ou[a-z-]*|--op[a-z-]*|-O[^[:space:]]*)([=[:space:]]|$)'
+ci_mentions() { printf '%s' "$1" | grep -oiE "$RE_CI_PATH" | wc -l | tr -d ' ' || true; }
+# 碰 CI 檔的 awk、sed：腳本在引號裡，骨架看不到，所以從原文讀。每個都要認得出是純讀；原文找不齊（bash -c 裡的、"$(…)" 裡的）也擋
+ci_filter_check() { # <骨架裡碰 CI 檔的 awk、sed 段數>
+  local found
+  [ "$1" -gt 0 ] || return 0
+  found="$(printf '%s' "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" filters 2>/dev/null | grep -iE "$RE_CI_PATH")" || found=""
+  if [ "$(printf '%s' "$found" | grep -c '^read')" -lt "$1" ] || printf '%s' "$found" | grep -q '^unsafe'; then
+    level3 "改 CI / secrets（awk 或 sed 的腳本會寫檔、會跑程式，或讀不出來；只是要讀就用 cat 或 grep）"
+  fi
+}
+# 提到 CI 路徑的每一段：寫檔目標是 CI 檔、搬走 CI 檔、命令不在唯讀清單或帶了寫檔的寫法、CI 路徑藏在骨架讀不到的引號裡，
 # 或 CI 檔名經管線餵給 xargs、sh 這類程式，就是第三級
 ci_write_check() {
-  local sk_ci seg out kind t fed
+  local sk_ci seg out kind t fed filters=0
   sk_ci="$(cmd_skeleton "$cmd")"
-  printf '%s' "$sk_ci" | grep -qiE "$RE_CI_PATH" || level3 "改 CI / secrets（CI 路徑在讀不出來的引號裡，分不出是不是寫 CI）"
+  [ "$(ci_mentions "$sk_ci")" -ge "$(ci_mentions "$l3")" ] || level3 "改 CI / secrets（CI 路徑在讀不出來的引號裡，分不出是不是寫 CI）"
   fed="$(printf '%s' "$sk_ci" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" piped)" || level3 "改 CI / secrets（讀不懂提到 CI 檔的管線）"
   printf '%s' "$fed" | grep -qiE "$RE_CI_PATH" && level3 "改 CI / secrets（CI 檔經管線交給 xargs、sh 這類程式執行）"
   while IFS= read -r seg; do
@@ -290,11 +302,15 @@ ci_write_check() {
       printf '%s' "$seg" | grep -qE '(^|[[:space:]/])mv[[:space:]]' && level3 "改 CI / secrets（mv 搬動 CI 檔）"
       continue
     fi
+    case "$kind" in awk|sed) filters=$((filters + 1)) ;; esac
     [[ $kind =~ $RE_CI_READERS ]] && continue
-    printf '%s' "$seg" | grep -qE "$RE_CI_GIT_READ" && continue
+    if printf '%s' "$seg" | grep -qE "$RE_CI_GIT_READ"; then
+      printf '%s' "$seg" | grep -qE "$RE_CI_GIT_WRITE" && level3 "改 CI / secrets（git 的選項會寫檔或跑程式）"
+      continue
+    fi
     level3 "改 CI / secrets（${kind:-?} 碰 CI 檔）"
   done < <(printf '%s' "$sk_ci" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)
-  return 0
+  ci_filter_check "$filters"
 }
 
 # Bash 指令的寫檔目標（cmdsegments.py writes）套用 Edit / Write 同一套 env 與 test-path 判斷。

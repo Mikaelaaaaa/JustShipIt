@@ -58,11 +58,39 @@ echo $(ls .gitlab-ci.yml | xargs rm)
 echo $(ls .gitlab-ci.yml) | xargs rm
 echo x > deploy.gitlab-ci.yml
 sed -i s/a/b/ ci/deploy.gitlab-ci.yml
+cat .gitlab-ci.yml; python3 -c "open('.gitlab-ci.yml', 'w').write('x')"
+ls .github/workflows && ruby -e 'File.write(".github/workflows/x.yml", "a b")'
+cp /tmp/x.yml .github/workflows
+cp -r /tmp/flows/. ./.github/workflows
+mv /tmp/x.yml .github/workflows
+cp -t .github/workflows /tmp/x.yml
+cp -vt .github/workflows /tmp/x.yml
+cp --target-directory=.github/workflows /tmp/x.yml
+cp --target-directory .github/workflows /tmp/x.yml
+git diff --output=.gitlab-ci.yml HEAD~1
+git log -p --output .github/workflows/ci.yml
+git show HEAD --outpu=.gitlab-ci.yml
+git grep -Orm stages .gitlab-ci.yml
+awk '{print "x" > FILENAME}' .gitlab-ci.yml
+awk '{ print $1 | "tee x" }' .gitlab-ci.yml
+awk '{system("rm " FILENAME)}' .gitlab-ci.yml
+awk -v c=sh '{print ";" | c}' .gitlab-ci.yml
+awk -v f=system '{@f("rm x")}' .gitlab-ci.yml
+awk -f edit.awk .gitlab-ci.yml
+sed s/a/b/w.gitlab-ci.yml /tmp/x
+sed -n w.gitlab-ci.yml /tmp/x
+sed 's/a/b/e' .gitlab-ci.yml
+sed -n -e 1p -e 'w out' .gitlab-ci.yml
+sed -f edit.sed .gitlab-ci.yml
+bash -c "awk '{print \"x\" > FILENAME}' .gitlab-ci.yml"
 EOF
 [ -z "$missed" ] || fail "這些要判改 CI：$missed"
 
 # 長得像、但只是讀：不擋
-for c in "sed -n --expression=/ring3/p .gitlab-ci.yml" 'yq .stages .gitlab-ci.yml' "awk '{print}' .gitlab-ci.yml" 'cat .gitlab-ci.yml | grep sh' 'cat .gitlab-ci.yml | sort | head -5' 'cat .gitlab-ci.yml; ls docs | xargs wc -l' 'cat deploy.gitlab-ci.yml'; do
+for c in "sed -n --expression=/ring3/p .gitlab-ci.yml" 'yq .stages .gitlab-ci.yml' "awk '{print}' .gitlab-ci.yml" 'cat .gitlab-ci.yml | grep sh' 'cat .gitlab-ci.yml | sort | head -5' 'cat .gitlab-ci.yml; ls docs | xargs wc -l' 'cat deploy.gitlab-ci.yml' \
+  "sed -n '1,40p' .gitlab-ci.yml" "sed -n '/^stages:/,/^build:/p' .gitlab-ci.yml 2>/dev/null" "sed -e 's/#.*//' -e '/^ *\$/d' .gitlab-ci.yml | head" 'sed -n 1,5p < .gitlab-ci.yml' "sed '10q;d' .gitlab-ci.yml" \
+  "awk '{print \$1, \$2}' .gitlab-ci.yml" "awk -F'|' 'NR==3 || /build|test/ {print \$1}' .gitlab-ci.yml 2>/dev/null | sort" "awk -v n=3 'NR<n' .gitlab-ci.yml" \
+  'git diff HEAD~1 --stat -- .gitlab-ci.yml' 'cp .github/workflows/ci.yml /tmp/out' "cat .gitlab-ci.yml && echo 'a b'"; do
   out="$(gg "$c")"
   ! reason "$out" | grep -qF '改 CI' || fail "讀 CI 檔不該判改 CI（${c}）: $(reason "$out")"
 done

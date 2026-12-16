@@ -1,8 +1,8 @@
 """測試執行紀錄的唯一讀寫與判定口：解析測試輸出、算工作樹指紋、寫受保護位置、判定每個檔。specs/test-run-record/spec.md。
 
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
-    $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at>
-        輸出從 stdin；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令可以是空字串。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
+    $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
+        輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令可以是空字串。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
@@ -183,6 +183,8 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
     if totals is None:
         return None
     files = {}
+    if any("::" in a for a in args):
+        return files, totals    # 只挑檔裡的幾個案例跑，不代表整個檔
     # 檔名一行太長時 pytest 會換行、重印檔名，所以同一個檔可能出現好幾行，加總
     for line in output.splitlines():
         m = PYTEST_FILE.match(line)
@@ -199,7 +201,7 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             c["skipped"] += int(m.group(1)) if m else 0
         return files, totals
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
-    paths = {p for p in (a.split("::", 1)[0] for a in args) if os.path.exists(os.path.join(cwd, p))}
+    paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
     return files, totals
@@ -303,7 +305,7 @@ def gate(main_top: str, cwd: str, card: str, gates_md: str) -> int:
     return 0
 
 
-def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, gate_id: str, opened_at: str, output: str) -> int:
+def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, gate_id: str, opened_at: str, outcome: str, output: str) -> int:
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
     if source == "answer" and not cmd:
@@ -331,7 +333,10 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("開 gate 之後內容變了，貼回的輸出測的不是現在的內容，要在現在的內容上重跑" if was else
                   "沒有記到開 gate 時的內容，不知道貼回的輸出測的是不是現在的內容，要重開 gate 再跑一次", file=sys.stderr)
             return NOT_SAME_CONTENT
-    runs = append_record(store_path(main_top, card), {"at": now_iso(), "source": source, "cmd": cmd, "fingerprint": fp, "files": files, "totals": totals})
+    rec = {"at": now_iso(), "source": source, "cmd": cmd, "fingerprint": fp, "files": files, "totals": totals}
+    if outcome == "failed":
+        rec["run_failed"] = True
+    runs = append_record(store_path(main_top, card), rec)
     safefile.write_atomic(os.path.join(card_dir, "test-runs.json"), json.dumps({"card": card, "runs": runs}, ensure_ascii=False, indent=1) + "\n")
     return 0
 
@@ -366,6 +371,8 @@ def judge(records: list, fp: str, f: str) -> tuple:
         reasons.append("skipped %d" % c["skipped"])
     if not reasons and c["passed"] < 1:
         reasons.append("0 cases")
+    if not reasons and rec.get("run_failed"):
+        reasons.append("整次執行以失敗結束")    # 案例以外的錯誤，或同一次跑的別的檔紅了
     if reasons:
         return "red", ", ".join(reasons)
     return "green", "passed %d" % c["passed"]
@@ -382,15 +389,15 @@ def verdict(main_top: str, cwd: str, card: str, files: list) -> int:
     return 0 if all_green else 1
 
 
-USAGE = ("usage: testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at>（輸出從 stdin）"
+USAGE = ("usage: testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>（輸出從 stdin）"
          " · gate <主 repo 根> <cwd> <卡> <gates.md>"
          " · verdict <主 repo 根> <cwd> <卡> [<檔>…] · fingerprint <cwd>")
 
 
 def main(argv: list) -> int:
     verb = argv[1] if len(argv) > 1 else ""
-    if verb == "add" and len(argv) == 10:
-        return add(*argv[2:10], sys.stdin.buffer.read().decode("utf-8"))
+    if verb == "add" and len(argv) == 11:
+        return add(*argv[2:11], sys.stdin.buffer.read().decode("utf-8"))
     if verb == "gate" and len(argv) == 6:
         return gate(*argv[2:6])
     if verb == "verdict" and len(argv) >= 5:

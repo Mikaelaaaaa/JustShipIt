@@ -3,12 +3,13 @@
     cmdsegments.py split    stdin 一條骨架，每一段印一行。段以 &&、||、;、|、&、換行與子 shell 括號分隔；
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
-    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數，sed -i 改寫的檔，
+    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數與 -t 的資料夾，git mv 的最後一個參數，sed -i 改寫的檔，
                             yq -i 與 awk -i inplace 的每個非選項參數（分不出哪個是運算式，都算候選）；
                             命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。tee、cp、mv 的第一個全字的 --
                             （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv、sed -i、yq -i、awk -i inplace 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py piped    stdin 一條骨架，每個從管線吃輸入去執行的程式（xargs、parallel、sh、bash 等）印一行它前面的上游段。
+    cmdsegments.py filters  stdin 指令原文，每個 awk、sed 指令印一行：read 或 unsafe、TAB、它的字。unsafe 是腳本會寫檔、會跑程式，或認不得。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
                             --git-dir、生效的 git 環境變數（逗號分隔）、會不會從 work tree 收改動（commit 帶 -a、路徑等印 1，其餘空字串）、
@@ -44,7 +45,7 @@
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec、refspec 的目的地。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
-shortcut: 只認 >、>>、tee、cp、mv、git mv、sed -i 的目的地；install、ln、rsync、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
+shortcut: 只認 >、>>、tee、cp、mv、git mv、sed -i 的目的地；install、ln、rsync 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
 """
 from __future__ import annotations
 
@@ -73,6 +74,19 @@ SED_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place(=.*)?")
 SED_SCRIPT_FLAG = re.compile(r"(?:-[nErsuz]*[ef]|--(?:e[a-z]*|fi[a-z]*)(?==|$))=?(?P<value>.*)")
 YQ_IN_PLACE = re.compile(r"-[A-Za-z]*i[A-Za-z]*|--in-?place(=.*)?")
 AWK_IN_PLACE = re.compile(r"(-i|--include=)?inplace(\.awk)?")
+SED_SCRIPT_FILE = re.compile(r"-[nErsuz]*f|--fi")
+SED_ADDRESS = r"(?:\d+(?:~\d+)?|\$|[+~]\d+|/(?:\\.|[^/\\\n])*/I?)"
+SED_COMMAND = (r"(?:%s(?:,%s)?\s*)?(?:!\s*)?(?:[pPdDnNgGhHxl={}]|[qQ]\d*|s(?P<d>[^\w\s\\])(?:\\.|(?!(?P=d))[^\\])*(?P=d)(?:\\.|(?!(?P=d))[^\\])*(?P=d)[gpIiMm0-9]*)"
+               % (SED_ADDRESS, SED_ADDRESS))
+# 每個命令後面接 ; 、換行、} 或結尾；{ 後面可以直接接下一個命令
+SED_READS = re.compile(r"(?:[\s;]*%s(?:(?=[\s;}]|$)|(?<=\{)))*[\s;]*" % SED_COMMAND)
+AWK_SEPARATOR = re.compile(r"-F")
+AWK_SAFE_FLAG = re.compile(r"-v|--$")
+# print 後面任何單獨的 | 都算接到別的程式（|| 不算）；@ 是 gawk 的間接呼叫與 @load
+AWK_WRITES = re.compile(r">|@|\bsystem\s*\(|\|\s*(?:\"|&|getline)|\bprint[\s\S]*?(?<!\|)\|(?!\|)")
+FILTER_OPERATOR = re.compile(r"[();<>|&\n]+")
+# cp、mv 把目的資料夾寫在前面：-t 夾、-vt夾、--target-directory=夾（長選項可以縮成前綴）
+TARGET_FLAG = re.compile(r"(?:-[A-Za-su-z]*t|--t[a-z-]*(?==|$))=?(?P<value>.*)")
 # 從標準輸入讀到什麼就執行什麼，或拿它當參數去跑別的程式
 STDIN_EXECUTORS = ("xargs", "parallel", "sh", "bash", "zsh", "dash", "ksh")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
@@ -206,6 +220,16 @@ def positional(tokens: list[str], markers: tuple[str, ...] = ("--",)) -> list[st
     return [t for t in tokens[:end] if not t.startswith("-")] + tokens[end + 1:]
 
 
+def target_dirs(tokens: list[str]) -> list[str]:
+    """cp、mv 用 -t 指定的目的資料夾；值沒黏著就是下一個字。"""
+    found = []
+    for t, after in zip(tokens, tokens[1:] + [""]):
+        m = TARGET_FLAG.fullmatch(t)
+        if m:
+            found.append(m.group("value") or after)
+    return [d for d in found if d]
+
+
 def sed_files(tokens: list[str]) -> list[str]:
     """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。"""
     files, scripted, skip = [], False, False
@@ -226,6 +250,59 @@ def rewrites_in_place(word: str, tokens: list[str]) -> bool:
     if word == "yq":
         return any(YQ_IN_PLACE.fullmatch(t) for t in tokens)
     return word in ("awk", "gawk") and any(AWK_IN_PLACE.fullmatch(t) for t in tokens)
+
+
+def sed_only_reads(args: list[str]) -> bool:
+    """sed 的腳本全由認得的讀取命令組成（p、d、q、=、n、g、h、x、l、s 不帶 w 或 e）。w、e、-f 與認不得的都回 False。"""
+    scripts, rest, want = [], [], False
+    for t in args:
+        m = SED_SCRIPT_FLAG.fullmatch(t)
+        if want:
+            scripts.append(t)
+            want = False
+        elif m and SED_SCRIPT_FILE.match(t):
+            return False
+        elif m and m.group("value"):
+            scripts.append(m.group("value"))
+        elif m:
+            want = True
+        elif not t.startswith("-"):
+            rest.append(t)
+    return all(SED_READS.fullmatch(s) for s in scripts or rest[:1])
+
+
+def awk_only_reads(args: list[str]) -> bool:
+    """awk 的程式沒有輸出到檔、沒有跑別的程式。程式在檔裡（-f）或選項認不得時回 False；比較用的 > 也當成輸出，只會多擋。"""
+    skip = False
+    for t in args:
+        if skip or AWK_SEPARATOR.match(t):
+            skip = t == "-F"
+        elif t.startswith("-") and not AWK_SAFE_FLAG.match(t):
+            return False
+        elif AWK_WRITES.search(t):
+            return False
+    return True
+
+
+def filter_commands(raw: str) -> list[str]:
+    """原文（不是骨架，腳本在引號裡）的每個 awk、sed 指令一行：read 或 unsafe、TAB、它的字。
+    讀不出引號時 raise ValueError。"""
+    lex = shlex.shlex(raw, posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+    found, words = [], []
+    for token in list(lex) + [";"]:
+        if not FILTER_OPERATOR.fullmatch(token):
+            words.append(token)
+        elif not set(token) & set("();|\n") and set(token) & set("<>"):
+            continue    # 重導向不分段：sed … < 檔 的檔還是這個指令讀的
+        else:
+            words = strip_prefixes(words)
+            name = words[0].rsplit("/", 1)[-1] if words else ""
+            if name in ("awk", "sed"):
+                only_reads = (sed_only_reads if name == "sed" else awk_only_reads)(words[1:])
+                found.append("%s\t%s" % ("read" if only_reads else "unsafe", " ".join(words).replace("\n", " ")))
+            words = []
+    return found
 
 
 def piped_to_exec(text: str) -> list[str]:
@@ -390,7 +467,7 @@ def segment_command(segment: str) -> tuple[str, list[str]]:
         return "writer", targets + positional(tokens[1:])
     if word in ("cp", "mv"):
         args = positional(tokens[1:])
-        return "writer", targets + (args[-1:] if len(args) >= 2 else [])
+        return "writer", targets + target_dirs(tokens[1:]) + (args[-1:] if len(args) >= 2 else [])
     if word == "sed" and any(SED_IN_PLACE.fullmatch(t) for t in tokens[1:]):
         return "writer", targets + sed_files(tokens[1:])
     if rewrites_in_place(word, tokens[1:]):
@@ -890,10 +967,12 @@ def main(mode: str, text: str, args: list[str]) -> int:
         lines = [kind] + targets
     elif mode == "piped":
         lines = piped_to_exec(text)
+    elif mode == "filters":
+        lines = filter_commands(text)
     elif mode == "pushargs":
         lines = push_args(text.strip(), args[0] if args else "")
     else:
-        print("cmdsegments: 不認得的模式 %r（split、writes、segment、piped、gitdirs 或 pushargs）" % mode, file=sys.stderr)
+        print("cmdsegments: 不認得的模式 %r（split、writes、segment、piped、filters、gitdirs 或 pushargs）" % mode, file=sys.stderr)
         return 2
     for line in lines:
         print(line)
@@ -902,6 +981,6 @@ def main(mode: str, text: str, args: list[str]) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("用法：cmdsegments.py split|writes|segment|piped|pushargs|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+        print("用法：cmdsegments.py split|writes|segment|piped|filters|pushargs|gitdirs <cwd>（stdin 一條指令骨架或一段指令，filters 是原文）", file=sys.stderr)
         sys.exit(2)
     sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))

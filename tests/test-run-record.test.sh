@@ -269,6 +269,22 @@ expect "-q 兩個檔" tests/test_a.py "missing 沒有跑在目前內容上的紀
 expect "-q 兩個檔" tests/test_b.py "missing 沒有跑在目前內容上的紀錄"
 add_r 'pytest -q tests/test_a.py tests' "$FX/q4.txt"; expect "-q 一個檔加一個資料夾" tests/test_a.py "missing 沒有跑在目前內容上的紀錄"
 add_r 'pytest -q tests/test_a.py' "$FX/q4.txt"; expect "-q 單檔" tests/test_a.py "green passed 4"
+# pytest 只挑檔裡的一個案例跑：不代表整個檔，有沒有每檔一行都不寫
+printf 'def test_c():\n    pass\n' > "$R/tests/test_c.py"
+add_r 'pytest -q tests/test_c.py::test_c' "$FX/q4.txt"; expect "-q 加 ::" tests/test_c.py "missing 沒有跑在目前內容上的紀錄"
+printf 'tests/test_c.py ..                 [100%%]\n\n======= 2 passed in 0.02s =======\n' > "$FX/node.txt"
+add_r 'pytest tests/test_c.py::test_c' "$FX/node.txt"; expect "每檔一行加 ::" tests/test_c.py "missing 沒有跑在目前內容上的紀錄"
+add_r 'pytest tests/test_c.py' "$FX/node.txt"; expect "整個檔" tests/test_c.py "green passed 2"
+# 案例都通過、但整次執行以失敗結束（案例以外的錯誤）：這次的檔都不算綠，重跑成功才綠
+git -C "$R" checkout -q feat/demo-card/mikaela
+mkdir -p "$R/openspec/changes/demo-card"
+failed_run() { verdict demo-card --repo "$R" a.test.ts | cut -f2,3 | tr '\t' ' '; }
+hook "$R" PostToolUseFailure 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+got="$(failed_run)" || true
+[ "$got" = "red 整次執行以失敗結束" ] || missed="$missed"$'\n'"  整次失敗要紅，拿到「${got}」"
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+got="$(failed_run)" || true
+[ "$got" = "green passed 3" ] || missed="$missed"$'\n'"  重跑成功要綠，拿到「${got}」"
 # tests/run.sh：測試檔以 77 退出是跳過，不算通過也不算失敗
 cp "$OPSX_ROOT/tests/run.sh" "$FX/runner/tests/run.sh"
 printf 'echo "no database"; exit 77\n' > "$FX/runner/tests/skipped.test.sh"

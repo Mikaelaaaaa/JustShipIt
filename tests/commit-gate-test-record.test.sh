@@ -157,6 +157,31 @@ tests/a.test.sh|tests/|tests/
 src/a.sh||src/a.sh
 EOF
 
+# ---------- 測試檔名後面用空格接說明：那個檔不會被查到，擋下要求改寫 ----------
+while IFS='|' read -r tests related; do
+  reset; rec demo-card PASS a
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n  - 相關：%s\n' "$tests" "$related" > "$C/tasks.md"
+  out="$(cg "git commit -m 'feat: a'")"
+  assert_eq "$(decision "$out")" deny "帶說明的測試檔要擋：${tests}｜${related}"
+  has "$out" "tests/b.test.sh 新案例" || fail "要點名那一項：$(reason "$out")"
+  has "$out" "單獨" || fail "要說寫成單獨的路徑：$(reason "$out")"
+done <<'EOF'
+tests/a.test.sh；tests/b.test.sh 新案例|
+tests/a.test.sh|tests/b.test.sh 新案例
+EOF
+
+# ---------- 「測試：無」要有原因 ----------
+for body in '無' '無 · ' '無。' '無（）'; do
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$body" > "$C/tasks.md"
+  out="$(cg "git commit -m 'docs: a'")"
+  assert_eq "$(decision "$out")" deny "沒寫原因要擋：「${body}」"
+  has "$out" "沒寫原因" || fail "要說沒寫原因：$(reason "$out")"
+done
+for body in '無 · 純文件' '無（純文件）' '無，純文件'; do
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$body" > "$C/tasks.md"
+  out="$(cg "git commit -m 'docs: a'")"; assert_eq "$(decision "$out")" allow "有原因要放行：「${body}」$(reason "$out")"
+done
+
 # ---------- 沒有勾的卡照舊擋 ----------
 printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"
 out="$(cg "git commit -m 'feat: a'")"
