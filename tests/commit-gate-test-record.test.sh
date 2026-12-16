@@ -102,19 +102,19 @@ out="$(cg "git commit -m 'feat: a'")"; assert_eq "$(decision "$out")" allow "相
 
 # ---------- 分隔符與註記：全形、半形、括號註記、反引號都拆得開；指令不算檔 ----------
 reset
-printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：`tests/a.test.sh`（ring0；附註）；tests/b.test.sh、tests/c.test.sh，tests/d.test.sh; tests/e.test.sh (note, x/y), src/f_test.go；pnpm --filter @agentory/db exec tsc --noEmit\n  - 相關：test_g.py\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：`tests/a.test.sh`（ring0；附註）；tests/b.test.sh、tests/c.test.sh，tests/d.test.sh; tests/e.test.sh (note, x/y), src/f_test.go；pnpm --filter @acme/db exec tsc --noEmit\n  - 相關：test_g.py\n' > "$C/tasks.md"
 out="$(cg "git commit -m 'feat: a'")"
 assert_eq "$(decision "$out")" deny "全部沒紀錄要擋"
 for f in tests/a.test.sh tests/b.test.sh tests/c.test.sh tests/d.test.sh tests/e.test.sh src/f_test.go test_g.py; do
   has "$out" "${f}：missing" || fail "要拆出 ${f}：$(reason "$out")"
 done
-for bad in ring0 附註 note x/y @agentory/db tsc; do
+for bad in ring0 附註 note x/y @acme/db tsc; do
   ! has "$out" "${bad}：" || fail "$bad 不是檔：$(reason "$out")"
 done
 has "$out" "pytest test_g.py" || fail "py 測試給 pytest：$(reason "$out")"
 
 # ---------- 「測試：」不是「無」卻讀不出檔，擋下 ----------
-printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：`pnpm --filter @agentory/db exec tsc --noEmit`（本 pane 被拒）\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：`pnpm --filter @acme/db exec tsc --noEmit`（本 pane 被拒）\n' > "$C/tasks.md"
 out="$(cg "git commit -m 'feat: a'")"
 assert_eq "$(decision "$out")" deny "測試行沒有檔要擋"
 has "$out" "測試：無 · <原因>" || fail "要說明改寫成 測試：無 · <原因>：$(reason "$out")"
