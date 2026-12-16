@@ -274,6 +274,30 @@ assert_eq "$(decide '{"question": "照這個拆法建殼？", "recommended": "�
 assert_eq "$(decide '{"question": "下一步？", "recommended": "重試 merge"}')" "('coordinator', 'judge')" "沒有 MR 語境的 merge 交協調者判斷"
 assert_eq "$(decide '{"question": "兩張卡要不要合併？", "recommended": "合併卡片"}')" "('coordinator', 'judge')" "卡片合併交協調者判斷"
 assert_eq "$(decide '{"question": "衝突怎麼處理？", "recommended": "git merge origin/main 再解衝突"}')" "('coordinator', 'judge')" "分支合併交協調者判斷"
+# 把 main 併進本分支的決定題交協調者判斷（gaterule-merge-main-not-mr，Scenario Outline，正例）
+assert_eq "$(decide '{"question": "gitlab/main 又前進到 e9f951186a，本分支再併會有 17 個檔衝突，其中 main 自己新加了同號的 0434、0435 migration。要在本卡解嗎？我已 `git merge --abort`，工作樹乾淨，沒有推。", "recommended": "1。理由：與上一輪相同（同一張卡範圍內的合併衝突）；撞號必須在進 main 前解，晚了帳本會漂移"}')" "('coordinator', 'judge')" "併 main：r3-merge-main-round3 原題"
+assert_eq "$(decide '{"question": "衝突怎麼處理？", "recommended": "git merge upstream/master 再解衝突"}')" "('coordinator', 'judge')" "併 main：upstream/master"
+assert_eq "$(decide '{"question": "下一步？", "recommended": "把 main 合併進分支後重跑"}')" "('coordinator', 'judge')" "併 main：把 main 合併進"
+assert_eq "$(decide '{"question": "MR !2917 落後 main，要 merge gitlab/main 再解衝突嗎", "recommended": "要，git merge gitlab/main"}')" "('coordinator', 'judge')" "併 main 邊界：有 MR 錨點但合併字只在同步片段"
+assert_eq "$(decide '{"question": "main 衝突解完了，下一步？", "recommended": "git merge --continue"}')" "('coordinator', 'judge')" "併 main 邊界：--continue 配 main 錨點"
+assert_eq "$(decide '{"question": "Merge conflicts on main, resolve here?", "recommended": "yes"}')" "('coordinator', 'judge')" "併 main 邊界：英文、大小寫不分"
+assert_eq "$(decide '{"question": "下一步？", "recommended": "git merge --no-ff gitlab/main"}')" "('coordinator', 'judge')" "併 main 邊界：帶旗標"
+# 剝掉同步片段後仍在講 MR 合併的題照舊交人（Scenario Outline，反例）
+assert_eq "$(decide '{"question": "解完衝突後要合併 MR 嗎", "recommended": "合併 MR"}')" "('human', 'merge')" "剝完仍是 MR 合併：合併 MR"
+assert_eq "$(decide '{"question": "main 綠了，merge 嗎", "recommended": "merge"}')" "('human', 'merge')" "剝完仍是 MR 合併：單獨 main 仍是錨點"
+assert_eq "$(decide '{"question": "合併衝突解完了，可以合併了嗎？", "recommended": "可以"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：合併字加授權字"
+assert_eq "$(decide '{"question": "merge conflict 解完，Ready to merge?", "recommended": "yes"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：Ready to merge"
+assert_eq "$(decide '{"question": "解完衝突要 merge 嗎（PR !12）", "recommended": "要"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：merge 嗎配 !12"
+assert_eq "$(decide '{"question": "下一步？", "recommended": "解完合併衝突後合進 main"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：合進 main 比整段"
+# 光寫的 merge main／merge master 不剝：常是「把 MR 合進 main」
+assert_eq "$(decide '{"question": "push 前要先 merge main 嗎", "recommended": "要"}')" "('human', 'merge')" "光寫 merge main 不剝：push 前 merge main"
+assert_eq "$(decide '{"question": "MR !2917 CI 綠了，下一步？", "recommended": "merge main"}')" "('human', 'merge')" "光寫 merge main 不剝：MR 綠了"
+assert_eq "$(decide '{"question": "PR 綠了，下一步？", "recommended": "merge master"}')" "('human', 'merge')" "光寫 merge master 不剝"
+assert_eq "$(decide '{"question": "OK to merge main?", "recommended": "yes"}')" "('human', 'merge')" "光寫 merge main 不剝：英文"
+assert_eq "$(decide '{"question": "下一步？", "recommended": "merge main-fix MR !5"}')" "('human', 'merge')" "光寫 merge main-fix 不剝"
+# 授權題問 merge main 是一般授權（正例）；代跑題含 merge main 仍交人（反例）
+assert_eq "$(decide '{"type": "等待授權", "action": "push", "question": "push 前要先 merge gitlab/main 嗎"}')" "('human', 'approval')" "授權題問 merge main 是一般授權"
+assert_eq "$(decide '{"needs": "run", "by": "coordinator", "recommended": "git merge origin/main"}')" "('human', 'run')" "代跑題含 merge main 仍交人"
 # 要人動手只看建議與題目，沒建議時選項裡的字不算（Scenario Outline，正例＋反例）；結果不依 repo 而不同
 assert_eq "$(decide '{"question": "要不要寫 log", "options": ["加記錄", "不加"]}')" "('human', 'no-rec')" "選項含「錄」不算要人動手"
 assert_eq "$(decide '{"question": "選哪個", "options": ["照你說的", "B"]}')" "('human', 'no-rec')" "選項含「你」不算要人動手"
