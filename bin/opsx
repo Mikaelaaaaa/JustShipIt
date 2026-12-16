@@ -39,17 +39,22 @@ opsx <command> [args]
   reap [--pane <id>] [--dry]           關孤兒 pane：卡已歸檔 / 已拆 / stopped / 放掉，agent 是 idle，pane 上沒有活卡（coordinate 每輪跑；看板「關閉」）
   collect [--root ~/code] [--state …]  看板的資料：掃 repo 的卡 + 全域狀態 + herdr / glab，印一份 JSON（不寫檔）
   answer <slug> --gate <id> [--grant this|card|repo] <text…>   回 gate：gates.md answered、授權落檔、decisions、herdr agent prompt
-  new --name <卡名> [--repo <path>] -- <一句話>   ＋新增收件卡（source: me），卡名就是 slug；不給 repo 就進 <state>/unfiled/ 待分類，印 slug
+  new --name <卡名> [--repo <path>] -- <一句話>   ＋新增收件卡（source: me），卡名就是 slug；不給 repo 就進 <state>/unfiled/ 待分類，印 slug；提到同一個檔案的未開發卡列在新卡的 ## 候選，不自動併
+  new <一句話> [--standalone <理由>] [--type … --evidence … --kind-of-work … --impact …]   agent 開卡：寫回自己的卡（派工指示；有 tasks.md 再加一個 task），印自己的 slug；--standalone 才另開一張
+  candidates <slug> [--repo]           唯讀：explore.md 的 ## 會改的檔案 跟別張沒做完的卡共用的檔案，一張卡一行，附兩邊要改的函式；開發中的標「改成依賴它」
+  spec-paths <slug> [--repo]           唯讀：inbox.md 的 spec: 展開成要讀的規格檔，一行一個絕對路徑，每份文件取最新的版本；讀不到退出 1、stderr 印路徑
   file <slug> --repo <path>            待分類搬進 repo：unfiled/<slug>.md 原樣變成殼的 inbox.md
   drop <slug> [--repo <path>] -- <理由>  捨棄：歸檔並標 outcome: declined；不給 repo 就把待分類移到 unfiled/dropped/
   split-out [--repo <path>] <目標> <id>   把目標 inbox.md 裡 id 那段 ## 併入 拆回獨立的殼、刪掉那段，印新 slug
   backfill [--repo <path>] [--write]   不在 workplan 的卡照建卡的規則補掛：預設只印預覽（repo、卡、動作、原因），--write 才寫；不給 repo 掃全部
-  merge-card <來源> --into <目標> --repo <path>   併進：捨棄來源（理由「併入 <repo>/<目標>」），目標 ## 證據 追加一行來源 id 與連結
+  merge-card <來源> --into <目標> --repo <path> [--folded] [--in-progress]   併進：來源變成目標的一段 ## 併入，task 接成目標的新一段，依賴來源的改依賴目標，來源歸檔並標 outcome: merged-into；來源的 explore／grill／design 先整理進目標才帶 --folded，使用者說要併開發中的卡才帶 --in-progress
   dedup <slug>… --repo <path>          判過重複的收件匣卡蓋 dedup_checked 記號（只是紀錄，coordinate 補卡不看它）；有一張不合格就一張都不寫
   dedup --candidates --repo <path>     列出沒記號的收件匣卡（P0、P1、P2 都算）：<slug><TAB><提到同一個檔案的其他收件匣卡，逗號分隔>
   sync [--source gitlab|github|debt|obsidian]   撈 sources.toml 的 issue、shortcut: 註解與 obsidian 收件夾進收件匣，去重；每次在 <state>/sync.log 記一行
   mr <card dir> [--refresh]            印卡的 MR 狀態（mr_json）；--refresh 跳過快取重抓並寫快取（collect 的背景重抓用）
   mr-update <slug> [--repo] [--title]  用卡的 mr.md 換掉 MR 描述並讀回比對；report.md 沒有 MR 網址時用 --title 從目前分支開一張到 main（不碰 auto-merge）
+  approve <slug> [--repo] [--auto-merge|--no-auto-merge] [--show]   使用者審過 MR：report.md 記審過的版本、記要不要自動合併，卡從下一站繼續（沒有 pane 就重新起）；卡的 agent 不能跑；--show 只印現在的核准
+  post-review <slug> [--repo]          唯讀：列出使用者審過之後可能改了行為的檔，一行一個；main 帶進來的、測試檔、產生檔（.gitattributes 標的、openspec/config.yaml 的 generated:）、只改編號的 migration 不列
   merge <slug> [--repo]                核准合併：重驗五條件、dispatch.json 寫一次性核准、叫 agent /opsx-workflow:babysit merge（不自己 glab mr merge）
   priority <slug> [--set P0|P1|P2 --reason <理由>] [--repo]   印卡的等級與理由（依事實算）；--set 由使用者覆寫，記 decisions.tsv
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 已指派 已停止 已合併 同步 驗證）

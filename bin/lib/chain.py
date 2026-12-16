@@ -102,10 +102,26 @@ def is_archived(top: str, name: str) -> bool:
 
 
 def archived_declined(top: str, name: str) -> bool:
-    """最新一份同名歸檔是被捨棄的（opsx drop、opsx merge-card 會在 .openspec.yaml 寫 outcome: declined），不是合進 main。
-    名字被捨棄過又重做的卡，看最新那份。"""
+    """最新一份同名歸檔是被捨棄的（opsx drop 會在 .openspec.yaml 寫 outcome: declined），不是合進 main。"""
+    return bool(re.search(r"^outcome:\s*declined\s*$", _archived_yaml(top, name), re.M))
+
+
+def _archived_yaml(top: str, name: str) -> str:
+    """最新一份同名歸檔的 .openspec.yaml；沒歸檔過是空字串。名字收掉過又重做的卡，看最新那份。"""
     dirs = sorted(glob.glob(os.path.join(top, "openspec", "changes", "archive", "????-??-??-" + glob.escape(name))))
-    return bool(dirs) and bool(re.search(r"^outcome:\s*declined\s*$", priority.read_text(os.path.join(dirs[-1], ".openspec.yaml")), re.M))
+    return priority.read_text(os.path.join(dirs[-1], ".openspec.yaml")) if dirs else ""
+
+
+def followed(top: str, name: str) -> str:
+    """併到別張卡的卡（opsx merge-card 寫 merged_into: <目標>）現在由哪張卡做，目標又併到別張就一路跟到底；沒併過回自己。"""
+    seen = {name}
+    while is_archived(top, name):
+        m = re.search(r"^merged_into:\s*(\S+)\s*$", _archived_yaml(top, name), re.M)
+        if m is None or m.group(1) in seen:
+            break
+        name = m.group(1)
+        seen.add(name)
+    return name
 
 
 def merged_into_main(top: str, prs: list, name: str) -> bool:
@@ -115,7 +131,8 @@ def merged_into_main(top: str, prs: list, name: str) -> bool:
 
 def dep_state(top: str, prs: list, name: str) -> str:
     """依賴（卡名或 PR 名）的狀態：workplan 裡它所屬的 PR 是 merged 回 merged；否則它已歸檔而且不是被捨棄的回 archived；
-    都不是（含 workplan 與 archive 都沒有它：卡名寫錯、還沒進 workplan）回 open。coordinate、collect 與 opsx deps 共用。"""
+    都不是（含 workplan 與 archive 都沒有它：卡名寫錯、還沒進 workplan）回 open。併到別張的卡看那張的狀態（followed）。coordinate、collect 與 opsx deps 共用。"""
+    name = followed(top, name)
     pr = find_pr(prs, name)
     if pr is not None and pr.get("status") == "merged":
         return "merged"
@@ -150,7 +167,7 @@ def cycle_from(top: str, prs: list, features: list, name: str, path: list, done:
         return []
     path.append(name)
     for d in card_deps(prs, features, name):
-        dp = find_pr(prs, d)
+        dp = find_pr(prs, followed(top, d))
         if dp is None or dep_state(top, prs, d) != "open":
             continue
         found = cycle_from(top, prs, features, dp["name"], path, done)
@@ -169,7 +186,7 @@ def open_dep_branches(top: str, prs: list, features: list, slug: str) -> list:
     out, seen = [], set()
     todo = list(card_deps(prs, features, slug))
     while todo:
-        d = todo.pop(0)
+        d = followed(top, todo.pop(0))
         if d in seen or dep_state(top, prs, d) != "open":
             continue
         seen.add(d)

@@ -31,7 +31,13 @@ has 'status: open' "$GATE"; has 'waits-on:' "$GATE"
 has 'D5 check' "$ENDING"
 has 'more than one subsystem' "$ENDING"
 has 'different risk' "$ENDING"
-has 'more than 6 tasks' "$ENDING"
+has 'one section of tasks.md would hold more than 6 tasks, or the card more than 5 sections' "$ENDING"
+! grep -qF 'one shell would hold more than 6 tasks' "$SK" || fail "不再用一個殼超過 6 個 task 當判準（card-size-limits）"
+has 'never triggers ①' "$ENDING"
+# map-once-at-mr specs/card-folding：## 會改的檔案 一行一個路徑，結束前跑 opsx candidates
+has '**會改的檔案**' "$ENDING"
+has 'opsx candidates <slug>' "$ENDING"
+has '改成依賴它' "$ENDING"
 has 'any one' "$ENDING"
 
 # --- Scenario：拆法 gate 段存在 ---
@@ -174,6 +180,13 @@ has 'opsx merge-card <slug> --into <older card> --repo <top>' "$STEPS"
 has 'stop: do not run steps 2 to 9' "$STEPS"
 has 'not the same thing, carry on with step 2' "$STEPS"
 has 'opsx priority <slug> --set' "$STEPS"
+# map-once-at-mr specs/card-folding「同一件事就併」「只是同一個檔案就不併」「決策搬過來不重問」「決策矛盾先問」
+for k in '## 候選' 'the same feature or the same root cause' 'touch the same file or function' 'depends-on' 'changes a database schema or permissions' '"Folding a card"'; do has "$k" "$STEPS"; done
+FOLD="$FX/fold"; section "Folding a card" > "$FOLD"
+[ -s "$FOLD" ] || fail "section missing: Folding a card"
+for k in '已知, 待決 and 不做' 'names the source card' 'new numbers' 'not asked again' 'contradict' '待決' 'before the source is closed' '--folded' '--in-progress' 'only when the user said' 'tell the user'; do has "$k" "$FOLD"; done
+# 建殼帶母卡的規格出處（specs/logic-map 的規格來源）
+[ "$(grep -cF '`spec:`' "$SPLIT")" -ge 2 ] || fail "建子殼與新主卡兩步都要帶母卡的 spec:"
 # D90 延伸：intake 殼與總說明卡不把自己併進別張卡，反過來把較新的那張併進殼
 has '`## 來源` 第一行是 `intake：總說明卡`' "$STEPS"
 has 'opsx merge-card <other card> --into <slug> --repo <top>' "$STEPS"

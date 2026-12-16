@@ -179,6 +179,45 @@ rm .git/hooks/prepare-commit-msg
 [ $rc -ne 0 ] || fail "hook 擋下要失敗: $out"
 cmp -s "$M/tasks.md" "$FX/tasks-before.md" || fail "同名項時要改回剛勾的那一行: $(cat "$M/tasks.md")"
 
+# --- Scenario：commit 已經在 PR 分支上 ---
+cat >> "$R/openspec/workplan.yaml" <<'EOF'
+          - name: s8
+            status: pending
+            depends-on: []
+          - name: s9
+            status: pending
+            depends-on: [s8]
+EOF
+printf -- '- [ ] 1.9 `s8`：加 g.txt\n  - 驗收：x\n  - 測試：x\n- [ ] 1.10 `s9`：加 h.txt（依賴 1.9）\n  - 驗收：x\n  - 測試：x\n' >> "$M/tasks.md"
+printf 'g\n' > g.txt; git add g.txt; git commit -q -m "feat: s8"; S8="$(git rev-parse HEAD)"
+printf 'h\n' > h.txt; git add h.txt; git commit -q -m "feat: s9"; S9="$(git rev-parse HEAD)"
+git checkout -q -b mainline "$base"; printf 'i\n' > i.txt; git add i.txt; git commit -q -m "feat: main only"; MAIN_ONLY="$(git rev-parse HEAD)"
+git checkout -q feat/m/u
+head="$(git rev-parse HEAD)"
+cp "$M/tasks.md" "$FX/tasks-before.md"
+refused() { # <子> <sha> <訊息要含> <說明>
+  out="$(opsx stack m "$1" "$2" 2>&1)"; rc=$?
+  assert_eq "$rc" 2 "$4: $out"
+  echo "$out" | grep -qF -- "$3" || fail "$4，訊息要含「$3」: $out"
+  cmp -s "$M/tasks.md" "$FX/tasks-before.md" || fail "$4，tasks.md 不能動: $(cat "$M/tasks.md")"
+  assert_eq "$(git rev-parse HEAD)" "$head" "$4，HEAD 不變"
+}
+refused s8 "$S8" 'origin/main' "沒有 origin/main 時分不出 commit 是不是 main 的"
+git update-ref refs/remotes/origin/main "$MAIN_ONLY"
+refused s8 "$base" '已經在 origin/main' "main 上的 commit 不算，HEAD 也含它"
+refused s8 "$MAIN_ONLY" '已經在 origin/main' "main 上的 commit 不算，HEAD 還沒有它"
+refused s9 "$S9" 's8' "依賴沒疊好，commit 已在分支上也拒絕"
+# 主殼全未勾時 commit 閘門不讓人先 commit，所以勾起來不能要求工作目錄乾淨
+printf 'dirty\n' >> g.txt
+out="$(opsx stack m s8 "$S8" 2>&1)"; assert_eq "$?" 0 "已在分支上就勾: $out"
+git checkout -q -- g.txt
+grep -q '^- \[x\] 1.9 `s8`' "$M/tasks.md" || fail "s8 要勾: $(cat "$M/tasks.md")"
+grep -q '^- \[ \] 1.10 `s9`' "$M/tasks.md" || fail "s9 不該勾"
+assert_eq "$(git rev-parse HEAD)" "$head" "已在分支上不 cherry-pick"
+out="$(opsx stack m s9 "$S9" 2>&1)"; assert_eq "$?" 0 "依賴勾好後 s9 也直接勾: $out"
+grep -q '^- \[x\] 1.10 `s9`' "$M/tasks.md" || fail "s9 要勾: $(cat "$M/tasks.md")"
+assert_eq "$(git rev-parse HEAD)" "$head" "s9 已在分支上不 cherry-pick"
+
 # --- Scenario：文件寫出反引號格式 ---
 for f in skills/propose/SKILL.md references/work-split.md; do
   grep -q '反引號' "$OPSX_ROOT/$f" || fail "$f 要寫反引號"

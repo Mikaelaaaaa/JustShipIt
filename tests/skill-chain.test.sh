@@ -35,12 +35,15 @@ done
 
 for row in '| explore | `/opsx-workflow:grill <slug>`' '| explore | `/opsx-workflow:propose <slug>`' '| grill | `/opsx-workflow:propose <slug>`' \
            '| propose | `/opsx-workflow:apply <slug>`' '| apply | `/opsx-workflow:review <slug>`' '| review | `/opsx-workflow:pr <slug>`' \
-           '| pr | `/opsx-workflow:babysit <slug>`' '| babysit | stop'; do
+           '| pr | `/opsx-workflow:apply <slug>`' '| pr | stop（等你審）' '| 等你審 | `/opsx-workflow:babysit <slug>`' '| babysit | stop'; do
   assert_fixed "$row" "$CONT"
 done
 assert_fixed 'status: open' "$CONT"
 assert_fixed 'condition in the table is not met' "$CONT"
 assert_fixed 'Merging is never part of this chain' "$CONT"
+# 等你審不是 gate，也不會自己接 babysit
+assert_fixed '等你審 is not a gate.' "$CONT"
+! grep -qF '| pr | `/opsx-workflow:babysit' "$CONT" || fail "pr 做完不能直接接 babysit"
 
 # Stop hook 強制下一站（stop-hook-chain）：規則寫在 continue.md，babysit 每次 pass 留標記讓 hook 放行
 assert_fixed '要不要接' "$CONT"

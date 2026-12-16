@@ -33,6 +33,8 @@ use_fakes glab; export OPSX_FAKE_LOG="$FX/glab.log" OPSX_TEST_GLAB_JSON="$FX/mr.
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n' > "$C/report.md"
 said() { sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core"; }
+OK_SHA="$(git -C "$R" rev-parse HEAD)"
+perl -pi -e "s/^babysit: .*\$/\$&\n審過：$OK_SHA 2026-11-10T13:00:00+08:00\n審後：abc1234def · 沒變/" "$C/report.md"
 FINDINGS='# PR Review｜x\n\n### Review Findings\n\n| ID | 功能 | 問題 | 影響 | 決定 |\n|---|---|---|---|---|\n| R01 | F01 D4 | 以後都照這個判斷。 | 管理員看不到。 | %s |\n'
 printf "$FINDINGS" '待決定' > "$C/logic-map.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
@@ -56,14 +58,14 @@ assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "決定欄行尾開�
 printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 a-1\n' > "$C/logic-map.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 做完，邏輯表格式不對，要重產" "舊格式邏輯表要重產"
-# 表寫到一半、結尾切在中文字中間：跟 collect 一樣當沒有表，推表過期，不吞掉
+# 表寫到一半、結尾切在中文字中間：跟 collect 一樣當沒有表，推還沒產好，不吞掉
 printf '# PR Review｜x\n\n### Review Findings\n\n| R01 | F01 D4 | 以後\xe4\xbd' > "$C/logic-map.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
-assert_eq "$(said)" "babysit 做完，邏輯表不是 MR 最新 head" "讀不了的表當沒有表"
+assert_eq "$(said)" "babysit 做完，邏輯表還沒產好" "讀不了的表當沒有表"
 
 # 全套行沒對到 MR head：babysit 站停手時推停住，不默默卡著（specs/babysit-full-suite「全套行沒對到 head 時 Stop hook 推停住」）
 printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"
-SUITE_REPORT='# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n%s\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n'
+SUITE_REPORT='# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n審過：'"$OK_SHA"' 2026-11-10T13:00:00+08:00\n審後：abc1234def · 沒變\n%s\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n'
 printf "$SUITE_REPORT" '全套：pass=140 fail=0 · 9f8e7d6' > "$C/report.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 做完，全套沒跑完、沒過或不是 MR 最新 head" "全套行的 sha 舊了要推停住"

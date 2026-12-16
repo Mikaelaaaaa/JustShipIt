@@ -37,49 +37,75 @@ opsx_drop() {
   top="$(opsx_repo_top "$top")"
   local repo d; repo="$(basename "$top")"; d="$top/openspec/changes/$slug"
   [ -d "$d" ] || die "drop: 沒有這張卡：$d"
+  closing_ready drop "$top" "$slug"
+  # 併入的項目只活在這張卡的 inbox.md：歸檔之後 split-out 找不到，等於跟著一起丟掉。舊卡可能沒有 inbox.md。
+  local ids=""
+  [ ! -f "$d/inbox.md" ] || ids="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" ids "$d")" || die "drop: 讀不了 $d/inbox.md 的併入段（上面是原因）"
+  [ -z "$ids" ] || die "drop: $repo/$slug 還有併入的項目（${ids//$'\n'/ }），先用 opsx split-out $slug <id> 拆出來再捨棄"
+
+  # 預檢之後才併進來的段，只有卡鎖內的重查擋得住；鎖要到 archive 結束才放，等鎖的 opsx merge-card 才會報併不進而不是跟著歸檔
+  local rc=0 left
+  closing_argv "$top" "$slug" "捨棄：$reason" declined
+  "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" drop "$d" "$reason" -- "${CLOSING_ARGV[@]}" || rc=$?
+  case "$rc" in
+    0) ;;
+    3)
+      left="$(closing_left "$top" "$slug")"
+      [ -n "$left" ] || die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗，或歸檔後卡還在（上面是原因）；$d 已還原成捨棄前的樣子"
+      die "drop: openspec archive $slug 沒把卡搬走（上面是原因）；drop 寫的 .openspec.yaml、inbox.md、decisions.tsv 已還原，但歸檔區留有副本；歸檔指令可能已刪掉卡目錄裡的其他檔，先把 $d 缺的檔從副本搬回來，再手動刪副本，不刪的話今天再捨棄會撞名：${left}" ;;
+    *) die "drop: 沒有捨棄 $repo/${slug}（上面是原因）" ;;
+  esac
+  closing_done drop "$repo" "$slug"
+  say "drop: $repo/$slug 已捨棄並歸檔"
+}
+
+# ---- 收掉一張卡（捨棄、併到別張）共用：closing_ready 預檢、closing_argv 歸檔指令、closing_left 失敗時留下的副本、closing_done 收尾 ----
+
+closing_ready() { # <指令名> <top> <slug>：還派著、或今天歸檔會撞名就 die；設 CLOSING_SELF（派在當前 pane）與 CLOSING_HAD（原有的同名歸檔）
+  local cmd="$1" top="$2" slug="$3" repo; repo="$(basename "$2")"
   local f="$OPSX_STATE_DIR/dispatch.json" mode=""
   [ -f "$f" ] && mode="$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;e=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]);print("" if e is None else e.get("mode") or "running")' "$f")"
   # 例外：卡派在當前 pane（explore 判重複、merge-card 併掉自己）。opsx stop 會關掉自己的 pane，所以放行，
   # 歸檔後條目才標 stopped、pane 不關，由 reap 收。已交接的母卡（handed_to）與代管的子卡（via）的 pane 屬於別的卡或 session，不算自己。
   # slug 已驗過以小寫字母開頭，key 不會是 @ session
-  local self=""
+  CLOSING_SELF=""
   if [ -n "$mode" ] && [ "$mode" != stopped ]; then
     [ -n "${HERDR_PANE_ID:-}" ] && [ "$(OPSX_KEY="$repo/$slug" "$OPSX_PY" -I -c 'import json,os,sys;e=json.load(open(sys.argv[1]))[os.environ["OPSX_KEY"]];print("" if e.get("handed_to") or e.get("via") else e.get("pane") or "")' "$f")" = "$HERDR_PANE_ID" ] \
-      || die "drop: $repo/$slug 還派著（${mode}），先在板上按停止或 opsx stop $slug"
-    self=1
+      || die "$cmd: $repo/$slug 還派著（${mode}），先在板上按停止或 opsx stop $slug"
+    CLOSING_SELF=1
   fi
-  # 併入的項目只活在這張卡的 inbox.md：歸檔之後 split-out 找不到，等於跟著一起丟掉。舊卡可能沒有 inbox.md。
-  local ids=""
-  [ ! -f "$d/inbox.md" ] || ids="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" ids "$d")" || die "drop: 讀不了 $d/inbox.md 的併入段（上面是原因）"
-  [ -z "$ids" ] || die "drop: $repo/$slug 還有併入的項目（${ids//$'\n'/ }），先用 opsx split-out $slug <id> 拆出來再捨棄"
   # openspec archive 撞到同名目錄會拒絕，那時理由已經寫進卡；所以先查。
   # openspec 用 UTC 日期命名歸檔目錄（new Date().toISOString()），這裡也取 UTC 日期，不用本地日期，也不用可被換掉的 date 指令
   local arch
   arch="$top/openspec/changes/archive/$("$OPSX_PY" -I -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).date())')-$slug"
-  [ ! -e "$arch" ] || die "drop: 已有同名歸檔 ${arch}，openspec archive 會撞名；$repo/$slug 沒有改動"
-
+  [ ! -e "$arch" ] || die "$cmd: 已有同名歸檔 ${arch}，openspec archive 會撞名；$repo/$slug 沒有改動"
   # 歸檔指令複製後刪除中途失敗時會在 archive/ 留下副本；記下原有的，失敗時才分得出哪些是這次留下的
-  local had="" left="" a
-  for a in "$top"/openspec/changes/archive/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$slug"; do [ ! -e "$a" ] || had="$had"$'\n'"$a"; done
+  CLOSING_HAD="$(closing_archives "$top" "$slug")"
+}
 
-  # 預檢之後才併進來的段，只有卡鎖內的重查擋得住；鎖要到 archive 結束才放，等鎖的 opsx new 才會報併不進而不是跟著歸檔
-  local rc=0
-  "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" drop "$d" "$reason" -- \
-    bash -c 'bash "$1/bin/opsx" log "$2" 你 已決定 "$3" declined --repo "$4" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2' \
-    opsx-drop "$OPSX_ROOT" "$slug" "捨棄：$reason" "$top" || rc=$?
-  case "$rc" in
-    0) ;;
-    3)
-      for a in "$top"/openspec/changes/archive/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$slug"; do
-        [ ! -e "$a" ] || [[ "$had"$'\n' == *$'\n'"$a"$'\n'* ]] || left="$left $a"
-      done
-      [ -n "$left" ] || die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗，或歸檔後卡還在（上面是原因）；$d 已還原成捨棄前的樣子"
-      die "drop: openspec archive $slug 沒把卡搬走（上面是原因）；drop 寫的 .openspec.yaml、inbox.md、decisions.tsv 已還原，但歸檔區留有副本；歸檔指令可能已刪掉卡目錄裡的其他檔，先把 $d 缺的檔從副本搬回來，再手動刪副本，不刪的話今天再捨棄會撞名：${left# }" ;;
-    *) die "drop: 沒有捨棄 $repo/${slug}（上面是原因）" ;;
-  esac
-  if [ -n "$self" ]; then
+closing_archives() { # <top> <slug>：這個卡名的歸檔目錄，一行一個
+  local a
+  for a in "$1"/openspec/changes/archive/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$2"; do [ ! -e "$a" ] || printf '%s\n' "$a"; done
+}
+
+closing_argv() { # <top> <slug> <decisions.tsv 的文字> <證據>：設 CLOSING_ARGV，先記一列再歸檔
+  CLOSING_ARGV=(bash -c 'bash "$1/bin/opsx" log "$2" 你 已決定 "$3" "$5" --repo "$4" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2'
+    opsx-close "$OPSX_ROOT" "$2" "$3" "$1" "$4")
+}
+
+closing_left() { # <top> <slug>：closing_ready 之後才出現的同名歸檔，空白分隔
+  local a left=""
+  while IFS= read -r a; do
+    [ -z "$a" ] || [[ $'\n'"$CLOSING_HAD"$'\n' == *$'\n'"$a"$'\n'* ]] || left="$left $a"
+  done <<< "$(closing_archives "$1" "$2")"
+  printf '%s' "${left# }"
+}
+
+closing_done() { # <指令名> <repo> <slug>：派在當前 pane 的卡標 stopped
+  local cmd="$1" repo="$2" slug="$3" f="$OPSX_STATE_DIR/dispatch.json"
+  if [ -n "$CLOSING_SELF" ]; then
     # stopped_by 不記 coordinate：那是 coordinate 會重派的停法
-    OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY' || die "drop: $repo/$slug 已捨棄並歸檔，但 dispatch.json 沒標成 stopped（上面是原因）；pane 照舊由 reap 收"
+    OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY' || die "$cmd: $repo/$slug 已歸檔，但 dispatch.json 沒標成 stopped（上面是原因）；pane 照舊由 reap 收"
 import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 def put(d):
@@ -89,5 +115,4 @@ def put(d):
 jsonfile.update(sys.argv[1], put)
 PY
   fi
-  say "drop: $repo/$slug 已捨棄並歸檔"
 }

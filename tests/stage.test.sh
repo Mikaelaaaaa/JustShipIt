@@ -42,6 +42,32 @@ card pr-notasks dev; printf '# report\n' > "$C/pr-notasks/report.md"
 card apply-back dev; tasks_open apply-back; printf '# report\n' > "$C/apply-back/report.md"
 card babysit-gl dev; tasks_open babysit-gl; printf '# report\n\n## MR\nMR: https://gitlab.example.com/g/p/-/merge_requests/42 (draft)\n' > "$C/babysit-gl/report.md"
 card babysit-gh chore; printf '## MR\nsee (https://github.com/o/r/pull/7) and https://github.com/o/r/pull/8\nhttps://github.com/o/r/pull/9\n' > "$C/babysit-gh/report.md"
+# 有 MR 的卡照邏輯表、沒勾的 task、審過：決定下一站。驗收：openspec/changes/map-once-at-mr/specs/user-review-stage/spec.md「開了 MR 的卡接哪一站」
+git -C "$R" branch feat/mr-approved/mikaela; git -C "$R" branch feat/mr-approved-open/mikaela; git -C "$R" branch feat/in-workplan/mikaela
+git -C "$R" branch feat/mr-stale/mikaela; git -C "$R" branch feat/mr-elsewhere/mikaela
+ON="$(git -C "$R" rev-parse HEAD)"
+git -C "$R" commit -q --allow-empty -m "只在別的分支上"; git -C "$R" branch feat/else/mikaela
+OFF="$(git -C "$R" rev-parse HEAD)"
+mr_report() { # mr_report <slug> <邏輯表那一行，空的就沒有這一段> <審過：的 sha，空的就沒有這一行>
+  { printf '# report\n\n## MR\nhttps://gitlab.example.com/g/p/-/merge_requests/42\n'
+    [ -z "$3" ] || printf '審過：%s 2026-12-16T12:00:00+08:00\n' "$3"
+    [ -z "$2" ] || printf '\n## 邏輯表\n%s\n' "$2"; } > "$C/$1/report.md"
+}
+mapline() { printf 'openspec/changes/%s/logic-map.md · abc1234' "$1"; }
+card mr-wait dev; mr_report mr-wait "$(mapline mr-wait)" ""
+card mr-approved dev; mr_report mr-approved "$(mapline mr-approved)" "$ON"
+card mr-approved-open dev; tasks_open mr-approved-open; mr_report mr-approved-open "$(mapline mr-approved-open)" "${ON:0:7}"
+card mr-open dev; tasks_open mr-open; mr_report mr-open "$(mapline mr-open)" ""
+card mr-nomap dev; mr_report mr-nomap "" ""
+card mr-mapfail dev; mr_report mr-mapfail "產表失敗：fetch 失敗" ""
+card mr-mapskip dev; mr_report mr-mapskip "skip：使用者放行（logic-map-failed-1）" ""
+card mr-stale dev; mr_report mr-stale "$(mapline mr-stale)" "$OFF"
+card mr-gone-sha dev; mr_report mr-gone-sha "$(mapline mr-gone-sha)" 9999999
+card mr-othermap dev; mr_report mr-othermap "$(mapline other)" ""
+# 卡名對不到分支名時照 workplan 的 branch 認
+card wp-approved dev; mr_report wp-approved "$(mapline wp-approved)" "$ON"
+# 別段的「審過：」不算
+card mr-elsewhere dev; mr_report mr-elsewhere "$(mapline mr-elsewhere)" ""; printf '\n## Notes\n審過：%s x\n' "$ON" >> "$C/mr-elsewhere/report.md"
 card archive-pr dev; tasks_open archive-pr
 card archive-child dev
 card notmerged dev; tasks_open notmerged
@@ -63,6 +89,9 @@ features:
         status: in-progress
         changes:
           - name: x
+      - name: wp-approved
+        branch: feat/in-workplan/mikaela
+        status: in-progress
 EOF
 
 # kind 讀不到時用 dev；kind 照原樣（含尾端空白、第一個 kind 行、CRLF 的 \r）
@@ -123,8 +152,20 @@ review-green|review · review-green · perf · skills/review/SKILL.md · skills/
 pr-ready|pr · pr-ready · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md
 pr-notasks|pr · pr-notasks · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md
 apply-back|apply · apply-back · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（review 退回了 task，先做完）
-babysit-gl|babysit · babysit-gl · dev · skills/babysit/SKILL.md（MR 已開，等合併；有留言用 babysit）
-babysit-gh|babysit · babysit-gh · chore · skills/babysit/SKILL.md（MR 已開，等合併；有留言用 babysit）
+babysit-gl|pr · babysit-gl · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+babysit-gh|pr · babysit-gh · chore · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+mr-wait|wait · mr-wait · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-wait，這一站不做事
+mr-approved|babysit · mr-approved · dev · skills/babysit/SKILL.md（使用者審過了，做到可以合併）
+mr-approved-open|apply · mr-approved-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
+mr-open|apply · mr-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
+mr-nomap|pr · mr-nomap · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+mr-mapfail|pr · mr-mapfail · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+mr-mapskip|wait · mr-mapskip · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-mapskip，這一站不做事
+mr-stale|wait · mr-stale · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-stale，這一站不做事
+mr-gone-sha|wait · mr-gone-sha · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-gone-sha，這一站不做事
+mr-othermap|pr · mr-othermap · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+wp-approved|babysit · wp-approved · dev · skills/babysit/SKILL.md（使用者審過了，做到可以合併）
+mr-elsewhere|wait · mr-elsewhere · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-elsewhere，這一站不做事
 archive-pr|archive · archive-pr · dev · skills/archive/SKILL.md
 archive-child|archive · archive-child · dev · skills/archive/SKILL.md
 notmerged|apply · notmerged · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md
@@ -159,6 +200,8 @@ assert_eq "$(bash_fn stage_of "$R" kind-crlf)" "$(printf 'explore · kind-crlf �
 assert_eq "$(bash_fn stage_name "$R" kind-crlf)" explore "stage_name [kind-crlf]"
 # 表裡除了空 slug 和 nope 都是 fixture 卡，加上 kind-crlf 要等於 fixture 卡數：加卡忘了加期望值會在這裡抓到
 assert_eq "$(( n - 1 ))" "$(ls "$C" | wc -l | tr -d ' ')" "表的卡數 + kind-crlf = fixture 卡數"
+
+assert_rc 1 bash_fn st_sendable_stage "$R" mr-wait wait
 
 # helper 的原始輸出（含結尾換行與否），dispatch、hooks、merge、mr 直接用它們
 assert_bytes() { # assert_bytes <printf 格式的期望值> <cmd…>

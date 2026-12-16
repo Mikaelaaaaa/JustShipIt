@@ -61,16 +61,17 @@ has '/opsx-workflow:apply <slug>' "$OPSX_ROOT/skills/pr/SKILL.md"
 # --- 範圍外開卡一律走 opsx new，帶 --type 與 path:line，slug 可能是既有的卡（specs/card-auto-merge「apply 的範圍外開卡」）---
 grep -F "A problem outside this card's scope" "$SK" > "$FX/row6"
 [ "$(wc -l < "$FX/row6" | tr -d ' ')" = 1 ] || fail "skeleton 第 6 列要剛好一行"
-for k in 'opsx new' '--kind-of-work' '--type' 'path:line' 'existing card' 'never dispatch'; do has "$k" "$FX/row6"; done
+for k in 'opsx new' '--kind-of-work' '--type' '--standalone' 'path:line' '## 候選' 'never dispatch'; do has "$k" "$FX/row6"; done
 # 沒帶 --name 的 opsx new 會被拒絕：教的指令要帶卡名（board-actions「卡名由 --name 指定」）
 has 'opsx new --name <描述性卡名>' "$FX/row6"
 for k in 'openspec new change' '--area' 'areas.txt'; do ! grep -qF -- "$k" "$FX/row6" || fail "第 6 列不能再提 $k"; done
-# 開卡前不知道會不會被併：完整證據事前就寫進 --evidence；放不下時 split-out 再寫；priority 只對沒被併的新卡跑
-has '併進' "$FX/row6"
-has 'before you know whether it merges' "$FX/row6"
-has 'opsx split-out' "$FX/row6"
-has 'only when it was not merged' "$FX/row6"
-! grep -qF "Put longer evidence under \`## 證據\` in that slug's" "$FX/row6" || fail "第 6 列不能叫被併入的 agent 把證據寫進目標卡的 ## 證據"
+# opsx new 一律開新卡，長的證據寫進新卡自己的 ## 證據
+has 'Put longer evidence under `## 證據` in the new card' "$FX/row6"
+
+# --- 修完回到哪一站看使用者審過了沒；opsx stack 認得已經在分支上的 commit（map-once-at-mr specs/skill-chain、subchange-stack）---
+has 'before the user approves it' "$SK"
+has 'after the user approved it' "$SK"
+has 'already on the PR branch' "$SK"
 
 # --- me-20261111-1326：開卡步驟不教 agent 帶 --source（第 6 列）---
 has '不要帶 `--source`' "$FX/row6"

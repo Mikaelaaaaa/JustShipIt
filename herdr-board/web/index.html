@@ -493,11 +493,11 @@ const REFRESH_MS=5000;
 const KIND={dev:'功能','bug-fix':'錯誤修正',refactoring:'重構',perf:'效能',experiment:'實驗',ops:'維運',chore:'雜務'};
 const MODE_LABEL={interactive:'互動（每步問）',autopilot:'自動（開到可合併）',drive:'自動（開到可合併）'};
 const PHASES=['explore','grill','propose','apply','review','pr','babysit','archive'];
-const PHASE_LABEL={explore:'explore',grill:'grill',propose:'propose',apply:'apply',review:'review',pr:'MR',babysit:'MR',archive:'已合併'};
+const PHASE_LABEL={explore:'explore',grill:'grill',propose:'propose',apply:'apply',review:'review',pr:'MR',wait:'等你審',babysit:'MR',archive:'已合併'};
 const MODEL_BY_KIND={dev:'claude-opus-5-5',refactoring:'claude-opus-5-5',perf:'claude-opus-5-5',experiment:'claude-opus-5-5','bug-fix':'claude-sonnet-5-5',chore:'claude-sonnet-5-5',ops:'claude-sonnet-5-5'};
 const GRANT_LABEL={push:'push',mr:'建立 MR',migrate:'本機 migrate',delete:'刪檔',install:'裝套件',rebase:'rebase',external:'外部 API',env:'寫 .env'};
 const GRANT_OF={'這次':'this','這張卡':'card','這個 repo 永遠':'repo'};
-const WAIT_BADGE={'等待授權':'data','等待決定':'data','type 不明':'danger','可以合併':'ok','終端機等待輸入':'danger','report 待你決定':'data'};
+const WAIT_BADGE={'等待授權':'data','等待決定':'data','type 不明':'danger','可以合併':'ok','等你審':'ok','終端機等待輸入':'danger','report 待你決定':'data'};
 const COND=[['opened','MR 開著'],['not_draft','不是草稿'],['no_conflicts','沒有衝突'],['pipeline','Pipeline 通過'],['threads','沒有未解的討論']];
 const SECTIONS=[
   {name:'待處理',c:'#2563EB'},
@@ -675,6 +675,8 @@ function bot(c,size){
 
 /* ---------- 列 ---------- */
 /* 看板的每張卡：精靈、標題、repo、多久了、等級，一行狀態，動作。依所在欄用不同的 row 函式 */
+/* 等你審的按鈕。自動合併要使用者說要才設，所以是另一顆；GitHub 不設自動合併，只給一顆 */
+const approveActs=(c,size)=>`<button class="primary ${size}" data-act="approve">審過了</button>${/\/-\/merge_requests\//.test(c.mr.url)?`<button class="${size}" data-act="approve" data-auto="1">審過了，CI 綠就自動合併</button>`:''}<a href="${esc(c.mr.url)}" target="_blank" rel="noopener"><button class="${size}">開啟 MR</button></a>`;
 function rowAttn(c){
   const w=c.waiting;let q='',note='',act='';
   const rec=w&&w.recommended?`${w.needs==='run'?'在終端機跑':'建議'}：${esc(w.recommended)}`:'';
@@ -685,6 +687,7 @@ function rowAttn(c){
   else if(w.type==='等待決定'){q=esc(w.question||'');note=rec;act=(w.recommended&&w.needs!=='run'?`<button class="primary sm" data-act="answer" data-text="${esc(w.recommended)}">照建議</button>`:'')+`<button class="sm ${w.needs==='run'?'primary':''}" data-act="open">${w.needs==='run'?'貼結果':'自己選'}</button>`;}
   else if(w.type==='type 不明'){q=esc(w.question||'');note='gates.md 的 type 要寫 approval | decision';act=`<button class="sm" data-act="open">看詳情</button>`;}
   else if(w.type==='可以合併'){const sha=esc(c.mr.head_sha||'').slice(0,8);q=joinDot(['MR 五個條件都通過',sha?`<span class="mono">${sha}</span>`:'']);act=`<button class="primary sm" data-act="merge">合併</button><a href="${esc(c.mr.url)}" target="_blank" rel="noopener"><button class="sm">開啟 MR</button></a>`;}
+  else if(w.type==='等你審'){q=esc(w.question);act=approveActs(c,'sm');}
   else if(w.type==='report 待你決定'){q=esc(w.question);act=`<button class="primary sm" data-act="pane">開啟 pane</button>`;}
   else {q=esc(w.question);act=`<button class="primary sm" data-act="pane">開啟 pane</button><button class="sm" data-act="stop">停止</button>`;}
   const sending=w&&w.sending;if(sending)act=act.replace(/<button /g,'<button disabled ');
@@ -747,7 +750,7 @@ function rowDone(c){
 function rowUnmatched(a){
   return `<div class="row"><div class="main"><span class="title">${esc(a.name||'(沒名字)')}</span><span class="meta">${joinDot(['pane '+esc(a.pane),esc(AGENT_WORD[a.agent_status]||'')])}</span></div><div class="act"><button class="sm" data-act="pane-id" data-agent="${esc(a.name||'')}">開啟 pane</button></div></div>`;
 }
-const ORPHAN_WHY={archived:'卡已歸檔',split:'卡已拆開',stopped:'卡已停止','card-missing':'卡的目錄不在了'};
+const ORPHAN_WHY={archived:'卡已歸檔',split:'卡已拆開',stopped:'卡已停止','card-missing':'卡的目錄不在了','waiting-approval':'等你審，agent 沒事做'};
 function rowOrphan(o){
   return `<div class="row"><div class="main"><span class="title">${esc(o.repo)}/${esc(o.slug)}</span><span class="meta">${joinDot(['pane '+esc(o.pane),esc(AGENT_WORD[o.agent_status]||'')])}</span><div class="faint">${esc(ORPHAN_WHY[o.reason]||o.reason)}</div></div><div class="act"><button class="sm" data-act="reap" data-pane="${esc(o.pane)}">關閉</button></div></div>`;
 }
@@ -871,7 +874,7 @@ const archiveBody=(c,repoPaths)=>({slug:c.slug,repo:(repoPaths||{})[c.repo]});
 
 /* ---------- 欄內分組：待處理欄與超過 GROUP_MIN 張的欄，先依 session，沒有就依 repo。tests/board-pages-web.test.sh 切片執行 ---------- */
 /* 分組 start */
-const WAIT_CAT=[['approval','授權','#2563EB'],['decision','決定','#7c3aed'],['merge','合併','#16a34a'],['run','要你跑','#dc2626'],['none','沒在等你','#d1d5db']];
+const WAIT_CAT=[['approval','授權','#2563EB'],['decision','決定','#7c3aed'],['merge','審 MR 與合併','#16a34a'],['run','要你跑','#dc2626'],['none','沒在等你','#d1d5db']];
 const GROUP_MIN=5;
 const COLLAPSE_KEY='opsx-board-collapsed';
 const needsYou=c=>!!c.waiting;
@@ -879,7 +882,7 @@ const waitsOnYou=c=>needsYou(c)||subWaiting(c,data.sessions||[]).length>0;
 function waitCat(c){
   const w=c.waiting;
   if(!w)return 'none';
-  if(w.type==='可以合併')return 'merge';
+  if(w.type==='可以合併'||w.type==='等你審')return 'merge';
   if(w.needs==='run'||w.type==='終端機等待輸入')return 'run';
   if(w.type==='等待授權')return 'approval';
   return 'decision';
@@ -1062,7 +1065,7 @@ const ROW={'待處理':rowAttn,'進行中':rowRunning,'等待中':rowRunning,'�
 function overview(cards){
   const total=cards.length||1;
   const you=sortCards(cards.filter(waitsOnYou));
-  const youList=you.slice(0,4).map(c=>`<li><a href="${cardHref(c)}"><b>${esc(!c.waiting?'子 change':c.waiting.type==='可以合併'?'合併':c.waiting.type==='等待授權'?'允許':'決定')}</b>${esc(c.title)}</a></li>`).join('');
+  const youList=you.slice(0,4).map(c=>`<li><a href="${cardHref(c)}"><b>${esc(!c.waiting?'子 change':c.waiting.type==='可以合併'?'合併':c.waiting.type==='等你審'?'審 MR':c.waiting.type==='等待授權'?'允許':'決定')}</b>${esc(c.title)}</a></li>`).join('');
   const inSec=n=>cards.filter(c=>c.section===n).length;
   const seg=SECTIONS.map(s=>{const n=inSec(s.name);return n?`<i style="width:${n/total*100}%;background:${s.c}" title="${esc(s.name)} ${n}"></i>`:'';}).join('');
   const legend=SECTIONS.map(s=>`<a href="${href('board')}" data-col="${esc(s.name)}"><span class="sw" style="background:${s.c}"></span>${esc(s.name)}<b>${inSec(s.name)}</b></a>`).join('');
@@ -1145,7 +1148,7 @@ function repoGrantsHtml(){
 
 /* ---------- 卡片細節頁 ---------- */
 function flowLine(c){
-  const cur=c.status?c.status.phase:c.stage;const ci=PHASES.indexOf(cur==='babysit'?'pr':cur);
+  const cur=c.status?c.status.phase:c.stage;const ci=PHASES.indexOf(cur==='babysit'||cur==='wait'?'pr':cur);
   return PHASES.filter(p=>p!=='babysit').map((p,i)=>`<span class="${i<ci?'done':i===ci?'here':''}">${PHASE_LABEL[p]}</span>`).join(' › ');
 }
 function askBox(c){
@@ -1156,10 +1159,11 @@ function askBox(c){
   else if(w.type==='type 不明')answers=`<div class="mono">gates.md 的 type 沒寫或不是 approval | decision，請改成其中之一：<code>${esc((c.path||'')+'/gates.md')}</code> <button class="sm" data-act="copy" data-text="${esc((c.path||'')+'/gates.md')}">複製路徑</button></div>`;
   else if(w.type==='等待決定')answers=(w.options||[]).map(o=>`<button class="${o===w.recommended?'primary':''}" data-act="answer" data-text="${esc(o)}">${esc(o)}</button>`).join('')+`<input type="text" id="reply" aria-label="回覆" placeholder="或打字回覆，Enter 送出">`;
   else if(w.type==='可以合併')answers=`<button class="primary" data-act="merge">合併</button><a href="${esc(c.mr.url)}" target="_blank" rel="noopener"><button>開啟 MR</button></a>`;
+  else if(w.type==='等你審')answers=approveActs(c,'');
   else answers=`<button class="primary" data-act="pane">開啟 pane</button><button data-act="stop">停止</button><button data-act="dispatch">重新指派</button>`;
   const kv=[['action 不合格',w.action_error],['建議',w.recommended],['證據',w.evidence],['風險',w.risk],['未回覆時',w.default_if_unanswered],['已確認',w.confirmed]].filter(x=>x[1]).map(x=>`<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('');
   if(w.sending)answers=answers.replace(/<(button|input) /g,'<$1 disabled ');
-  return `<div class="ask ${w.type==='終端機等待輸入'?'critical':w.type==='可以合併'?'ok':''}${w.sending?' sending':''}" style="margin-bottom:14px"><h3 style="margin:0;font-size:12px;color:var(--you)">${esc(w.type)} <span class="src">${w.gate_id?'gates.md · '+esc(w.gate_id):w.type==='可以合併'?'glab':'herdr agent list'}</span>${w.sending?'<span class="badge line">送出中</span>':''}</h3><div class="q">${esc(w.question||'')}</div>${kv?`<dl class="kv">${kv}</dl>`:''}<div class="answers">${answers}</div></div>`;
+  return `<div class="ask ${w.type==='終端機等待輸入'?'critical':w.type==='可以合併'||w.type==='等你審'?'ok':''}${w.sending?' sending':''}" style="margin-bottom:14px"><h3 style="margin:0;font-size:12px;color:var(--you)">${esc(w.type)} <span class="src">${w.gate_id?'gates.md · '+esc(w.gate_id):w.type==='可以合併'||w.type==='等你審'?'report.md · MR':'herdr agent list'}</span>${w.sending?'<span class="badge line">送出中</span>':''}</h3><div class="q">${esc(w.question||'')}</div>${kv?`<dl class="kv">${kv}</dl>`:''}<div class="answers">${answers}</div></div>`;
 }
 function sideFacts(c){
   const s=c.status,d=c.dispatch||{},m=c.mr;
@@ -1206,7 +1210,7 @@ function pageCard(r){
   const prioSec=c.priority?`<section><h3>等級 <span class="src">opsx priority</span></h3><div>${priorityBadge(c,true)}</div></section>`:'';
   const o=outputs[k];
   const out=d.pane?`<section><h3>最後輸出 <span class="src">herdr agent read ${esc(d.pane)}</span></h3>${!o?'<div class="faint">載入中…</div>':o.ok?`<pre class="term">${esc(o.text)}</pre>`:`<div class="faint" title="${esc(o.error)}">沒有 agent 在跑</div>`}</section>`:'';
-  const mr=c.mr&&c.mr.url?`<section><h3>合併請求 <span class="src">${esc(c.mr.url)}</span></h3><div class="acts">${c.waiting&&c.waiting.type==='可以合併'?`<button class="primary" data-act="merge">合併</button>`:`<span class="faint" style="font-size:12px">卡在 ${esc(c.mr.state)}，agent 的 /babysit 會處理</span>`}<a href="${esc(c.mr.url)}" target="_blank" rel="noopener"><button class="ghost">開啟 MR</button></a></div></section>`:'';
+  const mr=c.mr&&c.mr.url?`<section><h3>合併請求 <span class="src">${esc(c.mr.url)}</span></h3><div class="acts">${c.waiting&&c.waiting.type==='可以合併'?`<button class="primary" data-act="merge">合併</button>`:c.stage==='wait'?'<span class="faint" style="font-size:12px">等你審，審過之前不動它</span>':`<span class="faint" style="font-size:12px">卡在 ${esc(c.mr.state)}，agent 的 /babysit 會處理</span>`}<a href="${esc(c.mr.url)}" target="_blank" rel="noopener"><button class="ghost">開啟 MR</button></a></div></section>`:'';
   const mine=tl?tl.events.filter(e=>e.repo===c.repo&&e.slug===c.slug):[];
   const logSec=`<section><h3>紀錄 <span class="src">decisions.tsv</span></h3>${tlErr?`<div class="faint" title="${esc(tlErr)}">紀錄讀不到 <button class="sm ghost" data-act="log-retry">重試</button></div>`:!tl?'<div class="faint">載入中…</div>':mine.length?mine.map(evRow).join(''):'<div class="faint">這張卡還沒有紀錄</div>'}</section>`;
   return `${back}
@@ -1541,6 +1545,7 @@ function answerTree(s,b){
     ()=>api.post('answer',{...answerBody(b.main,b.sub,b.gate,b.text),grant:b.grant,repo:(data.repo_paths||{})[s.repo]}),
     {key:pendKey(s.repo,b.main,b.sub),kind:'answer',gate:b.gate});
 }
+function approve(c,auto){act(`opsx approve ${c.slug}${auto?' --auto-merge':' --no-auto-merge'}`,()=>api.post('approve',{slug:c.slug,auto_merge:auto,repo:repoTop(c)}));}
 function merge(c){act(`opsx merge ${c.slug}`,()=>api.post('merge',{slug:c.slug,repo:repoTop(c)}));}
 function stop(c){act(`opsx stop ${c.slug}`,()=>api.post('stop',{slug:c.slug,repo:repoTop(c)}));}
 function reap(pane){act(`opsx reap${pane?' --pane '+pane:''}`,()=>api.post('reap',pane?{pane}:{}));}
@@ -1751,6 +1756,7 @@ document.addEventListener('click',e=>{
     if(a==='open'){openDrawer(k);return;}
     if(a==='drawer-detail'){openCard(k);return;}
     if(a==='answer'){answer(c,btn.dataset.text,btn.dataset.grant);return;}
+    if(a==='approve'){approve(c,!!btn.dataset.auto);return;}
     if(a==='merge'){merge(c);return;}
     if(a==='stop'){stop(c);return;}
     if(a==='archive'){archiveCard(c);return;}

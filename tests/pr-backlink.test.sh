@@ -35,13 +35,13 @@ assert_grep "do not write a gate" "$f"
 assert_grep 'deny message carries `action: mr`' "$f"
 assert_grep "first line of the deny message" "$f"
 
-# Back-link 在步驟 5（寫 report.md）之後、步驟 6（Reply）之前
+# Back-link 在步驟 5（寫 report.md）之後、步驟 6（交給使用者審）之前
 python3 -I - "$f" <<'PY' || fail "Back-link 不在步驟 5 與 6 之間"
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 verify = text.index("**Verify.**")
 backlink = text.index("**Back-link.**")
-reply = text.index("**Reply.**")
+reply = text.index("**Hand it to the user, then stop.**")
 if not verify < backlink < reply:
     sys.exit("順序：verify=%d backlink=%d reply=%d" % (verify, backlink, reply))
 PY

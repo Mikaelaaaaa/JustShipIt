@@ -14,12 +14,13 @@ source "$OPSX_ROOT/bin/lib/agents-md.sh"
 source "$OPSX_ROOT/bin/lib/launch.sh"
 
 opsx_dispatch() {
-  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue=""
+  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue="" merge_sha=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --feature) feature="$2"; shift 2 ;;
       --queue) queue=1; shift ;;
       --only) only="$2"; shift 2 ;;
+      --merge) merge_sha="$2"; shift 2 ;;   # 只給 opsx merge 用：第一句改成執行這個 sha 的合併
       --note) has_note=1; note="$(note_oneline "$2")"; shift 2 ;;
       --agent) agent="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
@@ -112,6 +113,10 @@ PY
   fi
   local d="$top/openspec/changes/$card"
   [ -d "$d" ] || die "dispatch: 沒有這張卡：$d"
+  # 等使用者審的卡沒有事可派，送 babysit 會動到還沒審的 MR
+  if [ -z "$feature" ] && [ "$(stage_name "$top" "$card")" = wait ]; then
+    die "dispatch: $card 的 MR 在等使用者審，不派；審完跑 opsx approve $card"
+  fi
   if [ -z "$feature" ]; then
     # 人停掉的 session 成員卡：session 還活著就交回 session（grill D1），它的 branch 可能正被 session 的 worktree checkout，單卡派會被 git 拒絕
     local session; session="$(OPSX_REPO="$repo" OPSX_SLUG="$slug" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
@@ -277,14 +282,15 @@ PY
   # 第一句：照狀態
   local first; first="$(stage_name "$top" "$card")"
   st_sendable_stage "$top" "$card" "$first" || first=explore
+  first="$first $card"; [ -z "$merge_sha" ] || first="babysit merge $merge_sha"
   # 指示要在 agent 讀到第一句前就在卡上；放在前面每一步之後，失敗的派工不會留下指示，重跑也不會寫兩條
   if [ -n "$note" ]; then note_append "$d" "$note" || die "dispatch: 寫不進 $d/inbox.md 的派工指示，第一句沒送"; fi
-  runtime_prompt "$me_key" "/opsx-workflow:$first $card" nowait >/dev/null
+  runtime_prompt "$me_key" "/opsx-workflow:$first" nowait >/dev/null
   [ -n "$feature" ] && via="（session ${feature}）"
   for c in $written; do
-    log_row "$top/openspec/changes/$c" 你 已指派 "指派給 ${agent}${via}，第一句 /opsx-workflow:${first} ${card}" "${agent} · ${mode} · ${model}"
+    log_row "$top/openspec/changes/$c" 你 已指派 "指派給 ${agent}${via}，第一句 /opsx-workflow:${first}" "${agent} · ${mode} · ${model}"
   done
-  say "dispatch: $repo/$slug → $agent $model · $mode · kind $kind · $ws $pane · 第一句 /opsx-workflow:$first $card"
+  say "dispatch: $repo/$slug → $agent $model · $mode · kind $kind · $ws $pane · 第一句 /opsx-workflow:$first"
 
   if [ -n "$feature" ]; then
     # drive 對 herdr agent 名 = 卡名送話；session 代管多張卡，跟 fan-out 的代管卡一樣不起 drive

@@ -1,11 +1,8 @@
-"""目標卡 inbox.md 的 `## 併入：<時間> <來源>` 段：opsx new 追加、opsx split-out 拆回獨立的卡。
+"""目標卡 inbox.md 的 `## 併入：<時間> <來源>` 段：opsx merge-card（cardmerge.py）追加、opsx split-out 拆回獨立的卡。
 
 用法：
-    $OPSX_PY -I inboxmerge.py append <卡目錄> <基本 id> <ISO 時間> <來源> <kind_of_work> <evidence> <type> <一句話>
-        追加一段，印這段拿到的 id。id 是新卡原本會拿到的 slug；目標裡已經有同一個 id 時依序加 -2、-3。
-        鎖內發現目標已有 tasks.md 或已拆就不寫，退出 4。
     $OPSX_PY -I inboxmerge.py card <卡目錄> <id>
-        印那一段拆回獨立卡時的 inbox.md（一行形狀跟 opsx new 寫的同形，縮排形狀還原來源整份內文）。找不到退出 2。
+        印那一段拆回獨立卡時的 inbox.md（舊卡上的一行形狀跟 opsx new 寫的同形，縮排形狀還原來源整份內文）。找不到退出 2。
     $OPSX_PY -I inboxmerge.py remove <卡目錄> <id>
         刪掉那一段，其餘位元組不動。找不到退出 2。
     $OPSX_PY -I inboxmerge.py ids <卡目錄>
@@ -14,15 +11,6 @@
         同一個卡鎖內讀那一段、算好拆掉後的目標全文（照 `- carried:` 撤回目標 frontmatter、用其餘帶 frontmatter 的段照 carry 規則補回這次撤掉的部分
         並記進它們的 `- carried:`、刪「- 併進」證據行、刪那一段）、用 common.sh 的 new_shell 建殼、一次寫回目標；印新殼 slug。
         人改過沒撤的鍵在 stderr 印一行。找不到那段退出 2；段或 `- carried:` 格式不對、算好的目標不合格退出 1；兩者都不建殼。
-    $OPSX_PY -I inboxmerge.py evidence <卡目錄> <行>
-        卡鎖內把一行插進 `## 證據` 段最後一行非空內容之後（opsx merge-card）。沒有證據段退出 1。
-    $OPSX_PY -I inboxmerge.py carry <目標卡目錄> <來源 inbox 檔> <來源 slug> <併入段 id>
-        來源卡的 kind_of_work / impact / evidence / priority 覆寫併進目標卡 frontmatter（opsx merge-card，來源捨棄成功之後；來源 inbox 已複製出來）：
-        kind_of_work 取較高，impact 取聯集，evidence 依 " ; " 去重接在後面，priority 取較高。改了什麼以 `- carried:` 記進那段併入。
-    $OPSX_PY -I inboxmerge.py carry-check <目標卡目錄> <來源 inbox 檔> <來源 slug>
-        同上但不寫檔：只驗欄位合格與目標有 frontmatter（opsx merge-card，捨棄來源之前）。
-    $OPSX_PY -I inboxmerge.py summary-check <來源 inbox 檔> <來源 slug>
-        來源含 \r、內文有 `## 附件`、沒有 `## 一句話` 或那段沒有非空行就退出 1（opsx merge-card，捨棄來源之前；這樣的段拆不回來）。
     $OPSX_PY -I inboxmerge.py drop <卡目錄> <理由> -- <歸檔指令…>
         卡鎖內重查併入段（有就退出 1）、寫 outcome: declined 與 ## 捨棄理由、跑歸檔指令，鎖到指令結束才放。
         指令跑完卡目錄還在時，.openspec.yaml、inbox.md、decisions.tsv 還原成開始前的內容，退出 3；卡目錄不在就算已歸檔，退出 0。
@@ -58,6 +46,8 @@ ATTACH_HEAD = re.compile(r"^## 附件\s*$")
 LINE = re.compile(r"[^\n]*\n|[^\n]+\Z")
 PRIORITY_KEYS = ("priority", "priority_reason", "priority_auto")
 CARRIED_KEYS = ("kind_of_work",) + PRIORITY_KEYS
+# 一行裡的清單欄對到 (拆開用的分隔字, 寫回用的)；併入時取聯集，- carried: 記加了哪幾個
+LIST_KEYS = {"impact": (",", ", "), "evidence": (" ; ", " ; "), "spec": (",", ", ")}
 
 
 SPLIT_INTO = re.compile(r"^split_into:\s*(.*?)\s*(#.*)?$")
@@ -66,10 +56,6 @@ SPLIT_EMPTY = re.compile(r"^(\[ *\]|\"\"|''|~|null)?$")
 
 class SectionNotFound(LookupError):
     pass
-
-
-class TargetStarted(Exception):
-    """併入目標在 opsx new 判斷之後已開工（有 tasks.md）或已拆：這段不寫，opsx new 改建殼。"""
 
 
 def split_into(text: str) -> str:
@@ -115,46 +101,41 @@ def section(mid: str, when: str, source: str, kind: str, evidence: str, kind_typ
     return "\n".join(lines)
 
 
-def ensure_open(card_dir: str, inbox_text: str) -> None:
-    """目標卡還能收併入：沒有 tasks.md、沒有拆。"""
-    if os.path.exists(os.path.join(card_dir, "tasks.md")):
-        raise TargetStarted("%s 已有 tasks.md，不併" % card_dir)
-    if split_into(inbox_text):
-        raise TargetStarted("%s 已拆（split_into: %s），不併" % (card_dir, split_into(inbox_text)))
+def padded(text: str) -> str:
+    """檔尾補到有一個空行，下一段標題才不會黏著前一段。"""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text if not text or text.endswith("\n\n") else text + "\n"
 
 
-def open_check(card_dir: str) -> None:
-    """opsx merge-card 在捨棄來源之前先問：目標還收不收。"""
-    with open(os.path.join(card_dir, "inbox.md"), encoding="utf-8", newline="") as f:
-        ensure_open(card_dir, f.read())
+def with_section(cur: str, base: str, when: str, source: str, kind: str, evidence: str, kind_type: str, text: str) -> tuple:
+    """cur 尾端加一段併入，回 (新全文, 這段的 id)；id 已被用掉就依序加 -2、-3。"""
+    mid = free_id(base, merged_ids(cur))
+    return padded(cur) + section(mid, when, source, kind, evidence, kind_type, text), mid
 
 
-def append(card_dir: str, base: str, when: str, source: str, kind: str, evidence: str, kind_type: str, text: str) -> str:
-    inbox = os.path.join(card_dir, "inbox.md")
-    with safefile.CardLock(card_dir):
-        with open(inbox, encoding="utf-8", newline="") as f:
-            cur = f.read()
-        # opsx new 在鎖外判斷階段，這裡鎖內再查一次，免得併進剛開工或剛拆的卡。
-        # tasks.md 由 agent 用 Write 寫，取不到這把鎖；晚到的併入由 Stop hook 的 check_merged 補查（hooks/openspec-stop-gate.sh）
-        ensure_open(card_dir, cur)
-        mid = free_id(base, merged_ids(cur))
-        if cur and not cur.endswith("\n"):
-            cur += "\n"
-        if cur and not cur.endswith("\n\n"):
-            cur += "\n"
-        safefile.write_atomic(inbox, cur + section(mid, when, source, kind, evidence, kind_type, text))
-    return mid
+def merged_in(cur: str, source: str, source_slug: str, when: str, target_slug: str, where: str) -> tuple:
+    """來源卡整份 inbox（source，frontmatter、一句話、證據）以 ## 併入： 段併進目標全文 cur，回 (新全文, 這段的 id)。
+    每行縮排兩格，標題與欄位樣式的行就切不斷這一段、也不會多出假 id；frontmatter 一起存，拆回時 impact、priority、spec 這些欄位不會掉。
+    來源的事實欄位照 merged_updates 併進目標 frontmatter，改了什麼以 `- carried:` 記進這段（split-out 照它撤回）：{"impact": [加的值],
+    "evidence": [加的片段], "spec": [加的路徑], "set": {單值鍵: 寫入值}, "before": {單值鍵: 改前的值，沒有是 null}}，沒改的鍵不寫，什麼都沒改是 {}。
+    來源沒有事實（planned、沒有 impact、evidence、spec、priority 覆寫）就不解析目標，目標 frontmatter 一個位元組都不動。
+    shortcut: 有效等級不看 workplan 的 milestone 位置，覆寫可能壓過目標因 milestone 得到的較高等級；併卡的來源與目標都在收件匣時沒差，到進了 workplan 的卡才要升級成用 priority.levels(top)"""
+    fm, _ = priority.frontmatter(source)
+    s = facts(source_slug, source)
+    indented = "\n".join((INDENT + x) if x else x for x in source.strip("\n").split("\n"))
+    new, mid = with_section(cur, source_slug, when, fm.get("source") or "me", s["kind"], s["evidence"], fm.get("type") or "待定", indented)
+    if s["kind"] == "planned" and not (s["impact"] or s["evidence"] or s["priority"] or s["spec"]):
+        return with_carried(new, mid, {}), mid
+    t = facts(target_slug, cur)
+    updates = merged_updates(t, s, source_slug)
+    return with_carried(rewrite_frontmatter(new, updates, where), mid, record_of(t, s, updates, priority.frontmatter(cur)[0])), mid
 
 
-def append_full(card_dir: str, source_inbox: str, source_slug: str, when: str) -> str:
-    """來源卡整份 inbox（frontmatter、一句話、證據）以 ## 併入： 段併進目標；每行縮排兩格，標題與欄位樣式的行就切不斷這一段、也不會多出假 id。
-    frontmatter 一起存，拆回時 impact、priority 這些欄位不會掉。"""
-    with open(source_inbox, encoding="utf-8", newline="") as f:
-        text = f.read()
-    fm, _ = priority.frontmatter(text)
-    got = facts(source_slug, text)
-    indented = "\n".join(("  " + x) if x else x for x in text.strip("\n").split("\n"))
-    return append(card_dir, source_slug, when, fm.get("source") or "me", got["kind"], got["evidence"], fm.get("type") or "待定", indented)
+def moved_in(cur: str, block: str, mid: str) -> tuple:
+    """別張卡的一段併入（block，原文）原樣接到 cur 尾端，回 (新全文, 這段的 id)；cur 已有同一個 id 就換成加 -2 的。"""
+    new = free_id(mid, merged_ids(cur))
+    return padded(cur) + re.sub(r"(?m)^- id: \S+[ \t]*$", "- id: " + new, block, count=1), new
 
 
 def find(text: str, mid: str) -> tuple:
@@ -170,7 +151,7 @@ def find(text: str, mid: str) -> tuple:
 
 
 def unindent(rest: list, mid: str) -> str:
-    """append_full 寫的內文（每個非空行縮排兩格）還原成來源 inbox 內文；段尾空行不算。"""
+    """merged_in 寫的內文（每個非空行縮排兩格）還原成來源 inbox 內文；段尾空行不算。"""
     while rest and rest[-1] == "":
         rest = rest[:-1]
     for x in rest:
@@ -193,11 +174,9 @@ def summary(body: str, mid: str) -> str:
     raise ValueError("縮排的併入段 ## 一句話 是空的（id %s）" % mid)
 
 
-def summary_check(source_inbox: str, source_slug: str) -> None:
-    """opsx merge-card 捨棄來源之前先驗來源併進去拆得回來：沒有 \\r（parse 不收），內文（去掉 frontmatter）沒有 `## 附件`（split-out 不拆），
+def summary_check(text: str, source_slug: str) -> None:
+    """opsx merge-card 收掉來源之前先驗來源併進去拆得回來：沒有 \\r（parse 不收），內文（去掉 frontmatter）沒有 `## 附件`（split-out 不拆），
     有 `## 一句話`，規則跟讀縮排段的 summary 一樣。"""
-    with open(source_inbox, encoding="utf-8", newline="") as f:
-        text = f.read()
     if "\r" in text:
         raise ValueError("來源 %s 的 inbox.md 含 \\r，併進去拆不回來（併入段只認 \\n 換行）" % source_slug)
     body = FRONTMATTER.sub("", text, count=1)
@@ -208,7 +187,7 @@ def summary_check(source_inbox: str, source_slug: str) -> None:
 
 def parse(block: list) -> dict:
     """一段併入的行（不含換行）拆成欄位；形狀不對就 raise 指出哪一行。
-    欄位後空行接的第一行縮排兩格是 append_full 寫的縮排形狀（多回一個 body：還原的來源內文），否則是 section 寫的一行形狀。"""
+    欄位後空行接的第一行縮排兩格是 merged_in 寫的縮排形狀（多回一個 body：還原的來源內文），否則是 section 寫的一行形狀。"""
     for x in block:
         if "\r" in x:
             mid = next((m.group(1) for m in map(ID_LINE.match, block) if m), block[0])
@@ -312,17 +291,17 @@ def remove(card_dir: str, mid: str) -> None:
 
 
 def carried(raw: str, mid: str) -> dict:
-    """- carried: 的一行 JSON 解析成記錄並驗形狀（carry 寫的形狀，見 carry）；不對就 raise，訊息指名段 id 與欄位。"""
+    """- carried: 的一行 JSON 解析成記錄並驗形狀（形狀見 merged_in）；不對就 raise，訊息指名段 id 與欄位。"""
     try:
         rec = json.loads(raw)
     except json.JSONDecodeError as e:
         raise ValueError("併入段 %s 的 - carried: 不是 JSON：%s" % (mid, raw)) from e
     if not isinstance(rec, dict):
         raise ValueError("併入段 %s 的 - carried: 要是 JSON 物件：%s" % (mid, raw))
-    extra = sorted(set(rec) - {"impact", "evidence", "set", "before"})
+    extra = sorted(set(rec) - {*LIST_KEYS, "set", "before"})
     if extra:
         raise ValueError("併入段 %s 的 - carried: 有不認得的欄位 %s" % (mid, "、".join(extra)))
-    for k in ("impact", "evidence"):
+    for k in LIST_KEYS:
         if k in rec and not (isinstance(rec[k], list) and all(isinstance(x, str) for x in rec[k])):
             raise ValueError("併入段 %s 的 - carried: 的 %s 要是字串陣列：%s" % (mid, k, json.dumps(rec[k], ensure_ascii=False)))
     for k in ("set", "before"):
@@ -342,22 +321,27 @@ def carried(raw: str, mid: str) -> dict:
     return rec
 
 
+def listed(fm: dict, key: str) -> list:
+    """frontmatter 的 LIST_KEYS 欄拆成值的清單。"""
+    return [x.strip() for x in (fm.get(key) or "").split(LIST_KEYS[key][0]) if x.strip()]
+
+
+def joined(key: str, values: list) -> str:
+    return LIST_KEYS[key][1].join(values)
+
+
 def undo(rec: dict, text: str) -> tuple:
-    """carried 驗過的記錄換成 (rewrite_frontmatter 的 updates, 撤掉了什麼)：拿掉仍在的 impact 值與 evidence 片段（拿空就刪鍵），
+    """carried 驗過的記錄換成 (rewrite_frontmatter 的 updates, 撤掉了什麼)：拿掉仍在的 impact 值、evidence 片段與 spec 路徑（拿空就刪鍵），
     kind_of_work 只在現值仍等於當初寫入值時改回改前的值（null 是刪鍵）；priority 那組鍵要每個都仍等於寫入值才整組改回；人改過的不動。
-    撤掉了什麼是 {"impact": [值], "evidence": [片段], "reverted": 改回的 kind_of_work／priority, "kept": 人改過沒撤的 kind_of_work／priority}。"""
+    撤掉了什麼是 {"impact": [值], "evidence": [片段], "spec": [路徑], "reverted": 改回的 kind_of_work／priority, "kept": 人改過沒撤的 kind_of_work／priority}。"""
     fm, _ = priority.frontmatter(text)
-    updates = {}
-    impact = [x.strip() for x in (fm.get("impact") or "").split(",") if x.strip()]
-    kept_impact = [x for x in impact if x not in rec.get("impact", [])]
-    if kept_impact != impact:
-        updates["impact"] = ", ".join(kept_impact) or None
-    parts = [p for p in (fm.get("evidence") or "").split(" ; ") if p]
-    kept_parts = [p for p in parts if p not in rec.get("evidence", [])]
-    if kept_parts != parts:
-        updates["evidence"] = " ; ".join(kept_parts) or None
-    removed = {"impact": [x for x in impact if x not in kept_impact], "evidence": [p for p in parts if p not in kept_parts],
-               "reverted": set(), "kept": []}
+    updates, removed = {}, {"reverted": set(), "kept": []}
+    for k in LIST_KEYS:
+        now = listed(fm, k)
+        kept = [x for x in now if x not in rec.get(k, [])]
+        removed[k] = [x for x in now if x not in kept]
+        if removed[k]:
+            updates[k] = joined(k, kept) or None
     written = rec.get("set", {})
     if "kind_of_work" in written:
         if fm.get("kind_of_work") == written["kind_of_work"]:
@@ -376,13 +360,10 @@ def undo(rec: dict, text: str) -> tuple:
     return updates, removed
 
 
-def _reverted_unlocked(card_dir: str, mid: str, top: str) -> str:
-    """拆掉 mid 之後目標 inbox.md 的全文，不寫檔：刪那一段；縮排段再照 - carried: 改回 frontmatter（人改過沒撤的鍵印一行提醒）、
-    用其餘段補回這次撤掉的部分（remerged），刪 ## 證據 裡「- 併進：<repo>/<id> · 」那行。一行形狀（opsx new 寫的）沒有 carry 也沒有證據行，只刪段；
+def reverted(cur: str, slug: str, mid: str, repo: str, inbox: str) -> str:
+    """卡 slug 的 inbox.md 全文 cur 拆掉 mid 之後的樣子，不讀寫檔（inbox 是路徑，只給訊息用）：刪那一段；縮排段再照 - carried: 改回 frontmatter（人改過沒撤的鍵印一行提醒）、
+    用其餘段補回這次撤掉的部分（remerged），刪 ## 證據 裡「- 併進：<repo>/<id> · 」那行。一行形狀的舊段沒有 carry 也沒有證據行，只刪段；
     沒有 - carried: 的舊縮排段只刪證據行，提醒人看 frontmatter。"""
-    inbox = os.path.join(card_dir, "inbox.md")
-    with open(inbox, encoding="utf-8", newline="") as f:
-        cur = f.read()
     start, end = find(cur, mid)
     lines = LINE.findall(cur)
     fields = parse([x.rstrip("\n") for x in lines[start:end]])
@@ -394,11 +375,11 @@ def _reverted_unlocked(card_dir: str, mid: str, top: str) -> str:
         if removed["kept"]:
             print("split-out: %s 的 %s 被人改過，沒撤回" % (inbox, "、".join(removed["kept"])), file=sys.stderr)
         text = rewrite_frontmatter(text, updates, inbox)
-        text = remerged(text, os.path.basename(card_dir), inbox, removed)
+        text = remerged(text, slug, inbox, removed)
     else:
         print("split-out: 併入段 %s 是舊段，沒有 - carried: 記錄，%s 的 frontmatter 沒撤回，請檢查 kind_of_work、impact、evidence、priority"
               % (mid, inbox), file=sys.stderr)
-    prefix = "- 併進：%s/%s · " % (os.path.basename(top), mid)
+    prefix = "- 併進：%s/%s · " % (repo, mid)
     lines = text.split("\n")
     hit = None
     if "## 證據" in lines:
@@ -421,8 +402,9 @@ def split_out(card_dir: str, mid: str, top: str) -> None:
     common = os.path.join(os.path.dirname(os.path.abspath(__file__)), "common.sh")
     with safefile.CardLock(card_dir):
         shell = _card_unlocked(card_dir, mid)
-        after = _reverted_unlocked(card_dir, mid, top)
-        slug = os.path.basename(card_dir)
+        slug, inbox = os.path.basename(card_dir), os.path.join(card_dir, "inbox.md")
+        with open(inbox, encoding="utf-8", newline="") as f:
+            after = reverted(f.read(), slug, mid, os.path.basename(top), inbox)
         try:
             facts(slug, after)
         except ValueError as e:
@@ -436,29 +418,26 @@ def split_out(card_dir: str, mid: str, top: str) -> None:
         if p.returncode != 0:
             raise ValueError("建殼失敗：new_shell 退出 %d（上面是原因）" % p.returncode)
         print(p.stdout.strip(), flush=True)
-        safefile.write_atomic(os.path.join(card_dir, "inbox.md"), after)
+        safefile.write_atomic(inbox, after)
 
 
-def evidence(card_dir: str, line: str) -> None:
-    """在卡鎖內把 line 插在 `## 證據` 段最後一行非空內容之後（段內沒有非空行就接在標題後空一行之後，跟 sync.py 的 append_to_section 同位置）。"""
-    inbox = os.path.join(card_dir, "inbox.md")
-    with safefile.CardLock(card_dir):
-        with open(inbox, encoding="utf-8", newline="") as f:
-            lines = f.read().split("\n")
-        if "## 證據" not in lines:
-            raise ValueError("%s 沒有 ## 證據 段" % inbox)
-        sec = lines.index("## 證據")
-        last = None
-        for i in range(sec + 1, len(lines)):
-            if HEAD.match(lines[i]):
-                break
-            if lines[i].strip():
-                last = i
-        if last is None:
-            lines[sec + 1:sec + 1] = ["", line]
-        else:
-            lines.insert(last + 1, line)
-        safefile.write_atomic(inbox, "\n".join(lines))
+def with_evidence(text: str, line: str, where: str) -> str:
+    """line 插在 `## 證據` 段最後一行非空內容之後（段內沒有非空行就接在標題後空一行之後，跟 sync.py 的 append_to_section 同位置）。"""
+    lines = text.split("\n")
+    if "## 證據" not in lines:
+        raise ValueError("%s 沒有 ## 證據 段" % where)
+    sec = lines.index("## 證據")
+    last = None
+    for i in range(sec + 1, len(lines)):
+        if HEAD.match(lines[i]):
+            break
+        if lines[i].strip():
+            last = i
+    if last is None:
+        lines[sec + 1:sec + 1] = ["", line]
+    else:
+        lines.insert(last + 1, line)
+    return "\n".join(lines)
 
 
 def rewrite_frontmatter(text: str, updates: dict, where: str) -> str:
@@ -488,14 +467,15 @@ def rewrite_frontmatter(text: str, updates: dict, where: str) -> str:
 
 
 def facts(slug: str, text: str) -> dict:
-    """{kind, impact 清單, evidence, priority, reason}；欄位不合格丟 ValueError，訊息指名卡與欄位。"""
+    """{kind, impact 清單, evidence, priority, reason, spec 清單}；欄位不合格丟 ValueError，訊息指名卡與欄位。"""
     try:
         got = priority.facts_of(slug, text)
     except priority.PriorityError as e:
         raise ValueError(str(e)) from e
     fm, nested = priority.frontmatter(text)
     ev = fm.get("evidence") or (priority.nested_impact(slug, nested["impact"])[1] if "impact" in nested else "")
-    return {"kind": got["kind"], "impact": got["impact"], "evidence": ev, "priority": got["priority"], "reason": got["priority_reason"]}
+    return {"kind": got["kind"], "impact": got["impact"], "evidence": ev, "priority": got["priority"], "reason": got["priority_reason"],
+            "spec": listed(fm, "spec")}
 
 
 def with_carried(text: str, mid: str, record: dict) -> str:
@@ -510,8 +490,12 @@ def with_carried(text: str, mid: str, record: dict) -> str:
 
 
 def merged_updates(t: dict, s: dict, source_slug: str) -> dict:
-    """carry 的合併規則：目標事實 t 併進來源事實 s（facts 的形狀）要寫進目標 frontmatter 的 updates，不讀寫檔。"""
+    """來源事實 s 併進目標事實 t（facts 的形狀）要寫進目標 frontmatter 的 updates，不讀寫檔：kind_of_work 取較高（incident 高於 planned），
+    impact 與 spec 取聯集，evidence 依 " ; " 分段去重後接在後面，來源的 priority 覆寫比目標的有效等級（目標的覆寫，沒有就用併完的 kind 與 impact 算的）高時連同理由帶過去。"""
     updates = {}
+    spec = t["spec"] + [x for x in s["spec"] if x not in t["spec"]]
+    if spec != t["spec"]:
+        updates["spec"] = joined("spec", spec)
     if s["kind"] == "incident" and t["kind"] != "incident":
         updates["kind_of_work"] = "incident"
     impact = t["impact"] + [x for x in s["impact"] if x not in t["impact"]]
@@ -540,14 +524,14 @@ def undone_facts(slug: str, text: str) -> dict:
     else:
         impact, ev = [x.strip() for x in (fm.get("impact") or "").split(",") if x.strip()], ""
     return {"kind": fm.get("kind_of_work") or "planned", "impact": impact, "evidence": fm.get("evidence") or ev,
-            "priority": fm.get("priority")}
+            "priority": fm.get("priority"), "spec": listed(fm, "spec")}
 
 
 def remerged(text: str, slug: str, where: str, removed: dict) -> str:
-    """undo 剛撤掉的部分（removed，見 undo），由目標裡其餘帶 frontmatter 與 - carried: 的併入段依檔案順序照 carry 的規則補回：
+    """undo 剛撤掉的部分（removed，見 undo），由目標裡其餘帶 frontmatter 與 - carried: 的併入段依檔案順序照 merged_updates 的規則補回：
     只補那段仍帶著的、前面的段還沒補回的 impact 值與 evidence 片段；kind_of_work、priority 組只在 undo 改回了它時才補。
     補回的值併進那段的 - carried:，之後拆那段會撤掉。undo 沒動的鍵不碰；一行形狀與沒有 frontmatter 的舊縮排段不參與。"""
-    impact_left, evidence_left = list(removed["impact"]), list(removed["evidence"])
+    left = {k: list(removed[k]) for k in LIST_KEYS}
     lines = [x.rstrip("\n") for x in LINE.findall(text)]
     heads = [i for i, x in enumerate(lines) if HEAD.match(x)] + [len(lines)]
     for a, b in zip(heads, heads[1:]):
@@ -559,8 +543,9 @@ def remerged(text: str, slug: str, where: str, removed: dict) -> str:
             continue
         s = facts(got["id"], got["body"])
         only = {"kind": s["kind"] if "kind_of_work" in removed["reverted"] else "planned",
-                "impact": [x for x in s["impact"] if x in impact_left],
-                "evidence": " ; ".join(p for p in s["evidence"].split(" ; ") if p in evidence_left),
+                "impact": [x for x in s["impact"] if x in left["impact"]],
+                "evidence": " ; ".join(p for p in s["evidence"].split(" ; ") if p in left["evidence"]),
+                "spec": [x for x in s["spec"] if x in left["spec"]],
                 "priority": s["priority"] if "priority" in removed["reverted"] else None, "reason": s["reason"]}
         t = undone_facts(slug, text)
         updates = merged_updates(t, only, got["id"])
@@ -569,21 +554,21 @@ def remerged(text: str, slug: str, where: str, removed: dict) -> str:
         fm, _ = priority.frontmatter(text)
         record = record_of(t, only, updates, fm)
         text = recarried(rewrite_frontmatter(text, updates, where), got["id"], record)
-        impact_left = [x for x in impact_left if x not in record.get("impact", [])]
-        evidence_left = [p for p in evidence_left if p not in record.get("evidence", [])]
+        left = {k: [x for x in v if x not in record.get(k, [])] for k, v in left.items()}
     return text
 
 
 def record_of(t: dict, s: dict, updates: dict, fm: dict) -> dict:
-    """merged_updates(t, s) 的 updates 寫進目標時要記的 - carried: 記錄（形狀見 carry）；fm 是寫入前目標的 frontmatter。"""
+    """merged_updates(t, s) 的 updates 寫進目標時要記的 - carried: 記錄（形狀見 merged_in）；fm 是寫入前目標的 frontmatter。"""
     record = {}
-    if "impact" in updates:
-        record["impact"] = [x for x in s["impact"] if x not in t["impact"]]
+    for k in ("impact", "spec"):
+        if k in updates:
+            record[k] = [x for x in s[k] if x not in t[k]]
     parts = updates["evidence"].split(" ; ") if "evidence" in updates else []
     added = [p for p in parts if p and p not in t["evidence"].split(" ; ")]
     if added:
         record["evidence"] = added
-    single = {k: v for k, v in updates.items() if k not in ("impact", "evidence") and fm.get(k) != v}
+    single = {k: v for k, v in updates.items() if k not in LIST_KEYS and fm.get(k) != v}
     if single:
         record["set"] = single
         record["before"] = {k: fm.get(k) for k in single}
@@ -591,12 +576,12 @@ def record_of(t: dict, s: dict, updates: dict, fm: dict) -> dict:
 
 
 def recarried(text: str, mid: str, add: dict) -> str:
-    """add（record_of 的形狀）併進 mid 那段既有的 - carried:：impact、evidence 接在後面，set、before 逐鍵蓋過。"""
+    """add（record_of 的形狀）併進 mid 那段既有的 - carried:：清單欄接在後面，set、before 逐鍵蓋過。"""
     lines = LINE.findall(text)
     start, end = find(text, mid)
     i = next(i for i in range(start, end) if lines[i].startswith("- carried: "))   # 呼叫端只對有 - carried: 的段呼叫
     rec = carried(lines[i][len("- carried: "):].rstrip("\n"), mid)
-    for k in ("impact", "evidence"):
+    for k in LIST_KEYS:
         if k in add:
             rec[k] = rec.get(k, []) + add[k]
     for k in ("set", "before"):
@@ -606,44 +591,12 @@ def recarried(text: str, mid: str, add: dict) -> str:
     return "".join(lines)
 
 
-def carry(target_dir: str, source_inbox: str, source_slug: str, mid: str | None) -> None:
-    """來源卡的事實欄位併進目標卡 frontmatter：kind_of_work 取較高（incident 高於 planned），impact 取聯集，
-    evidence 依 " ; " 分段去重後接在後面，來源的 priority 覆寫比目標高（或目標沒有）就連同理由帶過去。
-    來源沒有事實（planned、沒有 impact、沒有 evidence、沒有覆寫）就不解析目標，frontmatter 一個位元組都不動。
-    等級由 opsx priority 從併完的欄位算。priority 覆寫只在比目標的有效等級（目標的覆寫，沒有就用併完的 kind 與 impact 算的等級）高時才帶過去。
-    shortcut: 有效等級不看 workplan 的 milestone 位置，覆寫可能壓過目標因 milestone 得到的較高等級；併卡的來源與目標都在收件匣時沒差，到進了 workplan 的卡才要升級成用 priority.levels(top)
-    改了什麼在同一把鎖內以 `- carried:` 記進併入段 mid（split-out 照它撤回）：{"impact": [加的值], "evidence": [加的片段],
-    "set": {單值鍵: 寫入值}, "before": {單值鍵: 改前的值，沒有是 null}}，沒改的鍵不寫，什麼都沒改是 {}。
-    mid 是 None 時只驗兩張卡的欄位合格、目標有 frontmatter（opsx merge-card 在捨棄來源之前呼叫），不寫檔。"""
-    inbox = os.path.join(target_dir, "inbox.md")
-    with open(source_inbox, encoding="utf-8", newline="") as f:
-        s = facts(source_slug, f.read())
-    if s["kind"] == "planned" and not (s["impact"] or s["evidence"] or s["priority"]):
-        if mid is None:
-            return
-        with safefile.CardLock(target_dir):
-            with open(inbox, encoding="utf-8", newline="") as f:
-                text = f.read()
-            safefile.write_atomic(inbox, with_carried(text, mid, {}))
-        return
-    with safefile.CardLock(target_dir):
-        with open(inbox, encoding="utf-8", newline="") as f:
-            text = f.read()
-        t = facts(os.path.basename(target_dir), text)
-        updates = merged_updates(t, s, source_slug)
-        new = rewrite_frontmatter(text, updates, inbox)
-        if mid is None:
-            return
-        fm, _ = priority.frontmatter(text)
-        safefile.write_atomic(inbox, with_carried(new, mid, record_of(t, s, updates, fm)))
-
-
 def refuse_unreadable(text: str) -> None:
     """讀不懂的併入段一樣是別人的併入項目（merged_ids 可能數不到，例如 id 行含 \\r），而且 split-out 拆不出，所以先叫人修好；
     排在數 id 之前，免得訊息叫人先跑一次注定失敗的 split-out。"""
     bad = [str(got) for _, got in sections(text) if isinstance(got, ValueError)]
     if bad:
-        raise ValueError("還有讀不懂的併入段，先修好再捨棄：%s" % "；".join(bad))
+        raise ValueError("還有讀不懂的併入段，先修好再跑一次：%s" % "；".join(bad))
 
 
 DROP_WRITES = (".openspec.yaml", "inbox.md", "decisions.tsv")
@@ -675,8 +628,7 @@ def restore(card_dir: str, kept: dict) -> None:
 
 
 def drop(card_dir: str, reason: str, argv: list) -> int:
-    """在卡鎖內重查併入段、寫 outcome 與捨棄理由、跑 argv（歸檔），到 argv 結束才放鎖。
-    argv 跑完卡目錄還在，就把卡還原成開始前的樣子，回 3；卡目錄不在就是已歸檔，不論退出碼都回 0。"""
+    """在卡鎖內重查併入段、寫 outcome 與捨棄理由、歸檔，到 argv 結束才放鎖。回傳同 close_card。"""
     inbox = os.path.join(card_dir, "inbox.md")
     with safefile.CardLock(card_dir):
         if os.path.exists(inbox):
@@ -686,47 +638,39 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
             ids = sorted(merged_ids(text))
             if ids:
                 raise ValueError("還有併入的項目（%s），先用 opsx split-out 拆出來再捨棄" % " ".join(ids))
-        kept = snapshot(card_dir)
-        try:
-            with safefile.open_append(os.path.join(card_dir, ".openspec.yaml")) as f:
-                f.write("outcome: declined\n")
-            with safefile.open_append(inbox) as f:
-                f.write("\n## 捨棄理由\n\n%s\n" % reason)
-            subprocess.run(argv)
-        except OSError:
-            restore(card_dir, kept)
-            raise
-        # 卡目錄還在就是沒歸檔（openspec 驗證失敗時 exit 0）；不在就是已歸檔，搬完才報錯的退出碼不算數
-        if not os.path.isdir(card_dir):
-            return 0
+        return close_card(card_dir, "outcome: declined\n", "\n## 捨棄理由\n\n%s\n" % reason, argv)
+
+
+def close_card(card_dir: str, outcome: str, why: str, argv: list) -> int:
+    """outcome 接到 .openspec.yaml、why 接到 inbox.md，再跑 argv（歸檔）。呼叫端持著卡鎖。
+    argv 跑完卡目錄還在，就把卡還原成開始前的樣子，回 3；卡目錄不在就是已歸檔，不論退出碼都回 0。"""
+    kept = snapshot(card_dir)
+    try:
+        with safefile.open_append(os.path.join(card_dir, ".openspec.yaml")) as f:
+            f.write(outcome)
+        with safefile.open_append(os.path.join(card_dir, "inbox.md")) as f:
+            f.write(why)
+        subprocess.run(argv)
+    except OSError:
         restore(card_dir, kept)
-        return 3
+        raise
+    # 卡目錄還在就是沒歸檔（openspec 驗證失敗時 exit 0）；不在就是已歸檔，搬完才報錯的退出碼不算數
+    if not os.path.isdir(card_dir):
+        return 0
+    restore(card_dir, kept)
+    return 3
 
 
 def main() -> None:
     args = sys.argv[1:]
     cmd = args[0] if args else ""
-    want = {"append": 9, "append-full": 5, "open-check": 2, "summary-check": 3, "card": 3, "remove": 3, "ids": 2, "bad": 2, "evidence": 3, "split-out": 4, "carry": 5, "carry-check": 4}
+    want = {"card": 3, "remove": 3, "ids": 2, "bad": 2, "split-out": 4}
     ok = len(args) >= 5 and args[3] == "--" if cmd == "drop" else cmd in want and len(args) == want[cmd]
     if not ok:
-        sys.exit("用法：inboxmerge.py append <卡目錄> <基本 id> <ISO 時間> <來源> <kind_of_work> <evidence> <type> <一句話> | append-full <目標卡目錄> <來源 inbox 檔> <來源 slug> <ISO 時間> | open-check <目標卡目錄> | summary-check <來源 inbox 檔> <來源 slug> | card <卡目錄> <id> | remove <卡目錄> <id> | ids <卡目錄> | bad <卡目錄> | evidence <卡目錄> <行> | carry <目標卡目錄> <來源 inbox 檔> <來源 slug> <併入段 id> | carry-check <目標卡目錄> <來源 inbox 檔> <來源 slug> | split-out <卡目錄> <id> <repo 根> | drop <卡目錄> <理由> -- <歸檔指令…>")
+        sys.exit("用法：inboxmerge.py card <卡目錄> <id> | remove <卡目錄> <id> | ids <卡目錄> | bad <卡目錄> | split-out <卡目錄> <id> <repo 根> | drop <卡目錄> <理由> -- <歸檔指令…>")
     try:
-        if cmd == "append":
-            print(append(*args[1:]))
-        elif cmd == "append-full":
-            print(append_full(*args[1:]))
-        elif cmd == "open-check":
-            open_check(args[1])
-        elif cmd == "summary-check":
-            summary_check(*args[1:])
-        elif cmd == "split-out":
+        if cmd == "split-out":
             split_out(*args[1:])
-        elif cmd == "evidence":
-            evidence(*args[1:])
-        elif cmd == "carry":
-            carry(*args[1:])
-        elif cmd == "carry-check":
-            carry(*args[1:], None)
         elif cmd == "drop":
             sys.exit(drop(args[1], args[2], args[4:]))
         elif cmd == "card":
@@ -751,9 +695,6 @@ def main() -> None:
     except SectionNotFound as e:
         print("inboxmerge: %s" % e, file=sys.stderr)
         sys.exit(2)
-    except TargetStarted as e:
-        print("inboxmerge: %s" % e, file=sys.stderr)
-        sys.exit(4)
     except (ValueError, OSError) as e:
         print("inboxmerge: %s" % e, file=sys.stderr)
         sys.exit(1)

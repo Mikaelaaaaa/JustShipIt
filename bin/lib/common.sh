@@ -72,6 +72,11 @@ single_line() { # <text>，不合格就 die
   [ -n "${1//[[:space:]]/}" ] || die "一句話是空的"
 }
 
+# 印 inbox.md frontmatter 裡 <key> 的值；沒有這個欄就什麼都不印
+frontmatter_field() { # <inbox.md> <key>
+  awk -v k="$2" 'NR==1 && !/^---/{exit} NR>1 && /^---/{exit} index($0, k ":") == 1 {v = substr($0, length(k) + 2); sub(/^ +/, "", v); sub(/\r$/, "", v); print v; exit}' "$1"
+}
+
 # repo 根：有 openspec/changes/ 的目錄，印實體路徑
 opsx_repo_top() { # <path>
   [ -d "$1/openspec/changes" ] || die "不是 opsx repo（沒有 openspec/changes/）：$1"

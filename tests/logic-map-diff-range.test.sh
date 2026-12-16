@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsx map-range <slug>：產表範圍排除 workplan 裡還沒合的依賴分支（遞移）；沒有未合依賴時照舊 <remote>/main...HEAD；
 # 算基準前 fetch 每個未合依賴；依賴分支在 remote 上找不到（fetch 失敗）時非零退出、stdout 空；
-# 合成有衝突時用 merge-tree 寫出的樹當基準，衝突檔留在範圍內。
+# 依賴跟 main 衝突時用 merge-tree 寫出的樹當基準，衝突檔留在範圍內；兩個未合依賴互相衝突時非零退出。
 # 驗收：openspec/changes/logic-map-findings-format/specs/logic-map-diff-range/spec.md
 #   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「先 fetch 依賴的最新位置」
 #   「依賴順序不影響範圍」「合成失敗不退回」「依賴名稱在 workplan 找不到 PR 時產表失敗」「合成有衝突時衝突檔留在範圍」
@@ -190,7 +190,7 @@ assert_grep "找不到" "$FX/err"
 g push -q origin feat/dep/m
 g fetch -q origin
 
-# --- 合成有衝突時用 merge-tree 寫出的樹當基準，不失敗；衝突檔列進範圍（解衝突是這張卡做的事）---
+# --- 依賴跟 main 衝突時用 merge-tree 寫出的樹當基準，不失敗；衝突檔列進範圍（解衝突是這張卡做的事）---
 # 情況一：唯一的未合依賴跟 main 改同一行，own merge 了 main 並手解
 g switch -q main
 g switch -q -c feat/d1/m
@@ -260,43 +260,103 @@ assert_eq "$(files_in "$out")" "own3.txt" "祖先依賴排前面時，d2 解好�
 write_wp_d12 "d2, d1"
 out="$(cd "$R" && opsx map-range own3 2>"$FX/err")"; rc=$?
 assert_eq "$rc" 0 "depends-on [d2, d1]：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/err")" "" "d2 已經含 d1，不是互相衝突"
 assert_eq "$(files_in "$out")" "own3.txt" "換順序範圍相同"
 
-# 情況二：兩個未合依賴改同一行，合成有衝突。own 分別 merge 了兩支改同一行的分支，衝突在 own 上手解過
+# 情況二：兩個未合依賴改同一行就拒絕。both 分別 merge 了兩支改同一行的分支，衝突在 own 上手解過
 g switch -q main
 g switch -q -c feat/c1/m
 commit_file shared.txt c1
+commit_file 共用.txt c1
 g push -q origin feat/c1/m
 g switch -q main
 g switch -q -c feat/c2/m
 commit_file shared.txt c2
+commit_file 共用.txt c2
 commit_file c2only.txt c2only
 g push -q origin feat/c2/m
 g switch -q -c feat/both/m feat/c1/m
 g merge -q --no-edit feat/c2/m >/dev/null 2>&1
-printf 'resolved\n' > "$R/shared.txt"; g add shared.txt; g commit -q --no-edit
+printf 'resolved\n' | tee "$R/shared.txt" > "$R/共用.txt"; g add shared.txt 共用.txt; g commit -q --no-edit
 g fetch -q origin
 mkdir -p "$R/openspec/changes/c1" "$R/openspec/changes/c2" "$R/openspec/changes/both"
-cat > "$R/openspec/workplan.yaml" <<'EOF'
+write_wp_two() { # write_wp_two <卡> <依賴 1> <依賴 1 的 status> <依賴 2>：卡依賴兩者，兩者互不依賴
+  cat > "$R/openspec/workplan.yaml" <<EOF
 features:
   - name: g
     prs:
-      - name: c1
-        branch: feat/c1/m
+      - name: $2
+        branch: feat/$2/m
+        status: $3
+        depends-on: []
+      - name: $4
+        branch: feat/$4/m
         status: pending
         depends-on: []
-      - name: c2
-        branch: feat/c2/m
+      - name: $1
+        branch: feat/$1/m
         status: pending
-        depends-on: []
-      - name: both
-        branch: feat/both/m
-        status: pending
-        depends-on: [c1, c2]
+        depends-on: [$2, $4]
 EOF
+}
+refuse_both() { # refuse_both <depends-on 的順序>
+  out="$(cd "$R" && opsx map-range both 2>"$FX/err")"; rc=$?
+  [ "$rc" -ne 0 ] || fail "兩個依賴互相衝突要非零退出（$1）：$out"
+  assert_eq "$out" "" "互相衝突時 stdout 要空（$1）"
+  assert_eq "$(($(wc -l < "$FX/err")))" 1 "stderr 只有一行（$1）：$(cat "$FX/err")"
+  assert_grep "feat/c1/m" "$FX/err"
+  assert_grep "feat/c2/m" "$FX/err"
+  assert_grep "shared.txt、共用.txt" "$FX/err"
+  assert_grep "進 main" "$FX/err"
+  assert_not_grep "c2only.txt" "$FX/err"
+}
+write_wp_two both c1 pending c2; refuse_both "c1, c2"
+write_wp_two both c2 pending c1; refuse_both "c2, c1"
+mkdir -p "$R/sub"
+out="$(cd "$R/sub" && opsx map-range both 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "在子目錄跑也要拒絕：$out"
+
+# 兩個依賴改不同的檔：照常印範圍
+g switch -q main
+g switch -q -c feat/c3/m
+commit_file c3only.txt c3only
+g push -q origin feat/c3/m
+g switch -q -c feat/apart/m feat/c1/m
+g merge -q --no-edit feat/c3/m
+commit_file apart.txt apart
+mkdir -p "$R/openspec/changes/c3" "$R/openspec/changes/apart"
+write_wp_two apart c1 pending c3
+out="$(cd "$R" && opsx map-range apart 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "兩個依賴改不同的檔：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/err")" "" "改不同的檔時 stderr 是空的"
+assert_eq "$(files_in "$out")" "apart.txt" "改不同的檔時只剩自己的改動"
+
+# 依賴跟 main 衝突、另一個依賴已含那版 main：x.txt 的衝突是 d1 對 main，不算兩個依賴互相衝突
+g switch -q main
+g switch -q -c feat/viamain/m feat/own2/m
+g merge -q --no-edit feat/c3/m
+mkdir -p "$R/openspec/changes/viamain"
+for deps in "d1 c3" "c3 d1"; do
+  write_wp_two viamain "${deps% *}" pending "${deps#* }"
+  out="$(cd "$R" && opsx map-range viamain 2>"$FX/err")"; rc=$?
+  assert_eq "$rc" 0 "只有 d1 跟 main 衝突（${deps}）：$(cat "$FX/err")"
+  assert_eq "$(files_in "$out")" "own2.txt
+x.txt" "衝突檔 x.txt 留在範圍（${deps}）"
+done
+
+# c1 已進 main：只剩 c2 一個未合依賴，同一行的衝突變成 c2 對 main
+g switch -q main
+g merge -q --no-edit feat/c1/m
+g push -q origin main
+g switch -q feat/both/m
+g fetch -q origin
+g merge -q --no-edit origin/main
+write_wp_two both c1 merged c2
 out="$(cd "$R" && opsx map-range both 2>"$FX/err")"; rc=$?
-assert_eq "$rc" 0 "兩個依賴互相衝突：$(cat "$FX/err")"
-assert_eq "$(files_in "$out")" "shared.txt" "只剩手解過的衝突檔，c2 不衝突的 c2only.txt 不在"
+assert_eq "$rc" 0 "c1 已進 main：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/err")" "" "c1 已進 main 時 stderr 是空的"
+assert_eq "$(g -c core.quotePath=false diff --name-only "$out")" "shared.txt
+共用.txt" "只剩手解過的衝突檔"
 
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?

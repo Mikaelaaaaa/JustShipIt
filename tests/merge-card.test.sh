@@ -22,8 +22,9 @@ yaml_before="$(shasum "$CH/$Y/.openspec.yaml")"
 out="$(opsx merge-card "$X" --into "$Y" --repo "$A" 2>&1)"; assert_eq "$?" 0 "merge-card: $out"
 assert_no_file "$CH/$X"
 D="$(archived "$X")"
-assert_grep '^outcome: declined$' "$D/.openspec.yaml"
-assert_grep '^## 捨棄理由$' "$D/inbox.md"; assert_grep "^併入 a/$Y\$" "$D/inbox.md"
+assert_grep '^outcome: merged-into$' "$D/.openspec.yaml"; assert_grep "^merged_into: $Y\$" "$D/.openspec.yaml"
+assert_not_grep declined "$D/.openspec.yaml"; assert_not_grep 捨棄 "$D/inbox.md"; assert_not_grep 捨棄 "$D/decisions.tsv"
+assert_grep "^併到 a/$Y\$" "$D/inbox.md"
 assert_eq "$(last_evidence "$CH/$Y/inbox.md")" "- 併進：a/$X · source: github:o/r#12 · https://github.com/o/r/issues/12"
 assert_grep '^- 既有的證據$' "$CH/$Y/inbox.md"
 assert_eq "$(awk '/^## 派工指示$/{f=1;next} /^## /{f=0} f && NF' "$CH/$Y/inbox.md")" "- 先做 A" "派工指示段不動"
@@ -62,14 +63,8 @@ printf '## 1. x\n\n- [ ] 1.1 a\n  - 驗收：R\n  - 測試：無 · x\n' > "$CH/
 out="$(cd "$A" && opsx check "$G" 2>&1)"; case "$out" in *"沒有去處"*) ;; *) fail "opsx check 要點名沒有去處的併入：$out" ;; esac
 rm -rf "$CH/$G"
 
-# --- 目標已有 tasks.md 或已拆：捨棄來源之前就拒絕，兩張卡都不動 ---
-export OPSX_TEST_NOW="2026-11-10 09:09"; T="$(opsx new --name started-target --repo "$A" -- 已開工的目標)"; export OPSX_TEST_NOW="2026-11-10 09:10"; U="$(opsx new --name merge-src --repo "$A" -- 要併的來源)"
-printf '## 1. x\n' > "$CH/$T/tasks.md"
-before="$(snap)"
-err="$(opsx merge-card "$U" --into "$T" --repo "$A" 2>&1)" && fail "目標已有 tasks.md 要退出非零"
-case "$err" in *tasks.md*) ;; *) fail "訊息要含 tasks.md：$err" ;; esac
-assert_eq "$(snap)" "$before" "目標已有 tasks.md：兩張卡都不動"
-rm -rf "$CH/$T"
+# --- 目標已拆：收掉來源之前就拒絕，兩張卡都不動（目標有 tasks.md 照併，見 merge-card-tasks.test.sh）---
+export OPSX_TEST_NOW="2026-11-10 09:10"; U="$(opsx new --name merge-src --repo "$A" -- 要併的來源)"
 export OPSX_TEST_NOW="2026-11-10 09:11"; T="$(opsx new --name split-target --repo "$A" -- 已拆的目標)"
 printf -- '---\nsource: me\nsplit_into: p1, p2\n---\n\n## 一句話\n\nx\n\n## 證據\n\n' > "$CH/$T/inbox.md"
 before="$(snap)"
@@ -158,13 +153,6 @@ sleep 1; : > "$FX/go"
 wait "$HOLDER"; wait "$MC"; assert_eq "$?" 0 "merge-card: $(cat "$FX/mc.out")"
 assert_eq "$(last_evidence "$CH/$Y/inbox.md")" "- 併進：a/$P · source: me" "證據行要在"
 assert_grep '^- id: late-1$' "$CH/$Y/inbox.md"
-
-# --- helper 在鎖內讀到沒有證據段：非 0 退出、指出檔案路徑、inbox.md 不變 ---
-printf -- '---\ntype: 功能\nsource: me\n---\n\n## 一句話\n\n沒有證據段\n' > "$CH/$Y/inbox.md"
-before="$(shasum "$CH/$Y/inbox.md")"
-err="$("$PYBIN" -I "$LIBDIR/inboxmerge.py" evidence "$CH/$Y" '- 併進：x' 2>&1)" && fail "沒有證據段要退出非零"
-case "$err" in *"$CH/$Y/inbox.md"*) ;; *) fail "stderr 要含檔案路徑：$err" ;; esac
-assert_eq "$(shasum "$CH/$Y/inbox.md")" "$before"
 
 # ========== 併卡帶事實欄位（merge-card-priority-carry）==========
 # mk_card <slug> <kind_of_work> <impact（空字串 = 不寫）> <evidence（空字串 = 不寫）>

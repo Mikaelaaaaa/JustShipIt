@@ -385,6 +385,13 @@ assert_eq "$(wp_change g)" done "workplan 的 change 要標 done"
 grep '++' "$LOG" | grep -q g || fail "收尾要記 ++：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
+# --- 等使用者審的卡被直接合併（MR 已合併，stage 還是 wait）：照樣收尾（specs/user-review-stage「MR 已合併照樣收卡」）---
+cards "[$(printf '%s' "$G" | sed 's/"stage":"babysit"/"stage":"wait"/')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive g -y')" 1 "等你審時被合併也要歸檔：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(wp_status g)" merged "等你審時被合併，workplan 也標 merged"
+cp "$WP0" "$R/openspec/workplan.yaml"; cards "[$G]"
+
 # --- 收尾：主 checkout 不在 main 或有改動就不 pull，也不 checkout ---
 OPSX_TEST_GIT_BRANCH=feat/x round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count 'pull')" 0 "不在 main 不 pull"; assert_eq "$(count 'checkout')" 0 "永遠不 checkout"
@@ -2090,6 +2097,10 @@ cards "[$(waitc_n 8 idle 待處理 null w){\"slug\":\"q1\"},{\"slug\":\"q2\"}]";
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(dispatched)" "q1" "卡都在待處理的 idle pane 名額是 0：$(cat "$OPSX_FAKE_LOG")"
 full 1 1
+# 等你審的卡不占名額（specs/user-review-stage）：pane 還沒收掉時，上限 1 也派得出下一張
+cards "[$(waitc rv idle 待處理 null | sed 's/^{/{"stage":"wait",/'),{\"slug\":\"q1\"}]"; panes
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(dispatched)" "q1" "等你審的卡不占名額：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MW"
 cards "[$(held_n 3 working)$(waitc_n 5 idle 等待中 '"等背景工作"' b){\"slug\":\"q1\"}]"; panes
 round || fail "rc: $(cat "$FX/out")"
@@ -2896,47 +2907,71 @@ assert_eq "$(stuck_n ' CI 紅')" 1 "session 的卡 pane 在做別張卡時照推
 rm -f "$MEMO"
 
 # --- MR 卡住先交回卡的 agent（Scenario Outline，drive-hand-back-ci-conflict D2）：派出去、沒有 drive、agent 閒著，
-# CI 紅、衝突、要求修改先送 /babysit 給這張卡的 pane，交回滿 2 次才通知；draft、已關閉照舊通知 ---
+# CI 紅、衝突、要求修改先送 /babysit 給這張卡的 pane，同一個 MR head 的同一個原因叫滿 2 次就在卡上開 gate；draft、已關閉照舊通知 ---
+mkcard m; MG="$R/openspec/changes/m/gates.md"; ATT="$OPSX_STATE_DIR/babysit-attempts.json"
 printf '{"demo/m":%s}' "$DN" > "$DISP"
 babysat() { count '^agent prompt m /opsx-workflow:babysit m$'; }
-hb() { printf '{"_handed_back":{"demo/m":{"%s":{"n":%s,"at":"%s"}}}}' "$1" "$2" "$(ago "$3")"; }   # <原因> <交回次數> <幾分鐘前>
-hand() { # <agent_status JSON> <state> <stuck> <memo JSON> <送 babysit 次數> <通知次數> <說明>
-  printf '%s' "$4" > "$MEMO"; stk "$1" "$(mrj "$2" "\"$3\"")" "$DN"
-  assert_eq "$(babysat) $(any_stuck)" "$5 $6" "$7：$(cat "$OPSX_FAKE_LOG")"
+stuck_gates() { cat "$MG" 2>/dev/null | grep -c '^## babysit-stuck-'; }
+hb() { printf '{"demo/m":{"head":"%s","reasons":{"%s":{"n":%s,"at":"%s"}}}}' "${4:-abc}" "$1" "$2" "$(ago "$3")"; }   # <原因> <叫過幾次> <幾分鐘前> [紀錄的 head]
+hand() { # <agent_status JSON> <state> <stuck> <次數紀錄 JSON> <送 babysit 次數> <通知次數> <gate 數> <說明>
+  rm -f "$MEMO" "$MG"; printf '%s' "$4" > "$ATT"; stk "$1" "$(mrj "$2" "\"$3\"")" "$DN"
+  assert_eq "$(babysat) $(any_stuck) $(stuck_gates)" "$5 $6 $7" "$8：$(cat "$OPSX_FAKE_LOG")"
 }
-hand '"idle"' pipeline:failed "CI 紅" '{}' 1 0 "CI 紅、idle、交回 0 次：送 /babysit"
-assert_eq "$(jq -r '._handed_back["demo/m"]["CI 紅"].n' "$MEMO")" 1 "交回一次記 1：$(cat "$MEMO")"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 1 0 0 "CI 紅、idle、沒叫過：送 /babysit"
+assert_eq "$(jq -r '."demo/m" | .head + " " + (.reasons["CI 紅"].n | tostring)' "$ATT")" "abc 1" "叫一次記 1：$(cat "$ATT")"
 assert_eq "$(count '^opsx drive')" 0 "剛交回的卡同一輪不補 drive，pane 不收兩次：$(cat "$OPSX_FAKE_LOG")"
-hand '"done"' conflicts "衝突" "$(hb 衝突 1 11)" 1 0 "衝突、done、交回 1 次：送 /babysit"
-hand '"idle"' threads:2 "要求修改" '{}' 1 0 "要求修改、idle、交回 0 次：送 /babysit"
-hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11)" 0 1 "CI 紅、交回滿 2 次：通知"
-hand '"working"' pipeline:failed "CI 紅" '{}' 0 0 "CI 紅、agent 在修：不動"
-hand '"idle"' draft draft '{}' 0 1 "draft：通知"
-hand '"idle"' state:closed "已關閉" '{}' 0 1 "已關閉：通知"
-# 剛交回的 10 分鐘內不再送也不通知，第 2 次交回後也一樣先等（D13）；原因換了照樣合計（D46）
-hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 1 3)" 0 0 "交回 10 分鐘內：等 agent"
-hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 "第 2 次交回後 10 分鐘內：等 agent，不通知"
-hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 0 1 "原因換成衝突：整張卡合計已交回 2 次，通知人（D46）"
-hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 11)" 1 0 "原因換成衝突：合計交回 1 次，還能再交回一次"
-hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 "換成衝突但 CI 紅 10 分鐘內剛交回：先等 agent"
+hand '"done"' conflicts "衝突" "$(hb 衝突 1 11)" 1 0 0 "衝突、done、叫過 1 次：送 /babysit"
+hand '"idle"' threads:2 "要求修改" '{}' 1 0 0 "要求修改、idle、沒叫過：送 /babysit"
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11)" 0 0 1 "CI 紅、叫滿 2 次：開 gate"
+grep -q '^問題: MR 卡在「CI 紅」' "$MG" || fail "gate 要寫卡在哪：$(cat "$MG")"
+stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
+assert_eq "$(babysat) $(any_stuck) $(stuck_gates)" "0 0 1" "gate 開著：不再開第二題，不送不通知"
+printf 'status: answered\nanswer: 我來處理\n' >> "$MG"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
+assert_eq "$(babysat) $(stuck_gates)" "0 1" "使用者說自己處理：不再叫 agent"
+perl -pi -e 's/^answer: .*/answer: 再試 2 次/' "$MG"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
+assert_eq "$(babysat) $(stuck_gates)" "1 1" "使用者說再試：從 0 算，再叫 agent"
+hand '"working"' pipeline:failed "CI 紅" '{}' 0 0 0 "CI 紅、agent 在修：不動"
+hand '"idle"' draft draft '{}' 0 1 0 "draft：通知"
+hand '"idle"' state:closed "已關閉" '{}' 0 1 0 "已關閉：通知"
+# 剛叫過的 10 分鐘內不再送也不開 gate，第 2 次之後也一樣先等
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 1 3)" 0 0 0 "叫過 10 分鐘內：等 agent"
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 0 "第 2 次之後 10 分鐘內：等 agent，不開 gate"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 1 0 0 "原因換成衝突：從 0 算"
+hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 紅 10 分鐘內剛叫過：先等 agent"
+hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
+rm -f "$MG" "$ATT"
+
+# --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---
+WREV='"waiting":{"type":"等你審","action":"approve","gate_id":null,"needs":null,"question":"看完按「審過了」","recommended":null,"options":["審過了"]}'
+wrev() { # <agent_status JSON> <mr JSON>
+  rm -f "$MEMO"
+  cards '[{"slug":"m","section":"待處理","stage":"wait","dispatch":'"$DN"',"agent_status":'"$1"',"mr":'"$2"','"$WREV"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^agent prompt m ') $(any_stuck) $(count '^opsx (dispatch|stop|drive|relaunch)') $(count '^channel t1 \[demo/m\]')" "0 0 0 0" "等你審 $1 $2：$(cat "$OPSX_FAKE_LOG")"
+}
+for st in '"idle"' '"unknown"' null; do
+  wrev "$st" "$(mrj pipeline:failed '"CI 紅"')"; wrev "$st" "$(mrj conflicts '"衝突"')"; wrev "$st" "$(mrj ready null)"
+done
+[ ! -f "$ATT" ] || fail "還沒審過不記叫過的次數：$(cat "$ATT")"
 # 用量上限暫停中不交回（R3.2）：pane 沒額度，送了也白送，也不記次數
 rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"
 OPSX_TEST_AGENT_READ="$AR" stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"
 [ -n "$(memo_get _usage_limit resets_at)" ] || fail "這輪要是用量上限暫停中：$(cat "$MEMO")"
 assert_eq "$(babysat)" 0 "暫停中不交回：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(jq -r '._handed_back["demo/m"] // "none"' "$MEMO")" none "暫停中不記交回次數：$(cat "$MEMO")"
+[ ! -f "$ATT" ] || fail "暫停中不記次數：$(cat "$ATT")"
 # MR 卡在交回原因的卡歸 MR 卡住那條路（R3.3）：revive 不重開、不補 drive
-mrc() { # <agent_status JSON> <hold JSON> <memo JSON>
-  printf '%s' "$3" > "$MEMO"
+mrc() { # <agent_status JSON> <hold JSON> <memo JSON> <次數紀錄 JSON>
+  rm -f "$MG"; printf '%s' "$3" > "$MEMO"; printf '%s' "$4" > "$ATT"
   cards '[{"slug":"m","section":"等待中","stage":"babysit","hold":'"$2"',"dispatch":'"$DN"',"agent_status":'"$1"',"mr":'"$(mrj pipeline:failed '"CI 紅"')"'}]'
   OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
 }
-mrc '"idle"' '"等協調者"' "$(jq -c --arg t "$(ago 15)" '._stuck = {"demo/m": $t}' <<< "$(hb 'CI 紅' 1 5)")"
+mrc '"idle"' '"等協調者"' "$(jq -nc --arg t "$(ago 15)" '{_stuck: {"demo/m": $t}}')" "$(hb 'CI 紅' 1 5)"
 assert_eq "$(count '^opsx (dispatch|stop|drive)')" 0 "交回等待中不重開也不補 drive：$(cat "$OPSX_FAKE_LOG")"
-mrc '"working"' null '{}'
+mrc '"working"' null '{}' '{}'
 assert_eq "$(count '^opsx drive')" 0 "agent 在修 MR 不補 drive：$(cat "$OPSX_FAKE_LOG")"
-mrc '"idle"' '"等協調者"' "$(hb 'CI 紅' 2 11)"
-assert_eq "$(any_stuck) $(count '^opsx (dispatch|drive)')" "1 0" "交回滿 2 次通知人、不補 drive 不重開：$(cat "$OPSX_FAKE_LOG")"
+mrc '"idle"' '"等協調者"' '{}' "$(hb 'CI 紅' 2 11)"
+assert_eq "$(stuck_gates) $(count '^opsx (dispatch|drive)')" "1 0" "叫滿 2 次開 gate、不補 drive 不重開：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MG" "$ATT"
 # MR 卡在要人決定的原因（draft）也不重開、不補 drive，只通知人（D29）
 printf '%s' "$(jq -nc --arg t "$(ago 15)" '{_stuck: {"demo/m": $t}}')" > "$MEMO"
 cards '[{"slug":"m","section":"等待中","stage":"babysit","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle","mr":'"$(mrj draft '"draft"')"'}]'
@@ -2948,27 +2983,15 @@ assert_eq "$(babysat)" 0 "有 drive 不交回：$(cat "$OPSX_FAKE_LOG")"
 # 互動卡不交回（D12）：照舊通知人
 printf '{}' > "$MEMO"; stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "${DN/autopilot/interactive}"
 assert_eq "$(babysat) $(any_stuck)" "0 1" "互動卡不交回、通知人：$(cat "$OPSX_FAKE_LOG")"
-# CI 跑著不清交回紀錄，MR 可以合併才清
-printf '%s' "$(hb 'CI 紅' 1 3)" > "$MEMO"; stk '"idle"' "$(mrj pipeline:running null)" "$DN"
-assert_eq "$(jq -r '._handed_back["demo/m"]["CI 紅"].n' "$MEMO")" 1 "CI 跑著留著交回紀錄：$(cat "$MEMO")"
-stk '"idle"' "$(mrj ready null)" "$DN"
-assert_eq "$(jq -r '._handed_back["demo/m"] // "gone"' "$MEMO")" gone "MR 可以合併清掉交回紀錄：$(cat "$MEMO")"
-# 照真實順序：agent 一直推紅 commit（紅 → 跑 → 紅 → 跑 → 紅，每次換 sha），交回 2 次後通知人（R1.3）
-age_hb() { jq --arg t "$(ago 11)" '._handed_back["demo/m"] |= map_values(.at = $t)' "$MEMO" > "$FX/memo.tmp"; mv "$FX/memo.tmp" "$MEMO"; }
-rm -f "$MEMO"; : > "$FX/hb-seq"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null abc)" "$DN"; babysat >> "$FX/hb-seq"; age_hb
-stk '"idle"' "$(mrj pipeline:running null null def)" "$DN"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null def)" "$DN"; babysat >> "$FX/hb-seq"; age_hb
-stk '"idle"' "$(mrj pipeline:running null null ghi)" "$DN"
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"' null ghi)" "$DN"; babysat >> "$FX/hb-seq"; any_stuck >> "$FX/hb-seq"
-assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 0 1 " "一直推紅 commit：交回、交回、第三次通知人：$(cat "$MEMO")"
-# 衝突與 CI 紅交替（D46）：整張卡合計數，衝突 → CI 紅都交回，第三次（衝突）通知人
-rm -f "$MEMO"; : > "$FX/hb-seq"
-stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
-stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"; babysat >> "$FX/hb-seq"; age_hb
-stk '"idle"' "$(mrj conflicts '"衝突"')" "$DN"; babysat >> "$FX/hb-seq"; any_stuck >> "$FX/hb-seq"
-assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 0 1 " "衝突與 CI 紅交替：合計交回 2 次，第三次通知人：$(cat "$MEMO")"
-rm -f "$MEMO" "$DISP"
+# 衝突與 CI 紅在同一個 head 交替：各數各的，衝突第三次才開 gate
+age_hb() { jq --arg t "$(ago 11)" '."demo/m".reasons |= map_values(.at = $t)' "$ATT" > "$FX/att.tmp"; mv "$FX/att.tmp" "$ATT"; }
+rm -f "$MEMO" "$ATT" "$MG"; : > "$FX/hb-seq"
+for why in conflicts:衝突 "pipeline:failed:CI 紅" conflicts:衝突 conflicts:衝突; do
+  stk '"idle"' "$(mrj "${why%:*}" "\"${why##*:}\"")" "$DN"; babysat >> "$FX/hb-seq"; age_hb
+done
+stuck_gates >> "$FX/hb-seq"
+assert_eq "$(tr '\n' ' ' < "$FX/hb-seq")" "1 1 1 0 1 " "衝突與 CI 紅交替：$(cat "$ATT")"
+rm -f "$MEMO" "$DISP" "$ATT" "$MG"
 
 # --- 十分鐘內第二次掛掉才通知 ---
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
