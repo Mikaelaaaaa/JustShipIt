@@ -458,7 +458,34 @@ cards "[$(merged g "$(ago 10)" "$D" '"idle"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "agent 還在不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '⏳' "$LOG" | grep -q g || fail "要記 ⏳：$(cat "$LOG")"
-assert_eq "$(wp_status g)" pending "agent 還在不動 workplan"
+assert_grep "^opsx late g --repo $R --open-gate\$" "$OPSX_FAKE_LOG"
+assert_eq "$(wp_status g)" merged "合併還在寬限內就標 workplan：PR merged"
+assert_eq "$(wp_change g)" done "合併還在寬限內就標 workplan：change done"
+
+# --- 已合併的卡每輪標 workplan：已標過不再寫（不跑 opsx late、不重寫檔、不記 log）---
+cp "$R/openspec/workplan.yaml" "$FX/wp-marked"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx late g ')" 0 "已標過不跑 opsx late：$(cat "$OPSX_FAKE_LOG")"
+cmp -s "$FX/wp-marked" "$R/openspec/workplan.yaml" || fail "已標過 workplan 內容不變"
+grep -q 'ok   workplan' "$LOG" && fail "已標過不記 workplan 的 ok 行：$(cat "$LOG")"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 已合併的卡每輪標 workplan：opsx late 退出 1 或 2 不標 ---
+rm -f "$MEMO"
+OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_status g)" pending "late 退出 1 不標 workplan"
+grep '??' "$LOG" | grep -q g || fail "late 退出 1 要記 ??：$(cat "$LOG")"
+rm -f "$MEMO"
+OPSX_TEST_LATE_RC=2 OPSX_TEST_LATE_OUT="" OPSX_TEST_LATE_ERR="opsx late: 查不出來" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_status g)" pending "late 退出 2 不標 workplan"
+grep '??' "$LOG" | grep -q g || fail "late 退出 2 要記 ??：$(cat "$LOG")"
+rm -f "$MEMO"
+
+# --- 已合併的卡每輪標 workplan：--dry 不改檔 ---
+round --dry || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_status g)" pending "dry 不改 workplan"
+cat "$LOG" "$FX/out" | grep -q 'DRY workplan' || fail "dry 要記 DRY workplan：$(cat "$LOG" "$FX/out")"
+cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：drive 死了但 agent 還在（可能正在 /archive）不收尾 ---
 sleep 0 & dead=$!; wait "$dead"
@@ -487,10 +514,13 @@ cards "[$(merged g "$(ago 40)" "$D" '"idle"' | sed 's/^{/{"open_gates":[{"id":"g
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "有 open gate 不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q g || fail "有 open gate 要記 ??：$(cat "$LOG")"
+assert_eq "$(wp_status g)" merged "有 open gate 的已合併卡照樣標 workplan"
+cp "$WP0" "$R/openspec/workplan.yaml"
 printf '{"demo/g":{"mode":"interactive","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
 cards "[$(merged g "$(ago 40)" "$D" '"idle"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "互動模式不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(wp_status g)" merged "interactive 的已合併卡照樣標 workplan"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：done 是跑完一輪、pane 沒人看過，超過 30 分鐘和 idle 一樣收；blocked 在等人回權限提示，不收 ---
@@ -552,13 +582,15 @@ cards "[$(merged g 2026-11-07T12:00:00Z null null)]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "沒派過不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'demo/g' || fail "要記 ??：$(cat "$LOG")"
-assert_eq "$(wp_status g)" pending "沒派過不動 workplan"
+assert_eq "$(wp_status g)" merged "沒派過的已合併卡標 workplan"
+cp "$WP0" "$R/openspec/workplan.yaml"
 
-# --- 收尾：沒派過的卡，log 帶上 depends-on 它、還沒合的 PR ---
+# --- 收尾：沒派過的卡，log 帶上 depends-on 它、還沒合的 PR（那一輪標 workplan 之前算） ---
 cards "[$(merged p 2026-11-07T12:00:00Z null null)]"
 round || fail "rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep 'demo/p' | grep -q 'd-pr' || fail "要記 ?? 並帶上在等它的 d-pr：$(cat "$LOG")"
-assert_eq "$(wp_status p)" pending "沒派過不動 workplan"
+assert_eq "$(wp_status p)" merged "沒派過的已合併卡標 workplan"
+cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：一個 PR 兩個 change，只收了一個，PR 不標 merged、依賴它的不派 ---
 mkcard ca cb af
@@ -605,6 +637,29 @@ printf '{"demo/p":{"mode":"stopped","agent":"claude","pane":"w1:p4","drive_pid":
 cards "[$(merged p 2026-11-07T12:00:00Z null null),{\"slug\":\"d\"}]"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch d --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+cp "$WP0" "$R/openspec/workplan.yaml"
+rm -f "$MEMO" "$DISP"
+
+# --- 已合併的卡每輪標 workplan：agent 還在（寬限內），依賴它的卡同一輪派出 ---
+printf '{"demo/p":{"mode":"autopilot","agent":"claude","pane":"w1:p4","drive_pid":null,"branch":"feat/p/m"}}' > "$DISP"
+cards "[$(merged p "$(ago 10)" "$D" '"idle"'),{\"slug\":\"d\"}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop p|openspec archive)' "$OPSX_FAKE_LOG")" 0 "agent 還在不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_grep "^opsx dispatch d --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+cp "$WP0" "$R/openspec/workplan.yaml"
+rm -f "$MEMO" "$DISP"
+
+# --- 已合併的卡每輪標 workplan：PR 還有沒 done 的兄弟 change 時只標這張，第二輪不再寫 ---
+printf '{"demo/ca":{"mode":"autopilot","agent":"claude","pane":"w1:p5","drive_pid":null,"branch":"feat/core/m"}}' > "$DISP"
+cards "[$(merged ca "$(ago 10)" "$D" '"idle"'),{\"slug\":\"af\"}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_change ca)" done "寬限內也標 change done"
+assert_eq "$(wp_status core)" in-progress "cb 還沒 done，PR 不標 merged"
+assert_eq "$(count '^opsx dispatch af')" 0 "core 沒 merged，依賴它的不派：$(cat "$OPSX_FAKE_LOG")"
+cp "$R/openspec/workplan.yaml" "$FX/wp-marked"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx late ca ')" 0 "這張已標過不跑 opsx late：$(cat "$OPSX_FAKE_LOG")"
+cmp -s "$FX/wp-marked" "$R/openspec/workplan.yaml" || fail "這張已標過 workplan 內容不變"
 cp "$WP0" "$R/openspec/workplan.yaml"
 rm -f "$MEMO" "$DISP"
 
