@@ -298,6 +298,14 @@ out="$(chk mg-nosp)" && fail "## 後沒空白的併入段要退出 1：$out"
 case "$out" in *"併入段標題寫錯：##併入："*) ;; *) fail "要點名沒空白的標題：$out" ;; esac
 out="$(chk mg-ok)"
 case "$out" in *併入*) fail "標題寫對且有去處時不印併入：$out" ;; esac
+# 內文寫壞的段也點名，還沒有 tasks.md 的卡也查：縮排形狀裡手打一行沒縮排（2026-12-16 map-once-at-mr 的真實錯法），等到併卡才報就晚了
+mk_merged mg-body ""
+printf -- '\n## 併入：2026-12-15T10:00:00+08:00 agent:bar\n\n- id: mg-body-m2\n- kind_of_work: planned\n- type: 技術債\n\n  ---\n  source: me\n  ---\n\n  ## 一句話\n\n  別張卡的問題\n\n- 使用者 2026-12-15（同一張卡要做）：手打的一行\n' >> "$R/openspec/changes/mg-body/inbox.md"
+out="$(chk mg-body)" && fail "內文寫壞的併入段要退出 1：$out"
+case "$out" in *"inbox.md: 併入段內文寫錯："*mg-body-m2*) ;; *) fail "要點名寫壞的那一段：$out" ;; esac
+case "$out" in *mg-body-m1*) fail "寫對的段不點名：$out" ;; esac
+sed -i.bak 's/^- 使用者 2026/  - 使用者 2026/' "$R/openspec/changes/mg-body/inbox.md"; rm "$R/openspec/changes/mg-body/inbox.md.bak"
+out="$(chk mg-body)" || fail "補上縮排就過：$out"
 
 # --- gherkin-check：spec 的 Gherkin 四條（驗收：openspec/changes/gherkin-check/subs/check-rules/specs/spec-gherkin-check/spec.md）---
 G="$(mk_repo gh)"

@@ -706,10 +706,10 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
 def main() -> None:
     args = sys.argv[1:]
     cmd = args[0] if args else ""
-    want = {"append": 9, "append-full": 5, "open-check": 2, "summary-check": 3, "card": 3, "remove": 3, "ids": 2, "evidence": 3, "split-out": 4, "carry": 5, "carry-check": 4}
+    want = {"append": 9, "append-full": 5, "open-check": 2, "summary-check": 3, "card": 3, "remove": 3, "ids": 2, "bad": 2, "evidence": 3, "split-out": 4, "carry": 5, "carry-check": 4}
     ok = len(args) >= 5 and args[3] == "--" if cmd == "drop" else cmd in want and len(args) == want[cmd]
     if not ok:
-        sys.exit("用法：inboxmerge.py append <卡目錄> <基本 id> <ISO 時間> <來源> <kind_of_work> <evidence> <type> <一句話> | append-full <目標卡目錄> <來源 inbox 檔> <來源 slug> <ISO 時間> | open-check <目標卡目錄> | summary-check <來源 inbox 檔> <來源 slug> | card <卡目錄> <id> | remove <卡目錄> <id> | ids <卡目錄> | evidence <卡目錄> <行> | carry <目標卡目錄> <來源 inbox 檔> <來源 slug> <併入段 id> | carry-check <目標卡目錄> <來源 inbox 檔> <來源 slug> | split-out <卡目錄> <id> <repo 根> | drop <卡目錄> <理由> -- <歸檔指令…>")
+        sys.exit("用法：inboxmerge.py append <卡目錄> <基本 id> <ISO 時間> <來源> <kind_of_work> <evidence> <type> <一句話> | append-full <目標卡目錄> <來源 inbox 檔> <來源 slug> <ISO 時間> | open-check <目標卡目錄> | summary-check <來源 inbox 檔> <來源 slug> | card <卡目錄> <id> | remove <卡目錄> <id> | ids <卡目錄> | bad <卡目錄> | evidence <卡目錄> <行> | carry <目標卡目錄> <來源 inbox 檔> <來源 slug> <併入段 id> | carry-check <目標卡目錄> <來源 inbox 檔> <來源 slug> | split-out <卡目錄> <id> <repo 根> | drop <卡目錄> <理由> -- <歸檔指令…>")
     try:
         if cmd == "append":
             print(append(*args[1:]))
@@ -731,6 +731,12 @@ def main() -> None:
             sys.exit(drop(args[1], args[2], args[4:]))
         elif cmd == "card":
             sys.stdout.write(card(*args[1:]))
+        elif cmd == "bad":
+            with open(os.path.join(args[1], "inbox.md"), encoding="utf-8", newline="") as f:
+                text = f.read()
+            for head, got in sections(text):
+                if isinstance(got, ValueError):
+                    print("併入段內文寫錯：%s" % got if MERGED_HEAD.match(head) else "併入段標題寫錯：%s" % head)
         elif cmd == "ids":
             with open(os.path.join(args[1], "inbox.md"), encoding="utf-8", newline="") as f:
                 text = f.read()

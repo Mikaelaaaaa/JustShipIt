@@ -108,19 +108,19 @@ check_mr() { # <top> <slug>
     || printf 'workplan.yaml: mr: %s 不認得，只認 none\n' "$mr"
 }
 
-# 併進這張卡的項目（inbox.md 的 ## 併入 段）要有去處：tasks.md 提到它的 id，或已經 opsx split-out。
-# 有 tasks.md（propose 寫完了）或 outcome: declined（archive 正要捨棄）才檢查；沒有 tasks.md 時一個 id 都不算提到。
-# 不給 Stop hook 用：explore 階段的卡本來就還沒處理併入項目。
-check_merged() { # <卡目錄>：一個沒去處的 id 印一行
-  local d="$1" slug id; slug="$(basename "$1")"
-  [ -f "$d/inbox.md" ] || return 0
+# 併進這張卡的項目（inbox.md 的 ## 併入 段）要讀得懂，也要有去處：tasks.md 提到它的 id，或已經 opsx split-out。
+# 讀不讀得懂由 inboxmerge.py 判斷（merge-card、split-out、看板同一份），每張卡都查：等到併卡才報，寫壞的人已經走了。
+# 去處只在有 tasks.md（propose 寫完了）或 outcome: declined（archive 正要捨棄）時查；沒有 tasks.md 時一個 id 都不算提到。
+check_merged() { # <卡目錄>：一段讀不懂或一個沒去處的 id 印一行
+  local d="$1" slug id bad; slug="$(basename "$1")"
+  grep -qE '^##[[:space:]]*併入' "$d/inbox.md" 2>/dev/null || return 0
+  bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" bad "$d" 2>&1)" || bad="讀不了併入段：$bad"
+  [ -z "$bad" ] || printf '%s\n' "$bad" | sed 's/^/inbox.md: /'
   [ -f "$d/tasks.md" ] || grep -q '^outcome: declined' "$d/.openspec.yaml" 2>/dev/null || return 0
   while IFS= read -r id; do
     [ -f "$d/tasks.md" ] && grep -qF -- "$id" "$d/tasks.md" && continue
     printf 'inbox.md: 併入 %s 沒有去處：寫成 tasks.md 的 task（帶這個 id），或 opsx split-out %s %s\n' "$id" "$slug" "$id"
   done < <(awk '/^##([^#]|$)/ { inside = ($0 ~ /^##[ \t]*併入/); next } inside && /^- id: [^ ]+ *$/ { sub(/^- id: /, ""); sub(/ +$/, ""); print }' "$d/inbox.md")
-  # 跟 inboxmerge.py 的 MERGED 與 MERGED_HEAD 同一套辨識：## 後零格或多格空白都算併入段，形狀不對就點名
-  awk '/^##[ \t]*併入/ && !/^## 併入：[^ \t]+ [^ \t]+[[:space:]]*$/ { print "inbox.md: 併入段標題寫錯：" $0 }' "$d/inbox.md"
 }
 
 # 每個 D（grill.md、design.md）、協調者答的 gate 與協調者在 pane 回答後記的 decisions.tsv 列要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <含 / 或 .md 的路徑>」「規格「<段名>」」。
