@@ -24,6 +24,7 @@ cards '[{"slug":"a","section":"等待中"}]'
 round || fail "rc：$(cat "$FX/out")"
 assert_eq "$(collects)" 1 "沒有待辦也只跑一次 collect"
 ! grep -qE '^[0-9-]+ [0-9:]+ todo ' "$LOG" || fail "沒有待辦不記 todo：$(cat "$LOG")"
-! grep -q '^channel ' "$OPSX_FAKE_LOG" || fail "沒有待辦不送 channel：$(cat "$OPSX_FAKE_LOG")"
+# 協調者開著時照樣探測頻道，探測行的內文是空的
+! grep -qE '^channel [^ ]+ .' "$OPSX_FAKE_LOG" || fail "沒有待辦不送 channel：$(cat "$OPSX_FAKE_LOG")"
 
 echo "coordinate-todo ok"

@@ -1,4 +1,4 @@
-"""判斷型待辦交一次性 claude -p：prompt 由程式放齊判斷材料，背景跑完讀 usage，超過上限、出錯或沒作答就把 gate 轉給使用者。
+"""判斷型待辦交一次性 claude -p：prompt 由程式放齊判斷材料，背景跑完把用量記進 log，出錯或沒作答就把 gate 轉給使用者。
 
 一次只有一個一次性：coordinate 拿到 oneshot.lock 才起子程序，把鎖的 fd 交給子程序帶著跑到處理完結果；
 子程序死了 kernel 放掉鎖，下一輪 judge 待辦還在就再起。長駐協調者在 working 時 coordinate 不起（主 change design D8）。
@@ -14,10 +14,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gatefile  # noqa: E402
+import gateowed  # noqa: E402
 import mechrun  # noqa: E402
+import rulings  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
+import specparts  # noqa: E402
 import todo  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,16 +27,15 @@ PLAYBOOK = os.path.join(ROOT, "skills", "lead", "references", "one-shot.md")
 PRINCIPLES_DIR = os.path.join(ROOT, "references", "principles")
 # references/principles/INDEX.md 固定讀的清單「協調者判 gate」那列（同 grill 那列）；tests/coordinator-one-shot.test.sh 對照 INDEX
 PRINCIPLES = ("ponytail", "model-the-domain", "foundational-thinking", "type-system-discipline", "boundary-discipline", "redesign-from-first-principles")
-TOKEN_LIMIT = 10000
-# 輸入、輸出與 cache 都算進一次叫醒的 token
-USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+# 值是 log 與量測印的欄名
+USAGE_FIELDS = {"input_tokens": "input", "output_tokens": "output", "cache_creation_input_tokens": "cache 寫入", "cache_read_input_tokens": "cache 讀取"}
+# 防無限繞圈，不是管用量
 MAX_TURNS = 8
 ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)", "Read")
 LOCK = "oneshot.lock"
 JOB = "oneshot-job.json"
 OUT = "oneshot.out"
 SPEC_LINE = re.compile(r"^spec:\s*(\S.*?)\s*$", re.M)
-OVER = "超過 %d token" % TOKEN_LIMIT
 FAILED = "一次性出錯"
 UNANSWERED = "沒有作答"
 
@@ -88,18 +89,25 @@ def answer_command(top, label, gate_id):
         slug, " --sub " + sub if sub else "", gate_id, top)
 
 
+def ruling_note(gate_dir, card_dir, gate_id):
+    """這題要附的同卡使用者裁示（specs/gate-user-rulings）；子 change 連主 change 的 decisions.tsv 一起比。沒有就空字串。"""
+    return rulings.for_gate([("", gate_dir)] + ([("主 change ", card_dir)] if gate_dir != card_dir else []), gate_dir, gate_id)
+
+
 def prompt(top, rows):
-    """rows：[(todo 項, gate 所在目錄, 卡目錄)]。每題的 todo 行、作答指令、spec: 路徑、gate 整段，最後是原則檔全文。"""
+    """rows：[(todo 項, gate 所在目錄, 卡目錄, 使用者裁示)]。每題的 todo 行、作答指令、規格（specparts）、裁示、gate 整段，最後是原則檔全文。"""
     out = ["這輪要判斷的 gate 有 %d 題，照 playbook 逐題判斷。repo 主 checkout：%s" % (len(rows), top)]
-    for i, (item, gate_dir, card_dir) in enumerate(rows, 1):
+    for i, (item, gate_dir, card_dir, note) in enumerate(rows, 1):
         label, gate_id = item[0], item[1]
         with open(os.path.join(gate_dir, "gates.md"), encoding="utf-8") as f:
             text = section(f.read(), gate_id)
         spec = spec_of(card_dir)
         out += ["", "## 第 %d 題 %s %s" % (i, label, gate_id), "todo：" + "\t".join(item),
                 "作答：" + answer_command(top, label, gate_id),
-                "規格：%s（%s）" % (spec, os.path.join(top, spec)) if spec else "規格：沒有 spec:，視為沒有規格",
-                "gate 整段（%s）：" % os.path.join(gate_dir, "gates.md"), text]
+                "規格：" + (spec or "沒有 spec:，視為沒有規格")]
+        out += specparts.for_gate(top, spec, text) if spec else []
+        out += ["使用者裁示：" + note] if note else []
+        out += ["gate 整段（%s）：" % os.path.join(gate_dir, "gates.md"), text]
     out += ["", "## 原則檔（協調者判 gate 固定讀的清單）"]
     for name in PRINCIPLES:
         with open(os.path.join(PRINCIPLES_DIR, name + ".md"), encoding="utf-8") as f:
@@ -120,41 +128,41 @@ def start(state, top, text, gates):
     return True
 
 
-def usage_total(stdout):
-    """(token 加總, is_error)。輸出不是預期的 JSON 時丟 ValueError，訊息點名缺的欄位。"""
+def parse_result(stdout):
+    """claude -p 印的結果。不是預期的 JSON 時丟 ValueError，訊息點名缺的欄位。"""
     try:
         result = json.loads(stdout)
     except json.JSONDecodeError as e:
-        raise ValueError("輸出不是 JSON：%s" % e) from e
+        raise ValueError("輸出不是 JSON（%s）：%s" % (e, stdout[:200])) from e
     if not isinstance(result, dict) or "usage" not in result or "is_error" not in result:
         raise ValueError("輸出沒有 usage 或 is_error：%s" % stdout[:200])
     missing = [k for k in USAGE_FIELDS if k not in result["usage"]]
     if missing:
         raise ValueError("usage 缺 %s：%s" % ("、".join(missing), json.dumps(result["usage"])))
-    return sum(result["usage"][k] for k in USAGE_FIELDS), result["is_error"] is True
+    return result
+
+
+def usage_cols(result):
+    return ["步數 %s" % result.get("num_turns", "沒印")] + ["%s %d" % (label, result["usage"][k]) for k, label in USAGE_FIELDS.items()]
 
 
 def run_reason(stdout):
-    """(整輪轉人的原因或 None, 說明)。超過上限優先於出錯：超過時答了也要人看。"""
+    """(整輪轉人的原因或 None, 記進 log 的用量)。"""
     try:
-        total, is_error = usage_total(stdout)
+        result = parse_result(stdout)
     except ValueError as e:
         return FAILED, str(e)
-    if total > TOKEN_LIMIT:
-        return OVER, "用了 %d token" % total
-    if is_error:
-        return FAILED, "用了 %d token，is_error" % total
-    return None, "用了 %d token" % total
+    return FAILED if result["is_error"] else None, "、".join(usage_cols(result))
 
 
-def gate_status(gate_dir, gate_id):
-    """gate 的 status；卡在一次性跑的期間歸檔（gates.md 不在）或 gate 被刪了回 None。"""
+def gate_field(gate_dir, gate_id, field):
+    """gate 的一個欄位，沒寫是空字串；卡在一次性跑的期間歸檔（gates.md 不在）或 gate 被刪了回 None。"""
     try:
         with open(os.path.join(gate_dir, "gates.md"), encoding="utf-8") as f:
-            gates = gatefile.parse_gates(f.read())
+            gates = gateowed.parse_gates(f.read())
     except FileNotFoundError:
         return None
-    return next((g.get("status", "").strip() for g in gates if g["id"] == gate_id), None)
+    return next((g.get(field, "").strip() for g in gates if g["id"] == gate_id), None)
 
 
 def mark_user(gate_dir, gate_id):
@@ -178,7 +186,7 @@ def run(state):
     p = subprocess.run(argv(), input=job["prompt"], cwd=job["top"], capture_output=True, text=True, errors="replace")
     reason, detail = run_reason(p.stdout)
     for label, gate_dir, gate_id in job["gates"]:
-        status = gate_status(gate_dir, gate_id)
+        status = gate_field(gate_dir, gate_id, "status")
         if status is None:
             mechrun.log(state, "-- %s gate %s 在一次性跑的期間不在了，不轉人" % (label, gate_id))
             continue
@@ -187,7 +195,7 @@ def run(state):
             continue
         mark_user(gate_dir, gate_id)
         title = "[%s] gate %s 轉給你：%s" % (label, gate_id, why)
-        body = "%s；一次性的回覆：%s" % (detail, " ".join(p.stdout.split())[:200] or " ".join(p.stderr.split())[:200])
+        body = "一次性的回覆：%s" % (" ".join(p.stdout.split())[:200] or " ".join(p.stderr.split())[:200])
         n = subprocess.run(runtime.notify(title, body, sound="request"), stdin=subprocess.DEVNULL, capture_output=True, text=True)
         mechrun.log(state, ("?? " if n.returncode else "ok   ") + "%s gate %s 加 by: user 轉給使用者（%s）%s" % (
             label, gate_id, why, "，通知發不出去：" + " ".join((n.stderr or n.stdout).split())[:200] if n.returncode else ""))
@@ -196,9 +204,9 @@ def run(state):
 
 
 def measure(scenarios):
-    """每個情境目錄是一個假 repo：複製到暫存目錄，照 coordinate 的方式組 prompt 起一次一次性，印 <情境>\t<token 加總>。
-    任一情境超過上限、讀不出 usage、is_error 或用了 0 token 就非 0 結束：沒登入的 claude -p 回 is_error 且 usage 全 0，
-    真的呼叫過不會是 0。"""
+    """每個情境目錄是一個假 repo：複製到暫存目錄，照 coordinate 的方式組 prompt 起一次一次性，印一行步數與四個 token 欄位；
+    每題的答案印到 stderr，給人對規格。一種情境失敗時印出原因，後面的照跑。讀不出 usage、is_error 或用了 0 token 就非 0 結束：
+    沒登入的 claude -p 回 is_error 且 usage 全 0，真的呼叫過不會是 0。"""
     worst = 0
     for name in sorted(os.listdir(scenarios)):
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,23 +219,26 @@ def measure(scenarios):
             items = [i for i in todo.items({"cards": cards}) if i[2] == "judge"]
             if not items:
                 raise ValueError("情境 %s 沒有 judge 待辦" % name)
-            rows = [(i, dirs[i[0]], os.path.join(changes, split_label(i[0])[0])) for i in items]
+            rows = []
+            for i in items:
+                card_dir = os.path.join(changes, split_label(i[0])[0])
+                rows.append((i, dirs[i[0]], card_dir, ruling_note(dirs[i[0]], card_dir, i[1])))
             p = subprocess.run(argv(), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
+            for i in items:
+                print("%s %s：%s" % (i[0], i[1], gate_field(dirs[i[0]], i[1], "answer") or "沒答"), file=sys.stderr, flush=True)
         try:
-            total, is_error = usage_total(p.stdout)
+            result = parse_result(p.stdout)
         except ValueError as e:
-            print("%s\t讀不出 usage（exit %d）：%s %s" % (name, p.returncode, e, " ".join(p.stderr.split())[:200]))
+            print("%s\t讀不出 usage（exit %d）：%s" % (name, p.returncode, " ".join(("%s %s" % (e, p.stderr)).split())[:400]), flush=True)
             worst = 1
             continue
-        if is_error or total == 0:
-            # 沒有 result 欄位與 result 是空字串一樣，都是沒有文字可印
-            text = " ".join(str(json.loads(p.stdout).get("result", "")).split())[:200]
-            print("%s\t失敗（exit %d，is_error=%s，%d token）：%s" % (name, p.returncode, is_error, total, text))
+        cols = [name] + usage_cols(result)
+        if result["is_error"] or not any(result["usage"][k] for k in USAGE_FIELDS):
+            # 步數用完這類中途失敗沒有 result，原因在 subtype 與 errors
+            text = result.get("result") or "；".join(result.get("errors", []))
+            cols.append("失敗（exit %d，%s）：%s" % (p.returncode, result.get("subtype", "沒有 subtype"), " ".join(text.split())[:200]))
             worst = 1
-            continue
-        print("%s\t%d" % (name, total) + ("\t超過 %d" % TOKEN_LIMIT if total > TOKEN_LIMIT else ""))
-        if total > TOKEN_LIMIT:
-            worst = 1
+        print("\t".join(cols), flush=True)
     return worst
 
 

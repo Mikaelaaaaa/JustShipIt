@@ -1114,8 +1114,12 @@ for c in "ssh h <<EOF"$'\n'"cd $FR"$'\n'"EOF"$'\n'"git push origin HEAD" "python
 done
 out="$(sdc "$FR" "cat <<EOF"$'\n'"cd $MR"$'\n'"EOF"$'\n'"git push origin feat")"; assert_eq "$(decision "$out")" deny "guard: cat heredoc 在前面是別的段，push 要單獨一條：$(reason "$out")"
 reason "$out" | grep -q 'own command' || fail "guard: cat heredoc 在前面的理由要說 push 單獨一條：$(reason "$out")"
-# R3.2（D7）：只有整個字是 cd 的才算換目錄
-out="$(sdc "$FR" "cd docs/cd && git push origin feat")"; assert_eq "$(decision "$out")" deny "guard: docs/cd 是目錄名，cd 進去之後的相對目錄算不準：$(reason "$out")"
+# 分支檢查在 after_other 之前：本體裡的 cd $MR 若被當成換目錄，理由會是 main/master
+reason "$out" | grep -q 'main/master' && fail "guard: cat heredoc 本體裡的 cd 不能改 push 的目標：$(reason "$out")"
+# R3.2（D7）：只有整個字是 cd 的才算換目錄；/cd 若被當成 cd，這段的目標算不出來會被擋
+mkdir -p "$FR/docs"; echo a > "$FR/docs/cd"; git -C "$FR" add docs/cd; git -C "$FR" commit -q -m docs; echo b > "$FR/docs/cd"
+out="$(sdc "$FR" "git commit -m x -- docs/cd")"; assert_eq "$(decision "$out")" allow "guard: 以 /cd 結尾的參數不算換目錄：$(reason "$out")"
+git -C "$FR" checkout -q -- docs/cd
 out="$(sdc "$MR" "noglob cd $FR && git push origin HEAD")"; assert_eq "$(decision "$out")" deny "guard: noglob cd 是不在段首的 cd，要擋"
 # R2.3：-C 的絕對路徑不靠前面的目錄
 out="$(sdc "$MR" 'cd "$X" && git -C '"$FR"' push origin feat')"; assert_eq "$(decision "$out")" allow "guard: cd 算不準之後 -C 絕對路徑照讀：$(reason "$out")"

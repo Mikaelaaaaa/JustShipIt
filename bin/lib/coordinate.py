@@ -31,6 +31,8 @@ import mechrun  # noqa: E402
 import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
+import reap  # noqa: E402
+import rulings  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 import submit  # noqa: E402
@@ -49,8 +51,9 @@ MAX_DISPATCH = 6
 DEFAULT_MAX_WORKING = 8
 # 可派待指派的下限預設值，低於它才從收件匣補卡；<state>/inbox-floor 可改
 DEFAULT_INBOX_FLOOR = 2
-# herdr 回報這些狀態就是 pane 上有 agent，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）
-LIVE_AGENT = ("working", "idle", "blocked", "done")
+# herdr 回報這些狀態就是 pane 上有 agent 在用，活著的 pane 佔派工名額，除非它的卡都在等外部（released_keys）或卡已結束（finished_panes）。
+# done 是 agent 跑完一輪停下，不佔名額
+LIVE_AGENT = ("working", "idle", "blocked")
 # 同等級的待指派卡，站越後面越先派
 NEAR_DONE = ("archive", "babysit", "pr", "review", "apply", "propose", "grill", "explore")
 # apply 之前的站別（collect.sh PRE_APPLY）：派出去的卡 pane 在工作時 collect 分到進行中，其餘分到待指派
@@ -108,8 +111,8 @@ PROXY_PREFIX = "自動採用："
 # 協調者 session 判斷後答的「協調者判斷：…依據：…」整段保留
 PROXY_HEADS_OLD = ("協調者代決，照建議：", "照建議：")
 PROXY_TAIL_OLD = "（套用 ponytail 原則：最小改動、不加沒人要的東西）"
-# lead 依 openspec/rules.md 答 gate 的答案開頭（lead 職責 2）
-RULE_HEAD = "依使用者既定規則："
+# lead 依 openspec/rules.md 或照使用者先前的裁示答 gate 的答案開頭（lead 職責 2）
+RULE_HEADS = ("依使用者既定規則：", "依使用者裁示：")
 # 協調者在 pane 回 AskUserQuestion 後用 opsx log 記的列：誰欄是 coordinator，文字是「<題目> → 協調者判斷：<選擇>。依據：…」（lead 職責 2）
 PANE_WHO = "coordinator"
 PANE_MARK = " → 協調者判斷："
@@ -209,6 +212,10 @@ class Round:
         p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
 
+    def process_info(self, pane):
+        # process-info 是 herdr 專屬，不經 runtime（runtime-module D3）；argv 只寫在這一處
+        return self.run(["herdr", "pane", "process-info", "--pane", pane])
+
     def act(self, args, cwd=None):
         if self.dry:
             self.log("DRY " + " ".join(args))
@@ -236,7 +243,7 @@ class Round:
             raise CoordinateError("herdr agent list 失敗（rc %d），數不出名額：%s" % (rc, err[:300]))
         self.agents = parse_agents(out)
         self.memo = read_json(self.memo_path, "coordinator memo")
-        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_mr_unknown", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt"):
+        for k in ("_parked", "_redispatched", "_redispatch_failed", "_dispatch_fails", "_fail_start", "_mr_unknown", "_notified", "_relaunched", "_continued", "_stuck", "_revived", "_drove", "_handed_back", "_empty_prompt", "_archive_sent"):
             self.memo.setdefault(k, {})   # 沒有這個 key 就是還沒記過任何一張
         self.dispatch_file = read_json(os.path.join(self.state, "dispatch.json"), "dispatch.json")
         check_dispatch_entries(self.dispatch_file)
@@ -282,13 +289,16 @@ class Round:
         pos = self.orders[top].get(c["slug"])
         return (lv, st, 1, 0, 0) if pos is None else (lv, st, 0) + pos
 
-    def nobody_archiving(self, c):
+    def nobody_archiving(self, c, late_failed):
         """已合併但 agent 還在：歸檔、標 workplan、叫 chain 都是它自己 /opsx-workflow:archive 的事，這裡不搶。
+        late_failed：這一輪 opsx late 沒過。它剛開的 gate 不在 collect 當時的 open_gates 裡，所以另外帶進來，不送 archive。
         過了寬限 agent 還 idle 或 done（done 是跑完一輪、pane 還沒人看過），代表沒人會送 /opsx-workflow:archive（例如人在網頁上合併、drive 早就結束），回傳 True 由這裡收尾。"""
         key = card_key(c)
         ago = self.now - datetime.datetime.fromisoformat(c["mr"]["merged_at"])
         minutes = ago.total_seconds() // 60
         if ago <= datetime.timedelta(minutes=ARCHIVE_GRACE_MINUTES):
+            if not late_failed:
+                self.send_archive(c)
             self.log("⏳ %s 已合併，等它自己 /opsx-workflow:archive" % key)
             return False
         # idle、done 也可能是在等人回 gate，或互動模式的人暫時離開：那兩種不收，收了等於替人答 gate、關掉人的 session
@@ -297,7 +307,37 @@ class Round:
             self.log("-- %s 合併 %d 分鐘了 agent 還 %s，沒人會 /opsx-workflow:archive，這裡收尾" % (key, minutes, c["agent_status"]))
             return True
         self.log("?? %s 合併 %d 分鐘了還沒歸檔，agent 是 %s，要人看它卡在哪" % (key, minutes, c["agent_status"]))
+        # 只寫 log 等於沒交給人：每次合併通知一次。working、blocked 不送，blocked 另有 pane-watch 通知
+        if c["agent_status"] in ("idle", "done"):
+            why = "卡上有 open gate" if c["open_gates"] else "dispatch 的 mode 是 interactive"
+            self.notify(c, "merged-waiting", c["mr"]["merged_at"], "合併後等人收尾",
+                        "%s 合併 %d 分鐘了還沒歸檔：%s，agent 是 %s，不會自己收尾" % (key, minutes, why, c["agent_status"]))
         return False
+
+    def send_archive(self, c):
+        """寬限內每次合併送一次 /opsx-workflow:archive <slug>，只送給 agent idle 或 done、沒有 open gate、合併後沒停在等背景工作的單卡 pane。
+        session 成員與 fan-out 子卡的 pane 是共用的，送沒帶前綴的字會讓那個 pane 在別張卡的分支上歸檔，所以不送。
+        _archive_sent 記 merged_at，重新合併（merged_at 不同）算新的一次；送失敗不記，下一輪再送。"""
+        key = card_key(c)
+        if c["agent_status"] not in ("idle", "done") or c["open_gates"] or not revivable(self.dispatch_file[key]):
+            return
+        s = c["stopped"]
+        if (s and s["reason"].startswith(STALE_WAIT_REASONS)
+                and datetime.datetime.fromisoformat(s["at"]) >= datetime.datetime.fromisoformat(c["mr"]["merged_at"])):
+            return
+        if self.memo["_archive_sent"].get(key) == c["mr"]["merged_at"]:
+            return
+        text = "/opsx-workflow:archive %s" % c["slug"]
+        path = os.path.join(self.state, "dispatch.json")
+        rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=path))
+        if rc != 0:
+            self.log("?? %s 已合併，送 /opsx-workflow:archive 失敗：%s" % (key, (err or out)[:200]))
+            return
+        self.memo["_archive_sent"][key] = c["mr"]["merged_at"]
+        self.woke(self.dispatch_file[key].get("pane"))
+        self.log("ok   %s 已合併、agent %s，送了 %s" % (key, c["agent_status"], text))
+        if not self.dry:
+            self.confirm_sent(key, text)
 
     def no_late_commits(self, top, c):
         """合併後分支沒有多出的 commit（或多出的已經有人答了 gate）才回 True，卡才收尾；收尾會刪分支，多出的 commit 本機就沒了。
@@ -518,14 +558,12 @@ class Round:
         jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(drop_entry, key=session_key))
         del self.dispatch_file[session_key]
 
-    def mark_merged(self, top, slug):
-        """workplan 裡這個 change 標 done；它的 PR 每個 change 都 done 了才標 merged，依賴它的卡這輪就派得出去。
-        不在 workplan 裡的卡沒東西要標。"""
-        path = os.path.join(top, "openspec", "workplan.yaml")
+    def merged_marks(self, top, slug):
+        """卡合併後 workplan 要改的 (PR, 要寫的項目, 跟著標 done 的已歸檔兄弟, 還沒 done 的兄弟)；只留和現值不同的項目。
+        不在 workplan 裡是 None。"""
         pr = pr_of(self.workplan(top), slug)
         if pr is None:
-            self.log("-- %s 不在 %s，沒有 PR 要標 merged" % (slug, path))
-            return True
+            return None
         names = [x.get("name") for x in pr.get("changes") or []]
         if slug not in names:
             # 主 change 合併：PR 標 merged，還沒 done 的子 change 一起標 done
@@ -537,6 +575,21 @@ class Round:
             archived = [n for n in unfinished if chain.is_archived(top, n)]
             pending = [n for n in unfinished if n not in archived]
             marks = [("changes", n, "done") for n in [slug] + archived] + ([] if pending else [("prs", pr["name"], "merged")])
+        now = {("changes", x.get("name")): x.get("status") for x in pr.get("changes") or []}
+        now[("prs", pr["name"])] = pr.get("status")
+        return pr, [m for m in marks if now[m[:2]] != m[2]], archived, pending
+
+    def mark_merged(self, top, slug):
+        """workplan 裡這個 change 標 done；它的 PR 每個 change 都 done 了才標 merged，依賴它的卡這輪就派得出去。
+        不在 workplan 裡的卡沒東西要標；都已是要標的值就不寫檔、不記 log。"""
+        path = os.path.join(top, "openspec", "workplan.yaml")
+        got = self.merged_marks(top, slug)
+        if got is None:
+            self.log("-- %s 不在 %s，沒有 PR 要標 merged" % (slug, path))
+            return True
+        pr, marks, archived, pending = got
+        if not marks:
+            return True
         if self.dry:
             self.log("DRY workplan %s 標 %s" % (path, "、".join("%s %s" % (n, v) for _, n, v in marks)))
             return True
@@ -658,9 +711,9 @@ class Round:
         return stamp
 
     def notify_todo(self, cards):
-        """待處理只歸使用者（D12）：集合跟上一輪記下的不同就發一則桌面通知。不走 send_notification，那會先送給協調者。
-        送失敗不更新 _todo，下一輪再送；dry 時 act 不真的送，save 也不寫。"""
-        now = sorted(card_key(c) for c in cards if c["section"] == "待處理")
+        """等你回的題只歸使用者（D12）：needs_you 的卡集合跟上一輪記下的不同就發一則桌面通知。不走 send_notification，那會先送給協調者。
+        集合不看欄位：pane 還在工作的進行中卡，卡上有要你回的題也算。送失敗不更新 _todo，下一輪再送；dry 時 act 不真的送，save 也不寫。"""
+        now = sorted(card_key(c) for c in cards if c["needs_you"])
         # 沒有 _todo 是第一次跑，當作上一輪是空的
         before = self.memo.get("_todo", [])
         if now == before:
@@ -672,10 +725,10 @@ class Round:
             parts.append("新增：" + "、".join(added))
         if removed:
             parts.append("移除：" + "、".join(removed))
-        title = "待處理 %d 張" % len(now) if now else "待處理清空"
+        title = "等你 %d 張卡" % len(now) if now else "等你的題清空"
         rc, out, err = self.act(runtime.notify(title, "；".join(parts), sound="request"))
         if rc != 0:
-            self.log("?? 待處理變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
+            self.log("?? 等你回的題變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
             return
         self.memo["_todo"] = now
 
@@ -765,7 +818,10 @@ class Round:
         top = data["repo_paths"][repo]
         shells = {label: d for c in data["cards"] for label, d in todo.shells(c)}
         card_dirs = {card_key(c): c["path"] for c in data["cards"]}
-        rows = [(i, shells[i[0]], card_dirs["/".join(i[0].split("/")[:2])]) for i in mine]
+        rows = []
+        for i in mine:
+            card_dir = card_dirs["/".join(i[0].split("/")[:2])]
+            rows.append((i, shells[i[0]], card_dir, self.ruling_note(i[0], i[1], shells[i[0]], card_dir)))
         gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
         if self.dry:
             self.log("DRY 起一次性判斷 %s" % gates)
@@ -773,6 +829,14 @@ class Round:
             self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
         else:
             self.log("-- 一次性還在跑，不重起：%s" % gates)
+
+    def ruling_note(self, label, gate_id, gate_dir, card_dir):
+        """讀不了裁示照樣交這題，註明讀不到、記 ??：附帶資訊不能擋住判斷題。"""
+        try:
+            return oneshot.ruling_note(gate_dir, card_dir, gate_id)
+        except (OSError, UnicodeDecodeError) as e:
+            self.log("?? %s gate %s 的使用者裁示讀不到：%s" % (label, gate_id, e))
+            return "讀不到（%s）" % e
 
     def forget_waiting(self, c, live):
         """卡沒在等人了：清掉它 gate 與 blocked 的通知紀錄，同一個 pane 之後再卡、或 gate id 被重用時才會再通知。
@@ -838,7 +902,9 @@ class Round:
                     if not w:
                         continue
                     verdict = gaterule.decide(w)
-                    c, top = {"repo": s["repo"], "slug": "%s/%s" % (m["slug"], sub["slug"])}, repo_paths[s["repo"]]
+                    top = repo_paths[s["repo"]]
+                    c = {"repo": s["repo"], "slug": "%s/%s" % (m["slug"], sub["slug"]),
+                         "path": os.path.join(top, "openspec", "changes", m["slug"], "subs", sub["slug"])}
                     q = one_line(w.get("question") or "")[:100]
                     if verdict[0] == "park" and chain.merged_into_main(top, self.workplan(top), verdict[1]):
                         self.log("?? %s gate %s 等的 %s 已合進 main，要你回 gate：%s" % (card_key(c), w["gate_id"], verdict[1], q))
@@ -954,7 +1020,8 @@ class Round:
         return hits, max(times) if times else None
 
     def usage_limit_paused(self, live):
-        """用量上限到了就暫停：不派、不重派、不處理 gate。暫停到記下的重置時刻過了、而且沒有 agent 畫面還顯示訊息。
+        """用量上限到了就暫停：不派、不重派、不處理 gate。暫停只看這輪的畫面：有 pane 顯示上限訊息就暫停，沒有就恢復。
+        進入暫停時記下的重置時刻只當「重置時刻過了仍暫停」通知的起算點，不決定暫不暫停。
         重置時刻只在進入暫停時記一次：訊息還在時每輪重算會一直往後推（時刻過了還顯示，算出來是明天）。"""
         panes, resets_at = self.usage_limit_seen(live)
         held = self.memo.get("_usage_limit")
@@ -977,8 +1044,6 @@ class Round:
                 self.log("?? 重置時刻已過 %d 分鐘（讀不出時刻就從進入暫停起算），pane %s 還顯示上限訊息，繼續暫停" % (USAGE_LIMIT_STALE_MINUTES, "、".join(panes)))
                 self.send_notification("usage-limit/stale/" + held["seen_at"], "[usage-limit] 重置時刻過了仍暫停",
                                        "pane %s 還顯示上限訊息；看過它再回板上" % "、".join(panes))
-            return True
-        if held and held["resets_at"] and self.now < datetime.datetime.fromisoformat(held["resets_at"]):
             return True
         if held:
             self.log("ok   用量已重置，恢復派卡與重派")
@@ -1563,7 +1628,7 @@ class Round:
             self.log("-- %s relaunch %s 失敗過，%d 分鐘內不再試" % (key, last["at"], RELAUNCH_MINUTES))
             return
         pane = d["pane"]
-        rc, out, err = self.run(["herdr", "pane", "process-info", "--pane", pane])
+        rc, out, err = self.process_info(pane)
         if rc != 0:
             self.args_unknown(c, key, pane, "unknown", "herdr pane process-info 失敗（rc %d）：%s" % (rc, (err or out).replace("\n", " ")[:200]))
             return
@@ -1668,7 +1733,7 @@ class Round:
             else:
                 # claude 退出後 pane 剩 shell 還開著，不關的話同一棵 worktree 會再開出第二個 pane；herdr 回錯當作已不在。
                 # 人可能接手在那個 shell 裡跑別的程式，只剩 shell 或沒有前景行程才關
-                rc, out, err = self.run(["herdr", "pane", "process-info", "--pane", entry["pane"]])
+                rc, out, err = self.process_info(entry["pane"])
                 busy = foreground_busy(out) if rc == 0 else None
                 if rc != 0 and "pane_not_found" in out + err:
                     self.log("-- %s 放掉的 pane %s 已經不在 herdr，記成已收" % (key, entry["pane"]))
@@ -1998,13 +2063,32 @@ class Round:
                     continue
                 # 單卡派過的卡（上線前派的、人手動派的）只要 worktree 還在就佔著它的分支，dispatch --feature 會在 worktree add 撞上
                 single, slugs = self.feature_members(repo, name, plan)
-                live = [s for s in single if self.dispatch_file["%s/%s" % (repo, s)].get("mode") != "stopped"]
+                live = [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
                 if live:
                     self.log("-- %s 的 feature %s 不開 session：%s 已經單卡派著" % (repo, name, "、".join(live)))
                     continue
-                # 停了的單卡不會自己合併，擋整個 feature 就永遠不開；只把它從 --only 拿掉，它的分支留給它自己
-                if single:
-                    self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(single)))
+                # 停了、放掉或 pane 已收但 worktree 還在的單卡不會自己合併，擋整個 feature 就永遠不開；只把它從 --only 拿掉，它的分支留給它自己
+                released = [s for s in single if self.dispatch_file["%s/%s" % (repo, s)].get("released_at")]
+                stopped = [s for s in single if s not in released and self.dispatch_file["%s/%s" % (repo, s)].get("mode") == "stopped"]
+                orphaned = [s for s in single if s not in released and s not in stopped]
+                # pane 已收、worktree 也不在的卡沒佔分支，交回 session
+                freed = [s for s in orphaned if "worktree" not in self.dispatch_file["%s/%s" % (repo, s)]
+                         or not os.path.isdir(self.dispatch_file["%s/%s" % (repo, s)]["worktree"])]
+                orphaned = [s for s in orphaned if s not in freed]
+                single = [s for s in single if s not in freed]
+                slugs = [p[0] for p in plan if p[0] in slugs or p[0] in freed]
+                if released:
+                    self.log("-- %s 的 feature %s 不交 %s：放掉了、worktree 還在，照單卡派" % (repo, name, "、".join(released)))
+                if stopped:
+                    self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(stopped)))
+                if orphaned:
+                    self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，要人看" % (repo, name, "、".join(orphaned)))
+                if single and not slugs:
+                    if released:
+                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released)))
+                    if stopped:
+                        self.log("-- %s 的 feature %s 不開 session：%s 停了，不會自動派" % (repo, name, "、".join(stopped)))
+                    continue
                 levels = [(s, self.level(top, s)) for s in slugs]
                 held = ["%s %s" % (s, got["error"]) for s, got in levels if "error" in got]
                 ready = [(priority.LEVELS.index(got["level"]), i, s) for i, (s, got) in enumerate(levels) if "error" not in got]
@@ -2082,17 +2166,23 @@ def released_keys(cards):
     return {card_key(c) for c in cards if waits_outside(c)}
 
 
-def live_panes(entries, agents, released):
+def finished_panes(orphans):
+    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算，session-done 照佔。"""
+    return {o["pane"] for o in orphans if o["reason"] in reap.CARD_FINISHED}
+
+
+def live_panes(entries, agents, released, finished):
     """dispatch.json 的條目與 herdr agent list 裡佔派工名額的 pane 集合。協調者與 opsx dispatch 的警告共用這個數法。
     一筆條目讓它的 pane 佔名額：條目沒停、沒被 opsx 關掉，記了 worktree，herdr 有這個 pane 的 agent 而且狀態在 LIVE_AGENT 裡，
-    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，而且條目的 key 不在 released（released_keys：卡在等外部）裡。
+    agent 的 cwd 或 foreground_cwd 是那個 worktree 或在它底下，條目的 key 不在 released（released_keys：卡在等外部）裡，
+    而且 pane 不在 finished（finished_panes：卡已結束的孤兒）裡。
     比 cwd 是因為 herdr 會重用 pane id，只憑 id 會把別人的 pane 算進來。
     同一個 pane 代管幾張卡都只算一次，要每張都在等外部才讓出。"""
     by_pane = {a.get("pane_id"): a for a in agents}
     busy = set()
     for key, e in entries.items():
         a = by_pane.get(e["pane"]) if e.get("pane") else None
-        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released:
+        if not a or not e.get("worktree") or not chain.session_alive(e) or key in released or e["pane"] in finished:
             continue
         if a.get("agent_status") in LIVE_AGENT and chain.in_worktree(a, e["worktree"]):
             busy.add(e["pane"])
@@ -2546,20 +2636,21 @@ def proxy_question(gates_path, gate_id):
 
 
 def proxy_answer(r, gates_path):
-    """代決列的答案：協調者代答只留建議本身；lead 依 rules.md 答的保留 RULE_HEAD，讓人分得出是規則答的。
-    RULE_HEAD 的列第 5 欄要是 gates_path 裡的 gate id：opsx log 也會記這個開頭，第 5 欄放的是證據。不是代決列回 None。"""
+    """代決列的答案：協調者代答只留建議本身；lead 依 rules.md 或照使用者裁示答的保留 RULE_HEADS 的開頭，讓人分得出依據是什麼。
+    RULE_HEADS 的列誰欄要是「你」（不帶 --by 的 opsx answer 寫的）、第 5 欄要是 gates_path 裡的 gate id：
+    worker 與 grill 也會用 opsx log 記這些開頭，那是引用，不是答案。不是代決列回 None。"""
     if len(r) < 5:
         return None
     if r[1] == "協調者" and r[3].startswith(PROXY_PREFIX):
         return r[3][len(PROXY_PREFIX):].removeprefix(PROXY_HEADS_OLD[0]).removeprefix(PROXY_HEADS_OLD[1]).removesuffix(PROXY_TAIL_OLD)
-    if r[3].startswith(RULE_HEAD) and r[4] and late.gate_section(gates_path, r[4]) is not None:
+    if r[1] == rulings.USER_WHO and any(h in r[3] for h in RULE_HEADS) and r[4] and late.gate_section(gates_path, r[4]) is not None:
         return r[3]
     return None
 
 
 def proxy_rows(shell_dir, label):
     """一個殼的 decisions.tsv 裡替使用者答掉的 gate：協調者代答的列（answer.sh 寫的「協調者 已決定 自動採用：<答案> <gate id>」）
-    與 lead 依 rules.md 答的列（「依使用者既定規則：<規則>」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。
+    與 lead 依 rules.md 或照使用者裁示答的列（「依使用者既定規則：<規則>」「依使用者裁示：<裁示原文>（decisions.tsv <時間>）」），回「<label><gate id> <題目> → <答案>」。decisions.tsv 不存在等於沒有代決。
     同一個 gate id 只列一筆：答案取最後一列，位置照第一次出現（dict 保留插入順序）。gates.md 對不到題目的 gate 不列。
     協調者在 pane 回 AskUserQuestion 沒有 gate，lead 用 opsx log 記成「coordinator 已決定 <題目> → 協調者判斷：…」，每列照原樣列成「<label>pane <那段文字>」。
     同樣格式但開頭是「補依據 <這個殼的 gate id> 」的列，是協調者補完依據的答案（lead 職責 2），取代那題原本的答案；
@@ -2641,18 +2732,30 @@ def one_round(state, dry):
     r.run_mechanical(items, repo_paths)
     r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
-    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards))
+    r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]
+    # 收不收尾都先標 workplan，依賴它的卡才不被擋；opsx late 每次都 git fetch，有東西要標才跑
+    late_ok = {}
+    for c in merged:
+        top = repo_paths[c["repo"]]
+        got = r.merged_marks(top, c["slug"])
+        if got and got[1]:
+            late_ok[card_key(c)] = r.no_late_commits(top, c)
+            if late_ok[card_key(c)]:
+                r.mark_merged(top, c["slug"])
+    merged_keys = {card_key(c) for c in merged}
+    for k in [k for k in r.memo["_archive_sent"] if k not in merged_keys]:
+        del r.memo["_archive_sent"][k]
     orphans = []
     for c in merged:
         if card_key(c) not in r.dispatch_file:
             waiting = waiting_on(r.workplan(repo_paths[c["repo"]]), c["slug"])
             r.log("?? %s 已合併但從沒派過，歸檔留給人%s" % (card_key(c), "；在等它的 PR：" + "、".join(waiting) if waiting else ""))
-        elif owner_gone(c) or r.nobody_archiving(c):
+        elif owner_gone(c) or r.nobody_archiving(c, late_ok.get(card_key(c)) is False):
             orphans.append(c)
-    orphans = [c for c in orphans if r.no_late_commits(repo_paths[c["repo"]], c)]
+    orphans = [c for c in orphans if (late_ok[card_key(c)] if card_key(c) in late_ok else r.no_late_commits(repo_paths[c["repo"]], c))]
     done = []
     for repo in sorted({c["repo"] for c in orphans}):
         done += r.clean_up(repo_paths[repo], [c for c in orphans if c["repo"] == repo])
@@ -2662,6 +2765,11 @@ def one_round(state, dry):
     r.send_continue(live, paused)
     if not paused:
         r.submit_sweep(live)
+        # 已合併、這輪沒收尾的卡不走下面的 handle_gate，但 Stop 檢查照樣為歸協調者的題擋停，所以題要送到
+        for c in [c for c in merged if c not in orphans and c["waiting"]]:
+            verdict = gaterule.decide(c["waiting"])
+            if verdict == ("coordinator", "judge") or (verdict == ("coordinator", "run") and c["dispatch"]):
+                r.gate_human(c, c["waiting"], verdict)
 
     for c in live:
         w = c["waiting"]

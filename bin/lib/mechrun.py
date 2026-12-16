@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gatefile  # noqa: E402
+import gateowed  # noqa: E402
 import safefile  # noqa: E402
 
 SHELL_CHARS = set(";&|<>$`")
@@ -93,7 +93,7 @@ def start(state, top, slug, sub, gate, worktree, label, cmd):
 def gate_status(top, slug, sub, gate):
     d = os.path.join(top, "openspec", "changes", slug, *(["subs", sub] if sub else []))
     with open(os.path.join(d, "gates.md"), encoding="utf-8") as f:
-        gates = gatefile.parse_gates(f.read())
+        gates = gateowed.parse_gates(f.read())
     return next((g.get("status", "").strip() for g in gates if g["id"] == gate), None)
 
 

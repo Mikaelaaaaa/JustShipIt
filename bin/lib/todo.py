@@ -10,7 +10,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gatefile  # noqa: E402
+import gateowed  # noqa: E402
 import gaterule  # noqa: E402
 
 # collect 的 hold：人停下的卡，gate 等重新派工時再處理
@@ -28,12 +28,8 @@ def shells(card):
 
 
 def open_gates(d):
-    try:
-        with open(os.path.join(d, "gates.md"), encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
-        return []
-    return [g for g in gatefile.gates_in_force(gatefile.parse_gates(text), d) if g.get("status", "").strip() == "open"]
+    text = gateowed.read(os.path.join(d, "gates.md"))
+    return [g for g in gateowed.gates_in_force(gateowed.parse_gates(text), d) if g.get("status", "").strip() == "open"]
 
 
 def items(data):
@@ -45,7 +41,7 @@ def items(data):
         for label, d in shells(c):
             for g in open_gates(d):
                 # mcp_card 只影響 approval 的授權選項，分類不看它
-                w = gatefile.waiting(g, c["mode"], False)
+                w = gateowed.gate_waiting({"mode": c["mode"], "mcp_card": False}, g)
                 kind = KINDS.get(gaterule.decide(w))
                 # run 要在卡的 worktree 跑，沒派出就沒有 worktree
                 if kind is None or (kind[0] == "run" and not c["dispatch"]):
