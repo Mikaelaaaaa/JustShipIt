@@ -127,6 +127,11 @@ got="$(skel $'cat <<EOF\ngit push --force\nEOF\necho done')"
 case "$got" in *"git push --force"*) fail "有本體的 heredoc 本體要去掉：${got}" ;; esac
 case "$got" in *"echo done"*) ;; *) fail "有本體的 heredoc 之後的指令要留著：${got}" ;; esac
 
+# --- 去掉引號後意思要一樣：引號包住的數字或 {名字} 接重導向不是 fd，單引號裡的反斜線是字面字元 ---
+for row in "'2'>f|2 >f" '\2>f|2 >f' "1'2'>f|12 >f" "'{x}'>f|{x} >f" "'2'<f|2 <f" '2>f|2>f' '{x}>f|{x}>f' "'m\\ir'|m\\\\ir"; do
+  assert_eq "$(skel "a ${row%%|*}")" "a ${row#*|}" "去引號後意思一樣：${row%%|*}"
+done
+
 # --- --subshells：字串與 heredoc 本體裡會執行的部分留成 $(…)，不攤成外層的段 ---
 for row in 'echo "$(cd /x)"; git push|echo ""$(cd /x); git push' 'bash -c "cd /x"; git push|bash -c $(cd /x); git push' \
   "eval 'cd /x'; git push|eval \$(cd /x); git push" $'cat <<EOF\n$(cd /x)\nEOF\ngit push|cat <<EOF $(cd /x)\ngit push'; do

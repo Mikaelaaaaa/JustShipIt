@@ -20,6 +20,7 @@ GIT_CFG_VAR="${GIT_CFG_NAME}\+?="
 # export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔或行尾，GIT_CONFIG_COUNTER 不算
 GIT_CFG_ARG="${GIT_CFG_NAME}([=+[:space:];&|)]|\$)"
 GIT_NV='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
-GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
+# 命令字前的前綴跟 bin/lib/cmdsegments.py 的 strip_prefixes 一致：那邊略過而這裡不認得的前綴，會讓設定注入漏掉
+GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|noglob|nocorrect|-|!)[[:space:]]+|time([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
 GIT_INJECT_ENV="${GIT_CMD_POS}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
 GIT_INJECT_EXPORT="${GIT_CMD_POS}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${GIT_CFG_ARG}"

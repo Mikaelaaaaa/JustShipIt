@@ -18,7 +18,9 @@ for c in 'git -c alias.ci=commit ci -m x' 'git -c alias.p=push p origin HEAD' 'g
   'GIT_CONFIG_COUNT=1; declare -x GIT_CONFIG_COUNT; git push origin' 'GIT_CONFIG_COUNT=1; export GIT_CONFIG_COUNT&& git push origin' \
   'GIT_CONFIG_COUNT=1; command -p export GIT_CONFIG_COUNT; git push origin' \
   'export GIT_CONFIG_COUNT+=1; git push origin HEAD' 'GIT_CONFIG_COUNT+=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' \
-  'FOO=1 GIT_CONFIG_COUNT+=1 git push origin HEAD' 'declare -x GIT_CONFIG_KEY_0+=x; git push origin HEAD'; do
+  'FOO=1 GIT_CONFIG_COUNT+=1 git push origin HEAD' 'declare -x GIT_CONFIG_KEY_0+=x; git push origin HEAD' \
+  'time -p GIT_CONFIG_COUNT=1 git push origin' 'time -p env GIT_CONFIG_COUNT=1 git push origin' 'time -p -- GIT_CONFIG_COUNT=1 git push origin' \
+  'noglob GIT_CONFIG_COUNT=1 git push origin' 'nocorrect GIT_CONFIG_COUNT=1 git push origin' '- GIT_CONFIG_COUNT=1 git push origin'; do
   out="$(at "$FEAT" "$c")"; assert_eq "$(decision "$out")" deny "設定注入要擋（${c}）"
   reason "$out" | grep -qF 'git commit' || fail "訊息要請 agent 改寫 git commit（${c}）: $(reason "$out")"
   reason "$out" | grep -qF 'git push' || fail "訊息要請 agent 改寫 git push（${c}）: $(reason "$out")"

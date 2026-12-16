@@ -146,6 +146,22 @@ for row in 'remote.2.mirror=true|git push origin feat 2>/dev/null' "remote.2.mir
   "push.default=matching|git push origin '2'>/dev/null"; do
   expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
 done
+# >|、<>、&> 也是重導向，後面的字照樣是參數；&> 前面的數字不是 fd。指令裡有 |，所以照第一個 | 切
+for row in 'remote.mir.mirror=true|git push >|/dev/null mir' 'remote.mir.mirror=true|git push >| /dev/null mir' \
+  'remote.mir.mirror=true|git push 2>|/dev/null mir' 'remote.mir.mirror=true|git push <> /dev/null mir' \
+  'remote.mir.mirror=true|git push 0<>/dev/null mir' "remote.2.mirror=true|git push '2'&>/dev/null" \
+  'remote.2.mirror=true|git push 2&>/dev/null' "remote.2.mirror=true|git push '2'</dev/null" \
+  'push.default=matching|git push origin&>/dev/null' 'push.default=matching|git push origin >|/dev/null' \
+  'push.default=matching|git push origin # push the branch' 'remote.mir.mirror=true|git push mir # feat'; do
+  expect_deny "$(fresh_repo "${row%%|*}")" "${row#*|}" 'main/master'
+done
+for c in 'git push origin feat >|/dev/null' 'git push origin feat <>/dev/null' 'git push origin feat &>/dev/null' \
+  'git push # push the branch'; do
+  expect_allow "$(fresh_repo none)" "$c"
+done
+# 12>f 在 bash 是 fd、在 zsh 是參數，讀不準就擋；加了引號的 {x} 是 remote 名，不是 fd
+expect_deny "$(fresh_repo remote.12.mirror=true)" 'git push 12>/dev/null' 'cannot read the remote'
+expect_deny "$(fresh_repo none)" "git push '{x}'>/dev/null" 'cannot read the remote'
 # 單引號裡的反斜線是字面字元：remote 名是 m\ir，不是 mir
 D="$(fresh_repo none)"; git -C "$D" config 'remote.m\ir.mirror' true
 for c in "git push 'm\\ir' feat" "git push 'm\\-ir' feat"; do

@@ -53,14 +53,16 @@ import shlex
 import subprocess
 import sys
 
-REDIRECT_AMP = re.compile(r"\d*>&\d*-?|&>>?|\d*<&\d*-?")
+# 這些重導向裡的 & 與 | 不切段；\>| 的 > 是跳脫的字面字元，後面的 | 才是管線
+REDIRECT_GLUED = re.compile(r"\d*>&\d*-?|&>>?|\d*<&\d*-?|(?<!\\)>\|")
 SPLIT = re.compile(r"&&|\|\||;|\||&|\n|\(|\)")
 # 寫檔：>file、>>file、1>file、&>file、>|file，與 >&file（目標不是數字或 - 才是檔案，>&2 是 fd 複製）
 REDIRECT = re.compile(r"(?:\d*|&)>>?\|?\s*([^\s<>&|;()]+)|>&(?!\d+(?:\s|$|[;&|)])|-)([^\s<>&|;()]+)")
 # 以重導向符號開頭的 token：<file、<<EOF（骨架留下 heredoc 的開頭，本體已拿掉）、<<<、>、>>、>&、>|、&>、2>&1。
-# 符號後面沒字時，下一個 token 是它的目標；切段時 >| 的 | 被當成管線，段尾只剩一個 >
-REDIRECT_OP = re.compile(r"\d*(?:<<<|<<-?|<&|<|>>|>&|>\||>|&>>|&>)")
-PLACEHOLDER = "\0"
+# 符號後面沒字時，下一個 token 是它的目標
+REDIRECT_OP = re.compile(r"\d*(?:<<<|<<-?|<&|<>|<|>>|>&|>\||>|&>>|&>)")
+PLACEHOLDERS = str.maketrans("&|", "\0\1")
+RESTORE = str.maketrans("\0\1", "&|")
 SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob", "nocorrect", "-")
@@ -182,8 +184,8 @@ def lift_substitutions(text: str, repl: str) -> tuple[str, list[str]]:
 
 def split_text(text: str, repl: str) -> list[str]:
     outer, inner = lift_substitutions(text, repl)
-    protected = REDIRECT_AMP.sub(lambda m: m.group(0).replace("&", PLACEHOLDER), outer)
-    segments = [p.replace(PLACEHOLDER, "&").strip() for p in SPLIT.split(protected) if p.strip()]
+    protected = REDIRECT_GLUED.sub(lambda m: m.group(0).translate(PLACEHOLDERS), outer)
+    segments = [p.translate(RESTORE).strip() for p in SPLIT.split(protected) if p.strip()]
     for body in inner:
         segments += split_text(body, repl)
     return segments
@@ -224,7 +226,8 @@ def long_value_option(name: str) -> str:
 
 def git_words(tokens: list[str]) -> list[str]:
     """骨架 token 換成 bash 交給程式的字：拿掉重導向（符號後面沒字時連下一個 token），引號外的 \\X 還原成 X。
-    跳脫的 \\< \\> 是字面字元，不是重導向。讀不成一個字（最後單獨一個反斜線）時 raise ValueError。"""
+    跳脫的 \\< \\> 是字面字元，不是重導向。讀不成一個字時 raise ValueError：最後單獨一個反斜線，
+    或兩位以上的數字直接接重導向（12>f 在 bash 是 fd、在 zsh 是參數）。"""
     words, i = [], 0
     while i < len(tokens):
         token = tokens[i]
@@ -235,11 +238,14 @@ def git_words(tokens: list[str]) -> list[str]:
             words.append(ESCAPE.sub(r"\1", token))
             i += 1
             continue
-        # &>file 的 & 是符號的一部分
-        if token[pos] == ">" and token[pos - 1:pos] == "&" and ESCAPED_WORD.fullmatch(token[:pos - 1]):
-            pos -= 1
-        if not REDIRECT_FD.fullmatch(token[:pos]):
-            words.append(ESCAPE.sub(r"\1", token[:pos]))     # origin>/dev/null：bash 先切出 origin 這個字
+        # &>file 的 & 是符號的一部分，它前面不能寫 fd，所以 2&>file 的 2 是參數
+        both = token[pos] == ">" and token[pos - 1:pos] == "&" and ESCAPED_WORD.fullmatch(token[:pos - 1])
+        pos -= bool(both)
+        before = token[:pos]
+        if not both and before.isdigit() and len(before) > 1:
+            raise ValueError("pushargs: bash 與 zsh 對重導向前的數字讀法不同：%r" % token)
+        if before and (both or not REDIRECT_FD.fullmatch(before)):
+            words.append(ESCAPE.sub(r"\1", before))     # origin>/dev/null：bash 先切出 origin 這個字
         op = REDIRECT_OP.match(token, pos)
         i += 2 if op.end() == len(token) else 1
     return words
@@ -254,8 +260,11 @@ def git_word_args(text: str) -> tuple[str, list[str]]:
 
 def shell_alias_push_args(text: str) -> list[str] | None:
     """! 開頭的 shell 別名去掉 ! 之後的值；值是一條單純的 git push 指令時回 push 之後的 token，其餘回 None。"""
-    tokens = git_words(command_tokens(text))
-    if SHELL_OPERATORS.search(text) or not tokens or tokens[0].rsplit("/", 1)[-1] != "git":
+    if SHELL_OPERATORS.search(text):
+        return None
+    # 沒有 $、反引號與運算子時，shlex.split 去掉引號後就是 shell 交給 git 的字
+    tokens = strip_prefixes(shlex.split(text))
+    if not tokens or tokens[0].rsplit("/", 1)[-1] != "git":
         return None
     sub, rest = git_subcommand_args(tokens)
     return rest if sub == "push" else None
@@ -305,9 +314,12 @@ def push_args(segment: str, expansion: str) -> list[str]:
 
 
 def command_tokens(segment: str) -> list[str]:
-    """照空白切（骨架裡引號內有空白、$ 或運算子字元的字串已換成 ""、其餘已去掉引號，所以照空白切就是 token），
-    去掉命令字前的 NAME=值 與 command、env、sudo 等前綴。"""
-    tokens = segment.split()
+    """照空白切（骨架裡引號內有空白、$ 或運算子字元的字串已換成 ""、其餘已去掉引號，所以照空白切就是 token），去掉前綴。"""
+    return strip_prefixes(segment.split())
+
+
+def strip_prefixes(tokens: list[str]) -> list[str]:
+    """去掉命令字前的 NAME=值 與 command、env、sudo 等前綴。"""
     while tokens and (ASSIGNMENT.match(tokens[0]) or tokens[0] in COMMAND_PREFIXES):
         word, tokens = tokens[0], tokens[1:]
         if word in ("command", "time"):
@@ -656,14 +668,14 @@ def git_env(skeleton: str) -> set[str]:
 def split_with_ops(text: str) -> list[tuple[str, str, str]]:
     """跟 split_text 一樣拆段（不拆命令替換，呼叫者先 lift），每段帶著前後的運算子 (前, 段, 後)，開頭與結尾是空字串。
     兩段之間夾了幾個運算子（&& 後面換行）時取不是換行的那個，換行只是排版。"""
-    protected = REDIRECT_AMP.sub(lambda m: m.group(0).replace("&", PLACEHOLDER), text)
+    protected = REDIRECT_GLUED.sub(lambda m: m.group(0).translate(PLACEHOLDERS), text)
     parts = re.split("(%s)" % SPLIT.pattern, protected)
     segments, ops, gap = [], [], []
     for k, part in enumerate(parts):
         if k % 2:
             gap.append(part)
             continue
-        seg = part.replace(PLACEHOLDER, "&").strip()
+        seg = part.translate(RESTORE).strip()
         if not seg:
             continue
         ops.append(next((op for op in gap if op != "\n"), gap[0] if gap else ""))

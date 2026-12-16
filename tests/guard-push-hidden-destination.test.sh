@@ -72,6 +72,14 @@ done
 for c in "git push origin 'refs/tags/*:refs/tags/*'" 'git push origin feat' "git push origin 'refs/tags/v1-*'"; do
   expect_allow "$c"
 done
+# 行尾註解不是參數；'#x' 加了引號是參數，後面的字照查
+for c in 'git push origin feat # see foo*' 'git push origin feat # note : done' 'git push origin feat # why\ not' \
+  $'git push origin feat # it\'s foo*\ngit status'; do
+  expect_allow "$c"
+done
+expect_deny "git push origin '#x' :" 'matching refspec'
+expect_deny 'git push origin \#x :' 'matching refspec'
+expect_deny 'git push origin +:' 'matching refspec'
 # 帶值選項的值不是 refspec（D10）
 for c in 'git push origin feat -o merge_request.title=*WIP*' "git push -o 'x*y' origin feat" \
   "git push --push-option 'a*' origin feat" "git push -uo 'x*' origin feat"; do
@@ -85,6 +93,14 @@ out="$(at "$D" 'git pt')"; assert_eq "$(decision "$out")" allow "別名推 tag �
 D="$(fresh_repo)"; git -C "$D" config alias.ph 'push origin refs/heads/*'
 out="$(at "$D" 'git ph')"; assert_eq "$(decision "$out")" deny "別名推分支萬用字元要擋"
 reason "$out" | grep -qF wildcard || fail "別名推分支萬用字元的理由要含 wildcard: $(reason "$out")"
+# shell 別名的值也照 shell 去引號
+D="$(fresh_repo)"; git -C "$D" config alias.st "!git push origin 'refs/tags/*'"
+out="$(at "$D" 'git st')"; assert_eq "$(decision "$out")" allow "shell 別名推 tag 萬用字元要放行: $(reason "$out")"
+for v in "!git push origin ':'" '!git push origin ":"' '!git push origin :'; do
+  D="$(fresh_repo)"; git -C "$D" config alias.sp "$v"
+  out="$(at "$D" 'git sp')"; assert_eq "$(decision "$out")" deny "shell 別名推冒號要擋（${v}）"
+  reason "$out" | grep -qF 'matching refspec' || fail "shell 別名推冒號的理由（${v}）: $(reason "$out")"
+done
 
 # Requirement: 簡寫的目的地 heads/main 算推 main
 for c in 'git push origin HEAD:heads/main' 'git push origin feat:heads/master' "git push origin 'HEAD:heads/main'"; do

@@ -108,8 +108,11 @@ git_config_values() { # <variable> <dir> <git-dir> <git config args...>
 # (cmdsegments.py pushargs); a shell alias is read only when its value is a plain git push command, any other shell
 # alias is denied.
 deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansion>
-  local args remote rest refspecs refspec mirror pushes value dst default merge
-  args=$(printf '%s' "$4" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushargs "$5") \
+  local args remote rest refspecs refspec mirror pushes value dst default merge words="$4"
+  # A trailing comment is not an argument. The skeleton prints a quoted '#x' as #x, so nothing is cut when the command
+  # has a # right after a quote or a backslash: the words after it are then checked as arguments.
+  [[ "$COMMAND" == *[\'\"\\]'#'* ]] || words="${words%%[[:space:]]#*}"
+  args=$(printf '%s' "$words" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushargs "$5") \
     || deny "git push: cmdsegments.py pushargs failed, cannot read the remote of: $4"
   remote="${args%%$'\n'*}"
   rest="${args#*$'\n'}"
