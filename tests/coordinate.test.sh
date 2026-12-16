@@ -506,6 +506,31 @@ done
 cards '[]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(memo_get _archive_sent demo/g)" "" "歸檔後 _archive_sent 不留 demo/g：$(cat "$MEMO")"
+# 同一條分支重新合併（merged_at 不同）算新的一次，再送一次
+printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"
+cards "[$(merged g "$(ago 20)" "$D" '"idle"')]"
+round || fail "rc: $(cat "$FX/out")"
+M5="$(ago 5)"
+cards "[$(merged g "$M5" "$D" '"idle"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(archives)" 1 "重新合併要再送一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _archive_sent demo/g)" "$M5" "重新合併記新的 merged_at"
+
+# --- 寬限內不送 archive：共用 pane 的 session 成員、fan-out 子卡，合併後停在等背景 subagent 的卡；合併前的舊停住紀錄不擋 ---
+for c in session fanout bg-after bg-before; do
+  rm -f "$MEMO"; card="$(merged g "$(ago 10)" "$D" '"idle"')"
+  case $c in
+    session) printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m","feature":"F","via":"@F"}}' > "$DISP" ;;
+    fanout) printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m","via":"p","herdr_name":"p"}}' > "$DISP" ;;
+    bg-after) printf '%s' "$DISP_AUTO" > "$DISP"; card="$(printf '%s' "$card" | sed 's/^{/{"stopped":{"reason":"等背景 subagent（reflect）","at":"'"$(ago 5)"'"},/')" ;;
+    bg-before) printf '%s' "$DISP_AUTO" > "$DISP"; card="$(printf '%s' "$card" | sed 's/^{/{"stopped":{"reason":"等背景 subagent（apply）","at":"'"$(ago 15)"'"},/')" ;;
+  esac
+  cards "[$card]"
+  round || fail "$c rc: $(cat "$FX/out")"
+  want=0; [ "$c" = bg-before ] && want=1
+  assert_eq "$(count '/opsx-workflow:archive')" "$want" "$c 送 archive 的次數：$(cat "$OPSX_FAKE_LOG")"
+  grep '⏳' "$LOG" | grep -q demo/g || fail "$c 要記 ⏳：$(cat "$LOG")"
+done
 
 # --- 寬限內不送 archive：working、blocked、interactive、有 open gate、dispatch 已 stopped ---
 for c in working blocked interactive gate stopped; do
@@ -553,6 +578,7 @@ got="$(grep -E '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")"
 assert_eq "$got" "opsx stop g --repo $R --by coordinate
 openspec archive g -y" "idle 超過 30 分鐘要 stop 再收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'demo/g' && fail "idle 收尾不該記 ??：$(cat "$LOG")"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "過了寬限 idle 不送 archive：$(cat "$OPSX_FAKE_LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：idle 超過 30 分鐘，但卡上有 open gate（在等人回）或是互動模式（人暫時離開），不收尾、記 ?? ---
@@ -577,6 +603,7 @@ got="$(grep -E '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")"
 assert_eq "$got" "opsx stop g --repo $R --by coordinate
 openspec archive g -y" "done 超過 30 分鐘要 stop 再收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'demo/g' && fail "done 收尾不該記 ??：$(cat "$LOG")"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "過了寬限 done 不送 archive：$(cat "$OPSX_FAKE_LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 cards "[$(merged g "$(ago 40)" "$D" '"blocked"')]"
 round || fail "rc: $(cat "$FX/out")"

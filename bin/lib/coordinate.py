@@ -300,11 +300,15 @@ class Round:
         return False
 
     def send_archive(self, c):
-        """寬限內 agent idle 或 done、不在等人（open gate、interactive、stopped），每次合併送一次 /opsx-workflow:archive <slug>。
+        """寬限內每次合併送一次 /opsx-workflow:archive <slug>，只送給 agent idle 或 done、沒有 open gate、合併後沒停在等背景工作的單卡 pane。
+        session 成員與 fan-out 子卡的 pane 是共用的，送沒帶前綴的字會讓那個 pane 在別張卡的分支上歸檔，所以不送。
         _archive_sent 記 merged_at，重新合併（merged_at 不同）算新的一次；送失敗不記，下一輪再送。"""
         key = card_key(c)
-        mode = self.dispatch_file[key].get("mode")
-        if c["agent_status"] not in ("idle", "done") or c["open_gates"] or mode in ("interactive", "stopped"):
+        if c["agent_status"] not in ("idle", "done") or c["open_gates"] or not revivable(self.dispatch_file[key]):
+            return
+        s = c["stopped"]
+        if (s and s["reason"].startswith(STALE_WAIT_REASONS)
+                and datetime.datetime.fromisoformat(s["at"]) >= datetime.datetime.fromisoformat(c["mr"]["merged_at"])):
             return
         if self.memo["_archive_sent"].get(key) == c["mr"]["merged_at"]:
             return
