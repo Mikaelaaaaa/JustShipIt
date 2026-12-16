@@ -63,15 +63,55 @@ round || fail "沒事件、頻道活著 rc：$(cat "$FX/out")"
 assert_eq "$(board)" "false None" "探測回事件是空的算送得到"
 assert_eq "$(grep -c '^channel t1 $' "$OPSX_FAKE_LOG")" 1 "探測只送 token、不帶事件：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(grep -cE '^channel t1 .' "$OPSX_FAKE_LOG")" 0 "沒有事件時不推任何事件進 session：$(cat "$OPSX_FAKE_LOG")"
-# 沒有待辦、也沒記斷線：不探測，不會發「有 0 件在等」
+# 協調者不在、沒有待辦、也沒記斷線：不探測，沒人在用協調者就不吵
 rm -f "$MEMO"; cp "$FX/chan-dead.json" "$CHAN"; no_todos
+unset OPSX_TEST_COORDINATOR_UP
 round || fail "沒待辦 rc：$(cat "$FX/out")"
+export OPSX_TEST_COORDINATOR_UP=1
 assert_eq "$(grep -c '^channel-accept' "$OPSX_FAKE_LOG") $(since)" "0 " "沒待辦不探測、不記斷線：$(cat "$OPSX_FAKE_LOG")"
 # 已記斷線、待辦清空：照樣探測，頻道回來就清掉斷線
 printf '{"_unreachable":"2026-12-10T11:53:00+08:00"}' > "$MEMO"; cp "$FX/chan.json" "$CHAN"; no_todos
 round || fail "斷線後沒待辦 rc：$(cat "$FX/out")"
 assert_eq "$(since)" "" "已記斷線時沒待辦也探測，送得到就恢復：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(notes '協調者已恢復 ')" 1 "恢復通知一次"
+
+# ========== 換帳號 /login 斷線：協調者 session 還開著、頻道斷了，沒有待辦也通知一次，給重開指令（task 2.1）==========
+rm -f "$MEMO"; cp "$FX/chan-dead.json" "$CHAN"; no_todos
+total=0
+for i in 1 2; do
+  round || fail "換帳號第 $i 輪 rc：$(cat "$FX/out")"
+  total=$((total + $(notes '協調者斷線 --body .*session 還開著.*/login.*關掉它的 pane，再跑：opsx lead')))
+done
+assert_eq "$total" 1 "session 還開著、頻道斷了要通知一次，帶 opsx lead：$(cat "$OPSX_FAKE_LOG")"
+
+# 協調者 session 不在時不說是換帳號，直接給 opsx lead（反例）
+rm -f "$MEMO"; run_todos g1; unset OPSX_TEST_COORDINATOR_UP
+round || fail "協調者不在 rc：$(cat "$FX/out")"
+export OPSX_TEST_COORDINATOR_UP=1
+assert_grep '^notification show 協調者斷線，有 1 件在等 --body 協調者 session 不在，跑：opsx lead' "$OPSX_FAKE_LOG"
+assert_not_grep '/login' "$OPSX_FAKE_LOG"
+
+# ========== 斷線當下就叫醒 coordinate，不等 5 分鐘一輪（task 2.1）==========
+# serve：起真的 channel server，父程序是一個假的 claude（$CLAUDE_PID）；server 的 pid 在 $FX/srv.pid
+export OPSX_CHANNEL_GRACE=0.5
+serve() {
+  rm -f "$CHAN" "$FX/srv.pid" "$FX/srv.in"; mkfifo "$FX/srv.in"
+  bash -c '"$1" -I "$2" "$3" < "$4" > /dev/null 2>&1 & echo $! > "$5"; exec 9> "$4"; while [ -d "$6" ]; do sleep 0.1; done' \
+    _ "$(cat "$OPSX_STATE_DIR/python")" "$OPSX_ROOT/bin/lib/channelserver.py" "$CHAN" "$FX/srv.in" "$FX/srv.pid" "$FX" &
+  CLAUDE_PID=$!
+  local n=0; until [ -f "$CHAN" ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+  assert_file "$CHAN"
+}
+told() { local n=0; until grep -q '^notification show 協調者斷線' "$OPSX_FAKE_LOG" || [ "$n" -ge "$1" ]; do sleep 0.1; n=$((n + 1)); done; notes '協調者斷線'; }
+# session 還活著、server 被殺掉（連清理都沒跑到）
+rm -f "$MEMO"; no_todos; serve; : > "$OPSX_FAKE_LOG"
+kill -9 "$(cat "$FX/srv.pid")"
+assert_eq "$(told 100)" 1 "server 一死就通知，沒有人跑 coordinate：$(cat "$OPSX_FAKE_LOG") $(cat "$LOG")"
+kill "$CLAUDE_PID"
+# session 自己關掉（反例）：claude 跟 server 一起走，不叫醒
+rm -f "$MEMO"; no_todos; serve; : > "$OPSX_FAKE_LOG"
+kill -9 "$CLAUDE_PID" "$(cat "$FX/srv.pid")"
+assert_eq "$(told 25)" 0 "session 正常關掉不當成斷線叫醒：$(cat "$OPSX_FAKE_LOG")"
 
 # ========== 頻道收下算送得到（正例，回執那半等 receipt-probe）==========
 rm -f "$MEMO"; cp "$FX/chan.json" "$CHAN"

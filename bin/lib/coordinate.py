@@ -741,12 +741,12 @@ class Round:
 
     def watch_reachability(self, items):
         """協調者送不送得到由這輪的 channel 結果更新（unreachable_since），開始時間記在 memo 的 _unreachable 給 collect 讀；
-        送得到時沒有這個鍵。這輪沒有事件經頻道送、而有待辦或已記斷線時探測一次（coordq.probe）：判斷題交一次性不經頻道，
-        也判得出斷線；沒待辦時不探測，不發「有 0 件在等」，已記斷線則照探，頻道回來就清掉。
+        送得到時沒有這個鍵。這輪沒有事件經頻道送時，有待辦、已記斷線或協調者 session 開著就探測一次（coordq.probe）：
+        判斷題交一次性不經頻道也判得出斷線，換帳號 /login 斷線時沒有待辦也要說；協調者沒開又沒待辦就不探測。
         斷線與恢復各發一則桌面通知（D7），頻道斷了不能經頻道送；通知送不出去就不換狀態，下一輪再送。"""
         if self.dry:
             return
-        if not self.channel_results and (items or "_unreachable" in self.memo):
+        if not self.channel_results and (items or "_unreachable" in self.memo or self.coordinator_up):
             self.channel_results.append(coordq.probe(self.state))
         before = self.memo.get("_unreachable")
         after = unreachable_since(before, [r for r, _ in self.channel_results], self.now.isoformat(timespec="seconds"))
@@ -756,7 +756,11 @@ class Round:
             title, body = "協調者已恢復", "頻道又收得下事件，看板的斷線 banner 會消失"
         else:
             why = next(w for r, w in self.channel_results if r == "unavailable")
-            title, body = "協調者斷線，有 %d 件在等" % len(items), "在它的 pane 重開 session，或跑 opsx lead：%s" % why
+            title = "協調者斷線，有 %d 件在等" % len(items) if items else "協調者斷線"
+            # 協調者還在跑時 opsx lead 不開第二個，要先關掉它的 pane
+            fix = ("它的 session 還開著，頻道斷了（用 /login 換帳號會這樣）。關掉它的 pane，再跑：opsx lead" if self.coordinator_up
+                   else "協調者 session 不在，跑：opsx lead")
+            body = "%s（%s）" % (fix, why)
         rc, out, err = self.act(runtime.notify(title, body, sound="request"))
         if rc != 0:
             self.log("?? %s 的通知送不出去，下一輪再送：%s" % (title, (err or out).replace("\n", " ")[:200]))

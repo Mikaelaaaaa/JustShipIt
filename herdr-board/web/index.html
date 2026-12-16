@@ -1401,7 +1401,7 @@ function coordinatorStaleHtml(d){
 /* 協調者斷線同樣不能關：送不到時待辦沒人處理，恢復那輪 collect 不再標就消失 */
 function coordinatorUnreachableHtml(d){
   const s=String(d.coordinator_unreachable_since);
-  return d.coordinator_unreachable?`<div class="banner down" role="alert"><span class="t">協調者斷線</span>從 ${s.slice(0,10)} ${s.slice(11,16)} 起事件送不進協調者 session，待辦沒人處理。在它的 pane 重開 session，或跑 opsx lead</div>`:'';
+  return d.coordinator_unreachable?`<div class="banner down" role="alert"><span class="t">協調者斷線</span>從 ${s.slice(0,10)} ${s.slice(11,16)} 起事件送不進協調者 session，待辦沒人處理。關掉它的 pane，再跑 opsx lead</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';
