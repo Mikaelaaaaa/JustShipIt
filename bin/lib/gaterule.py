@@ -26,7 +26,10 @@ MERGE_WORDS = ("合併", "merge")
 MR_MERGE = re.compile(
     r"mr-merge|merge[ _-]request|(merge|合併) ?api(?![a-z])"
     r"|(合併|merge) ?((mr|pr)s?|![0-9]+)(?![a-z0-9])|(?<![a-z])((mr|pr)s?|![0-9]+) ?(合併|merge)"
-    r"|合進 ?main(?![a-z])|merge (into|to) main(?![a-z])|按合併|合 ?[!#][0-9]",
+    r"|合進 ?main(?![a-z])|merge (into|to) main(?![a-z])|按合併|合 ?[!#][0-9]"
+    # 「MR 要進 main」與直接推 main 的效果就是合併；「進 main 前」是在講時機，不算
+    r"|(?<![a-z])(mr|pr)s?(?![a-z])[^，,。？?！!；;\n]{0,10}進 ?(main|master)(?![a-z0-9_/-])(?! ?[之以]?前)"
+    r"|(push|推) ?(--?[a-z-]+ )*((origin|gitlab|github|upstream) )?([a-z0-9_/.-]+:|[到上進至]|to )? ?((origin|gitlab|github|upstream)/)?(main|master)(?![a-z0-9_/-])",
     re.IGNORECASE)
 # 白名單沒寫到的說法改看兩個訊號：先拿掉 BRANCH_SYNC 比中的說法，剩下的同時有合併字眼與 MR 錨點才算。origin/main 是本地同步，不算錨點
 MERGE_WORD = re.compile(r"合併|merge", re.IGNORECASE)

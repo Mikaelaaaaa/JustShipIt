@@ -281,14 +281,16 @@ class Round:
         pos = self.orders[top].get(c["slug"])
         return (lv, st, 1, 0, 0) if pos is None else (lv, st, 0) + pos
 
-    def nobody_archiving(self, c):
+    def nobody_archiving(self, c, late_failed):
         """已合併但 agent 還在：歸檔、標 workplan、叫 chain 都是它自己 /opsx-workflow:archive 的事，這裡不搶。
+        late_failed：這一輪 opsx late 沒過。它剛開的 gate 不在 collect 當時的 open_gates 裡，所以另外帶進來，不送 archive。
         過了寬限 agent 還 idle 或 done（done 是跑完一輪、pane 還沒人看過），代表沒人會送 /opsx-workflow:archive（例如人在網頁上合併、drive 早就結束），回傳 True 由這裡收尾。"""
         key = card_key(c)
         ago = self.now - datetime.datetime.fromisoformat(c["mr"]["merged_at"])
         minutes = ago.total_seconds() // 60
         if ago <= datetime.timedelta(minutes=ARCHIVE_GRACE_MINUTES):
-            self.send_archive(c)
+            if not late_failed:
+                self.send_archive(c)
             self.log("⏳ %s 已合併，等它自己 /opsx-workflow:archive" % key)
             return False
         # idle、done 也可能是在等人回 gate，或互動模式的人暫時離開：那兩種不收，收了等於替人答 gate、關掉人的 session
@@ -2640,7 +2642,7 @@ def one_round(state, dry):
         if card_key(c) not in r.dispatch_file:
             waiting = waiting_on(r.workplan(repo_paths[c["repo"]]), c["slug"])
             r.log("?? %s 已合併但從沒派過，歸檔留給人%s" % (card_key(c), "；在等它的 PR：" + "、".join(waiting) if waiting else ""))
-        elif owner_gone(c) or r.nobody_archiving(c):
+        elif owner_gone(c) or r.nobody_archiving(c, late_ok.get(card_key(c)) is False):
             orphans.append(c)
     orphans = [c for c in orphans if (late_ok[card_key(c)] if card_key(c) in late_ok else r.no_late_commits(repo_paths[c["repo"]], c))]
     done = []
@@ -2652,6 +2654,11 @@ def one_round(state, dry):
     r.send_continue(live, paused)
     if not paused:
         r.submit_sweep(live)
+        # 已合併、這輪沒收尾的卡不走下面的 handle_gate，但 Stop 檢查照樣為歸協調者的題擋停，所以題要送到
+        for c in [c for c in merged if c not in orphans and c["waiting"]]:
+            verdict = gaterule.decide(c["waiting"])
+            if verdict == ("coordinator", "judge") or (verdict == ("coordinator", "run") and c["dispatch"]):
+                r.gate_human(c, c["waiting"], verdict)
 
     for c in live:
         w = c["waiting"]

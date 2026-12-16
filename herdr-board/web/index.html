@@ -696,7 +696,7 @@ function rowAttn(c){
 }
 function rowRunning(c){
   /* pane 在工作的卡歸進行中，卡上要你回的題照樣要看得到、按得到 */
-  if(c.section==='進行中'&&c.waiting)return rowAttn(c);
+  if(c.section==='進行中'&&c.needs_you)return rowAttn(c);
   const s=c.status;const pct=s&&s.total?Math.round(Number(s.step)/Number(s.total)*100):0;
   const stuck=c.mr&&c.mr.blocked_on;
   /* MR 卡在哪一條：小標，不染進度條（進度條是 tasks 的進度，不是 MR 條件） */

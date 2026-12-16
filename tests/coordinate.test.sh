@@ -470,14 +470,18 @@ cmp -s "$FX/wp-marked" "$R/openspec/workplan.yaml" || fail "已標過 workplan �
 grep -q 'ok   workplan' "$LOG" && fail "已標過不記 workplan 的 ok 行：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
-# --- 已合併的卡每輪標 workplan：opsx late 退出 1 或 2 不標 ---
+# --- 已合併的卡每輪標 workplan：opsx late 退出 1 或 2 不標，也不送 archive（這輪剛開的 late gate 不在 collect 的 open_gates 裡）---
+printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
 rm -f "$MEMO"
 OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(wp_status g)" pending "late 退出 1 不標 workplan"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "late 退出 1 不送 archive：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _archive_sent demo/g)" "" "late 退出 1 不記送過 archive"
 grep '??' "$LOG" | grep -q g || fail "late 退出 1 要記 ??：$(cat "$LOG")"
 rm -f "$MEMO"
 OPSX_TEST_LATE_RC=2 OPSX_TEST_LATE_OUT="" OPSX_TEST_LATE_ERR="opsx late: 查不出來" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(wp_status g)" pending "late 退出 2 不標 workplan"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "late 退出 2 不送 archive：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q g || fail "late 退出 2 要記 ??：$(cat "$LOG")"
 rm -f "$MEMO"
 
@@ -593,6 +597,7 @@ cards "[$(merged g "$(ago 40)" "$D" '"idle"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "互動模式不收尾：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(wp_status g)" merged "interactive 的已合併卡照樣標 workplan"
+grep '??' "$LOG" | grep -q demo/g || fail "interactive 的已合併卡要記 ??：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：done 是跑完一輪、pane 沒人看過，超過 30 分鐘和 idle 一樣收；blocked 在等人回權限提示，不收 ---
@@ -613,6 +618,23 @@ cards "[$(merged g "$(ago 40)" "$D" '"done"' | sed 's/^{/{"open_gates":[{"id":"g
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "done 但有 open gate 不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'agent 是 done' || fail "done 有 open gate 要記 ??：$(cat "$LOG")"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 已合併、還沒歸檔的卡上歸協調者的題照送一次；留給人的題不送（Stop 檢查只為歸協調者的題擋停）---
+printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
+asked() { merged g "$(ago 10)" "$D" '"idle"' | sed 's/^{/{"open_gates":[{"id":"g7","opened_at":null}],"waiting":{"type":"'"$1"'","needs":'"$2"',"by":'"$3"',"waits_on":null,"gate_id":"g7","question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]},/'; }
+for c in judge run human; do
+  rm -f "$MEMO"
+  case $c in
+    judge) cards "[$(asked 等待決定 null null)]"; want='^channel t1 \[demo/g\] gate g7 要協調者判斷'; n=1 ;;
+    run) cards "[$(asked 等待決定 '"run"' '"coordinator"')]"; want='^channel t1 \[demo/g\] gate g7 '; n=1 ;;
+    human) cards "[$(asked 等待授權 null null)]"; want='^channel t1 \[demo/g\] gate g7 '; n=0 ;;
+  esac
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "$c rc: $(cat "$FX/out")"
+  assert_eq "$(count "$want")" "$n" "已合併卡的 $c 題：$(cat "$OPSX_FAKE_LOG")"
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "$c 第二輪 rc: $(cat "$FX/out")"
+  assert_eq "$(count "$want")" 0 "已合併卡的 $c 題不重送：$(cat "$OPSX_FAKE_LOG")"
+done
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 合併後等人的卡通知一次：過了寬限、agent idle 或 done、因為 open gate 或 interactive 不收尾 ---

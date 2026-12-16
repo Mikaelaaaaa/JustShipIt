@@ -129,6 +129,13 @@ assert_eq "$(rc)" 1 "gates.md 讀不了退出 1"
 grep -qF 'card-a' "$ERR" || fail "stderr 要提 card-a: $(cat "$ERR")"
 
 fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+chmod 000 "$C/.openspec.yaml"
+out="$(stop coord)"; chmod 644 "$C/.openspec.yaml"
+assert_eq "$(decision "$out")" allow ".openspec.yaml 讀不了要放行: $out"
+grep -qF 'card-a' "$ERR" || fail "stderr 要提 card-a: $(cat "$ERR")"
+grep -qF 'Traceback' "$ERR" && fail "stderr 不印 traceback: $(cat "$ERR")"
+
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
 rm -f "$J"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "沒有身分檔要放行: $out"
 assert_eq "$(rc)" 0 "沒開過協調者退出 0"

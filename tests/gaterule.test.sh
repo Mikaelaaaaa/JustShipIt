@@ -289,6 +289,13 @@ assert_eq "$(decide '{"question": "合併衝突解完了，可以合併了嗎？
 assert_eq "$(decide '{"question": "merge conflict 解完，Ready to merge?", "recommended": "yes"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：Ready to merge"
 assert_eq "$(decide '{"question": "解完衝突要 merge 嗎（PR !12）", "recommended": "要"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：merge 嗎配 !12"
 assert_eq "$(decide '{"question": "下一步？", "recommended": "解完合併衝突後合進 main"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：合進 main 比整段"
+assert_eq "$(decide '{"question": "合併衝突解完了，這支 MR 要進 main 嗎？", "recommended": "進 main"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：MR 要進 main"
+assert_eq "$(decide '{"question": "合併衝突解完了，直接 push 到 main 嗎？", "recommended": "git push origin HEAD:main"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：push 到 main"
+assert_eq "$(decide '{"question": "合併衝突解完了，下一步？", "recommended": "git push origin main"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：push origin main"
+assert_eq "$(decide '{"question": "合併衝突解完了，要推上 main 嗎？", "recommended": "要"}')" "('human', 'merge')" "剝完仍是 MR 合併邊界：推上 main"
+# 進 main 前、推自己的分支不是合併
+assert_eq "$(decide '{"question": "MR 進 main 前要先解合併衝突嗎？", "recommended": "要"}')" "('coordinator', 'judge')" "MR 進 main 前不是問合併"
+assert_eq "$(decide '{"question": "合併衝突解完了，下一步？", "recommended": "git push origin main-fix"}')" "('coordinator', 'judge')" "push 到別的分支不是合併"
 # 光寫的 merge main／merge master 不剝：常是「把 MR 合進 main」
 assert_eq "$(decide '{"question": "push 前要先 merge main 嗎", "recommended": "要"}')" "('human', 'merge')" "光寫 merge main 不剝：push 前 merge main"
 assert_eq "$(decide '{"question": "MR !2917 CI 綠了，下一步？", "recommended": "merge main"}')" "('human', 'merge')" "光寫 merge main 不剝：MR 綠了"

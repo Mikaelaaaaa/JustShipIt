@@ -223,11 +223,10 @@ def main(argv):
     except json.JSONDecodeError as e:
         print("dispatch.json 或 coordinator-memo.json 讀不懂：%s" % e, file=sys.stderr)
         return 2
-    cards = live_cards(repos)
     try:
-        found = owed(cards, dispatch, parked, plans_of(repos))
+        found = owed(live_cards(repos), dispatch, parked, plans_of(repos))
     except (OSError, UnicodeDecodeError) as e:
-        print("讀不了 gates.md：%s" % e, file=sys.stderr)
+        print("讀不了卡的檔案：%s" % e, file=sys.stderr)
         return 2
     except KeyError as e:
         print("gaterule.decide 判不了：%s" % e, file=sys.stderr)
