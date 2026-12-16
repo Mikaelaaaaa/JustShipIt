@@ -366,6 +366,21 @@ case "$D2" in *'on a card that is not interactive; an approval gate, and every g
 # 規則答的範圍跟協調者代答一樣：協調者不答的那幾類，規則也不答（D37）
 case "$D2" in *'Nor do the rules answer a gate `opsx coordinate` leaves open: one that needs your hands, a merge, has no recommendation, is a stuck gate, deploys, changes CI, touches secrets, spends money or speaks outside the team'*) ;; *) fail "職責 2 要寫規則不答協調者也不答的題（含沒有建議、卡住類）" ;; esac
 case "$D2" in *'The rules answer only a decision gate that has options and a recommendation, on a card that is not interactive'*) ;; *) fail "職責 2 要寫規則只答有選項、有建議的 decision 題（D42）" ;; esac
+# 職責 2 要先讀使用者裁示（正例）、不照被覆蓋的舊裁示答（反例）：放在職責 2 最後（gate-attach-user-rulings D9、D10）
+LAST2="${D2##*How to ask: see \`## 怎麼問 gate\`.}"
+for k in 'decisions.tsv' '使用者裁示' '依使用者裁示：<裁示原文>（decisions.tsv <時間>）' 'without `--by`' \
+  'When a later user ruling on the same point exists, follow the later one, not the earlier'; do
+  case "$LAST2" in *"$k"*) ;; *) fail "職責 2 最後一句缺 [$k]：$LAST2" ;; esac
+done
+# 只有誰欄是「你」的列是使用者裁示，協調者自稱轉述的列不算（gate-attach-user-rulings D15）
+case "$LAST2" in *'coordinator rows starting 「使用者」'*) fail "職責 2 不該再把協調者寫的「使用者…」列當裁示" ;; esac
+case "$LAST2" in *'a row whose who column is coordinator or 協調者 is not the user'"'"'s words, even when its text starts 「使用者」'*) ;; *) fail "職責 2 要寫協調者列不是使用者原話：$LAST2" ;; esac
+# 照裁示答與規則答一樣只答交來的 decision 題，授權題與互動卡照舊給使用者（gate-attach-user-rulings D13）
+case "$LAST2" in *'A ruling answers only the gates a rule may answer: a decision gate with options and a recommendation that `opsx coordinate` handed you, on a card that is not interactive; an approval gate and every gate of an interactive card still go to the user.'*) ;; *) fail "職責 2 最後要寫照裁示答的範圍：$LAST2" ;; esac
+# 多列 gate 照裁示答的每列寫法（gate-attach-user-rulings D14）
+case "$LAST2" in *'On a gate with numbered rows, write each row you answer by a ruling as 「<列號><選項>（依使用者裁示：<裁示原文>（decisions.tsv <時間>））」.'*) ;; *) fail "職責 2 要寫多列 gate 照裁示答的寫法：$LAST2" ;; esac
+# 「只用 --by coordinator 答」點名兩個不帶 --by 的例外，不跟最後一句矛盾（gate-attach-user-rulings D10）
+case "$D2" in *'the 代決 list finds your answers by the who column that flag writes. The two exceptions are answers that are the user'"'"'s, not your judgment: 「依使用者既定規則：」 and 「依使用者裁示：」 use `opsx answer` without `--by`.'*) ;; *) fail "職責 2 只用 --by coordinator 那句要點名兩個例外" ;; esac
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
