@@ -136,6 +136,21 @@ for row in 'none|git push origin feat 2>/dev/null' \
   'remote.feat.mirror=true|git push - feat'; do
   expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
 done
+# 加了引號或反斜線的數字接重導向是參數，不是 fd；沒加的才是 fd
+for row in "remote.2.mirror=true|git push '2'>/dev/null" 'remote.2.mirror=true|git push "2">/dev/null' \
+  'remote.2.mirror=true|git push \2>/dev/null' "remote.2.mirror=true|git push ''2>/dev/null" \
+  "remote.12.mirror=true|git push 1'2'>/dev/null" "push.default=matching|git push origin>/dev/null 2>&1"; do
+  expect_deny "$(fresh_repo "${row%|*}")" "${row##*|}" 'main/master'
+done
+for row in 'remote.2.mirror=true|git push origin feat 2>/dev/null' "remote.2.mirror=true|git push 'origin' 'feat' 2>/dev/null" \
+  "push.default=matching|git push origin '2'>/dev/null"; do
+  expect_allow "$(fresh_repo "${row%|*}")" "${row##*|}"
+done
+# 單引號裡的反斜線是字面字元：remote 名是 m\ir，不是 mir
+D="$(fresh_repo none)"; git -C "$D" config 'remote.m\ir.mirror' true
+for c in "git push 'm\\ir' feat" "git push 'm\\-ir' feat"; do
+  expect_deny "$D" "$c" 'cannot read the remote'
+done
 for c in 'git push mi\ r feat' 'git push origin\>x feat'; do
   expect_deny "$(fresh_repo none)" "$c" 'cannot read the remote'
 done

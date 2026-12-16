@@ -225,6 +225,7 @@ sub skeleton {
     $s = strip_heredocs($s, $depth);
     my ($out, $i, $n) = ('', 0, length $s);
     my ($dq_open, $esc_end, $mask) = (0, -1, code_mask($s));
+    my $lit_end = -1;    # 最後一個引號或跳脫片段在 $out 裡的結尾
     while ($i < $n) {
         my $c = substr $s, $i, 1;
         if ($c eq '\\') {
@@ -234,6 +235,7 @@ sub skeleton {
             if ($next =~ /^\w$/ && substr($out, -256) !~ $DIR_ARG) { $out .= $next }
             elsif ($next eq "\n") { }                     # 行尾續行：bash 把反斜線與換行整個拿掉
             else { $out .= "\\$next" }
+            $lit_end = length $out if $next ne "\n";
             $i += 2;
             $esc_end = $i;
             next;
@@ -254,6 +256,7 @@ sub skeleton {
             if ($end >= 0) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
                 $out .= $body !~ /^[^\s\\\$`"']*$/ ? $SQ . skeleton($body, $depth) . $SQ : $body =~ $OPERATOR ? "''" : $body;
+                $lit_end = length $out;
                 $i = $end + 1;
                 next;
             }
@@ -270,7 +273,9 @@ sub skeleton {
                 my $body = substr $s, $i + 1, $end - $i - 1;
                 if ($ansi) { $out .= "$SQ$body$SQ" }
                 elsif (substr($out, -80) =~ $RUNS_STRING) { $out .= inline(skeleton($body, $depth + 1)) }
-                else { $out .= $body =~ /^\S*$/ && $body !~ $OPERATOR ? $body : "''" }
+                elsif ($body =~ /^\S*$/ && $body !~ $OPERATOR) { $out .= $body =~ s{\\}{\\\\}gr }    # 單引號裡的反斜線是字面字元，去掉引號後要寫成 \\
+                else { $out .= "''" }
+                $lit_end = length $out;
                 $i = $end + 1;
                 next;
             }
@@ -286,6 +291,7 @@ sub skeleton {
                     $out .= inline(skeleton($plain, $depth + 1));
                 } elsif ($body =~ /^[^\s\\\$`]*$/ && $body !~ $OPERATOR) {
                     $out .= $body;
+                    $lit_end = length $out;
                 } else {
                     $out .= '""';
                     $out .= inline(skeleton($_, $depth + 1)) for substitutions($body);
@@ -293,6 +299,10 @@ sub skeleton {
                 $i = $end + 1;
                 next;
             }
+        }
+        # '2'>f、\2>f、'{x}'>f：有一部分加了引號或跳脫的數字或 {名字} 是參數，不是 fd；印成 2 >f，去掉引號後意思才一樣
+        if (($c eq '<' || $c eq '>') && substr($out, -256) =~ /(?<![^\s;&|()])(\d+|\{\w+\})\z/ && $lit_end >= length($out) - length($1)) {
+            $out .= ' ';
         }
         $out .= $c;
         $i++;
