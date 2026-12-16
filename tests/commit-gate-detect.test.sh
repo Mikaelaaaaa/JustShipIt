@@ -191,7 +191,8 @@ for c in 'export GIT_CONFIG_COUNT' 'export FOO GIT_CONFIG_COUNT GIT_CONFIG_KEY_0
 done
 for c in 'env -i GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' 'typeset -x GIT_CONFIG_COUNT=1; git ci -m x' 'export GIT_CONFIG_COUNT=1; git ci -m x' \
   'GIT_CONFIG_COUNT=1; export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git ci -m x' 'export FOO GIT_CONFIG_COUNT; git ci -m x' \
-  'declare -x GIT_CONFIG_COUNT; git ci -m x' 'export GIT_CONFIG_COUNT&& git ci -m x'; do
+  'declare -x GIT_CONFIG_COUNT; git ci -m x' 'export GIT_CONFIG_COUNT&& git ci -m x' \
+  'export GIT_CONFIG_COUNT+=1; git commit -m x' 'FOO=1 GIT_CONFIG_COUNT+=1 git ci -m x' 'declare -x GIT_CONFIG_KEY_0+=x; git ci -m x'; do
   out="$(cgin "$R" "$c")"; assert_eq "$(decision "$out")" deny "GIT_CONFIG_* 設別名要擋：${c}｜$(reason "$out")"
   reason "$out" | grep -q '別名' || fail "deny 要說別名: $(reason "$out")"
 done

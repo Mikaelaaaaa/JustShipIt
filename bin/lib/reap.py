@@ -1,7 +1,7 @@
 """opsx reap：關掉 opsx collect 列出的孤兒 pane。規則見 openspec/specs/opsx-reap/spec.md。
 
 孤兒的判定只在 collect 算一次（orphans[]）；這裡只決定「這一個現在能不能關」：
-agent 要 idle，而且 pane 上不能還有活著的卡（代管卡與兄弟卡、fan-out 的父子卡共用 pane）。
+agent 要 idle（放掉的、卡已結束而且不是 interactive 的，done 也關），而且 pane 上不能還有活著的卡（代管卡與兄弟卡、fan-out 的父子卡共用 pane）。
 用法：reap.py <state dir> <opsx 入口> [--root <dir>] [--pane <id>] [--dry]
 """
 import datetime
@@ -14,6 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jsonfile  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
+
+# collect 的孤兒原因裡表示卡已結束的：reap 在 agent done 時也關，派工名額不算它（coordinate.live_panes）
+CARD_FINISHED = ("archived", "card-missing", "split")
 
 
 class ReapError(Exception):
@@ -159,13 +162,18 @@ def main():
             print("opsx: reap: pane %s 不是孤兒（孤兒：%s）" % (opts["pane"], "、".join(o["pane"] for o in data["orphans"]) or "沒有"), file=sys.stderr)
             sys.exit(2)
     r = Reaper(state, opsx, opts["dry"], data["repo_paths"])
-    protected = protected_panes(data["cards"], jsonfile.load(r.dispatch_path))
+    dispatch = jsonfile.load(r.dispatch_path)
+    protected = protected_panes(data["cards"], dispatch)
     try:
         for o in orphans:
+            done = o["agent_status"] == "done"
             if o["pane"] in protected:
                 r.skip(o, "pane %s 上還有活著的卡，不關" % o["pane"])
-            # 放掉的 pane 是 propose 做完才放的，agent 停在 done 也是做完了
-            elif o["agent_status"] != "idle" and not (o["reason"] == "released" and o["agent_status"] == "done"):
+            # interactive 是人自己的 session：停在 done 由人關。條目可能在 collect 之後被刪，交給 close 記「條目已換 pane」
+            elif done and o["reason"] in CARD_FINISHED and (dispatch.get("%s/%s" % (o["repo"], o["slug"])) or {}).get("mode") == "interactive":
+                r.skip(o, "pane %s 的 agent 是 done，條目是 interactive，由人關" % o["pane"])
+            # 放掉的 pane 是 propose 做完才放的、卡已結束的 agent 跑完 /archive 停在 done：done 也是做完了
+            elif o["agent_status"] != "idle" and not (done and o["reason"] in ("released",) + CARD_FINISHED):
                 r.skip(o, "pane %s 的 agent 是 %s，這輪不關" % (o["pane"], o["agent_status"]))
             else:
                 r.close(o)

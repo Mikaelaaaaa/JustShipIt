@@ -183,7 +183,7 @@ PY
   if [ ! -d "$wt" ]; then
     fresh=1
     ensure_dir "$top/.claude/worktrees"
-    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去，到一般 terminal 跑 opsx dispatch ${slug}"
+    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去：先單獨下 opsx dispatch ${slug} --queue（前面不接 cd … && 或 pipe，協調者 session 的沙盒排除才對得上），仍失敗再到一般 terminal 跑 opsx dispatch ${slug}"
     if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch" || die "$wt_fail"
     else
       # 主 checkout 可能不在 main、或還沒 pull 剛合併的依賴：有 remote 的 main 就從 fetch 後的它開。
@@ -393,20 +393,21 @@ try:
     limit = coordinate.read_max_working(os.path.join(state, "max-working"))
 except coordinate.CoordinateError as e:
     unknown("dispatch: 不數名額：%s" % e)
-n = len(coordinate.live_panes(entries, agents, set()))
-# 讓出名額要看 collect 的分區與 hold；沒讓出時都數不到上限就不必跑 collect
+n = len(coordinate.live_panes(entries, agents, set(), set()))
+# 讓出名額要看 collect 的分區、hold 與孤兒；沒讓出時都數不到上限就不必跑 collect
 if n >= limit:
     c = subprocess.run(["opsx", "collect"], capture_output=True, text=True)
     why = "rc %d：%s" % (c.returncode, c.stderr.strip()[:200]) if c.returncode != 0 else None
     if why is None:
         try:
-            released = coordinate.released_keys(json.loads(c.stdout)["cards"])
+            data = json.loads(c.stdout)
+            released, finished = coordinate.released_keys(data["cards"]), coordinate.finished_panes(data["orphans"])
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             why = "輸出讀不懂：%s" % e
     if why is None:
-        n = len(coordinate.live_panes(entries, agents, released))
+        n = len(coordinate.live_panes(entries, agents, released, finished))
     else:
-        # 分不出哪些卡在等外部：上面已用不扣讓出的數法數過，寧可少派
+        # 分不出哪些卡在等外部、哪些卡已結束：上面已用不扣讓出的數法數過，寧可少派
         print("dispatch: collect 失敗（%s），活著的 pane 全算、不扣讓出" % why, file=sys.stderr)
 if n >= limit and queue:
     queue_up("dispatch: 已有 %d/%d 個 pane" % (n, limit))
