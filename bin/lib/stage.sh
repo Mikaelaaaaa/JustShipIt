@@ -134,6 +134,12 @@ st_approved() { # <top> <slug> <卡目錄>
   sha="$(st_approved_sha "$3")"
   [ -n "$sha" ] && st_sha_on_card "$1" "$2" "$sha"
 }
+# pr 最後一步寫的 `## 給使用者審`：還沒寫就是 pr 沒做完，處理表上的列、推修正都在它之前
+st_handed_over() { # <卡目錄>
+  local ST_SECTION
+  st_section "$1" 給使用者審
+  [[ $ST_SECTION =~ [^[:space:]] ]]
+}
 st_sha_on_card() { # <top> <slug> <sha>
   local branch
   branch="$(wp_pr_field "$1" "$2" branch)"; branch="${branch:-*/$2/*}"
@@ -273,8 +279,9 @@ stage_of() { # <top> <slug>
     if st_mr_in_report "$d"; then
       if ! st_map_ready "$d" "$slug"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）\n' "$slug" "$kind"
       elif [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（MR 已開，先把 task 做完）\n' "$slug" "$kind" "$reads"
-      elif ! st_approved "$top" "$slug" "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s，這一站不做事\n' "$slug" "$kind" "$slug"
-      else printf 'babysit · %s · %s · skills/babysit/SKILL.md（使用者審過了，做到可以合併）\n' "$slug" "$kind"; fi
+      elif st_approved "$top" "$slug" "$d"; then printf 'babysit · %s · %s · skills/babysit/SKILL.md（使用者審過了，做到可以合併）\n' "$slug" "$kind"
+      elif st_handed_over "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s，這一站不做事\n' "$slug" "$kind" "$slug"
+      else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，給使用者審的訊息還沒寫）\n' "$slug" "$kind"; fi
     elif [ -f "$d/tasks.md" ] && [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（review 退回了 task，先做完）\n' "$slug" "$kind" "$reads"
     elif why="$(st_no_mr_why "$top" "$slug")"; then printf 'archive · %s · %s · skills/archive/SKILL.md（沒有 MR：workplan mr: none、branch 沒有 commit）\n' "$slug" "$kind"
     else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md%s\n' "$slug" "$kind" "${why:+（workplan mr: $(wp_pr_field "$top" "$slug" mr)，但 ${why}）}"; fi; return

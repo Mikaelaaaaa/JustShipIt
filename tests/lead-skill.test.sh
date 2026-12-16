@@ -421,7 +421,7 @@ duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡�
 # 使用者審（map-once-at-mr specs/user-review-stage、skill-chain）：先寫裁示再核准，只憑使用者的話核准；審過前不修 MR；表不重產
 D20="$(printf '%s\n' "$DUTIES" | awk '/^20\. /{on=1} on&&/^(21\. |## )/{exit} on')"
 [ -n "$D20" ] || fail "缺職責 20"
-for s in '## 給使用者審' '--auto-merge' '--no-auto-merge' 'Never approve on your own judgment' 'neither you nor coordinate fixes its CI'; do
+for s in '## 給使用者審' '--auto-merge' '--sha <審的版本>' '--no-auto-merge' 'Never approve on your own judgment' 'neither you nor coordinate fixes its CI'; do
   case "$D20" in *"$s"*) ;; *) fail "職責 20 缺：$s" ;; esac
 done
 case "$D20" in *'opsx note <card>'*'opsx approve <card> --repo <top>'*) ;; *) fail "職責 20 要先寫裁示再核准" ;; esac

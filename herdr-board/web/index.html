@@ -1545,7 +1545,7 @@ function answerTree(s,b){
     ()=>api.post('answer',{...answerBody(b.main,b.sub,b.gate,b.text),grant:b.grant,repo:(data.repo_paths||{})[s.repo]}),
     {key:pendKey(s.repo,b.main,b.sub),kind:'answer',gate:b.gate});
 }
-function approve(c,auto){act(`opsx approve ${c.slug}${auto?' --auto-merge':' --no-auto-merge'}`,()=>api.post('approve',{slug:c.slug,auto_merge:auto,repo:repoTop(c)}));}
+function approve(c,auto){const sha=c.mr&&c.mr.head_sha||'';act(`opsx approve ${c.slug}${sha?' --sha '+sha:''}${auto?' --auto-merge':' --no-auto-merge'}`,()=>api.post('approve',{slug:c.slug,sha,auto_merge:auto,repo:repoTop(c)}));}
 function merge(c){act(`opsx merge ${c.slug}`,()=>api.post('merge',{slug:c.slug,repo:repoTop(c)}));}
 function stop(c){act(`opsx stop ${c.slug}`,()=>api.post('stop',{slug:c.slug,repo:repoTop(c)}));}
 function reap(pane){act(`opsx reap${pane?' --pane '+pane:''}`,()=>api.post('reap',pane?{pane}:{}));}

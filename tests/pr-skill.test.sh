@@ -79,6 +79,11 @@ for k in '<MR 網址>' '邏輯表：' '這支改了什麼' '要你裁的' '確�
   'under `## 給使用者審` in report.md' 'Red CI is reported, not fixed' 'Open no gate and do not continue to `/opsx-workflow:babysit <slug>`'; do
   assert_fixed "$k" "$HAND"
 done
+# 審的是哪個版本要寫在訊息裡；推之前先拿掉舊訊息，斷在半路的卡才會回 pr，不會停在等你審
+assert_fixed "審的版本：<MR head sha 前 7 碼>" "$HAND"
+assert_fixed "While the user has not approved this MR, delete the \`## 給使用者審\` section from report.md before the push" "$SK"
+# feature session 寫完訊息接下一張
+assert_fixed "in a feature session, run \`opsx next\`" "$HAND"
 assert_fixed 'nobody touches the MR, not for CI, not for a conflict, until the user has approved it with `opsx approve`' "$SK"
 assert_fixed 'Never run `opsx approve` or write `審過：` yourself.' "$SK"
 

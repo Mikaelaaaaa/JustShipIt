@@ -132,8 +132,10 @@ def merged_into_main(top: str, prs: list, name: str) -> bool:
 def dep_state(top: str, prs: list, name: str) -> str:
     """依賴（卡名或 PR 名）的狀態：workplan 裡它所屬的 PR 是 merged 回 merged；否則它已歸檔而且不是被捨棄的回 archived；
     都不是（含 workplan 與 archive 都沒有它：卡名寫錯、還沒進 workplan）回 open。併到別張的卡看那張的狀態（followed）。coordinate、collect 與 opsx deps 共用。"""
-    name = followed(top, name)
     pr = find_pr(prs, name)
+    if pr is None or pr.get("status") != "merged":   # 已合併的不必翻歸檔目錄，協調者每輪每個依賴都問
+        name = followed(top, name)
+        pr = find_pr(prs, name)
     if pr is not None and pr.get("status") == "merged":
         return "merged"
     if is_archived(top, name) and not archived_declined(top, name):

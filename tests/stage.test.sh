@@ -43,18 +43,21 @@ card apply-back dev; tasks_open apply-back; printf '# report\n' > "$C/apply-back
 card babysit-gl dev; tasks_open babysit-gl; printf '# report\n\n## MR\nMR: https://gitlab.example.com/g/p/-/merge_requests/42 (draft)\n' > "$C/babysit-gl/report.md"
 card babysit-gh chore; printf '## MR\nsee (https://github.com/o/r/pull/7) and https://github.com/o/r/pull/8\nhttps://github.com/o/r/pull/9\n' > "$C/babysit-gh/report.md"
 # 有 MR 的卡照邏輯表、沒勾的 task、審過：決定下一站。驗收：openspec/changes/map-once-at-mr/specs/user-review-stage/spec.md「開了 MR 的卡接哪一站」
-git -C "$R" branch feat/mr-approved/mikaela; git -C "$R" branch feat/mr-approved-open/mikaela; git -C "$R" branch feat/in-workplan/mikaela
+git -C "$R" branch feat/mr-approved/mikaela; git -C "$R" branch feat/mr-approved-nomsg/mikaela; git -C "$R" branch feat/mr-approved-open/mikaela; git -C "$R" branch feat/in-workplan/mikaela
 git -C "$R" branch feat/mr-stale/mikaela; git -C "$R" branch feat/mr-elsewhere/mikaela
 ON="$(git -C "$R" rev-parse HEAD)"
 git -C "$R" commit -q --allow-empty -m "只在別的分支上"; git -C "$R" branch feat/else/mikaela
 OFF="$(git -C "$R" rev-parse HEAD)"
-mr_report() { # mr_report <slug> <邏輯表那一行，空的就沒有這一段> <審過：的 sha，空的就沒有這一行>
+mr_report() { # mr_report <slug> <邏輯表那一行，空的就沒有這一段> <審過：的 sha，空的就沒有這一行> [沒有訊息就給 nomsg]
   { printf '# report\n\n## MR\nhttps://gitlab.example.com/g/p/-/merge_requests/42\n'
     [ -z "$3" ] || printf '審過：%s 2026-12-16T12:00:00+08:00\n' "$3"
-    [ -z "$2" ] || printf '\n## 邏輯表\n%s\n' "$2"; } > "$C/$1/report.md"
+    [ -z "$2" ] || printf '\n## 邏輯表\n%s\n' "$2"
+    [ -n "${4:-}" ] || printf "\n## 給使用者審\n看這支\n"; } > "$C/$1/report.md"
 }
 mapline() { printf 'openspec/changes/%s/logic-map.md · abc1234' "$1"; }
 card mr-wait dev; mr_report mr-wait "$(mapline mr-wait)" ""
+card mr-nomsg dev; mr_report mr-nomsg "$(mapline mr-nomsg)" "" nomsg
+card mr-approved-nomsg dev; mr_report mr-approved-nomsg "$(mapline mr-approved-nomsg)" "$ON" nomsg
 card mr-approved dev; mr_report mr-approved "$(mapline mr-approved)" "$ON"
 card mr-approved-open dev; tasks_open mr-approved-open; mr_report mr-approved-open "$(mapline mr-approved-open)" "${ON:0:7}"
 card mr-open dev; tasks_open mr-open; mr_report mr-open "$(mapline mr-open)" ""
@@ -155,6 +158,8 @@ apply-back|apply · apply-back · dev · skills/apply/SKILL.md · skills/apply/r
 babysit-gl|pr · babysit-gl · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
 babysit-gh|pr · babysit-gh · chore · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
 mr-wait|wait · mr-wait · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-wait，這一站不做事
+mr-nomsg|pr · mr-nomsg · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，給使用者審的訊息還沒寫）
+mr-approved-nomsg|babysit · mr-approved-nomsg · dev · skills/babysit/SKILL.md（使用者審過了，做到可以合併）
 mr-approved|babysit · mr-approved · dev · skills/babysit/SKILL.md（使用者審過了，做到可以合併）
 mr-approved-open|apply · mr-approved-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
 mr-open|apply · mr-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）

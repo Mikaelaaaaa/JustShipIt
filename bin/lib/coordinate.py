@@ -2688,9 +2688,11 @@ def one_round(state, dry):
         if w and w["type"] == "report 待你決定":
             r.notify(c, "report", c["mr"]["head_sha"] + "/" + w["question"], "report 待你決定", w["question"] + "：" + c["mr"]["url"])
         # 沒有 stuck 是升級前的 MR 快取、有 error 是查不到：都分不出卡住沒有，不推也不清鍵
-        # 使用者還沒審過的 MR 不修也不通知：CI 紅與衝突等審過再一次處理
-        if c["stage"] != "wait" and c["mr"] and "stuck" in c["mr"] and not c["mr"]["error"]:
+        if c["mr"] and "stuck" in c["mr"] and not c["mr"]["error"]:
             reason = c["mr"]["stuck"]
+            # 使用者還沒審過的 MR 不修也不通知，CI 紅與衝突等審過再一次處理；被關掉就沒得審了，要說
+            if c["stage"] == "wait" and reason != "已關閉":
+                reason = None
             ident = "%s/%s" % (c["mr"]["head_sha"], reason) if reason else None
             # 只有 CI 原因跟 commit 有關：新 commit 的 CI 結果是新的一件事，其他原因換 commit 還是同一件事
             if reason in ("已關閉", "衝突", "draft", "要求修改"):

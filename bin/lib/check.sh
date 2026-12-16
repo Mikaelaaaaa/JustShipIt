@@ -114,8 +114,11 @@ check_mr() { # <top> <slug>
 check_merged() { # <卡目錄>：一段讀不懂或一個沒去處的 id 印一行
   local d="$1" slug id bad; slug="$(basename "$1")"
   grep -qE '^##[[:space:]]*併入' "$d/inbox.md" 2>/dev/null || return 0
-  bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" bad "$d" 2>&1)" || bad="讀不了併入段：$bad"
-  [ -z "$bad" ] || printf '%s\n' "$bad" | sed 's/^/inbox.md: /'
+  # Stop hook 也叫這支，沒有 python 時只查去處
+  if [ -n "${OPSX_PY:-}" ]; then
+    bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" bad "$d" 2>&1)" || bad="讀不了併入段：$bad"
+    [ -z "$bad" ] || printf '%s\n' "$bad" | sed 's/^/inbox.md: /'
+  fi
   [ -f "$d/tasks.md" ] || grep -q '^outcome: declined' "$d/.openspec.yaml" 2>/dev/null || return 0
   while IFS= read -r id; do
     [ -f "$d/tasks.md" ] && grep -qF -- "$id" "$d/tasks.md" && continue

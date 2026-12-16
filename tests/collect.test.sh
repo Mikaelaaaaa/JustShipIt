@@ -512,7 +512,7 @@ mkcard6 lv
 # 等使用者審的卡：pane 可以收；互動模式的、卡上還有 open gate 的留著
 for s in wa wi wg; do
   mkcard6 "$s"; D="$RP6/o/openspec/changes/$s"; printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
-  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/o/-/merge_requests/61\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n' "$s" > "$D/report.md"
+  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/o/-/merge_requests/61\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' "$s" > "$D/report.md"
 done
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$RP6/o/openspec/changes/wg/gates.md"
 printf '{"o/wa":{"pane":"w1:pa","mode":"autopilot"},"o/wi":{"pane":"w1:pb","mode":"interactive"},"o/wg":{"pane":"w1:pc","mode":"autopilot"},"o/ar":{"pane":"w1:p1","mode":"autopilot","worktree":"%s/.claude/worktrees/ar"},"o/ar2":{"pane":"w1:p8","mode":"autopilot"},"o/sp":{"pane":"w1:p2","mode":"autopilot"},"o/st":{"pane":"w1:p3","mode":"stopped"},"o/cm":{"pane":"w1:p4","mode":"autopilot"},"o/re":{"pane":"w1:p5","mode":"stopped"},"o/lv":{"pane":"w1:p6","mode":"autopilot"}}' "$O" > "$OPSX_STATE_DIR/dispatch.json"
@@ -893,7 +893,7 @@ mr21() { # <slug> <邏輯表那一行，空字串表示沒有這一段> [review 
   printf -- '---\ntype: bug\nsource: me\nfound: 2026-11-17\n---\n\n## 一句話\n\n%s\n' "$1" > "$d/inbox.md"
   printf '## 1\n\n- [x] 1.1 a\n' > "$d/tasks.md"
   printf '# Review · %s · 第 1 輪\n\n## 四桶\n%s\n## MR\nhttps://gitlab.example.com/acmecorp/m/-/merge_requests/21\n' "$1" "${3:-$'### 待修（範圍內）\n### Consider\n### Noted\n'}" > "$d/report.md"
-  [ -z "$2" ] || printf '\n## 邏輯表\n%s\n' "$2" >> "$d/report.md"
+  [ -z "$2" ] || printf '\n## 邏輯表\n%s\n' "$2" >> "$d/report.md"; printf "\n## 給使用者審\n看這支\n" >> "$d/report.md"
   printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' >"$d/logic-map.md"
   [ -n "${NOT_APPROVED:-}" ] || fx_approve "$RM/m" "$1" "${AFTER:-abc1234def}"
   printf '%s' "$d"
@@ -938,6 +938,14 @@ assert_eq "$(mwait oldmap waiting.type)" "可以合併" "邏輯表只產一次�
 # 使用者還沒審過：列在待處理等你審；pr 那一輪還沒停的不列
 assert_eq "$(mwait wait stage) $(mwait wait waiting.type) $(mwait wait waiting.action) $(mwait wait section)" "wait 等你審 approve 待處理" "還沒審過的卡"
 assert_eq "$(mwait waitbusy stage) $(mwait waitbusy waiting) $(mwait waitbusy section)" "wait null 進行中" "pane 還在工作先不列等你審"
+# MR 已被合併或關閉：沒有東西可以審，不列按鈕
+for st in closed merged; do
+  perl -pe "s/\"state\":\"opened\"/\"state\":\"$st\"/" "$FX/mr-21.json" > "$FX/mr-21.$st"; cp "$FX/mr-21.json" "$FX/mr-21.keep"; cp "$FX/mr-21.$st" "$FX/mr-21.json"
+  J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-m.json" OPSX_MR_CACHE_TTL=0 opsx collect --root "$RM" --state "$SM")"
+  assert_eq "$(mwait wait mr.state) $(mwait wait waiting)" "state:$st null" "MR $st 不列等你審"
+  cp "$FX/mr-21.keep" "$FX/mr-21.json"
+done
+J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-m.json" OPSX_MR_CACHE_TTL=0 opsx collect --root "$RM" --state "$SM")"
 # 少一個條件：waiting null、不進待處理（working 是進行中，閒著的是等待中）
 assert_eq "$(mwait working waiting) $(mwait stale waiting) $(mwait failed waiting) $(mwait nosec waiting) $(mwait short waiting)" "null null null null null"
 assert_eq "$(mwait working section) $(mwait stale section) $(mwait failed section) $(mwait nosec section) $(mwait short section)" "進行中 等待中 等待中 等待中 等待中"

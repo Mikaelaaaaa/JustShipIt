@@ -2953,6 +2953,15 @@ for st in '"idle"' '"unknown"' null; do
   wrev "$st" "$(mrj pipeline:failed '"CI 紅"')"; wrev "$st" "$(mrj conflicts '"衝突"')"; wrev "$st" "$(mrj ready null)"
 done
 [ ! -f "$ATT" ] || fail "還沒審過不記叫過的次數：$(cat "$ATT")"
+# 等你審時 MR 被關掉：通知一次，不叫 agent；重開之後再關算新的一次
+closed() { # <state> <stuck JSON> <這輪要通知幾次> <說明>
+  cards '[{"slug":"m","section":"等待中","stage":"wait","dispatch":'"$DN"',"agent_status":"idle","mr":'"$(mrj "$1" "$2")"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(any_stuck) $(count '^agent prompt m ') $(count '^opsx (dispatch|drive)')" "$3 0 0" "$4：$(cat "$OPSX_FAKE_LOG")"
+}
+rm -f "$MEMO"
+closed state:closed '"已關閉"' 1 "等你審的 MR 被關閉要通知"; closed state:closed '"已關閉"' 0 "同一件事只通知一次"
+closed conflicts '"衝突"' 0 "重開後有衝突：還沒審過，不通知"; closed state:closed '"已關閉"' 1 "又關掉：再通知"
 # 用量上限暫停中不交回（R3.2）：pane 沒額度，送了也白送，也不記次數
 rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"
 OPSX_TEST_AGENT_READ="$AR" stk '"idle"' "$(mrj pipeline:failed '"CI 紅"')" "$DN"

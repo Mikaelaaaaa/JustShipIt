@@ -320,6 +320,9 @@ class ServerTest(unittest.TestCase):
         self.req("/api/approve", {"slug": "x", "auto_merge": True, "repo": r}, token=self.token)
         self.req("/api/approve", {"slug": "x", "auto_merge": False, "repo": r}, token=self.token)
         self.assertEqual(self.log.read_text().strip().split("\n"), ["approve x --repo %s --auto-merge" % r, "approve x --repo %s --no-auto-merge" % r])
+        self.req("/api/approve", {"slug": "x", "auto_merge": False, "sha": "abc1234def", "repo": r}, token=self.token)
+        self.assertEqual(self.log.read_text().strip().split("\n")[-1], "approve x --repo %s --sha abc1234def --no-auto-merge" % r)
+        self.assertEqual(self.req("/api/approve", {"slug": "x", "auto_merge": False, "sha": "main", "repo": r}, token=self.token)[0], 400)
         status, _, _ = self.req("/api/approve", {"slug": "x", "repo": r}, token=self.token)
         self.assertEqual(status, 400)
 

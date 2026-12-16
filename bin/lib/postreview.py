@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mergeready
 
-TEST = re.compile(r"(^|/)(tests|__tests__)/|\.(test|spec)\.[^/]+$|(^|/)(test_[^/]+|[^/]+_test|conftest)\.(py|go)$")
+TEST = re.compile(r"(^|/)(tests|__tests__)/|\.(test|spec)\.(sh|py|go|rb|[cm]?[jt]sx?)$|(^|/)(test_[^/]+|[^/]+_test|conftest)\.(py|go)$")
 GENERATED = ("gitlab-generated", "linguist-generated")
 
 
@@ -77,7 +77,10 @@ def main():
     paths = set()
     for line in git("rev-list", "--parents", "%s..HEAD" % judged(approved, report), "^" + remote_main).splitlines():
         commit, *parents = line.split()
-        paths |= {new for status, old, new in changes(commit, parents) if not renumbered(status, old, new)}
+        for status, old, new in changes(commit, parents):
+            if not renumbered(status, old, new):
+                # 改名也看舊路徑：程式檔搬進測試或產生檔的路徑，正式的程式就少了一個檔。複製的來源還在，不算
+                paths |= {new} if status[0] == "C" else {old, new}
     paths = {p for p in paths if not TEST.search(p)} - listed_generated(config)
     if paths:
         paths -= marked_generated(paths)

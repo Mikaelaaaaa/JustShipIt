@@ -25,6 +25,8 @@ assert_not_grep 'Do not run the review yourself' "$OPSX_ROOT/skills/apply/SKILL.
 
 # feature session：babysit 停在等合併時先跑 opsx next，印出指令就接著做（apply-fanout session-dispatch）
 awk '/^\| babysit /{f=1} f' "$CONT" | grep -qF 'opsx next' || fail "continue.md 的 babysit 列之後要寫 feature session 跑 opsx next"
+# 停在等你審也一樣：沒人會再叫這個 pane
+grep -F "A feature session (" "$CONT" | grep -qF "stops at 等你審 after pr, or at \"waiting for merge\" after babysit, run \`opsx next\`" || fail "continue.md 要寫 feature session 停在等你審時也跑 opsx next"
 # feature session 收到 [<slug>] stop：未 commit 的改動先在那張的 branch 做 wip: commit，worktree 乾淨才切 branch，跑 opsx next 接下一張
 stop_line="$(awk '/^\| babysit /{f=1} f' "$CONT" | grep -F '`[<slug>] stop`')"
 [ -n "$stop_line" ] || fail "continue.md 的 feature session 段要寫收到 [<slug>] stop 怎麼做"

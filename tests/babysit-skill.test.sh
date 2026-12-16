@@ -47,6 +47,9 @@ for k in '| it printed nothing | `審後：<sha7> · 沒變` |' 'go on; list eve
 done
 # 問使用者時先收回自動合併；沒開或在 GitHub 不收
 assert_fixed 'when the MR'"'"'s `merge_when_pipeline_succeeds` is true, also write a `needs: run` gate with a `by: coordinator` line whose 建議 is `glab api -X POST projects/:fullpath/merge_requests/<iid>/cancel_merge_when_pipeline_succeeds`; with auto-merge off, or on GitHub, write no such gate.' "$AFTER"
+# 加一行不覆蓋：舊的「已問」還在，取消過的自動合併才不會自己回來。先開 gate 再寫「已問」，斷在中間才不會變成可以合併
+assert_fixed "Add one line under \`## MR\`, below any earlier \`審後：\` line and never over it" "$AFTER"
+assert_fixed "Write the gate first and the \`已問\` line after it" "$AFTER"
 assert_fixed 'Then judge what the push changed, step 8b' "$STEP"
 assert_fixed 'never run pr step 6' "$STEP"
 python3 -I - "$STEP" <<'PY' || fail "步 8 要先推送、再判斷改動、再回覆 thread"

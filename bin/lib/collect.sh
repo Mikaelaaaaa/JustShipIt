@@ -344,7 +344,8 @@ def waiting_of(card, gates, agent_status):
     for g in gates:
         if g.get("status", "").strip() != "open": continue
         return gateowed.gate_waiting(card, g)
-    if card.get("stage") == "wait" and agent_status != "working":
+    # MR 已合併或關閉就沒有東西可以審：合併的由協調者收尾，關閉的由協調者通知
+    if card.get("stage") == "wait" and agent_status != "working" and (card["mr"] or {}).get("state", "").lower() not in ("state:merged", "state:closed"):
         return {"type": "等你審", "action": "approve", "gate_id": None, "needs": None, "options": ["審過了"], "question": "MR 與邏輯表都好了，看完按「審過了」",
                 "recommended": None, "evidence": card["mr"]["url"] if card["mr"] else None, "risk": None,
                 "default_if_unanswered": "MR 留著不動，沒有人會修 CI 或衝突", "confirmed": None, "mode": card["mode"]}

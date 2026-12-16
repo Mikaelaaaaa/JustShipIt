@@ -44,6 +44,18 @@ case "$(orders)" in *技術債*bin/x.sh:3*) ;; *) fail "類型與證據要留在
 agent "$W" --repo "$A" -- 第二個問題; assert_eq "$?" 0 "$(cat "$ERR")"
 assert_grep '^- \[ \] 2.3 第二個問題$' "$C/foo/tasks.md"
 
+# --- 最後一段滿 6 個：開新的一段，接在 R 段前面；再寫一次接在同一段 ---
+foo tasks; perl -0pi -e 's/(  - 測試：t\n)(\n## R1)/$1 . join("", map { "- [ ] 2.$_ b$_\n" } 2..6) . $2/e' "$C/foo/tasks.md"
+agent "$W" --repo "$A" -- 順手看到的問題; assert_eq "$?" 0 "$(cat "$ERR")"; back "最後一段滿 6 個"
+assert_grep '^## 3\. 寫回$' "$C/foo/tasks.md"; assert_grep '^- \[ \] 3.1 順手看到的問題$' "$C/foo/tasks.md"
+assert_eq "$(grep '^## ' "$C/foo/tasks.md" | tail -1)" "## R1. 審查" "R 段留在最後"
+(cd "$A" && opsx check foo) | grep -q '超過 6 個' && fail "寫回之後不該超過一段 6 個"
+agent "$W" --repo "$A" -- 第二個問題; assert_eq "$?" 0 "$(cat "$ERR")"; assert_grep '^- \[ \] 3.2 第二個問題$' "$C/foo/tasks.md"
+# 已經 5 段、最後一段也滿：照樣寫回不弄丟，但要說超過上限
+foo; { for n in 1 2 3 4 5; do printf '## %s. 段\n\n' "$n"; for k in 1 2 3 4 5 6; do printf -- '- [ ] %s.%s x\n' "$n" "$k"; done; printf '\n'; done; } > "$C/foo/tasks.md"
+agent "$W" --repo "$A" -- 順手看到的問題; assert_eq "$?" 0 "$(cat "$ERR")"
+assert_grep '^- \[ \] 6.1 順手看到的問題$' "$C/foo/tasks.md"; assert_grep '超過 5 段' "$ERR"
+
 # --- 沒給 --repo 也認得自己的卡 ---
 foo; agent "$W" -- 順手看到的問題; assert_eq "$?" 0 "$(cat "$ERR")"; back "沒給 --repo"
 assert_no_file "$OPSX_STATE_DIR/unfiled/bar.md"

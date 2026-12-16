@@ -28,7 +28,7 @@ printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def"
 git -C "$R" branch feat/retry-backoff/mikaela; OK_SHA="$(git -C "$R" rev-parse HEAD)"
 MR_URL=https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431
 mr_report() { # [審過與審後兩行，預設審過了]：有 MR 與邏輯表的 report.md，印到 stdout
-  printf '# report\n\n## MR\n%s\n%b\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · 9f8e7d6\n' "$MR_URL" "${1-審過：$OK_SHA 2026-11-05T15:00:00+08:00\n審後：abc1234def · 沒變\n}"
+  printf '# report\n\n## MR\n%s\n%b\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · 9f8e7d6\n\n## 給使用者審\n看這支\n' "$MR_URL" "${1-審過：$OK_SHA 2026-11-05T15:00:00+08:00\n審後：abc1234def · 沒變\n}"
 }
 
 # 假 agent：收到 /apply → 勾完 tasks + tests green；/review → report.md；/pr → report 加 MR URL；/babysit → 把 pipeline 修綠、threads 清掉

@@ -47,6 +47,8 @@ write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> [<附
   if [ -f "$d/tasks.md" ]; then
     tid="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cardtasks.py" add "$d" "$text")" || die "new: inbox.md 已寫，但 task 加不進 $d/tasks.md（上面是原因），請手動加一個沒勾的 task：$text"
   fi
+  # 超過上限也照樣寫回，內容不能丟；讓 agent 現在就知道要移段，不等到下次 opsx check
+  ! created_after "$d" "$SIZE_SINCE" || check_size "$d" | sed "s/^/opsx: new: /" >&2
   log_row "$d" 系統 已決定 "寫回本卡：$text" "${tid:+task $tid}"
   printf 'opsx: new: 寫回自己的卡 %s%s，沒有開新卡；在本卡範圍外的才開新卡，重跑並帶 --standalone "<為什麼在本卡範圍外>"\n' "$(basename "$d")" "${tid:+（task ${tid}）}" >&2
   printf '%s\n' "$(basename "$d")"

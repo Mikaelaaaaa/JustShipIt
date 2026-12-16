@@ -23,7 +23,7 @@ PD="${OPSX_STATE_DIR}-protected"
 cd "$R"
 
 report() { # [## MR 網址後面的行] [邏輯表行]
-  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/7 · auto-merge: no\n%b\n## 邏輯表\n%s\n' "${1:-}" "${2:-openspec/changes/x/logic-map.md · abc1234}" > "$C/report.md"
+  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/7 · auto-merge: no\n%b\n## 邏輯表\n%s\n\n## 給使用者審\n看這支\n' "${1:-}" "${2:-openspec/changes/x/logic-map.md · abc1234}" > "$C/report.md"
 }
 mr() { printf '{"state":"%s","draft":false,"has_conflicts":false,"sha":%s,"head_pipeline":{"status":"running"},"unresolved_discussions_count":0}' "${1:-opened}" "${2-\"$SHA\"}" > "$OPSX_TEST_GLAB_JSON"; }
 agents() { printf '{"id":"cli:agent:list","result":{"agents":[%s],"type":"agent_list"}}' "${1:-}" > "$OPSX_TEST_HERDR_AGENTS"; }
@@ -66,7 +66,7 @@ assert_not_grep '^agent \(start\|prompt\)' "$OPSX_FAKE_LOG"
 # --- 不該核准時拒絕（Scenario Outline） ---
 refused() { # <訊息> <說明> [在哪個目錄跑] [OPSX_CARD]
   cp "$C/report.md" "$FX/report.before"
-  out="$(cd "${3:-$R}" && OPSX_CARD="${4:-}" opsx approve x --repo "$R" 2>&1)" && fail "$2 要拒絕：$out"
+  out="$(cd "${3:-$R}" && OPSX_CARD="${4:-}" opsx approve x --repo "$R" ${5:-} 2>&1)" && fail "$2 要拒絕：$out"
   case "$out" in *"$1"*) ;; *) fail "$2 的訊息要含「$1」：$out" ;; esac
   cmp -s "$C/report.md" "$FX/report.before" || fail "$2：report.md 不該變"
   assert_not_grep '^agent \(start\|prompt\)' "$OPSX_FAKE_LOG"
@@ -81,6 +81,11 @@ reset; mr merged; refused 已合併 "MR 已經合併"
 reset; mr opened null; refused 查不到 "forge 沒回 MR head"
 reset; mr opened '"0123456789012345678901234567890123456789"'; refused 查不到 "本機沒有那個 commit"
 reset; mr closed; refused 已關閉 "MR 已關閉"
+reset; perl -0pi -e "s{\n## 給使用者審\n.*}{}s" "$C/report.md"; refused 給使用者審 "給使用者審的訊息還沒寫"
+reset; refused 又推了新的版本 "使用者看的不是現在的版本" "$R" "" "--sha 1234567"
+reset; refused "--sha" "--sha 不是 commit" "$R" "" "--sha main"
+reset; out="$(opsx approve x --sha "${SHA:0:7}" 2>&1)"; assert_eq "$?" 0 "看的就是現在的版本: $out"
+git -C "$R" worktree remove --force "$R/.claude/worktrees/x"
 
 # --- 自動合併：說要才設（Scenario Outline）。--show 印現在的核准 ---
 auto() { opsx approve x --show 2>&1 | sed -n 's/^自動合併：//p'; }
@@ -91,6 +96,12 @@ assert_eq "$(auto)" 要
 # 行為變了（審後 已問）就不算授權，重新核准時沒說要就是不要
 printf '%s\n' "$(sed "s/^審過：.*/&\n審後：9f8e7d6 · 已問/" "$C/report.md")" > "$C/report.md"
 assert_eq "$(auto)" 不要 "行為變了取消自動合併"
+# 之後又推、行為沒變或照裁示：取消過的不會自己回來
+cp "$C/report.md" "$FX/asked.md"
+for word in 沒變 照裁示; do
+  perl -pe "s{^(審後：9f8e7d6 · 已問)\$}{\$1\n審後：8e7d6c5 · $word}" "$FX/asked.md" > "$C/report.md"; assert_grep "^審後：8e7d6c5 · $word" "$C/report.md"
+  assert_eq "$(auto)" 不要 "已問之後 $word"
+done
 opsx approve x >/dev/null 2>&1 || fail "重新核准"
 assert_eq "$(auto)" 不要 "重新核准沒說要就是不要"
 live; opsx approve x --no-auto-merge >/dev/null 2>&1 || fail "--no-auto-merge"; assert_eq "$(auto)" 不要
@@ -101,7 +112,7 @@ live; mkdir -p "$PD"; chmod 500 "$PD"; cp "$C/report.md" "$FX/report.before"
 opsx approve x --auto-merge >/dev/null 2>&1 && fail "受保護位置唯讀要非零退出"
 chmod 700 "$PD"; cmp -s "$C/report.md" "$FX/report.before" || fail "沒記到授權就不寫審過"
 # GitHub 不設自動合併，照樣核准
-live; printf '# report\n\n## MR\nhttps://github.com/acme/x/pull/7\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n' > "$C/report.md"
+live; printf '# report\n\n## MR\nhttps://github.com/acme/x/pull/7\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$C/report.md"
 use_fakes gh; export OPSX_TEST_GH_JSON="$FX/gh.json"
 printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","headRefOid":"%s","statusCheckRollup":[]}' "$SHA" > "$OPSX_TEST_GH_JSON"
 out="$(opsx approve x --auto-merge 2>&1)"; assert_eq "$?" 0 "GitHub: $out"

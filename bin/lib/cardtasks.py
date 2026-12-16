@@ -15,7 +15,8 @@ import safefile  # noqa: E402
 
 HEAD = re.compile(r"^## ")
 NUMBERED = re.compile(r"^## (\d+)\.")
-TASK = re.compile(r"^(- \[[ xX]\]) (?:(R?\d+(?:\.\d+)*)\s+)?(.*)$")
+TASK = re.compile(r"^(- \[[ xX]\]) (?:(R?\d+(?:\.\d+)+)\s+)?(.*)$")   # 編號一定有點：「2024 年…」是內文
+SECTION_MAX = 6   # check.sh 的 check_size 同一個數
 
 
 def spans(lines: list) -> list:
@@ -38,6 +39,10 @@ def with_task(text: str, task: str) -> tuple:
     if not got:
         return text.rstrip("\n") + ("\n\n" if text.strip() else "") + "## 1. 寫回\n\n- [ ] 1.1 %s\n" % task, "1.1"
     n, a, b = got[-1]
+    if sum(1 for x in lines[a:b] if TASK.match(x)) >= SECTION_MAX:
+        n = max(x[0] for x in got) + 1
+        lines[b:b] = ["", "## %d. 寫回" % n, "", "- [ ] %d.1 %s" % (n, task)]
+        return "\n".join(lines), "%d.1" % n
     used = [int(m.group(1)) for m in (re.match(r"^- \[[ xX]\] %d\.(\d+)\b" % n, x) for x in lines[a:b]) if m]
     tid = "%d.%d" % (n, max(used or [0]) + 1)
     lines[b:b] = ([""] if b == a + 1 else []) + ["- [ ] %s %s" % (tid, task)]
@@ -65,6 +70,40 @@ def with_section(text: str, source: str, title: str, mid: str) -> str:
     at = got[-1][2] if got else len(text.rstrip("\n").split("\n"))
     lines[at:at] = ["", "## %d. %s" % (n, title), ""] + body
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def without(text: str, mid: str, ids: set) -> str:
+    """拿掉屬於併入項目 mid 的 task 與它底下縮排的行，拿空的編號段連標題一起拿掉。已經勾掉的丟 ValueError。
+    句尾連著幾個（id）時，第一個是卡上併入項目的才是主人：y 帶著 z 併進來，z 的 task 句尾是（z）（y）。"""
+    def owner(task: str) -> str:
+        tail = re.search(r"(?:（[^（）]*）)+$", task.rstrip())
+        return next((x for x in re.findall(r"（([^（）]*)）", tail.group(0)) if x in ids), "") if tail else ""
+    out, done, mine, hit = [], [], False, set()
+    lines = text.split("\n")
+    heads = {a: n for n, a, _ in spans(lines)}
+    section = None
+    for i, x in enumerate(lines):
+        m = TASK.match(x)
+        if HEAD.match(x):
+            section, mine = heads.get(i), False
+        elif m:
+            mine = owner(m.group(3)) == mid
+            if mine:
+                hit.add(section)
+                if m.group(1) != "- [ ]":
+                    done.append(x[len("- [x] "):])
+        elif x.strip() and x[:1] not in (" ", "\t"):
+            mine = False
+        if not mine or not x.strip():
+            out.append(x)
+    if done:
+        raise ValueError("%s 的 task 已經做了，不拆：%s" % (mid, "；".join(done)))
+    for n, a, b in reversed(spans(out)):
+        if n in hit and not any(x.strip() for x in out[a + 1:b]):
+            del out[a:b]
+            while a < len(out) and not out[a].strip() and a and not out[a - 1].strip():
+                del out[a]
+    return "\n".join(out)
 
 
 def add(card_dir: str, task: str) -> str:

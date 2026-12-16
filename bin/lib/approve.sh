@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# opsx approve <slug> [--repo <top>] [--auto-merge|--no-auto-merge]：使用者審過這支 MR。
+# opsx approve <slug> [--repo <top>] [--sha <使用者看的版本>] [--auto-merge|--no-auto-merge]：使用者審過這支 MR。
+# --sha 是使用者看的那個版本（看板畫面上的、或訊息寫的）：MR 之後又推了就拒絕，不把沒看過的版本當成審過。
 # report.md 的 ## MR 段寫 `審過：<MR head sha> <時間>`，記要不要自動合併，然後讓卡從下一站繼續。--show 只印現在的核准，不寫。
 # 看板「審過了」按鈕與協調者轉達都走這裡；派出去的卡的 agent 不能替使用者核准。specs/user-review-stage。
 
@@ -9,10 +10,11 @@ source "$OPSX_ROOT/bin/lib/mr.sh"
 source "$OPSX_ROOT/bin/lib/route.sh"
 
 opsx_approve() {
-  local slug="" top="" auto="" show=""
+  local slug="" top="" auto="" show="" seen=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) [ $# -ge 2 ] || die "approve: --repo 要接路徑"; top="$2"; shift 2 ;;
+      --sha) [ $# -ge 2 ] || die "approve: --sha 要接 commit"; seen="$2"; shift 2 ;;
       --auto-merge) auto=yes; shift ;;
       --no-auto-merge) auto=no; shift ;;
       --show) show=1; shift ;;
@@ -20,7 +22,8 @@ opsx_approve() {
       *) [ -z "$slug" ] && slug="$1" || die "approve: 多餘的參數 $1"; shift ;;
     esac
   done
-  [ -n "$slug" ] || die "approve: 用法 opsx approve <slug> [--repo <top>] [--auto-merge|--no-auto-merge] [--show]"
+  [ -n "$slug" ] || die "approve: 用法 opsx approve <slug> [--repo <top>] [--sha <commit>] [--auto-merge|--no-auto-merge] [--show]"
+  [ -z "$seen" ] || [[ $seen =~ ^[0-9a-f]{7,40}$ ]] || die "approve: --sha 要是 7 到 40 碼的 commit，拿到：$seen"
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "approve: 不在 git repo 裡，或給 --repo"
   top="$(cd "$top" && pwd -P)"
@@ -32,6 +35,7 @@ opsx_approve() {
   refuse_if_handed "$repo" "$slug" approve
   st_mr_in_report "$d" || die "approve: $slug 的 report.md 沒有 MR 連結，還沒到使用者審"
   st_map_ready "$d" "$slug" || die "approve: $slug 的邏輯表還沒產好（report.md 的 ## 邏輯表），產好再審"
+  st_handed_over "$d" || die "approve: $slug 的 report.md 還沒有 ## 給使用者審，pr 還沒做完，寫好再審"
 
   local url mr row state sha err; url="$(st_mr_url "$d")"
   mr="$(OPSX_MR_CACHE_TTL=0 mr_json "$d")"
@@ -42,6 +46,7 @@ opsx_approve() {
     state:closed|state:CLOSED) die "approve: $url 已關閉，不核准" ;;
   esac
   [ -n "$sha" ] || die "approve: 查不到 $url 的 head commit（${err:-forge 沒回}），綁不到版本，不核准"
+  [ -z "$seen" ] || [[ $sha == "$seen"* ]] || die "approve: 你看的是 ${seen}，$url 又推了新的版本 ${sha:0:7}，看過新的再核准"
   if ! st_sha_on_card "$top" "$slug" "$sha"; then
     git -C "$top" fetch -q "$(primary_remote "$top")" >/dev/null 2>&1 || true
     st_sha_on_card "$top" "$slug" "$sha" || die "approve: 本機查不到 ${sha}（MR 的 head）在 $slug 的分支上，先 git fetch 再核准"

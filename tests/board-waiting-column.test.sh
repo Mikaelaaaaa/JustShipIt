@@ -66,6 +66,14 @@ assert.strictEqual(lab.split('data-auto="1"').length - 1, 1, '只有一顆帶自
 assert.ok(!lab.includes('data-act="merge"') && !lab.includes('data-act="stop"'), '還沒審過不給合併、不給停止：' + lab);
 assert.ok(!review('https://github.com/a/b/pull/7').includes('data-auto'), 'GitHub 不給自動合併');
 assert.ok(body('askBox').includes("w.type==='等你審'"), '細節頁也要有審過了');
+// 核准綁使用者畫面上的那個版本；讀不到版本就不帶
+const posted = [];
+const approve = new Function('act', 'api', 'repoTop', body('approve') + ';return approve;')((cmd, run) => { posted.push(cmd); run(); }, {post: (name, b) => posted.push(b)}, () => '/r');
+approve({slug: 'm', mr: {head_sha: 'abc1234def'}}, false);
+assert.ok(posted[0].includes('--sha abc1234def'), '畫面顯示的指令要有版本：' + posted[0]);
+assert.strictEqual(posted[1].sha, 'abc1234def', '送出的版本');
+approve({slug: 'm', mr: {head_sha: null}}, true);
+assert.ok(!posted[2].includes('--sha') && !posted[3].sha, '沒有版本不帶');
 assert.ok(/ORPHAN_WHY=\{[^}]*'waiting-approval'/.test(html), '孤兒 pane 的原因要有等你審');
 
 // 待指派列：已派出的卡給開啟 pane、不給指派；沒派出的照舊給指派

@@ -88,6 +88,28 @@ opsx split-out --repo "$A" x old > "$OUT" 2>&1 || fail "拆 old：$(cat "$OUT")"
 diff -B "$C/x/inbox.md" "$FX/x.md" > "$OUT" || fail "全部拆完 x 要回到併入前：$(cat "$OUT")"
 diff -B "$C/y-2/inbox.md" "$FX/y.md" > "$OUT" || fail "y 拆回後是自己原本的內容：$(cat "$OUT")"
 
+# ========== 拆回去時，併進來的 task 一起拿掉 ==========
+two() { # x 有 2 段與 R 段，y 併了 z 之後再併進 x；y 的 task 底下有縮排的行，其中一個以數字開頭
+  reset; card x; card y; card z; tasks x 2 1; tasks y 1; tasks z 2
+  printf '## R1. review 退回\n\n- [ ] R1.1 退回的\n' >> "$C/x/tasks.md"; printf -- '- [ ] 2024 年改版要做\n' >> "$C/y/tasks.md"
+  cp "$C/x/tasks.md" "$FX/x.tasks"
+  mc z --into y; assert_eq "$?" 0 "$(cat "$OUT")"; mc y --into x; assert_eq "$?" 0 "$(cat "$OUT")"
+}
+two; assert_grep '2024 年改版要做（y）$' "$C/x/tasks.md"
+opsx split-out --repo "$A" x y > "$OUT" 2>&1 || fail "拆 y：$(cat "$OUT")"
+assert_not_grep 'y 做\|2024 年' "$C/x/tasks.md"; assert_eq "$(grep -c 'z 做' "$C/x/tasks.md")" 2 "z 還併在 x，它的 task 留著：$(cat "$C/x/tasks.md")"
+opsx split-out --repo "$A" x z > "$OUT" 2>&1 || fail "拆 z：$(cat "$OUT")"
+diff -B "$C/x/tasks.md" "$FX/x.tasks" > "$OUT" || fail "全部拆完 tasks.md 要回到併入前：$(cat "$OUT")"
+# 做過的不拆：兩張卡都不變，沒有新卡
+two; perl -pi -e 's/^- \[ \] (.*y 做.*)/- [x] $1/' "$C/x/tasks.md"; before="$(snap)"
+opsx split-out --repo "$A" x y > "$OUT" 2>&1 && fail "有做完的 task 要拒絕"
+assert_grep 'y 做' "$OUT"; assert_eq "$(snap)" "$before" "拒絕時什麼都不改"
+# agent 自己寫的 task 句尾帶 id，也跟著拆走；id 寫在句子中間的是別的事，留著
+reset; card x; card y; mc y --into x; assert_eq "$?" 0 "$(cat "$OUT")"
+printf '## 1. 做\n\n- [ ] 1.1 修那個（y）\n  - 驗收：R\n- [ ] 1.2 跟 y 無關\n' > "$C/x/tasks.md"
+opsx split-out --repo "$A" x y > "$OUT" 2>&1 || fail "$(cat "$OUT")"
+assert_not_grep '修那個\|驗收：R' "$C/x/tasks.md"; assert_grep '1.2 跟 y 無關' "$C/x/tasks.md"
+
 # ========== 中途失敗再跑一次會接著做完 ==========
 mkdir -p "$FX/badspec"; printf '#!/usr/bin/env bash\necho "openspec 壞了" >&2\nexit 1\n' > "$FX/badspec/openspec"; chmod +x "$FX/badspec/openspec"
 wp() { # wp <z 的 depends-on> [x 的 depends-on]

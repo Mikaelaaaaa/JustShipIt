@@ -70,7 +70,7 @@ assert_eq "$(stage "$R" c)" apply "退回的 task 沒做完"
 R="$(fixture hasmr)"; workplan "$R" c "mr: none"; git -C "$R" branch -q feat/c/mikaela HEAD
 printf '# report\n\n## MR\nhttps://gitlab.example.com/g/p/-/merge_requests/9\n' > "$R/openspec/changes/c/report.md"
 assert_eq "$(stage "$R" c)" pr "已開 MR，表還沒產"
-printf '\n## 邏輯表\nopenspec/changes/c/logic-map.md · abcdef1\n' >> "$R/openspec/changes/c/report.md"
+printf '\n## 邏輯表\nopenspec/changes/c/logic-map.md · abcdef1\n\n## 給使用者審\n看這支\n' >> "$R/openspec/changes/c/report.md"
 assert_eq "$(stage "$R" c)" wait "已開 MR，表產好等使用者審"
 
 # 判不成時 pr 行附原因：驗收 openspec/changes/agent-20261116-1640/specs/no-mr-archive/spec.md「標了不開 MR 但判不成時 pr 行附原因」

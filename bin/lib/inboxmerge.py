@@ -27,6 +27,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cardtasks  # noqa: E402
 import priority  # noqa: E402
 import safefile  # noqa: E402
 
@@ -398,13 +399,21 @@ def reverted(cur: str, slug: str, mid: str, repo: str, inbox: str) -> str:
 
 def split_out(card_dir: str, mid: str, top: str) -> None:
     """同一個卡鎖內讀併入段、算好撤回 merge-card 改動並刪段後的目標全文、建新殼、一次寫回目標。
-    段或 - carried: 格式不對、算好的目標全文不合格（facts 讀不懂）時在建殼前就失敗。新殼建好就先印它的 slug：之後寫回失敗時 split-out.sh 要告訴人哪張殼已建。"""
+    目標 tasks.md 裡這個項目的 task 一起拿掉，不然兩張卡會做同一件事。
+    段或 - carried: 格式不對、算好的目標全文不合格（facts 讀不懂）、有 task 做過了時在建殼前就失敗。新殼建好就先印它的 slug：之後寫回失敗時 split-out.sh 要告訴人哪張殼已建。"""
     common = os.path.join(os.path.dirname(os.path.abspath(__file__)), "common.sh")
     with safefile.CardLock(card_dir):
         shell = _card_unlocked(card_dir, mid)
         slug, inbox = os.path.basename(card_dir), os.path.join(card_dir, "inbox.md")
         with open(inbox, encoding="utf-8", newline="") as f:
-            after = reverted(f.read(), slug, mid, os.path.basename(top), inbox)
+            before = f.read()
+        after = reverted(before, slug, mid, os.path.basename(top), inbox)
+        tasks, left = os.path.join(card_dir, "tasks.md"), None
+        if os.path.isfile(tasks):
+            with open(tasks, encoding="utf-8", newline="") as f:
+                old = f.read()
+            left = cardtasks.without(old, mid, merged_ids(before))
+            left = left if left != old else None
         try:
             facts(slug, after)
         except ValueError as e:
@@ -418,6 +427,8 @@ def split_out(card_dir: str, mid: str, top: str) -> None:
         if p.returncode != 0:
             raise ValueError("建殼失敗：new_shell 退出 %d（上面是原因）" % p.returncode)
         print(p.stdout.strip(), flush=True)
+        if left is not None:
+            safefile.write_atomic(tasks, left)
         safefile.write_atomic(inbox, after)
 
 

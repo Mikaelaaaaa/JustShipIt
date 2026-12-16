@@ -55,7 +55,7 @@ printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"20
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：review · eval-core' || fail "router: review: $(reason "$out")"
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：pr · eval-core' || fail "router: pr: $(reason "$out")"
-printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n' > "$C/report.md"
+printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：wait · eval-core · bug-fix · 等你審' || fail "router: 表產好、沒審過 → 等你審: $(reason "$out")"
 printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n審過：%s 2026-12-16T12:00:00+08:00\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n' "$(git -C "$R" rev-parse HEAD)" > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：babysit · eval-core' || fail "router: 審過 → babysit: $(reason "$out")"
@@ -1172,7 +1172,7 @@ sg() { [ -n "${KEEP:-}" ] || rm -rf "$STOP_STATE"; printf '{"cwd":"%s","stop_hoo
 EVAL_MAP='openspec/changes/eval-core/logic-map.md · abc1234'
 EVAL_MR='https://gitlab.example.com/a/b/-/merge_requests/212'
 mr_report() { # <MR 網址> <邏輯表那一行> [## MR 底下的其他行…]
-  { printf '# report\n\n## MR\n%s · opened 2026-11-10 · auto-merge: no\n' "$1"; [ $# -lt 3 ] || printf '%s\n' "${@:3}"; printf '\n## 邏輯表\n%s\n' "$2"; } > "$C/report.md"
+  { printf '# report\n\n## MR\n%s · opened 2026-11-10 · auto-merge: no\n' "$1"; [ $# -lt 3 ] || printf '%s\n' "${@:3}"; printf '\n## 邏輯表\n%s\n\n## 給使用者審\n看這支\n' "$2"; } > "$C/report.md"
 }
 approved_line() { printf '審過：%s 2026-12-16T12:00:00+08:00' "$(git -C "$R" rev-parse HEAD)"; }
 # 使用者審過、還沒跑 babysit；MR head 是 abc1234def，所以另有一行審後
