@@ -370,6 +370,10 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual([r["card"]["slug"] for r in rows if r["kind"] == "card"], ["ka", "kb", "kt"])
         self.assertEqual(tm.top_line(WDATA, None), " opsx  待處理 2  範圍 全部")
 
+    def test_top_line_counts_working_cards_that_need_you(self):
+        cards = [{"section": "待處理", "needs_you": True}, {"section": "進行中", "needs_you": True}, {"section": "進行中", "needs_you": False}]
+        self.assertEqual(tm.top_line({"cards": cards}, None), " opsx  待處理 1（進行中另有 1 張等你回）  範圍 全部")
+
     def test_vanished_workspace_falls_back_to_all(self):
         gone = dict(WDATA, scopes=[{"workspace": "w2", "repos": ["a"]}])
         self.assertIsNone(tm.keep_scope(gone, "w1"))

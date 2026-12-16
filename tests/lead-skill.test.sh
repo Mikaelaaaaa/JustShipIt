@@ -366,6 +366,26 @@ case "$D2" in *'on a card that is not interactive; an approval gate, and every g
 # 規則答的範圍跟協調者代答一樣：協調者不答的那幾類，規則也不答（D37）
 case "$D2" in *'Nor do the rules answer a gate `opsx coordinate` leaves open: one that needs your hands, a merge, has no recommendation, is a stuck gate, deploys, changes CI, touches secrets, spends money or speaks outside the team'*) ;; *) fail "職責 2 要寫規則不答協調者也不答的題（含沒有建議、卡住類）" ;; esac
 case "$D2" in *'The rules answer only a decision gate that has options and a recommendation, on a card that is not interactive'*) ;; *) fail "職責 2 要寫規則只答有選項、有建議的 decision 題（D42）" ;; esac
+# 職責 2 要先讀使用者裁示（正例）、不照被覆蓋的舊裁示答（反例）：放在職責 2 最後（gate-attach-user-rulings D9、D10）
+LAST2="${D2##*How to ask: see \`## 怎麼問 gate\`.}"
+for k in 'decisions.tsv' '使用者裁示' '依使用者裁示：<裁示原文>（decisions.tsv <時間>）' 'without `--by`' \
+  'When a later user ruling on the same point exists, follow the later one, not the earlier'; do
+  case "$LAST2" in *"$k"*) ;; *) fail "職責 2 最後一句缺 [$k]：$LAST2" ;; esac
+done
+# 既定規則與卡上的裁示矛盾時照日期較晚的（dispatch-sandbox-error-hint D14）
+case "$LAST2" in *'When a rule in `openspec/rules.md` and a user ruling on this card contradict each other, follow the one with the later date: a rule carries its date in the parentheses at the end of its line, a ruling in the time column of decisions.tsv.'*) ;; *) fail "職責 2 要寫規則與裁示矛盾時照較晚的：$LAST2" ;; esac
+# 只有誰欄是「你」的列是使用者裁示，協調者自稱轉述的列不算（gate-attach-user-rulings D15）
+case "$LAST2" in *'coordinator rows starting 「使用者」'*) fail "職責 2 不該再把協調者寫的「使用者…」列當裁示" ;; esac
+case "$LAST2" in *'a row whose who column is coordinator or 協調者 is not the user'"'"'s words, even when its text starts 「使用者」'*) ;; *) fail "職責 2 要寫協調者列不是使用者原話：$LAST2" ;; esac
+# 照裁示答與規則答一樣只答交來的 decision 題，授權題與互動卡照舊給使用者（gate-attach-user-rulings D13）
+case "$LAST2" in *'A ruling answers only the gates a rule may answer: a decision gate with options and a recommendation that `opsx coordinate` handed you, on a card that is not interactive; an approval gate and every gate of an interactive card still go to the user.'*) ;; *) fail "職責 2 最後要寫照裁示答的範圍：$LAST2" ;; esac
+# 多列 gate 照裁示答的每列寫法（gate-attach-user-rulings D14）
+case "$LAST2" in *'On a gate with numbered rows, write each row you answer by a ruling as 「<列號><選項>（依使用者裁示：<裁示原文>（decisions.tsv <時間>））」.'*) ;; *) fail "職責 2 要寫多列 gate 照裁示答的寫法：$LAST2" ;; esac
+# 多列 gate 只要有一列是協調者自己判斷就帶 --by coordinator；代跑題的答案不是裁示（gate-attach-user-rulings R4.3）
+case "$LAST2" in *'When you judged even one row yourself, answer the whole gate with `opsx answer --by coordinator` as 「協調者判斷：…依據：…」 and write the rows a ruling or a rule answers inside it; leave `--by` out only when every row is answered by a ruling or a rule.'*) ;; *) fail "職責 2 要寫混合的多列 gate 帶 --by coordinator：$LAST2" ;; esac
+case "$LAST2" in *'rows `你 已決定` that are not a 代跑結果, do not answer a gate with `needs: run` or `by: coordinator`, and do not cite a ruling or a rule'*) ;; *) fail "職責 2 要排除答代跑題的列：$LAST2" ;; esac
+# 「只用 --by coordinator 答」點名兩個不帶 --by 的例外，不跟最後一句矛盾（gate-attach-user-rulings D10）
+case "$D2" in *'the 代決 list finds your answers by the who column that flag writes. The two exceptions are answers that are the user'"'"'s, not your judgment: 「依使用者既定規則：」 and 「依使用者裁示：」 use `opsx answer` without `--by`.'*) ;; *) fail "職責 2 只用 --by coordinator 那句要點名兩個例外" ;; esac
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
@@ -394,4 +414,13 @@ grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四
 # 協調者判斷並回互動卡在 pane 問的 AskUserQuestion（純產品偏好除外）；補依據時記一列帶依據的紀錄（coordinate-no-auto-answer design D22、D23）
 duty 2 | grep -qF 'Judge and answer an AskUserQuestion a card'"'"'s pane asks, on an interactive card as well, the same way as a handed gate; only a pure product preference goes to the user.' || fail "職責 2 要寫協調者判斷並回 pane 的 AskUserQuestion"
 duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordinator 已決定 "補依據 <gate id> <題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>`' || fail "職責 2 補依據後要記一列帶依據的紀錄"
+# coordinator-no-idle-stop D3、D11：職責 2 寫明歸協調者的 gate 開著時 Stop 會被擋、怎麼清掉；職責 19 不變
+duty 2 | grep -qF 'While a gate that is yours stays open (a judge gate, or a `by: coordinator` run on a dispatched card), the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
+duty 2 | grep -qF 'Answering it, running it, adding `by: user` to it or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
+duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡要留著"
+# 區塊 ① 看 needs_you、不看欄位：pane 還在跑的卡有要你回的題也要列（board-working-count-live gate notify-working-gate）
+case "$BOARD" in *'Block ① covers every card whose `needs_you` is true, whatever its column: a card in 進行中 can hold a gate the user has to answer while its pane keeps working.'*) ;; *) fail "讀看板要寫區塊 ① 看 needs_you、不看欄位" ;; esac
+
+# coordinator-no-idle-stop D4：回報的數字與結論附證據來源
+grep -qF 'Every number and every conclusion in a report names the command or file it came from, next to it.' "$F" || fail "Report format 要寫數字與結論附證據來源"
 echo ok

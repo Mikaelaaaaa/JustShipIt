@@ -22,7 +22,7 @@ cards() {
   python3 -I - "$R" "$1" "${2:-[]}" "${3:-[]}" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top, given, errors, orphans = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3]), json.loads(sys.argv[4])
-base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False,
+base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "needs_you": False, "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None, "last_moved_at": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % (top, c["slug"])} for c in given]
@@ -41,7 +41,7 @@ round() {
   bash "$OPSX_ROOT/bin/opsx" coordinate "$@" > "$FX/out" 2>&1
 }
 # 待處理變化的桌面通知只在 coordinate-todo-notify 驗：卡進出待處理的測試數事件通知時不算它
-count() { grep -vE '^notification show (待處理 [0-9]+ 張|待處理清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
+count() { grep -vE '^notification show (等你 [0-9]+ 張卡|等你的題清空) ' "$OPSX_FAKE_LOG" | grep -cE -- "$1" || true; }
 memo_get() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get(sys.argv[3], ""))' "$MEMO" "$1" "$2"; }
 ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now().astimezone()-datetime.timedelta(minutes=int(sys.argv[1]))).isoformat(timespec="seconds"))' "$1"; }
 # 預設的卡 drive 已自己收工：連跑幾輪的案例不會混進補 drive 的動作與通知。補 drive 的案例用 DN
@@ -458,7 +458,109 @@ cards "[$(merged g "$(ago 10)" "$D" '"idle"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "agent 還在不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '⏳' "$LOG" | grep -q g || fail "要記 ⏳：$(cat "$LOG")"
-assert_eq "$(wp_status g)" pending "agent 還在不動 workplan"
+assert_grep "^opsx late g --repo $R --open-gate\$" "$OPSX_FAKE_LOG"
+assert_eq "$(wp_status g)" merged "合併還在寬限內就標 workplan：PR merged"
+assert_eq "$(wp_change g)" done "合併還在寬限內就標 workplan：change done"
+
+# --- 已合併的卡每輪標 workplan：已標過不再寫（不跑 opsx late、不重寫檔、不記 log）---
+cp "$R/openspec/workplan.yaml" "$FX/wp-marked"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx late g ')" 0 "已標過不跑 opsx late：$(cat "$OPSX_FAKE_LOG")"
+cmp -s "$FX/wp-marked" "$R/openspec/workplan.yaml" || fail "已標過 workplan 內容不變"
+grep -q 'ok   workplan' "$LOG" && fail "已標過不記 workplan 的 ok 行：$(cat "$LOG")"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 已合併的卡每輪標 workplan：opsx late 退出 1 或 2 不標，也不送 archive（這輪剛開的 late gate 不在 collect 的 open_gates 裡）---
+printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
+rm -f "$MEMO"
+OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_status g)" pending "late 退出 1 不標 workplan"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "late 退出 1 不送 archive：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _archive_sent demo/g)" "" "late 退出 1 不記送過 archive"
+grep '??' "$LOG" | grep -q g || fail "late 退出 1 要記 ??：$(cat "$LOG")"
+rm -f "$MEMO"
+OPSX_TEST_LATE_RC=2 OPSX_TEST_LATE_OUT="" OPSX_TEST_LATE_ERR="opsx late: 查不出來" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_status g)" pending "late 退出 2 不標 workplan"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "late 退出 2 不送 archive：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q g || fail "late 退出 2 要記 ??：$(cat "$LOG")"
+rm -f "$MEMO"
+
+# --- 已合併的卡每輪標 workplan：--dry 不改檔 ---
+round --dry || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_status g)" pending "dry 不改 workplan"
+cat "$LOG" "$FX/out" | grep -q 'DRY workplan' || fail "dry 要記 DRY workplan：$(cat "$LOG" "$FX/out")"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 寬限內送 archive：agent idle 或 done、沒有 open gate、autopilot，送一次 /opsx-workflow:archive，記 memo，不收尾 ---
+archives() { count '^agent prompt g /opsx-workflow:archive g$'; }
+DISP_AUTO='{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}'
+for st in idle done; do
+  printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"; M10="$(ago 10)"
+  cards "[$(merged g "$M10" "$D" "\"$st\"")]"
+  round || fail "$st rc: $(cat "$FX/out")"
+  assert_eq "$(archives)" 1 "$st 要送一次 archive：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(memo_get _archive_sent demo/g)" "$M10" "$st 送過要記 memo 的 merged_at"
+  assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "$st 送 archive 不是收尾：$(cat "$OPSX_FAKE_LOG")"
+  grep '⏳' "$LOG" | grep -q demo/g || fail "$st 送完照舊記 ⏳：$(cat "$LOG")"
+  # 同一張卡只送一次
+  round || fail "$st 第二輪 rc: $(cat "$FX/out")"
+  assert_eq "$(archives)" 0 "$st 第二輪不再送：$(cat "$OPSX_FAKE_LOG")"
+done
+# 卡不在已合併清單了（歸檔了），memo 的 key 清掉
+cards '[]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(memo_get _archive_sent demo/g)" "" "歸檔後 _archive_sent 不留 demo/g：$(cat "$MEMO")"
+# 同一條分支重新合併（merged_at 不同）算新的一次，再送一次
+printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"
+cards "[$(merged g "$(ago 20)" "$D" '"idle"')]"
+round || fail "rc: $(cat "$FX/out")"
+M5="$(ago 5)"
+cards "[$(merged g "$M5" "$D" '"idle"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(archives)" 1 "重新合併要再送一次：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(memo_get _archive_sent demo/g)" "$M5" "重新合併記新的 merged_at"
+
+# --- 寬限內不送 archive：共用 pane 的 session 成員、fan-out 子卡，合併後停在等背景 subagent 的卡；合併前的舊停住紀錄不擋 ---
+for c in session fanout bg-after bg-before; do
+  rm -f "$MEMO"; card="$(merged g "$(ago 10)" "$D" '"idle"')"
+  case $c in
+    session) printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m","feature":"F","via":"@F"}}' > "$DISP" ;;
+    fanout) printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m","via":"p","herdr_name":"p"}}' > "$DISP" ;;
+    bg-after) printf '%s' "$DISP_AUTO" > "$DISP"; card="$(printf '%s' "$card" | sed 's/^{/{"stopped":{"reason":"等背景 subagent（reflect）","at":"'"$(ago 5)"'"},/')" ;;
+    bg-before) printf '%s' "$DISP_AUTO" > "$DISP"; card="$(printf '%s' "$card" | sed 's/^{/{"stopped":{"reason":"等背景 subagent（apply）","at":"'"$(ago 15)"'"},/')" ;;
+  esac
+  cards "[$card]"
+  round || fail "$c rc: $(cat "$FX/out")"
+  want=0; [ "$c" = bg-before ] && want=1
+  assert_eq "$(count '/opsx-workflow:archive')" "$want" "$c 送 archive 的次數：$(cat "$OPSX_FAKE_LOG")"
+  grep '⏳' "$LOG" | grep -q demo/g || fail "$c 要記 ⏳：$(cat "$LOG")"
+done
+
+# --- 寬限內不送 archive：working、blocked、interactive、有 open gate、dispatch 已 stopped ---
+for c in working blocked interactive gate stopped; do
+  printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"; st=idle
+  case $c in
+    working|blocked) st=$c ;;
+    interactive|stopped) printf '{"demo/g":{"mode":"%s","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' "$c" > "$DISP" ;;
+  esac
+  card="$(merged g "$(ago 10)" "$D" "\"$st\"")"
+  [ "$c" = gate ] && card="$(printf '%s' "$card" | sed 's/^{/{"open_gates":[{"id":"g9","opened_at":null}],/')"
+  cards "[$card]"
+  round || fail "$c rc: $(cat "$FX/out")"
+  assert_eq "$(count '/opsx-workflow:archive')" 0 "$c 不送 archive：$(cat "$OPSX_FAKE_LOG")"
+  grep '⏳' "$LOG" | grep -q demo/g || fail "$c 要記 ⏳：$(cat "$LOG")"
+done
+
+# --- 寬限內送 archive 失敗：記 ?? 帶錯誤、不記 memo，下一輪再送 ---
+printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"
+cards "[$(merged g "$(ago 10)" "$D" '"idle"')]"
+printf 'agent_not_found\n' > "$FX/perr"
+OPSX_TEST_PROMPT_ERR="$FX/perr" round || fail "rc: $(cat "$FX/out")"
+grep '??' "$LOG" | grep demo/g | grep -q agent_not_found || fail "送失敗要記 ?? 帶錯誤：$(cat "$LOG")"
+assert_eq "$(memo_get _archive_sent demo/g)" "" "送失敗不記 memo"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(archives)" 1 "送失敗下一輪再送：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
 
 # --- 收尾：drive 死了但 agent 還在（可能正在 /archive）不收尾 ---
 sleep 0 & dead=$!; wait "$dead"
@@ -480,6 +582,7 @@ got="$(grep -E '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")"
 assert_eq "$got" "opsx stop g --repo $R --by coordinate
 openspec archive g -y" "idle 超過 30 分鐘要 stop 再收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'demo/g' && fail "idle 收尾不該記 ??：$(cat "$LOG")"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "過了寬限 idle 不送 archive：$(cat "$OPSX_FAKE_LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：idle 超過 30 分鐘，但卡上有 open gate（在等人回）或是互動模式（人暫時離開），不收尾、記 ?? ---
@@ -487,10 +590,14 @@ cards "[$(merged g "$(ago 40)" "$D" '"idle"' | sed 's/^{/{"open_gates":[{"id":"g
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "有 open gate 不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q g || fail "有 open gate 要記 ??：$(cat "$LOG")"
+assert_eq "$(wp_status g)" merged "有 open gate 的已合併卡照樣標 workplan"
+cp "$WP0" "$R/openspec/workplan.yaml"
 printf '{"demo/g":{"mode":"interactive","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
 cards "[$(merged g "$(ago 40)" "$D" '"idle"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "互動模式不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(wp_status g)" merged "interactive 的已合併卡照樣標 workplan"
+grep '??' "$LOG" | grep -q demo/g || fail "interactive 的已合併卡要記 ??：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：done 是跑完一輪、pane 沒人看過，超過 30 分鐘和 idle 一樣收；blocked 在等人回權限提示，不收 ---
@@ -501,6 +608,7 @@ got="$(grep -E '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")"
 assert_eq "$got" "opsx stop g --repo $R --by coordinate
 openspec archive g -y" "done 超過 30 分鐘要 stop 再收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'demo/g' && fail "done 收尾不該記 ??：$(cat "$LOG")"
+assert_eq "$(count '/opsx-workflow:archive')" 0 "過了寬限 done 不送 archive：$(cat "$OPSX_FAKE_LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 cards "[$(merged g "$(ago 40)" "$D" '"blocked"')]"
 round || fail "rc: $(cat "$FX/out")"
@@ -510,6 +618,23 @@ cards "[$(merged g "$(ago 40)" "$D" '"done"' | sed 's/^{/{"open_gates":[{"id":"g
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "done 但有 open gate 不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'agent 是 done' || fail "done 有 open gate 要記 ??：$(cat "$LOG")"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 已合併、還沒歸檔的卡上歸協調者的題照送一次；留給人的題不送（Stop 檢查只為歸協調者的題擋停）---
+printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' > "$DISP"
+asked() { merged g "$(ago 10)" "$D" '"idle"' | sed 's/^{/{"open_gates":[{"id":"g7","opened_at":null}],"waiting":{"type":"'"$1"'","needs":'"$2"',"by":'"$3"',"waits_on":null,"gate_id":"g7","question":"範圍要不要收窄？","recommended":"A。收窄","options":["A。收窄","B"]},/'; }
+for c in judge run human; do
+  rm -f "$MEMO"
+  case $c in
+    judge) cards "[$(asked 等待決定 null null)]"; want='^channel t1 \[demo/g\] gate g7 要協調者判斷'; n=1 ;;
+    run) cards "[$(asked 等待決定 '"run"' '"coordinator"')]"; want='^channel t1 \[demo/g\] gate g7 '; n=1 ;;
+    human) cards "[$(asked 等待授權 null null)]"; want='^channel t1 \[demo/g\] gate g7 '; n=0 ;;
+  esac
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "$c rc: $(cat "$FX/out")"
+  assert_eq "$(count "$want")" "$n" "已合併卡的 $c 題：$(cat "$OPSX_FAKE_LOG")"
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "$c 第二輪 rc: $(cat "$FX/out")"
+  assert_eq "$(count "$want")" 0 "已合併卡的 $c 題不重送：$(cat "$OPSX_FAKE_LOG")"
+done
 cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 合併後等人的卡通知一次：過了寬限、agent idle 或 done、因為 open gate 或 interactive 不收尾 ---
@@ -552,13 +677,15 @@ cards "[$(merged g 2026-11-07T12:00:00Z null null)]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "沒派過不收尾：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'demo/g' || fail "要記 ??：$(cat "$LOG")"
-assert_eq "$(wp_status g)" pending "沒派過不動 workplan"
+assert_eq "$(wp_status g)" merged "沒派過的已合併卡標 workplan"
+cp "$WP0" "$R/openspec/workplan.yaml"
 
-# --- 收尾：沒派過的卡，log 帶上 depends-on 它、還沒合的 PR ---
+# --- 收尾：沒派過的卡，log 帶上 depends-on 它、還沒合的 PR（那一輪標 workplan 之前算） ---
 cards "[$(merged p 2026-11-07T12:00:00Z null null)]"
 round || fail "rc: $(cat "$FX/out")"
 grep '??' "$LOG" | grep 'demo/p' | grep -q 'd-pr' || fail "要記 ?? 並帶上在等它的 d-pr：$(cat "$LOG")"
-assert_eq "$(wp_status p)" pending "沒派過不動 workplan"
+assert_eq "$(wp_status p)" merged "沒派過的已合併卡標 workplan"
+cp "$WP0" "$R/openspec/workplan.yaml"
 
 # --- 收尾：一個 PR 兩個 change，只收了一個，PR 不標 merged、依賴它的不派 ---
 mkcard ca cb af
@@ -605,6 +732,29 @@ printf '{"demo/p":{"mode":"stopped","agent":"claude","pane":"w1:p4","drive_pid":
 cards "[$(merged p 2026-11-07T12:00:00Z null null),{\"slug\":\"d\"}]"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch d --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+cp "$WP0" "$R/openspec/workplan.yaml"
+rm -f "$MEMO" "$DISP"
+
+# --- 已合併的卡每輪標 workplan：agent 還在（寬限內），依賴它的卡同一輪派出 ---
+printf '{"demo/p":{"mode":"autopilot","agent":"claude","pane":"w1:p4","drive_pid":null,"branch":"feat/p/m"}}' > "$DISP"
+cards "[$(merged p "$(ago 10)" "$D" '"idle"'),{\"slug\":\"d\"}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop p|openspec archive)' "$OPSX_FAKE_LOG")" 0 "agent 還在不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_grep "^opsx dispatch d --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+cp "$WP0" "$R/openspec/workplan.yaml"
+rm -f "$MEMO" "$DISP"
+
+# --- 已合併的卡每輪標 workplan：PR 還有沒 done 的兄弟 change 時只標這張，第二輪不再寫 ---
+printf '{"demo/ca":{"mode":"autopilot","agent":"claude","pane":"w1:p5","drive_pid":null,"branch":"feat/core/m"}}' > "$DISP"
+cards "[$(merged ca "$(ago 10)" "$D" '"idle"'),{\"slug\":\"af\"}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(wp_change ca)" done "寬限內也標 change done"
+assert_eq "$(wp_status core)" in-progress "cb 還沒 done，PR 不標 merged"
+assert_eq "$(count '^opsx dispatch af')" 0 "core 沒 merged，依賴它的不派：$(cat "$OPSX_FAKE_LOG")"
+cp "$R/openspec/workplan.yaml" "$FX/wp-marked"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx late ca ')" 0 "這張已標過不跑 opsx late：$(cat "$OPSX_FAKE_LOG")"
+cmp -s "$FX/wp-marked" "$R/openspec/workplan.yaml" || fail "這張已標過 workplan 內容不變"
 cp "$WP0" "$R/openspec/workplan.yaml"
 rm -f "$MEMO" "$DISP"
 
@@ -1403,12 +1553,58 @@ mkdir -p "$R/.claude/worktrees/m3"
 printf '{"demo/m3":{"mode":"stopped","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s"}}' "$R/.claude/worktrees/m3" > "$DISP"
 round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
-grep 'worktree 還在' "$LOG" | grep 'feature g' | grep -q 'm3' || fail "停了但 worktree 還在也要記：$(cat "$LOG")"
+grep 'feature g 不交 m3' "$LOG" | grep -q '停了但 worktree 還在' || fail "停了但 worktree 還在也要記：$(cat "$LOG")"
+! grep 'feature g 不交 m3' "$LOG" | grep -q '放掉' || fail "停掉的 m3 不能記成放掉：$(cat "$LOG")"
+grep 'feature g 不開 session' "$LOG" | grep '停了，不會自動派' | grep -q 'm3' || fail "只剩停掉的單卡要記停了、不會自動派（design D6）：$(cat "$LOG")"
+assert_not_grep "照單卡派" "$LOG"
+assert_not_grep "等級算不出來或人停" "$LOG"
 # worktree 收掉了：不再佔分支，照開
 rmdir "$R/.claude/worktrees/m3"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch --feature g ')" 1 "worktree 不在的停掉單卡不擋：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
+
+# m3 單卡派過、opsx release 放掉、pane 已收、worktree 還在（session-dispatch「放掉的卡在依賴合併後單卡派」）：
+# 單卡派回原 worktree，不開 session，log 不說它已經單卡派著
+mkdir -p "$R/.claude/worktrees/m3"
+printf '{"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s","released_at":"2026-12-10T18:41:00+08:00","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/m3" > "$DISP"
+cards '[{"slug":"m3"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch m3 ')" 1 "放掉、pane 已收的 m3 依賴合了要單卡派：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+assert_not_grep "已經單卡派" "$LOG"
+assert_not_grep "等級算不出來或人停" "$LOG"
+grep 'feature g 不交 m3' "$LOG" | grep -q '放掉' || fail "放掉的 m3 要記放掉了：$(cat "$LOG")"
+! grep 'feature g 不交 m3' "$LOG" | grep -q '停了' || fail "放掉的 m3 不能記成停了：$(cat "$LOG")"
+grep 'feature g 不開 session' "$LOG" | grep '照單卡派' | grep -q 'm3' || fail "放掉的 m3 要記照單卡派：$(cat "$LOG")"
+rm -f "$MEMO"
+# 依賴沒合（session-dispatch「放掉的卡依賴沒合併不派」）：不單卡派也不開 session
+auto_wp pending
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep '⏳' "$LOG" | grep 'feature g' | grep -q 'm1' || fail "依賴沒合要記 feature g 等 m1：$(cat "$LOG")"
+auto_wp merged
+rm -f "$MEMO"
+
+# m3 的 pane 被 reap 收了、條目沒停也沒放掉、worktree 還在，而且是 g 唯一一張（design D4）：
+# 不開 session，log 寫要人看，不說照單卡派，也不落到「等級算不出來或人停」
+printf '{"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/m3" > "$DISP"
+cards "[{\"slug\":\"m3\",\"dispatch\":$D}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep 'feature g 不交 m3' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，要人看' || fail "pane 已收的 m3 要記要人看：$(cat "$LOG")"
+assert_not_grep "照單卡派" "$LOG"
+assert_not_grep "停了但 worktree 還在" "$LOG"
+assert_not_grep "等級算不出來或人停" "$LOG"
+rm -f "$MEMO"
+# 同樣的 m3，但 worktree 已不在（design D5）：交給 session
+printf '{"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/m3-gone" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
+assert_not_grep "要人看" "$LOG"
+cards '[{"slug":"m3"}]'
+rmdir "$R/.claude/worktrees/m3"; rm -f "$MEMO"; printf '{}' > "$DISP"
 
 # feature g 能開工的有兩張：照等級排，P0 排第一、P2 排最後，人停的成員不算
 cat >> "$R/openspec/workplan.yaml" <<'EOF'
@@ -1542,8 +1738,41 @@ printf '{"demo/r1":{"mode":"stopped","agent":"claude","pane":"w1:p3","drive_pid"
 cards '[{"slug":"r2"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch --feature r --only r2 " "$OPSX_FAKE_LOG"
-grep 'feature r' "$LOG" | grep 'r1' | grep -q 'worktree 還在' || fail "要記 r1 停了但 worktree 還在：$(cat "$LOG")"
+grep 'feature r 不交 r1' "$LOG" | grep -q '停了但 worktree 還在' || fail "要記 r1 停了但 worktree 還在：$(cat "$LOG")"
+! grep 'feature r 不交 r1' "$LOG" | grep -q '放掉' || fail "停掉的 r1 不能記成放掉：$(cat "$LOG")"
 rm -f "$MEMO"
+
+# r1 被 opsx release 放掉、worktree 還在，pane 收了或還沒收（session-dispatch「放掉的單卡不擋整個 feature」兩張 Examples 表）：
+# 只把 r1 從 --only 拿掉，r 照開 session，log 不說 r1 已經單卡派著
+printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","released_at":"2026-12-10T18:41:00+08:00","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/r1" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature r --only r2 " "$OPSX_FAKE_LOG"
+assert_not_grep "已經單卡派" "$LOG"
+grep 'feature r 不交 r1' "$LOG" | grep -q '放掉' || fail "pane 已收：要記 r1 放掉了：$(cat "$LOG")"
+! grep 'feature r 不交 r1' "$LOG" | grep -q '停了' || fail "pane 已收：放掉的 r1 不能記成停了：$(cat "$LOG")"
+rm -f "$MEMO"
+printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","released_at":"2026-12-10T18:41:00+08:00"}}' "$R/.claude/worktrees/r1" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature r --only r2 " "$OPSX_FAKE_LOG"
+assert_not_grep "已經單卡派" "$LOG"
+grep 'feature r 不交 r1' "$LOG" | grep -q '放掉' || fail "pane 還沒收：要記 r1 放掉了：$(cat "$LOG")"
+! grep 'feature r 不交 r1' "$LOG" | grep -q '停了' || fail "pane 還沒收：放掉的 r1 不能記成停了：$(cat "$LOG")"
+rm -f "$MEMO"
+
+# r1 的 pane 被 reap 收了、條目沒停也沒放掉、worktree 還在（design D4）：只把 r1 從 --only 拿掉，log 寫要人看
+printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/r1" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature r --only r2 " "$OPSX_FAKE_LOG"
+grep 'feature r 不交 r1' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，要人看' || fail "pane 已收的 r1 要記要人看：$(cat "$LOG")"
+assert_not_grep "停了但 worktree 還在" "$LOG"
+assert_not_grep "照單卡派" "$LOG"
+rm -f "$MEMO"
+# 同樣的 r1，但 worktree 已不在（design D5）：沒有分支被佔，r1 留在 --only 交給 session，不記要人看
+printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/r1-gone" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature r --only r1,r2 " "$OPSX_FAKE_LOG"
+assert_not_grep "要人看" "$LOG"
+rm -f "$MEMO"; printf '{"demo/r1":{"mode":"stopped","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s"}}' "$R/.claude/worktrees/r1" > "$DISP"
 
 # r1 是 coordinator 自己 parked 的（gate 已答、條目 stopped、worktree 在）：照舊單卡重派，不因 r 由 session 代管就永遠沒人派
 printf '{"_parked":{"demo/r1":{"at":"2026-11-10T10:00:00+08:00","gate":"g9","merged":[],"answered":true}},"_redispatched":{}}' > "$MEMO"
@@ -3634,7 +3863,7 @@ owcards() {
   python3 -I - "$R" "$OW" "$AG" "$1" "${2:-[]}" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 demo, ow, ag, given, sessions = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), json.loads(sys.argv[5])
-base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "archived": False,
+base = {"repo": "opsx-workflow", "kind": "dev", "stage": "apply", "section": "待處理", "needs_you": True, "archived": False,
         "waiting": None, "open_gates": [], "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None,
         "since": None, "dedup_checked": None, "last_moved_at": None}
 out = [{**base, **c, "path": "%s/openspec/changes/%s" % ({"opsx-workflow": ow, "demo": demo, "other-repo": ag}[c.get("repo", "opsx-workflow")], c["slug"])} for c in given]
@@ -3828,6 +4057,29 @@ bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者既定規則：衝突�
   || fail "opsx log rc: $(cat "$FX/log-out")"
 ready_round '代決：無'
 rm -f "$AGD/decisions.tsv"
+# 代決清單列出照裁示答的題（正例）：協調者照使用者先前的裁示用 opsx answer 答，答案保留「依使用者裁示：」與引的時間（gate-attach-user-rulings D10）
+printf '## g7\ntype: decision\nstatus: open\n問題: 館員管理者算不算 site_admin？\n建議: 不算\n' >> "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g7 --repo "$AG" -- "依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00）" > "$FX/answer-out" 2>&1 \
+  || fail "opsx answer g7 rc: $(cat "$FX/answer-out")"
+ready_round '代決：g7 館員管理者算不算 site_admin？ → 依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00）'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# 多列 gate 照裁示答時標記不在開頭也列（gate-attach-user-rulings D14）
+printf '## g8\ntype: decision\nstatus: open\n問題: 邏輯表兩列待決定\n建議: 1A 2A\n' >> "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g8 --repo "$AG" -- "1C（依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00））" > "$FX/answer-out" 2>&1 \
+  || fail "opsx answer g8 rc: $(cat "$FX/answer-out")"
+ready_round '代決：g8 邏輯表兩列待決定 → 1C（依使用者裁示：館員管理者只認 library_admin（decisions.tsv 2026-12-10T10:51:25+08:00））'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
+# 不是 gate 答案的同開頭列不列（反例）：opsx log 記的「依使用者裁示：」證據欄不是 gate id
+bash "$OPSX_ROOT/bin/opsx" log a a 已決定 "依使用者裁示：館員管理者只認 library_admin" "grill.md D3" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv"
+# worker 引用 gate 答案的列不列（反例）：證據欄是真的 gate id，但誰欄不是「你」（gate-attach-user-rulings D14）
+printf '## g9\ntype: decision\nstatus: answered\n問題: 衝突先修還是先等？\n' > "$AGD/gates.md"
+bash "$OPSX_ROOT/bin/opsx" log a claude 已決定 "照 g9 的答案做：依使用者既定規則：衝突先修" "g9" --repo "$AG" > "$FX/log-out" 2>&1 \
+  || fail "opsx log rc: $(cat "$FX/log-out")"
+ready_round '代決：無'
+rm -f "$AGD/decisions.tsv" "$AGD/gates.md"
 # 協調者在 pane 回 AskUserQuestion（沒有 gate）後用 opsx log 記的列也收，標 pane（design D12）；同殼的 gate 代決照列
 printf '## g1\ntype: decision\nstatus: answered\n問題: 範圍要不要收窄？\n' > "$AGD/gates.md"
 bash "$OPSX_ROOT/bin/opsx" log a coordinator 已決定 "要改哪個檔？ → 協調者判斷：A。依據：ponytail——只動一處" --repo "$AG" > "$FX/log-out" 2>&1 \

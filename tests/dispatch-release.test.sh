@@ -150,7 +150,7 @@ for s in $CARDS; do for_card "$s"; done
 python3 -I - "$C" $CARDS > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top = sys.argv[1]
-base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
+base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "needs_you": False, "archived": False, "waiting": None, "open_gates": [],
         "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "orphans": [],
                   "cards":[dict(base, slug=s, path="%s/openspec/changes/%s" % (top, s)) for s in sys.argv[2:]]}))
@@ -266,7 +266,7 @@ for_card c-rel; mkdir -p "$C/.claude/worktrees/c-rel"
 python3 -I - "$C" > "$OPSX_TEST_COLLECT_JSON" <<'PY'
 import json, sys
 top = sys.argv[1]
-base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "archived": False, "waiting": None, "open_gates": [],
+base = {"repo": "demo", "kind": "dev", "stage": "apply", "section": "待指派", "needs_you": False, "archived": False, "waiting": None, "open_gates": [],
         "dispatch": None, "agent_status": None, "mr": None, "stopped": None, "notes": [], "hold": None, "since": None, "dedup_checked": None, "last_moved_at": None}
 print(json.dumps({"repo_paths": {"demo": top}, "errors": [], "orphans": [], "cards": [dict(base, slug="c-rel", path="%s/openspec/changes/c-rel" % top)]}))
 PY
