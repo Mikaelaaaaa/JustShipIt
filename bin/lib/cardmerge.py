@@ -102,6 +102,13 @@ def new_tasks(cur: str, source: str, src: str, mid: str, renamed: dict) -> str:
     return cardtasks.with_section(cur, source, "併自 %s%s" % (src, "（含 %s）" % also if also else ""), mid)
 
 
+def tasks_from_inbox(cur: str, text: str, mid: str, tasks: str) -> str:
+    """來源沒有 tasks.md 時代替它的內容：text 比 cur 多出來的併入段一段一個 task，tasks 裡已經有句尾帶它 id 的就不再加。"""
+    had = set(inboxmerge.merged_ids(cur))
+    new = [g for _, g in inboxmerge.sections(text) if isinstance(g, dict) and g["id"] not in had and "（%s）" % g["id"] not in tasks]
+    return "\n".join("- [ ] %s%s" % (g["text"], "" if g["id"] == mid else "（%s）" % g["id"]) for g in new)
+
+
 def refuse_developing(top: str, prs: list, slugs: tuple) -> None:
     busy = [s for s in slugs if cardwork.own_commits(top, prs, s)]
     if busy:
@@ -134,8 +141,9 @@ def merge(top: str, src: str, into: str, when: str, flags: set, argv: list) -> i
                 if fold and "folded" not in flags:
                     raise ValueError("來源 %s 還有要整理進 %s 的檔：%s。整理完再帶 --folded 跑一次" % (src, into, "、".join(fold)))
                 source_tasks = os.path.join(src_dir, "tasks.md")
-                if old_tasks is not None and os.path.exists(source_tasks):
-                    grown = new_tasks(old_tasks, read(source_tasks), src, mid, renamed)
+                if old_tasks is not None:
+                    todo = read(source_tasks) if os.path.exists(source_tasks) else tasks_from_inbox(cur, text, mid, old_tasks)
+                    grown = new_tasks(old_tasks, todo, src, mid, renamed)
                     over = over_limit(into_dir, grown) if grown != old_tasks else ""
                     if over:
                         raise ValueError("併完會超過上限（一張卡上限 5 段、共 30 個 task，一段上限 6 個）：%s" % over.replace("\n", "；"))

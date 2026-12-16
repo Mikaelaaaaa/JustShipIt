@@ -41,9 +41,19 @@ assert_eq "$(tail -1 "$C/x/tasks.md")" "- [ ] R1.1 退回的" "R 段留在最後
 assert_grep '^- id: y$' "$C/x/inbox.md"; assert_grep '^  y 的一句話$' "$C/x/inbox.md"
 assert_no_file "$C/y"; (cd "$A" && opsx check x) | grep -q '併入 y 沒有去處' && fail "每個 task 帶 y，check 不該說沒有去處"
 
-# 來源沒有 tasks.md：目標 tasks.md 不動
-reset; card x; card y; tasks x 2; before="$(shasum "$C/x/tasks.md")"
+# 來源沒有 tasks.md：來源與它帶的每個併入項目各變成一個沒勾的 task，拆得回來
+reset; card x; card y; card z; tasks x 2; cp "$C/x/tasks.md" "$FX/x.tasks"
+mc z --into y; assert_eq "$?" 0 "$(cat "$OUT")"; mc y --into x; assert_eq "$?" 0 "$(cat "$OUT")"
+assert_eq "$(grep -A 9 '^## 2\. ' "$C/x/tasks.md" | grep '^- ')" "$(printf -- '- [ ] 2.1 y 的一句話（y）\n- [ ] 2.2 z 的一句話（z）（y）')" "$(cat "$C/x/tasks.md")"
+(cd "$A" && opsx check x) | grep -q '沒有去處' && fail "併進來的每一項都要有去處"
+opsx split-out --repo "$A" x y > "$OUT" 2>&1 || fail "拆 y：$(cat "$OUT")"
+assert_not_grep 'y 的一句話' "$C/x/tasks.md"; assert_grep 'z 的一句話（z）' "$C/x/tasks.md"
+opsx split-out --repo "$A" x z > "$OUT" 2>&1 || fail "拆 z：$(cat "$OUT")"
+diff -B "$C/x/tasks.md" "$FX/x.tasks" > "$OUT" || fail "全部拆完 tasks.md 要回到併入前：$(cat "$OUT")"
+# 整理時已經替 y 寫好 task 的不再加一個；目標已經 5 段就拒絕
+reset; card x; card y; tasks x 1; printf -- '- [ ] 1.2 修好 y 那件（y）\n' >> "$C/x/tasks.md"; before="$(shasum "$C/x/tasks.md")"
 mc y --into x; assert_eq "$?" 0 "$(cat "$OUT")"; assert_eq "$(shasum "$C/x/tasks.md")" "$before"
+reset; card x; card y; tasks x 1 1 1 1 1; refused 來源沒tasks也算上限 '上限 5 段' y --into x
 
 # ========== 來源還有要整理的檔 ==========
 reset; card x; card y; tasks x 1; tasks y 1
