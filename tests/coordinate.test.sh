@@ -487,6 +487,52 @@ assert_eq "$(wp_status g)" pending "dry 不改 workplan"
 cat "$LOG" "$FX/out" | grep -q 'DRY workplan' || fail "dry 要記 DRY workplan：$(cat "$LOG" "$FX/out")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
+# --- 寬限內送 archive：agent idle 或 done、沒有 open gate、autopilot，送一次 /opsx-workflow:archive，記 memo，不收尾 ---
+archives() { count '^agent prompt g /opsx-workflow:archive g$'; }
+DISP_AUTO='{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}'
+for st in idle done; do
+  printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"; M10="$(ago 10)"
+  cards "[$(merged g "$M10" "$D" "\"$st\"")]"
+  round || fail "$st rc: $(cat "$FX/out")"
+  assert_eq "$(archives)" 1 "$st 要送一次 archive：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(memo_get _archive_sent demo/g)" "$M10" "$st 送過要記 memo 的 merged_at"
+  assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "$st 送 archive 不是收尾：$(cat "$OPSX_FAKE_LOG")"
+  grep '⏳' "$LOG" | grep -q demo/g || fail "$st 送完照舊記 ⏳：$(cat "$LOG")"
+  # 同一張卡只送一次
+  round || fail "$st 第二輪 rc: $(cat "$FX/out")"
+  assert_eq "$(archives)" 0 "$st 第二輪不再送：$(cat "$OPSX_FAKE_LOG")"
+done
+# 卡不在已合併清單了（歸檔了），memo 的 key 清掉
+cards '[]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(memo_get _archive_sent demo/g)" "" "歸檔後 _archive_sent 不留 demo/g：$(cat "$MEMO")"
+
+# --- 寬限內不送 archive：working、blocked、interactive、有 open gate、dispatch 已 stopped ---
+for c in working blocked interactive gate stopped; do
+  printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"; st=idle
+  case $c in
+    working|blocked) st=$c ;;
+    interactive|stopped) printf '{"demo/g":{"mode":"%s","agent":"claude","pane":"w1:p2","drive_pid":null,"branch":"feat/g/m"}}' "$c" > "$DISP" ;;
+  esac
+  card="$(merged g "$(ago 10)" "$D" "\"$st\"")"
+  [ "$c" = gate ] && card="$(printf '%s' "$card" | sed 's/^{/{"open_gates":[{"id":"g9","opened_at":null}],/')"
+  cards "[$card]"
+  round || fail "$c rc: $(cat "$FX/out")"
+  assert_eq "$(count '/opsx-workflow:archive')" 0 "$c 不送 archive：$(cat "$OPSX_FAKE_LOG")"
+  grep '⏳' "$LOG" | grep -q demo/g || fail "$c 要記 ⏳：$(cat "$LOG")"
+done
+
+# --- 寬限內送 archive 失敗：記 ?? 帶錯誤、不記 memo，下一輪再送 ---
+printf '%s' "$DISP_AUTO" > "$DISP"; rm -f "$MEMO"
+cards "[$(merged g "$(ago 10)" "$D" '"idle"')]"
+printf 'agent_not_found\n' > "$FX/perr"
+OPSX_TEST_PROMPT_ERR="$FX/perr" round || fail "rc: $(cat "$FX/out")"
+grep '??' "$LOG" | grep demo/g | grep -q agent_not_found || fail "送失敗要記 ?? 帶錯誤：$(cat "$LOG")"
+assert_eq "$(memo_get _archive_sent demo/g)" "" "送失敗不記 memo"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(archives)" 1 "送失敗下一輪再送：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"
+
 # --- 收尾：drive 死了但 agent 還在（可能正在 /archive）不收尾 ---
 sleep 0 & dead=$!; wait "$dead"
 cards "[$(merged g "$(ago 10)" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$dead"'}' '"working"')]"
