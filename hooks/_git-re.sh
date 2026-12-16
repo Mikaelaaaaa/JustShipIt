@@ -16,9 +16,9 @@ GIT_INJECT_KEY='([Aa][Ll][Ii][Aa][Ss]\.|[Ii][Nn][Cc][Ll][Uu][Dd][Ee]([Ii][Ff]\.[
 GIT_INJECT_OPT="${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space:]]+${GIT_INJECT_KEY}|--config-env([[:space:]=]|\$))"
 # GIT_CONFIG_* 賦值只在命令位置算：前綴賦值與 env 要在同一個指令裡接著 git，export 這類設定指令另外要整條指令裡有 git
 GIT_CFG_NAME='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)'
-GIT_CFG_VAR="${GIT_CFG_NAME}="
-# export 這類指令的參數可以只寫名字：名字後面接 =、空白、指令分隔或行尾，GIT_CONFIG_COUNTER 不算
-GIT_CFG_ARG="${GIT_CFG_NAME}([=[:space:];&|)]|\$)"
+GIT_CFG_VAR="${GIT_CFG_NAME}\+?="
+# export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔或行尾，GIT_CONFIG_COUNTER 不算
+GIT_CFG_ARG="${GIT_CFG_NAME}([=+[:space:];&|)]|\$)"
 GIT_NV='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
 GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
 GIT_INJECT_ENV="${GIT_CMD_POS}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"

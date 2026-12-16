@@ -45,7 +45,7 @@ for c in 'cp -f -- /tmp/k app/.env.example' 'echo hi | tee -a -- out.log'; do
 done
 
 # 偵測的洞：重導向黏在字後、命令字前有前綴或括號、tab、整個被引號包住的目標
-for c in 'echo K=v>app/.env' 'cat /tmp/k>app/.env' 'echo x>src/newdir/a.test.ts' '(cp a app/x.env)' 'FOO=1 cp a app/x.env' '/bin/cp a app/x.env' 'command cp a app/x.env' "$(printf 'cp\ta app/x.env')" 'echo ok && echo K=v&>app/.env' 'git --git-dir x mv a src/newdir/a.test.ts'; do
+for c in 'echo K=v>app/.env' 'cat /tmp/k>app/.env' 'echo x>src/newdir/a.test.ts' '(cp a app/x.env)' 'FOO=1 cp a app/x.env' '/bin/cp a app/x.env' 'command cp a app/x.env' 'noglob cp a app/x.env' 'nocorrect cp a app/x.env' 'time -p cp a app/x.env' '- cp a app/x.env' "$(printf 'cp\ta app/x.env')" 'echo ok && echo K=v&>app/.env' 'git --git-dir x mv a src/newdir/a.test.ts'; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "Bash 寫入偵測要認得（${c}）: $(cat "$FX/hook.err")"
 done
 out="$(gg 'echo K=v >> "$APP/.env"')"; assert_eq "$(decision "$out")" deny "整個被引號包住的 env 目標要擋"
