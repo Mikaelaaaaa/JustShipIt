@@ -126,7 +126,7 @@ st_open_gates_blocking() {
 }
 st_gates_file_blocking() { st_gates_file_count "$1" blocking; } # <gates.md>
 # <gates.md> <all|blocking>：open gate 數，blocking 不算只問接站的。
-# 帶 blocks-from: apply 的（dispatch 開的 install-deps）在同目錄還沒有 tasks.md 時不算：explore／grill／propose 用不到依賴。collect.sh 的 gates_in_force 同一條
+# 帶 blocks-from: apply 的（dispatch 開的 install-deps）在同目錄還沒有 tasks.md 時不算：explore／grill／propose 用不到依賴。gateowed.py 的 gates_in_force 同一條
 st_gates_file_count() {
   local early=0
   [ -f "${1%/*}/tasks.md" ] || early=1
