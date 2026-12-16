@@ -204,6 +204,10 @@ class Round:
         p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
 
+    def process_info(self, pane):
+        # process-info 是 herdr 專屬，不經 runtime（runtime-module D3）；argv 只寫在這一處
+        return self.run(["herdr", "pane", "process-info", "--pane", pane])
+
     def act(self, args, cwd=None):
         if self.dry:
             self.log("DRY " + " ".join(args))
@@ -1524,7 +1528,7 @@ class Round:
             self.log("-- %s relaunch %s 失敗過，%d 分鐘內不再試" % (key, last["at"], RELAUNCH_MINUTES))
             return
         pane = d["pane"]
-        rc, out, err = self.run(["herdr", "pane", "process-info", "--pane", pane])
+        rc, out, err = self.process_info(pane)
         if rc != 0:
             self.args_unknown(c, key, pane, "unknown", "herdr pane process-info 失敗（rc %d）：%s" % (rc, (err or out).replace("\n", " ")[:200]))
             return
@@ -1629,7 +1633,7 @@ class Round:
             else:
                 # claude 退出後 pane 剩 shell 還開著，不關的話同一棵 worktree 會再開出第二個 pane；herdr 回錯當作已不在。
                 # 人可能接手在那個 shell 裡跑別的程式，只剩 shell 或沒有前景行程才關
-                rc, out, err = self.run(["herdr", "pane", "process-info", "--pane", entry["pane"]])
+                rc, out, err = self.process_info(entry["pane"])
                 busy = foreground_busy(out) if rc == 0 else None
                 if rc != 0 and "pane_not_found" in out + err:
                     self.log("-- %s 放掉的 pane %s 已經不在 herdr，記成已收" % (key, entry["pane"]))
