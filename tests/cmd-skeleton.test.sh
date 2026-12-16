@@ -198,7 +198,20 @@ for row in "env -S 'git push x'|env -S \$(git push x)" 'env -S"git push x"|env -
   'env --split-string=git\ push\ x|env --split-string=$(git push x)' 'bash -c git\ push\ x|bash -c $(git push x)' \
   'eval git\ push\ x|eval $(git push x)' 'bash -c git\ "push"\ x; ls|bash -c $(git push x); ls' 'bash -c git\ -C\ /a\\\ b\ push|bash -c $(git -C /a\ b push)' \
   "env FOO='a b' git push x|env FOO='' git push x" 'env FOO=a\ b git push x|env FOO=a\ b git push x' 'bash -c "cd /a\ b"|bash -c $(cd /a\ b)' \
-  '# eval a\ b|# eval a\ b' 'bash -c ls|bash -c ls'; do
+  '# eval a\ b|# eval a\ b' 'bash -c ls|bash -c ls' \
+  "env -S 'git' push x|env -S \$(git push x)" "eval 'git' push x; ls|eval \$(git push x); ls" "bash -c 'git' push x|bash -c \$(git) push x" \
+  "env A=1 git log -S 'git push'|env A=1 git log -S ''" $'cat .env\ngit log -S "git push"|cat .env\ngit log -S ""'; do
   assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "會執行的字串：${row%%|*}"
 done
+
+# --- --shell-only：只留 shell 自己會執行的部分，留下的 > & ( 與萬用字元都有作用 ---
+# 驗收：openspec/changes/guard-escape-fixes/specs/grant-gate-segments/spec.md「萬用字元只在來源時不擋」
+shell_only() { printf '%s' "$1" | perl "$SK" --shell-only; }
+for row in "cp a 'x[1]'|cp a x_1]" 'cp a "x*"|cp a x_' 'cp a x\[1]|cp a x_1]' 'cp a x*|cp a x*' 'echo $((5 & 3))|echo 0' '(( n > 3*2 )) && ls|0 && ls' \
+  '[[ $a > b* ]] && ls|true && ls' 'echo [[ > a* ]]|echo [[ > a* ]]' '((git push) & (git add))|((git push) & (git add))' \
+  $'ls # (git push)\nls x|ls \nls x'; do
+  assert_eq "$(shell_only "${row%%|*}")" "${row#*|}" "--shell-only：${row%%|*}"
+done
+case "$(shell_only $'python3 - <<\'EOF\'\nprint(a & b)\nEOF\nls')" in *'&'*) fail "--shell-only：python 的 heredoc 本體要丟掉" ;; esac
+case "$(shell_only $'bash <<\'EOF\'\ngit push x\nEOF')" in *'git push x'*) ;; *) fail "--shell-only：bash 的 heredoc 本體要留著" ;; esac
 echo "cmd-skeleton ok"

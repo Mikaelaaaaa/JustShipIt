@@ -16,7 +16,11 @@ require "$FindBin::Bin/cmd-lex.pl";    # skip_dq、paren_body
 use constant MAX_DEPTH => 3;
 use constant MAX_BYTES => 32768;
 my $SQ = "'";
-my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+|\beval\s+|\benv\s(?:[^;&|]*\s)?(?:-\w*S|--split-string)[\s=]*)$/;
+# eval and env -S run their string joined with the words after it. Before -S, env takes only its own options and NAME=value
+# words, so the -S of env A=1 git log -S is not env's.
+my $ENV_VALUE = qr/(?:'[^']*'|\$\([^()]*\)|[^\s'])++/;
+my $JOINS_WORDS = qr/(?:\beval\s+|(?<![\w.-])env(?:[ \t]+(?:-[uPC][ \t]+|(?!-\w*S|--split-string)-|[A-Za-z_]\w*\+?=)$ENV_VALUE?)*+[ \t]+(?:-\w*S|--split-string)[ \t=]*)$/;
+my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+$|$JOINS_WORDS)/;
 # The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
 my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|chdir|pushd)(?:\s+-[PLeqs@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
@@ -25,14 +29,35 @@ my $EXECUTOR = qr/\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|p
 # outer segments, so a cd inside them is not read as a cd of the outer shell (hooks/security-guard.sh, git targets).
 # --keep-operators: a quoted value with | & ; < > ( ) keeps its text instead of becoming empty quotes. For checks that
 # only look for words and never split on operators (opsx-grant-gate: is the URL localhost).
+# --shell-only: only what the shell itself runs. Comments, heredoc bodies fed to a program that is no shell (python, psql),
+# arithmetic and [[ ]] are dropped, and a quoted or escaped * ? [ becomes _, so every > & ( and wildcard left is the
+# shell's own. For checks that deny on one of those characters.
 my %OPTS = map { $_ => 1 } @ARGV;
-die "cmd-skeleton.pl: the options are --subshells and --keep-operators, got: @ARGV\n" if grep { $_ ne '--subshells' && $_ ne '--keep-operators' } @ARGV;
+die "cmd-skeleton.pl: the options are --subshells, --keep-operators and --shell-only, got: @ARGV\n" if grep { !/^--(?:subshells|keep-operators|shell-only)$/ } @ARGV;
 my $SUBSHELLS = $OPTS{'--subshells'};
+my $SHELL_ONLY = $OPTS{'--shell-only'};
+my $SHELL = qr/(?:^|[\s;&|()])(?:[^\s;&|()]*\/)?(?:bash|sh|zsh|dash|ksh|eval|source|ssh)(?=[\s;&|()<>]|$)/;
 my $OPERATOR = $OPTS{'--keep-operators'} ? qr/(?!)/ : qr/[|&;<>()]/;
 
 sub inline {
     my ($s) = @_;
     return $SUBSHELLS ? "\$($s)" : " ; $s ; ";
+}
+
+# Quoted or escaped text as it goes into the skeleton
+sub literal {
+    my ($s) = @_;
+    $s =~ tr/*?[/_/ if $SHELL_ONLY;
+    return $s;
+}
+
+# --shell-only: ((…)), $((…)) and [[ … ]] without their text. Two words in a row are a command, not arithmetic, so
+# ((git commit) & (git add)), which is two subshells, stays.
+sub drop_tests {
+    my ($s) = @_;
+    $s =~ s/\$?\(\(((?:[^()]|\([^()]*\))*+)\)\)/my ($all, $inner) = ($&, $1); $inner =~ m![\w\]}]\s+[\w\$]! ? $all : '0'/ge;
+    $s =~ s/(?:^|[;&|({\n]|\b(?:if|elif|while|until|then|do|else)\s|!\s)\s*\K\[\[\s[^;\n]*?\s\]\](?=[\s;&|)]|$)/true/g;
+    return $s;
 }
 
 # 雙引號字串或沒加引號的 heredoc 本體內真的會執行的部分：$(…) 與反引號
@@ -64,7 +89,7 @@ sub substitutions {
 # 一段 heredoc 換成什麼：本體餵給直譯器就整段保留，否則移除；沒加引號的 delimiter 要把本體內的 $(…) 留下
 sub heredoc {
     my ($lead, $prefix, $opener, $quote, $body, $depth) = @_;
-    return "$lead$prefix$opener\n$body\n" if "$prefix$opener" =~ $EXECUTOR;
+    return "$lead$prefix$opener\n$body\n" if "$prefix$opener" =~ ($SHELL_ONLY ? $SHELL : $EXECUTOR);
     my $subs = join '', map { inline(skeleton($_, $depth + 1)) } $quote eq '' ? substitutions($body) : ();
     # with --subshells the $(…) goes on the opener line: alone on the next line it would be read as a command word
     return $SUBSHELLS ? "$lead$prefix$opener $subs\n" : "$lead$prefix$opener\n$subs";
@@ -224,6 +249,21 @@ sub strip_heredocs {
 # a scan of the whole output at every quote would be quadratic.
 sub runs_string { return substr($_[0], -256) =~ $RUNS_STRING }
 
+# What to print for the string $body that ends right before $s[$i], and where to read on. $out ends where the string is
+# taken. eval and env -S run the string together with the words up to the next operator.
+sub run_text {
+    my ($out, $body, $s, $i, $mask, $depth) = @_;
+    my $end = $i;
+    if (substr($out, -256) =~ $JOINS_WORDS) {
+        for (; $end < length $s && substr($mask, $end, 1) ne 'c'; $end++) {
+            my $c = substr $s, $end, 1;
+            next if substr($mask, $end, 1) ne '1' || $c !~ /[;&|()\n]/;
+            last unless $c eq '&' && (substr($s, $end - 1, 1) =~ /[<>]/ || substr($s, $end + 1, 1) eq '>');
+        }
+    }
+    return (inline(skeleton($body . substr($s, $i, $end - $i), $depth + 1)), $end);
+}
+
 # git\ push: a shell word with a blank escaped outside quotes
 sub has_escaped_blank {
     my ($w) = @_;
@@ -241,6 +281,7 @@ sub skeleton {
     my $word_end = 0;    # 會執行的字串位置上，已經看過有沒有跳脫空白的字到哪裡結束；同一個字只看一次
     while ($i < $n) {
         my $c = substr $s, $i, 1;
+        if ($SHELL_ONLY && $c ne "\n" && substr($mask, $i, 1) eq 'c') { $i++; next }
         # bash -c git\ push、env -Sgit\ push：空白被跳脫，整串是一個字，這個字就是會執行的字串
         if ($i && $i >= $word_end && $c !~ /\s/ && substr($s, $i - 1, 1) =~ /[\sS=]/ && substr($mask, $i, 1) ne 'c' && runs_string($out)) {
             pos($s) = $i;
@@ -248,9 +289,9 @@ sub skeleton {
                 $word_end = pos $s;
                 my $word = substr $s, $i, $word_end - $i;
                 if (has_escaped_blank($word)) {
-                    $out .= inline(skeleton(unquote_word($word), $depth + 1));
+                    (my $text, $i) = run_text($out, unquote_word($word), $s, $word_end, $mask, $depth);
+                    $out .= $text;
                     $lit_end = length $out;
-                    $i = $word_end;
                     next;
                 }
             }
@@ -260,8 +301,9 @@ sub skeleton {
             # c\ommit、g\it、-\-no-pager、--git-dir\=x：bash 把 \o、\-、\= 當 o、-、=，一律還原，不管前面接什麼前綴；
             # 只有 commit 閘門讀的目錄（$DIR_ARG）保留跳脫，閘門靠它認出讀不出來的目錄。空白、運算子這類會改切字的跳脫不還原。
             # 只看 $out 最後 256 字：每個反斜線都掃整串 $out 會變成二次方
-            if ($next =~ /^[\w=-]$/ &&substr($out, -256) !~ $DIR_ARG) { $out .= $next }
+            if ($next =~ /^[\w=-]$/ && substr($out, -256) !~ $DIR_ARG) { $out .= $next }
             elsif ($next eq "\n") { }                     # 行尾續行：bash 把反斜線與換行整個拿掉
+            elsif ($SHELL_ONLY && $next =~ /^[*?\[]$/) { $out .= literal($next) }
             else { $out .= "\\$next" }
             $lit_end = length $out if $next ne "\n";
             $i += 2;
@@ -283,7 +325,7 @@ sub skeleton {
             my $end = index $s, $SQ, $i + 1;
             if ($end >= 0) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
-                $out .= $body !~ /^[^\s\\\$`"']*$/ ? $SQ . skeleton($body, $depth) . $SQ : $body =~ $OPERATOR ? "''" : $body;
+                $out .= $body !~ /^[^\s\\\$`"']*$/ ? $SQ . skeleton($body, $depth) . $SQ : $body =~ $OPERATOR ? "''" : literal($body);
                 $lit_end = length $out;
                 $i = $end + 1;
                 next;
@@ -299,12 +341,12 @@ sub skeleton {
             $end = -1 if $end >= $n;
             if ($end >= 0) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
-                if ($ansi) { $out .= "$SQ$body$SQ" }
-                elsif (runs_string($out)) { $out .= inline(skeleton($body, $depth + 1)) }
-                elsif ($body =~ /^\S*$/ && $body !~ $OPERATOR) { $out .= $body =~ s{\\}{\\\\}gr }    # 單引號裡的反斜線是字面字元，去掉引號後要寫成 \\
+                $i = $end + 1;
+                if ($ansi) { $out .= $SQ . literal($body) . $SQ }
+                elsif (runs_string($out)) { (my $text, $i) = run_text($out, $body, $s, $i, $mask, $depth); $out .= $text }
+                elsif ($body =~ /^\S*$/ && $body !~ $OPERATOR) { $out .= literal($body =~ s{\\}{\\\\}gr) }    # 單引號裡的反斜線是字面字元，去掉引號後要寫成 \\
                 else { $out .= "''" }
                 $lit_end = length $out;
-                $i = $end + 1;
                 next;
             }
         }
@@ -314,17 +356,18 @@ sub skeleton {
             $dq_open = $end >= $n;
             if ($end < $n) {
                 my $body = substr $s, $i + 1, $end - $i - 1;
+                $i = $end + 1;
                 if (runs_string($out)) {
                     (my $plain = $body) =~ s/\\(["\\\$`])/$1/g;
-                    $out .= inline(skeleton($plain, $depth + 1));
+                    (my $text, $i) = run_text($out, $plain, $s, $i, $mask, $depth);
+                    $out .= $text;
                 } elsif ($body =~ /^[^\s\\\$`]*$/ && $body !~ $OPERATOR) {
-                    $out .= $body;
+                    $out .= literal($body);
                     $lit_end = length $out;
                 } else {
                     $out .= '""';
                     $out .= inline(skeleton($_, $depth + 1)) for substitutions($body);
                 }
-                $i = $end + 1;
                 next;
             }
         }
@@ -335,7 +378,7 @@ sub skeleton {
         $out .= $c;
         $i++;
     }
-    return $out;
+    return $SHELL_ONLY ? drop_tests($out) : $out;
 }
 
 local $/;

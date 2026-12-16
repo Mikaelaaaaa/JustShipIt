@@ -341,10 +341,12 @@ def push_args(segment: str, expansion: str) -> list[str]:
     return [next((word for kind, word in reversed(parts) if kind == "repo"), ""), "0"]
 
 
-PUSH_FLAG = re.compile(r"-[unvq]+|--(?:set-upstream|dry-run|porcelain|force-if-includes|follow-tags|force-with-lease(?:=.*)?)")
-# 字面的 refspec。萬用字元只准在 refs/tags/ 底下，那裡的來源與目的地都不是分支
-PUSH_REF = re.compile(r"\+?[A-Za-z0-9._/-]*(?::[A-Za-z0-9._/+-]+)?|\+?refs/tags/[A-Za-z0-9._/*-]+(?::refs/tags/[A-Za-z0-9._/*-]+)?")
-# 選項的值裡 shell 會展開成好幾個字的寫法：變數、命令替換、{a,b} 與 {a..b}；多出來的字會變成 remote 與 refspec
+PUSH_FLAG = re.compile(r"-[unvq]+|--(?:set-upstream|dry-run|verbose|quiet|porcelain|force-if-includes|follow-tags|force-with-lease(?:=.*)?)")
+# 字面的 refspec：沒有 shell 會展開的字元（開頭的 ~、= 也會），也沒有 @{…}；單獨的 @ 是 HEAD 的別名，看不出推哪個分支。
+# 來源可以是 HEAD~1、HEAD^。萬用字元只准在 refs/tags/ 底下，那裡的來源與目的地都不是分支
+PUSH_REF = re.compile(r"""(?!\+?@$|[~=])\+?[^\s$`*?\[{}"'\\:]*(?::[^\s$`*?\[{}"'\\:~^]+)?|\+?refs/tags/[A-Za-z0-9._/*-]+(?::refs/tags/[A-Za-z0-9._/*-]+)?""")
+# 選項的值裡 shell 會展開成好幾個字的寫法：變數、命令替換、{a,b} 與 {a..b}；多出來的字會變成 remote 與 refspec。
+# 萬用字元不在這裡看：骨架已經去掉引號，分不出 'x*' 與 x*，由 hooks/security-guard.sh 讀 --shell-only 的骨架擋
 EXPANDS = re.compile(r"[$`]|\{.*(?:,|\.\.).*\}")
 
 

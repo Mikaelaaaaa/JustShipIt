@@ -134,4 +134,19 @@ for c in 'echo K=v > app/.en*' 'cp /tmp/k app/.en?' 'echo K=v > app/.[e]nv' 'ech
   reason "$out" | grep -qF '字面檔名' || fail "deny 要請 agent 寫字面檔名（${c}）: $(reason "$out")"
   reason "$out" | grep -qF -- "${c##* }" || fail "deny 要寫出目標（${c}）: $(reason "$out")"
 done
+card_grants '["env"]'
+out="$(gg 'echo K=v > app/.en*')"; assert_eq "$(decision "$out")" deny "env 授權蓋不掉萬用字元: $(reason "$out")"
+card_grants '[]'
+# 加引號或跳脫的萬用字元是字面檔名；直譯器的 heredoc 本體、(( )) 與 [[ ]] 裡的 > 不是寫檔
+for c in "git mv 'pages/[id].tsx' 'pages/[slug].tsx'" 'cp /tmp/p.tsx "pages/[slug].tsx"' 'cp /tmp/p.tsx pages/\[slug\].tsx' \
+  $'cat > \'pages/[slug].tsx\' <<\'EOF\'\nx\nEOF' $'python3 - <<\'EOF\'\ndef f(x) -> list[str]:\n    return x\nEOF' \
+  $'node - <<\'EOF\'\nconsole.log([1].map(x => x*2))\nEOF' $'psql -c x <<\'EOF\'\nselect 1 where a > b*2\nEOF' \
+  '(( n > 3*2 )) && echo y' 'if [[ $a > b* ]]; then echo y; fi' 'ls # > out*.log'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "沒有寫到萬用字元的檔，不該出聲（${c}）: $(reason "$out")$(cat "$FX/hook.err")"
+done
+# 看起來像算術或條件、其實會執行的寫檔照擋
+for c in '(( 1 )) && echo x > app/.en*' 'echo [[ > app/.en* ]]' '[[ -f a ]] > app/.en*' $'bash <<\'EOF\'\necho K=v > app/.en*\nEOF' \
+  "cp a 'x['*"; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "真的寫到萬用字元的檔要擋（${c}）"
+done
 echo "grant-gate-bash-write ok"

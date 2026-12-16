@@ -195,7 +195,7 @@ printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$O
 in_repo() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
 # 驗收：同一份 spec「括號、管線與路徑後面的 git 照樣檢查」。SECR 停在 feature 分支，暫存區有一把金鑰
 for c in '(git push origin main)' '/usr/bin/git push origin main' 'true|git push origin main' '(git commit -m x)' '/usr/bin/git commit -m x' \
-  '(git add .env)' '/usr/bin/git add .env' 'true&git push origin main' 'x=$(git push origin main)' 'echo `git push origin main`' \
+  '(git add .env)' '/usr/bin/git add .env' 'git add .env;true' 'true&git push origin main' 'x=$(git push origin main)' 'echo `git push origin main`' \
   'cat <(git push origin main)'; do
   out="$(in_repo "$SECR" "$c")"; assert_eq "$(decision "$out")" deny "git 前面是括號、管線或路徑也要擋（${c}）"
 done
@@ -206,7 +206,9 @@ done
 out="$(in_repo "$SECR" '(git commit)')"; assert_eq "$(decision "$out")" deny "(git commit) 也要擋"
 # 同一份 spec「只是提到 git 或推自己的分支時不擋」
 for c in '(git push origin feat)' '/usr/bin/git push origin feat' 'echo "run git push origin main later"' 'ls .git/push' \
-  'grep -rn "git push" hooks' '(git add .env.example)'; do
+  'grep -rn "git push" hooks' '(git add .env.example)' 'git status # then (git push)' $'python3 - <<\'EOF\'\n# (git push)\nEOF' \
+  'git add a.txt && (. ./.env; npm test)' 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev' \
+  'apt-get install -y git --no-install-recommends'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "只是提到 git 或推自己的分支要放行（${c}）: $(reason "$out")"
 done
 
@@ -221,13 +223,16 @@ out="$(in_repo "$FEATR" 'git --attr-source HEAD push origin feat')"; assert_eq "
 
 # 驗收：同一份 spec「不認得的全域長選項擋下」：不知道它吃不吃下一個字，就認不出哪個字是子命令
 for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x' "git -C $FEATR --made-up x push origin feat" \
-  'git --no-pager log && git --made-up x push origin feat' '(git --made-up x push origin feat)'; do
+  'git --no-pager log && git --made-up x push origin feat' '(git --made-up x push origin feat)' 'git --made-up x p' 'A=1 git --made-up x p' \
+  'sudo -n git --made-up x p' '/usr/bin/git --made-up x p' 'if true; then git --made-up x p; fi' 'timeout 9 git --made-up x push origin feat'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "不認得的全域長選項要擋（${c}）"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done
 # 同一份 spec「git 手冊列出的全域長選項照常放行」
 for c in 'git --no-pager push origin feat' "git --git-dir=$FEATR/.git --work-tree $FEATR push origin feat" \
   'git --literal-pathspecs --no-optional-locks commit -m "fix: x"' 'git --namespace ns push origin feat' 'git --version' 'git --exec-path' \
-  'git --exec-path && echo done' 'git --list-cmds=builtins' 'git log --made-up' 'echo "git --made-up x push"'; do
+  'git --exec-path && echo done' 'git --list-cmds=builtins' 'git log --made-up' 'echo "git --made-up x push"' \
+  'git --help' 'git --html-path' 'git --man-path' 'git --info-path' 'git --paginate log' 'git --bare log' 'git --no-replace-objects log' \
+  'git --no-lazy-fetch log' 'git --no-advice log' 'git --glob-pathspecs log' 'git --noglob-pathspecs log' 'git --icase-pathspecs log'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "手冊列出的全域長選項要放行（${c}）: $(reason "$out")"
 done

@@ -23,6 +23,18 @@ SKELETON=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-ske
 # git 與子命令之間可以夾全域選項（-C、-c、--git-dir 等），樣式跟 hooks/opsx-grant-gate.sh 共用
 source "$(dirname "${BASH_SOURCE[0]}")/_git-re.sh"
 
+# What the shell itself runs: no comments, python or SQL heredoc bodies, arithmetic or [[ ]]. Only a command with git in it needs it.
+SHELL_ONLY=""
+if [[ "$SKELETON" == *git* ]]; then
+  SHELL_ONLY=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-skeleton.pl" --shell-only) || deny "perl failed, cannot read the command skeleton. Make sure perl works."
+fi
+# Prints where the command has a git command whose subcommand matches. After a blank or ; the whole skeleton counts, so
+# text a python or node body may run stays covered; after ( | & ` or a path only what the shell runs does.
+git_matches() { # <regex of the subcommand and what follows it>
+  grep -oE "(^|[[:space:];]|&&|\|\|)${GIT_PRE}$1" <<< "$SKELETON" || true
+  grep -oE "${GIT_AT}${GIT_PRE}$1" <<< "$SHELL_ONLY" || true
+}
+
 OPSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
@@ -101,7 +113,7 @@ git_config_values() { # <variable> <dir> <git-dir> <git config args...>
 }
 
 deny_unlisted() { # <the first push argument cmdsegments.py pushunlisted does not know, empty when it knows them all>
-  [[ -z "$1" ]] || deny "git push: the argument $1 is not a literal branch or a flag this check knows (\"\" stands for quoted text with a variable, a blank or a shell operator in it). A variable, command substitution, {a,b}, @{…} or wildcard can send main/master along. Write the remote and the branch name literally, with only -u, -n, -v, -q, -o, --set-upstream, --dry-run, --porcelain, --force-with-lease, --force-if-includes or --follow-tags."
+  [[ -z "$1" ]] || deny "git push: the argument $1 is not a literal branch or a flag this check knows (\"\" stands for quoted text with a variable, a blank or a shell operator in it). A variable, command substitution, {a,b}, @{…} or wildcard can send main/master along. Write the remote and the branch name literally, with only -u, -n, -v, -q, -o, --set-upstream, --dry-run, --verbose, --quiet, --porcelain, --force-with-lease, --force-if-includes or --follow-tags."
 }
 
 # Denies a push whose destination git takes from config: a mirror remote, a remote.<r>.push value that maps to
@@ -177,22 +189,21 @@ if echo "$SKELETON" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}" \
 fi
 
 # ── Global options git's manual does not list ──
-# Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too.
-GIT_OPTIONS=$(echo "$SKELETON" | grep -oE "${GIT_WORD}([[:space:]]+(${GIT_GOPT}))+" || true)
+# Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too. git counts when
+# it is the command word, or when push, commit or add follows; in grep -rn git --include=*.sh it is only an argument.
+GIT_RUN="git([[:space:]]+(${GIT_GOPT}))+"
+GIT_FIRST="${GIT_CMD_POS}((env|sudo|exec)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*|${GIT_NV})*(\\\\|[^[:space:];&|()\`\$]*/)?"
+GIT_OPTIONS=$(grep -oE "${GIT_FIRST}${GIT_RUN}|${GIT_AT}${GIT_RUN}[[:space:]]([^;&|]*[[:space:]])?(push|commit|add)${GIT_SUB_END}" <<< "$SHELL_ONLY" \
+  | grep -oE "${GIT_AT}${GIT_RUN}" || true)
 while IFS= read -r run; do
   [[ -z "$run" || "$run" =~ ^${GIT_WORD}([[:space:]]+(${GIT_KNOWN_OPT}))+$ ]] \
     || deny "git: a global option before the subcommand is not one git's manual lists, so the checks cannot tell which word is the subcommand: ${run# }. Remove that option."
 done <<< "$GIT_OPTIONS"
 
 # A single & runs what is before it at the same time as the rest, so the branch and the index the checks read can change
-# before git reads them. && and the & of a redirect (>&, <&, &>) or of |& do not. A comment is dropped first, except when
-# the command has a # right after a quote or a backslash: the skeleton prints a quoted '#x' as #x.
-UNCOMMENTED="$SKELETON"
-[[ "$COMMAND" == *[\'\"\\]'#'* ]] || UNCOMMENTED=$(sed -E 's/(^|[^\\][[:space:]])#.*$/\1/' <<< "$SKELETON")
-BACKGROUND=""
-if grep -qE '(^|[^&|<>\\])&([^&>]|$)' <<< "$UNCOMMENTED"; then BACKGROUND=1; fi
+# before git reads them. && and the & of a redirect (>&, <&, &>) or of |& do not.
 deny_background() { # <subcommand> <segment>
-  [[ -z "$BACKGROUND" ]] || deny "git $1: the command has a & that runs part of it in the background, at the same time as the rest, so the branch and the changes the checks read can change before git reads them: $2. Run git $1 as its own command, without &."
+  ! grep -qE '(^|[^&|<>\\])&([^&>]|$)' <<< "$SHELL_ONLY" || deny "git $1: the command has a & that runs part of it in the background, at the same time as the rest, so the branch and the changes the checks read can change before git reads them: $2. Run git $1 as its own command, without &."
 }
 
 # ── Aliases already in the git config ──
@@ -201,7 +212,7 @@ deny_background() { # <subcommand> <segment>
 ALIAS_PUSH=0
 ALIAS_COMMIT=0
 ALIAS_COMMIT_TEXT=""
-GIT_SUBS=$(echo "$SKELETON" | grep -oE "${GIT_AT}${GIT_PRE}[A-Za-z0-9][A-Za-z0-9_.-]*" | awk '{print $NF}' || true)
+GIT_SUBS=$(git_matches '[A-Za-z0-9][A-Za-z0-9_.-]*' | awk '{print $NF}')
 if [[ -n "$GIT_SUBS" ]]; then
   BUILTINS=$(git --list-cmds=builtins) || deny "git: git --list-cmds=builtins failed, cannot tell a git alias from a builtin command."
   ALIAS_SUB=""
@@ -222,12 +233,12 @@ if [[ -n "$GIT_SUBS" ]]; then
 fi
 
 # ── Block the other subcommands that push ──
-if echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PRE}(subtree([[:space:]]+[^[:space:];&|()]+)*[[:space:]]+push|send-pack|http-push)${GIT_SUB_END}"; then
+if [[ -n "$(git_matches "(subtree([[:space:]]+[^[:space:];&|()]+)*[[:space:]]+push|send-pack|http-push)${GIT_SUB_END}")" ]]; then
   deny "git: subtree push, send-pack and http-push send commits without the checks on git push, so they are blocked. Use git push <remote> <branch> instead."
 fi
 
 # ── Block push to main/master ──
-if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PUSH}${GIT_SUB_END}"; then
+if [[ "$ALIAS_PUSH" == 1 || -n "$(git_matches "push${GIT_SUB_END}")" ]]; then
   load_git_targets push
   FOUND=0
   UNKNOWN=""
@@ -293,19 +304,23 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PUSH}
     deny "Force push is blocked. Use --force-with-lease if you must overwrite remote history."
   fi
   deny_unlisted "$UNLISTED"
+  # An unquoted wildcard in an option's value can match several files, and the extra words become the remote and the
+  # refspec. After key= they all start with key=, so none of them is a branch.
+  deny_unlisted "$(grep -oE "${GIT_PRE}(${PUSH_WORDS})([[:space:]][^;&|]*)?[[:space:]](-[A-Za-z]*o|--[a-z-]+)([[:space:]]+|=)[^[:space:]=;&|]*[*?[][^[:space:];&|]*" <<< "$SHELL_ONLY" | awk 'NR == 1 {print $NF}')"
   [[ -z "$SHELL_ALIAS_SEG" ]] \
     || deny "git push: the shell alias in $SHELL_ALIAS_SEG is not a plain git push command (a function, a pipeline or several commands), so the remote and the push settings cannot be read. Write it as a git alias (alias.<name> = push ...) or run the full git push command."
 fi
 
 # ── Block git add of .env files ──
-if echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PRE}add(\\s|\$)"; then
-  if echo "$COMMAND" | grep -E '\.(env|env\.local|env\.docker)([[:space:];&|)`]|$)' | grep -qv 'example'; then
+if [[ -n "$(git_matches 'add([[:space:]]|$)')" ]]; then
+  # right before ; & | ) or ` only a file of the add itself counts: (. ./.env; npm test) after it just reads the file
+  if echo "$COMMAND" | grep -E '\.(env|env\.local|env\.docker)([[:space:]]|$)|[[:space:]]add[[:space:]][^;&|()`]*\.(env|env\.local|env\.docker)[;&|)`]' | grep -qv 'example'; then
     deny "Adding .env files is blocked. Only .env.example files should be committed."
   fi
 fi
 
 # ── Block commits with AI attribution ──
-if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PRE}commit${GIT_SUB_END}"; then
+if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; then
   # Only the attribution forms count: a trailer line starting with Co-Authored-By / Generated with that names
   # Claude or Anthropic, or --author / --trailer / GIT_AUTHOR_NAME / GIT_COMMITTER_NAME carrying those names.
   # Prose that merely mentions them, and paths like /private/tmp/claude-502/x, are not attribution.
@@ -323,7 +338,7 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PRE
 fi
 
 # ── Credential leak scan on commit ──
-if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${GIT_AT}${GIT_PRE}commit${GIT_SUB_END}"; then
+if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; then
   load_git_targets commit
   FOUND=0
   UNKNOWN=""

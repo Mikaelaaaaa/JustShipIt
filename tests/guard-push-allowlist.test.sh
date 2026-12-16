@@ -26,7 +26,8 @@ for row in 'git push origin HEAD:refs/heads/{main,x}@@{main,x}' 'git push origin
 done
 # 選項的值沒加引號又會展開成好幾個字時，多出來的字是 remote 與 refspec
 for c in 'git push -o $X origin feat' 'git push -o {x,origin,main}' 'git push --push-option=$X origin feat' 'git push --force-with-lease=$X origin feat' \
-  'git push -o `cat f` origin feat' 'git push -uo $X origin feat'; do
+  'git push -o `cat f` origin feat' 'git push -uo $X origin feat' 'git push -o * origin feat' 'git push origin -o m*' 'git push --push-option=x? origin feat' \
+  'git push --force-with-lease=[a-z]* origin feat' 'git push origin ~/x' 'git push origin @' 'git push origin feat:x^0' 'git push origin =x'; do
   expect_deny "$c" 'literal'
 done
 
@@ -36,7 +37,9 @@ for c in 'git push' 'git push origin feat' 'git push -u origin feat' 'git push -
   'git push -u origin feat 2>&1' 'git push origin feat > "$TMPDIR/push.log"' 'git push --force-with-lease=feat:abc123 --force-if-includes origin feat' \
   'git push --follow-tags origin feat' 'git push --recurse-submodules=check origin feat' 'git push origin feat:+x' 'git push origin :feat' \
   "git push origin 'refs/tags/v1-*'" 'git push -- origin feat' 'git push --dry-run --porcelain origin feat' 'git ci -m x' \
-  'git push -o "$TITLE" origin feat'; do
+  'git push -o "$TITLE" origin feat' 'git push -q origin feat' 'git push -n origin feat' 'git push --verbose --quiet origin feat' \
+  'git push origin feat/issue#12' 'git push origin feat/pkg@2' 'git push origin feat/c++' 'git push origin feat/修正' \
+  'git push origin HEAD~1:feat' 'git push origin HEAD^:feat'; do
   expect_allow "$c"
 done
 
