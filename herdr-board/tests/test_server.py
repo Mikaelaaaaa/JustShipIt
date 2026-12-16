@@ -1013,6 +1013,128 @@ class CacheInvalidationTest(unittest.TestCase):
     def begun(self) -> int:
         return len(self.begun_log.read_text().splitlines())
 
+    def restart(self, **env) -> None:
+        """換一支帶額外環境變數的 server（縮短 STALE_MAX_S、WATCH_S），快取從空的開始。"""
+        self.proc.kill()
+        self.proc.wait()
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+        self.proc, _, port = start_server(dict(self.env, **env), None)
+        self.base = "http://127.0.0.1:%d" % port
+
+    def test_stale_cache_get_waits_for_fresh_collect(self):
+        """specs/board-web「快取太舊時 GET 等新一輪」Scenario「快取舊過上限的 GET 等新一輪」"""
+        self.restart(OPSX_TEST_STALE_MAX_S="1")
+        self.out_file.write_text('{"n": 1}')
+        self.assertEqual(self.get_json()[:2], (200, {"n": 1}))
+        time.sleep(1.2)
+        self.sleep_file.write_text("1")
+        self.out_file.write_text('{"n": 2}')
+        status, body, took = self.get_json()
+        self.assertEqual((status, body), (200, {"n": 2}), "快取舊過上限，不回舊結果")
+        self.assertGreaterEqual(took, 0.9, "等這個 GET 之後才開始的那輪 collect 跑完")
+
+    def test_cache_within_stale_max_is_served_at_once(self):
+        """specs/board-web「快取太舊時 GET 等新一輪」Scenario「上限內的 GET 立刻回快取」"""
+        self.restart(OPSX_TEST_STALE_MAX_S="30")
+        self.out_file.write_text('{"n": 1}')
+        self.assertEqual(self.get_json()[:2], (200, {"n": 1}))
+        time.sleep(3.2)   # 超過 CACHE_S、還在上限內
+        self.sleep_file.write_text("1")
+        self.out_file.write_text('{"n": 2}')
+        status, body, took = self.get_json()
+        self.assertEqual((status, body), (200, {"n": 1}))
+        self.assertLess(took, 0.5)
+        self.wait_lines(self.begun_log, 2)
+
+    def watched_repo(self) -> pathlib.Path:
+        """repo 底下兩張卡 x、y；collect 結果的 repo_paths 指到它，server 才知道要看哪個 repo。"""
+        changes = self.repo / "openspec" / "changes"
+        for slug in ("x", "y"):
+            (changes / slug).mkdir(parents=True, exist_ok=True)
+            (changes / slug / "gates.md").write_text("")
+            (changes / slug / "status.json").write_text("{}")
+        self.out_file.write_text(json.dumps({"repo_paths": {"r": str(self.repo)}}))
+        self.restart(OPSX_TEST_WATCH_S="0.1")
+        self.assertEqual(self.get_json()[0], 200)
+        time.sleep(0.5)   # 監看記下第一份簽名
+        self.assertEqual(self.begun(), 1)
+        return changes
+
+    def test_card_gates_change_reruns_collect(self):
+        """specs/board-web「卡的檔案變了就刷新」Scenario「卡的 gates.md 改了就重跑 collect」"""
+        changes = self.watched_repo()
+        (changes / "x" / "gates.md").write_text("## g1\nstatus: open\n")
+        self.wait_lines(self.begun_log, 2)
+
+    def test_card_dir_gone_reruns_collect_and_keeps_watching(self):
+        """specs/board-web「卡的檔案變了就刷新」Scenario「卡目錄消失也重跑 collect」"""
+        changes = self.watched_repo()
+        shutil.move(str(changes / "x"), str(self.tmp / "x-moved"))
+        self.wait_lines(self.begun_log, 2)
+        self.wait_lines(self.collect_log, 2)
+        (changes / "y" / "status.json").write_text('{"phase": "apply"}')
+        self.wait_lines(self.begun_log, 3)
+        shutil.move(str(self.tmp / "x-moved"), str(changes / "x"))
+
+    def test_dispatch_json_change_reruns_collect(self):
+        """specs/board-web「卡的檔案變了就刷新」Scenario「dispatch.json 改了就重跑 collect」"""
+        self.watched_repo()
+        (self.state / "dispatch.json").write_text('{"r/x": {"pane": "p1"}}')
+        self.wait_lines(self.begun_log, 2)
+        (self.state / "dispatch.json").unlink()
+        self.wait_lines(self.begun_log, 3)
+
+    def test_non_object_json_is_502_and_does_not_wedge(self):
+        """collect 印合法但不是物件的 JSON：回 502，之後的 collect 照常跑。"""
+        self.out_file.write_text("[]")
+        status, body, _ = self.get_json()
+        self.assertEqual(status, 502)
+        self.assertIn("list", body["error"])
+        self.out_file.write_text('{"n": 1}')
+        self.assertEqual(self.req("/api/stop", {"slug": "x"}), 200)
+        self.assertEqual(self.get_json()[:2], (200, {"n": 1}))
+
+    def test_card_change_does_not_block_get(self):
+        """監看觸發的刷新只在背景跑：collect 要跑 1 秒，GET 照舊立刻回快取。"""
+        changes = self.watched_repo()
+        self.sleep_file.write_text("1")
+        (changes / "x" / "gates.md").write_text("## g1\nstatus: open\n")
+        self.wait_lines(self.begun_log, 2)
+        status, _, took = self.get_json()
+        self.assertEqual(status, 200)
+        self.assertLess(took, 0.5, "卡檔變動不讓 GET 等 collect")
+
+    def test_card_change_during_collect_reruns_after_it(self):
+        """collect 跑到一半卡檔又變：跑完再補一輪。"""
+        changes = self.watched_repo()
+        self.sleep_file.write_text("1")
+        (changes / "x" / "gates.md").write_text("a")
+        self.wait_lines(self.begun_log, 2)
+        (changes / "y" / "gates.md").write_text("b")
+        self.wait_lines(self.begun_log, 3)
+
+    def test_sub_inbox_and_stop_said_changes_rerun_collect(self):
+        changes = self.watched_repo()
+        (changes / "x" / "subs" / "s1").mkdir(parents=True, exist_ok=True)
+        (changes / "x" / "subs" / "s1" / "gates.md").write_text("g")
+        self.wait_lines(self.begun_log, 2)
+        self.wait_lines(self.collect_log, 2)
+        (changes / "y" / "inbox.md").write_text("i")
+        self.wait_lines(self.begun_log, 3)
+        self.wait_lines(self.collect_log, 3)
+        (self.state / "stop-said").mkdir(exist_ok=True)
+        (self.state / "stop-said" / "r-x").write_text("停住")
+        self.wait_lines(self.begun_log, 4)
+        shutil.rmtree(changes / "x" / "subs")
+        (self.state / "stop-said" / "r-x").unlink()
+
+    def test_no_file_change_no_collect(self):
+        """specs/board-web「卡的檔案變了就刷新」Scenario「檔都沒變就不跑」"""
+        self.watched_repo()
+        time.sleep(1)
+        self.assertEqual(self.begun(), 1, "檔都沒變、沒有 GET：不跑 collect")
+
     def test_first_get_waits_for_collect(self):
         self.sleep_file.write_text("1")
         self.out_file.write_text('{"n": 1}')
@@ -1331,6 +1453,13 @@ class CardFilesTest(unittest.TestCase):
         status, body = self.get("card=a/x&path=specs/foo/spec.md")
         self.assertEqual(status, 200, body)
         self.assertEqual(body["t"], "spec")
+
+
+class StampTest(unittest.TestCase):
+    def test_missing_path_is_recorded_not_raised(self):
+        """glob 列到之後被刪的檔：stamp 記成讀不到，監看 thread 不死（design D4）。"""
+        p = str(pathlib.Path(tempfile.mkdtemp(prefix="opsx-stamp.")) / "gone.md")
+        self.assertEqual(server.stamp(p), (p, None, None))
 
 
 class CardFileFunctionsTest(unittest.TestCase):

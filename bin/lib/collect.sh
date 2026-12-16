@@ -461,6 +461,9 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"
     # 人停就是往後排：有 open gate 也不進待處理，gate 照樣列在 open_gates，重新派時還在
     elif gateowed.human_stopped(dispatch, parked, key): section, hold = "等待中", DEFERRED
+    # 進行中要等於實際在工作的 pane 數：pane 寫完 gate 還在跑就不算等人，停下後下一輪才進待處理；blocked 是停在終端機提示等人，不算。
+    # 待 relaunch 的卡 pane 在跑也拿不到 MCP，照下面的規則
+    elif agent_status == "working" and not c["relaunch_pending"]: section = "進行中"
     elif waiting and needs_human(c, in_force, agent_status, repo_paths[repo_], prs, disp is not None, opened): section = "待處理"
     # 准了 MCP 而 pane 還沒 relaunch：哪個階段都一樣在等 drive
     elif c["relaunch_pending"]: section, hold = "等待中", "等 relaunch"
