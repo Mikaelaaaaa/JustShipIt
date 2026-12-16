@@ -189,6 +189,11 @@ for c in "git push origin feat && echo GIT_DIR=$MAINR/.git" 'git push origin fea
   'git push origin feat && echo MY_GIT_DIRS=1' "git push origin feat && git log --grep 'GIT DIR x'"; do
   expect_allow "$FEATR" "$c"
 done
+# printf -v 把值寫進變數，不是只印字；-v 可以跟名字黏在一起
+for c in "printf -v GIT_DIR %s /.git; git push origin HEAD" "printf -vGIT_DIR %s /.git; git push origin HEAD" \
+  "printf \\-v GIT_DIR %s /.git; git push origin HEAD"; do
+  expect_deny "$FEATR" "$c" "GIT_DIR"
+done
 # commit 管線：段裡任何 git 字的子命令寫 index 才擋，管線以 & 結尾也擋
 for c in 'git commit -m x | timeout 9 git add -A' 'git commit -m x | cat & git add -A' 'git commit -m x | git pull' \
   'git commit -m x | git rebase main' 'git commit -m x | git switch -' 'git commit -m x | git am p.patch' \
@@ -197,4 +202,8 @@ for c in 'git commit -m x | timeout 9 git add -A' 'git commit -m x | cat & git a
   expect_deny "$LEAKY" "$c" 'run the earlier part as its own command'
 done
 expect_allow "$LEAKY" 'git commit -m x | timeout 9 git log -1'
+# 管線走到 && 或 || 就停：後面的段等 commit 跑完才執行
+for c in 'git commit -m x | cat && git add -A' 'git commit -m x | cat || git add -A'; do
+  expect_allow "$LEAKY" "$c"
+done
 echo "guard-git-env ok"

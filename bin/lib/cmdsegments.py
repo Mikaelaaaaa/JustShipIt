@@ -637,13 +637,18 @@ def segment_git_env(segment: str) -> set[str]:
 
 
 def git_env(skeleton: str) -> set[str]:
-    """整條指令（含命令替換與 bash -c 的本體）裡的 segment_git_env，加上命令字不是 echo、printf 的段裡以字邊界出現的 git 環境變數名
+    """整條指令（含命令替換與 bash -c 的本體）裡的 segment_git_env，加上命令字不是 echo、printf（沒帶 -v）的段裡以字邊界出現的 git 環境變數名
     （路徑與名字拼接的寫法逐一補不完，看名字當底）。不追賦值作用在哪一段：出現就當成每個 push／commit 段都生效。"""
     names = set()
     for seg in split_text(skeleton, WRITE_SUBST):
         names |= segment_git_env(seg)
         tokens = stripped_tokens(seg)
-        if not tokens or tokens[0] not in ("echo", "printf"):
+        if tokens and tokens[0] == "printf":
+            # printf -v NAME、-vNAME 把值寫進變數；選項字可以帶跳脫（\-v）
+            flags = [ESCAPE.sub(r"\1", t) for t in tokens[1:]]
+            if any(t.startswith("-v") for t in flags):
+                names |= set(GIT_ENV_NAME.findall(" ".join(t.removeprefix("-v") for t in flags)))
+        elif not tokens or tokens[0] != "echo":
             names |= set(GIT_ENV_NAME.findall(seg))
     return names
 

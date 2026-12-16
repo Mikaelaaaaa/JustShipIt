@@ -44,6 +44,24 @@ for c in 'git push origin feat' 'git push origin feat 2>&1 | tail -1' 'git push 
   expect_allow "$c"
 done
 
+# 反斜線續行：bash 把後面幾行接成同一條 push，那幾行的替換也要擋
+for c in $'git push origin \\\n  "$BRANCH"' $'git push \\\n  origin \\\n  HEAD:`echo main`' $'git push origin \\\n  @{-1}' \
+  $'git \\\n  push origin "$BRANCH"' $'git push origin HEAD:ma\\\n$X'; do
+  expect_deny "$c" 'literal'
+done
+for c in $'git push \\\n  -u origin \\\n  feat' $'git push origin \\\n  feat && echo $HOME' $'git push origin feat\necho $HOME'; do
+  expect_allow "$c"
+done
+
+# Requirement: 只寫一個冒號的 refspec 擋下
+for c in 'git push origin :' "git push origin ':'" 'git push origin \:' 'git push origin feat :' 'git push -- origin :' \
+  $'git push origin \\\n  :'; do
+  expect_deny "$c" 'main/master'
+done
+for c in 'git push origin :feat' 'git push origin feat:feat' 'git push -o : origin feat'; do
+  expect_allow "$c"
+done
+
 # Requirement: 命令列上目的地含萬用字元的 push 擋下
 for c in "git push origin 'refs/heads/*:refs/heads/*'" "git push origin 'refs/*:refs/*'" "git push origin '*:*'" \
   "git push origin 'refs/heads/*'" "git push origin 'refs/heads/feat-*:refs/heads/feat-*'" \

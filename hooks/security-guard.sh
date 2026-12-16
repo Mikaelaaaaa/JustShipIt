@@ -120,6 +120,8 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
   # destination is the source. Option values (-o x*) are not refspecs, which is why pushargs reads them.
   if [[ "$refspecs" != 0 ]]; then
     while IFS= read -r refspec; do
+      [[ "${refspec#+}" != ':' ]] \
+        || deny "Do not push directly to main/master: the refspec $refspec is git's matching refspec, which sends every branch that exists on both sides, main/master included. Name the branch to push."
       dst="${refspec#+}"
       dst="${dst##*:}"
       if [[ "$dst" == *'*'* && "$dst" != refs/tags/* ]]; then
@@ -243,8 +245,9 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
     deny "git push: a one-off -c or --config-env setting is not seen by the checks, which read the repo config before the command runs, and it can change where the push goes. Write the setting into the repo config (git config <key> <value>) as its own command, then run git push on its own."
   fi
   # The hook reads the push arguments before the shell expands them, and @{…} is resolved by git as it runs. The raw
-  # command is read, because the skeleton blanks quoted text; only the arguments of the same push segment count.
-  if printf '%s\n%s\n' "$COMMAND" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*([\$\`]|@\\{)"; then
+  # command is read, because the skeleton blanks quoted text; only the arguments of the same push segment count. grep works
+  # line by line, so the command is read a second time with its backslash-newline continuations joined the way bash joins them.
+  if printf '%s\n%s\n%s\n' "$COMMAND" "${COMMAND//\\$'\n'/}" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*([\$\`]|@\\{)"; then
     deny "git push: the arguments use \$, a backquote or @{…} (a variable, command substitution or a ref git resolves as it runs), so the destination is only known once the command runs. Write the remote and the branch name literally."
   fi
   # 同一段 push 內，refspec 目標是 main / master（或 git 會補成 refs/heads/main 的 heads/main）才算；分支名只含 main 片段、
