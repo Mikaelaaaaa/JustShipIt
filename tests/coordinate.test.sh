@@ -1460,7 +1460,8 @@ round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
 grep 'feature g 不交 m3' "$LOG" | grep -q '停了但 worktree 還在' || fail "停了但 worktree 還在也要記：$(cat "$LOG")"
 ! grep 'feature g 不交 m3' "$LOG" | grep -q '放掉' || fail "停掉的 m3 不能記成放掉：$(cat "$LOG")"
-grep 'feature g 不開 session' "$LOG" | grep '照單卡派' | grep -q 'm3' || fail "只剩停掉的單卡要記照單卡派：$(cat "$LOG")"
+grep 'feature g 不開 session' "$LOG" | grep '停了，不會自動派' | grep -q 'm3' || fail "只剩停掉的單卡要記停了、不會自動派（design D6）：$(cat "$LOG")"
+assert_not_grep "照單卡派" "$LOG"
 assert_not_grep "等級算不出來或人停" "$LOG"
 # worktree 收掉了：不再佔分支，照開
 rmdir "$R/.claude/worktrees/m3"
@@ -1501,6 +1502,12 @@ grep 'feature g 不交 m3' "$LOG" | grep -q 'pane 已收、條目沒停，worktr
 assert_not_grep "照單卡派" "$LOG"
 assert_not_grep "停了但 worktree 還在" "$LOG"
 assert_not_grep "等級算不出來或人停" "$LOG"
+rm -f "$MEMO"
+# 同樣的 m3，但 worktree 已不在（design D5）：交給 session
+printf '{"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/m3-gone" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
+assert_not_grep "要人看" "$LOG"
 cards '[{"slug":"m3"}]'
 rmdir "$R/.claude/worktrees/m3"; rm -f "$MEMO"; printf '{}' > "$DISP"
 
@@ -1664,6 +1671,12 @@ assert_grep "^opsx dispatch --feature r --only r2 " "$OPSX_FAKE_LOG"
 grep 'feature r 不交 r1' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，要人看' || fail "pane 已收的 r1 要記要人看：$(cat "$LOG")"
 assert_not_grep "停了但 worktree 還在" "$LOG"
 assert_not_grep "照單卡派" "$LOG"
+rm -f "$MEMO"
+# 同樣的 r1，但 worktree 已不在（design D5）：沒有分支被佔，r1 留在 --only 交給 session，不記要人看
+printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/r1-gone" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature r --only r1,r2 " "$OPSX_FAKE_LOG"
+assert_not_grep "要人看" "$LOG"
 rm -f "$MEMO"; printf '{"demo/r1":{"mode":"stopped","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s"}}' "$R/.claude/worktrees/r1" > "$DISP"
 
 # r1 是 coordinator 自己 parked 的（gate 已答、條目 stopped、worktree 在）：照舊單卡重派，不因 r 由 session 代管就永遠沒人派
