@@ -121,6 +121,13 @@ st_map_ready() { # <卡目錄> <slug>
   case "$first" in skip：*) return 0 ;; esac
   [[ $first =~ $re ]] && [ "${BASH_REMATCH[1]}" = "$2" ]
 }
+# 使用者打得開邏輯表：檔案在，或放行不要表。只在還沒審過時看，審過之後不重產表，檔案不見由 mergeready 擋合併
+st_map_openable() { # <卡目錄>
+  local ST_SECTION re='^[[:space:]]*skip：'
+  [ ! -f "$1/logic-map.md" ] || return 0
+  st_section "$1" 邏輯表
+  [[ $ST_SECTION =~ $re ]]
+}
 # `## MR` 段 `審過：<sha>` 的 sha，沒有這一行或不到 7 碼印空
 st_approved_sha() { # <卡目錄>
   local ST_SECTION re=$'\n''審過：([0-9a-f]{7,40})([[:space:]]|$)'
@@ -280,7 +287,8 @@ stage_of() { # <top> <slug>
       if ! st_map_ready "$d" "$slug"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）\n' "$slug" "$kind"
       elif [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（MR 已開，先把 task 做完）\n' "$slug" "$kind" "$reads"
       elif st_approved "$top" "$slug" "$d"; then printf 'babysit · %s · %s · skills/babysit/SKILL.md（使用者審過了，做到可以合併）\n' "$slug" "$kind"
-      elif st_handed_over "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s，這一站不做事\n' "$slug" "$kind" "$slug"
+      elif ! st_map_openable "$d"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，logic-map.md 不見了，要重產）\n' "$slug" "$kind"
+      elif st_handed_over "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s --sha <審的版本>，這一站不做事\n' "$slug" "$kind" "$slug"
       else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，給使用者審的訊息還沒寫）\n' "$slug" "$kind"; fi
     elif [ -f "$d/tasks.md" ] && [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（review 退回了 task，先做完）\n' "$slug" "$kind" "$reads"
     elif why="$(st_no_mr_why "$top" "$slug")"; then printf 'archive · %s · %s · skills/archive/SKILL.md（沒有 MR：workplan mr: none、branch 沒有 commit）\n' "$slug" "$kind"

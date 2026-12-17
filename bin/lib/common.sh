@@ -16,6 +16,11 @@ git_toplevel() {
 }
 # 目前所在 worktree 自己的根（要動 worktree 裡的檔才用這個）
 git_worktree_top() { git rev-parse --show-toplevel 2>/dev/null || true; }
+# 目前在派出去的卡的 pane 裡：dispatch 的 claude 帶 OPSX_CARD；codex 沒有 env 通道，看 worktree 路徑
+in_card_pane() {
+  [ -z "${OPSX_CARD:-}" ] || return 0
+  case "$(git_worktree_top)" in */.claude/worktrees/*/*) return 1 ;; */.claude/worktrees/*) return 0 ;; *) return 1 ;; esac
+}
 # 共用的 .git 目錄（worktree 時指向主 repo 的 .git）
 git_common_dir() { git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true; }
 git_branch() { git rev-parse --abbrev-ref HEAD 2>/dev/null || true; }

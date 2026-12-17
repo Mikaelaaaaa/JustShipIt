@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# opsx approve <slug> [--repo <top>] [--sha <使用者看的版本>] [--auto-merge|--no-auto-merge]：使用者審過這支 MR。
-# --sha 是使用者看的那個版本（看板畫面上的、或訊息寫的）：MR 之後又推了就拒絕，不把沒看過的版本當成審過。
+# opsx approve <slug> --sha <使用者看的版本> [--repo <top>] [--auto-merge|--no-auto-merge]：使用者審過這支 MR。
+# --sha 是使用者看的那個版本（看板畫面上的、或訊息寫的）：MR 之後又推了就拒絕，沒帶也拒絕並印出目前版本，不把沒看過的版本當成審過。
 # report.md 的 ## MR 段寫 `審過：<MR head sha> <時間>`，記要不要自動合併，然後讓卡從下一站繼續。--show 只印現在的核准，不寫。
 # 看板「審過了」按鈕與協調者轉達都走這裡；派出去的卡的 agent 不能替使用者核准。specs/user-review-stage。
 
@@ -22,7 +22,7 @@ opsx_approve() {
       *) [ -z "$slug" ] && slug="$1" || die "approve: 多餘的參數 $1"; shift ;;
     esac
   done
-  [ -n "$slug" ] || die "approve: 用法 opsx approve <slug> [--repo <top>] [--sha <commit>] [--auto-merge|--no-auto-merge] [--show]"
+  [ -n "$slug" ] || die "approve: 用法 opsx approve <slug> --sha <審的版本> [--repo <top>] [--auto-merge|--no-auto-merge]，或 opsx approve <slug> --show"
   [ -z "$seen" ] || [[ $seen =~ ^[0-9a-f]{7,40}$ ]] || die "approve: --sha 要是 7 到 40 碼的 commit，拿到：$seen"
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "approve: 不在 git repo 裡，或給 --repo"
@@ -31,10 +31,11 @@ opsx_approve() {
   [ -d "$d" ] || die "approve: 沒有這張卡：$d"
   if [ -n "$show" ]; then approve_show "$repo/$slug" "$d"; return; fi
 
-  ! in_card_pane || die "approve: 只有使用者或協調者能核准，派出去的卡的 pane 不行；使用者在看板按「審過了」，或在自己的終端機跑 opsx approve $slug --repo $top"
+  ! in_card_pane || die "approve: 只有使用者或協調者能核准，派出去的卡的 pane 不行；使用者在看板按「審過了」，或在自己的終端機跑 opsx approve $slug --sha <審的版本> --repo $top"
   refuse_if_handed "$repo" "$slug" approve
   st_mr_in_report "$d" || die "approve: $slug 的 report.md 沒有 MR 連結，還沒到使用者審"
   st_map_ready "$d" "$slug" || die "approve: $slug 的邏輯表還沒產好（report.md 的 ## 邏輯表），產好再審"
+  st_map_openable "$d" || die "approve: $slug 的邏輯表檔案不見了（$d/logic-map.md），產好再審"
   st_handed_over "$d" || die "approve: $slug 的 report.md 還沒有 ## 給使用者審，pr 還沒做完，寫好再審"
 
   local url mr row state sha err; url="$(st_mr_url "$d")"
@@ -46,7 +47,8 @@ opsx_approve() {
     state:closed|state:CLOSED) die "approve: $url 已關閉，不核准" ;;
   esac
   [ -n "$sha" ] || die "approve: 查不到 $url 的 head commit（${err:-forge 沒回}），綁不到版本，不核准"
-  [ -z "$seen" ] || [[ $sha == "$seen"* ]] || die "approve: 你看的是 ${seen}，$url 又推了新的版本 ${sha:0:7}，看過新的再核准"
+  [ -n "$seen" ] || die "approve: 沒說你看的是哪一版，不核准；$url 目前是 ${sha:0:7}，看過這一版就跑 opsx approve $slug --sha ${sha:0:7} --repo $top"
+  [[ $sha == "$seen"* ]] || die "approve: 你看的是 ${seen}，$url 又推了新的版本 ${sha:0:7}，看過新的再核准"
   if ! st_sha_on_card "$top" "$slug" "$sha"; then
     git -C "$top" fetch -q "$(primary_remote "$top")" >/dev/null 2>&1 || true
     st_sha_on_card "$top" "$slug" "$sha" || die "approve: 本機查不到 ${sha}（MR 的 head）在 $slug 的分支上，先 git fetch 再核准"
@@ -71,12 +73,6 @@ opsx_approve() {
   say "approve: $slug 審過 ${sha}，下一站 /opsx-workflow:$stage $slug"
   card_continue "$top" "$repo" "$slug" "$stage" \
     || die "approve: 審過已寫進 report.md，但卡沒有繼續（上面是原因）；在看板重派，或 opsx dispatch $slug --repo $top"
-}
-
-# 目前在派出去的卡的 pane 裡：dispatch 的 claude 帶 OPSX_CARD；codex 沒有 env 通道，看 worktree 路徑
-in_card_pane() {
-  [ -z "${OPSX_CARD:-}" ] || return 0
-  case "$(git_worktree_top)" in */.claude/worktrees/*/*) return 1 ;; */.claude/worktrees/*) return 0 ;; *) return 1 ;; esac
 }
 
 # 自動合併的授權綁審過的版本：要就記 sha，不要就清掉舊的。沒有舊的就不碰受保護位置，協調者在沙盒裡也能轉達

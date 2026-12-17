@@ -49,7 +49,7 @@ opsx_answer() {
   result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, re, sys, tomllib
-sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, gatetype, grantactions, jsonfile, mcpgrant, safefile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, cardtasks, gatetype, grantactions, jsonfile, mcpgrant, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
                                              e["OPSX_A_REPO"], e["OPSX_A_SLUG"], e["OPSX_A_SD"], e["OPSX_A_NOW"])
@@ -162,6 +162,14 @@ elif grant == "this":
     if not dispatched:
         fail("answer: 「這次」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）" % key)
     authz.update(sd, add_once)
+
+# babysit 8b 問「審過之後行為變了」的 gate：答改回去就先多一個沒勾的 task 再標 answered，中間不會有一刻看起來可以合併
+BACK = "改回審過的樣子"
+if BACK in field("選項") and re.match(r"(選\s*|[A-Za-z]\s*[.、:：]?\s*)*" + BACK, text) and os.path.exists(os.path.join(d, "tasks.md")):
+    try:
+        cardtasks.add_ruling(d, "把審過之後變了的行為%s（gate %s）" % (BACK, title_of(sec)))
+    except (ValueError, OSError) as ex:
+        fail("answer: 加不進 tasks.md，gate 沒有改成 answered：%s" % ex)
 
 if redo is not None:
     # 舊代答可能沒有 answered_at，所以先拿掉再跟新答案一起寫

@@ -70,6 +70,7 @@ commit_on() { git -C "$A" checkout -q -b "feat/$1/mika" main && git -C "$A" comm
 for who in y x; do
   reset; card x; card y; tasks x 1; tasks y 1; commit_on "$who"
   refused "$who 開發中" '使用者說要併才帶 --in-progress' y --into x; assert_grep "$who" "$OUT"
+  export OPSX_CARD=y; refused "卡的 pane 自己加選項" 只有使用者或協調者 y --into x --in-progress; unset OPSX_CARD
   mc y --into x --in-progress; assert_eq "$?" 0 "--in-progress：$(cat "$OUT")"; assert_no_file "$C/y"
   git -C "$A" branch -q -D "feat/$who/mika"
 done
@@ -78,6 +79,11 @@ done
 reset; card x; card y; tasks x 1 1 1 1 1; tasks y 2; refused 五段 '上限 5 段' y --into x
 reset; card x; card y; tasks x 1; tasks y 4 3; refused 一段七個 '超過 6 個' y --into x
 reset; card x; card y; tasks x 1 1 1 1; tasks y 3 3; mc y --into x; assert_eq "$?" 0 "剛好 5 段、6 個要併得進：$(cat "$OUT")"
+
+# 目標是舊卡：只提醒，照併
+reset; card x; card y; tasks x 1 1 1 1 1; tasks y 2; sed -i '' 's/^created: .*/created: 2026-12-16/' "$C/x/.openspec.yaml"
+mc y --into x; assert_eq "$?" 0 "舊卡超過上限也要併得進：$(cat "$OUT")"; assert_grep '超過 5 段' "$OUT"; assert_no_file "$C/y"
+assert_eq "$(grep -c '（y）$' "$C/x/tasks.md")" 2
 
 # ========== 來源自己的併入段一起帶過去，拆得回來 ==========
 reset; card x; card y 'impact: data' 'evidence: y.py:1'; card z 'impact: security' 'evidence: z.py:1' 'spec: docs/z'
@@ -164,6 +170,20 @@ reset; card x; card y; wp '[w]' '[y]'; mc y --into x; assert_eq "$?" 0 "$(cat "$
 reset; card x; card y; wp '[w]' '[w]'; sed -i '' 's/^      - name: w$/      - name: w\
         depends-on: [y]/' "$WP"
 refused 成環 成環 y --into x
+
+# ========== 拆出去時列出原本依賴它的卡 ==========
+told() { grep '原本依賴' "$OUT" || true; }
+reset; card x; card y; card z; wp '[y]' '[y]'; mc y --into x; assert_eq "$?" 0 "$(cat "$OUT")"; before="$(shasum "$WP")"
+opsx split-out --repo "$A" x y > "$OUT" 2>&1 || fail "$(cat "$OUT")"
+case "$(told)" in *"依賴 y"*"x、z"*y-2*depends-on*) ;; *) fail "要列出 x 與 z：$(cat "$OUT")" ;; esac
+assert_grep 'depends-on: \[x\]' "$WP"   # 只提醒，不自動改回
+# 沒有卡依賴它、或依賴的卡後來不等目標了：不列
+reset; card x; card y; card z; wp '[w]'; mc y --into x; opsx split-out --repo "$A" x y > "$OUT" 2>&1 || fail "$(cat "$OUT")"; assert_eq "$(told)" ""
+reset; card x; card y; card z; wp '[y]'; mc y --into x; sed -i '' 's/depends-on: \[x\]/depends-on: [w]/' "$WP"
+opsx split-out --repo "$A" x y > "$OUT" 2>&1 || fail "$(cat "$OUT")"; assert_eq "$(told)" ""
+# 跟著別張卡再併一次，記錄不掉
+reset; card x; card y; card z; card q; wp '[q]'; mc q --into y; assert_eq "$?" 0 "$(cat "$OUT")"; mc y --into x; assert_eq "$?" 0 "$(cat "$OUT")"
+opsx split-out --repo "$A" x q > "$OUT" 2>&1 || fail "$(cat "$OUT")"; case "$(told)" in *"依賴 q"*z*) ;; *) fail "再併一次後仍要列出 z：$(cat "$OUT")" ;; esac
 
 # ========== z 還寫著依賴 y：x 合併前不滿足，合併後滿足 ==========
 reset; card x; card y; card z; mkdir -p "$A/.git"

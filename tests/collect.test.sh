@@ -512,7 +512,7 @@ mkcard6 lv
 # 等使用者審的卡：pane 可以收；互動模式的、卡上還有 open gate 的留著
 for s in wa wi wg; do
   mkcard6 "$s"; D="$RP6/o/openspec/changes/$s"; printf '## 1\n\n- [x] 1.1 a\n' > "$D/tasks.md"
-  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/o/-/merge_requests/61\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' "$s" > "$D/report.md"
+  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/o/-/merge_requests/61\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' "$s" > "$D/report.md"; printf '# map\n' > "$D/logic-map.md"
 done
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$RP6/o/openspec/changes/wg/gates.md"
 printf '{"o/wa":{"pane":"w1:pa","mode":"autopilot"},"o/wi":{"pane":"w1:pb","mode":"interactive"},"o/wg":{"pane":"w1:pc","mode":"autopilot"},"o/ar":{"pane":"w1:p1","mode":"autopilot","worktree":"%s/.claude/worktrees/ar"},"o/ar2":{"pane":"w1:p8","mode":"autopilot"},"o/sp":{"pane":"w1:p2","mode":"autopilot"},"o/st":{"pane":"w1:p3","mode":"stopped"},"o/cm":{"pane":"w1:p4","mode":"autopilot"},"o/re":{"pane":"w1:p5","mode":"stopped"},"o/lv":{"pane":"w1:p6","mode":"autopilot"}}' "$O" > "$OPSX_STATE_DIR/dispatch.json"

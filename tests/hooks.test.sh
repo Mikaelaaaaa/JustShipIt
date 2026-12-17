@@ -55,8 +55,8 @@ printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"20
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：review · eval-core' || fail "router: review: $(reason "$out")"
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：pr · eval-core' || fail "router: pr: $(reason "$out")"
-printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$C/report.md"
-out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：wait · eval-core · bug-fix · 等你審' || fail "router: 表產好、沒審過 → 等你審: $(reason "$out")"
+printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$C/report.md"; printf '# map\n' > "$C/logic-map.md"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：wait · eval-core · bug-fix · 等你審' || fail "router: 表產好、沒審過 → 等你審: $(reason "$out")"; rm "$C/logic-map.md"
 printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n審過：%s 2026-12-16T12:00:00+08:00\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n' "$(git -C "$R" rev-parse HEAD)" > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：babysit · eval-core' || fail "router: 審過 → babysit: $(reason "$out")"
 # 模式規則：照 dispatch.json 該卡的 mode 附在那行後面；drive 讀成 autopilot；沒派過不附
@@ -1594,11 +1594,11 @@ printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 �
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: MR 已開還沒產表 → 擋"; reason "$out" | grep -q '/opsx-workflow:pr' || fail "stop: 沒產表要叫 /pr: $(reason "$out")"
 # 等你審：不擋、不寫「卡在接」gate、不查 forge，告訴協調者輪到使用者審；status.json 不是 green 也一樣
 rm -f "$C/gates.md"; cp "$C/status.json" "$FX/status.keep"; printf '{"phase":"pr","step":1,"total":1,"label":"x","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
-mr_report "$EVAL_MR" "$EVAL_MAP"
+mr_report "$EVAL_MR" "$EVAL_MAP"; printf '# map\n' > "$C/logic-map.md"
 KEEP=1 sg >/dev/null; KEEP=1 sg >/dev/null; KEEP=1 sg >/dev/null; KEEP=1 sg >/dev/null
 out="$(sgc)"; assert_eq "$out" "" "stop: 等你審放行"; assert_no_file "$C/gates.md"
-assert_grep '^channel t1 \[eval-core\] 停住：等你審，看完跑 opsx approve eval-core$' "$CL"; assert_not_grep '^mr view' "$CL"
-assert_eq "$(said 1)" "等你審" "stop: 等你審記下原因"; said_fresh
+assert_grep '^channel t1 \[eval-core\] 停住：等你審，看完跑 opsx approve eval-core --sha <審的版本>$' "$CL"; assert_not_grep '^mr view' "$CL"
+assert_eq "$(said 1)" "等你審" "stop: 等你審記下原因"; said_fresh; rm "$C/logic-map.md"
 cp "$FX/status.keep" "$C/status.json"
 # babysit 站：使用者審過，還沒有 babysit: 行
 approved_report

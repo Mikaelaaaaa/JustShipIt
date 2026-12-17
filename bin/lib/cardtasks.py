@@ -106,6 +106,22 @@ def without(text: str, mid: str, ids: set) -> str:
     return "\n".join(out)
 
 
+def with_ruling(text: str, task: str) -> str:
+    """檔尾多一段 `## R<k>. 使用者裁示`，裡面一個沒勾的 task；k 接在最大的 R 段之後。"""
+    k = max([int(n) for n in re.findall(r"(?m)^## R(\d+)\.", text)] or [0]) + 1
+    return text.rstrip("\n") + "\n\n## R%d. 使用者裁示\n\n- [ ] R%d.1 %s\n" % (k, k, task)
+
+
+def add_ruling(card_dir: str, task: str) -> None:
+    """同一句已經在就不再加：答案寫到一半失敗時會重跑。"""
+    path = os.path.join(card_dir, "tasks.md")
+    with safefile.CardLock(card_dir):
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+        if task not in text:
+            safefile.write_atomic(path, with_ruling(text, task))
+
+
 def add(card_dir: str, task: str) -> str:
     path = os.path.join(card_dir, "tasks.md")
     with safefile.CardLock(card_dir):

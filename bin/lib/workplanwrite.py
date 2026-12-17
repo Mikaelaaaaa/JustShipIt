@@ -293,18 +293,49 @@ def _cut(lines: list, item: tuple) -> None:
     del lines[item[0]:end]
 
 
+def _gone(prs: list, src: str, into: str) -> tuple:
+    """src 併進 into 時 workplan 少掉什麼，回 (整個 PR 拿掉嗎, 不再存在的名字)；PR 底下還有別的 change 就只少 src 這個名字。"""
+    mine = chain.find_pr(prs, src)
+    changes = [c.get("name") for c in mine.get("changes") or []] if mine is not None else []
+    whole = mine is not None and mine is not chain.find_pr(prs, into) and (mine["name"] == src or changes == [src])
+    return whole, {src, mine["name"], *changes} if whole else {src}
+
+
+def _waiting(features: list, names: set) -> list:
+    """depends-on 提到 names 的 feature、PR、change 名，照檔案順序、不重複；names 自己不算。"""
+    prs = [p for f in features for p in f.get("prs") or []]
+    items = [x for p in prs for x in [p, *(p.get("changes") or [])]] + features
+    return list(dict.fromkeys(x["name"] for x in items if x.get("name") not in names and names & set(x.get("depends-on") or [])))
+
+
+def _features(top: str) -> list:
+    path = os.path.join(top, "openspec", "workplan.yaml")
+    return (chain.load_workplan(path).get("features") or []) if os.path.exists(path) else []
+
+
+def waiting_for(top: str, src: str, into: str) -> list:
+    """src 併進 into 之前依賴 src 的名字，fold_card 會把它們改成依賴 into（into 自己的那一條是拿掉）。"""
+    features = _features(top)
+    return _waiting(features, _gone([p for f in features for p in f.get("prs") or []], src, into)[1])
+
+
+def still_waiting(top: str, card: str, names: list) -> list:
+    """names 裡現在還依賴 card 的；card 自己留著，它對來源的依賴在併的時候拿掉了。"""
+    features = _features(top)
+    pr = chain.find_pr([p for f in features for p in f.get("prs") or []], card)
+    own = {card} | ({pr["name"]} if pr is not None else set())
+    now = _waiting(features, own)
+    return [n for n in names if n in own or n in now]
+
+
 def _folded(text: str, src: str, into: str, plan: dict) -> str:
     """workplan 全文拿掉 src 的 PR（PR 底下還有別的 change 就只拿掉它那一個），依賴它的改成依賴 into。"""
     prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
     mine, theirs = chain.find_pr(prs, src), chain.find_pr(prs, into)
     to = theirs["name"] if theirs is not None else into
-    names, lines = {src}, text.split("\n")
+    (whole, names), lines = _gone(prs, src, into), text.split("\n")
     walk = lambda: [(f, _children(lines, f, "feature") or []) for f in _items(lines, _header(lines, "features", 0, len(lines), 0))]
     if mine is not None:
-        changes = [c.get("name") for c in mine.get("changes") or []]
-        whole = mine is not theirs and (mine["name"] == src or changes == [src])
-        if whole:
-            names |= {mine["name"], *changes}
         feature, pr = next((f, p) for f, ps in walk() for p in ps if p[3] == mine["name"])
         doomed = pr if whole else next((c for c in _children(lines, pr, "PR") or [] if c[3] == src), None)
         # attach 替單張卡開的 feature 跟卡同名，PR 拿掉就空了，一起拿掉；人取名的 feature 留著

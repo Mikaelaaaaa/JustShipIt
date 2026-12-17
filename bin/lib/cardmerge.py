@@ -51,8 +51,13 @@ def over_limit(into_dir: str, tasks: str) -> str:
     return p.stdout.strip()
 
 
+def size_enforced(into_dir: str) -> bool:
+    """目標是要查大小上限的新卡，跟 opsx check 同一個界線（check.sh 的 SIZE_SINCE）。舊卡超過只提醒。"""
+    return subprocess.run(["bash", "-c", 'source "$1"; created_after "$2" "$SIZE_SINCE"', "opsx-merge-card", os.path.join(LIB, "check.sh"), into_dir]).returncode == 0
+
+
 def unpacked(text: str, slug: str, repo: str, inbox: str) -> tuple:
-    """來源自己的併入段拆開：回 (來源沒有這些段時的全文, [(id, 原文, 拆回獨立卡的全文，沒有 - carried: 的舊段是空字串, 證據行)])。
+    """來源自己的併入段拆開：回 (來源沒有這些段時的全文, [(id, 原文, 時間, 拆回獨立卡的全文，沒有 - carried: 的舊段是空字串, 證據行, 原本依賴它的名字)])。
     先拆開再各自併進目標，之後從目標拆走其中一段時，撤掉的才只有那一段帶來的欄位。"""
     inboxmerge.refuse_unreadable(text)
     out = []
@@ -63,22 +68,24 @@ def unpacked(text: str, slug: str, repo: str, inbox: str) -> tuple:
         fields = inboxmerge.parse([x.rstrip("\n") for x in lines[a:b]])
         whole = inboxmerge.card_body(fields) if "carried" in fields else ""
         line = next((x for x in text.split("\n") if x.startswith(marker(repo, mid))), "")
-        out.append((mid, "".join(lines[a:b]), fields["when"], whole, line))
+        out.append((mid, "".join(lines[a:b]), fields["when"], whole, line, fields.get("waiting", "")))
     for mid, *_ in out:
         text = inboxmerge.reverted(text, slug, mid, repo, inbox)
     return text, out
 
 
-def new_inbox(top: str, src: str, into: str, when: str, cur: str, source: str, where: str) -> tuple:
+def new_inbox(top: str, src: str, into: str, when: str, cur: str, source: str, where: str, waiting: list) -> tuple:
     """目標 inbox.md 併完的全文與來源那段的 id、被改名的併入 id {舊: 新}。"""
     repo = os.path.basename(top)
     inboxmerge.summary_check(source, src)
     own, nested = unpacked(source, src, repo, os.path.join(top, "openspec", "changes", src, "inbox.md"))
     text, mid = inboxmerge.merged_in(cur, own, src, when, into, where)
+    text = inboxmerge.with_waiting(text, mid, "、".join(waiting))
     renamed = {}
-    for old, block, at, whole, line in nested:
+    for old, block, at, whole, line, waited in nested:
         if whole:
             text, new = inboxmerge.merged_in(text, whole, old, at, into, where)
+            text = inboxmerge.with_waiting(text, new, waited)
         else:
             text, new = inboxmerge.moved_in(text, block, old)
         if new != old:
@@ -112,7 +119,7 @@ def tasks_from_inbox(cur: str, text: str, mid: str, tasks: str) -> str:
 def refuse_developing(top: str, prs: list, slugs: tuple) -> None:
     busy = [s for s in slugs if cardwork.own_commits(top, prs, s)]
     if busy:
-        raise ValueError("%s 的分支已有自己的 commit，開發中的卡不併；使用者說要併才帶 --in-progress" % "、".join(busy))
+        raise ValueError("%s 的分支已有自己的 commit，開發中的卡不併；使用者說要併才帶 --in-progress（由使用者或協調者跑）" % "、".join(busy))
 
 
 def merge(top: str, src: str, into: str, when: str, flags: set, argv: list) -> int:
@@ -131,9 +138,9 @@ def merge(top: str, src: str, into: str, when: str, flags: set, argv: list) -> i
         old_tasks = read(tasks) if os.path.exists(tasks) else None
         done_inbox = any(x.startswith(marker(os.path.basename(top), src)) for x in cur.split("\n"))
         done_tasks = old_tasks is not None and re.search(r"(?m)^## \d+\. 併自 %s(（|$)" % re.escape(src), old_tasks) is not None
-        writes = []
+        writes, remind = [], ""
         if not done_inbox:
-            text, mid, renamed = new_inbox(top, src, into, when, cur, source, inbox)
+            text, mid, renamed = new_inbox(top, src, into, when, cur, source, inbox, workplanwrite.waiting_for(top, src, into))
             if not done_tasks:
                 if "in-progress" not in flags:
                     refuse_developing(top, prs, (src, into))
@@ -146,11 +153,16 @@ def merge(top: str, src: str, into: str, when: str, flags: set, argv: list) -> i
                     grown = new_tasks(old_tasks, todo, src, mid, renamed)
                     over = over_limit(into_dir, grown) if grown != old_tasks else ""
                     if over:
-                        raise ValueError("併完會超過上限（一張卡上限 5 段、共 30 個 task，一段上限 6 個）：%s" % over.replace("\n", "；"))
+                        over = "（一張卡上限 5 段、共 30 個 task，一段上限 6 個）：%s" % over.replace("\n", "；")
+                        if size_enforced(into_dir):
+                            raise ValueError("併完會超過上限" + over)
+                        remind = "目標 %s 是舊卡，照併，但會超過上限%s" % (into, over)
                     writes.append((tasks, grown))
             # 證據行是「併過了」的記號，inbox.md 排在 tasks.md 後面寫，記號在就代表兩個檔都寫完
             writes.append((inbox, text))
         workplanwrite.fold_card(top, src, into, dry=True)
+        if remind:
+            print("opsx: merge-card: %s" % remind, file=sys.stderr)
 
         try:
             for path, new in writes:

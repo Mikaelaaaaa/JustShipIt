@@ -117,7 +117,7 @@ opsx init
 | `opsx new --name <卡名> -- <一句話>` | 開一張收件卡 |
 | `opsx dispatch <卡>` | 派給 agent：開 worktree、pane，送出第一句 |
 | `opsx answer <卡> --gate <id> <文字>` | 回 agent 留下的 gate |
-| `opsx approve <卡>` | 審過 MR，讓卡往下走；要自動合併加 `--auto-merge` |
+| `opsx approve <卡> --sha <審的版本>` | 審過 MR，讓卡往下走；要自動合併加 `--auto-merge` |
 | `opsx merge <卡>` | 一次性核准合併，在沙盒外執行 |
 | `opsx stop <卡>` | 停下派出去的卡 |
 | `opsx sync` | 把指派給你的 issue 與程式碼裡的 `shortcut:` 註解撈進收件匣 |

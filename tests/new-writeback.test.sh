@@ -70,6 +70,16 @@ agent "$W" --standalone "main 上也會壞" --kind-of-work planned --repo "$A" -
 assert_eq "$(cat "$OUT")" bar; assert_grep 'main 上也會壞' "$C/bar/inbox.md"; assert_grep '^source: agent:foo$' "$C/bar/inbox.md"
 assert_eq "$(shasum "$C/foo/tasks.md" "$C/foo/inbox.md")" "$before" "開新卡時 foo 不變"
 
+# --- 開到別的 repo：不寫回自己的卡，也不帶自己卡的規格（路徑在那邊讀不到）---
+B="$(mk_opsx_repo b)"; git -C "$B" branch -M main
+for why in "" "b 的問題"; do
+  rm -rf "$B/openspec/changes/bar"; FOO_FM=$'spec: docs/s\n'; foo tasks; FOO_FM=; before="$(shasum "$C/foo/tasks.md" "$C/foo/inbox.md")"
+  agent "$W" ${why:+--standalone "$why"} --kind-of-work planned --repo "$B" -- b 的問題; assert_eq "$?" 0 "$(cat "$ERR")"
+  assert_eq "$(cat "$OUT")" bar "別的 repo"; assert_grep '^source: agent:foo$' "$B/openspec/changes/bar/inbox.md"
+  assert_not_grep '^spec:' "$B/openspec/changes/bar/inbox.md"; assert_no_file "$C/bar"
+  assert_eq "$(shasum "$C/foo/tasks.md" "$C/foo/inbox.md")" "$before" "替別的 repo 開卡時 foo 不變"
+done
+
 # --- 已合併或已封存：開新卡 ---
 foo; mkdir -p "$C/archive"; mv "$C/foo" "$C/archive/2026-12-17-foo"
 agent "$W" --kind-of-work planned --repo "$A" -- 封存後看到的; assert_eq "$?" 0 "$(cat "$ERR")"

@@ -11,7 +11,7 @@
 
 ## Build the map
 
-Skip this section when the line under `## 邏輯表` in report.md is `openspec/changes/<slug>/logic-map.md · <sha>` for this card, whatever the sha, or starts with `skip：`. The card already has its map, or the user waived it.
+Skip this section when the line under `## 邏輯表` in report.md is `openspec/changes/<slug>/logic-map.md · <sha>` for this card, whatever the sha, or starts with `skip：`. The card already has its map, or the user waived it. The one exception is a card the user has not approved yet whose logic-map.md is gone from its directory: build the map again then, because the card does not reach 等你審 without a map the user can open.
 
 Look first at the newest `## logic-map-failed-<n>` gate in gates.md. When it is open, repeat its question and stop; open no new gate. When it is answered and the line under `## 邏輯表` is a `產表失敗：` line, continue by that answer (see "When it fails") instead of starting at step 1: after a relaunch the answer arrives only as a prompt, and starting over would fetch again and drop a waiver.
 

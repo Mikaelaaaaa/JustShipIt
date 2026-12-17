@@ -280,7 +280,7 @@ case "$lost_rc" in
 esac
 
 # 等你審：輪到使用者，agent 沒有下一站，任何一項都不擋。pane 由 reap 收
-if [ "$stage" = wait ]; then rm -f "$state"; stop_record "等你審"; say_once "[$slug] 停住：等你審，看完跑 opsx approve $slug"; exit 0; fi
+if [ "$stage" = wait ]; then rm -f "$state"; stop_record "等你審"; say_once "[$slug] 停住：等你審，看完跑 opsx approve $slug --sha <審的版本>"; exit 0; fi
 
 # 背景工作還在跑：agent 只能等通知，這一輪不算沒接站。babysit 站先判，在跑就不查 forge：兩件都做會超過 hook 的 10 秒
 bg_wait=""

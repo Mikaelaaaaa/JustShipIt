@@ -115,7 +115,7 @@ PY
   [ -d "$d" ] || die "dispatch: 沒有這張卡：$d"
   # 等使用者審的卡沒有事可派，送 babysit 會動到還沒審的 MR
   if [ -z "$feature" ] && [ "$(stage_name "$top" "$card")" = wait ]; then
-    die "dispatch: $card 的 MR 在等使用者審，不派；審完跑 opsx approve $card"
+    die "dispatch: $card 的 MR 在等使用者審，不派；審完跑 opsx approve $card --sha <審的版本>"
   fi
   if [ -z "$feature" ]; then
     # 人停掉的 session 成員卡：session 還活著就交回 session（grill D1），它的 branch 可能正被 session 的 worktree checkout，單卡派會被 git 拒絕

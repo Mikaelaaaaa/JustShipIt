@@ -424,6 +424,8 @@ D20="$(printf '%s\n' "$DUTIES" | awk '/^20\. /{on=1} on&&/^(21\. |## )/{exit} on
 for s in '## 給使用者審' '--auto-merge' '--sha <審的版本>' '--no-auto-merge' 'Never approve on your own judgment' 'neither you nor coordinate fixes its CI'; do
   case "$D20" in *"$s"*) ;; *) fail "職責 20 缺：$s" ;; esac
 done
+case "$D20" in *'The one notice that still comes before the approval is `MR 卡在已關閉`'*) ;; *) fail "職責 20 要寫審之前 MR 被關掉照樣通知（design D34）" ;; esac
+case "$(duty 6)" in *'原本依賴'*'depends-on'*) ;; *) fail "職責 6 要寫拆出去後怎麼改依賴（design D44）" ;; esac
 case "$D20" in *'opsx note <card>'*'opsx approve <card> --repo <top>'*) ;; *) fail "職責 20 要先寫裁示再核准" ;; esac
 case "$(duty 16)" in *'made once'*'never ask a pane to rebuild it'*'stays in the same card whatever its size'*) ;; *) fail "職責 16 要寫表只產一次、裁要改留在同一張卡" ;; esac
 case "$(duty 12)" in *'Only once the user has approved it'*) ;; *) fail "職責 12 只在審過之後解衝突" ;; esac

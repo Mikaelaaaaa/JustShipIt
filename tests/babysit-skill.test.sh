@@ -50,6 +50,8 @@ assert_fixed 'when the MR'"'"'s `merge_when_pipeline_succeeds` is true, also wri
 # 加一行不覆蓋：舊的「已問」還在，取消過的自動合併才不會自己回來。先開 gate 再寫「已問」，斷在中間才不會變成可以合併
 assert_fixed "Add one line under \`## MR\`, below any earlier \`審後：\` line and never over it" "$AFTER"
 assert_fixed "Write the gate first and the \`已問\` line after it" "$AFTER"
+# 答「改回審過的樣子」：task 沒勾就不能合併（design D39）
+for k in 'When they answer 改回審過的樣子' '`opsx answer` has already added an unchecked task' 'continue to `/opsx-workflow:apply <slug>`' 'The card cannot merge while that task is unchecked'; do assert_fixed "$k" "$AFTER"; done
 assert_fixed 'Then judge what the push changed, step 8b' "$STEP"
 assert_fixed 'never run pr step 6' "$STEP"
 python3 -I - "$STEP" <<'PY' || fail "步 8 要先推送、再判斷改動、再回覆 thread"

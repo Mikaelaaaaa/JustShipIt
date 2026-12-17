@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cardtasks  # noqa: E402
 import priority  # noqa: E402
 import safefile  # noqa: E402
+import workplanwrite  # noqa: E402
 
 # ## 後零格或多格空白都算段開頭，### 是別的層級
 HEAD = re.compile(r"^##(?!#)")
@@ -38,7 +39,8 @@ FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.S)
 MERGED = re.compile(r"^##\s*併入")
 MERGED_HEAD = re.compile(r"^## 併入：(\S+) (\S+)\s*$")
 ID_LINE = re.compile(r"^- id: (\S+)\s*$")
-FIELD = re.compile(r"^- (id|kind_of_work|evidence|type|area|carried): (.*)$")
+# waiting：併之前依賴這張卡、併的時候改掉的名字，split-out 拆出去時列給人看
+FIELD = re.compile(r"^- (id|kind_of_work|evidence|type|area|carried|waiting): (.*)$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 INDENT = "  "
 SUMMARY_HEAD = re.compile(r"^## 一句話\s*$")   # 跟 collect.sh 讀一般卡一句話的規則一樣容許尾端空白
@@ -239,6 +241,7 @@ def sections(text: str) -> list:
             got = parse(lines[a:b])
             got.pop("body", None)   # 看板只列一句話；一行形狀沒有 body
             got.pop("carried", None)   # 只給 split-out 撤回用；一行形狀與舊段沒有
+            got.pop("waiting", None)   # 只給 split-out 提醒用
             out.append((lines[a], got))
         except ValueError as e:
             out.append((lines[a], e))
@@ -407,6 +410,8 @@ def split_out(card_dir: str, mid: str, top: str) -> None:
         slug, inbox = os.path.basename(card_dir), os.path.join(card_dir, "inbox.md")
         with open(inbox, encoding="utf-8", newline="") as f:
             before = f.read()
+        start, end = find(before, mid)
+        waited = parse([x.rstrip("\n") for x in LINE.findall(before)[start:end]]).get("waiting", "")
         after = reverted(before, slug, mid, os.path.basename(top), inbox)
         tasks, left = os.path.join(card_dir, "tasks.md"), None
         if os.path.isfile(tasks):
@@ -430,6 +435,19 @@ def split_out(card_dir: str, mid: str, top: str) -> None:
         if left is not None:
             safefile.write_atomic(tasks, left)
         safefile.write_atomic(inbox, after)
+    if waited:
+        remind_waiting(top, slug, mid, p.stdout.strip(), waited.split("、"))
+
+
+def remind_waiting(top: str, slug: str, mid: str, new: str, names: list) -> None:
+    """併卡時改成依賴 slug 的卡不會自己改回來，在 stderr 列出現在還等著 slug 的。拆已經做完了，讀不了 workplan 也只提醒。"""
+    try:
+        names = workplanwrite.still_waiting(top, slug, names)
+    except (ValueError, OSError) as e:
+        print("split-out: workplan 讀不了（%s），沒辦法確認這些卡現在等誰" % e, file=sys.stderr)
+    if names:
+        print("split-out: 這些原本依賴 %s，併卡時改掉了：%s。還要等 %s 的話，把它加進它們在 workplan 的 depends-on"
+              % (mid, "、".join(names), new), file=sys.stderr)
 
 
 def with_evidence(text: str, line: str, where: str) -> str:
@@ -489,14 +507,23 @@ def facts(slug: str, text: str) -> dict:
             "spec": listed(fm, "spec")}
 
 
+def with_waiting(text: str, mid: str, names: str) -> str:
+    """mid 那段記下原本依賴它的名字（以、分隔）；沒有就不寫這一行。"""
+    return with_field(text, mid, "waiting", names) if names else text
+
+
 def with_carried(text: str, mid: str, record: dict) -> str:
-    """record 以 `- carried: <一行 JSON>` 插在 mid 那段併入欄位列最後一行之後。"""
+    return with_field(text, mid, "carried", json.dumps(record, ensure_ascii=False))
+
+
+def with_field(text: str, mid: str, key: str, value: str) -> str:
+    """`- <key>: <value>` 插在 mid 那段併入欄位列最後一行之後。"""
     lines = LINE.findall(text)
     start, end = find(text, mid)
     blank = next((i for i in range(start + 2, end) if lines[i] == "\n"), None)
     if blank is None:
-        raise ValueError("併入段 %s 的欄位列後面沒有空行，記不了 - carried:" % mid)
-    lines.insert(blank, "- carried: %s\n" % json.dumps(record, ensure_ascii=False))
+        raise ValueError("併入段 %s 的欄位列後面沒有空行，記不了 - %s:" % (mid, key))
+    lines.insert(blank, "- %s: %s\n" % (key, value))
     return "".join(lines)
 
 

@@ -861,7 +861,7 @@ q_refused cap-mr "有 MR 的卡"
 # 等使用者審的卡不派：名額有空也一樣，訊息說審完跑什麼
 mkdir -p "$R/openspec/changes/cap-wait"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/cap-wait/.openspec.yaml"
 printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/cap-wait/tasks.md"
-printf '# report\n\n## MR\nhttps://gitlab.example.invalid/g/p/-/merge_requests/1\n\n## 邏輯表\nopenspec/changes/cap-wait/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$R/openspec/changes/cap-wait/report.md"
+printf '# report\n\n## MR\nhttps://gitlab.example.invalid/g/p/-/merge_requests/1\n\n## 邏輯表\nopenspec/changes/cap-wait/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$R/openspec/changes/cap-wait/report.md"; printf '# map\n' > "$R/openspec/changes/cap-wait/logic-map.md"
 cap_state 0; : > "$OPSX_FAKE_LOG"
 out="$(opsx dispatch cap-wait --agent claude --repo "$R" 2>&1)" && fail "等使用者審的卡不該派：$out"
 case "$out" in *"opsx approve cap-wait"*) ;; *) fail "要說審完跑 opsx approve：$out" ;; esac

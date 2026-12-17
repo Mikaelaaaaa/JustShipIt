@@ -8,7 +8,7 @@
 # type 沒帶時 agent 開的卡是 bug、其他是待定。
 # 提到同一個 repo 檔案、還沒開發的卡列在新卡的 ## 候選，併不併由 explore 判斷（specs/card-folding「開卡列出候選不自動併」）。
 # 派出去的 agent 沒帶 --standalone "<為什麼在本卡範圍外>" 時不開新卡：寫回自己的卡（子 change 寫回主卡），stdout 印自己的卡名。
-# 卡已合併、已封存或找不到時沒有地方寫回，照開新卡。specs/card-folding「agent 替自己的卡開卡時寫回自己的卡」。
+# 卡已合併、已封存或找不到時沒有地方寫回，照開新卡；--repo 是別的 repo 時也開新卡，不帶自己卡的 spec:（路徑在那邊讀不到）。specs/card-folding「agent 替自己的卡開卡時寫回自己的卡」。
 
 # shellcheck source=/dev/null
 source "$OPSX_ROOT/bin/lib/note.sh"
@@ -110,7 +110,7 @@ opsx_new() {
   [ -z "$top" ] || top="$(opsx_repo_top "$top")"
   # 自己的卡在 worktree 所屬的 repo；只有 OPSX_CARD 時不知道是哪個 repo，用 --repo 給的
   self="${self%%--*}"; mt="${mt:-$top}"
-  if [ -n "$self" ] && [ -n "$mt" ] && [ -d "$mt/openspec/changes/$self" ]; then
+  if [ -n "$self" ] && [ -n "$mt" ] && [ "${top:-$mt}" = "$mt" ] && [ -d "$mt/openspec/changes/$self" ]; then
     st_workplan_merged "$mt" "$self" || home="$mt/openspec/changes/$self"
     [ ! -f "$mt/openspec/changes/$self/inbox.md" ] || spec="$(frontmatter_field "$mt/openspec/changes/$self/inbox.md" spec)"
   fi

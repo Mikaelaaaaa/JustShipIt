@@ -13,7 +13,7 @@ Every node of the main flow ends by starting the next one in the same session. N
 | review | `/opsx-workflow:pr <slug>` | no `待修（範圍內）` item left open (Consider does not count) |
 | pr | `/opsx-workflow:apply <slug>` | the logic map has a row that contradicts design.md or the spec, now a task |
 | pr | stop（等你審） | MR opened, logic map built, message written: the user reviews now |
-| 等你審 | `/opsx-workflow:babysit <slug>` | the user approved (`opsx approve`, or 「審過了」 on the board); with a ruling still to build, babysit sends it to apply first |
+| 等你審 | `/opsx-workflow:babysit <slug>` | the user approved (`opsx approve <slug> --sha <審的版本>`, or 「審過了」 on the board); with a ruling still to build, babysit sends it to apply first |
 | babysit | stop | the five merge conditions are green: merging is the user's |
 
 How:

@@ -2,7 +2,7 @@
 # opsx merge-card <來源> --into <目標> --repo <path> [--folded] [--in-progress]：把同 repo 的卡併進另一張卡。
 # 來源整份 inbox 變成目標的一段 ## 併入（來源自己的併入段也一起帶過去），目標有 tasks.md 時來源的 task 變成新的一段，
 # workplan 裡依賴來源的改成依賴目標、來源的 PR 移除，最後歸檔來源（outcome: merged-into、merged_into: <目標>）。
-# --folded：來源的 explore.md、grill.md、design.md、specs/、subs/ 已經由 agent 整理進目標。--in-progress：使用者說要併開發中的卡。
+# --folded：來源的 explore.md、grill.md、design.md、specs/、subs/ 已經由 agent 整理進目標。--in-progress：使用者說要併開發中的卡，卡的 pane 不能帶。
 # 能驗的都在寫之前驗完；寫到一半失敗時再跑一次同一個指令會接著做完（bin/lib/cardmerge.py）。
 # specs/board-actions「併進既有的卡」、specs/card-folding。
 
@@ -25,6 +25,10 @@ opsx_merge-card() {
   [[ "$src" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || die "merge-card: 來源 slug 不合格：$src"
   [[ "$into" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || die "merge-card: 目標 slug 不合格：$into"
   [ "$into" != "$src" ] || die "merge-card: 目標 $into 就是來源本身"
+
+  case "$flags," in
+    *,in-progress,*) ! in_card_pane || die "merge-card: --in-progress 只有使用者或協調者能帶，派出去的卡的 pane 不行；開發中的卡不併，改用 workplan 的 depends-on" ;;
+  esac
 
   top="$(opsx_repo_top "$top")"
   local repo ch; repo="$(basename "$top")"; ch="$top/openspec/changes"

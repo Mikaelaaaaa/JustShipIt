@@ -284,7 +284,7 @@ Step 1 also checks for a duplicate, because coordinate dispatches inbox cards wi
 2. Move the source's decisions into the target's grill.md under new numbers, continuing after the target's last D, each with the source card and its old number. The user already answered them, so they are not asked again. When the target has a design.md, the same Ds go there too, and the source's Requirements go into the target's specs.
 3. When a source decision and a target decision contradict each other, write the pair into the target's 待決 as one question and ask it (a gate in autopilot) before the source is closed. Closing first would bury one of the two answers in the archive.
 
-Then run the same command again with `--folded`. It also refuses a card whose branch already has its own code commits: pass `--in-progress` only when the user said to fold them anyway, and otherwise make one card depend on the other. When the result would exceed the size limits (`../../references/work-split.md`), keep both cards and use `depends-on`. Afterwards tell the user in the reply which card went into which, and why.
+Then run the same command again with `--folded`. It also refuses a card whose branch already has its own code commits: make one card depend on the other instead. `--in-progress` folds them anyway, but it is refused from a card's pane; the user or the coordinator runs it, and only when the user said to. When `opsx merge-card` refuses because the result would exceed the size limits (`../../references/work-split.md`), keep both cards and use `depends-on`. Afterwards tell the user in the reply which card went into which, and why.
 
 ## Ending: explore.md
 

@@ -113,7 +113,7 @@ opsx_drive() {
       split)
         say "drive: $slug 已拆成別的卡，結束"; DRIVE_ENDED="已拆卡"; return 0 ;;
       wait)
-        say "drive: $slug 的 MR 與邏輯表都好了，等使用者審，結束；審完跑 opsx approve $slug"
+        say "drive: $slug 的 MR 與邏輯表都好了，等使用者審，結束；審完跑 opsx approve $slug --sha <審的版本>"
         DRIVE_ENDED="等你審"; coordinate_kick "$slug"; return 0 ;;
       babysit)
         local mrj mr blocker
