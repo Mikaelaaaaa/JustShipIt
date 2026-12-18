@@ -22,6 +22,7 @@ deny() {
 SKELETON=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-skeleton.pl") || deny "perl failed, cannot read the command skeleton. Make sure perl works."
 # git 與子命令之間可以夾全域選項（-C、-c、--git-dir 等），樣式跟 hooks/opsx-grant-gate.sh 共用
 source "$(dirname "${BASH_SOURCE[0]}")/_git-re.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_env-file.sh"
 
 # What the shell itself runs: no comments, python or SQL heredoc bodies, arithmetic or [[ ]]. Only a command with git in it needs it.
 SHELL_ONLY=""
@@ -347,11 +348,14 @@ if [[ "$ALIAS_PUSH" == 1 ]] || git_runs push; then
     || deny "git push: the shell alias in $SHELL_ALIAS_SEG is not a plain git push command (a function, a pipeline or several commands), so the remote and the push settings cannot be read. Write it as a git alias (alias.<name> = push ...) or run the full git push command."
 fi
 
-# ── Block git add of .env files ──
-# Only the words git add itself gets count: (. ./.env; npm test) after it just reads the file.
-if awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS" | tr ' ' '\n' | grep -qE '(^|/)\.env(\.local|\.docker)?$'; then
-  deny "Adding .env files is blocked. Only .env.example files should be committed."
-fi
+# ── Block git add of env files ──
+# Each word git add itself gets is judged on its own: (. ./.env; npm test) after it just reads the file, and an
+# .env.example next to it lets nothing else through.
+while IFS= read -r path; do
+  if [[ -n "$path" ]] && is_env_file "$path"; then
+    deny "Adding env files is blocked ($path; .env, .env.<anything> and *.env are env files). Only .env.example files should be committed."
+  fi
+done < <(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS" | tr ' ' '\n')
 
 # ── Block commits with AI attribution ──
 if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
