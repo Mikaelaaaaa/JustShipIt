@@ -34,9 +34,11 @@ OPSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 
 # Which git subcommands the command runs, read only from cmdsegments.py gitcalls: a spelling it cannot read is denied
-# rather than taken for no git command. A command with none of these names in it can call no git, shell or interpreter.
+# rather than taken for no git command. The skeleton has split words put back together (g''it is git), so a skeleton with
+# none of these names calls no git, shell or interpreter by its own words; a command word built at run time ($(printf g%s it))
+# is not read, as design D1 accepts.
 GIT_CALLS=""
-if [[ "$COMMAND" =~ git|sh|python|node|perl|ruby|eval ]]; then
+if [[ "$SKELETON" =~ git|sh|python|node|perl|ruby|eval ]]; then
   # shellcheck source=/dev/null
   source "$OPSX_ROOT/bin/lib/python.sh"
   opsx_python_load || deny "cannot read the command: no python to run cmdsegments.py gitcalls, so the git checks cannot run. $OPSX_PY_ERR"
@@ -47,7 +49,7 @@ while IFS=$'\x1f' read -r kind name _; do
   case "$kind" in
     unreadable) deny "git: cannot read the subcommand $name (a variable, command substitution, quoted text or wildcard), so the push, add and commit checks cannot tell what this git command does. Write the subcommand literally (git push, git add, git commit, git status …) and run that git command on its own." ;;
     stdin-shell) deny "$name: it reads the commands it runs from a pipe, a <<< string or -s, which the checks cannot read. Write the commands to a file and run the file (download a script to a file before you run it), or run them directly." ;;
-    interpreter) deny "$name: its -c or -e string calls git push, commit or add, which the checks cannot follow, so run the git command directly, as its own command." ;;
+    interpreter) deny "$name: its -c, -e, -p or -E string or its heredoc calls git push, commit or add, which the checks cannot follow, so run the git command directly, as its own command." ;;
   esac
 done <<< "$GIT_CALLS"
 # "<subcommand> <words after it>" for every git word in the command, one line each

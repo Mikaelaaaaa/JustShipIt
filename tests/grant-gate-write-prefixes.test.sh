@@ -35,4 +35,10 @@ for c in 'cp a.txt b{1,2}.txt' 'cp a.txt b{1..3}.txt' 'cp a.txt app/{x}.txt'; do
   expect_quiet "$c"
 done
 
+# 展開出太多字（25 組 {a,b} 是 3 千多萬個）：不展開，讀不出目標就擋，而且在 hook 逾時前
+t0=$(date +%s)
+out="$(gg "cp /tmp/k out/x$(printf '{a,b}%.0s' $(seq 25))")"
+assert_eq "$(decision "$out")" deny "大括號展開太多要擋: $(reason "$out")"
+[ $(( $(date +%s) - t0 )) -le 2 ] || fail "25 組大括號要在 2 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
+
 echo "grant-gate-write-prefixes ok"

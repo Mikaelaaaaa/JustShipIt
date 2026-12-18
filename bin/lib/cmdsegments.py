@@ -32,9 +32,11 @@
                             把它讀成每個簡單指令一筆字列（simple_commands），每行印一筆，欄位以 \\x1f 分隔：
                             call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
                             unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、引號字串、萬用字元）；
-                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來；
-                            interpreter、直譯器名：python、node、perl、ruby 的 -c／-e 字面字串同時含 git 與 push、commit、add。
-                            cmd-skeleton.pl 失敗時以 1 結束。hooks/security-guard.sh 認 git 子命令只讀它。
+                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin 也算）；
+                            interpreter、直譯器名：python、node、perl、ruby 的 -c／-e／-p／-E 字面字串或 heredoc 本體同時含 git 與
+                            push、commit、add。
+                            cmd-skeleton.pl 失敗、或一個字的大括號展開超過 BRACE_LIMIT 個時以 1 結束（writes、segment 同）。
+                            hooks/security-guard.sh 認 git 子命令只讀它。
 
     cmdsegments.py pushargs [別名展開]
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
@@ -60,6 +62,7 @@ shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、r
 """
 from __future__ import annotations
 
+import codecs
 import functools
 import os
 import re
@@ -1003,11 +1006,19 @@ PREFIX_OPTIONS = {
 }
 # 子命令那個字讀不出：變數、命令替換、骨架收掉的引號字串、萬用字元
 UNREADABLE_SUBCOMMAND = re.compile(r"[$`\"'*?\[]")
-# python／node／perl／ruby 的 -c、-e 後面那個字面字串（單引號或雙引號）
-INTERPRETER_STRING = re.compile(r"""(?<![\w.-])(?:[\w./-]*/)?(python[0-9.]*|node|nodejs|perl|ruby)(?:\s+-[\w-]+)*?\s+(?:-[A-Za-z]*[ce]|--eval)\s*(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
+# python／node／perl／ruby 的 -c、-e、-p、-E、--eval、--print 後面那個字面字串（單引號、雙引號或 $'…'）。
+# 開頭前面不能是路徑字元，所以一長串 a/a/a/… 只從字首試一次，不會每個 / 都重掃到尾
+INTERPRETER = r"""(?<![\w./-])(?:[\w./-]*/)?(python[0-9.]*|node|nodejs|perl|ruby)\b"""
+INTERPRETER_STRING = re.compile(INTERPRETER + r"""(?:\s+-[\w-]+)*?\s+(?:-[A-Za-z]*[ceEp]|--eval|--print)\s*"""
+                                r"""(?:'([^']*)'|"((?:[^"\\]|\\.)*)"|\$'((?:[^'\\]|\\.)*)')""")
+# 餵給直譯器的 heredoc（<<EOF、<<-'EOF'，不是 <<<）：開頭那一行，本體從它的下一行起
+# python、perl、ruby 的整行註解：只是提到 git push 的註解不算呼叫
+COMMENT_LINE = re.compile(r"^[ \t]*#.*$", re.M)
+INTERPRETER_HEREDOC = re.compile(INTERPRETER + r"""[^\n]*?(?<!<)<<(?!<)-?[ \t]*(['"]?)([\w.-]+)\2[^\n]*\n""")
 GIT_IN_STRING = re.compile(r"\bgit\b")
 GIT_WRITE_IN_STRING = re.compile(r"\b(?:push|commit|add)\b")
 HERE_STRING = re.compile(r"\d*<<<")
+STDIN_FILES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
 # lift_substitutions 換掉的本體在字裡的記號，後面接本體的編號
 LIFTED = "\x02"
 LIFTED_NUMBERED = re.compile("\x02(\\d+)\x03")
@@ -1045,8 +1056,23 @@ def command_words(words: list[str]) -> list[str]:
     return words
 
 
+class BraceLimitError(Exception):
+    """一個字的大括號展開超過 BRACE_LIMIT 個字：讀不完，呼叫者當讀不出擋下。"""
+
+
+# 一個字最多展開成幾個字。幾組大括號相乘會暴增（25 組 {a,b} 是 3 千多萬個），算到 hook 逾時就等於放行
+BRACE_LIMIT = 256
+
+
 def expand_braces(word: str) -> list[str]:
-    """照 bash 展開沒加引號的 {a,b} 與 {1..3}、{a..c}；${…}、跳脫的 \\{、沒有逗號也不是範圍的 {x} 不展開。"""
+    """照 bash 展開沒加引號的 {a,b} 與 {1..3}、{a..c}；${…}、跳脫的 \\{、沒有逗號也不是範圍的 {x} 不展開。
+    展開超過 BRACE_LIMIT 個字時丟 BraceLimitError。"""
+    out: list[str] = []
+    _expand_braces(word, out)
+    return out
+
+
+def _expand_braces(word: str, out: list[str]) -> None:
     at = 0
     while (start := word.find("{", at)) >= 0:
         at = start + 1
@@ -1065,7 +1091,7 @@ def expand_braces(word: str) -> list[str]:
                 parts.append(word[last:end])
                 last = end + 1
         else:
-            return [word]
+            break
         if parts:
             choices = parts + [word[last:end]]
         else:
@@ -1077,8 +1103,12 @@ def expand_braces(word: str) -> list[str]:
                 continue    # shortcut: 超過 1000 個的範圍不展開，沒有指令會這樣寫檔名，真的遇到再改成照需要展開
             step = 1 if hi >= lo else -1
             choices = [str(n) if m.group(1) else chr(n) for n in range(lo, hi + step, step)]
-        return [w for choice in choices for w in expand_braces(word[:start] + choice + word[end + 1:])]
-    return [word]
+        for choice in choices:
+            _expand_braces(word[:start] + choice + word[end + 1:], out)
+        return
+    if len(out) >= BRACE_LIMIT:
+        raise BraceLimitError("a word expands to more than %d words through {…}" % BRACE_LIMIT)
+    out.append(word)
 
 
 def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
@@ -1105,7 +1135,7 @@ def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
 
 
 def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bool:
-    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。"""
+    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。第一個位置參數是 -、/dev/stdin 這類 stdin 的檔名時，也是讀 stdin。"""
     options, i = set(), 1
     while i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
         word = words[i]
@@ -1114,10 +1144,30 @@ def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bo
             i += word in ("--rcfile", "--init-file")
             continue
         options.update(word[1:])
-        i += word.endswith("o")
+        i += word[-1:] in ("o", "O")
     if "c" in options:
         return False
-    return (before == "|" or here_string or "s" in options) and ("s" in options or i >= len(words))
+    i += words[i:i + 1] == ["--"]
+    from_stdin = i >= len(words) or words[i] in STDIN_FILES
+    return (before == "|" or here_string or "s" in options) and ("s" in options or from_stdin)
+
+
+def ansi_c(body: str) -> str:
+    """$'…' 本體解開跳脫後的字面（\\n、\\t、\\xHH、八進位、\\'）；認不得的跳脫照原樣留著。"""
+    return codecs.escape_decode(body.encode())[0].decode("utf-8", "replace")
+
+
+def interpreter_texts(command: str) -> list[tuple[str, str]]:
+    """原始指令裡交給 python／node／perl／ruby 的程式文字：-c／-e／-p／-E 的字面字串與 heredoc 本體，回 (直譯器, 文字)。"""
+    texts = []
+    for m in INTERPRETER_STRING.finditer(command):
+        body = next(g for g in m.groups()[1:] if g is not None)
+        texts.append((m.group(1), ansi_c(body) if m.group(4) is not None else body))
+    for m in INTERPRETER_HEREDOC.finditer(command):
+        end = re.compile(r"^[ \t]*%s[ \t]*$" % re.escape(m.group(3)), re.M).search(command, m.end())
+        body = command[m.end():end.start() if end else len(command)]
+        texts.append((m.group(1), COMMENT_LINE.sub("", body)))
+    return texts
 
 
 def git_calls(command: str) -> list[tuple[str, ...]]:
@@ -1127,10 +1177,9 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
     if proc.returncode != 0:
         raise SkeletonError("cmd-skeleton.pl exited %d: %s" % (proc.returncode, proc.stderr.strip()))
     rows: list[tuple[str, ...]] = []
-    for m in INTERPRETER_STRING.finditer(command):
-        body = m.group(2) if m.group(2) is not None else m.group(3)
+    for name, body in interpreter_texts(command):
         if GIT_IN_STRING.search(body) and GIT_WRITE_IN_STRING.search(body):
-            rows.append(("interpreter", m.group(1)))
+            rows.append(("interpreter", name))
     for before, words, here_string in simple_commands(proc.stdout):
         if words and words[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, words, here_string):
             rows.append(("stdin-shell", words[0].rsplit("/", 1)[-1]))
@@ -1166,7 +1215,7 @@ def main(mode: str, text: str, args: list[str]) -> int:
     if mode == "gitcalls" and not args:
         try:
             rows = git_calls(text)
-        except SkeletonError as e:
+        except (SkeletonError, BraceLimitError) as e:
             print("cmdsegments: %s" % e, file=sys.stderr)
             return 1
         for row in rows:
@@ -1175,20 +1224,24 @@ def main(mode: str, text: str, args: list[str]) -> int:
     if args and (mode not in ("pushargs", "pushunlisted") or len(args) > 1):
         print("cmdsegments: %s 不吃參數（pushargs 與 pushunlisted 吃一個別名展開），拿到 %r" % (mode, args), file=sys.stderr)
         return 2
-    if mode == "split":
-        lines = split_text(text, SPLIT_SUBST)
-    elif mode == "writes":
-        lines = [t for seg in split_text(text, WRITE_SUBST) for t in segment_command(seg)[1]]
-    elif mode == "segment":
-        kind, targets = segment_command(text.strip())
-        lines = [kind] + targets
-    elif mode == "pushargs":
-        lines = push_args(text.strip(), args[0] if args else "")
-    elif mode == "pushunlisted":
-        lines = [push_unlisted(text.strip(), args[0] if args else "")]
-    else:
-        print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs、gitcalls、pushargs 或 pushunlisted）" % mode, file=sys.stderr)
-        return 2
+    try:
+        if mode == "split":
+            lines = split_text(text, SPLIT_SUBST)
+        elif mode == "writes":
+            lines = [t for seg in split_text(text, WRITE_SUBST) for t in segment_command(seg)[1]]
+        elif mode == "segment":
+            kind, targets = segment_command(text.strip())
+            lines = [kind] + targets
+        elif mode == "pushargs":
+            lines = push_args(text.strip(), args[0] if args else "")
+        elif mode == "pushunlisted":
+            lines = [push_unlisted(text.strip(), args[0] if args else "")]
+        else:
+            print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs、gitcalls、pushargs 或 pushunlisted）" % mode, file=sys.stderr)
+            return 2
+    except BraceLimitError as e:
+        print("cmdsegments: %s" % e, file=sys.stderr)
+        return 1
     for line in lines:
         print(line)
     return 0

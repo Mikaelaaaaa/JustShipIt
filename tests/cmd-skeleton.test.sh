@@ -209,8 +209,16 @@ done
 for row in "bash -euo pipefail -c 'git push x'|bash -euo pipefail -c \$(git push x)" "bash -c -e 'git push x'|bash -c -e \$(git push x)" \
   "eval -- 'git push x'|eval -- \$(git push x)" "bash -o pipefail -c 'git push x'|bash -o pipefail -c \$(git push x)" \
   "sh -e -c 'git push x'|sh -e -c \$(git push x)" "bash --noprofile -c -o pipefail 'git push x'|bash --noprofile -c -o pipefail \$(git push x)" \
-  "bash -c ls 'git push x'|bash -c ls ''" "bash -o 'git push x'|bash -o ''"; do
+  "bash -c ls 'git push x'|bash -c ls ''" "bash -o 'git push x'|bash -o ''" \
+  "bash -O extglob -c 'git push x'|bash -O extglob -c \$(git push x)" "bash +O extglob -c 'git push x'|bash +O extglob -c \$(git push x)"; do
   assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "-c 夾在別的選項間：${row%%|*}"
+done
+
+# --- $'…'：bash -c、eval 的字串照解開跳脫後的字面讀；單獨一個字（命令字 $'git'）換成字面字；其餘原樣 ---
+for row in "bash -c \$'git push x'|bash -c \$(git push x)" "eval \$'git push x'|eval \$(git push x)" \
+  "bash -c \$'git \\x70ush x'|bash -c \$(git push x)" "\$'git' push x|git push x" \
+  "echo \$'a b'|echo \$'a b'" "echo \$'a\\tb'|echo \$'a\\tb'"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "\$'…'：${row%%|*}"
 done
 
 # --- --shell-only：只留 shell 自己會執行的部分，留下的 > & ( 與萬用字元都有作用 ---
