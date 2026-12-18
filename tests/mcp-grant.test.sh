@@ -21,7 +21,8 @@ pane_status idle
 cd "$R"
 
 entry() { # <agent> [mode] [drive_pid]：dispatch.json 只有這張卡，mode 預設 autopilot，drive_pid 預設 null
-  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"%s","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":%s}}' "$1" "${2:-autopilot}" "${3:-null}" > "$J"
+  printf '{"opsx-workflow/c":{"pane":"w1:pE","tab":"w1:tB","workspace":"w","workspace_id":"w1","agent":"%s","model":"claude-sonnet-5-5","mode":"%s","worktree":"/x","kind":"dev","branch":"feat/c/mikaela","grants":[],"once":[],"drive_pid":%s,"account":"acct-a"}}' "$1" "${2:-autopilot}" "${3:-null}" > "$J"
+  mkdir -p "$CLAUDE_CONFIG_DIR"; printf '{"oauthAccount":{"accountUuid":"acct-a"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 }
 # 假 drive：活著的程序，假 ps 印的命令列是 `…/opsx drive c`，drivepid 認得是這張卡的 drive
 sleep 120 >/dev/null 2>&1 & DRIVE=$!

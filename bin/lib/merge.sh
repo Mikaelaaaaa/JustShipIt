@@ -44,7 +44,7 @@ print("no\t"+m["state"]+"\t"+",".join(bad))')"
   blocked="$(printf '%s' "$agents" | OPSX_M_KEY="$repo/$slug" OPSX_M_SLUG="$slug" OPSX_M_GATES="$(st_open_gates "$d")" OPSX_M_REPORT="$d/report.md" \
     OPSX_M_MR="$mr" OPSX_M_SD="$OPSX_STATE_DIR" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '
 import json, os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile, mergeready
+sys.path.insert(0, os.environ["OPSX_LIB"]); import chain, jsonfile, mergeready
 raw = sys.stdin.read()
 agents = None   # herdr 叫不通或回的東西讀不懂：跟 collect 一樣當讀不到，不擋（design D11）
 if raw:
@@ -66,7 +66,9 @@ tasks_text = ""
 if os.path.isfile(tasks_path):
     with open(tasks_path, encoding="utf-8") as f:
         tasks_text = f.read()
-print("、".join(mergeready.blockers(os.environ["OPSX_M_SLUG"], json.loads(os.environ["OPSX_M_MR"]), os.environ["OPSX_M_GATES"] != "0", status, report, map_text, tasks_text)))')" \
+top = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.environ["OPSX_M_REPORT"]))))   # <top>/openspec/changes/<slug>/report.md
+deps = chain.unmerged_deps(top, os.environ["OPSX_M_SLUG"])
+print("、".join(mergeready.blockers(os.environ["OPSX_M_SLUG"], json.loads(os.environ["OPSX_M_MR"]), os.environ["OPSX_M_GATES"] != "0", status, report, map_text, tasks_text, deps)))')" \
     || die "merge: 判斷 $slug 能不能合併時出錯，不核准"
   [ -z "$blocked" ] || die "merge: $slug 還不能合併（${blocked}），不核准。等 agent 做完、看板再標「可以合併」"
 

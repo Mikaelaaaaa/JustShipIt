@@ -23,7 +23,7 @@ GIT_CMD="${GIT_WORD}([[:space:];&|)]|\$)"
 # 設定鍵不分大小寫；include.path 與 includeIf.<條件>.path 讀進的設定檔裡可以有別名。鍵以引號、$、` 或反斜線開頭時骨架讀不出鍵，也算
 GIT_INJECT_KEY='([Aa][Ll][Ii][Aa][Ss]\.|[Ii][Nn][Cc][Ll][Uu][Dd][Ee]([Ii][Ff]\.[^[:space:];&|]*)?\.[Pp][Aa][Tt][Hh]|["'"'"'$`\\])'
 GIT_INJECT_OPT="${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space:]]+${GIT_INJECT_KEY}|--config-env([[:space:]=]|\$))"
-# GIT_CONFIG_* 賦值只在命令位置算：前綴賦值與 env 要在同一個指令裡接著 git，export 這類設定指令另外要整條指令裡有 git
+# GIT_CONFIG_* 賦值：同一段裡 git 字之前任何一個字是它就算，export 這類設定指令另外要整條指令裡有 git
 GIT_CFG_NAME='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)'
 GIT_CFG_VAR="${GIT_CFG_NAME}\+?="
 # export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔或行尾，GIT_CONFIG_COUNTER 不算
@@ -31,5 +31,9 @@ GIT_CFG_ARG="${GIT_CFG_NAME}([=+[:space:];&|)]|\$)"
 GIT_NV='[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:];&|]*[[:space:]]+'
 # 命令字前的前綴跟 bin/lib/cmdsegments.py 的 strip_prefixes 一致：那邊略過而這裡不認得的前綴，會讓設定注入漏掉
 GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|noglob|nocorrect|-|!)[[:space:]]+|time([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
-GIT_INJECT_ENV="${GIT_CMD_POS}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
+# 包裝指令跑後面的整條指令；security-guard.sh 的 GIT_FIRST 用來找陌生的全域選項
+GIT_WRAP_WORD='(sudo|nohup|exec|nice)'
+# 包裝指令有幾種、選項帶不帶值、前綴怎麼排都列不完，所以不看 git 前面是什麼，只看賦值本身。
+# 把 GIT_CONFIG_COUNT=1 當一般參數寫在 git 前面的指令也會被擋，那種寫法換個段就過
+GIT_INJECT_ENV="(^|[[:space:];&|({])${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
 GIT_INJECT_EXPORT="${GIT_CMD_POS}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${GIT_CFG_ARG}"

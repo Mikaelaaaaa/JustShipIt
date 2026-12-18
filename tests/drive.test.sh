@@ -720,4 +720,32 @@ label_row "Review Findings 有待決定的列" "邏輯表有沒經過決定的�
 printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 a-1\n' > "$C/logic-map.md"
 label_row "舊格式邏輯表" "邏輯表格式不對，要重產" abc1234
 rm -f "$C/logic-map.md"
+
+# --- 放掉的卡 drive 收工：卡已有 tasks.md，放掉後不送 /apply，drive_ended 記已放掉 ---
+rm -f "$C/report.md" "$C/status.json" "$C/gates.md"
+printf '## 1\n\n- [ ] 1.1 a\n  - 驗收：R1\n  - 測試：t.py\n' > "$C/tasks.md"
+cat > "$FX/on_wait_release.sh" <<EOF
+python3 -I -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));d["Acmecorp-CS/retry-backoff"]["released_at"]="2026-12-18T10:00:00+08:00";json.dump(d,open(p,"w"))' "$OPSX_STATE_DIR/dispatch.json"
+EOF
+# release_row <放掉的時機：turn 或 before>
+release_row() {
+  : > "$OPSX_FAKE_LOG"
+  if [ "$1" = before ]; then
+    printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"released_at":"2026-12-18T10:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+    out="$(opsx drive retry-backoff 2>&1)"; rc=$?
+  else
+    printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+    out="$(OPSX_TEST_ON_WAIT="$FX/on_wait_release.sh" opsx drive retry-backoff 2>&1)"; rc=$?
+  fi
+  assert_eq "$rc" 0 "放掉（$1）drive rc: $out"
+  assert_eq "$(grep -c '^agent prompt.*/opsx-workflow:apply retry-backoff' "$OPSX_FAKE_LOG")" 0 "放掉（$1）不送 /apply: $(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" 已放掉 "放掉（$1）drive_ended: $out"
+}
+release_row turn
+release_row before
+# 反例：沒放掉照常送 /apply
+: > "$OPSX_FAKE_LOG"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(OPSX_DRIVE_MAX=1 opsx drive retry-backoff 2>&1)"
+assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | sed 's/ --wait$//' | cut -d' ' -f4- | head -1)" "/opsx-workflow:apply retry-backoff" "沒放掉照送 /apply: $out"
 echo ok

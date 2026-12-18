@@ -667,11 +667,25 @@ printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid
 rm -f "$MEMO"; cards "[$(gated "$(ago 40)" done)]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*open gate')" 1 "done、open gate 送一則，內文含 open gate：$(cat "$OPSX_FAKE_LOG")"
-for row in "40 working" "10 done" "40 blocked"; do
+for row in "10 done" "40 blocked"; do
   rm -f "$MEMO"; cards "[$(gated "$(ago "${row% *}")" "${row#* }")]"
   round || fail "rc: $(cat "$FX/out")"
   assert_eq "$(waitn)" 0 "合併 ${row% *} 分鐘、agent ${row#* }、有 open gate 不送：$(cat "$OPSX_FAKE_LOG")"
 done
+# 合併後一直 working：有沒有 open gate 都送一則，內文寫 working；同一次合併不重送；寬限內不送
+rm -f "$MEMO"; cards "[$(gated "$(ago 40)" working)]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*working')" 1 "working、有 open gate 送一則，內文含 working：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; M40="$(ago 40)"; cards "[$(merged g "$M40" "$D" '"working"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "working 的卡不收尾：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'demo/g' || fail "working 的卡照舊記 ??：$(cat "$LOG")"
+assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*demo/g.*working')" 1 "working、沒 open gate、autopilot 送一則，內文含卡名與 working：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(waitn)" 0 "working 的同一次合併不重複通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; cards "[$(merged g "$(ago 10)" "$D" '"working"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(waitn)" 0 "working 也要過寬限才送：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; cards "[$(merged g "$(ago 40)" "$D" '"done"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
@@ -997,6 +1011,13 @@ cards "$W1"
 round || fail "waits-on 未合 rc: $(cat "$FX/out")"
 assert_grep "^opsx stop p1 --repo $R --by coordinate\$" "$OPSX_FAKE_LOG"; assert_eq "$(count '^opsx answer')" 0 "未合不答"
 [ -n "$(memo_get _parked demo/p1)" ] || fail "未合要記 parked：$(cat "$MEMO")"
+# a 的 MR 開了也不算合進 main（deps-met-by-open-mr）：waits-on 照舊等
+rm -f "$MEMO"; NEW_A=; [ -d "$R/openspec/changes/a" ] || NEW_A=1
+mkdir -p "$R/openspec/changes/a"; printf '## MR\n- https://gitlab.example.com/a/b/-/merge_requests/3\n' > "$R/openspec/changes/a/report.md"
+cards "$W1"
+round || fail "waits-on MR 已開 rc: $(cat "$FX/out")"
+assert_grep "^opsx stop p1 --repo $R --by coordinate\$" "$OPSX_FAKE_LOG"; assert_eq "$(count '^opsx answer')" 0 "MR 已開也不答"
+rm -f "$R/openspec/changes/a/report.md"; [ -z "$NEW_A" ] || rmdir "$R/openspec/changes/a"
 cp "$FX/workplan.waits" "$R/openspec/workplan.yaml"; rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
 
 # --- 等別張卡：停下並記 parked ---
@@ -1390,7 +1411,25 @@ assert_eq "$(count '^opsx dispatch')" 0 "只有 dep-a-v2 歸檔不算 dep-a 合�
 mkdir -p "$ARCH/2026-11-29-dep-a"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch dep-b ')" 1 "dep-a 已歸檔，dep-b 照派：$(cat "$OPSX_FAKE_LOG")"
-rm -rf "$ARCH/2026-11-29-dep-a" "$ARCH/2026-11-29-dep-a-v2" "$R/openspec/changes/dep-b"; rm -f "$MEMO"
+rm -rf "$ARCH/2026-11-29-dep-a" "$ARCH/2026-11-29-dep-a-v2"; rm -f "$MEMO"
+# 依賴的 MR 開了也算滿足（deps-met-by-open-mr）：只看 dep-a 的 report.md `## MR` 段有沒有網址，workplan 照舊 pending
+mr_row() { # <report.md 內容，空字串是沒有 report.md> <派出 dep-b 幾張> <說明>
+  mkdir -p "$R/openspec/changes/dep-a"; rm -f "$R/openspec/changes/dep-a/report.md" "$MEMO"
+  [ -z "$1" ] || printf '%b' "$1" > "$R/openspec/changes/dep-a/report.md"
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch dep-b ')" "$2" "$3：$(cat "$OPSX_FAKE_LOG")"
+  [ "$2" = 1 ] || grep -q 'dep-b 等 dep-a merged' "$LOG" || fail "$3 要記等 dep-a merged：$(cat "$LOG")"
+}
+mr_row '# r\n\n## MR\n\n- https://gitlab.example.com/a/b/-/merge_requests/7\n' 1 "dep-a 的 MR 開了，dep-b 照派"
+mr_row '' 0 "dep-a 沒有 report.md 不派"
+mr_row '# r\n\n## MR\n\n（還沒開）\n' 0 "只有 ## MR 標題、底下沒有網址不派"
+mr_row '# r\n\n## Consider\n- 見 https://gitlab.example.com/a/b/-/merge_requests/9\n' 0 "網址在別段、沒有 ## MR 段不派"
+# 被捨棄的歸檔不算滿足
+rm -rf "$R/openspec/changes/dep-a"; mkdir -p "$ARCH/2026-11-29-dep-a"; printf 'schema: opsx\noutcome: declined\n' > "$ARCH/2026-11-29-dep-a/.openspec.yaml"
+rm -f "$MEMO"; round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch dep-b ')" 0 "dep-a 被捨棄不派：$(cat "$OPSX_FAKE_LOG")"
+grep -q 'dep-b 等 dep-a merged' "$LOG" || fail "被捨棄要記等 dep-a merged：$(cat "$LOG")"
+rm -rf "$ARCH/2026-11-29-dep-a" "$R/openspec/changes/dep-a" "$R/openspec/changes/dep-b"; rm -f "$MEMO"
 cat "$WP1" > "$R/openspec/workplan.yaml"
 
 # P1 依 milestone 順序：card-b 在 1.1、card-a 在 1.0，沒設 current_milestone 兩張都是 P1
@@ -1522,6 +1561,21 @@ printf '{"demo/@g":{%s,"mode":"autopilot"}}' "$AUTO_G" > "$DISP"
 round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
 assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_not_grep "等人關 pane" "$LOG"
+rm -f "$MEMO"
+
+# demo/@g 是 interactive、pane 是 session-done 孤兒（reap 留給人關）：不開新 session，但要記一行說 g 還有 m3 能開工
+printf '{"demo/@g":{%s,"mode":"interactive"}}' "$AUTO_G" > "$DISP"
+cards '[{"slug":"m3"}]' '[]' '[{"pane":"w1:p9","cwd":"'"$R"'/.claude/worktrees/g","agent_status":"idle","repo":"demo","slug":"@g","reason":"session-done"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep '??' "$LOG" | grep 'demo/@g 等人關 pane' | grep 'feature g' | grep -q 'm3' || fail "interactive session-done 要記等人關 pane、g 還有 m3：$(cat "$LOG")"
+# 只寫 log 人看不到（design D17）：同一個 session 發一次通知請人關 pane，下一輪不再發
+assert_eq "$(count '^(agent prompt|notification show) .*關 pane')" 1 "interactive session-done 要通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^(agent prompt|notification show) .*關 pane')" 0 "同一個 session 不再通知：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'demo/@g 等人關 pane' || fail "第二輪 log 那行照舊：$(cat "$LOG")"
+cards '[{"slug":"m3"}]'
 rm -f "$MEMO"
 
 # demo/@g 是人停的：不重開，m3 也不單卡派
@@ -2203,6 +2257,25 @@ cards "[$(held_n 7 working){\"slug\":\"sm1\",\"section\":\"待處理\"},{\"slug\
 panes '[{"key":"demo/@sm","pane":"w1:sm","status":"working"},{"key":"demo/sm1","pane":"w1:sm","status":"working","entry":{"mode":"stopped","via":"@sm"}},{"key":"demo/sm2","pane":"w1:sm","status":"working","entry":{"mode":"stopped","via":"@sm"}}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "成員全停、session 條目沒停，session pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
+# session-done 的 pane agent idle 時 reap 這輪就關，名額先讓出，不看 mode；blocked 照佔
+sdone() { # <agent 狀態> <session 條目的 mode> <成員條目：stopped 或 none>
+  cards "[$(held_n 7 working){\"slug\":\"q1\"}]" '[]' "[$(orph sm "$1" session-done | sed 's/"slug":"sm"/"slug":"@sm"/')]"
+  if [ "$3" = stopped ]; then
+    panes "[{\"key\":\"demo/@sm\",\"pane\":\"w1:sm\",\"status\":\"$1\",\"entry\":{\"mode\":\"$2\"}},{\"key\":\"demo/sm1\",\"pane\":\"w1:sm\",\"status\":\"$1\",\"entry\":{\"mode\":\"stopped\",\"via\":\"@sm\"}}]"
+  else
+    panes "[{\"key\":\"demo/@sm\",\"pane\":\"w1:sm\",\"status\":\"$1\",\"entry\":{\"mode\":\"$2\"}}]"
+  fi
+  round || fail "rc: $(cat "$FX/out")"
+}
+sdone idle autopilot none
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "成員都已歸檔、agent idle 的 session pane 不佔名額：$(cat "$OPSX_FAKE_LOG")"
+sdone idle autopilot stopped
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "成員全停、agent idle 的 session pane 不佔名額：$(cat "$OPSX_FAKE_LOG")"
+sdone idle interactive none
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "interactive、agent idle 的 session pane 也不佔名額：$(cat "$OPSX_FAKE_LOG")"
+sdone blocked autopilot none
+assert_eq "$(count '^opsx dispatch')" 0 "agent blocked 的 session-done pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 8 8
 cards "[$(held_n 7 working){\"slug\":\"q1\"}]"; panes '[{"key":"other/x1","pane":"w1:x1","status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"

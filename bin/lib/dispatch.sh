@@ -238,13 +238,16 @@ PY
   written="$(OPSX_REPO="$repo" OPSX_FEATURE="$feature" OPSX_PLAN="$plan" OPSX_WS="$ws" OPSX_WSID="$ws_id" OPSX_TAB="$tab" OPSX_PANE="$pane" OPSX_AGENT="$agent" OPSX_MODEL="$model" OPSX_MODE="$mode" OPSX_WT="$wt" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" \
   "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import chain, jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import account, chain, jsonfile
 e = os.environ
 written = []
 def put(d):
     repo, feature = e["OPSX_REPO"], e["OPSX_FEATURE"]
     pane_part = {"workspace": e["OPSX_WS"], "workspace_id": e["OPSX_WSID"], "tab": e["OPSX_TAB"], "pane": e["OPSX_PANE"], "agent": e["OPSX_AGENT"],
                  "model": e["OPSX_MODEL"], "mode": e["OPSX_MODE"], "worktree": e["OPSX_WT"], "started_at": e["OPSX_AT"], "drive_pid": None}
+    # relaunch 憑這個欄位判斷能不能 --resume；讀不到就不寫，relaunch 當成判斷不出、開新 session
+    if e["OPSX_AGENT"] == "claude" and account.current():
+        pane_part["account"] = account.current()
     rows = [line.split("\t") for line in e["OPSX_PLAN"].splitlines()]
     if feature:
         # 從判斷人停到這裡，dispatch 開 worktree、等 agent 起來，人可能又在板上停了一張：寫入前再查一次

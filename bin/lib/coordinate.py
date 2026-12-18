@@ -179,6 +179,8 @@ class Round:
         self.failed_now = set()
         # 這輪開始時佔名額的 pane（live_panes），與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
+        # collect 判成 session-done 孤兒的 session 條目 key（<repo>/@<feature>）
+        self.session_done = set()
         # 這輪叫醒的 pane（woke）。busy_panes 也含所有活著的 idle pane，判「剛叫醒、別當死掉」只能看這個
         self.woken = set()
         self.opened = 0
@@ -300,9 +302,14 @@ class Round:
             self.log("-- %s 合併 %d 分鐘了 agent 還 %s，沒人會 /opsx-workflow:archive，這裡收尾" % (key, minutes, c["agent_status"]))
             return True
         self.log("?? %s 合併 %d 分鐘了還沒歸檔，agent 是 %s，要人看它卡在哪" % (key, minutes, c["agent_status"]))
-        # 只寫 log 等於沒交給人：每次合併通知一次。working、blocked 不送，blocked 另有 pane-watch 通知
-        if c["agent_status"] in ("idle", "done"):
-            why = "卡上有 open gate" if c["open_gates"] else "dispatch 的 mode 是 interactive"
+        # 只寫 log 等於沒交給人：每次合併通知一次。過了寬限還 working 也不正常，一樣送；blocked 另有 pane-watch 通知
+        if c["agent_status"] in ("idle", "done", "working"):
+            if c["agent_status"] == "working":
+                why = "agent 是 working"
+            elif c["open_gates"]:
+                why = "卡上有 open gate"
+            else:
+                why = "dispatch 的 mode 是 interactive"
             self.notify(c, "merged-waiting", c["mr"]["merged_at"], "合併後等人收尾",
                         "%s 合併 %d 分鐘了還沒歸檔：%s，agent 是 %s，不會自己收尾" % (key, minutes, why, c["agent_status"]))
         return False
@@ -1704,7 +1711,7 @@ class Round:
             if cycle:
                 self.log("?? %s 依賴成環：%s，改 workplan" % (key, " → ".join(cycle)))
                 continue
-            missing = deps_unmerged(top, c["slug"], self.workplan(top), features)
+            missing = deps_unmet(top, c["slug"], self.workplan(top), features)
             if missing:
                 self.log("⏳ %s 等 %s merged 才派" % (key, "、".join(missing)))
                 continue
@@ -1830,7 +1837,7 @@ class Round:
             return False
         if "error" in self.level(top, c["slug"]):
             return False
-        return not deps_unmerged(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
+        return not deps_unmet(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
 
     def filling(self, c):
         """補出去還沒做完 propose 的卡：條目活著、派工指示有補卡記號、還沒有 tasks.md。它 propose 完就回待指派，先算進存量。"""
@@ -1937,7 +1944,7 @@ class Round:
                 name = f.get("name")
                 if all(p.get("status") == "merged" for p in f.get("prs") or []):
                     continue
-                missing = [d for d in f.get("depends-on") or [] if chain.dep_state(top, prs, d) == "open"]
+                missing = [d for d in f.get("depends-on") or [] if not chain.dep_met(top, prs, d)]
                 if missing:
                     self.log("⏳ %s 的 feature %s 等 %s merged 才開 session" % (repo, name, "、".join(missing)))
                     continue
@@ -1947,6 +1954,17 @@ class Round:
                     self.log("-- %s 是人停的，不重開 session" % key)
                     continue
                 if session and chain.session_alive(session):
+                    # reap 不關 interactive 的 session-done pane，條目就一直算活著：沒這行，feature 剩下的卡安靜地永遠不派
+                    if key in self.session_done and session.get("mode") == "interactive":
+                        try:
+                            left = [p[0] for p in chain.feature_plan(top, name)]
+                        except SystemExit:
+                            left = []
+                        if left:
+                            self.log("?? %s 等人關 pane %s，feature %s 還有 %s 能開工" % (key, session.get("pane"), name, "、".join(left)))
+                            # 只寫 log 人看不到：同一個 session（pane）發一次通知
+                            self.send_notification("%s/session-done/%s" % (key, session.get("pane")), "[%s] session 做完，等你關 pane" % key,
+                                                   "到 pane %s 關掉它，feature %s 的 %s 才會開新 session" % (session.get("pane"), name, "、".join(left)))
                     continue
                 last = self.memo["_redispatched"].get(key)
                 if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
@@ -2059,8 +2077,10 @@ def released_keys(cards):
 
 
 def finished_panes(orphans):
-    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算，session-done 照佔。"""
-    return {o["pane"] for o in orphans if o["reason"] in reap.CARD_FINISHED}
+    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算。
+    session-done 只在 agent idle 時讓出（reap 這輪就關，interactive 由人關也一樣不佔）；working、blocked 照佔。"""
+    return {o["pane"] for o in orphans
+            if o["reason"] in reap.CARD_FINISHED or (o["reason"] == "session-done" and o["agent_status"] == "idle")}
 
 
 def live_panes(entries, agents, released, finished):
@@ -2360,10 +2380,10 @@ def session_features(top, repo, features, levels, dispatch):
     return [f for f in features if chain.session_managed(top, f, levels, chain.session_live(dispatch, repo, f.get("name")))]
 
 
-def deps_unmerged(top, slug, prs, features):
-    """卡的 workplan 依賴（chain.card_deps：所屬 PR 的 depends-on 加上所屬 feature 的 depends-on）裡還沒合的：
-    workplan 不是 merged、也沒有歸檔（chain.dep_state 是 open）。"""
-    return [d for d in chain.card_deps(prs, features, slug) if chain.dep_state(top, prs, d) == "open"]
+def deps_unmet(top, slug, prs, features):
+    """卡的 workplan 依賴（chain.card_deps：所屬 PR 的 depends-on 加上所屬 feature 的 depends-on）裡還沒滿足的：
+    沒合、沒歸檔、MR 也還沒開（chain.dep_met）。MR 開了就能開工，apply 開工時疊上依賴分支。"""
+    return [d for d in chain.card_deps(prs, features, slug) if not chain.dep_met(top, prs, d)]
 
 
 def waiting_on(prs, slug):
@@ -2622,6 +2642,7 @@ def one_round(state, dry):
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
+    r.session_done = {"%s/%s" % (o["repo"], o["slug"]) for o in data["orphans"] if o["reason"] == "session-done"}
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]

@@ -337,7 +337,9 @@ def merge_blockers(card, agent_status):
         return [mergeready.NOT_READY]
     sub_open = any(g.get("status", "").strip() == "open"
                    for p in glob.glob(os.path.join(d, "subs", "*", "gates.md")) for g in gateowed.gates_in_force(gateowed.parse_gates(read(p)), os.path.dirname(p)))
-    return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"], tasks)
+    top = os.path.dirname(os.path.dirname(os.path.dirname(d)))   # d 是 <top>/openspec/changes/<slug>
+    return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"], tasks,
+                               chain.unmerged_deps(top, card["slug"]))
 
 # MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表沒產好、格式不對、審過之後的改動沒判斷、全套沒過）時才是要人看 report
 REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.MAP_NOT_READY, mergeready.CHANGED_AFTER, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
@@ -356,7 +358,9 @@ def waiting_of(card, gates, agent_status):
         return {"type": "可以合併", "action": "merge", "gate_id": None, "needs": None, "options": ["合併"], "question": "MR 五條件全綠", "recommended": "合併",
                 "evidence": card["mr"]["url"], "risk": None, "default_if_unanswered": "留在進行中", "confirmed": None, "mode": card["mode"]}
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
-    if blockers and {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX} & set(blockers) and set(blockers) <= REPORT_ONLY and agent_status in ("idle", "done"):
+    # 依賴沒合只擋合併，不把要人決定的事藏起來
+    own = {b for b in blockers or [] if not mergeready.is_dep_blocker(b)}
+    if {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX} & own and own <= REPORT_ONLY and agent_status in ("idle", "done"):
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
                 "default_if_unanswered": "MR 不合併", "confirmed": None, "mode": card["mode"]}

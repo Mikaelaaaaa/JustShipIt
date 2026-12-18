@@ -27,7 +27,10 @@ R="$(mk_repo Acmecorp-CS)"
 mkdir -p "$R/openspec/changes/retry-backoff"
 printf 'schema: opsx\nkind: bug-fix\n' > "$R/openspec/changes/retry-backoff/.openspec.yaml"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/retry-backoff/tasks.md"   # 階段 apply
-CARD='{"pane":"w1:pE","tab":"w1:tB","workspace":"acmecorp-ai","workspace_id":"w1","agent":"claude","model":"claude-sonnet-5-5","mode":"autopilot","worktree":"/x","kind":"bug-fix","branch":"fix/retry-backoff/mikaela","grants":[],"once":[],"drive_pid":null}'
+CARD='{"pane":"w1:pE","tab":"w1:tB","workspace":"acmecorp-ai","workspace_id":"w1","agent":"claude","model":"claude-sonnet-5-5","mode":"autopilot","worktree":"/x","kind":"bug-fix","branch":"fix/retry-backoff/mikaela","grants":[],"once":[],"drive_pid":null,"account":"acct-a"}'
+# 目前登入的帳號跟條目記的相同：接回原 session
+mkdir -p "$CLAUDE_CONFIG_DIR"
+printf '{"oauthAccount":{"accountUuid":"acct-a"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 put_entry Acmecorp-CS/retry-backoff "$CARD"
 export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 cd "$R"
@@ -109,6 +112,44 @@ unset OPSX_TEST_ON_SEND_KEYS
 ( source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load; source "$OPSX_ROOT/bin/lib/launch.sh"
   launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS retry-backoff "$R"; printf '%s' "${LAUNCH_ARGS[*]}" ) > "$FX/args.txt"
 assert_eq "${START#*--resume $SID }" "$(cat "$FX/args.txt")" "relaunch 的參數要等於 launch_args"
+
+# --- 帳號對不對決定接不接回（Scenario Outline）---
+# acct_row <條目帳號，none 是沒有欄位> <目前帳號，none 是讀不到> <resume：yes|no> <decisions.tsv 最後一行要含的字>
+acct_row() {
+  if [ "$1" = none ]; then put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed 's/,"account":"acct-a"//')"
+  else put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed "s/\"account\":\"acct-a\"/\"account\":\"$1\"/")"; fi
+  if [ "$2" = none ]; then printf '{}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  else printf '{"oauthAccount":{"accountUuid":"%s"}}' "$2" > "$CLAUDE_CONFIG_DIR/.claude.json"; fi
+  mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
+  out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "帳號 $1/$2 relaunch rc: $out"
+  if [ "$3" = yes ]; then assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG"
+  else
+    assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --model " "$OPSX_FAKE_LOG"
+    assert_not_grep 'resume' "$OPSX_FAKE_LOG"
+  fi
+  assert_grep "^agent prompt retry-backoff /opsx-workflow:apply retry-backoff" "$OPSX_FAKE_LOG"
+  tail -1 "$R/openspec/changes/retry-backoff/decisions.tsv" | grep -q "$4" || fail "帳號 $1/$2 decisions.tsv 要含 $4：$(tail -1 "$R/openspec/changes/retry-backoff/decisions.tsv")"
+  # 開了新 session 後條目記的是目前帳號（讀不到就沒有這個欄位），下一次 relaunch 才接得回
+  assert_eq "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("account","none"))' "$J")" "$5" "帳號 $1/$2 relaunch 後條目的 account"
+}
+acct_row acct-a acct-a yes "接回 session" acct-a
+acct_row acct-a acct-b no "另一個帳號.*開新 session" acct-b
+acct_row none acct-a no "判斷不出帳號.*開新 session" acct-a
+acct_row acct-a none no "判斷不出帳號.*開新 session" none
+# 判斷不出帳號開了新 session 之後，同一張卡第二次 relaunch 接回（條目已更新成目前帳號）
+acct_row none acct-a no "判斷不出帳號.*開新 session" acct-a
+mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
+out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "第二次 relaunch rc: $out"
+assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG"
+# 開新 session 那條路的 resume 是空陣列：macOS 內建 bash 3.2 配 set -u 也不能中止
+if [ -x /bin/bash ]; then
+  put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed 's/,"account":"acct-a"//')"
+  mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
+  out="$(/bin/bash "$OPSX_ROOT/bin/opsx" relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "/bin/bash 開新 session rc: $out"
+  assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --model " "$OPSX_FAKE_LOG"
+fi
+printf '{"oauthAccount":{"accountUuid":"acct-a"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+put_entry Acmecorp-CS/retry-backoff "$CARD"
 
 # --- relaunching_at 是鎖：10 分鐘內有別的 relaunch 在跑就拒絕，它的標記不動 ---
 NOW="$(python3 -I -c 'import datetime;print(datetime.datetime.now().astimezone().isoformat(timespec="seconds"))')"
@@ -229,8 +270,8 @@ put_entry Acmecorp-CS/retry-backoff "$CARD"
 mkdir -p "$R/openspec/changes/archive/2026-11-10-par" "$R/openspec/changes/kid" "$R/openspec/changes/kid2"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/kid/tasks.md"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/kid2/tasks.md"
-put_entry Acmecorp-CS/par '{"pane":"w1:pP","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","drive_pid":null,"handed_to":["kid","kid2","kid3"],"handed_at":"2026-11-10T10:00:00+08:00"}'
-KIDE='{"pane":"w1:pP","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","via":"par","herdr_name":"par"}'
+put_entry Acmecorp-CS/par '{"pane":"w1:pP","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","drive_pid":null,"account":"acct-a","handed_to":["kid","kid2","kid3"],"handed_at":"2026-11-10T10:00:00+08:00"}'
+KIDE='{"pane":"w1:pP","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","via":"par","herdr_name":"par","account":"acct-a"}'
 put_entry Acmecorp-CS/kid "$KIDE"
 put_entry Acmecorp-CS/kid2 "$KIDE"
 put_entry Acmecorp-CS/kid3 "$(printf '%s' "$KIDE" | sed 's/"mode":"autopilot"/"mode":"stopped"/')"
@@ -268,7 +309,7 @@ mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"
 RF="$(mk_repo Feat-Repo)"
 for s in m1 m2 m3; do mkdir -p "$RF/openspec/changes/$s"; printf 'schema: opsx\nkind: dev\n' > "$RF/openspec/changes/$s/.openspec.yaml"; printf -- '- [ ] 1.1 x\n' > "$RF/openspec/changes/$s/tasks.md"; done
 printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$RF/openspec/changes/m3/explore.md"; rm "$RF/openspec/changes/m3/tasks.md"   # m3 在 grill
-put_entry Feat-Repo/@fs '{"pane":"w1:pS","tab":"w1:tS","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","worktree":"/x","drive_pid":null}'
+put_entry Feat-Repo/@fs '{"pane":"w1:pS","tab":"w1:tS","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","worktree":"/x","drive_pid":null,"account":"acct-a"}'
 MEMBER='{"pane":"w1:pS","agent":"claude","model":"claude-opus-5-5","mode":"autopilot","herdr_name":"fs","feature":"fs","via":"@fs"}'
 put_entry Feat-Repo/m1 "$MEMBER"
 put_entry Feat-Repo/m2 "$(printf '%s' "$MEMBER" | sed 's/"mode":"autopilot"/"mode":"stopped"/')"
