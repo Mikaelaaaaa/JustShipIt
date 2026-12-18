@@ -1570,6 +1570,11 @@ cards '[{"slug":"m3"}]' '[]' '[{"pane":"w1:p9","cwd":"'"$R"'/.claude/worktrees/g
 round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
 grep '??' "$LOG" | grep 'demo/@g 等人關 pane' | grep 'feature g' | grep -q 'm3' || fail "interactive session-done 要記等人關 pane、g 還有 m3：$(cat "$LOG")"
+# 只寫 log 人看不到（design D17）：同一個 session 發一次通知請人關 pane，下一輪不再發
+assert_eq "$(count '^(agent prompt|notification show) .*關 pane')" 1 "interactive session-done 要通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^(agent prompt|notification show) .*關 pane')" 0 "同一個 session 不再通知：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'demo/@g 等人關 pane' || fail "第二輪 log 那行照舊：$(cat "$LOG")"
 cards '[{"slug":"m3"}]'
 rm -f "$MEMO"
 

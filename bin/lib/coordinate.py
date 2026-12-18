@@ -1962,6 +1962,9 @@ class Round:
                             left = []
                         if left:
                             self.log("?? %s 等人關 pane %s，feature %s 還有 %s 能開工" % (key, session.get("pane"), name, "、".join(left)))
+                            # 只寫 log 人看不到：同一個 session（pane）發一次通知
+                            self.send_notification("%s/session-done/%s" % (key, session.get("pane")), "[%s] session 做完，等你關 pane" % key,
+                                                   "到 pane %s 關掉它，feature %s 的 %s 才會開新 session" % (session.get("pane"), name, "、".join(left)))
                     continue
                 last = self.memo["_redispatched"].get(key)
                 if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):

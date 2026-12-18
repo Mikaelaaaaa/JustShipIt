@@ -261,9 +261,11 @@ e0="$(grep -nF 'exits 0 and prints nothing' "$MM" | head -1 | cut -d: -f1)"
 # 已經 merge 過的依賴分支不再 merge（D4：review 退回再 apply 也一樣）；fetch 失敗開 decision gate 停
 MO="$(grep -F 'Any line is `mr-open`' "$MM")"
 [ -n "$MO" ] || fail "2b 要有 mr-open 那一條：$(cat "$MM")"
-for k in 'opsx deps <name> --branches --repo' 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' 'git log --merges --fixed-strings --grep=<primary remote>/<branch>'; do
+for k in 'opsx deps <name> --branches --repo' 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' "git log --merges -E --grep=\"<primary remote>/<branch>('|\$)\""; do
   printf '%s\n' "$MO" | grep -qF -- "$k" || fail "mr-open 那一條要有「${k}」：$MO"
 done
+# 比對完整分支名（D16）：子字串比對會把 feat/x 當成 feat/x-2 合過
+printf '%s\n' "$MO" | grep -qF -- '--fixed-strings' && fail "mr-open 那一條不能用 --fixed-strings 子字串比對（D16）：$MO"
 printf '%s\n' "$MO" | grep -qF 'do not merge main' && fail "mr-open 那一條不能再寫 do not merge main（D14）：$MO"
 mmain="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/main' | head -1 | cut -d: -f1)"
 mbr="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/<branch>' | head -1 | cut -d: -f1)"
