@@ -221,12 +221,13 @@ done
 for c in 'git commit -am x | ./cat' 'git commit -am x | LESSOPEN="|cp b a; cat %s" less a' 'git commit -am x | cat >&b' \
   'git commit -am x | cat >& b' 'git commit -am x | cat 1<>b' 'git commit -am x | cat &>b' 'git commit -am x | cat >>a' \
   'git commit -am x | cat >|a' '(git commit -am x) | cp a b' '{ git commit -am x; } | cp a b' '(git commit -am x; echo) | tee a' \
-  'git commit -am x | (cp a b)'; do
+  'git commit -am x | (cp a b)' $'git commit -a -m x |\ncp a b' '(git commit -a -m x | cat) | tee f' \
+  '{ git commit -a -m x | cat; } | tee f'; do
   expect_deny "$PIPER" "$c" 'run the earlier part as its own command'
 done
 for c in 'git commit -am x | cat >&2' 'git commit -am x | cat 2>/dev/null' 'git commit -am x | cat >/dev/stderr' \
   'git commit -am x | tail -3 2>&1' '(git commit -am x) | tail -3' \
-  '(git commit -am x | tail -3) && cp a b' '(git commit -am x) && cp a b'; do
+  '(git commit -am x | tail -3) && cp a b' '(git commit -am x) && cp a b' '(git commit -a -m x | cat) | tail -3'; do
   expect_allow "$PIPER" "$c"
 done
 

@@ -833,33 +833,36 @@ def reads_only(seg: str) -> bool:
 def pipes_into_writer(parts: list[tuple[str, str, str]], gaps: list[list[str]], k: int) -> bool:
     """第 k 段所在的管線元素接著 | 時，管線後面有段不是只讀：commit 從 work tree 收改動時，管線兩邊同時跑，那段可能在憑證掃描之後才改檔。
     commit 在 ( )、{ } 或 if、while 這類複合指令裡時，整個群組是管線的一個元素，群組裡 commit 之後的 ;、&& 不讓管線結束。
-    level 是相對第 k 段的層數，floor 是目前包住 commit 的最外層；done 表示 commit 在 floor 這層已經結束，這層後面的 | 跟它無關。"""
+    commit 自己這層的管線結束後還要往外看：包住它的群組也可能接著管線。
+    level 是相對第 k 段的層數，floor 是目前包住 commit 的最外層；done 表示 commit 在 floor 這層已經結束，這層後面的 | 跟它無關；
+    piped 是正在檢查的那條管線所在的層。"""
     level = floor = 0
     piped, done = None, False
 
     def close() -> None:
-        nonlocal floor, done
+        nonlocal floor, done, piped
+        if piped is not None and level < piped:
+            piped = None
         if level < floor:
             floor, done = level, False
 
     for i in range(k + 1, len(parts) + 1):
         prev = ""
+        layout_newline = any(op != "\n" for op in gaps[i])
         for op in gaps[i]:
-            if op == "&" and prev == "|":
-                pass  # |& 也是管線
+            if (op == "&" and prev == "|") or (op == "\n" and layout_newline):
+                pass  # |& 也是管線；跟別的運算子夾在一起的換行只是排版
             elif op == "(":
                 level += 1
             elif op == ")":
                 level -= 1
-                if piped is not None and level < piped:
-                    return False
                 close()
             elif op == "|":
                 if piped is None and not done and level == floor:
                     piped = level
             else:
                 if piped is not None and level <= piped:
-                    return False
+                    piped = None
                 done = done or level == floor
             prev = op
         if i == len(parts):
@@ -868,9 +871,7 @@ def pipes_into_writer(parts: list[tuple[str, str, str]], gaps: list[list[str]], 
         word = seg.split()[0]
         if word in GROUP_CLOSERS:
             level -= 1
-            if piped is not None and level < piped:
-                return False
-            if piped is not None and not writes_nothing(seg):
+            if piped is not None and level >= piped and not writes_nothing(seg):
                 return True
             close()
             continue
