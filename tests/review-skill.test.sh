@@ -17,7 +17,10 @@ for f in "$STEP2" "$STEP3" "$STEP4" "$STEP5" "$GUARD"; do [ -s "$f" ] || fail "s
 # --- 1.1 Agent A 被要求回傳 D_TABLE（含照做的），每個 finding 註明 D-id ---
 assert_fixed 'Also return `D_TABLE`' "$STEP2"
 assert_fixed 'followed as well as violated' "$STEP2"
-assert_fixed 'status: <followed|violated>' "$STEP2"
+assert_fixed 'status: <followed|violated|superseded>' "$STEP2"
+# grill-honor-inbox-rulings R2.2：帶 `已被 D<n> 取代` 的 D 不檢查
+assert_fixed 'A D with an `已被 D<n> 取代` line is not checked: its D_TABLE row says superseded and points at the D that replaced it.' "$STEP2"
+assert_fixed '(followed → 照做, violated → 偏離, superseded → 已取代)' "$STEP3"
 assert_fixed 'd_id: <related D-id, or none>' "$STEP2"
 assert_fixed 'Agents B and C write `d_id: none`' "$STEP3"
 assert_fixed 'keep every row, followed ones included' "$STEP3"

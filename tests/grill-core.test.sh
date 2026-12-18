@@ -178,21 +178,35 @@ assert_fixed 'behavior pinned by `openspec/specs/` or an existing test' "$FX/aut
 # Scenario：inbox 併入段裡的裁示（Examples：證據、併入段、一句話各一種寫法）
 assert_fixed 'every `## 併入：` section' "$FX/read"
 for k in '使用者裁示 12-10：' '使用者 <日期> 定' '使用者規則：'; do assert_fixed "$k" "$FX/read"; done
-assert_fixed 'A ruling is not asked: treat it as a D the parent card already decided. Cite it in a D, never recommend the opposite, never put it in 不做, and log it with `opsx log` tagged 已決定 and the text 「依使用者裁示：<原文>」.' "$FX/read"
+assert_fixed 'A ruling is not asked: treat it as a D the parent card already decided. Cite it in a D, never recommend the opposite, never put its opposite in 不做, and log it with `opsx log` tagged 已決定 and the text 「依使用者裁示：<原文>」.' "$FX/read"
+assert_not_fixed 'never put it in 不做' "$FX/read"
+# 排除型裁示留在不做；與裁示一致的不做不開 gate
+assert_fixed 'A ruling that itself leaves something out (「不改 X」) stays in 不做, marked `（依使用者裁示）`, so propose carries it into Out of Scope.' "$FX/read"
+assert_fixed '**Every 不做 item is a branch.** Confirm it with the user, even when it looks obvious. Leaving something out is a choice. A 不做 item that repeats a user ruling (`## What to read`) is not asked: it is written as a D that cites the ruling.' "$FX/reopen"
+assert_fixed '| 不做 | 不改 bin/lib/log.sh（依使用者裁示） | no: it repeats a user ruling in inbox.md; written as a D that cites it |' "$FX/reopen"
+assert_fixed 'except a 不做 item carried over from the parent card or one that repeats a user ruling, which follow `## Reopen 已知 and 不做`' "$FX/auto"
+# 使用者維持裁示時不重複寫 D
+assert_fixed 'When the user keeps the ruling, write no new D: add the line `  - gate <gate id>：維持` under the D that follows it.' "$FX/read"
+assert_fixed 'turn it into its D (an answer that keeps a user ruling adds no D, `## What to read`)' "$FX/auto"
+# 互動卡問裁示不標 Recommended：Steps 與 How to ask 也有例外
+section "How to ask" "$GRILL" > "$FX/how"
+assert_fixed 'the recommended one first, except a question that quotes a user ruling, which marks no option `(Recommended)` (`## What to read`)' "$FX/steps"
+assert_fixed 'A question that quotes a user ruling (`## What to read`) marks no option `(Recommended)`.' "$FX/how"
 # Scenario：agent 轉述的推測不算裁示
 assert_fixed 'An agent'"'"'s guess about what the user wants, such as 「使用者可能希望…」, is not a ruling.' "$FX/read"
 # Scenario：根因讓裁示看起來不必要（autopilot 寫 gate；互動卡用 AskUserQuestion，同樣不標建議）
 assert_fixed 'In autopilot, open a decision gate whose 問題 quotes the ruling word for word, with no option marked `(Recommended)` and no `建議:` line.' "$FX/read"
 assert_fixed 'On an interactive card, ask it with AskUserQuestion instead: quote the ruling word for word and mark no option `(Recommended)`.' "$FX/read"
 assert_fixed 'While that gate is open, the ruling stands: write the D that follows it as usual, and the gate'"'"'s `預設:` line says the ruling is followed.' "$FX/read"
-assert_not_fixed 'its 預設 is to follow the ruling' "$FX/read"
 assert_fixed 'When the user changes the ruling, write a new D that names the old D-id it replaces, and add the line `  - 已被 D<n> 取代` under the old D, which keeps its id; never renumber.' "$FX/read"
 assert_fixed '| 不做 | 不改 LIVE_AGENT（與 inbox 的使用者裁示相反） | yes, with no `(Recommended)` and no `建議:` (a gate in autopilot): it contradicts a user ruling in inbox.md |' "$FX/reopen"
 assert_fixed 'except a gate that quotes a user ruling (`## What to read`): it marks no option `(Recommended)` and has no `建議:` line' "$FX/auto"
-# Scenario：兩條裁示有日期／看不出先後；rules.md 規則與裁示矛盾也照較晚
+# Scenario：兩條裁示有日期／看不出先後；rules.md 規則與裁示相反不比日期、交使用者（D13）
 assert_fixed 'When two rulings contradict each other, the later one wins, and the D'"'"'s 理由 line must quote both rulings.' "$FX/read"
-assert_fixed 'A ruling'"'"'s date is the date in its sentence; without one, it is the time of the `## 派工指示` entry or the `## 併入：` heading it sits under, and a date without a year takes that time'"'"'s year.' "$FX/read"
-assert_fixed 'The same holds when a rule in `openspec/rules.md` contradicts a ruling: the rule'"'"'s date is in the parentheses at the end of its line.' "$FX/read"
+assert_fixed 'A ruling'"'"'s date is the date in its sentence; without one, it is the time of the `## 派工指示` entry or the `## 併入：` heading it sits under, and a date without a year takes the latest year that does not put it after that time.' "$FX/read"
+assert_not_fixed 'takes that time'"'"'s year' "$FX/read"
+assert_fixed 'A rule in `openspec/rules.md` that contradicts a ruling is not settled by date: ask it the same way, with no `(Recommended)` and no `建議:`.' "$FX/read"
+assert_not_fixed 'The same holds when a rule in `openspec/rules.md` contradicts a ruling' "$FX/read"
 assert_fixed 'When you cannot tell which came later, do not write a D for that branch yet: ask it the same way, with no `(Recommended)` and no `建議:`, and in autopilot the gate'"'"'s `預設:` line says 等使用者選.' "$FX/read"
 # Scenario：autopilot 自動採用一題／用自動採用當 tag
 assert_fixed 'log it with `opsx log <slug> <your agent name> 替你決定 "自動採用：<what you picked and why>" "<evidence>"`' "$FX/auto"
