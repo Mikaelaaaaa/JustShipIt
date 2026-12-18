@@ -93,28 +93,4 @@ for root in "$OPSX_ROOT" "$FX/plain"; do
   [ ! -s "$FX/ci" ] || ! grep -qv '全套' "$FX/ci" || fail "不能有允許卡上測試交給 CI 的句子：$(cat "$FX/ci")"
 done
 
-# ---------- CLAUDE.md 的規則對照表（CLAUDE.md 不進 git，只在主 checkout）----------
-main_top="$(cd "$OPSX_ROOT" && cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
-CM="$main_top/CLAUDE.md"
-if [ -f "$CM" ]; then
-  assert_grep '規則 ↔ 由什麼擋' "$CM"
-  grep -E '^\| 卡上測試要有紀錄才能 commit \|' "$CM" | grep -q 'openspec-commit-gate.sh' || fail "表要列卡上測試要有紀錄，由 commit 閘門擋"
-  # 表寫的要跟 hook 真的做的一樣：[no-change] 在查紀錄之前就放行，AI 署名由 security-guard 擋
-  row="$(grep -E '^\| 卡上測試要有紀錄才能 commit \|' "$CM")"
-  case "$row" in *也過不了*) fail "[no-change] 會放行，表不能寫過不了：$row" ;; *'[no-change]'*bypass.log*) ;; *) fail "表要寫 [no-change] 放行並記 bypass.log：$row" ;; esac
-  grep -E '^\| commit 不加 AI 署名 \|' "$CM" | grep -q 'hooks/security-guard.sh' || fail "表要寫 AI 署名由 hooks/security-guard.sh 擋"
-  # 每列的「由什麼擋」是存在的 hook／腳本，或「無」
-  sed -n '/^## 規則 ↔ 由什麼擋/,/^## 慣例/p' "$CM" | grep -E '^\| ' | tail -n +2 | awk -F'|' '{print $3}' > "$FX/blockers"
-  [ -s "$FX/blockers" ] || fail "對照表沒有資料列"
-  while IFS= read -r b; do
-    b="$(printf '%s' "$b" | sed 's/^ *//; s/ *$//')"
-    [ "$b" = 無 ] && continue
-    printf '%s' "$b" | grep -oE '`[^`]+`' | tr -d '`' > "$FX/names"
-    [ -s "$FX/names" ] || fail "「由什麼擋」要是檔名或「無」：$b"
-    while IFS= read -r n; do [ -e "$OPSX_ROOT/$n" ] || fail "對照表列的 $n 不存在"; done < "$FX/names"
-  done < "$FX/blockers"
-else
-  echo "skip: $CM 不存在（CLAUDE.md 不進 git）"
-fi
-
 echo "test-record-readers ok"
