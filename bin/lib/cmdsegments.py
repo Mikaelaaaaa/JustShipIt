@@ -3,10 +3,11 @@
     cmdsegments.py split    stdin 一條骨架，每一段印一行。段以 &&、||、;、|、&、換行與子 shell 括號分隔；
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
-    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
-                            命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。tee、cp、mv 的第一個全字的 --
+    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數（它是目錄時
+                            再加上每個來源放進去的路徑），git mv 的最後一個參數；命令字前的關鍵字（{、then、!…）、NAME=值、
+                            command、env、sudo、nice 這類包裝指令連同它們的選項與路徑前綴不算（command_words）。tee、cp、mv 的第一個全字的 --
                             （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
-                            參數照命令收到的字讀：重導向不算、跳脫還原；macOS 與 Linux 選項讀法不同時兩種目標都印。
+                            參數照命令收到的字讀：重導向不算、跳脫還原、大括號展開；macOS 與 Linux 選項讀法不同時兩種目標都印。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
@@ -422,19 +423,29 @@ def bsd_positional(words: list[str]) -> list[str]:
     return words[start + (words[start:start + 1] == ["--"]):]
 
 
+def copy_targets(args: list[str]) -> list[str]:
+    """cp、mv 寫到的路徑：最後一個參數；它是目錄時（來源不只一個，或結尾是 /）再加上每個來源放進去的路徑。
+    shortcut: 帶萬用字元的來源（cp src/*.txt out/）不加，寫進目錄的檔名要執行時才知道；有人用 cp src/.e* out/ 寫 env 檔再補。"""
+    target, sources = args[-1], args[:-1]
+    if len(sources) == 1 and not target.endswith("/"):
+        return [target]
+    names = [source.rstrip("/").rsplit("/", 1)[-1] for source in sources]
+    return [target] + [target.rstrip("/") + "/" + name for name in names if not re.search(r"[*?\[]", name)]
+
+
 def segment_command(segment: str) -> tuple[str, list[str]]:
     """回 (命令種類, 寫檔目標們)。cp、mv、tee、git mv 的種類是 writer，其餘是命令字的 basename，空段是空字串。
     cp、mv、tee 的目標是 macOS 與 Linux 兩種選項讀法的聯集，所以 cp a b -f 印 b 與 -f；不看平台，只會多查。
     留在目標裡的 "" 代表骨架拿掉了一塊，或是跳脫的空白讓這個字讀不全，呼叫者看到引號就知道這個路徑讀不全。"""
     targets = [m.group(1) or m.group(2) for m in REDIRECT.finditer(segment)]
-    words = strip_prefixes(git_words(segment.split(), strict=False))
+    words = [w for word in command_words(git_words(segment.split(), strict=False)) for w in expand_braces(word)]
     if not words:
         return "", targets
     word, rest = words[0].rsplit("/", 1)[-1], words[1:]
     if word in ("tee", "cp", "mv"):
         readings = [positional(rest), bsd_positional(rest)]
         if word != "tee":
-            readings = [args[-1:] for args in readings if len(args) >= 2]
+            readings = [copy_targets(args) for args in readings if len(args) >= 2]
         return "writer", targets + list(dict.fromkeys(target for args in readings for target in args))
     if word == "git":
         sub, rest = git_subcommand_args(words)
