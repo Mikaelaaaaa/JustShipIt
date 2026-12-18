@@ -40,11 +40,44 @@ FAILED = "一次性出錯"
 UNANSWERED = "沒有作答"
 
 
-def argv():
+def argv(stream=False):
     # 提示走 stdin：--allowedTools 吃後面所有參數。
     # --safe-mode 不載 CLAUDE.md、skills、hooks、MCP，認證照常；--bare 只認 ANTHROPIC_API_KEY，讀不到使用者的登入
-    return ["claude", "-p", "--safe-mode", "--no-session-persistence", "--output-format", "json", "--max-turns", str(MAX_TURNS),
+    # stream 給量測用：每則訊息一行，最後一行才是 json 格式的那個結果
+    fmt = ["stream-json", "--verbose"] if stream else ["json"]
+    return ["claude", "-p", "--safe-mode", "--no-session-persistence", "--output-format", *fmt, "--max-turns", str(MAX_TURNS),
             "--system-prompt-file", PLAYBOOK, "--tools", "Bash,Read", "--allowedTools", *ALLOWED]
+
+
+def stream_steps(stdout):
+    """stream-json 輸出 → (result 那行，沒有就整段原樣；每步做了什麼)。同一則訊息的 tool_use 分成多行、同一個 message id。"""
+    steps, ids, result = [], [], stdout
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("type") == "result":
+            result = line
+        if ev.get("type") != "assistant":
+            continue
+        msg = ev.get("message") or {}
+        if msg.get("id") not in ids:
+            ids.append(msg.get("id"))
+            steps.append([])
+        for block in msg.get("content") or []:
+            if block.get("type") == "tool_use":
+                inp = block.get("input") or {}
+                if block.get("name") == "Bash":
+                    steps[-1].append(" ".join(str(inp.get("command", "")).split()[:5]))
+                else:
+                    span = "%s+%s" % (inp["offset"], inp.get("limit", "")) if "offset" in inp else ""
+                    steps[-1].append(" ".join(x for x in (block.get("name", "?"), str(inp.get("file_path", "")), span) if x))
+            elif block.get("type") == "text" and "文字" not in steps[-1]:
+                steps[-1].append("文字")
+    return result, ["%d %s" % (i, "、".join(s) or "沒有內容") for i, s in enumerate(steps, 1)]
 
 
 def spec_of(card_dir):
@@ -223,11 +256,14 @@ def measure(scenarios):
             for i in items:
                 card_dir = os.path.join(changes, split_label(i[0])[0])
                 rows.append((i, dirs[i[0]], card_dir, ruling_note(dirs[i[0]], card_dir, i[1])))
-            p = subprocess.run(argv(), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
+            p = subprocess.run(argv(stream=True), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
             for i in items:
                 print("%s %s：%s" % (i[0], i[1], gate_field(dirs[i[0]], i[1], "answer") or "沒答"), file=sys.stderr, flush=True)
+        line, steps = stream_steps(p.stdout)
+        if steps:
+            print("%s 步驟：%s" % (name, "｜".join(steps)), file=sys.stderr, flush=True)
         try:
-            result = parse_result(p.stdout)
+            result = parse_result(line)
         except ValueError as e:
             print("%s\t讀不出 usage（exit %d）：%s" % (name, p.returncode, " ".join(("%s %s" % (e, p.stderr)).split())[:400]), flush=True)
             worst = 1

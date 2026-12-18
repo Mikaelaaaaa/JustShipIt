@@ -38,6 +38,23 @@ assert_eq "$rc" 0 "結束碼 0：$(cat "$FX/err")"
 grep -qF '1-judge/kb-export q1：協調者判斷：不帶 owner_email' "$FX/err" || fail "要印答案：$(cat "$FX/err")"
 grep -qF '3-judge/kb-import q1：沒答' "$FX/err" || fail "沒答的要寫沒答：$(cat "$FX/err")"
 
+# ========== 每步做了什麼印到 stderr，看多出來的步數花在哪（正例）==========
+# claude -p 的 stream-json：同一則訊息的多個 tool_use 分成多行、帶同一個 message id
+fresh
+printf '%s\n' \
+  '{"type":"system","subtype":"init"}' \
+  '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash","input":{"command":"opsx answer kb-export --gate q1 --by coordinator --repo /r -- \"x\""}}]}}' \
+  '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash","input":{"command":"opsx answer kb-export --gate q2 --by coordinator --repo /r -- \"y\""}}]}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}' \
+  '{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Read","input":{"file_path":"/r/docs/spec.md","offset":3,"limit":9}}]}}' \
+  '{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"kb-export q1 已答"}]}}' \
+  '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"result":"x","usage":{"input_tokens":10,"output_tokens":90,"cache_creation_input_tokens":900,"cache_read_input_tokens":3000}}' > "$C/out"
+measure
+assert_eq "$rc" 0 "stream 輸出結束碼 0：$(cat "$FX/out") $(cat "$FX/err")"
+grep -qxF "1-judge	$OK" "$FX/out" || fail "stream 輸出照樣讀得出用量：$(cat "$FX/out")"
+grep -qxF '1-judge 步驟：1 opsx answer kb-export --gate q1、opsx answer kb-export --gate q2｜2 Read /r/docs/spec.md 3+9｜3 文字' "$FX/err" || fail "要印每步做了什麼：$(cat "$FX/err")"
+grep -qF '"--output-format", "stream-json", "--verbose"' "$C/calls" || fail "量測要用 stream-json：$(cat "$C/calls")"
+
 # ========== 跑到一半失敗：照樣印用掉的欄位與原因，後面的情境照跑（反例）==========
 # 步數用完的結果沒有 result 欄位，只有 subtype 與 errors
 fresh; usage "$C/out" 10 90 900 3000
