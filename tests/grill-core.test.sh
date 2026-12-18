@@ -174,4 +174,35 @@ assert_fixed 'do not pick one yourself' "$FX/read2"
 assert_fixed 'grep `openspec/specs/` and the tests' "$FX/classify2"
 assert_fixed 'behavior pinned by `openspec/specs/` or an existing test' "$FX/auto2"
 
+# --- grill-honor-inbox-rulings specs/grill-core：inbox 裡的使用者裁示視同父卡的 D ---
+section "What to read" "$GRILL" > "$FX/read3"
+section "Reopen 已知 and 不做" "$GRILL" > "$FX/reopen3"
+section "In autopilot" "$GRILL" > "$FX/auto3"
+# Scenario：inbox 併入段裡的裁示（Examples：證據、併入段、一句話各一種寫法）
+assert_fixed 'every `## 併入：` section' "$FX/read3"
+assert_fixed '`## 證據`' "$FX/read3"
+for k in '使用者裁示 12-10：' '使用者 <日期> 定' '使用者規則：'; do assert_fixed "$k" "$FX/read3"; done
+assert_fixed 'treat it as a D the parent card already decided' "$FX/read3"
+assert_fixed 'never recommend the opposite' "$FX/read3"
+assert_fixed 'never put it in 不做' "$FX/read3"
+assert_fixed '依使用者裁示：' "$FX/read3"
+# Scenario：agent 轉述的推測不算裁示
+assert_fixed 'is not a ruling' "$FX/read3"
+assert_fixed '使用者可能希望' "$FX/read3"
+# Scenario：根因讓裁示看起來不必要
+assert_fixed 'quotes the ruling word for word' "$FX/read3"
+assert_fixed 'no option marked `(Recommended)` and no `建議:` line' "$FX/read3"
+assert_fixed '與 inbox 的使用者裁示相反' "$FX/reopen3"
+assert_fixed 'While that gate is open, the ruling stands' "$FX/read3"
+assert_fixed 'its 預設 is to follow the ruling' "$FX/read3"
+assert_fixed 'write a new D that replaces the old one by its D-id' "$FX/read3"
+# Scenario：兩條裁示有日期／看不出先後
+assert_fixed 'the later one wins' "$FX/read3"
+assert_fixed 'quote both rulings' "$FX/read3"
+assert_fixed 'cannot tell which came later' "$FX/read3"
+# Scenario：autopilot 自動採用一題／用自動採用當 tag
+assert_fixed '替你決定 "自動採用：' "$FX/auto3"
+assert_fixed '`自動採用` is not a tag' "$FX/auto3"
+assert_not_fixed 'and log one line in decisions.tsv' "$FX/auto3"
+
 echo "ok grill-core"

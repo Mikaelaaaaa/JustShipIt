@@ -44,7 +44,11 @@ If the card's `.openspec.yaml` says the kind is chore or bug-fix, grill does not
 
 Read all of these before the first question. A dispatch worktree has no `openspec/` (it is not in git), so read every path under `openspec/` from the main checkout, by its absolute path, the same way propose does. The user will use words from their own head; you need to know when those words collide with what the project already calls things, and which choices were already made somewhere else.
 
-- The card's `inbox.md`: the one line the user wrote, its `## 證據`, and its `## 派工指示` section when there is one. An instruction there that leaves a scope open is a branch.
+- The card's `inbox.md`: the one line the user wrote, its `## 證據`, and its `## 派工指示` section when there is one. An instruction there that leaves a scope open is a branch. Read the whole file, `## 證據`, `## 派工指示` and every `## 併入：` section (`opsx merge-card` pastes merged cards in there), because rulings hide in all of them.
+  - A sentence in inbox.md that attributes a decision to the user is a user ruling, for example `使用者裁示 12-10：`, `使用者 <日期> 定` or `使用者規則：`. Judge by meaning, not by those exact words. An agent's guess about what the user wants, such as 「使用者可能希望…」, is not a ruling.
+  - A ruling is not asked: treat it as a D the parent card already decided. Cite it in a D, never recommend the opposite, never put it in 不做, and log it with `opsx log` tagged 已決定 and the text 「依使用者裁示：<原文>」.
+  - When explore's findings make a ruling look unnecessary (the root cause turned up somewhere else, say), do not drop or reverse it. Open a decision gate whose 問題 quotes the ruling word for word, with no option marked `(Recommended)` and no `建議:` line. A gate with a 建議 line is answered by the coordinator, a gate with options but no 建議 goes to the user, and only the user can change their own ruling. While that gate is open, the ruling stands: write the D that follows it as usual, and its 預設 is to follow the ruling. When the user changes the ruling, write a new D that replaces the old one by its D-id; never renumber.
+  - When two rulings contradict each other and both carry dates, the later one wins, and the D's 理由 line must quote both rulings. When you cannot tell which came later, open the same kind of gate, with no `(Recommended)` and no `建議:`.
 - explore.md's `## 已知`, `## 待決` and `## 不做`, all three.
 - `CONTEXT.md` (or `CONTEXT-MAP.md` and the context it points at), `docs/adr/`, `openspec/workplan.yaml`.
 - `openspec/rules.md`: the rules the user has already settled for this repo, one per line. A branch a rule answers is not asked: write it as a D that cites the rule, and log it with `opsx log` tagged 已決定 and the text 「依使用者既定規則：<規則>」. When the file does not exist, there are no settled rules; go on without it. On an interactive card (dispatch mode `interactive`) the rules do not apply: the user kept every choice on that card, so ask a branch a rule answers like any other, as lead does with its gates. Nor do the rules answer a branch that deploys, changes CI, touches secrets, spends money, speaks outside the team or merges: those stay the user's in both modes, so ask them even when a rule seems to fit.
@@ -78,6 +82,7 @@ Explore writes facts into 已知 and exclusions into 不做, but some of them we
 | 不做 | 不寫 migration（依母卡 trust-level） | yes, as a gate: it conflicts with a D the user decided earlier |
 | 不做 | 不寫 eval 報表（依母卡 other-card） | yes: the mark names a card that is not this card's parent |
 | 不做 | 匯出格式 拆到 之後再說 | yes: 之後再說 is not in this card's `split_off:` |
+| 不做 | 不改 LIVE_AGENT（與 inbox 的使用者裁示相反） | yes, as a gate with no `(Recommended)` and no `建議:`: it contradicts a user ruling in inbox.md |
 
 When the user's answer turns a 不做 into scope, or an 已知 into a change, it becomes a D like any other answer.
 
@@ -122,7 +127,7 @@ When the router line carries `autopilot：`, nobody is watching the pane. AskUse
   預設: <what happens if nobody answers>
   ```
   The options follow the same rules as an AskUserQuestion: 2–4 real alternatives, recommended first. `type` is `approval` (a permission) or `decision` (a choice) and nothing else; when 建議 is a command the user must run themselves, add a `needs: run` line; when a `decision` can only be answered after another card merges into main, add `waits-on: <that card's name>`.
-- **Anything else.** Take the option you would have marked Recommended. Write it as a D like any other, add a `  - 自動採用：autopilot，沒問使用者` line under it, and log one line in decisions.tsv. The user can overturn it at review or on the MR.
+- **Anything else.** Take the option you would have marked Recommended. Write it as a D like any other, add a `  - 自動採用：autopilot，沒問使用者` line under it, and log it with `opsx log <slug> <your agent name> 替你決定 "自動採用：<what you picked and why>" "<evidence>"`. `自動採用` is not a tag: `opsx log` accepts only its tag list and refuses any other. The user can overturn it at review or on the MR.
 
 Open every bucket-3 gate that does not depend on another at once, each as its own gate, so one round of answers clears most of them. A question whose options depend on another question's answer is not opened yet: leave it in explore.md's 待決 with this line under it, and open it when that answer comes back:
 ```
