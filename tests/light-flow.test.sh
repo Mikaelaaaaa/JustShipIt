@@ -73,8 +73,7 @@ assert_fixed 'first path component' "$FX/sec-light"
 assert_fixed 'test paths' "$FX/sec-light"
 assert_fixed 'Only kind chore or bug-fix' "$FX/sec-light"
 assert_fixed 'Consider never blocks the flow' "$FX/sec-light"
-# 邏輯表 Review Findings 的「待決定」列不是 Consider，它的 gate 擋在 /pr 前
-assert_fixed 'A 「待決定」 row of the logic map'"'"'s Review Findings is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$FX/sec-light"
+assert_fixed 'The user marks each item when they review the MR, and only the merge waits for that.' "$FX/sec-light"
 
 # --- board-driven-automation/subs/docs-lead-reflect-text specs/light-flow：README reviewer 那條寫明小卡例外 ---
 grep -F '**三位 reviewer。**' "$OPSX_ROOT/README.md" > "$FX/readme-rev"
@@ -89,20 +88,21 @@ assert_fixed 'Light flow' "$REV"
 assert_not_fixed 'Three agents every time;' "$REV"
 assert_fixed 'Three agents every time except a small card' "$REV"
 
-# --- 2.3 輪數、第三次不審、Consider 不開 gate ---
-assert_fixed '# Review · <slug> · 第 <N> 輪 · <date> · <commit>' "$REV"
+# --- 2.3 只 review 一次、Consider 不開 gate ---
+assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$REV"
 section "Step 0" "$REV" > "$FX/sec-step0"; [ -s "$FX/sec-step0" ] || fail "review has no '## Step 0' section"
-assert_fixed 'Read the round from report.md' "$FX/sec-step0"
-assert_fixed 'two rounds' "$FX/sec-step0"
-assert_fixed 'does not start a reviewer' "$FX/sec-step0"
+assert_fixed 'A card is reviewed once.' "$FX/sec-step0"
+assert_fixed 'Spawn no reviewer' "$FX/sec-step0"
+assert_fixed '**Review runs once.**' "$FX/sec-light"
+assert_not_fixed 'two rounds' "$FX/sec-light"
 assert_fixed 'Consider never opens a gate' "$REV"
 
-# --- review 回歸：後面幾輪重寫 report.md 時保留 pr 附加的 ## MR ---
+# --- review 回歸：之後的確認保留 pr 附加的 ## MR ---
 awk 'index($0,"## Step 5")==1{on=1;print;next} /^## (Step|Guardrails)/{on=0} on' "$REV" > "$FX/sec-step5"; [ -s "$FX/sec-step5" ] || fail "review has no '## Step 5' section"
-assert_fixed 'keeps an existing `## MR` section verbatim' "$FX/sec-step5"
+assert_fixed 'above all an existing `## MR` section' "$FX/sec-step5"
 assert_fixed 'Consider never opens a gate' "$CONT"
 
-# --- review-fix-in-scope：範圍內退回 apply，第 2 輪後確認而不重審 ---
+# --- review-fix-in-scope：範圍內退回 apply，修完只確認不重審 ---
 assert_fixed 'confirm pass' "$FX/sec-step0"
 assert_fixed '待修（範圍內）' "$FX/sec-step0"
 assert_fixed '| review | `/opsx-workflow:apply <slug>` | `待修（範圍內）` has items |' "$CONT"

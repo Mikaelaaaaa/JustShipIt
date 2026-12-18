@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx check <slug>：檢查 openspec/changes/<slug>/subs/ 底下每個子殼齊不齊（openspec CLI 只管主殼，子殼靠這支），
-# explore.md 的 ## 步驟 九行齊不齊，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法。
+# explore.md 的 ## 步驟 九行齊不齊、有沒有 ## 會改的檔案，task 有沒有超過上限，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法。
 # 一個缺項一行「subs/<子>/<檔>: <缺什麼>」或「explore.md 步驟 <號> <名>: <缺什麼>」，有缺項退出 1。只用 bash 與 awk：Stop hook 直接 source 它，不能依賴 python。
 # 驗收：openspec/changes/split-plan/specs/subchange-propose/spec.md「opsx check 檢查子殼」；board-actions「agent 開的卡要帶事實欄位」。
 
@@ -10,7 +10,7 @@ opsx_check() {
   [ -n "$top" ] || die "check: 不在 git repo 裡"
   local dir="$top/openspec/changes/$1"
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
-  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1"; check_basis "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
   [ -z "$cand" ] || printf '%s\n' "$cand"
   [ -z "$out$gherkin" ] && return 0
@@ -108,19 +108,22 @@ check_mr() { # <top> <slug>
     || printf 'workplan.yaml: mr: %s 不認得，只認 none\n' "$mr"
 }
 
-# 併進這張卡的項目（inbox.md 的 ## 併入 段）要有去處：tasks.md 提到它的 id，或已經 opsx split-out。
-# 有 tasks.md（propose 寫完了）或 outcome: declined（archive 正要捨棄）才檢查；沒有 tasks.md 時一個 id 都不算提到。
-# 不給 Stop hook 用：explore 階段的卡本來就還沒處理併入項目。
-check_merged() { # <卡目錄>：一個沒去處的 id 印一行
-  local d="$1" slug id; slug="$(basename "$1")"
-  [ -f "$d/inbox.md" ] || return 0
+# 併進這張卡的項目（inbox.md 的 ## 併入 段）要讀得懂，也要有去處：tasks.md 提到它的 id，或已經 opsx split-out。
+# 讀不讀得懂由 inboxmerge.py 判斷（merge-card、split-out、看板同一份），每張卡都查：等到併卡才報，寫壞的人已經走了。
+# 去處只在有 tasks.md（propose 寫完了）或 outcome: declined（archive 正要捨棄）時查；沒有 tasks.md 時一個 id 都不算提到。
+check_merged() { # <卡目錄>：一段讀不懂或一個沒去處的 id 印一行
+  local d="$1" slug id bad; slug="$(basename "$1")"
+  grep -qE '^##[[:space:]]*併入' "$d/inbox.md" 2>/dev/null || return 0
+  # Stop hook 也叫這支，沒有 python 時只查去處
+  if [ -n "${OPSX_PY:-}" ]; then
+    bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" bad "$d" 2>&1)" || bad="讀不了併入段：$bad"
+    [ -z "$bad" ] || printf '%s\n' "$bad" | sed 's/^/inbox.md: /'
+  fi
   [ -f "$d/tasks.md" ] || grep -q '^outcome: declined' "$d/.openspec.yaml" 2>/dev/null || return 0
   while IFS= read -r id; do
     [ -f "$d/tasks.md" ] && grep -qF -- "$id" "$d/tasks.md" && continue
     printf 'inbox.md: 併入 %s 沒有去處：寫成 tasks.md 的 task（帶這個 id），或 opsx split-out %s %s\n' "$id" "$slug" "$id"
   done < <(awk '/^##([^#]|$)/ { inside = ($0 ~ /^##[ \t]*併入/); next } inside && /^- id: [^ ]+ *$/ { sub(/^- id: /, ""); sub(/ +$/, ""); print }' "$d/inbox.md")
-  # 跟 inboxmerge.py 的 MERGED 與 MERGED_HEAD 同一套辨識：## 後零格或多格空白都算併入段，形狀不對就點名
-  awk '/^##[ \t]*併入/ && !/^## 併入：[^ \t]+ [^ \t]+[[:space:]]*$/ { print "inbox.md: 併入段標題寫錯：" $0 }' "$d/inbox.md"
 }
 
 # 每個 D（grill.md、design.md）、協調者答的 gate 與協調者在 pane 回答後記的 decisions.tsv 列要有「依據：」，緊接著寫原則目錄裡的檔名（不含副檔名），或「規格 <含 / 或 .md 的路徑>」「規格「<段名>」」。
@@ -199,16 +202,57 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
   ' "${files[@]}"
 }
 
+# 這一天之後（不含當天）開的卡才查 task 上限與 ## 會改的檔案
+SIZE_SINCE=2026-12-16
+# 逐行讀，不 fork：Stop hook 每次停都會叫到
+created_after() { # <卡目錄> <日期>：.openspec.yaml 的 created: 晚於 <日期>；沒有檔或沒有這一行算不是
+  local line
+  [ -f "$1/.openspec.yaml" ] || return 1
+  while IFS= read -r line; do
+    case "$line" in created:*) line="${line#created:}"; [[ "${line# }" > "$2" ]]; return ;; esac
+  done < "$1/.openspec.yaml"
+  return 1
+}
+
+# 一段最多 6 個 task，一張卡最多 5 段、共 30 個（specs/card-size-limits）。子 change 自己算一段，它的 task 算進 30 個，
+# 主卡裡代表它的那一項（編號後第一個反引號名是子 change）不另外算；`## R<N>.` 是 review 或 pr 退回的，不算。
+# 不看卡的日期：opsx check 先看 created，merge-card 拿併完的 tasks.md 來問時一律查。
+check_size() { # <卡目錄> [<tasks.md>，預設卡自己的]：超過的一條一行
+  local tasks="${2:-$1/tasks.md}" f files=()
+  [ -f "$tasks" ] || return 0
+  for f in "$1"/subs/*/tasks.md; do [ ! -f "$f" ] || files+=("$f"); done
+  awk '
+    function subname(f) { sub(/\/tasks\.md$/, "", f); sub(/.*\//, "", f); return f }
+    BEGIN { for (i = 2; i < ARGC; i++) sub_of[subname(ARGV[i])] = 1 }
+    FNR == 1 { back = 0; head = ""; open = 0; name = (FILENAME == ARGV[1]) ? "" : subname(FILENAME) }
+    /^## / { back = ($0 ~ /^## R[0-9]+\./); head = $0; sub(/^## */, "", head); open = 0; next }
+    back || !/^[ \t]*- \[[ xX]\] / { next }
+    name != "" { inside[name]++; total++; next }
+    {
+      if (!open) { open = 1; secs++; label[secs] = (head ~ /^[0-9]+\./) ? head + 0 : secs }
+      t = $0; sub(/^[ \t]*- \[[ xX]\] +/, "", t); sub(/^[0-9.]+ +/, "", t)
+      if (split(t, part, "`") > 2 && part[1] == "" && (part[2] in sub_of)) next
+      n[secs]++; total++
+    }
+    END {
+      for (i = 1; i <= secs; i++) if (n[i] > 6) printf "tasks.md: 第 %d 段超過 6 個，切成子 change（有 %d 個）\n", label[i], n[i]
+      for (s in inside) if (inside[s] > 6) printf "tasks.md: 子 change 超過 6 個（subs/%s 有 %d 個）\n", s, inside[s]
+      if (secs > 5) printf "tasks.md: 超過 5 段，把多的段移到新卡（有 %d 段）\n", secs
+      if (total > 30) printf "tasks.md: 超過 30 個 task，把多的段移到新卡（共 %d 個）\n", total
+    }
+  ' "$tasks" ${files[@]+"${files[@]}"}
+}
+
 # 步驟名與順序要跟 skills/explore/SKILL.md 的 Steps 表、schemas/opsx/templates/explore.md 一致
 # 新卡（created: 晚於 2026-11-10）才查；舊卡與沒有 created: 的卡不印。stage、Stop hook、opsx check 都走這裡。
 # shortcut: [已評估] 日期門檻，進行中的舊卡都歸檔後拿掉（~/code 底下的 repo 還有數十張 2026-11-10 之前的進行中卡，現在拿掉會讓它們全部被擋）
-check_explore() { # <卡目錄>：explore.md 不存在什麼都不印；存在就逐步檢查 ## 步驟，缺行、留白、skip 沒原因各印一行
-  [ -f "$1/explore.md" ] && [ -f "$1/.openspec.yaml" ] || return 0
-  local line created=""
-  while IFS= read -r line; do
-    case "$line" in created:*) created="${line#created:}"; created="${created# }"; break ;; esac
-  done < "$1/.openspec.yaml"
-  [[ "$created" > "2026-11-10" ]] || return 0
+check_explore() { # <卡目錄>：explore.md 不存在什麼都不印；存在就逐步檢查 ## 步驟，缺行、留白、skip 沒原因各印一行；SIZE_SINCE 之後的卡再查 ## 會改的檔案
+  [ -f "$1/explore.md" ] && created_after "$1" 2026-11-10 || return 0
+  ! created_after "$1" "$SIZE_SINCE" || awk '
+    /^## / { on = ($0 ~ /^## 會改的檔案[ \t\r]*$/); next }
+    on && !/^[ \t]*<!--/ { gsub(/[-* \t\r]/, ""); if ($0 != "") found = 1 }
+    END { if (!found) print "explore.md: 缺 ## 會改的檔案（一行一個路徑，後面接要改的函式或段落）" }
+  ' "$1/explore.md"
   awk '
     BEGIN { n = split("讀卡|how|影響範圍|why|prototype|查資料|對照 code|待決|unslop", names, "|") }
     /^## / { on = ($0 == "## 步驟"); next }

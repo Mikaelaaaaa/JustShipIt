@@ -258,7 +258,7 @@ out="$(cd "$W" && opsx new --name no-repo --kind-of-work planned -- 沒指定 re
 # status-router-check：分支推出的卡跟 pane 的卡不同時在 stderr 警告，來源照用分支卡
 mkdir -p "$A/openspec/changes/pa" "$A/openspec/changes/pb"
 git -C "$A" worktree add -q -b feat/pb/x "$A/.claude/worktrees/pa" || fail "worktree pa 建不起來"
-out="$(cd "$A/.claude/worktrees/pa" && opsx new --name branch-swap --type 功能 --kind-of-work planned --repo "$A" -- 分支被換掉時開的卡 2>"$FX/swap.err")"; assert_eq "$?" 0 "分支換掉的 new: $out $(cat "$FX/swap.err")"
+out="$(cd "$A/.claude/worktrees/pa" && opsx new --name branch-swap --standalone 範圍外 --type 功能 --kind-of-work planned --repo "$A" -- 分支被換掉時開的卡 2>"$FX/swap.err")"; assert_eq "$?" 0 "分支換掉的 new: $out $(cat "$FX/swap.err")"
 grep -q '分支推出 pb，pane 的卡是 pa' "$FX/swap.err" || fail "stderr 要警告兩個卡名：$(cat "$FX/swap.err")"
 assert_eq "$(src "$out")" agent:pb "來源照用分支卡"
 # 不合格的 --source：退出非零、stderr 含該值、什麼都不寫
@@ -313,15 +313,15 @@ mkdir -p "$W/sub"; out="$(cd "$W/sub" && opsx new --name sub-dir --kind-of-work 
 # worktree 資料夾名與卡名不同：branch 對得到卡就用卡名，對不到才用資料夾名
 mkdir -p "$A/openspec/changes/real-card"; printf 'schema: opsx\n' > "$A/openspec/changes/real-card/.openspec.yaml"
 git -C "$A" worktree add -q -b feat/real-card/mikaela "$A/.claude/worktrees/agent-a1b2c3" || fail "第二棵 worktree 建不起來"
-out="$(cd "$A/.claude/worktrees/agent-a1b2c3" && opsx new --name branch-card --kind-of-work planned --repo "$A" -- 卡名在 branch)"; assert_eq "$(src "$out")" agent:real-card
+out="$(cd "$A/.claude/worktrees/agent-a1b2c3" && opsx new --name branch-card --standalone 範圍外 --kind-of-work planned --repo "$A" -- 卡名在 branch)"; assert_eq "$(src "$out")" agent:real-card
 # worktree 裡兩個訊號都在：卡名走 branch，不用 OPSX_CARD（feature session 的值是 session 名）
-out="$(cd "$A/.claude/worktrees/agent-a1b2c3" && export OPSX_CARD=sess && opsx new --name two-signals --kind-of-work planned --repo "$A" -- 兩個訊號)"; assert_eq "$(src "$out")" agent:real-card
+out="$(cd "$A/.claude/worktrees/agent-a1b2c3" && export OPSX_CARD=sess && opsx new --name two-signals --standalone 範圍外 --kind-of-work planned --repo "$A" -- 兩個訊號)"; assert_eq "$(src "$out")" agent:real-card
 git -C "$A" worktree add -q -b scratch/nothing/mikaela "$A/.claude/worktrees/agent-d4e5f6" || fail "第三棵 worktree 建不起來"
 out="$(cd "$A/.claude/worktrees/agent-d4e5f6" && opsx new --name no-branch-card --kind-of-work planned --repo "$A" -- branch 對不到卡)"; assert_eq "$(src "$out")" agent:agent-d4e5f6
 # 子殼 subagent 的 worktree：branch 是 <主>--<子>，卡在 changes/<主>/subs/<子>/
 mkdir -p "$A/openspec/changes/m/subs/s"; printf 'schema: opsx\n' > "$A/openspec/changes/m/.openspec.yaml"
 git -C "$A" worktree add -q -b feat/m--s/mikaela "$A/.claude/worktrees/agent-7a8b9c" || fail "第四棵 worktree 建不起來"
-out="$(cd "$A/.claude/worktrees/agent-7a8b9c" && opsx new --name sub-shell --kind-of-work planned --repo "$A" -- 子殼 subagent 發現的)"; assert_eq "$(src "$out")" agent:m--s
+out="$(cd "$A/.claude/worktrees/agent-7a8b9c" && opsx new --name sub-shell --standalone 範圍外 --kind-of-work planned --repo "$A" -- 子殼 subagent 發現的)"; assert_eq "$(src "$out")" agent:m--s
 # worktree 裡又開一棵 worktree（toplevel 是 .../worktrees/x/.claude/worktrees/y）：路徑不算 dispatch 的 worktree，只有 OPSX_CARD 能讓它成為 agent
 N="$W/.claude/worktrees/y"; mkdir -p "$W/.claude/worktrees"
 git -C "$A" worktree add -q -b scratch/nested/mikaela "$N" || fail "巢狀 worktree 建不起來"

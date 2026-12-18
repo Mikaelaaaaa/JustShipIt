@@ -253,7 +253,7 @@ wait
 assert_grep '^priority: P1$' "$INB"
 for i in 1 2 3 4 5 6; do
   opsx priority later --set P0 --reason "並行$i" --repo "$R" > /dev/null 2>&1 &
-  "$PYBIN" -I "$LIBDIR/inboxmerge.py" append "$R/openspec/changes/later" "m$i" "2026-11-11T10:0$i:00+08:00" "agent:t" planned "" hooks "並行併入$i" > /dev/null &
+  "$PYBIN" -I "$OPSX_ROOT/tests/merged_line.py" "$LIBDIR" "$R/openspec/changes/later" "m$i" "2026-11-11T10:0$i:00+08:00" "agent:t" planned "" hooks "並行併入$i" > /dev/null &
 done
 wait
 assert_eq "$(grep -c '^## 併入：' "$INB")" 6 "並行後 6 段併入都要在"
@@ -291,21 +291,6 @@ expect base P0 "top 在等它"
 
 # --- 沒有這張卡 ---
 expect_err nope nope
-
-# --- 從事實欄位直接算等級（new-auto-merge new-merge-into：opsx new 判斷 P0 不併，卡還不在磁碟上）---
-PY="$(cat "$OPSX_STATE_DIR/python")"
-lv() { "$PY" -I "$OPSX_ROOT/bin/lib/priority.py" level "$@"; }
-assert_eq "$(lv incident "security")" "P0	P0：security（附證據）"
-assert_eq "$(lv incident "data, prod_or_main")" "P0	P0：data、prod_or_main（附證據）"
-assert_eq "$(lv incident workaround_exists)" "P1	P1：workaround_exists"
-assert_eq "$(lv incident "")" "P2	P2：incident，沒有 impact"
-assert_eq "$(lv planned "")" "P2	P2：不在 workplan"
-# 跟 opsx priority 對同一組事實算出同一個等級（判斷只有一份）
-card same "kind_of_work: incident" "impact: security" "evidence: e"
-assert_eq "$(lv incident "security")" "$(pr same)"
-# 不合格的值：退出 1，stderr 指名值
-! lv urgent "" > /dev/null 2>"$ERR" || fail "level urgent 應該退出非 0"; assert_grep urgent "$ERR"
-! lv incident slow > /dev/null 2>"$ERR" || fail "level slow 應該退出非 0"; assert_grep slow "$ERR"
 
 # --- 事實欄位表有 type 列、沒有 area 列（specs/card-auto-merge「事實欄位表」）---
 REF="$OPSX_ROOT/references/priority.md"

@@ -329,20 +329,26 @@ def merge_blockers(card, agent_status):
     report_path = os.path.join(d, "report.md")
     try:
         report = read(report_path)
+        tasks = read(os.path.join(d, "tasks.md"))
     except (UnicodeDecodeError, OSError) as e:
         errors.append({"source": report_path, "message": "%s 的 report.md 讀不了，不標可以合併：%s" % (card["slug"], e)})
         return [mergeready.NOT_READY]
     sub_open = any(g.get("status", "").strip() == "open"
                    for p in glob.glob(os.path.join(d, "subs", "*", "gates.md")) for g in gateowed.gates_in_force(gateowed.parse_gates(read(p)), os.path.dirname(p)))
-    return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"])
+    return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"], tasks)
 
-# MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表舊了、格式不對、全套沒過）時才是要人看 report
-REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.STALE_MAP, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
+# MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表沒產好、格式不對、審過之後的改動沒判斷、全套沒過）時才是要人看 report
+REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.MAP_NOT_READY, mergeready.CHANGED_AFTER, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
 
 def waiting_of(card, gates, agent_status):
     for g in gates:
         if g.get("status", "").strip() != "open": continue
         return gateowed.gate_waiting(card, g)
+    # MR 已合併或關閉就沒有東西可以審：合併的由協調者收尾，關閉的由協調者通知
+    if card.get("stage") == "wait" and agent_status != "working" and (card["mr"] or {}).get("state", "").lower() not in ("state:merged", "state:closed"):
+        return {"type": "等你審", "action": "approve", "gate_id": None, "needs": None, "options": ["審過了"], "question": "MR 與邏輯表都好了，看完按「審過了」",
+                "recommended": None, "evidence": card["mr"]["url"] if card["mr"] else None, "risk": None,
+                "default_if_unanswered": "MR 留著不動，沒有人會修 CI 或衝突", "confirmed": None, "mode": card["mode"]}
     blockers = merge_blockers(card, agent_status) if card["mr"] else None
     if blockers == []:
         return {"type": "可以合併", "action": "merge", "gate_id": None, "needs": None, "options": ["合併"], "question": "MR 五條件全綠", "recommended": "合併",
@@ -615,7 +621,7 @@ def progress_class(c):
     # 跟分區同一條判斷（needs_human 看全部 open gate）：派出去的卡交協調者代跑或交協調者判斷的、停 pane 等的卡還沒合的不算等你
     if w and c["section"] == "待處理": return "waiting_on_you"
     # 不在「已完成」的 archive 卡只有沒 MR、只差歸檔的那種
-    if c["stage"] in ("review", "pr", "babysit", "archive"): return "testing"
+    if c["stage"] in ("review", "pr", "wait", "babysit", "archive"): return "testing"
     if c["dispatch"]: return "developing"
     return "not_dispatched"
 
@@ -731,14 +737,16 @@ def orphan_reason(key, pane):
     if c["archived"]: return "archived"
     if c["stage"] == "split": return "split"
     if entry.get("mode") == "stopped": return "stopped"
+    if gateowed.waits_for_review(c, entry): return "waiting-approval"
     return None
 
-# 活卡（沒歸檔、不是 split、dispatch.json 不是 stopped 也沒有 released_at）佔著的 pane：續接、代管（via）的卡共用同一個 pane 與 worktree，
+# 活卡（沒歸檔、不是 split、不是等使用者審、dispatch.json 不是 stopped 也沒有 released_at）佔著的 pane：續接、代管（via）的卡共用同一個 pane 與 worktree，
 # worktree_of 又是最後一筆勝出，所以 pane 上只要還有活卡，這個 pane 就不是孤兒，不管 worktree 現在算給誰。
 live_panes = set()
 for k, e in dispatch.items():
     key = tuple(k.split("/", 1)); c = card_by_key.get(key)
     if c is None or c["archived"] or c["stage"] == "split" or e.get("mode") == "stopped" or e.get("released_at"): continue
+    if gateowed.waits_for_review(c, e): continue
     live_panes.add(str(e.get("pane")))
     if e.get("via"): live_panes.add(str((dispatch.get("%s/%s" % (key[0], e["via"])) or {}).get("pane")))
 

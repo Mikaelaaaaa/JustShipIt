@@ -36,6 +36,11 @@ grep -F 'own feature and PR named after the slug' "$P" | grep -qF 'when 5b appli
 # --- new-auto-merge：寫 tasks.md 前，每段 ## 併入 要嘛變成 task，要嘛先 opsx split-out ---
 has '## 併入' "$P"; has 'opsx split-out' "$P"
 
+# --- map-once-at-mr specs/card-size-limits：大的段切成子 change；超過 5 段移到新卡並寫 gate；併進來的卡是一段 ---
+SIZE="$FX/size"; grep -F -- '**Keep the card within its size limits.**' "$P" > "$SIZE" || fail "propose 少大小上限那一條"
+for k in 'at most 6 tasks' 'at most 5 sections' '30 tasks' '`## R<N>.`' 'sub-change in the same PR' 'move the extra sections to a new card' 'gate' 'Each card folded into this one is a section'; do has "$k" "$SIZE"; done
+! grep -qF 'more than 6 means the split was wrong' "$P" || fail "子 change 的上限跟段一樣，不再另講拆錯"
+
 # --- Scenario：review 步驟 0 呼叫 check ---
 S0="$FX/s0"; sec "$RV" "## Step 0: the gate" > "$S0"; [ -s "$S0" ] || fail "review 少 Step 0"
 has 'opsx check <slug>' "$S0"

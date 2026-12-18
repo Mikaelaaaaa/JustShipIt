@@ -24,7 +24,7 @@ mk() { # <slug> <iid>：Consider 留一項沒處理、邏輯表對應 head
   printf 'schema: opsx\ncreated: 2026-11-17\nkind: dev\n' > "$d/.openspec.yaml"
   printf '## 一句話\n\n%s\n' "$1" > "$d/inbox.md"
   printf '## 1\n\n- [x] 1.1 a\n' > "$d/tasks.md"
-  printf '# Review\n\n## 四桶\n### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/%s\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n' "$2" "$1" > "$d/report.md"
+  printf '# Review\n\n## 四桶\n### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/%s\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n' "$2" "$1" > "$d/report.md"; fx_approve "$ROOT/r" "$1" abc1234def
   printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$d/logic-map.md"
 }
 mk idle 31
@@ -60,7 +60,7 @@ assert_eq "$(q "$(card "$J" r idle)" waiting)" null "herdr 讀不到不標 repor
 mkm() { # <slug> <Review Findings 段的內容>：report 沒有待決項、邏輯表對應 head
   mk "$1" 31
   local d="$ROOT/r/openspec/changes/$1"
-  printf '# Review\n\n## 四桶\n### 待修（範圍內）\n### Consider\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/31\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n' "$1" > "$d/report.md"
+  printf '# Review\n\n## 四桶\n### 待修（範圍內）\n### Consider\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/31\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n' "$1" > "$d/report.md"; fx_approve "$ROOT/r" "$1" abc1234def
   printf '# PR Review｜x\n\n### Review Findings\n\n%s\n\n### Business Model\n\n| 業務維度 | 模型 |\n|---|---|\n| 誰看得到 | 待決定 |\n\n# F01｜甲\n\n照 design D：D1 照 design D2\n\n協調者代決：design D3\n' "$2" > "$d/logic-map.md"
   printf '## logic-map-undecided-r1\ntype: decision\nstatus: answered\n寫回: 2026-11-23 · D9\n\n## logic-map-undecided-r3\ntype: decision\nstatus: answered\n寫回: 2026-11-23 · D10\n\n## logic-map-undecided-r5\ntype: decision\nstatus: answered\nanswer: 1A\n' > "$d/gates.md"
 }

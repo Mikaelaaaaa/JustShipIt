@@ -55,8 +55,10 @@ printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"20
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：review · eval-core' || fail "router: review: $(reason "$out")"
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：pr · eval-core' || fail "router: pr: $(reason "$out")"
-printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n' > "$C/report.md"
-out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：babysit · eval-core' || fail "router: MR 已開 → babysit: $(reason "$out")"
+printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$C/report.md"; printf '# map\n' > "$C/logic-map.md"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：wait · eval-core · bug-fix · 等你審' || fail "router: 表產好、沒審過 → 等你審: $(reason "$out")"; rm "$C/logic-map.md"
+printf '# report\n## MR\nMR: https://gitlab.example.com/a/b/-/merge_requests/212\n審過：%s 2026-12-16T12:00:00+08:00\n\n## 邏輯表\nopenspec/changes/eval-core/logic-map.md · abc1234\n' "$(git -C "$R" rev-parse HEAD)" > "$C/report.md"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：babysit · eval-core' || fail "router: 審過 → babysit: $(reason "$out")"
 # 模式規則：照 dispatch.json 該卡的 mode 附在那行後面；drive 讀成 autopilot；沒派過不附
 mkdir -p "$OPSX_STATE_DIR"
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -1167,8 +1169,16 @@ done
 STOP_STATE="$OPSX_STATE_DIR/stop-chain"
 # 每次呼叫先清擋的次數；要測次數的 case 用 KEEP=1 sg 保留
 sg() { [ -n "${KEEP:-}" ] || rm -rf "$STOP_STATE"; printf '{"cwd":"%s","stop_hook_active":%s}' "$R" "${1:-false}" | bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
-done_report() { printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n' > "$C/report.md"; }
-logic_report() { done_report; printf '\n## 邏輯表\n%s\n' "$1" >> "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"; }   # <邏輯表那一行>：卡目錄也放 logic-map.md
+EVAL_MAP='openspec/changes/eval-core/logic-map.md · abc1234'
+EVAL_MR='https://gitlab.example.com/a/b/-/merge_requests/212'
+mr_report() { # <MR 網址> <邏輯表那一行> [## MR 底下的其他行…]
+  { printf '# report\n\n## MR\n%s · opened 2026-11-10 · auto-merge: no\n' "$1"; [ $# -lt 3 ] || printf '%s\n' "${@:3}"; printf '\n## 邏輯表\n%s\n\n## 給使用者審\n看這支\n' "$2"; } > "$C/report.md"
+}
+approved_line() { printf '審過：%s 2026-12-16T12:00:00+08:00' "$(git -C "$R" rev-parse HEAD)"; }
+# 使用者審過、還沒跑 babysit；MR head 是 abc1234def，所以另有一行審後
+approved_report() { mr_report "${1:-$EVAL_MR}" "$EVAL_MAP" "$(approved_line)" '審後：abc1234def · 沒變'; }
+done_report() { mr_report "${1:-$EVAL_MR}" "$EVAL_MAP" "$(approved_line)" '審後：abc1234def · 沒變' 'babysit: 2026-11-10T14:00:00+08:00'; }
+logic_report() { done_report; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"; }   # 卡目錄也放 logic-map.md
 # 放行時回報協調者：fake herdr（桌面通知）只在這個 PATH 前綴下才有；sgc 時協調者的 channel 在，連線檔指向 fake channel，
 # fake channel 收到的行記成 `channel t1 <一行>` 進 $CL。$FX/chan-mode 決定它回什麼（tests/fake_channel.py）
 CL="$FX/coord.log"; mkdir -p "$FX/cbin"
@@ -1208,7 +1218,7 @@ rm -f "$C/gates.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
 rm -f "$C/report.md"; out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 沒 report"; reason "$out" | grep -q '/opsx-workflow:review' || fail "stop: 要叫跑 review"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
-logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'; sleep 1
+logic_report; sleep 1
 out="$(sg)"; assert_eq "$out" "" "stop: 全齊放行"
 out="$(sgc)"; assert_eq "$out" "" "stop: 全齊放行（回報版）"
 # babysit 做完：coordinate 另送「可以合併」，這裡只記不推
@@ -1221,8 +1231,11 @@ assert_eq "$?" 0 "stop: 停住紀錄寫不進去不能讓 hook 以非 0 結束";
 assert_no_file "$FX/nowhere"
 rm -rf "$OPSX_STATE_DIR/stop-said"
 git -C "$R" commit -q --allow-empty -m "feat: later"   # report 之後又 commit
+# 有 MR 的卡不再要求重審：整支 PR 只 review 一次
+out="$(sg)"; assert_eq "$out" "" "stop: 有 MR 時 report 後的新 commit 不叫 /review"
+printf '# report\n' > "$C/report.md"; sleep 1; git -C "$R" commit -q --allow-empty -m "feat: later 2"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: report 後有新 commit"
-# report 在、卡的階段是 babysit，但 hook 要的是 /review：擋滿後的 gate 要指 /review，不指 /babysit
+# report 在、卡的階段是 pr，但 hook 要的是 /review：擋滿後的 gate 要指 /review，不指 /pr
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
 out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: report 後有新 commit 擋滿後放行"
@@ -1232,7 +1245,7 @@ out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
 out="$(KEEP=1 sgc)"; assert_eq "$out" "" "stop: 擋滿放行（回報版）"
 assert_grep '^channel t1 \[eval-core\] 停住：連續 3 次沒接 review' "$CL"
 assert_eq "$(said 1)" "連續 3 次沒接 review，已開「卡在接」gate" "stop: 擋滿放行記下原因"; said_fresh
-assert_grep '^## 卡在接 /review' "$C/gates.md"; assert_not_grep '卡在接 /babysit' "$C/gates.md"
+assert_grep '^## 卡在接 /review' "$C/gates.md"; assert_not_grep '卡在接 /pr' "$C/gates.md"
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
 # reviewer 在背景跑（status.json 是 review 且步數未到最後一步）：主 agent 結束 turn 不是沒接下一站，不計次、不寫 gate
 printf '{"phase":"review","step":2,"total":7,"label":"三個 reviewer 已派出","tests":"green","at":"2026-11-10T14:28:10+08:00"}' > "$C/status.json"
@@ -1350,12 +1363,12 @@ printf '## 1. x\n\n- [x] 1.1 a\n- [x] 1.2 b\n' > "$C/tasks.md"
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
 # 卡在 linked worktree：只算卡自己 branch 的 commit，主 checkout 是別的 session 在用
 sgw() { [ -n "${KEEP:-}" ] || rm -rf "$STOP_STATE"; printf '{"cwd":"%s","stop_hook_active":false}' "$WT" | bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
-done_report; sleep 1
+printf '# report\n' > "$C/report.md"; sleep 1
 git -C "$WT" commit -q --allow-empty -m "feat: card later"
 out="$(sgw)"; assert_eq "$(decision "$out")" block "stop: worktree 卡 report 後自己有新 commit"; reason "$out" | grep -q '/opsx-workflow:review' || fail "stop: worktree 卡要叫重跑 review"
-done_report; sleep 1
+printf '# report\n' > "$C/report.md"; sleep 1
 git -C "$R" commit -q --allow-empty -m "feat: other session"
-out="$(sgw)"; assert_eq "$out" "" "stop: worktree 卡不看主 checkout 的新 commit"
+out="$(sgw)"; reason "$out" | grep -q '下一站是 /opsx-workflow:pr。' || fail "stop: worktree 卡不看主 checkout 的新 commit，照接 pr：$out"
 
 # ---------- stop gate：下一站 ----------
 rm -f "$C/tasks.md" "$C/report.md" "$C/status.json" "$C/gates.md" "$C/grill.md"
@@ -1576,14 +1589,25 @@ use_fakes glab; export OPSX_FAKE_LOG="$FX/glab.log" OPSX_TEST_GLAB_JSON="$FX/mr.
 OPEN_MR='{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc123","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}'
 MERGED_MR='{"state":"merged","draft":false,"has_conflicts":false,"sha":"abc123","merged_at":"2026-11-10T03:00:00.000Z"}'
 printf '%s' "$OPEN_MR" > "$OPSX_TEST_GLAB_JSON"
-# babysit 站：有 MR 沒有 babysit: 行
+# 開了 MR 還沒產表：要接 /pr
 printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\n' > "$C/report.md"
-out="$(sg)"; assert_eq "$(decision "$out")" block "stop: MR 已開沒 babysit → 擋"; reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 要叫 /babysit"
+out="$(sg)"; assert_eq "$(decision "$out")" block "stop: MR 已開還沒產表 → 擋"; reason "$out" | grep -q '/opsx-workflow:pr' || fail "stop: 沒產表要叫 /pr: $(reason "$out")"
+# 等你審：不擋、不寫「卡在接」gate、不查 forge，告訴協調者輪到使用者審；status.json 不是 green 也一樣
+rm -f "$C/gates.md"; cp "$C/status.json" "$FX/status.keep"; printf '{"phase":"pr","step":1,"total":1,"label":"x","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+mr_report "$EVAL_MR" "$EVAL_MAP"; printf '# map\n' > "$C/logic-map.md"
+KEEP=1 sg >/dev/null; KEEP=1 sg >/dev/null; KEEP=1 sg >/dev/null; KEEP=1 sg >/dev/null
+out="$(sgc)"; assert_eq "$out" "" "stop: 等你審放行"; assert_no_file "$C/gates.md"
+assert_grep '^channel t1 \[eval-core\] 停住：等你審，看完跑 opsx approve eval-core --sha <審的版本>$' "$CL"; assert_not_grep '^mr view' "$CL"
+assert_eq "$(said 1)" "等你審" "stop: 等你審記下原因"; said_fresh; rm "$C/logic-map.md"
+cp "$FX/status.keep" "$C/status.json"
+# babysit 站：使用者審過，還沒有 babysit: 行
+approved_report
+out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 審過沒 babysit → 擋"; reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 要叫 /babysit"
 done_report
 out="$(sg)"; assert_eq "$out" "" "stop: 有 babysit: 行放行"
 # MR 已合併、workplan 沒標 merged、沒有 babysit: 行 → 要 /archive，不要 babysit 記號
 printf '%s' "$MERGED_MR" > "$OPSX_TEST_GLAB_JSON"
-printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\n' > "$C/report.md"
+approved_report
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: MR 已合併 → 擋"
 reason "$out" | grep -q '/opsx-workflow:archive' || fail "stop: 已合併要叫 /archive: $(reason "$out")"
 reason "$out" | grep -q 'babysit' && fail "stop: 已合併不該提 babysit: $(reason "$out")"
@@ -1597,7 +1621,7 @@ out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 已合併擋 3 次後放行"
 assert_grep '^## 卡在接 /archive #1$' "$C/gates.md"; assert_not_grep '卡在接 /babysit' "$C/gates.md"
 rm -f "$C/gates.md"
 # 查不到 MR 狀態：維持 /babysit，reason 帶查詢的錯誤文字
-printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/212 · opened 2026-11-10 · auto-merge: no\n' > "$C/report.md"
+approved_report
 printf '' > "$OPSX_TEST_GLAB_JSON"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 查不到 MR → 維持擋"
 reason "$out" | grep -q '/opsx-workflow:babysit' || fail "stop: 查不到要叫 /babysit: $(reason "$out")"
@@ -1639,33 +1663,30 @@ rm -f "$OPSX_STATE_DIR/cache"
 # CI 還在跑、MR ready、查不到：都不推
 printf '%s' "${OPEN_MR/\"success\"/\"running\"}" > "$OPSX_TEST_GLAB_JSON"
 out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: CI 在跑不推"
-# MR ready 而且邏輯表對應 MR head：不推（coordinate 送「可以合併」）
+# MR ready 而且卡也過了：不推（coordinate 送「可以合併」）
 printf '%s' "${OPEN_MR/abc123/abc1234def}" > "$OPSX_TEST_GLAB_JSON"
-logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
+logic_report
 out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: MR ready 不推"
 assert_eq "$(grep -c '^mr view' "$CL")" 1 "stop: 同一次 Stop 只查一次 forge"
-# MR ready 但邏輯表不是 MR 最新 head：推，不然卡停在進行中沒人知道（specs/opsx-coordinate「babysit 做完、MR 全綠但邏輯表舊時推」）
-logic_report 'openspec/changes/eval-core/logic-map.md · 9f8e7d6'
-out="$(sgc)"; assert_eq "$out" "" "stop: 邏輯表舊照樣放行"
-assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
-logic_report '產表失敗：fetch 失敗'
-out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
-done_report
-out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
-logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'; rm "$C/logic-map.md"
-out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表不是 MR 最新 head$' "$CL"
-# 邏輯表對了，但 report.md 有 review 留給人決定、沒處理的項：推
-logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
+# MR ready 但審過之後有新 commit、沒有對到 head 的「審後：」：推，不然卡停在進行中沒人知道（specs/opsx-coordinate「babysit 做完還不能合併時推」）
+mr_report "$EVAL_MR" "$EVAL_MAP" "$(approved_line)" 'babysit: 2026-11-10T14:00:00+08:00'
+out="$(sgc)"; assert_eq "$out" "" "stop: 審過之後有新 commit 照樣放行"
+assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，審過之後的改動還沒判斷$' "$CL"
+# 卡目錄的表不見了
+done_report; rm "$C/logic-map.md"
+out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，邏輯表還沒產好$' "$CL"
+# 審過了，但 report.md 有 review 留給人決定、沒處理的項：推
+logic_report
 printf '\n## 四桶\n### Consider\n- a.ts:3 測試沒蓋到空字串\n' >> "$C/report.md"
 out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
-logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
+logic_report
 printf '\n## 四桶\n### Consider\n- x.py:3 使用者可能不接受 2 秒延遲\n' >> "$C/report.md"
 out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
 # 待修有項目：既有的檢查先擋下、叫 /apply，輪不到這裡推
 printf '\n## 四桶\n### 待修（範圍內）\n- a.ts:9 漏判 null · task R1.1\n' >> "$C/report.md"
 out="$(sgc)"; assert_eq "$(decision "$out")" block "stop: 待修有項目擋"; reason "$out" | grep -q '/opsx-workflow:apply' || fail "stop: 待修有項目要叫 /apply: $(reason "$out")"
 # Consider 每項行尾都標了接受或開卡：不推
-logic_report 'openspec/changes/eval-core/logic-map.md · abc1234'
+logic_report
 printf '\n## 四桶\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 接受\n- b.ts:1 不接受空 sha · 開卡 me-20261117-1500\n' >> "$C/report.md"
 out="$(sgc)"; assert_not_grep '^channel' "$CL"; assert_eq "$(said 1)" "babysit 一輪做完，等 MR 合併" "stop: Consider 都處理過不推"
 rm -f "$C/logic-map.md"
@@ -1702,7 +1723,7 @@ assert_eq "$out" "" "stop: forge 掛住照樣放行"; assert_eq "$(said 1)" "bab
 assert_eq "$(grep -c '^mr view' "$CL")" 1 "stop: forge 掛住也只查一次"
 # GitHub：check 還在跑不算 CI 紅，跑完失敗才算
 use_fakes gh; export OPSX_TEST_GH_JSON="$FX/pr.json"
-printf '# report\n\n## MR\nhttps://github.com/a/b/pull/33 · opened 2026-11-10 · auto-merge: no\nbabysit: 2026-11-10T14:00:00+08:00\n' > "$C/report.md"
+done_report https://github.com/a/b/pull/33
 GH_PR='{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":null}]}'
 printf '%s' "$GH_PR" > "$OPSX_TEST_GH_JSON"
 out="$(sgc)"; assert_eq "$out" "" "stop: GitHub check 在跑放行"
@@ -1791,6 +1812,18 @@ printf 'prs: []\n' > "$K/openspec/workplan.yaml"; printf '## 1. x\n\n- [x] 1.1 a
 out="$(run_hook openspec-commit-gate.sh "$(j "$KW" Bash "$(cmdj 'git commit -m "feat: x"')")")"
 assert_eq "$(decision "$out")" deny "commit: 分支卡與 pane 卡不同要擋"
 reason "$out" | grep -q '分支推出 other-card，pane 的卡是 eval-core' || fail "commit: deny 要寫兩個卡名: $(reason "$out")"
+# 子 change 分支在主卡的 worktree 裡不算錯卡；主卡名只是前綴相同、別張卡的子 change 照擋
+mkdir -p "$K/openspec/changes/eval-core2/subs/s1" "$K/openspec/changes/other-card/subs/s1"
+printf '## 1. x\n\n- [ ] 1.1 a\n' | tee "$K/openspec/changes/eval-core/subs/api/tasks.md" "$K/openspec/changes/eval-core2/subs/s1/tasks.md" > "$K/openspec/changes/other-card/subs/s1/tasks.md"
+for row in eval-core--api:allow other-card:deny eval-core2--s1:deny other-card--s1:deny; do
+  c="${row%:*}"
+  git -C "$KW" checkout -q -B "feat/$c/in-main-card"
+  out="$(run_hook openspec-commit-gate.sh "$(j "$KW" Bash "$(cmdj 'git commit -m "feat: x"')")")"
+  assert_eq "$(decision "$out")" "${row#*:}" "commit: worktree eval-core、分支的卡 ${c}: $(reason "$out")"
+  [ "${row#*:}" = allow ] || reason "$out" | grep -q "分支推出 ${c}，pane 的卡是 eval-core" || fail "commit: deny 要寫兩個卡名（${c}）: $(reason "$out")"
+done
+git -C "$KW" checkout -q feat/other-card/mikaela
+rm -r "$K/openspec/changes/eval-core2" "$K/openspec/changes/other-card/subs" "$K/openspec/changes/eval-core/subs/api/tasks.md"
 rm "$K/openspec/workplan.yaml" "$K/openspec/changes/other-card/tasks.md"
 assert_eq "$(kg "$KW")" deny "card: 授權閘門取兩張卡裡受管的那個（worktree autopilot、branch interactive）"
 printf '{"Cards/eval-core":{"mode":"interactive","grants":[]},"Cards/other-card":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"

@@ -189,7 +189,7 @@ printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$CB/explore.md"
 printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R\n  - 測試：tests/a.test.sh\n' > "$CB/tasks.md"
 printf '{"phase":"apply","step":1,"total":1,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$CB/status.json"
 printf -- '---\nsource: me\nkind_of_work: planned\n---\n\n## 一句話\n\nx\n' > "$CB/inbox.md"
-printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-BS/-/merge_requests/9\n' > "$CB/report.md"
+printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-BS/-/merge_requests/9\n\n## 邏輯表\nopenspec/changes/bs-card/logic-map.md · abc1234\n' > "$CB/report.md"; fx_approve "$RB" bs-card abc1234def
 use_fakes glab
 GL="$FX/glab-bs.log"; printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$FX/mr-bs.json"
 sgb() { printf '{"cwd":"%s","stop_hook_active":false,"transcript_path":"%s"}' "$RB" "$T" | OPSX_FAKE_LOG="$GL" OPSX_TEST_GLAB_JSON="$FX/mr-bs.json" OPSX_MR_CACHE_TTL=0 OPSX_TEST_GLAB_SLEEP="${1:-}" bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }

@@ -197,6 +197,10 @@ row stopped autopilot done 0 done
 row session-done autopilot done 0 done
 row released interactive done 1
 row card-missing interactive done 0 'done.*interactive'
+# 等使用者審：pane 沒有事要做，停了就關；還在工作的留著
+row waiting-approval autopilot idle 1
+row waiting-approval autopilot done 1
+row waiting-approval autopilot working 0 working
 
 # 條目在 collect 之後被刪、agent done：照常結束、不關，跟 idle 的同一種時間差
 printf '{"orphans":[{"pane":"w1:p7","cwd":"/x","agent_status":"done","repo":"r","slug":"row","reason":"archived"}],"cards":[],"errors":[],"repo_paths":{"r":"%s/r"}}' "$FX" > "$FX/row-collect.json"

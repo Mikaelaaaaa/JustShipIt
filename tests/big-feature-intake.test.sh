@@ -23,7 +23,9 @@ for k in '單一需求' '不先開一張大卡' '能獨立上線、要分開審'
 # --- Scenario：既有職責編號不變（反例） ---
 grep -qF '10. **Send the inbox to explore.**' "$LEAD" || fail "職責 10 的開頭變了"
 grep -qF '19. **No patrol of your own.**' "$LEAD" || fail "職責 19 的開頭變了"
-! grep -qE '^20\. ' "$LEAD" || fail "intake 不該插成職責 20"
+! grep -E '^[0-9]+\. ' "$LEAD" | grep -qF '總說明卡不拆' || fail "intake 不該插成一條職責"
+grep -qE '^20\. \*\*Pass on the user' "$LEAD" || fail "職責 20 是轉達使用者審，不是 intake"
+! grep -qE '^21\. ' "$LEAD" || fail "intake 不該插成職責 21"
 
 # --- Scenario：先開殼再寫 workplan（正例） ---
 step() { grep -E "^$1\. " "$INTAKE"; }

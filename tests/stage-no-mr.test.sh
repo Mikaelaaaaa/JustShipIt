@@ -66,10 +66,12 @@ R="$(fixture reopened)"; workplan "$R" c "mr: none"; git -C "$R" branch -q feat/
 printf '## 1\n- [x] 1.1 a\n\n## R1. review 退回\n- [ ] R1.1 b\n' > "$R/openspec/changes/c/tasks.md"
 assert_eq "$(stage "$R" c)" apply "退回的 task 沒做完"
 
-# 邊界：report.md 已有 MR 網址 → babysit（無 MR 的判斷排在 MR 網址之後）
+# 邊界：report.md 已有 MR 網址、邏輯表還沒產 → pr，產好 → 等你審，都不是 archive（無 MR 的判斷排在 MR 網址之後）
 R="$(fixture hasmr)"; workplan "$R" c "mr: none"; git -C "$R" branch -q feat/c/mikaela HEAD
 printf '# report\n\n## MR\nhttps://gitlab.example.com/g/p/-/merge_requests/9\n' > "$R/openspec/changes/c/report.md"
-assert_eq "$(stage "$R" c)" babysit "已開 MR"
+assert_eq "$(stage "$R" c)" pr "已開 MR，表還沒產"
+printf '\n## 邏輯表\nopenspec/changes/c/logic-map.md · abcdef1\n\n## 給使用者審\n看這支\n' >> "$R/openspec/changes/c/report.md"; printf '# map\n' > "$R/openspec/changes/c/logic-map.md"
+assert_eq "$(stage "$R" c)" wait "已開 MR，表產好等使用者審"
 
 # 判不成時 pr 行附原因：驗收 openspec/changes/agent-20261116-1640/specs/no-mr-archive/spec.md「標了不開 MR 但判不成時 pr 行附原因」
 line() { ( source "$OPSX_ROOT/bin/lib/stage.sh"; stage_of "$1" "$2" ); }

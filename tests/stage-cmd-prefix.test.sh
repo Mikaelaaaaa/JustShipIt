@@ -9,7 +9,7 @@ STAGES='explore|grill|propose|apply|review|pr|babysit|archive'
 # gate 標題（## 卡在接 /<站>）是比對用的識別字，不是要 agent 執行的指令，整行豁免。
 code_hits() { # <file>
   sed -E -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]+#[[:space:]].*$//' "$1" \
-    | grep -nE -- "(^|[^A-Za-z0-9:_./})+-])/(($STAGES)([^A-Za-z0-9_-]|\$)|\\\$\\{?[A-Za-z0-9_]+|%s)" \
+    | grep -nE -- "(^|[^A-Za-z0-9:_./})*+-])/(($STAGES)([^A-Za-z0-9_-]|\$)|\\\$\\{?[A-Za-z0-9_]+|%s)" \
     | grep -v -- '卡在接 /' || true
 }
 # references 與 skills：只看反引號裡的指令，標題（# /review）與說明句不算
@@ -26,10 +26,10 @@ printf '%s\n' '接下來跑 `/review <slug>`' > "$T/bare.md"
 printf '%s\n' '接下來跑 `/opsx-workflow:review <slug>`' '# /review' > "$T/ok.md"
 printf '%s\n' "printf '問題: 卡在 /%s\\n' \"\$stage\"" > "$T/fmt.sh"
 printf '%s\n' 'redo="重做 /$3 一次"' > "$T/pos.sh"
-printf '%s\n' 'awk -v t="## 卡在接 /$2" x' 'p="$dir/$name/x"' > "$T/title.sh"
+printf '%s\n' 'awk -v t="## 卡在接 /$2" x' 'p="$dir/$name/x"' 'branch="*/$2/*"' > "$T/title.sh"
 [ -n "$(code_hits "$T/fmt.sh")" ] || fail "掃描器抓不到 printf 的 /%s"
 [ -n "$(code_hits "$T/pos.sh")" ] || fail "掃描器抓不到 /\$3"
-[ -z "$(code_hits "$T/title.sh")" ] || fail "掃描器誤報 gate 標題或路徑: $(code_hits "$T/title.sh")"
+[ -z "$(code_hits "$T/title.sh")" ] || fail "掃描器誤報 gate 標題、路徑或分支比對字樣:$(code_hits "$T/title.sh")"
 [ -n "$(code_hits "$T/bare.sh")" ] || fail "掃描器抓不到裸的 /review"
 [ -n "$(code_hits "$T/dyn.sh")" ] || fail "掃描器抓不到拼出來的 /\$stage"
 [ -z "$(code_hits "$T/ok.sh")" ] || fail "掃描器誤報帶前綴或註解: $(code_hits "$T/ok.sh")"
