@@ -2204,6 +2204,25 @@ panes '[{"key":"demo/@sm","pane":"w1:sm","status":"working"},{"key":"demo/sm1","
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "成員全停、session 條目沒停，session pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
 full 8 8
+# session-done 的 pane agent idle 時 reap 這輪就關，名額先讓出，不看 mode；blocked 照佔
+sdone() { # <agent 狀態> <session 條目的 mode> <成員條目：stopped 或 none>
+  cards "[$(held_n 7 working){\"slug\":\"q1\"}]" '[]' "[$(orph sm "$1" session-done | sed 's/"slug":"sm"/"slug":"@sm"/')]"
+  if [ "$3" = stopped ]; then
+    panes "[{\"key\":\"demo/@sm\",\"pane\":\"w1:sm\",\"status\":\"$1\",\"entry\":{\"mode\":\"$2\"}},{\"key\":\"demo/sm1\",\"pane\":\"w1:sm\",\"status\":\"$1\",\"entry\":{\"mode\":\"stopped\",\"via\":\"@sm\"}}]"
+  else
+    panes "[{\"key\":\"demo/@sm\",\"pane\":\"w1:sm\",\"status\":\"$1\",\"entry\":{\"mode\":\"$2\"}}]"
+  fi
+  round || fail "rc: $(cat "$FX/out")"
+}
+sdone idle autopilot none
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "成員都已歸檔、agent idle 的 session pane 不佔名額：$(cat "$OPSX_FAKE_LOG")"
+sdone idle autopilot stopped
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "成員全停、agent idle 的 session pane 不佔名額：$(cat "$OPSX_FAKE_LOG")"
+sdone idle interactive none
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "interactive、agent idle 的 session pane 也不佔名額：$(cat "$OPSX_FAKE_LOG")"
+sdone blocked autopilot none
+assert_eq "$(count '^opsx dispatch')" 0 "agent blocked 的 session-done pane 照佔名額：$(cat "$OPSX_FAKE_LOG")"
+full 8 8
 cards "[$(held_n 7 working){\"slug\":\"q1\"}]"; panes '[{"key":"other/x1","pane":"w1:x1","status":"working"}]'
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "collect 沒掃到的 repo 的條目照佔名額：$(cat "$OPSX_FAKE_LOG")"

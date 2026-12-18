@@ -2059,8 +2059,10 @@ def released_keys(cards):
 
 
 def finished_panes(orphans):
-    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算，session-done 照佔。"""
-    return {o["pane"] for o in orphans if o["reason"] in reap.CARD_FINISHED}
+    """collect 判成孤兒、原因是卡已結束的 pane：reap 還沒關之前也讓出派工名額。stopped、released 的條目 session_alive 已不算。
+    session-done 只在 agent idle 時讓出（reap 這輪就關，interactive 由人關也一樣不佔）；working、blocked 照佔。"""
+    return {o["pane"] for o in orphans
+            if o["reason"] in reap.CARD_FINISHED or (o["reason"] == "session-done" and o["agent_status"] == "idle")}
 
 
 def live_panes(entries, agents, released, finished):

@@ -188,15 +188,23 @@ row archived autopilot idle 1
 row archived autopilot working 0 working
 row archived autopilot blocked 0 blocked
 row released autopilot done 1
+row session-done autopilot done 1
+row archived interactive idle 0 '由人關.*interactive'
 # 邊界場景
 row card-missing autopilot done 1
 row split autopilot done 1
-row archived interactive done 0 'done.*interactive'
-row archived interactive idle 1
+row session-done autopilot idle 1
+row archived interactive done 0 '由人關.*interactive'
+row card-missing interactive idle 0 '由人關.*interactive'
+row split interactive idle 0 '由人關.*interactive'
+row waiting-approval interactive idle 0 '由人關.*interactive'
+row session-done interactive done 0 '由人關.*interactive'
+row session-done interactive idle 0 '由人關.*interactive'
 row stopped autopilot done 0 done
-row session-done autopilot done 0 done
+row stopped interactive idle 1
 row released interactive done 1
-row card-missing interactive done 0 'done.*interactive'
+row released interactive idle 1
+row session-done autopilot working 0 working
 # 等使用者審：pane 沒有事要做，停了就關；還在工作的留著
 row waiting-approval autopilot idle 1
 row waiting-approval autopilot done 1
