@@ -32,7 +32,7 @@ Prefer no new test over a bad test. A bad test is one that mostly tests mocks, e
 - Keep the regression test focused on the bug. Avoid broad fixture churn or unrelated coverage expansion.
 - If the bug is flaky, make the test deterministic where possible and document the signal being locked down.
 - If the bug exposes a broader class of failures, first land the focused regression path, then consider additional sibling coverage.
-- Every filter, allowlist or skip condition needs at least one test input it must exclude. To prove the test works, delete the condition for a moment, check that case turns red, then restore it. A test that feeds only inputs the condition lets through proves nothing about the condition.
+- Every filter, allowlist or skip condition needs at least one test input it must exclude. Prove the test works on the condition itself. Before you delete it, make a WIP commit or save a patch of your work, as step 4 does; when you can do neither, do not delete the condition: report 沒看到紅 and why. Then delete the condition for a moment, check that case turns red, then restore it. When the case stays green, change the test until it turns red; when you cannot, report that the condition is not tested. A test that feeds only inputs the condition lets through proves nothing about the condition.
 
 ## What a good test looks like
 

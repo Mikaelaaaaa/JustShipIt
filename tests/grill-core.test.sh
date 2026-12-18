@@ -175,34 +175,30 @@ assert_fixed 'grep `openspec/specs/` and the tests' "$FX/classify2"
 assert_fixed 'behavior pinned by `openspec/specs/` or an existing test' "$FX/auto2"
 
 # --- grill-honor-inbox-rulings specs/grill-core：inbox 裡的使用者裁示視同父卡的 D ---
-section "What to read" "$GRILL" > "$FX/read3"
-section "Reopen 已知 and 不做" "$GRILL" > "$FX/reopen3"
-section "In autopilot" "$GRILL" > "$FX/auto3"
 # Scenario：inbox 併入段裡的裁示（Examples：證據、併入段、一句話各一種寫法）
-assert_fixed 'every `## 併入：` section' "$FX/read3"
-assert_fixed '`## 證據`' "$FX/read3"
-for k in '使用者裁示 12-10：' '使用者 <日期> 定' '使用者規則：'; do assert_fixed "$k" "$FX/read3"; done
-assert_fixed 'treat it as a D the parent card already decided' "$FX/read3"
-assert_fixed 'never recommend the opposite' "$FX/read3"
-assert_fixed 'never put it in 不做' "$FX/read3"
-assert_fixed '依使用者裁示：' "$FX/read3"
+assert_fixed 'every `## 併入：` section' "$FX/read"
+for k in '使用者裁示 12-10：' '使用者 <日期> 定' '使用者規則：'; do assert_fixed "$k" "$FX/read"; done
+assert_fixed 'A ruling is not asked: treat it as a D the parent card already decided. Cite it in a D, never recommend the opposite, never put it in 不做, and log it with `opsx log` tagged 已決定 and the text 「依使用者裁示：<原文>」.' "$FX/read"
 # Scenario：agent 轉述的推測不算裁示
-assert_fixed 'is not a ruling' "$FX/read3"
-assert_fixed '使用者可能希望' "$FX/read3"
-# Scenario：根因讓裁示看起來不必要
-assert_fixed 'quotes the ruling word for word' "$FX/read3"
-assert_fixed 'no option marked `(Recommended)` and no `建議:` line' "$FX/read3"
-assert_fixed '與 inbox 的使用者裁示相反' "$FX/reopen3"
-assert_fixed 'While that gate is open, the ruling stands' "$FX/read3"
-assert_fixed 'its 預設 is to follow the ruling' "$FX/read3"
-assert_fixed 'write a new D that replaces the old one by its D-id' "$FX/read3"
-# Scenario：兩條裁示有日期／看不出先後
-assert_fixed 'the later one wins' "$FX/read3"
-assert_fixed 'quote both rulings' "$FX/read3"
-assert_fixed 'cannot tell which came later' "$FX/read3"
+assert_fixed 'An agent'"'"'s guess about what the user wants, such as 「使用者可能希望…」, is not a ruling.' "$FX/read"
+# Scenario：根因讓裁示看起來不必要（autopilot 寫 gate；互動卡用 AskUserQuestion，同樣不標建議）
+assert_fixed 'In autopilot, open a decision gate whose 問題 quotes the ruling word for word, with no option marked `(Recommended)` and no `建議:` line.' "$FX/read"
+assert_fixed 'On an interactive card, ask it with AskUserQuestion instead: quote the ruling word for word and mark no option `(Recommended)`.' "$FX/read"
+assert_fixed 'While that gate is open, the ruling stands: write the D that follows it as usual, and the gate'"'"'s `預設:` line says the ruling is followed.' "$FX/read"
+assert_not_fixed 'its 預設 is to follow the ruling' "$FX/read"
+assert_fixed 'When the user changes the ruling, write a new D that names the old D-id it replaces, and add the line `  - 已被 D<n> 取代` under the old D, which keeps its id; never renumber.' "$FX/read"
+assert_fixed '| 不做 | 不改 LIVE_AGENT（與 inbox 的使用者裁示相反） | yes, with no `(Recommended)` and no `建議:` (a gate in autopilot): it contradicts a user ruling in inbox.md |' "$FX/reopen"
+assert_fixed 'except a gate that quotes a user ruling (`## What to read`): it marks no option `(Recommended)` and has no `建議:` line' "$FX/auto"
+# Scenario：兩條裁示有日期／看不出先後；rules.md 規則與裁示矛盾也照較晚
+assert_fixed 'When two rulings contradict each other, the later one wins, and the D'"'"'s 理由 line must quote both rulings.' "$FX/read"
+assert_fixed 'A ruling'"'"'s date is the date in its sentence; without one, it is the time of the `## 派工指示` entry or the `## 併入：` heading it sits under, and a date without a year takes that time'"'"'s year.' "$FX/read"
+assert_fixed 'The same holds when a rule in `openspec/rules.md` contradicts a ruling: the rule'"'"'s date is in the parentheses at the end of its line.' "$FX/read"
+assert_fixed 'When you cannot tell which came later, do not write a D for that branch yet: ask it the same way, with no `(Recommended)` and no `建議:`, and in autopilot the gate'"'"'s `預設:` line says 等使用者選.' "$FX/read"
 # Scenario：autopilot 自動採用一題／用自動採用當 tag
-assert_fixed '替你決定 "自動採用：' "$FX/auto3"
-assert_fixed '`自動採用` is not a tag' "$FX/auto3"
-assert_not_fixed 'and log one line in decisions.tsv' "$FX/auto3"
+assert_fixed 'log it with `opsx log <slug> <your agent name> 替你決定 "自動採用：<what you picked and why>" "<evidence>"`' "$FX/auto"
+assert_fixed '`自動採用` is not a tag' "$FX/auto"
+assert_not_fixed 'and log one line in decisions.tsv' "$FX/auto"
+grep -E '^OPSX_TAGS=' "$OPSX_ROOT/bin/lib/log.sh" > "$FX/tags"
+assert_fixed ' 替你決定 ' "$FX/tags"
 
 echo "ok grill-core"

@@ -56,7 +56,9 @@ for k in 'before the first implementation edit' 'WIP commit or save a patch' 'ne
 
 # --- grill-honor-inbox-rulings specs/skill-step-guards：tdd 的過濾條件要有它必須排除的案例 ---
 awk '/^## Guardrails/{on=1;next} on && /^## /{on=0} on' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd-guard"
-for k in 'filter, allowlist or skip condition' 'at least one test input it must exclude' 'delete the condition for a moment' 'that case turns red' 'only inputs the condition lets through proves nothing'; do assert_fixed "$k" "$FX/tdd-guard"; done
+for k in 'filter, allowlist or skip condition' 'at least one test input it must exclude' 'delete the condition for a moment' 'that case turns red, then restore it' 'only inputs the condition lets through proves nothing'; do assert_fixed "$k" "$FX/tdd-guard"; done
+assert_fixed 'Before you delete it, make a WIP commit or save a patch of your work, as step 4 does; when you can do neither, do not delete the condition: report 沒看到紅 and why.' "$FX/tdd-guard"
+assert_fixed 'When the case stays green, change the test until it turns red; when you cannot, report that the condition is not tested.' "$FX/tdd-guard"
 
 # --- specs/slug-archive-unique：四處建殼都先查歸檔；只含 slug 的歸檔不算占用 ---
 awk '/^2\. Otherwise/{on=1} on && /^3\. /{on=0} on' "$OPSX_ROOT/skills/audit/SKILL.md" > "$FX/arch-audit"
