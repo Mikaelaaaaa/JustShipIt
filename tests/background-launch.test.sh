@@ -13,9 +13,11 @@ assert_eq "$rc" 1 "假 nohup 要失敗"
 assert_eq "$out" "nohup: can't detach from console"
 
 # 程式碼裡不能有 nohup 呼叫（註解不算）。
-# bin/lib/cmdsegments.py 不在內：它只解析指令字串，把 nohup 當前綴剝掉，閘門才認得 `nohup git push origin main`，不起程序。
+# bin/lib/cmdsegments.py 與 hooks/_git-re.sh 不在內：它們只解析指令字串，把 nohup 當前綴認出來，閘門才認得
+# `nohup git push origin main`，不起程序。
 nohup_sites() { # <根目錄>
-  grep -rInwE '^[^#]*nohup' "$1/bin" "$1/hooks" "$1/herdr-board" --exclude-dir=tests | grep -vF "$1/bin/lib/cmdsegments.py:" || true
+  grep -rInwE '^[^#]*nohup' "$1/bin" "$1/hooks" "$1/herdr-board" --exclude-dir=tests \
+    | grep -vF -e "$1/bin/lib/cmdsegments.py:" -e "$1/hooks/_git-re.sh:" || true
 }
 
 # 排除只有 cmdsegments.py 一個檔：別的檔案新增 nohup 呼叫，掃描要紅，而且不指 cmdsegments.py

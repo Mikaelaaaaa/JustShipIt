@@ -177,4 +177,20 @@ for c in 'git push --all origin' 'git push --mirror origin' 'git push origin --a
   expect_deny "$(fresh_repo none)" "$c" 'main/master'
 done
 expect_allow "$(fresh_repo none)" 'git push origin feat/all-tests'
+
+# Requirement: 重導向之後的 push 參數照樣檢查
+# 驗收：openspec/changes/guard-push-args-leftovers/specs/guard-push-destination/spec.md
+D="$(fresh_repo none)"
+for row in 'git push origin >|/dev/null main@@main/master' 'git push origin >|/dev/null +feat@@Force push' \
+  'git push >|/dev/null origin main@@main/master' 'git push origin 2>|/dev/null main@@main/master' \
+  'git push origin >| /dev/null main@@main/master' 'git push origin >|/dev/null HEAD:main@@main/master' \
+  'git push origin >|/dev/null refs/heads/main@@main/master' 'git push origin >|/dev/null +HEAD:feat@@Force push' \
+  'git push origin >|/dev/null master@@main/master' 'git push origin >|/dev/null feat:heads/main@@main/master' \
+  'git push origin >|/dev/null :main@@main/master'; do
+  expect_deny "$D" "${row%%@@*}" "${row#*@@}"
+done
+for c in 'git push origin feat >|/dev/null' 'git push origin >|/dev/null feat' 'git push origin >|/dev/null feat/main-fix' \
+  'git push origin feat 2>|"$TMPDIR/push.log"'; do
+  expect_allow "$D" "$c"
+done
 echo "guard-push-destination ok"
