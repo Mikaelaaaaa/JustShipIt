@@ -927,4 +927,18 @@ assert_grep '到一般 terminal 跑' "$FX/wt.err"
 # 協調者單獨下就在沙盒外（排除 opsx dispatch *）：先指向單獨下 --queue，仍失敗才到一般 terminal
 assert_grep '單獨.*opsx dispatch c --queue.*到一般 terminal 跑' "$FX/wt.err"
 assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+
+# --- 派工記下開 session 的帳號：讀得到就記，讀不到不記也不擋 ---
+mkdir -p "$CLAUDE_CONFIG_DIR"
+acct_card() { # <卡名> <.claude.json 內容>
+  mkdir -p "$R/openspec/changes/$1"
+  printf 'schema: opsx\ncreated: 2026-11-05\nkind: chore\n' > "$R/openspec/changes/$1/.openspec.yaml"
+  printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$R/openspec/changes/$1/explore.md"
+  printf '%s' "$2" > "$CLAUDE_CONFIG_DIR/.claude.json"
+  out="$(cd "$R" && opsx dispatch "$1" --agent claude --mode interactive --kind chore 2>&1)"; assert_eq "$?" 0 "$1 dispatch rc: $out"
+}
+acct_card acct-none '{}'
+assert_eq "$(jq -r '."Acmecorp-CS/acct-none" | has("account")' "$OPSX_STATE_DIR/dispatch.json")" false "讀不到帳號時條目不寫 account"
+acct_card acct-card '{"oauthAccount":{"accountUuid":"acct-a"}}'
+assert_eq "$(jq -r '."Acmecorp-CS/acct-card".account' "$OPSX_STATE_DIR/dispatch.json")" acct-a "讀得到帳號就記進條目"
 echo ok

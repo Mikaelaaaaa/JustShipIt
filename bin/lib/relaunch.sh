@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx relaunch <slug> [--repo <top>]：pane 裡的 claude 丟了 dispatch 給的參數（herdr 還原 pane、手動 resume）時，
-# /exit 後用 dispatch 同一套參數 --resume 原 session，再送回目前那一站。主殼 relaunch-cmd D1–D5。
+# /exit 後用 dispatch 同一套參數 --resume 原 session（原 session 不確定是目前帳號開的就開新 session），再送回目前那一站。主殼 relaunch-cmd D1–D5。
 # 失敗一律大聲報、pane 留著給人看；不改走 stop 加 dispatch，那會開新 session、丟掉原本的 context。
 
 # shellcheck source=/dev/null
@@ -123,6 +123,15 @@ PY
   launch_args claude "$model" "$mode" "$repo" "$name" "$top"
   local -a args=("${LAUNCH_ARGS[@]}")
 
+  # 別的帳號開的 session 用 --resume 會停在「這個對話屬於另一個帳號」畫面：只有確定是同一個帳號才接回，其餘開新 session，送的那一站照樣由卡片檔案算
+  local -a resume=()
+  local how
+  case "$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/account.py" compare "$OPSX_STATE_DIR/dispatch.json" "$key")" in
+    same) resume=(--resume "$sid"); how="接回 session ${sid}" ;;
+    other) how="session ${sid} 是另一個帳號開的，開新 session" ;;
+    *) how="判斷不出帳號（session ${sid}），開新 session" ;;
+  esac
+
   # 標記從這裡到結束都在；die 也會經過 EXIT
   relaunch_mark "$key" set
   trap "relaunch_mark $(printf '%q' "$key") clear" EXIT
@@ -145,7 +154,7 @@ PY
   # /exit 後 shell 還沒回到提示字元（agent_pane_busy）、herdr 還沒放掉名字（agent_name_taken）都重試，共用一個計數；
   # 失敗時不關 tab：那是原本的 pane。dispatch 的 name_taken 是真有人占著，所以這裡不共用 runtime_open
   local try=1
-  until out="$(herdr agent start "$name" --kind claude --pane "$pane" -- --resume "$sid" "${args[@]}" 2>&1)"; do
+  until out="$(herdr agent start "$name" --kind claude --pane "$pane" -- "${resume[@]}" "${args[@]}" 2>&1)"; do
     case "$out" in
       *agent_pane_busy*|*agent_name_taken*) if [ "$try" -lt 6 ]; then try=$((try + 1)); sleep "${OPSX_DISPATCH_RETRY_SLEEP:-1}"; continue; fi ;;
     esac
@@ -157,8 +166,8 @@ PY
   for p in "${prompts[@]}"; do
     out="$(runtime_prompt "$key" "$p" nowait 2>&1)" || relaunch_fail "$d" "$key" "$pane" "herdr agent prompt「${p}」失敗：$out"
   done
-  log_row "$d" 你 已指派 "relaunch：pane ${pane} 接回 session ${sid}，送 ${prompts[*]}" "claude · ${mode} · ${model}"
-  say "relaunch: $repo/$slug → pane $pane 接回 session ${sid}，送 ${prompts[*]}"
+  log_row "$d" 你 已指派 "relaunch：pane ${pane} ${how}，送 ${prompts[*]}" "claude · ${mode} · ${model}"
+  say "relaunch: $repo/$slug → pane $pane ${how}，送 ${prompts[*]}"
 
   # 跟 dispatch 一樣：代管多張卡的 pane 不起 drive；pid 由 drive 自己登記
   if [ -z "$via" ] && [ "$mode" = autopilot ]; then
