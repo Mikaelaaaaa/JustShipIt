@@ -300,9 +300,14 @@ class Round:
             self.log("-- %s 合併 %d 分鐘了 agent 還 %s，沒人會 /opsx-workflow:archive，這裡收尾" % (key, minutes, c["agent_status"]))
             return True
         self.log("?? %s 合併 %d 分鐘了還沒歸檔，agent 是 %s，要人看它卡在哪" % (key, minutes, c["agent_status"]))
-        # 只寫 log 等於沒交給人：每次合併通知一次。working、blocked 不送，blocked 另有 pane-watch 通知
-        if c["agent_status"] in ("idle", "done"):
-            why = "卡上有 open gate" if c["open_gates"] else "dispatch 的 mode 是 interactive"
+        # 只寫 log 等於沒交給人：每次合併通知一次。過了寬限還 working 也不正常，一樣送；blocked 另有 pane-watch 通知
+        if c["agent_status"] in ("idle", "done", "working"):
+            if c["agent_status"] == "working":
+                why = "agent 是 working"
+            elif c["open_gates"]:
+                why = "卡上有 open gate"
+            else:
+                why = "dispatch 的 mode 是 interactive"
             self.notify(c, "merged-waiting", c["mr"]["merged_at"], "合併後等人收尾",
                         "%s 合併 %d 分鐘了還沒歸檔：%s，agent 是 %s，不會自己收尾" % (key, minutes, why, c["agent_status"]))
         return False

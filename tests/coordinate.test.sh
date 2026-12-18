@@ -667,11 +667,25 @@ printf '{"demo/g":{"mode":"autopilot","agent":"claude","pane":"w1:p2","drive_pid
 rm -f "$MEMO"; cards "[$(gated "$(ago 40)" done)]"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*open gate')" 1 "done、open gate 送一則，內文含 open gate：$(cat "$OPSX_FAKE_LOG")"
-for row in "40 working" "10 done" "40 blocked"; do
+for row in "10 done" "40 blocked"; do
   rm -f "$MEMO"; cards "[$(gated "$(ago "${row% *}")" "${row#* }")]"
   round || fail "rc: $(cat "$FX/out")"
   assert_eq "$(waitn)" 0 "合併 ${row% *} 分鐘、agent ${row#* }、有 open gate 不送：$(cat "$OPSX_FAKE_LOG")"
 done
+# 合併後一直 working：有沒有 open gate 都送一則，內文寫 working；同一次合併不重送；寬限內不送
+rm -f "$MEMO"; cards "[$(gated "$(ago 40)" working)]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*working')" 1 "working、有 open gate 送一則，內文含 working：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; M40="$(ago 40)"; cards "[$(merged g "$M40" "$D" '"working"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "working 的卡不收尾：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'demo/g' || fail "working 的卡照舊記 ??：$(cat "$LOG")"
+assert_eq "$(count '^notification show \[demo/g\] 合併後等人收尾.*demo/g.*working')" 1 "working、沒 open gate、autopilot 送一則，內文含卡名與 working：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(waitn)" 0 "working 的同一次合併不重複通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; cards "[$(merged g "$(ago 10)" "$D" '"working"')]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(waitn)" 0 "working 也要過寬限才送：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; cards "[$(merged g "$(ago 40)" "$D" '"done"')]"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
