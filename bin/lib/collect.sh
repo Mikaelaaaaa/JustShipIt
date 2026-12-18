@@ -356,7 +356,9 @@ def waiting_of(card, gates, agent_status):
         return {"type": "可以合併", "action": "merge", "gate_id": None, "needs": None, "options": ["合併"], "question": "MR 五條件全綠", "recommended": "合併",
                 "evidence": card["mr"]["url"], "risk": None, "default_if_unanswered": "留在進行中", "confirmed": None, "mode": card["mode"]}
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
-    if blockers and {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX} & set(blockers) and set(blockers) <= REPORT_ONLY and agent_status in ("idle", "done"):
+    # 依賴沒合只擋合併，不把要人決定的事藏起來
+    own = {b for b in blockers or [] if not mergeready.is_dep_blocker(b)}
+    if {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX} & own and own <= REPORT_ONLY and agent_status in ("idle", "done"):
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
                 "default_if_unanswered": "MR 不合併", "confirmed": None, "mode": card["mode"]}

@@ -119,4 +119,42 @@ assert_eq "$(q "$C" waiting.type)" "report 待你決定" "兩條都在：$C"
 assert_eq "$(q "$C" waiting.question)" "邏輯表有沒經過決定的項目沒處理、report.md 有留給人決定的項目"
 # 舊格式只剩要重產：跟邏輯表過期一樣不標 report 待你決定，也不是可以合併
 assert_eq "$(q "$(card "$J" r no-old-format)" waiting)" null "舊格式邏輯表不是可以合併"
+
+# 疊在還沒合的依賴上（design D12）：依賴沒合只擋合併，邏輯表待決定的列照樣標 report 待你決定
+mkm stacked "$H"$'\n'"$(row R01 '待決定')"
+mkm stacked-clean '沒有待改的項目'
+mk upx 31
+cat > "$ROOT/r/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: f
+    prs:
+      - name: upx
+        branch: feat/upx/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: upx
+            status: done
+      - name: stacked
+        branch: feat/stacked/m
+        status: pending
+        depends-on: [upx]
+        changes:
+          - name: stacked
+            status: done
+      - name: stacked-clean
+        branch: feat/stacked-clean/m
+        status: pending
+        depends-on: [upx]
+        changes:
+          - name: stacked-clean
+            status: done
+EOF
+printf '{"r/stacked":{"pane":"p1","mode":"autopilot"},"r/stacked-clean":{"pane":"p1","mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
+J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
+C="$(card "$J" r stacked)"
+assert_eq "$(q "$C" waiting.type)" "report 待你決定" "依賴沒合、邏輯表有待決定的列：$C"
+assert_eq "$(q "$C" waiting.question)" "依賴 upx 還沒合、邏輯表有沒經過決定的項目沒處理" "問題欄連同依賴那條列出"
+# 只剩依賴沒合：不是可以合併，也沒有要人決定的事
+assert_eq "$(q "$(card "$J" r stacked-clean)" waiting)" null "只有依賴沒合不標 report 待你決定"
 echo "collect-report-needs-you ok"

@@ -1561,6 +1561,16 @@ printf '{"demo/@g":{%s,"mode":"autopilot"}}' "$AUTO_G" > "$DISP"
 round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
 assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_not_grep "等人關 pane" "$LOG"
+rm -f "$MEMO"
+
+# demo/@g 是 interactive、pane 是 session-done 孤兒（reap 留給人關）：不開新 session，但要記一行說 g 還有 m3 能開工
+printf '{"demo/@g":{%s,"mode":"interactive"}}' "$AUTO_G" > "$DISP"
+cards '[{"slug":"m3"}]' '[]' '[{"pane":"w1:p9","cwd":"'"$R"'/.claude/worktrees/g","agent_status":"idle","repo":"demo","slug":"@g","reason":"session-done"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep '??' "$LOG" | grep 'demo/@g 等人關 pane' | grep 'feature g' | grep -q 'm3' || fail "interactive session-done 要記等人關 pane、g 還有 m3：$(cat "$LOG")"
+cards '[{"slug":"m3"}]'
 rm -f "$MEMO"
 
 # demo/@g 是人停的：不重開，m3 也不單卡派

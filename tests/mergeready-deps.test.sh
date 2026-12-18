@@ -68,6 +68,11 @@ wp pending up; mv "$R/openspec/changes/up" "$R/openspec/changes/archive/2026-12-
 row down "" "up 已歸檔，沒有這條原因"
 mv "$R/openspec/changes/archive/2026-12-17-up" "$R/openspec/changes/up"
 wp pending up; row down "依賴 up 還沒合" "up 的 MR 開了、PR pending，擋"
+# 被捨棄的依賴照樣擋，原因寫清楚要人做什麼（design D13）
+wp pending up; mv "$R/openspec/changes/up" "$R/openspec/changes/archive/2026-12-17-up"
+printf 'schema: opsx\noutcome: declined\n' > "$R/openspec/changes/archive/2026-12-17-up/.openspec.yaml"
+row down "依賴 up 已捨棄，改 workplan 或捨棄本卡" "up 被捨棄，擋，原因不是還沒合"
+mv "$R/openspec/changes/archive/2026-12-17-up" "$R/openspec/changes/up"; rm "$R/openspec/changes/up/.openspec.yaml"
 # 邊界場景
 wp pending up; row solo "" "沒有 workplan 依賴不擋"
 wp pending "up, up2"; row down "依賴 up 還沒合、依賴 up2 還沒合" "兩個依賴各一條"

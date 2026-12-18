@@ -16,7 +16,8 @@ blockers(...) 回傳沒過的條件，空清單才是可以合併：
     邏輯表的 Review Findings 都處理了：表的每一列決定欄行尾都是「· 開卡 <slug>」「· 已修 <sha>」或「· 已裁 D<n>」（「· gate <id>」也擋），
       整段只寫「沒有待改的項目」時不擋
     review 留給人決定的項處理完：`### 待修（範圍內）` 沒有項目，`### Consider` 與 `### 確認時看到的其他 bug` 每一項行尾都是「· 開卡 <slug>」或「· 接受」
-    依賴都合了：呼叫端傳進來的還沒合進 main 的依賴（chain.unmerged_deps），每個一條「依賴 <名> 還沒合」
+    依賴都合了：呼叫端傳進來的還沒合進 main 的依賴（chain.unmerged_deps），每個一條「依賴 <名> 還沒合」，
+      被捨棄的寫「依賴 <名> 已捨棄，改 workplan 或捨棄本卡」
 """
 import re
 
@@ -150,14 +151,21 @@ def decision_cell(row):
     return row.strip("|").split("|")[-1].strip()
 
 
-def unmerged_dep(name):
+def unmerged_dep(name, declined=False):
+    if declined:
+        return "依賴 %s 已捨棄，改 workplan 或捨棄本卡" % name
     return "依賴 %s 還沒合" % name
+
+
+def is_dep_blocker(reason):
+    """依賴那一類原因只擋合併，不影響看板要不要標 report 待你決定。"""
+    return reason.startswith("依賴 ")
 
 
 def card_blockers(slug, report, map_text, head_sha, tasks_text="", unmerged_deps=()):
     """map_text 是卡目錄 logic-map.md 的全文，沒有這個檔時是 None；tasks_text 是 tasks.md 的全文，沒有這個檔時是空字串；
-    unmerged_deps 是還沒合進 main 的依賴名：疊在它們的 MR 上的卡，它們合之前不能合。"""
-    out = [unmerged_dep(d) for d in unmerged_deps]
+    unmerged_deps 是還沒合進 main 的依賴，每個是 (依賴名, 是不是被捨棄)：疊在它們的 MR 上的卡，它們合之前不能合。"""
+    out = [unmerged_dep(name, declined) for name, declined in unmerged_deps]
     if OPEN_TASK.search(tasks_text):
         out.append(OPEN_TASKS)
     if suite_blocks(report, head_sha):

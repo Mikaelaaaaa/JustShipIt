@@ -184,14 +184,15 @@ def dep_met(top: str, prs: list, name: str) -> bool:
 
 
 def unmerged_deps(top: str, slug: str) -> list:
-    """卡的 workplan 依賴裡還沒合進 main 的（dep_state 是 open；MR 已開的也算）。mergeready 的「依賴 <名> 還沒合」用：
-    疊在別張 MR 上的卡，依賴合進 main 之前不能合。沒有 workplan.yaml 或卡不在 workplan 就是沒有。"""
+    """卡的 workplan 依賴裡還沒合進 main 的（dep_state 是 open；MR 已開的也算），每個是 (依賴名, 是不是被捨棄)。
+    mergeready 的依賴原因用：疊在別張 MR 上的卡，依賴合進 main 之前不能合；被捨棄的依賴永遠不會合，原因要另寫。
+    沒有 workplan.yaml 或卡不在 workplan 就是沒有。"""
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     if not os.path.exists(wp_path):
         return []
     features = load_workplan(wp_path).get("features") or []
     prs = [pr for f in features for pr in f.get("prs") or []]
-    return [d for d in card_deps(prs, features, slug) if dep_state(top, prs, d) == "open"]
+    return [(d, archived_declined(top, followed(top, d))) for d in card_deps(prs, features, slug) if dep_state(top, prs, d) == "open"]
 
 
 def card_deps(prs: list, features: list, slug: str) -> list:
@@ -575,9 +576,13 @@ def sub_deps(top: str, main: str, sub: str) -> list:
 
 
 def _child_entry(me: dict, slug: str, branch: str, kind: str, model: str, mode: str, worktree, now: str) -> dict:
-    return {"workspace": me.get("workspace"), "workspace_id": me.get("workspace_id"), "tab": me.get("tab"), "pane": me.get("pane"),
-            "agent": me.get("agent"), "model": model, "mode": mode, "kind": kind, "worktree": worktree, "branch": branch,
-            "grants": [], "once": [], "started_at": now, "drive_pid": None}
+    entry = {"workspace": me.get("workspace"), "workspace_id": me.get("workspace_id"), "tab": me.get("tab"), "pane": me.get("pane"),
+             "agent": me.get("agent"), "model": model, "mode": mode, "kind": kind, "worktree": worktree, "branch": branch,
+             "grants": [], "once": [], "started_at": now, "drive_pid": None}
+    # 子卡跑在父卡（或 session）同一個 claude session 裡，帳號相同；relaunch 憑它決定能不能 --resume
+    if me.get("account"):
+        entry["account"] = me["account"]
+    return entry
 
 
 def register_continue(d: dict) -> None:

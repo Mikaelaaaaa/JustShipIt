@@ -277,8 +277,11 @@ install_launch_jobs() { # <state> <bindir>
   done
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.sync sync 每日同步 "每天 09:00" \
     '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>' ''
+  # coordinate 派工時記、relaunch 時比的帳號，要跟 pane 裡的 claude 讀同一份設定檔（account.py 照 CLAUDE_CONFIG_DIR 找）
+  local env='<key>HERDR_ENV</key><string>1</string>'
+  [ -z "${CLAUDE_CONFIG_DIR:-}" ] || env="$env<key>CLAUDE_CONFIG_DIR</key><string>$CLAUDE_CONFIG_DIR</string>"
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.coordinate coordinate coordinate "每 5 分鐘" \
-    '<key>StartInterval</key><integer>300</integer>' '<key>HERDR_ENV</key><string>1</string>'
+    '<key>StartInterval</key><integer>300</integer>' "$env"
 }
 
 install_launch_job() { # <launchctl> <state> <bindir> <PATH> <label> <opsx 子命令> <名稱> <時間說明> <排程 plist 片段> <額外環境變數 plist 片段>

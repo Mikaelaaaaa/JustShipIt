@@ -179,6 +179,8 @@ class Round:
         self.failed_now = set()
         # 這輪開始時佔名額的 pane（live_panes），與這輪成功新開的 pane 數（新派、開 session、重開死掉的 pane）
         self.busy_panes = set()
+        # collect 判成 session-done 孤兒的 session 條目 key（<repo>/@<feature>）
+        self.session_done = set()
         # 這輪叫醒的 pane（woke）。busy_panes 也含所有活著的 idle pane，判「剛叫醒、別當死掉」只能看這個
         self.woken = set()
         self.opened = 0
@@ -1952,6 +1954,14 @@ class Round:
                     self.log("-- %s 是人停的，不重開 session" % key)
                     continue
                 if session and chain.session_alive(session):
+                    # reap 不關 interactive 的 session-done pane，條目就一直算活著：沒這行，feature 剩下的卡安靜地永遠不派
+                    if key in self.session_done and session.get("mode") == "interactive":
+                        try:
+                            left = [p[0] for p in chain.feature_plan(top, name)]
+                        except SystemExit:
+                            left = []
+                        if left:
+                            self.log("?? %s 等人關 pane %s，feature %s 還有 %s 能開工" % (key, session.get("pane"), name, "、".join(left)))
                     continue
                 last = self.memo["_redispatched"].get(key)
                 if last and self.now - datetime.datetime.fromisoformat(last) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
@@ -2629,6 +2639,7 @@ def one_round(state, dry):
     repo_paths = data["repo_paths"]
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
+    r.session_done = {"%s/%s" % (o["repo"], o["slug"]) for o in data["orphans"] if o["reason"] == "session-done"}
     r.close_gone_released()
 
     merged = [c for c in cards if is_merged(c)]

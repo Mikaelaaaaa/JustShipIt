@@ -154,7 +154,7 @@ PY
   # /exit 後 shell 還沒回到提示字元（agent_pane_busy）、herdr 還沒放掉名字（agent_name_taken）都重試，共用一個計數；
   # 失敗時不關 tab：那是原本的 pane。dispatch 的 name_taken 是真有人占著，所以這裡不共用 runtime_open
   local try=1
-  until out="$(herdr agent start "$name" --kind claude --pane "$pane" -- "${resume[@]}" "${args[@]}" 2>&1)"; do
+  until out="$(herdr agent start "$name" --kind claude --pane "$pane" -- ${resume[@]+"${resume[@]}"} "${args[@]}" 2>&1)"; do
     case "$out" in
       *agent_pane_busy*|*agent_name_taken*) if [ "$try" -lt 6 ]; then try=$((try + 1)); sleep "${OPSX_DISPATCH_RETRY_SLEEP:-1}"; continue; fi ;;
     esac
@@ -162,6 +162,8 @@ PY
   done
   # 新 pane 讀的是剛寫的 settings，answer 記下的待 relaunch（MCP 授權）已經補上
   relaunch_mark "$repo/$slug" clear-pending
+  # 新 session 是目前帳號開的：條目記成它，下一次 relaunch 才接得回
+  [ "${#resume[@]}" -gt 0 ] || relaunch_mark "$key" set-account
   local p
   for p in "${prompts[@]}"; do
     out="$(runtime_prompt "$key" "$p" nowait 2>&1)" || relaunch_fail "$d" "$key" "$pane" "herdr agent prompt「${p}」失敗：$out"
@@ -190,7 +192,8 @@ pane $3 留著沒關，到 pane 手動處理。pane 畫面（最後 20 行）：
 ${screen}"
 }
 
-# <repo/slug、repo/@feature 或 repo/<父卡>> set|clear|clear-pending|unset-drive:<pid>：寫或清 dispatch.json 條目的 relaunching_at；clear-pending 清 answer 記的 relaunch_pending；
+# <repo/slug、repo/@feature 或 repo/<父卡>> set|clear|clear-pending|set-account|unset-drive:<pid>：寫或清 dispatch.json 條目的 relaunching_at；clear-pending 清 answer 記的 relaunch_pending；
+# set-account 把條目的 account 換成目前帳號，讀不到就拿掉；
 # set 兼當鎖：十分鐘內已有標記就拒絕（同一個 pane 的兩次 relaunch 會交錯送鍵），更舊的當成被 kill 的 relaunch 留下的殘留。
 # unset-drive 清掉被 kill 的 drive 的 pid（被 kill 的 drive 跑不到自己的 unregister），pid 已經換人就不動
 relaunch_mark() {
@@ -210,6 +213,13 @@ def put(d):
         e.pop("relaunching_at", None)
     elif op == "clear-pending":
         e.pop("relaunch_pending", None)
+    elif op == "set-account":
+        import account
+        now = account.current()
+        if now:
+            e["account"] = now
+        else:
+            e.pop("account", None)
     elif op.startswith("unset-drive:"):
         if str(e.get("drive_pid")) == op.split(":", 1)[1]:
             e["drive_pid"] = None

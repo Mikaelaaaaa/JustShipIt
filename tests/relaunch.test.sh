@@ -129,11 +129,25 @@ acct_row() {
   fi
   assert_grep "^agent prompt retry-backoff /opsx-workflow:apply retry-backoff" "$OPSX_FAKE_LOG"
   tail -1 "$R/openspec/changes/retry-backoff/decisions.tsv" | grep -q "$4" || fail "帳號 $1/$2 decisions.tsv 要含 $4：$(tail -1 "$R/openspec/changes/retry-backoff/decisions.tsv")"
+  # 開了新 session 後條目記的是目前帳號（讀不到就沒有這個欄位），下一次 relaunch 才接得回
+  assert_eq "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("account","none"))' "$J")" "$5" "帳號 $1/$2 relaunch 後條目的 account"
 }
-acct_row acct-a acct-a yes "接回 session"
-acct_row acct-a acct-b no "另一個帳號.*開新 session"
-acct_row none acct-a no "判斷不出帳號.*開新 session"
-acct_row acct-a none no "判斷不出帳號.*開新 session"
+acct_row acct-a acct-a yes "接回 session" acct-a
+acct_row acct-a acct-b no "另一個帳號.*開新 session" acct-b
+acct_row none acct-a no "判斷不出帳號.*開新 session" acct-a
+acct_row acct-a none no "判斷不出帳號.*開新 session" none
+# 判斷不出帳號開了新 session 之後，同一張卡第二次 relaunch 接回（條目已更新成目前帳號）
+acct_row none acct-a no "判斷不出帳號.*開新 session" acct-a
+mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
+out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "第二次 relaunch rc: $out"
+assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG"
+# 開新 session 那條路的 resume 是空陣列：macOS 內建 bash 3.2 配 set -u 也不能中止
+if [ -x /bin/bash ]; then
+  put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed 's/,"account":"acct-a"//')"
+  mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
+  out="$(/bin/bash "$OPSX_ROOT/bin/opsx" relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "/bin/bash 開新 session rc: $out"
+  assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --model " "$OPSX_FAKE_LOG"
+fi
 printf '{"oauthAccount":{"accountUuid":"acct-a"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 put_entry Acmecorp-CS/retry-backoff "$CARD"
 
