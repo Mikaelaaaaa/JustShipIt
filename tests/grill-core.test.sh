@@ -135,7 +135,7 @@ assert_not_fixed '待決非空就 `/grill`' "$OPSX_ROOT/docs/HANDOFF.md"
 # --- 3.4 autopilot：不相依的一次全開，相依的等；有 open gate 不接 propose ---
 assert_fixed 'Open every bucket-3 gate that does not depend on another at once, each as its own gate' "$FX/auto"
 assert_fixed 'waits on' "$FX/auto"
-assert_fixed 'While any gate is open, do not continue to /opsx-workflow:propose' "$FX/auto"
+assert_fixed 'While any gate is open, except a gate that quotes a user ruling (`## What to read`), do not continue to /opsx-workflow:propose' "$FX/auto"
 assert_not_fixed 'Once 待決 is empty, propose comes next as usual' "$GRILL"
 
 # --- 已定規則（board-column-owners settled-rules-list）：What to read 列 rules.md，規則推得出的直接成 D，沒有檔當作沒規則 ---
@@ -198,6 +198,9 @@ assert_fixed 'An agent'"'"'s guess about what the user wants, such as 「使用�
 assert_fixed 'In autopilot, open a decision gate whose 問題 quotes the ruling word for word, with no option marked `(Recommended)` and no `建議:` line.' "$FX/read"
 assert_fixed 'On an interactive card, ask it with AskUserQuestion instead: quote the ruling word for word and mark no option `(Recommended)`.' "$FX/read"
 assert_fixed 'While that gate is open, the ruling stands: write the D that follows it as usual, and the gate'"'"'s `預設:` line says the ruling is followed.' "$FX/read"
+# D15：裁示 gate 不擋卡
+assert_fixed 'That gate does not hold the card: go on to /opsx-workflow:propose with the D that follows the ruling, and when the user changes the ruling later, write the new D and redo propose from it.' "$FX/read"
+assert_fixed 'In autopilot with a gate still open, except a gate that quotes a user ruling, write the Ds you have and stop.' "$FX/steps"
 assert_fixed 'When the user changes the ruling, write a new D that names the old D-id it replaces, and add the line `  - 已被 D<n> 取代` under the old D, which keeps its id; never renumber.' "$FX/read"
 assert_fixed '| 不做 | 不改 LIVE_AGENT（與 inbox 的使用者裁示相反） | yes, with no `(Recommended)` and no `建議:` (a gate in autopilot): it contradicts a user ruling in inbox.md |' "$FX/reopen"
 assert_fixed 'except a gate that quotes a user ruling (`## What to read`): it marks no option `(Recommended)` and has no `建議:` line' "$FX/auto"

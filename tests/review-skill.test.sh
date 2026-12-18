@@ -21,6 +21,8 @@ assert_fixed 'status: <followed|violated|superseded>' "$STEP2"
 # grill-honor-inbox-rulings R2.2：帶 `已被 D<n> 取代` 的 D 不檢查
 assert_fixed 'A D with an `已被 D<n> 取代` line is not checked: its D_TABLE row says superseded and points at the D that replaced it.' "$STEP2"
 assert_fixed '(followed → 照做, violated → 偏離, superseded → 已取代)' "$STEP3"
+# D17：跳過前確認取代它的 D 存在
+assert_fixed 'Before it skips one, it checks that the D named in that line exists in design.md and is not the same D; when it does not, that is a MUST_FIX finding against the skipped D.' "$STEP2"
 assert_fixed 'd_id: <related D-id, or none>' "$STEP2"
 assert_fixed 'Agents B and C write `d_id: none`' "$STEP3"
 assert_fixed 'keep every row, followed ones included' "$STEP3"
