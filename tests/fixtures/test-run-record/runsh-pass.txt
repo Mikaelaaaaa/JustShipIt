@@ -1,0 +1,4 @@
+START hooks
+PASS hooks (282s)
+----
+pass=1 fail=0

@@ -34,7 +34,7 @@ mr_report() { # [審過與審後兩行，預設審過了]：有 MR 與邏輯表�
 # 假 agent：收到 /apply → 勾完 tasks + tests green；/review → report.md；/pr → report 加 MR URL；/babysit → 把 pipeline 修綠、threads 清掉
 cat > "$FX/on_prompt.sh" <<EOF
 case "\$1" in
-  "/opsx-workflow:apply retry-backoff") printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json" ;;
+  "/opsx-workflow:apply retry-backoff") printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"; printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json" ;;
   "/opsx-workflow:review retry-backoff") printf '# report\n' > "$C/report.md" ;;
   "/opsx-workflow:pr retry-backoff") cp "$FX/pr-report.md" "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md" ;;
   "/opsx-workflow:babysit retry-backoff") printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON" ;;
@@ -90,6 +90,21 @@ assert_grep '^agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wa
 # 回完 gate 時 opsx answer 已經 prompt 過 agent：drive 要等它做完（不帶 --until 的 wait）才送下一句
 assert_eq "$(sed -n 3p "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "gate 回完要先等 agent settle 再送 prompt"
 unset OPSX_TEST_ON_WAIT
+
+# --- needs: run 的 gate 不經 hook 寫進來（codex、Bash）：drive 等答覆前記下內容指紋，opsx answer 才比得出內容變了沒；子殼沒有 worktree 只說一聲 ---
+GJ="$OPSX_STATE_DIR-protected/test-runs/Acmecorp-CS/retry-backoff.gates.jsonl"
+[ ! -e "$GJ" ] || fail "沒有 needs: run 的 gate 不記"
+cp "$OPSX_STATE_DIR/dispatch.json" "$FX/dispatch.before"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[],"worktree":"%s"}}' "$R" > "$OPSX_STATE_DIR/dispatch.json"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"; mkdir -p "$C/subs/api"
+printf '## ring3\ntype: decision\nstatus: open\nneeds: run\nopened_at: 2026-12-16T12:00:00+08:00\n' | tee "$C/subs/api/gates.md" > "$C/gates.md"
+export OPSX_TEST_ON_WAIT="$FX/on_wait.sh"
+printf 'case "$*" in *"--until working"*) rm -f "%s/gates.md" "%s/subs/api/gates.md" ;; esac\n' "$C" "$C" > "$FX/on_wait.sh"
+out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ needs: run gate: $out"
+unset OPSX_TEST_ON_WAIT
+assert_eq "$(jq -r '"\(.gate) \(.opened_at)"' "$GJ")" "ring3 2026-12-16T12:00:00+08:00" "drive 要記一筆開 gate 時的內容: $out"
+echo "$out" | grep -q 'subs/api/gates.md 開 gate 時的內容沒記下來' || fail "記不下來要說: $out"
+rm -rf "$C/subs"; cp "$FX/dispatch.before" "$OPSX_STATE_DIR/dispatch.json"
 
 reset_apply() { : > "$OPSX_FAKE_LOG"; printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md" "$C/gates.md" "$OPSX_STATE_DIR/babysit-attempts.json"; }
 
@@ -205,7 +220,7 @@ done
 cat > "$FX/answer_and_tick.sh" <<EOF
 case "\$*" in *"--until working"*)
   if grep -q '^## drive-apply-2' "$C/gates.md"; then printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
-  else printf '## drive-apply-1\ntype: decision\nstatus: answered\nanswer: 重做 /opsx-workflow:apply 一次\n' > "$C/gates.md"; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; fi ;;
+  else printf '## drive-apply-1\ntype: decision\nstatus: answered\nanswer: 重做 /opsx-workflow:apply 一次\n' > "$C/gates.md"; printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"; fi ;;
 esac
 EOF
 export OPSX_TEST_ON_WAIT="$FX/answer_and_tick.sh"
@@ -218,7 +233,7 @@ assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" 2 "重做有動之後 dr
 cat > "$FX/answer_hook_gate.sh" <<EOF
 case "\$*" in *"--until working"*)
   if grep -q '^## drive-apply-1' "$C/gates.md"; then printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
-  else printf '## 卡在接 /apply #1\ntype: decision\nstatus: answered\nanswer: %s\n' "\$(cat "$FX/answer.txt")" > "$C/gates.md"; [ ! -f "$FX/tick" ] || printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; fi ;;
+  else printf '## 卡在接 /apply #1\ntype: decision\nstatus: answered\nanswer: %s\n' "\$(cat "$FX/answer.txt")" > "$C/gates.md"; [ ! -f "$FX/tick" ] || printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"; fi ;;
 esac
 EOF
 export OPSX_TEST_ON_WAIT="$FX/answer_hook_gate.sh"
@@ -301,7 +316,7 @@ out="$(PATH="$FX/sleepbin:$PATH" OPSX_DRIVE_POLL=7 OPSX_DRIVE_MAX=3 opsx drive r
 assert_grep '^sleep 7$' "$OPSX_FAKE_LOG"
 assert_eq "$(sleep_without_wait)" 0 "error 退避的 sleep 之後要先 agent wait: $(cat "$OPSX_FAKE_LOG")"
 # babysit：MR 的 CI 還紅，送 /babysit 後睡 poll 秒
-reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+reset_apply; printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
 mr_report > "$C/report.md"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
@@ -313,7 +328,7 @@ assert_eq "$(sleep_without_wait)" 0 "babysit 的 sleep 之後要先 agent wait: 
 # 每列：<prompt 錯誤碼，ok 是成功>:<blocked 後 --until working 的 wait 結果，- 是不呼叫>:<sleep 行數>
 for row in ok:-:1 boom:-:1 agent_prompt_stalled:-:1 timeout:-:1 agent_blocked:boom:1 agent_blocked:ok:0; do
   IFS=: read -r pcode wcode want <<< "$row"
-  reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+  reset_apply; printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"
   printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
   mr_report > "$C/report.md"
   printf '%s\n' "$pcode" > "$FX/perr"
@@ -432,7 +447,7 @@ run_once() { # <名稱>：fixture 與 $FX/moved.sh 已備好
   if [ -f "$C/gates.md" ]; then assert_not_grep '^## drive-' "$C/gates.md"; fi
 }
 reset_apply   # 階段變：tasks 全勾且 tests green 是 review，agent 寫出 report.md 之後是 pr
-printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
 printf 'printf "# report\\n" > "%s/report.md"\n' "$C" > "$FX/moved.sh"; run_once 階段變
 reset_apply   # 勾數變：階段仍是 apply
@@ -561,7 +576,7 @@ mkdir -p "$C" "$FX/sleepbin2"; printf 'schema: opsx\nkind: bug-fix\n' > "$C/.ope
 printf '#!/usr/bin/env bash\necho "sleep $*" >> "$OPSX_FAKE_LOG"\n[ -z "${OPSX_TEST_ON_SLEEP:-}" ] || bash "$OPSX_TEST_ON_SLEEP"\n' > "$FX/sleepbin2/sleep"; chmod +x "$FX/sleepbin2/sleep"
 export OPSX_TEST_ON_PROMPT="$FX/on_prompt.sh"
 DISP_JSON='{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}'
-printf '#!/usr/bin/env bash\nprintf "## 1\\n\\n- [x] 1.1 a\\n" > "%s/tasks.md"\nprintf "{\\"phase\\":\\"apply\\",\\"step\\":8,\\"total\\":8,\\"label\\":\\"x\\",\\"tests\\":\\"green\\",\\"at\\":\\"2026-11-05T15:00:00+08:00\\"}" > "%s/status.json"\n' "$C" "$C" > "$FX/advance_on_sleep.sh"
+printf '#!/usr/bin/env bash\nprintf "## 1\\n\\n- [x] 1.1 a\\n  - 測試：無 · fixture\\n" > "%s/tasks.md"\nprintf "{\\"phase\\":\\"apply\\",\\"step\\":8,\\"total\\":8,\\"label\\":\\"x\\",\\"tests\\":\\"green\\",\\"at\\":\\"2026-11-05T15:00:00+08:00\\"}" > "%s/status.json"\n' "$C" "$C" > "$FX/advance_on_sleep.sh"
 reset_apply; printf '%s' "$DISP_JSON" > "$OPSX_STATE_DIR/dispatch.json"
 out="$(PATH="$FX/sleepbin2:$PATH" OPSX_TEST_ON_SLEEP="$FX/advance_on_sleep.sh" OPSX_DRIVE_POLL=1000 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive 等待期間階段前進: $out"
 gap="$(sed -n 2p "$OPSX_FAKE_LOG" | sed -n 's/^sleep //p')"
@@ -674,7 +689,7 @@ assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), (ha
 
 # --- MR 全綠時寫的 label 照看板「可以合併」的判斷（Scenario Outline）---
 label_row() { # <說明> <期望 label> <審後行的 sha> [report.md 附加段]：logic-map.md 由呼叫端備好
-  reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+  reset_apply; printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"
   printf '{"phase":"babysit","step":1,"total":1,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
   mr_report "審過：$OK_SHA 2026-11-05T15:00:00+08:00\n審後：$3 · 沒變\n" > "$C/report.md"; printf '%b' "${4:-}" >> "$C/report.md"
   printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# PostToolUse / PostToolUseFailure（Bash）：測試指令跑完，把真實輸出交給 opsx test-record add 寫成這張卡的執行紀錄。specs/test-run-record/spec.md。
+# 認不認得指令與輸出、指紋、寫哪裡全在 bin/lib/testrecord.py；這裡只取輸出、對卡（跟 commit 閘門同一套 card_slug / card_dir）。
+# 對不到卡就不寫、不報錯：不在 opsx 流程裡的測試不關任何卡的事。
+# 輸出：PostToolUse 是 tool_response.stdout 加 stderr；PostToolUseFailure（結束碼非 0）是 error 字串，第一行 Exit code N 之後才是輸出。
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+cmd="$(hook_cmd)"
+# 連這些字都沒有的一定不是測試指令：不起 python、不叫 git，每個 Bash 呼叫都經過這裡
+printf '%s' "$cmd" | grep -qE 'vitest|pnpm[[:space:]]+test|tests/run\.sh|pytest' || exit 0
+d="$(card_dir)"
+[ -n "$d" ] || exit 0
+ev="$(hook_event)"; failed=""
+case "$ev" in
+  PostToolUse) out="$(jqr '.tool_response.stdout')"$'\n'"$(jqr '.tool_response.stderr')" ;;
+  PostToolUseFailure)
+    out="$(jqr '.error')"; failed=--failed
+    if [[ "${out%%$'\n'*}" =~ ^Exit\ code\ [0-9]+$ ]]; then out="${out#*$'\n'}"; fi ;;
+  *) exit 0 ;;
+esac
+rc=0
+err="$(printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook ${failed:+"$failed"} --card "$(card_slug)" --repo "$(hook_cwd)" --cmd "$cmd" 2>&1 >/dev/null)" || rc=$?
+# 退出 3 是不是測試指令或認不得輸出，本來就不寫；其他失敗要讓 agent 知道這次沒有紀錄
+if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+  ctx "$ev" "opsx 測試紀錄沒寫進去（退出 ${rc}）：${err}。這次測試不算數，修好後重跑同一條測試指令。"
+fi
+exit 0
