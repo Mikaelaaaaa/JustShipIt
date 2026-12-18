@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# security-guard：別名指向 subtree push、send-pack、http-push 時擋；push 帶 --receive-pack、--exec 時擋。
+# 驗收：openspec/changes/guard-command-recognition/specs/guard-push-forms/spec.md
+source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"
+FEAT="$(mk_repo f/feat)"
+git init -q --bare "$FX/f/origin.git"; git -C "$FEAT" remote add origin "$FX/f/origin.git"; git -C "$FEAT" checkout -q -b feat
+git -C "$FEAT" config alias.sp 'subtree push --prefix=sub origin main'
+git -C "$FEAT" config alias.spk 'send-pack ../r.git main'
+git -C "$FEAT" config alias.hp 'http-push http://example.invalid/r.git main'
+git -C "$FEAT" config alias.sp2 'sp'
+git -C "$FEAT" config alias.ssp '!git subtree push --prefix=sub origin feat'
+git -C "$FEAT" config alias.ss 'subtree split --prefix=sub'
+git -C "$FEAT" config alias.st 'status -s'
+at() { run_hook security-guard.sh "$(j "$FEAT" Bash "$(cmdj "$1")")"; }
+expect_deny() { # <command> <text the reason must hold>
+  local out; out="$(at "$1")"
+  assert_eq "$(decision "$out")" deny "要擋（$1）: $(reason "$out")"
+  reason "$out" | grep -qF -- "$2" || fail "理由要含 $2（$1）: $(reason "$out")"
+}
+expect_allow() { # <command>
+  local out; out="$(at "$1")"
+  assert_eq "$(decision "$out")" allow "要放行（$1）: $(reason "$out")"
+}
+
+# Scenario: 推送子命令的別名
+for c in 'git sp' 'git spk' 'git hp' 'git sp2' 'git ssp' 'git -C . sp'; do
+  expect_deny "$c" 'subtree push, send-pack and http-push'
+done
+
+# Scenario: 別名指向 subtree 的其他子命令照常放行
+for c in 'git ss' 'git st' 'git status'; do
+  expect_allow "$c"
+done
+
+# Scenario: 指定遠端程式
+for c in 'git push --receive-pack=x origin feat' 'git push --exec=x origin feat' 'git push --receive-pack x origin feat' \
+  'git push --exec x origin feat' 'git push --rece=x origin feat' 'git push --ex x origin feat' 'git push origin feat --receive-pack=x'; do
+  expect_deny "$c" 'runs on the remote'
+done
+
+# Scenario: 一般的 push 照常放行
+for c in 'git push -u origin feat' 'git push origin feat' 'git push --repo=origin'; do
+  expect_allow "$c"
+done
+
+echo "guard-push-forms ok"

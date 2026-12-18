@@ -254,6 +254,12 @@ if [[ -n "$GIT_SUBS" ]]; then
     done <<< "$GIT_TARGETS"
     # An alias value (or a shell alias's command) can carry the same one-off injection as the command line.
     if echo "$ALIAS_TEXT" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}"; then deny_injection; fi
+    # What an alias runs is read by the same entry as the command line, so an alias for subtree push is one too.
+    if [[ -n "${ALIAS_TEXT//$'\n'/}" ]]; then
+      ALIAS_CALLS=$(printf '%s' "$ALIAS_TEXT" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitcalls) \
+        || deny "cannot read the command: cmdsegments.py gitcalls failed on the git alias $ALIAS_SUB, so the git checks cannot run. Make sure perl and python work."
+      GIT_SUB_LINES+=$'\n'"$(awk -F$'\x1f' '$1 == "call" {print $2 " " $3}' <<< "$ALIAS_CALLS")"
+    fi
   fi
 fi
 
@@ -311,6 +317,9 @@ if [[ "$ALIAS_PUSH" == 1 ]] || git_runs push; then
     deny "git push: a one-off -c or --config-env setting is not seen by the checks, which read the repo config before the command runs, and it can change where the push goes. Write the setting into the repo config (git config <key> <value>) as its own command, then run git push on its own."
   fi
   # A flag is denied after the checks below, so --all, --mirror and a force push keep their own messages.
+  case "$UNLISTED" in
+    --receive-pack|--exec) deny "git push: $UNLISTED names the program that runs on the remote to receive the push, which the checks cannot see. Remove $UNLISTED and push with git push <remote> <branch>." ;;
+  esac
   [[ "$UNLISTED" == -* ]] || deny_unlisted "$UNLISTED"
   [[ -z "$REFSPEC_DENY" ]] || deny "$REFSPEC_DENY"
   # 同一段 push 內，refspec 目標是 main / master（或 git 會補成 refs/heads/main 的 heads/main）才算；分支名只含 main 片段、

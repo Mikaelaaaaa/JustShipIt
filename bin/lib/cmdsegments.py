@@ -13,7 +13,8 @@
                             --git-dir、生效的 git 環境變數（逗號分隔）、會不會從 work tree 收改動（commit 帶 -a、路徑等印 1，其餘空字串）、
                             --work-tree、前面有沒有 cd、chdir、pushd 以外的段（有印 1，命令替換本體裡的一律印 1，其餘空字串）、
                             那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
-                            子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，
+                            子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，指向 subtree、send-pack、
+                            http-push 的印 other（推不推送由 security-guard 讀展開判斷），
                             ! 開頭的 shell 別名 push 與 commit 各印一行；展開是 git <子命令> <別名值的參數>，shell 別名是 ! 加上值；
                             不是別名時展開是空字串。讀別名的 git 指令失敗時以 1 結束；
                             要讀別名的目錄還不存在時只印那個目錄、以 3 結束。
@@ -81,6 +82,9 @@ COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob",
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path", "--attr-source")
 GIT_TARGETED = ("push", "commit")
+# 別名鏈走到這些子命令時 gitdirs 印一列 other，展開交給 hooks/security-guard.sh 判斷是不是推送（subtree split 不是）
+OTHER_PUSHERS = ("subtree", "send-pack", "http-push")
+OTHER_PUSH = "other"
 # 能當 git 別名查的字；骨架裡的引號、變數與路徑不是別名名
 ALIAS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # 別名值裡讓 git 改讀另一個 repo 的全域選項
@@ -369,14 +373,19 @@ PUSH_REF = re.compile(r"""(?!\+?@$|[~=])\+?[^\s$`*?\[{}"'\\:]*(?::[^\s$`*?\[{}"'
 # 選項的值裡 shell 會展開成好幾個字的寫法：變數、命令替換、{a,b} 與 {a..b}；多出來的字會變成 remote 與 refspec。
 # 萬用字元不在這裡看：骨架已經去掉引號，分不出 'x*' 與 x*，由 hooks/security-guard.sh 讀 --shell-only 的骨架擋
 EXPANDS = re.compile(r"[$`]|\{.*(?:,|\.\.).*\}")
+# push 選項裡指定遠端執行哪個程式來收推送的
+REMOTE_PROGRAM = ("receive-pack", "exec")
 
 
 def push_unlisted(segment: str, expansion: str) -> str:
     """push 段裡第一個不在白名單的字：refspec 不是 PUSH_REF、旗標不是 PUSH_FLAG，或選項的值會展開成好幾個字；都認得時回空字串。
+    --receive-pack 與 --exec（含縮寫）不管值是什麼都回選項名本身，例如 --receive-pack。
     remote 由 hooks/security-guard.sh 的 deny_config_push_target 檢查，這裡略過。"""
     words = push_words(segment, expansion)
     args = 0
     for kind, word in push_parts(words or []):
+        if kind in REMOTE_PROGRAM:
+            return "--" + kind
         if kind == "arg":
             args += 1
             listed = args == 1 or PUSH_REF.fullmatch(word)
@@ -555,6 +564,8 @@ def alias_subcommands(target: str, git_dir: str | None, word: str, session: str,
         args = rest + args
     if word in GIT_TARGETED:
         return (word,), shlex.join(["git", word] + args), moved, args
+    if word in OTHER_PUSHERS:
+        return (OTHER_PUSH,), shlex.join(["git", word] + args), moved, args
     return (), "", False, []
 
 
