@@ -362,7 +362,7 @@ if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; the
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
-    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command, or a command in the same pipeline as the commit, stages or writes (git add, a redirect, git config, cp, tee) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own; a commit that takes changes from the work tree may only pipe into cat, head, tail, grep, wc, less, more, cut, tr or nl."
+    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command, or a command in the same pipeline as the commit, stages or writes (git add, a redirect, git config, cp, tee) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own; a commit that takes changes from the work tree may only pipe into cat, head, tail, grep, wc, cut, tr or nl, written as the bare command name with no redirect to a file."
     deny_background commit "$seg"
     [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"

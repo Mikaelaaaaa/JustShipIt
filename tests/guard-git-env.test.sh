@@ -217,6 +217,18 @@ for c in 'git commit -am x 2>&1 | tail -3' 'git commit -am x | cat' 'git commit 
   'git commit -am x | tail -3 >/dev/null' 'git commit -am x | head -1 && cp a b'; do
   expect_allow "$PIPER" "$c"
 done
+# 帶路徑或前面有賦值的命令字、寫檔的 >&檔名 與 <>、commit 在群組裡而群組接管線，都不算只讀
+for c in 'git commit -am x | ./cat' 'git commit -am x | LESSOPEN="|cp b a; cat %s" less a' 'git commit -am x | cat >&b' \
+  'git commit -am x | cat >& b' 'git commit -am x | cat 1<>b' 'git commit -am x | cat &>b' 'git commit -am x | cat >>a' \
+  'git commit -am x | cat >|a' '(git commit -am x) | cp a b' '{ git commit -am x; } | cp a b' '(git commit -am x; echo) | tee a' \
+  'git commit -am x | (cp a b)'; do
+  expect_deny "$PIPER" "$c" 'run the earlier part as its own command'
+done
+for c in 'git commit -am x | cat >&2' 'git commit -am x | cat 2>/dev/null' 'git commit -am x | cat >/dev/stderr' \
+  'git commit -am x | tail -3 2>&1' '(git commit -am x) | tail -3' \
+  '(git commit -am x | tail -3) && cp a b' '(git commit -am x) && cp a b'; do
+  expect_allow "$PIPER" "$c"
+done
 
 # 驗收：openspec/changes/guard-escape-fixes/specs/guard-git-target-repo/spec.md「會執行的字串裡的 push 照 push 判斷」
 for c in "env -S 'git push origin main'" "env -vS 'git push origin main'" "env -i A=1 -S 'git push origin main'" \

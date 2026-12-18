@@ -184,7 +184,9 @@ D="$(fresh_repo none)"
 for row in 'git push origin >|/dev/null main@@main/master' 'git push origin >|/dev/null +feat@@Force push' \
   'git push >|/dev/null origin main@@main/master' 'git push origin 2>|/dev/null main@@main/master' \
   'git push origin >| /dev/null main@@main/master' 'git push origin >|/dev/null HEAD:main@@main/master' \
-  'git push origin >|/dev/null refs/heads/main@@main/master' 'git push origin >|/dev/null +HEAD:feat@@Force push'; do
+  'git push origin >|/dev/null refs/heads/main@@main/master' 'git push origin >|/dev/null +HEAD:feat@@Force push' \
+  'git push origin >|/dev/null master@@main/master' 'git push origin >|/dev/null feat:heads/main@@main/master' \
+  'git push origin >|/dev/null :main@@main/master'; do
   expect_deny "$D" "${row%%@@*}" "${row#*@@}"
 done
 for c in 'git push origin feat >|/dev/null' 'git push origin >|/dev/null feat' 'git push origin >|/dev/null feat/main-fix' \

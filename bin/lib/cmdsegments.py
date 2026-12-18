@@ -111,10 +111,17 @@ COMPOUND_WORDS = SHELL_KEYWORDS + ("fi", "done", "case", "esac", "for", "select"
 TRACKED_OPS = ("", "&&", ";", "\n")
 INDEX_WRITERS = frozenset(("add", "rm", "mv", "reset", "checkout", "restore", "stash", "apply", "update-index", "read-tree", "commit", "merge", "cherry-pick", "revert",
                            "pull", "rebase", "switch", "am", "sparse-checkout", "submodule"))
-# 只讀輸入、沒有寫檔寫法的指令；sort -o、uniq 的第二個參數、sed -i、awk 的 print > f 會寫檔，所以不在這裡
-READ_ONLY_PIPE = frozenset(("cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "less", "more", "cut", "tr", "nl"))
-# 寫檔的重導向與它的目標；2>&1、>&2 這類複製 fd 的不算
-OUTPUT_REDIRECT = re.compile(r"(?:&>>?|(?<![<&])\d*>>?\|?)(?!&)\s*([^\s;&|]+)")
+# 只讀輸入、沒有寫檔寫法的指令；sort -o、uniq 的第二個參數、sed -i、awk 的 print > f 會寫檔，所以不在這裡。
+# less、more 會照 LESSOPEN 這類環境變數跑別的指令，export 可以寫在前面的段，所以也不在這裡
+READ_ONLY_PIPE = frozenset(("cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "cut", "tr", "nl"))
+# 寫出去的重導向（運算子, 目標）。>& 與 &> 後面接檔名一樣寫檔，<> 以讀寫開檔
+OUTPUT_REDIRECT = re.compile(r"(&>>?|\d*(?:>>|>\||<>|>&|>))\s*([^\s;&|<>]*)")
+# 寫到這些目標不會改 work tree；>& 後面的數字與 - 是複製或關掉 fd
+SINK_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr")
+FD_TARGET = re.compile(r"\d+-?|-")
+# 管線裡的段可以是複合指令的開頭或結尾；這些字開頭的段把層數加一、減一
+GROUP_OPENERS = ("{", "if", "while", "until", "for", "case", "select")
+GROUP_CLOSERS = ("}", "fi", "done", "esac")
 STATEMENT_BREAKS = (";", "\n")
 # heredoc 本體餵給這些程式時，骨架整段保留本體（跟 hooks/cmd-skeleton.pl 的 $EXECUTOR 同一份），本體的字會被當成外層的段
 EXECUTOR = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b")
@@ -731,12 +738,11 @@ def git_env(skeleton: str) -> set[str]:
     return names
 
 
-def split_with_ops(text: str) -> list[tuple[str, str, str]]:
-    """跟 split_text 一樣拆段（不拆命令替換，呼叫者先 lift），每段帶著前後的運算子 (前, 段, 後)，開頭與結尾是空字串。
-    兩段之間夾了幾個運算子（&& 後面換行）時取不是換行的那個，換行只是排版。"""
+def split_gaps(text: str) -> tuple[list[str], list[list[str]]]:
+    """跟 split_text 一樣拆段（不拆命令替換，呼叫者先 lift），回 (段, 每段之前夾的全部運算子)；運算子清單比段多一份，最後一份是結尾的。"""
     protected = REDIRECT_GLUED.sub(lambda m: m.group(0).translate(PLACEHOLDERS), text)
     parts = re.split("(%s)" % SPLIT.pattern, protected)
-    segments, ops, gap = [], [], []
+    segments, gaps, gap = [], [], []
     for k, part in enumerate(parts):
         if k % 2:
             gap.append(part)
@@ -744,10 +750,18 @@ def split_with_ops(text: str) -> list[tuple[str, str, str]]:
         seg = part.translate(RESTORE).strip()
         if not seg:
             continue
-        ops.append(next((op for op in gap if op != "\n"), gap[0] if gap else ""))
+        gaps.append(gap)
         segments.append(seg)
         gap = []
-    ops.append("")
+    gaps.append(gap)
+    return segments, gaps
+
+
+def split_with_ops(text: str) -> list[tuple[str, str, str]]:
+    """每段帶著前後的運算子 (前, 段, 後)，開頭與結尾是空字串。
+    兩段之間夾了幾個運算子（&& 後面換行）時取不是換行的那個，換行只是排版。"""
+    segments, gaps = split_gaps(text)
+    ops = [next((op for op in gap if op != "\n"), gap[0] if gap else "") for gap in gaps[:-1]] + [""]
     return [(ops[k], seg, ops[k + 1]) for k, seg in enumerate(segments)]
 
 
@@ -801,25 +815,74 @@ def pipes_into_index_writer(parts: list[tuple[str, str, str]], k: int, inner: li
     return parts[j][2] == "&"
 
 
+def writes_nothing(seg: str) -> bool:
+    """這段沒有命令替換，每個寫出去的重導向都寫到 SINK_TARGETS，或是 >& 接 fd。"""
+    return WRITE_SUBST not in seg and all(target in SINK_TARGETS or (op.endswith(">&") and FD_TARGET.fullmatch(target))
+                                          for op, target in OUTPUT_REDIRECT.findall(seg))
+
+
 def reads_only(seg: str) -> bool:
-    """這段的命令字在 READ_ONLY_PIPE，沒有命令替換，重導向只寫到 /dev/null。"""
-    tokens = stripped_tokens(seg)
-    return (bool(tokens) and tokens[0].rsplit("/", 1)[-1] in READ_ONLY_PIPE and WRITE_SUBST not in seg
-            and all(target == "/dev/null" for target in OUTPUT_REDIRECT.findall(seg)))
+    """略過 if、{ 這類關鍵字後，第一個字就是 READ_ONLY_PIPE 裡的名字：前面有賦值、env 或寫成路徑都不算，
+    賦值可以讓指令照環境變數跑別的東西，路徑可能是 repo 裡同名的腳本。"""
+    words = seg.split()
+    while words and words[0] in SHELL_KEYWORDS:
+        words = words[1:]
+    return bool(words) and words[0] in READ_ONLY_PIPE and writes_nothing(seg)
 
 
-def pipes_into_writer(parts: list[tuple[str, str, str]], k: int) -> bool:
-    """第 k 段之後同一條管線有段不是只讀：commit 從 work tree 收改動時，管線兩邊同時跑，那段可能在憑證掃描之後才改檔。"""
-    j = k
-    while parts[j][2] == "|":
-        j += 1
-        if not reads_only(parts[j][1]):
+def pipes_into_writer(parts: list[tuple[str, str, str]], gaps: list[list[str]], k: int) -> bool:
+    """第 k 段所在的管線元素接著 | 時，管線後面有段不是只讀：commit 從 work tree 收改動時，管線兩邊同時跑，那段可能在憑證掃描之後才改檔。
+    commit 在 ( )、{ } 或 if、while 這類複合指令裡時，整個群組是管線的一個元素，群組裡 commit 之後的 ;、&& 不讓管線結束。
+    level 是相對第 k 段的層數，floor 是目前包住 commit 的最外層；done 表示 commit 在 floor 這層已經結束，這層後面的 | 跟它無關。"""
+    level = floor = 0
+    piped, done = None, False
+
+    def close() -> None:
+        nonlocal floor, done
+        if level < floor:
+            floor, done = level, False
+
+    for i in range(k + 1, len(parts) + 1):
+        prev = ""
+        for op in gaps[i]:
+            if op == "&" and prev == "|":
+                pass  # |& 也是管線
+            elif op == "(":
+                level += 1
+            elif op == ")":
+                level -= 1
+                if piped is not None and level < piped:
+                    return False
+                close()
+            elif op == "|":
+                if piped is None and not done and level == floor:
+                    piped = level
+            else:
+                if piped is not None and level <= piped:
+                    return False
+                done = done or level == floor
+            prev = op
+        if i == len(parts):
+            break
+        seg = parts[i][1]
+        word = seg.split()[0]
+        if word in GROUP_CLOSERS:
+            level -= 1
+            if piped is not None and level < piped:
+                return False
+            if piped is not None and not writes_nothing(seg):
+                return True
+            close()
+            continue
+        if word in GROUP_OPENERS:
+            level += 1
+        if piped is not None and not reads_only(seg):
             return True
     return False
 
 
-def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], inner: list[str], here: str | None, track: bool, env: set[str],
-                  session: str, seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
+def walk_git_dirs(parts: list[tuple[str, str, str]], gaps: list[list[str]], prints_only: list[bool], inner: list[str], here: str | None,
+                  track: bool, env: set[str], session: str, seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
     """依序走過各段，回每個 push／commit 段的 (子命令, 子命令字, 別名展開, 目錄, --git-dir, 生效的 git 環境變數,
     會不會從 work tree 收改動, --work-tree, 前面有沒有 cd、chdir、pushd 以外的段, 段)。track 時照段首的 cd、pushd 疊目錄：
     && 之後的 cd 可能沒執行，只有一種 shell 認得的 cd（chdir、cd -q 等）可能執行了卻失敗，所以從第一個這樣的 cd 起，
@@ -827,7 +890,7 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], in
     env 是整條指令的 git_env，不空時每一段的目錄都算不出。prints_only 跟 parts 同順序，是這段自己帶的命令替換本體
     都 message_only：本體在 commit 之前跑，不是的話那個 commit 也當成前面有別的段。commit 在 while、until 的條件裡
     會在迴圈本體之後再跑，後面接 & 時跟後面的段同時跑，兩種也都當成前面有別的段。從 work tree 收改動的 commit 後面接管線、
-管線裡有段不是只讀時也一樣。"""
+管線裡有段不是只讀時也一樣，commit 在群組裡時看包住它的群組接的管線。gaps 是每段之前夾的全部運算子，跟 parts 對齊。"""
     found, visited, other = [], None, False
     for k, ((before, seg, after), own_ok) in enumerate(zip(parts, prints_only)):
         if visited is not None and before in STATEMENT_BREAKS:
@@ -842,8 +905,8 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], in
             continue
         for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, tokens, session, seen_aliases):
             after_other = other or (sub == "commit" and (not own_ok or after == "&" or seg.split()[0] in ("while", "until")
-                                                         or (after == "|" and (pipes_into_index_writer(parts, k, inner)
-                                                                               or (scan and pipes_into_writer(parts, k))))))
+                                                         or (after == "|" and pipes_into_index_writer(parts, k, inner))
+                                                         or (scan and pipes_into_writer(parts, gaps, k))))
             found.append((sub, word, expansion, None if env else target, git_dir, env, scan, work_tree, after_other, seg))
         other = other or not tracked_cd(seg)
     return found
@@ -887,7 +950,7 @@ def git_dirs(skeleton: str, cwd: str | None, session: str, subshell: bool = Fals
     track = not moved or (not subshell and cd_trackable(outer, parts))
     env = set(env) | git_env(skeleton)
     prints_only = segments_print_only(skeleton, parts, inner)
-    found = walk_git_dirs(parts, prints_only, inner, cwd if track else None, track, env, session, seen_aliases)
+    found = walk_git_dirs(parts, split_gaps(outer)[1], prints_only, inner, cwd if track else None, track, env, session, seen_aliases)
     for body in inner:
         found += [row[:8] + (True,) + row[9:] for row in git_dirs(body, None if moved else cwd, session, True, frozenset(env), seen_aliases)]
     return found
