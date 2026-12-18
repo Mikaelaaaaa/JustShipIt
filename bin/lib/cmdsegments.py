@@ -111,6 +111,10 @@ COMPOUND_WORDS = SHELL_KEYWORDS + ("fi", "done", "case", "esac", "for", "select"
 TRACKED_OPS = ("", "&&", ";", "\n")
 INDEX_WRITERS = frozenset(("add", "rm", "mv", "reset", "checkout", "restore", "stash", "apply", "update-index", "read-tree", "commit", "merge", "cherry-pick", "revert",
                            "pull", "rebase", "switch", "am", "sparse-checkout", "submodule"))
+# 只讀輸入、沒有寫檔寫法的指令；sort -o、uniq 的第二個參數、sed -i、awk 的 print > f 會寫檔，所以不在這裡
+READ_ONLY_PIPE = frozenset(("cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "less", "more", "cut", "tr", "nl"))
+# 寫檔的重導向與它的目標；2>&1、>&2 這類複製 fd 的不算
+OUTPUT_REDIRECT = re.compile(r"(?:&>>?|(?<![<&])\d*>>?\|?)(?!&)\s*([^\s;&|]+)")
 STATEMENT_BREAKS = (";", "\n")
 # heredoc 本體餵給這些程式時，骨架整段保留本體（跟 hooks/cmd-skeleton.pl 的 $EXECUTOR 同一份），本體的字會被當成外層的段
 EXECUTOR = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b")
@@ -797,6 +801,23 @@ def pipes_into_index_writer(parts: list[tuple[str, str, str]], k: int, inner: li
     return parts[j][2] == "&"
 
 
+def reads_only(seg: str) -> bool:
+    """這段的命令字在 READ_ONLY_PIPE，沒有命令替換，重導向只寫到 /dev/null。"""
+    tokens = stripped_tokens(seg)
+    return (bool(tokens) and tokens[0].rsplit("/", 1)[-1] in READ_ONLY_PIPE and WRITE_SUBST not in seg
+            and all(target == "/dev/null" for target in OUTPUT_REDIRECT.findall(seg)))
+
+
+def pipes_into_writer(parts: list[tuple[str, str, str]], k: int) -> bool:
+    """第 k 段之後同一條管線有段不是只讀：commit 從 work tree 收改動時，管線兩邊同時跑，那段可能在憑證掃描之後才改檔。"""
+    j = k
+    while parts[j][2] == "|":
+        j += 1
+        if not reads_only(parts[j][1]):
+            return True
+    return False
+
+
 def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], inner: list[str], here: str | None, track: bool, env: set[str],
                   session: str, seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
     """依序走過各段，回每個 push／commit 段的 (子命令, 子命令字, 別名展開, 目錄, --git-dir, 生效的 git 環境變數,
@@ -805,7 +826,8 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], in
     shell 可能停在之後走過的任何一個目錄。&& 鏈裡照最後一個 cd 算；鏈在 ; 或換行斷掉之後，走過的目錄不只一個就算不準。
     env 是整條指令的 git_env，不空時每一段的目錄都算不出。prints_only 跟 parts 同順序，是這段自己帶的命令替換本體
     都 message_only：本體在 commit 之前跑，不是的話那個 commit 也當成前面有別的段。commit 在 while、until 的條件裡
-    會在迴圈本體之後再跑，後面接 & 時跟後面的段同時跑，兩種也都當成前面有別的段。"""
+    會在迴圈本體之後再跑，後面接 & 時跟後面的段同時跑，兩種也都當成前面有別的段。從 work tree 收改動的 commit 後面接管線、
+管線裡有段不是只讀時也一樣。"""
     found, visited, other = [], None, False
     for k, ((before, seg, after), own_ok) in enumerate(zip(parts, prints_only)):
         if visited is not None and before in STATEMENT_BREAKS:
@@ -820,7 +842,8 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], in
             continue
         for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, tokens, session, seen_aliases):
             after_other = other or (sub == "commit" and (not own_ok or after == "&" or seg.split()[0] in ("while", "until")
-                                                         or (after == "|" and pipes_into_index_writer(parts, k, inner))))
+                                                         or (after == "|" and (pipes_into_index_writer(parts, k, inner)
+                                                                               or (scan and pipes_into_writer(parts, k))))))
             found.append((sub, word, expansion, None if env else target, git_dir, env, scan, work_tree, after_other, seg))
         other = other or not tracked_cd(seg)
     return found

@@ -190,8 +190,8 @@ for c in "git push origin feat && echo GIT_DIR=$MAINR/.git" 'git push origin fea
   expect_allow "$FEATR" "$c"
 done
 # printf -v 把值寫進變數，不是只印字；-v 可以跟名字黏在一起
-for c in "printf -v GIT_DIR %s /.git; git push origin HEAD" "printf -vGIT_DIR %s /.git; git push origin HEAD" \
-  "printf \\-v GIT_DIR %s /.git; git push origin HEAD"; do
+for c in "printf -v GIT_DIR %s $MAINR/.git; git push origin HEAD" "printf -vGIT_DIR %s $MAINR/.git; git push origin HEAD" \
+  "printf \\-v GIT_DIR %s $MAINR/.git; git push origin HEAD"; do
   expect_deny "$FEATR" "$c" "GIT_DIR"
 done
 # commit 管線：段裡任何 git 字的子命令寫 index 才擋，管線以 & 結尾也擋
@@ -205,6 +205,17 @@ expect_allow "$LEAKY" 'git commit -m x | timeout 9 git log -1'
 # 管線走到 && 或 || 就停：後面的段等 commit 跑完才執行
 for c in 'git commit -m x | cat && git add -A' 'git commit -m x | cat || git add -A'; do
   expect_allow "$LEAKY" "$c"
+done
+# commit 收 work tree 時，管線後面只准讀取用的指令，也不准寫檔的重導向
+# 驗收：openspec/changes/guard-push-args-leftovers/specs/guard-git-target-repo/spec.md
+PIPER="$(mk_repo r/pipe)"; git -C "$PIPER" checkout -q -b feat; printf 'hello\n' > "$PIPER/a"; git -C "$PIPER" add a; git -C "$PIPER" commit -q -m a
+for c in 'git commit -am x | cp a b' 'git commit -am x | tee b' 'git commit -a -m x | mv a b' 'git commit --all -m x | tee b' \
+  'git commit -m x -- a | cp a b' 'git commit -am x | tail -3 > a' 'git commit -am x | cat | tee b' 'git commit -am x |& sed -i s/x/y/ a'; do
+  expect_deny "$PIPER" "$c" 'run the earlier part as its own command'
+done
+for c in 'git commit -am x 2>&1 | tail -3' 'git commit -am x | cat' 'git commit -am x | grep -v hint' 'git commit -m x | cp a b' \
+  'git commit -am x | tail -3 >/dev/null' 'git commit -am x | head -1 && cp a b'; do
+  expect_allow "$PIPER" "$c"
 done
 
 # 驗收：openspec/changes/guard-escape-fixes/specs/guard-git-target-repo/spec.md「會執行的字串裡的 push 照 push 判斷」

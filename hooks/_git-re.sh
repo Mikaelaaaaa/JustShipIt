@@ -31,5 +31,8 @@ GIT_CFG_ARG="${GIT_CFG_NAME}([=+[:space:];&|)]|\$)"
 GIT_NV='[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:];&|]*[[:space:]]+'
 # 命令字前的前綴跟 bin/lib/cmdsegments.py 的 strip_prefixes 一致：那邊略過而這裡不認得的前綴，會讓設定注入漏掉
 GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|noglob|nocorrect|-|!)[[:space:]]+|time([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
-GIT_INJECT_ENV="${GIT_CMD_POS}(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
+# 包裝指令跑後面的整條指令，前綴賦值與 env 寫在它們後面也一樣生效；security-guard.sh 的 GIT_FIRST 用同一份
+GIT_WRAP_WORD='(sudo|nohup|exec|nice)'
+GIT_WRAP="${GIT_WRAP_WORD}([[:space:]]+-[^[:space:]]+)*[[:space:]]+"
+GIT_INJECT_ENV="${GIT_CMD_POS}(${GIT_WRAP})*(env([[:space:]]+[^;&|]*)?[[:space:]]+)?(${GIT_NV})*${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
 GIT_INJECT_EXPORT="${GIT_CMD_POS}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${GIT_CFG_ARG}"

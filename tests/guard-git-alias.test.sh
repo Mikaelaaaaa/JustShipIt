@@ -35,6 +35,21 @@ done
 for c in 'FOO+=1 git push origin feat' 'FOO+=1 GIT_CONFIG_COUNTER=1 git push origin feat'; do
   out="$(at "$FEAT" "$c")"; assert_eq "$(decision "$out")" allow "+= 前綴後沒有設定注入要放行（${c}）: $(reason "$out")"
 done
+# 包裝指令後的 GIT_CONFIG_* 也算注入
+# 驗收：openspec/changes/guard-push-args-leftovers/specs/guard-git-alias/spec.md
+for c in 'sudo GIT_CONFIG_COUNT=1 git push origin feat' 'nohup env GIT_CONFIG_COUNT=1 git push origin feat' \
+  'exec env GIT_CONFIG_COUNT=1 git push origin feat' 'sudo -E GIT_CONFIG_COUNT=1 git push origin feat' \
+  'nice env GIT_CONFIG_COUNT=1 git push origin feat' \
+  'nohup GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' \
+  'exec sudo env GIT_CONFIG_COUNT=1 git push origin feat'; do
+  out="$(at "$FEAT" "$c")"; assert_eq "$(decision "$out")" deny "包裝指令後的設定注入要擋（${c}）"
+  reason "$out" | grep -qF 'config injection' || fail "理由要是設定注入那一則（${c}）: $(reason "$out")"
+done
+for c in 'nohup git push origin feat' 'sudo FOO=1 git push origin feat' 'nohup env GIT_CONFIG_COUNTER=1 git push origin feat' \
+  'echo sudo GIT_CONFIG_COUNT=1'; do
+  out="$(at "$FEAT" "$c")"
+  if reason "$out" | grep -qF 'config injection'; then fail "沒有設定注入不算注入（${c}）: $(reason "$out")"; fi
+done
 # 沒有設定注入的 -c、引號裡提到的設定注入照常判斷
 for c in 'git -c user.name=x commit -m y' 'git commit -m "git -c alias.ci=commit ci"' 'echo GIT_CONFIG_COUNT=1' 'git log --grep=alias.ci' \
   'export GIT_CONFIG_COUNT' 'git push origin feat; export GIT_CONFIG_NOSYSTEM' 'git push origin feat; export GIT_CONFIG_COUNTER' \
