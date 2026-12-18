@@ -26,6 +26,14 @@
                             兩個參數的 cd 與 pushd ±N，算不準就印空字串。
                             骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
 
+    cmdsegments.py gitcalls stdin 一條原始指令（不是骨架：自己跑 cmd-skeleton.pl --subshells --shell-only，直譯器的字串要讀原文），
+                            把它讀成每個簡單指令一筆字列（simple_commands），每行印一筆，欄位以 \\x1f 分隔：
+                            call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
+                            unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、引號字串、萬用字元）；
+                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來；
+                            interpreter、直譯器名：python、node、perl、ruby 的 -c／-e 字面字串同時含 git 與 push、commit、add。
+                            cmd-skeleton.pl 失敗時以 1 結束。hooks/security-guard.sh 認 git 子命令只讀它。
+
     cmdsegments.py pushargs [別名展開]
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
                             第二行印 refspec 的個數（remote 之後的非選項參數），第三行起每行一個 refspec；
@@ -239,11 +247,13 @@ def long_value_option(name: str) -> str:
     return hits[0] if len(hits) == 1 else ""
 
 
-def git_words(tokens: list[str], strict: bool = True) -> list[str]:
+def git_words(tokens: list[str], strict: bool = True, unescape: bool = True) -> list[str]:
     """骨架 token 換成 bash 交給程式的字：拿掉重導向（符號後面沒字時連下一個 token），引號外的 \\X 還原成 X。
     跳脫的 \\< \\> 是字面字元，不是重導向。讀不成一個字時 raise ValueError：最後單獨一個反斜線，
     或兩位以上的數字直接接重導向（12>f 在 bash 是 fd、在 zsh 是參數）。
-    strict 為 False 時不報錯：讀不成的字換成 ""，跟骨架收掉的引號字串同一個記號；數字照 bash 當 fd。"""
+    strict 為 False 時不報錯：讀不成的字換成 ""，跟骨架收掉的引號字串同一個記號；數字照 bash 當 fd。
+    unescape 為 False 時跳脫留著：gitdirs 靠目錄裡的反斜線認出讀不出的路徑。"""
+    keep = (lambda w: ESCAPE.sub(r"\1", w)) if unescape else (lambda w: w)
     words, i = [], 0
     while i < len(tokens):
         token = tokens[i]
@@ -255,7 +265,7 @@ def git_words(tokens: list[str], strict: bool = True) -> list[str]:
             raise ValueError("pushargs: 讀不出一個字（跳脫的空白）：%r" % token)
         pos = BEFORE_REDIRECT.match(token).end()
         if pos == len(token):
-            words.append(ESCAPE.sub(r"\1", token))
+            words.append(keep(token))
             i += 1
             continue
         # &>file 的 & 是符號的一部分，它前面不能寫 fd，所以 2&>file 的 2 是參數
@@ -265,7 +275,7 @@ def git_words(tokens: list[str], strict: bool = True) -> list[str]:
         if strict and not both and before.isdigit() and len(before) > 1:
             raise ValueError("pushargs: bash 與 zsh 對重導向前的數字讀法不同：%r" % token)
         if before and (both or not REDIRECT_FD.fullmatch(before)):
-            words.append(ESCAPE.sub(r"\1", before))     # origin>/dev/null：bash 先切出 origin 這個字
+            words.append(keep(before))     # origin>/dev/null：bash 先切出 origin 這個字
         op = REDIRECT_OP.match(token, pos)
         i += 2 if op.end() == len(token) else 1
     return words
@@ -904,7 +914,8 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], gaps: list[list[str]], prin
             if visited is not None:
                 visited.add(here)
             continue
-        for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, tokens, session, seen_aliases):
+        # git 2>/dev/null push：重導向夾在 git 與子命令之間
+        for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, git_words(tokens, False, False), session, seen_aliases):
             after_other = other or (sub == "commit" and (not own_ok or after == "&" or seg.split()[0] in ("while", "until")
                                                          or (after == "|" and pipes_into_index_writer(parts, k, inner))
                                                          or (scan and pipes_into_writer(parts, gaps, k))))
@@ -957,6 +968,160 @@ def git_dirs(skeleton: str, cwd: str | None, session: str, subshell: bool = Fals
     return found
 
 
+SKELETON_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir, "hooks", "cmd-skeleton.pl")
+SHELLS = frozenset(("bash", "sh", "zsh", "dash", "ksh"))
+# 命令字前的包裝指令與它們吃值的選項：選項整個略過，後面才是命令字
+PREFIX_OPTIONS = {
+    "sudo": frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt",
+                       "--close-from", "--chdir", "--chroot", "--command-timeout", "--other-user", "--role", "--type")),
+    "env": frozenset(("-u", "-C", "-P", "-S", "--unset", "--chdir", "--split-string")),
+    "nice": frozenset(("-n", "--adjustment")),
+    "exec": frozenset(("-a",)),
+    **{word: frozenset() for word in ("command", "time", "nohup", "noglob", "nocorrect", "-")},
+}
+# 子命令那個字讀不出：變數、命令替換、骨架收掉的引號字串、萬用字元
+UNREADABLE_SUBCOMMAND = re.compile(r"[$`\"'*?\[]")
+# python／node／perl／ruby 的 -c、-e 後面那個字面字串（單引號或雙引號）
+INTERPRETER_STRING = re.compile(r"""(?<![\w.-])(?:[\w./-]*/)?(python[0-9.]*|node|nodejs|perl|ruby)(?:\s+-[\w-]+)*?\s+(?:-[A-Za-z]*[ce]|--eval)\s*(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
+GIT_IN_STRING = re.compile(r"\bgit\b")
+GIT_WRITE_IN_STRING = re.compile(r"\b(?:push|commit|add)\b")
+HERE_STRING = re.compile(r"\d*<<<")
+# lift_substitutions 換掉的本體在字裡的記號，後面接本體的編號
+LIFTED = "\x02"
+LIFTED_NUMBERED = re.compile("\x02(\\d+)\x03")
+
+
+class SkeletonError(Exception):
+    """cmd-skeleton.pl 失敗。"""
+
+
+def skip_options(words: list[str], valued: frozenset[str]) -> list[str]:
+    """略過開頭的選項，吃值的選項連值一起；短選項群組裡吃值的那個字在群組最後時，下一個字是它的值。"""
+    i = 0
+    while i < len(words) and words[i].startswith("-") and words[i] != "-":
+        word = words[i]
+        i += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            i += "=" not in word and word in valued
+            continue
+        k = next((k for k, ch in enumerate(word[1:], 1) if "-" + ch in valued), None)
+        i += k == len(word) - 1
+    return words[i:]
+
+
+def command_words(words: list[str]) -> list[str]:
+    """去掉命令字前的關鍵字（{、if、then、!…）、NAME=值與包裝指令（連同它們的選項）。"""
+    while words:
+        if words[0] in SHELL_KEYWORDS or ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif words[0] in PREFIX_OPTIONS:
+            words = skip_options(words[1:], PREFIX_OPTIONS[words[0]])
+        else:
+            break
+    return words
+
+
+def expand_braces(word: str) -> list[str]:
+    """照 bash 展開沒加引號的 {a,b} 與 {1..3}、{a..c}；${…}、跳脫的 \\{、沒有逗號也不是範圍的 {x} 不展開。"""
+    at = 0
+    while (start := word.find("{", at)) >= 0:
+        at = start + 1
+        if word[start - 1:start] in ("$", "\\"):
+            continue
+        depth, parts, last = 0, [], start + 1
+        for end in range(start, len(word)):
+            ch = word[end]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif ch == "," and depth == 1:
+                parts.append(word[last:end])
+                last = end + 1
+        else:
+            return [word]
+        if parts:
+            choices = parts + [word[last:end]]
+        else:
+            m = re.fullmatch(r"(-?\d+)\.\.(-?\d+)|([A-Za-z])\.\.([A-Za-z])", word[start + 1:end])
+            if not m:
+                continue
+            lo, hi = (int(m.group(1)), int(m.group(2))) if m.group(1) else (ord(m.group(3)), ord(m.group(4)))
+            if abs(hi - lo) > 1000:
+                continue    # shortcut: 超過 1000 個的範圍不展開，沒有指令會這樣寫檔名，真的遇到再改成照需要展開
+            step = 1 if hi >= lo else -1
+            choices = [str(n) if m.group(1) else chr(n) for n in range(lo, hi + step, step)]
+        return [w for choice in choices for w in expand_braces(word[:start] + choice + word[end + 1:])]
+    return [word]
+
+
+def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
+    """骨架（cmd-skeleton.pl --subshells）裡每個會執行的簡單指令，回 (前面的運算子, 字列, 有沒有 <<<)。
+    字列去掉命令字前的關鍵字與包裝指令、拿掉重導向、展開大括號；$(…)、反引號與 bash -c、eval 的字串各自再讀成簡單指令，
+    在外層的字裡照原文寫回 $(…)（本體數目跟記號對不上時寫成 $(…)）。"""
+    outer, inner = lift_substitutions(skeleton, LIFTED)
+    count = iter(range(len(outer)))
+    numbered = re.sub(LIFTED, lambda _: "%s%d\x03" % (LIFTED, next(count)), outer)
+    exact = outer.count(LIFTED) == len(inner)
+
+    def restore(word: str) -> str:
+        return LIFTED_NUMBERED.sub(lambda m: "$(%s)" % inner[int(m.group(1))] if exact else "$(…)", word)
+
+    rows = []
+    for before, seg, _ in split_with_ops(numbered):
+        tokens = seg.split()
+        words = command_words(git_words(tokens, strict=False))
+        rows.append((before, [restore(w) for word in words for w in expand_braces(word)],
+                     any(HERE_STRING.match(t) for t in tokens)))
+    for body in inner:
+        rows += simple_commands(body)
+    return rows
+
+
+def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bool:
+    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。"""
+    options, i = set(), 1
+    while i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
+        word = words[i]
+        i += 1
+        if word.startswith("--"):
+            i += word in ("--rcfile", "--init-file")
+            continue
+        options.update(word[1:])
+        i += word.endswith("o")
+    if "c" in options:
+        return False
+    return (before == "|" or here_string or "s" in options) and ("s" in options or i >= len(words))
+
+
+def git_calls(command: str) -> list[tuple[str, ...]]:
+    """指令裡每個 git 字與要擋的寫法，見模組說明的 gitcalls。"""
+    # --shell-only: a comment, a python heredoc body or [[ ]] is not a command the shell runs
+    proc = subprocess.run(["perl", SKELETON_SCRIPT, "--subshells", "--shell-only"], input=command, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SkeletonError("cmd-skeleton.pl exited %d: %s" % (proc.returncode, proc.stderr.strip()))
+    rows: list[tuple[str, ...]] = []
+    for m in INTERPRETER_STRING.finditer(command):
+        body = m.group(2) if m.group(2) is not None else m.group(3)
+        if GIT_IN_STRING.search(body) and GIT_WRITE_IN_STRING.search(body):
+            rows.append(("interpreter", m.group(1)))
+    for before, words, here_string in simple_commands(proc.stdout):
+        if words and words[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, words, here_string):
+            rows.append(("stdin-shell", words[0].rsplit("/", 1)[-1]))
+        for i, word in enumerate(words):
+            if word.rsplit("/", 1)[-1] != "git":
+                continue
+            sub, rest = git_subcommand_args(words[i:])
+            if i == 0 and UNREADABLE_SUBCOMMAND.search(sub):
+                rows.append(("unreadable", sub))
+            rows.append(("call", sub, " ".join(rest)))
+    return rows
+
+
 def main(mode: str, text: str, args: list[str]) -> int:
     if mode == "gitdirs":
         if len(args) != 1:
@@ -976,6 +1141,15 @@ def main(mode: str, text: str, args: list[str]) -> int:
                                "1" if scan else "", work_tree or "", "1" if after_other else "",
                                seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
         return 0
+    if mode == "gitcalls" and not args:
+        try:
+            rows = git_calls(text)
+        except SkeletonError as e:
+            print("cmdsegments: %s" % e, file=sys.stderr)
+            return 1
+        for row in rows:
+            print("\x1f".join(field.replace("\x1f", " ").replace("\n", " ") for field in row))
+        return 0
     if args and (mode not in ("pushargs", "pushunlisted") or len(args) > 1):
         print("cmdsegments: %s 不吃參數（pushargs 與 pushunlisted 吃一個別名展開），拿到 %r" % (mode, args), file=sys.stderr)
         return 2
@@ -991,7 +1165,7 @@ def main(mode: str, text: str, args: list[str]) -> int:
     elif mode == "pushunlisted":
         lines = [push_unlisted(text.strip(), args[0] if args else "")]
     else:
-        print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs、pushargs 或 pushunlisted）" % mode, file=sys.stderr)
+        print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs、gitcalls、pushargs 或 pushunlisted）" % mode, file=sys.stderr)
         return 2
     for line in lines:
         print(line)
@@ -1000,6 +1174,6 @@ def main(mode: str, text: str, args: list[str]) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("用法：cmdsegments.py split|writes|segment|pushargs|pushunlisted|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+        print("用法：cmdsegments.py split|writes|segment|pushargs|pushunlisted|gitcalls|gitdirs <cwd>（stdin 一條指令骨架或一段指令；gitcalls 讀原始指令）", file=sys.stderr)
         sys.exit(2)
     sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))

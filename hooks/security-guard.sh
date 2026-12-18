@@ -28,15 +28,32 @@ SHELL_ONLY=""
 if [[ "$SKELETON" == *git* ]]; then
   SHELL_ONLY=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-skeleton.pl" --shell-only) || deny "perl failed, cannot read the command skeleton. Make sure perl works."
 fi
-# Prints where the command has a git command whose subcommand matches. After a blank or ; the whole skeleton counts, so
-# text a python or node body may run stays covered; after ( | & ` or a path only what the shell runs does.
-git_matches() { # <regex of the subcommand and what follows it>
-  grep -oE "(^|[[:space:];]|&&|\|\|)${GIT_PRE}$1" <<< "$SKELETON" || true
-  grep -oE "${GIT_AT}${GIT_PRE}$1" <<< "$SHELL_ONLY" || true
-}
 
 OPSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
+
+# Which git subcommands the command runs, read only from cmdsegments.py gitcalls: a spelling it cannot read is denied
+# rather than taken for no git command. A command with none of these names in it can call no git, shell or interpreter.
+GIT_CALLS=""
+if [[ "$COMMAND" =~ git|sh|python|node|perl|ruby|eval ]]; then
+  # shellcheck source=/dev/null
+  source "$OPSX_ROOT/bin/lib/python.sh"
+  opsx_python_load || deny "cannot read the command: no python to run cmdsegments.py gitcalls, so the git checks cannot run. $OPSX_PY_ERR"
+  GIT_CALLS=$(printf '%s' "$COMMAND" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitcalls) \
+    || deny "cannot read the command: cmd-skeleton.pl or cmdsegments.py gitcalls failed, so the git checks cannot run. Make sure perl and python work."
+fi
+while IFS=$'\x1f' read -r kind name _; do
+  case "$kind" in
+    unreadable) deny "git: cannot read the subcommand $name (a variable, command substitution, quoted text or wildcard), so the push, add and commit checks cannot tell what this git command does. Write the subcommand literally (git push, git add, git commit, git status …) and run that git command on its own." ;;
+    stdin-shell) deny "$name: it reads the commands it runs from a pipe, a <<< string or -s, which the checks cannot read. Write the commands to a file and run the file (download a script to a file before you run it), or run them directly." ;;
+    interpreter) deny "$name: its -c or -e string calls git push, commit or add, which the checks cannot follow, so run the git command directly, as its own command." ;;
+  esac
+done <<< "$GIT_CALLS"
+# "<subcommand> <words after it>" for every git word in the command, one line each
+GIT_SUB_LINES=$(awk -F$'\x1f' '$1 == "call" {print $2 " " $3}' <<< "$GIT_CALLS")
+git_runs() { # <extended regex of the subcommand and the words after it>
+  grep -qE "^($1)( |\$)" <<< "$GIT_SUB_LINES"
+}
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
@@ -220,7 +237,7 @@ deny_background() { # <subcommand> <segment>
 ALIAS_PUSH=0
 ALIAS_COMMIT=0
 ALIAS_COMMIT_TEXT=""
-GIT_SUBS=$(git_matches '[A-Za-z0-9][A-Za-z0-9_.-]*' | awk '{print $NF}')
+GIT_SUBS=$(awk '{print $1}' <<< "$GIT_SUB_LINES" | grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*$' || true)
 if [[ -n "$GIT_SUBS" ]]; then
   BUILTINS=$(git --list-cmds=builtins) || deny "git: git --list-cmds=builtins failed, cannot tell a git alias from a builtin command."
   ALIAS_SUB=""
@@ -241,12 +258,12 @@ if [[ -n "$GIT_SUBS" ]]; then
 fi
 
 # ── Block the other subcommands that push ──
-if [[ -n "$(git_matches "(subtree([[:space:]]+[^[:space:];&|()]+)*[[:space:]]+push|send-pack|http-push)${GIT_SUB_END}")" ]]; then
+if git_runs 'subtree( .*)? push|send-pack|http-push'; then
   deny "git: subtree push, send-pack and http-push send commits without the checks on git push, so they are blocked. Use git push <remote> <branch> instead."
 fi
 
 # ── Block push to main/master ──
-if [[ "$ALIAS_PUSH" == 1 || -n "$(git_matches "push${GIT_SUB_END}")" ]]; then
+if [[ "$ALIAS_PUSH" == 1 ]] || git_runs push; then
   load_git_targets push
   FOUND=0
   UNKNOWN=""
@@ -322,15 +339,13 @@ if [[ "$ALIAS_PUSH" == 1 || -n "$(git_matches "push${GIT_SUB_END}")" ]]; then
 fi
 
 # ── Block git add of .env files ──
-if [[ -n "$(git_matches 'add([[:space:]]|$)')" ]]; then
-  # right before ; & | ) or ` only a file of the add itself counts: (. ./.env; npm test) after it just reads the file
-  if echo "$COMMAND" | grep -E '\.(env|env\.local|env\.docker)([[:space:]]|$)|[[:space:]]add[[:space:]][^;&|()`]*\.(env|env\.local|env\.docker)[;&|)`]' | grep -qv 'example'; then
-    deny "Adding .env files is blocked. Only .env.example files should be committed."
-  fi
+# Only the words git add itself gets count: (. ./.env; npm test) after it just reads the file.
+if awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS" | tr ' ' '\n' | grep -qE '(^|/)\.env(\.local|\.docker)?$'; then
+  deny "Adding .env files is blocked. Only .env.example files should be committed."
 fi
 
 # ── Block commits with AI attribution ──
-if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; then
+if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   # Only the attribution forms count: a trailer line starting with Co-Authored-By / Generated with that names
   # Claude or Anthropic, or --author / --trailer / GIT_AUTHOR_NAME / GIT_COMMITTER_NAME carrying those names.
   # Prose that merely mentions them, and paths like /private/tmp/claude-502/x, are not attribution.
@@ -348,7 +363,7 @@ if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; the
 fi
 
 # ── Credential leak scan on commit ──
-if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; then
+if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   load_git_targets commit
   FOUND=0
   UNKNOWN=""

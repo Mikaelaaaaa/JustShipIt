@@ -3,7 +3,7 @@
 #   單、雙引號字串換成空字串，但不含空白也不含 | & ; < > ( ) 的（"main"、'--force'）去掉引號保留內容，
 #   因為那是被引號包住的參數，不是一段文字；含這些字元的值去掉引號就會被後面的 hook 當成運算子或重導向；
 #   heredoc 本體移除，但餵給直譯器（bash、sh、psql、ssh 等）的本體會被執行，整段保留；沒加引號的 delimiter 其本體內的 $(…) 也會執行，一併保留；
-#   例外（字串裡的內容真的會執行，遞迴處理）：bash|sh|zsh|dash|ksh（可帶任意旗標）-c <字串>、eval <字串>、env -S <字串>、雙引號內的 $(…) 與反引號；
+#   例外（字串裡的內容真的會執行，遞迴處理）：bash|sh|zsh|dash|ksh（可帶任意旗標）-c [旗標] <字串>、eval [--] <字串>、env -S <字串>、雙引號內的 $(…) 與反引號；
 #   這三種命令後面的字串不加引號、空白用反斜線跳脫（bash -c git\ push）時也一樣；
 #   $'…' 原樣保留。
 #   遞迴超過 MAX_DEPTH 層就把該段原樣留下：寧可誤擋，不放行。
@@ -19,8 +19,11 @@ my $SQ = "'";
 # eval and env -S run their string joined with the words after it. Before -S, env takes only its own options and NAME=value
 # words, so the -S of env A=1 git log -S is not env's.
 my $ENV_VALUE = qr/(?:'[^']*'|\$\([^()]*\)|[^\s'])++/;
-my $JOINS_WORDS = qr/(?:\beval\s+|(?<![\w.-])env(?:[ \t]+(?:-[uPC][ \t]+|(?!-\w*S|--split-string)-|[A-Za-z_]\w*\+?=)$ENV_VALUE?)*+[ \t]+(?:-\w*S|--split-string)[ \t=]*)$/;
-my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+-\S+)*?\s+-\w*c\w*\s+$|$JOINS_WORDS)/;
+my $JOINS_WORDS = qr/(?:\beval(?:\s+--)?\s+|(?<![\w.-])env(?:[ \t]+(?:-[uPC][ \t]+|(?!-\w*S|--split-string)-|[A-Za-z_]\w*\+?=)$ENV_VALUE?)*+[ \t]+(?:-\w*S|--split-string)[ \t=]*)$/;
+# A shell option before or after -c; a group that ends in o takes the next word (-euo pipefail). The string is the first
+# word after -c that is no option.
+my $SHELL_OPT = qr/(?:[-+]\w*o\s+\w+|[-+]\S+)/;
+my $RUNS_STRING = qr/(?:\b(?:bash|sh|zsh|dash|ksh)(?:\s+$SHELL_OPT)*?\s+-\w*c\w*(?:\s+$SHELL_OPT)*\s+$|$JOINS_WORDS)/;
 # The word being built is a directory the commit gate reads (after cd, chdir or pushd, or the value of git -C, --git-dir,
 # --work-tree): there \<letter> keeps its backslash so the gate can tell the path is not literal.
 my $DIR_ARG = qr/(?:(?<![^\s;&|(!{])(?:cd|chdir|pushd)(?:\s+-[PLeqs@]+)*(?:\s+--)?|(?<!\S)(?:-C|--git-dir|--work-tree))\s+[^\s;&|()]*\z|(?<!\S)--(?:git-dir|work-tree)=[^\s;&|()]*\z/;
