@@ -143,6 +143,57 @@ def dep_state(top: str, prs: list, name: str) -> str:
     return "open"
 
 
+MR_URL = re.compile(r"https?://[^ )]+")
+
+
+def mr_opened(top: str, prs: list, name: str) -> bool:
+    """依賴卡的 report.md `## MR` 段（到下一個 `## ` 標題為止）底下有網址，規則同 mr-update.sh 的 mr_update_url。
+    不問 forge：MR 關掉不做時這裡看不出來，要人處理。卡目錄照 card_of 找，PR 不在 workplan 時用名字本身。"""
+    name = followed(top, name)
+    pr = find_pr(prs, name)
+    card = name
+    if pr is not None:
+        names = [c.get("name") for c in pr.get("changes") or []]
+        todo = [c.get("name") for c in pr.get("changes") or [] if c.get("status") != "done"]
+        card = card_of(top, pr, todo or names or [pr["name"]])
+    try:
+        with open(os.path.join(top, "openspec", "changes", card, "report.md"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return False
+    inside = False
+    for line in lines:
+        if inside and line.startswith("## "):
+            return False
+        if inside and MR_URL.search(line):
+            return True
+        if re.fullmatch(r"## MR\s*", line):
+            inside = True
+    return False
+
+
+def dep_status(top: str, prs: list, name: str) -> str:
+    """opsx deps 印的狀態：dep_state 是 open 而依賴的 MR 已開時回 mr-open，其餘同 dep_state。"""
+    state = dep_state(top, prs, name)
+    return "mr-open" if state == "open" and mr_opened(top, prs, name) else state
+
+
+def dep_met(top: str, prs: list, name: str) -> bool:
+    """派工用的「滿足」：合了、歸檔了，或 MR 已開。判斷合進 main 了沒的地方（waits-on、依賴分支清單、成環）照舊用 dep_state。"""
+    return dep_status(top, prs, name) != "open"
+
+
+def unmerged_deps(top: str, slug: str) -> list:
+    """卡的 workplan 依賴裡還沒合進 main 的（dep_state 是 open；MR 已開的也算）。mergeready 的「依賴 <名> 還沒合」用：
+    疊在別張 MR 上的卡，依賴合進 main 之前不能合。沒有 workplan.yaml 或卡不在 workplan 就是沒有。"""
+    wp_path = os.path.join(top, "openspec", "workplan.yaml")
+    if not os.path.exists(wp_path):
+        return []
+    features = load_workplan(wp_path).get("features") or []
+    prs = [pr for f in features for pr in f.get("prs") or []]
+    return [d for d in card_deps(prs, features, slug) if dep_state(top, prs, d) == "open"]
+
+
 def card_deps(prs: list, features: list, slug: str) -> list:
     """卡的 workplan 依賴：所屬 PR 的 depends-on，接著是所屬 feature 的 depends-on 裡 PR 沒列的，照寫的順序、不重複。
     卡不在 workplan 就是沒有依賴。coordinate 判斷可不可派與 opsx deps 用同一份。"""
@@ -424,7 +475,7 @@ def _by_level(top: str, rows: list) -> list:
 
 def feature_plan(top: str, feature: str) -> list:
     """opsx dispatch --feature：feature 底下現在能開工的主 change，(卡名, branch, kind) 依 workplan 順序。
-    能開工 = PR 沒合、depends-on 都合了或已歸檔（dep_state 不是 open）、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
+    能開工 = PR 沒合、depends-on 都滿足（dep_met：合了、歸檔了或 MR 已開）、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
     沒有這個 feature 或一個都不能開工就 exit。"""
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     features = load_workplan(wp_path).get("features") if os.path.exists(wp_path) else []
@@ -438,7 +489,7 @@ def feature_plan(top: str, feature: str) -> list:
     prs = [pr for f in features for pr in f.get("prs") or []]
     out = []
     for pr in hit[0].get("prs") or []:
-        if pr.get("status") == "merged" or any(dep_state(top, prs, d) == "open" for d in pr.get("depends-on") or []):
+        if pr.get("status") == "merged" or not all(dep_met(top, prs, d) for d in pr.get("depends-on") or []):
             continue
         todo = [c.get("name") for c in pr.get("changes") or [] if c.get("status") != "done"]
         if not todo:
@@ -613,18 +664,20 @@ if __name__ == "__main__":
         if cycle:
             sys.exit("deps: 依賴成環：" + " → ".join(cycle))
         for d in card_deps(prs, features, sys.argv[3]):
-            print("%s\t%s" % (d, dep_state(sys.argv[2], prs, d)))
-    elif len(sys.argv) == 4 and sys.argv[1] == "open-dep-branches":
+            print("%s\t%s" % (d, dep_status(sys.argv[2], prs, d)))
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == "open-dep-branches":
+        # 第 4 個參數是錯誤訊息的指令名：map-range 與 opsx deps --branches 共用這份清單
+        who = sys.argv[4] if len(sys.argv) == 5 else "map-range"
         wp_path = os.path.join(sys.argv[2], "openspec", "workplan.yaml")
         features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
         prs = [pr for f in features for pr in f.get("prs") or []]
         cycle = dep_cycle(sys.argv[2], prs, features, sys.argv[3])
         if cycle:
-            sys.exit("map-range: 依賴成環：" + " → ".join(cycle))
+            sys.exit("%s: 依賴成環：%s" % (who, " → ".join(cycle)))
         try:
             print("\n".join(open_dep_branches(sys.argv[2], prs, features, sys.argv[3])))
         except ValueError as e:
-            sys.exit("map-range: %s" % e)
+            sys.exit("%s: %s" % (who, e))
     elif len(sys.argv) == 4 and sys.argv[1] == "feature":
         for row in feature_plan(sys.argv[2], sys.argv[3]):
             print("\t".join(row))

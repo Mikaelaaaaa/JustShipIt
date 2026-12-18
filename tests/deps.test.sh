@@ -64,6 +64,59 @@ arch${T}archived
 pre${T}open
 open-dep${T}open" "merged / archived / 只有前綴相同的歸檔不算 / feature 的依賴"
 
+# MR 已開（report.md 的 ## MR 段底下有網址）印 mr-open；只有標題、或網址在別段都還是 open
+mkdir -p "$R/openspec/changes/mrup" "$R/openspec/changes/mrbare" "$R/openspec/changes/mrelse" "$R/openspec/changes/down"
+printf '# r\n\n## MR\n\n- https://gitlab.example.com/a/b/-/merge_requests/7\n' > "$R/openspec/changes/mrup/report.md"
+printf '# r\n\n## MR\n\n（還沒開）\n\n## Consider\n- 見 https://gitlab.example.com/a/b/-/merge_requests/8\n' > "$R/openspec/changes/mrbare/report.md"
+printf '# r\n\n## Consider\n- 見 https://gitlab.example.com/a/b/-/merge_requests/9\n' > "$R/openspec/changes/mrelse/report.md"
+cat >> "$R/openspec/workplan.yaml" <<'EOF'
+  - name: mrs
+    prs:
+      - name: mrup
+        branch: feat/mrup/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: mrup
+            status: done
+      - name: mrbare
+        branch: feat/mrbare/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: mrbare
+            status: done
+      - name: mrelse
+        branch: feat/mrelse/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: mrelse
+            status: done
+      - name: down
+        branch: feat/down/m
+        status: pending
+        depends-on: [done, arch, mrup, mrbare, mrelse, open-dep]
+        changes:
+          - name: down
+            status: pending
+EOF
+out="$(opsx deps down --repo "$R" 2>&1)"; assert_eq "$?" 0 "deps down: $out"
+assert_eq "$out" "done${T}merged
+arch${T}archived
+mrup${T}mr-open
+mrbare${T}open
+mrelse${T}open
+open-dep${T}open" "merged / archived / mr-open / 只有 ## MR 標題 / 網址在別段 / 沒有 report.md"
+# --branches：apply 疊分支用的清單，跟 map-range 同一份（遞移、還沒合進 main 的依賴的 branch，照走到的順序）
+out="$(opsx deps down --branches --repo "$R" 2>&1)"; assert_eq "$?" 0 "deps down --branches: $out"
+assert_eq "$out" "feat/mrup/m
+feat/mrbare/m
+feat/mrelse/m
+feat/open-dep/m" "--branches 印還沒合的依賴分支"
+out="$(opsx deps solo --branches --repo "$R" 2>&1)"; assert_eq "$?" 0 "deps solo --branches: $out"
+assert_eq "$out" "" "沒有依賴時 --branches 不印"
+
 # 沒有依賴：什麼都不印，退出 0
 out="$(opsx deps solo --repo "$R" 2>&1)"; assert_eq "$?" 0 "deps solo: $out"
 assert_eq "$out" "" "沒有依賴不印"
@@ -154,6 +207,12 @@ cycle_case() {  # <卡> <預期環>
   assert_eq "$(cat "$FX/cyc.out")" "" "成環時 stdout 要空（$1）"
 }
 cycle_case a "a → b → a"
+# MR 開了不算合進 main：環照樣報
+mkdir -p "$C/openspec/changes/b"; printf '## MR\n- https://gitlab.example.com/a/b/-/merge_requests/1\n' > "$C/openspec/changes/b/report.md"
+cycle_case a "a → b → a"
+# --branches 遇到環一樣退出非 0、stdout 空
+opsx deps a --branches --repo "$C" >"$FX/cyc.out" 2>/dev/null && fail "--branches 成環要退出非 0"
+assert_eq "$(cat "$FX/cyc.out")" "" "--branches 成環時 stdout 要空"
 cycle_case t1 "t1 → t2 → t3 → t1"
 cycle_case s "s → s"
 cycle_case fa "fa → fb → fa"

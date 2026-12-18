@@ -1709,7 +1709,7 @@ class Round:
             if cycle:
                 self.log("?? %s 依賴成環：%s，改 workplan" % (key, " → ".join(cycle)))
                 continue
-            missing = deps_unmerged(top, c["slug"], self.workplan(top), features)
+            missing = deps_unmet(top, c["slug"], self.workplan(top), features)
             if missing:
                 self.log("⏳ %s 等 %s merged 才派" % (key, "、".join(missing)))
                 continue
@@ -1835,7 +1835,7 @@ class Round:
             return False
         if "error" in self.level(top, c["slug"]):
             return False
-        return not deps_unmerged(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
+        return not deps_unmet(top, c["slug"], self.workplan(top), read_features(os.path.join(top, "openspec", "workplan.yaml")))
 
     def filling(self, c):
         """補出去還沒做完 propose 的卡：條目活著、派工指示有補卡記號、還沒有 tasks.md。它 propose 完就回待指派，先算進存量。"""
@@ -1942,7 +1942,7 @@ class Round:
                 name = f.get("name")
                 if all(p.get("status") == "merged" for p in f.get("prs") or []):
                     continue
-                missing = [d for d in f.get("depends-on") or [] if chain.dep_state(top, prs, d) == "open"]
+                missing = [d for d in f.get("depends-on") or [] if not chain.dep_met(top, prs, d)]
                 if missing:
                     self.log("⏳ %s 的 feature %s 等 %s merged 才開 session" % (repo, name, "、".join(missing)))
                     continue
@@ -2367,10 +2367,10 @@ def session_features(top, repo, features, levels, dispatch):
     return [f for f in features if chain.session_managed(top, f, levels, chain.session_live(dispatch, repo, f.get("name")))]
 
 
-def deps_unmerged(top, slug, prs, features):
-    """卡的 workplan 依賴（chain.card_deps：所屬 PR 的 depends-on 加上所屬 feature 的 depends-on）裡還沒合的：
-    workplan 不是 merged、也沒有歸檔（chain.dep_state 是 open）。"""
-    return [d for d in chain.card_deps(prs, features, slug) if chain.dep_state(top, prs, d) == "open"]
+def deps_unmet(top, slug, prs, features):
+    """卡的 workplan 依賴（chain.card_deps：所屬 PR 的 depends-on 加上所屬 feature 的 depends-on）裡還沒滿足的：
+    沒合、沒歸檔、MR 也還沒開（chain.dep_met）。MR 開了就能開工，apply 開工時疊上依賴分支。"""
+    return [d for d in chain.card_deps(prs, features, slug) if not chain.dep_met(top, prs, d)]
 
 
 def waiting_on(prs, slug):

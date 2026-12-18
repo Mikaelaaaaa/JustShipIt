@@ -49,14 +49,17 @@ Do this on the card's branch before writing any test or code for it, and before 
 - It prints lines: write a `type: decision` gate in gates.md with the output pasted in, asking whether to carry on as planned or stop and narrow the scope. Recommend carrying on when the only shared file is one that many changes touch (a `SKILL.md`, say) and the commit subjects are about something else; recommend narrowing when a commit's subject describes this card's problem. Keep working on what does not depend on the answer.
 - It exits non-zero: stdout is empty then too, so this is not "nothing overlaps". Write a `type: decision` gate with its stderr pasted in, asking whether to carry on without the check or stop until it runs.
 
-### 2b. Merge main when every dependency is in
+### 2b. Bring in the dependencies' code
 
-Do this on the card's branch before writing any test or code for it. Run `opsx deps <name> --repo <主 checkout absolute path>`: it prints one line `<dependency>\t<merged|archived|open>` for each workplan dependency of the card (its PR's `depends-on` plus its feature's `depends-on`), with the same check `opsx coordinate` uses before it dispatches the card. The branch may have been cut when the card was proposed, before its dependencies merged, so without this step the card starts without their code.
+Do this on the card's branch before writing any test or code for it. Run `opsx deps <name> --repo <主 checkout absolute path>`: it prints one line `<dependency>\t<merged|archived|mr-open|open>` for each workplan dependency of the card (its PR's `depends-on` plus its feature's `depends-on`), with the same check `opsx coordinate` uses before it dispatches the card. `mr-open` means the dependency's MR is open (its report.md `## MR` has a URL) but not merged yet. The branch may have been cut when the card was proposed, before its dependencies merged, so without this step the card starts without their code. The remote below is the one the `pr` skill's step 1 picks.
 
 - It exits non-zero (a dependency cycle, for one): stdout is empty then too, so this is not "no dependencies". Write a `type: decision` gate with its stderr pasted in, then stop; do not start the card.
 - It exits 0 and prints nothing (the card has no depends-on): skip this step.
-- Any line is `open`: a dependency is not in main yet; do not merge, step 2's rule applies.
-- At least one line and none is `open`: run `git fetch <primary remote> main`, then `git merge <primary remote>/main`, with the remote picked by the `pr` skill's step 1. Merge only: the branch is never rebased and never force-pushed.
+- Any line is `open`: a dependency has neither merged nor opened its MR; do not merge, step 2's rule applies.
+- Any line is `mr-open` (and none is `open`): this card stacks on branches not yet in main. Run `opsx deps <name> --branches --repo <主 checkout absolute path>`; it prints, one per line and in order, every dependency branch not yet in main, the indirect ones included (the same list `opsx map-range` leaves out of the logic map). For each `<branch>` in that order, run `git fetch <primary remote> +refs/heads/<branch>:refs/remotes/<primary remote>/<branch>`, then `git merge <primary remote>/<branch>`; do not merge main. Do this once, here: the dependency branches are not merged again later in this card.
+- A fetch of a dependency branch fails, or `--branches` exits non-zero: write a `type: decision` gate with its stderr pasted in, then stop; do not fall back to merging main and carrying on, since the card would start without the code it depends on.
+- At least one line and every line is `merged` or `archived`: run `git fetch <primary remote> main`, then `git merge <primary remote>/main`.
+- Every merge here is a merge only: the branch is never rebased and never force-pushed.
 - The merge stops on conflicts: note every conflicting file (`git diff --name-only --diff-filter=U`), run `git merge --abort`, write a `type: decision` gate in gates.md that lists each conflicting file, then stop. Do not edit the conflicts and carry on.
 
 ### 3. Load the playbook for the kind

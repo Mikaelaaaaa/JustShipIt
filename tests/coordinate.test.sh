@@ -1011,6 +1011,13 @@ cards "$W1"
 round || fail "waits-on 未合 rc: $(cat "$FX/out")"
 assert_grep "^opsx stop p1 --repo $R --by coordinate\$" "$OPSX_FAKE_LOG"; assert_eq "$(count '^opsx answer')" 0 "未合不答"
 [ -n "$(memo_get _parked demo/p1)" ] || fail "未合要記 parked：$(cat "$MEMO")"
+# a 的 MR 開了也不算合進 main（deps-met-by-open-mr）：waits-on 照舊等
+rm -f "$MEMO"; NEW_A=; [ -d "$R/openspec/changes/a" ] || NEW_A=1
+mkdir -p "$R/openspec/changes/a"; printf '## MR\n- https://gitlab.example.com/a/b/-/merge_requests/3\n' > "$R/openspec/changes/a/report.md"
+cards "$W1"
+round || fail "waits-on MR 已開 rc: $(cat "$FX/out")"
+assert_grep "^opsx stop p1 --repo $R --by coordinate\$" "$OPSX_FAKE_LOG"; assert_eq "$(count '^opsx answer')" 0 "MR 已開也不答"
+rm -f "$R/openspec/changes/a/report.md"; [ -z "$NEW_A" ] || rmdir "$R/openspec/changes/a"
 cp "$FX/workplan.waits" "$R/openspec/workplan.yaml"; rm -f "$MEMO"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
 
 # --- 等別張卡：停下並記 parked ---
@@ -1404,7 +1411,25 @@ assert_eq "$(count '^opsx dispatch')" 0 "只有 dep-a-v2 歸檔不算 dep-a 合�
 mkdir -p "$ARCH/2026-11-29-dep-a"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch dep-b ')" 1 "dep-a 已歸檔，dep-b 照派：$(cat "$OPSX_FAKE_LOG")"
-rm -rf "$ARCH/2026-11-29-dep-a" "$ARCH/2026-11-29-dep-a-v2" "$R/openspec/changes/dep-b"; rm -f "$MEMO"
+rm -rf "$ARCH/2026-11-29-dep-a" "$ARCH/2026-11-29-dep-a-v2"; rm -f "$MEMO"
+# 依賴的 MR 開了也算滿足（deps-met-by-open-mr）：只看 dep-a 的 report.md `## MR` 段有沒有網址，workplan 照舊 pending
+mr_row() { # <report.md 內容，空字串是沒有 report.md> <派出 dep-b 幾張> <說明>
+  mkdir -p "$R/openspec/changes/dep-a"; rm -f "$R/openspec/changes/dep-a/report.md" "$MEMO"
+  [ -z "$1" ] || printf '%b' "$1" > "$R/openspec/changes/dep-a/report.md"
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch dep-b ')" "$2" "$3：$(cat "$OPSX_FAKE_LOG")"
+  [ "$2" = 1 ] || grep -q 'dep-b 等 dep-a merged' "$LOG" || fail "$3 要記等 dep-a merged：$(cat "$LOG")"
+}
+mr_row '# r\n\n## MR\n\n- https://gitlab.example.com/a/b/-/merge_requests/7\n' 1 "dep-a 的 MR 開了，dep-b 照派"
+mr_row '' 0 "dep-a 沒有 report.md 不派"
+mr_row '# r\n\n## MR\n\n（還沒開）\n' 0 "只有 ## MR 標題、底下沒有網址不派"
+mr_row '# r\n\n## Consider\n- 見 https://gitlab.example.com/a/b/-/merge_requests/9\n' 0 "網址在別段、沒有 ## MR 段不派"
+# 被捨棄的歸檔不算滿足
+rm -rf "$R/openspec/changes/dep-a"; mkdir -p "$ARCH/2026-11-29-dep-a"; printf 'schema: opsx\noutcome: declined\n' > "$ARCH/2026-11-29-dep-a/.openspec.yaml"
+rm -f "$MEMO"; round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch dep-b ')" 0 "dep-a 被捨棄不派：$(cat "$OPSX_FAKE_LOG")"
+grep -q 'dep-b 等 dep-a merged' "$LOG" || fail "被捨棄要記等 dep-a merged：$(cat "$LOG")"
+rm -rf "$ARCH/2026-11-29-dep-a" "$R/openspec/changes/dep-a" "$R/openspec/changes/dep-b"; rm -f "$MEMO"
 cat "$WP1" > "$R/openspec/workplan.yaml"
 
 # P1 依 milestone 順序：card-b 在 1.1、card-a 在 1.0，沒設 current_milestone 兩張都是 P1

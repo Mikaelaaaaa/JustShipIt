@@ -257,6 +257,22 @@ has 'It exits non-zero (a dependency cycle, for one): stdout is empty then too, 
 nz="$(grep -nF 'It exits non-zero (a dependency cycle' "$MM" | head -1 | cut -d: -f1)"
 e0="$(grep -nF 'exits 0 and prints nothing' "$MM" | head -1 | cut -d: -f1)"
 [ -n "$nz" ] && [ -n "$e0" ] && [ "$nz" -lt "$e0" ] || fail "step 2b 的非 0 規則要排在 exits 0 and prints nothing 前面"
+# deps-met-by-open-mr：有 mr-open 時疊依賴分支（opsx deps --branches 的清單），不 merge main；fetch 失敗開 decision gate 停
+MO="$(grep -F 'Any line is `mr-open`' "$MM")"
+[ -n "$MO" ] || fail "2b 要有 mr-open 那一條：$(cat "$MM")"
+for k in 'opsx deps <name> --branches --repo' 'git fetch <primary remote>' 'git merge <primary remote>/<branch>' 'do not merge main'; do
+  printf '%s\n' "$MO" | grep -qF -- "$k" || fail "mr-open 那一條要有「$k」：$MO"
+done
+FF="$(grep -F 'A fetch of a dependency branch fails' "$MM")"
+[ -n "$FF" ] || fail "2b 要寫 fetch 依賴分支失敗的處理：$(cat "$MM")"
+for k in 'type: decision' 'stderr' 'then stop' 'do not fall back to merging main'; do
+  printf '%s\n' "$FF" | grep -qF -- "$k" || fail "fetch 失敗那一條要有「$k」：$FF"
+done
+# 有一行 open 照舊不開工；mr-open 的規則排在 open 之後、merge main 那條之前
+op="$(grep -nF 'Any line is `open`' "$MM" | head -1 | cut -d: -f1)"
+mo="$(grep -nF 'Any line is `mr-open`' "$MM" | head -1 | cut -d: -f1)"
+mm="$(grep -nF 'every line is `merged` or `archived`' "$MM" | head -1 | cut -d: -f1)"
+[ -n "$op" ] && [ -n "$mo" ] && [ -n "$mm" ] && [ "$op" -lt "$mo" ] && [ "$mo" -lt "$mm" ] || fail "2b 的順序要是 open → mr-open → 全部合了：$(cat "$MM")"
 
 # --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：apply 開工第一步跑 opsx overlap ---
 OV="$FX/overlap"

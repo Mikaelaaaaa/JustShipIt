@@ -31,7 +31,7 @@ n=$(grep -cF 'D-id <Dn|none>' "$STEP5"); [ "$n" -ge 4 ] || fail "D-id slot in al
 # --- 2.1 範圍：因果判準，退回看 diff 行；task 已勾但沒實作屬範圍內 ---
 assert_fixed 'cannot happen on main' "$STEP3"
 assert_fixed 'a caller this change broke' "$STEP3"
-assert_fixed 'git diff -U0 <remote>/main...HEAD' "$STEP3"
+assert_fixed 'git diff -U0 <range>' "$STEP3"
 assert_fixed 'happens on main too' "$STEP3"
 assert_not_fixed 'always Consider, never Act on' "$STEP3"
 assert_fixed 'BUG = task checked and the diff has no code for it' "$STEP2"
@@ -203,7 +203,11 @@ CONT="$OPSX_ROOT/references/continue.md"
 STEP1="$FX/step1"; section "Step 1:" > "$STEP1"; [ -s "$STEP1" ] || fail "section missing: Step 1"
 # Scenario：本地 main 舊了；寫死 main 的舊指令
 assert_fixed 'git fetch <remote> main' "$STEP1"
-for k in 'git diff <remote>/main...HEAD' 'git diff --name-only <remote>/main...HEAD' 'git log --oneline <remote>/main...HEAD'; do assert_fixed "$k" "$STEP1"; done
+# deps-met-by-open-mr：reviewer 的 diff、檔案、commit 清單與範圍內判定用 opsx map-range 的範圍，跟邏輯表同一個；不再寫死 main...HEAD
+assert_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
+for k in 'git diff <range>' 'git diff --name-only <range>' 'git log --oneline <range>'; do assert_fixed "$k" "$STEP1"; done
+assert_fixed '產表失敗' "$STEP1"
+for f in "$STEP1" "$STEP3"; do grep -qF 'main...HEAD' "$f" && fail "reviewer diff 與範圍判定段不能寫死 main...HEAD：$(grep -F 'main...HEAD' "$f")"; done
 assert_fixed 'git diff --name-only <remote>/main...HEAD' "$CONT"
 for f in "$SK" "$CONT"; do
   for k in 'git diff main...HEAD' 'git diff --name-only main...HEAD' 'git log --oneline main...HEAD' 'git diff -U0 main...HEAD'; do assert_not_fixed "$k" "$f"; done
