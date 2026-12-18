@@ -390,7 +390,7 @@ def fold_card(top: str, src: str, into: str, dry: bool = False) -> list:
         if not dry:
             safefile.write_atomic(path, new)
         have = {into, src, *chain.card_deps(now, got, into)}
-        return [d for d in chain.card_deps(prs, features, src) if d not in have and chain.dep_state(top, prs, d) == "open"]
+        return [d for d in chain.card_deps(prs, features, src) if d not in have and not chain.dep_met(top, prs, d)]
 
 
 def placement(features: list, level: str, parent: str, orphan_milestone):

@@ -248,3 +248,13 @@ assert_fixed 'Then, only when the first line under `## MR` is an open MR, run st
 assert_fixed 'and list the type errors main also has in the reply' "$FX/b5"
 assert_fixed 'Without CI, a full-suite file that is red on `<remote>/main` too and that this branch did not change does not block the push: open a card for it, or reuse one, the way step 6b does. A red file this branch changed, or one that does not exist on `<remote>/main`, is always this card'"'"'s failure.' "$FX/b5"
 assert_fixed 'without CI, no test command found the way apply finds it' "$FX/b5"
+
+# --- deps-met-by-open-mr：疊在別張還沒合的 MR 上時不設 auto-merge ---
+AM="$FX/step8c"; awk '/^8c\. /{on=1} /^(9|8d)\. /{on=0} on' "$SK" > "$AM"; [ -s "$AM" ] || fail "skills/babysit/SKILL.md 沒有 8c"
+assert_fixed 'opsx deps <slug> --repo <main checkout>' "$AM"
+assert_fixed 'any line is not `merged` or `archived`' "$AM"
+assert_fixed 'auto-merge: no（依賴還沒合）' "$AM"
+# 這一條排在 GitLab 讀 pipeline、可能寫 gate 的那幾條之前
+dl="$(grep -nF 'any line is not `merged` or `archived`' "$AM" | head -1 | cut -d: -f1)"
+gl="$(grep -nF 'GitLab: read `merge_when_pipeline_succeeds`' "$AM" | head -1 | cut -d: -f1)"
+[ -n "$dl" ] && [ -n "$gl" ] && [ "$dl" -lt "$gl" ] || fail "依賴那條要在 GitLab 讀 pipeline 之前：$(cat "$AM")"

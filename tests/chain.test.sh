@@ -158,7 +158,7 @@ features:
 EOF
 for s in c1 c2; do mkdir -p "$R2/openspec/changes/$s"; printf -- '- [ ] 1.1 x\n' > "$R2/openspec/changes/$s/tasks.md"; done
 printf 'schema: opsx\nkind: bug-fix\n' > "$R2/openspec/changes/c1/.openspec.yaml"; printf 'schema: opsx\nkind: dev\n' > "$R2/openspec/changes/c2/.openspec.yaml"
-fanout_entry() { printf '{"fan/p":{"mode":"%s","pane":"w5:pQ","tab":"w5:tJ","workspace":"opsx","workspace_id":"w5","agent":"claude","model":"claude-opus-5-5","kind":"dev","grants":[],"worktree":"%s","branch":"feat/p/mikaela","started_at":"2026-11-06T13:00:00+08:00","drive_pid":null}}' "$1" "$R2" > "$OPSX_STATE_DIR/dispatch.json"; }
+fanout_entry() { printf '{"fan/p":{"mode":"%s","pane":"w5:pQ","tab":"w5:tJ","workspace":"opsx","workspace_id":"w5","agent":"claude","account":"acct-a","model":"claude-opus-5-5","kind":"dev","grants":[],"worktree":"%s","branch":"feat/p/mikaela","started_at":"2026-11-06T13:00:00+08:00","drive_pid":null}}' "$1" "$R2" > "$OPSX_STATE_DIR/dispatch.json"; }
 fanout_entry autopilot; : > "$OPSX_FAKE_LOG"; cd "$R2"
 out="$(opsx chain p 2>&1)"; assert_eq "$?" 0 "fan-out: $out"
 echo "$out" | grep -q 'c1' && echo "$out" | grep -q 'c2' || fail "stdout 要列出 c1、c2: $out"
@@ -172,6 +172,7 @@ for s in c1 c2; do
 done
 assert_eq "$(jq -r '."fan/c1" | [.branch, .kind, .model] | join(" ")' "$J")" "feat/c1/mikaela bug-fix claude-sonnet-5-5" "c1 的 branch / kind / 照 kind 的 model"
 assert_eq "$(jq -r '."fan/c2" | [.branch, .kind, .model] | join(" ")' "$J")" "feat/c2/mikaela dev claude-opus-5-5"
+assert_eq "$(jq -r '[."fan/c1".account, ."fan/c2".account] | join(" ")' "$J")" "acct-a acct-a" "代管子卡繼承父卡的 account，relaunch 才接得回"
 assert_eq "$(jq -r '."fan/p".handed_to | join(",")' "$J")" "c1,c2" "父卡要記交接給誰"
 jq -e '."fan/p".handed_at | startswith("20")' "$J" >/dev/null || fail "父卡要有 handed_at"
 cp "$J" "$FX/disp.before"; out="$(opsx chain p 2>&1)"; assert_eq "$?" 0; cmp -s "$J" "$FX/disp.before" || fail "已交接再跑不該動 dispatch.json"
@@ -229,7 +230,7 @@ features:
           - name: c
             status: pending
 EOF
-solo_entry() { printf '{"solo/p":{"mode":"%s","pane":"w5:pQ","tab":"w5:tJ","workspace":"opsx","workspace_id":"w5","agent":"claude","model":"claude-opus-5-5","kind":"dev","grants":[],"worktree":"%s","branch":"feat/p/mikaela","started_at":"2026-11-06T13:00:00+08:00","drive_pid":null}}' "$1" "$R3" > "$OPSX_STATE_DIR/dispatch.json"; }
+solo_entry() { printf '{"solo/p":{"mode":"%s","pane":"w5:pQ","tab":"w5:tJ","workspace":"opsx","workspace_id":"w5","agent":"claude","account":"acct-a","model":"claude-opus-5-5","kind":"dev","grants":[],"worktree":"%s","branch":"feat/p/mikaela","started_at":"2026-11-06T13:00:00+08:00","drive_pid":null}}' "$1" "$R3" > "$OPSX_STATE_DIR/dispatch.json"; }
 Q="$OPSX_STATE_DIR/herdr-queue/solo-c.tsv"
 cd "$R3"
 
@@ -287,14 +288,17 @@ assert_eq "$(cat "$Q")" "$(printf 'rename\tp\tc\nprompt\tc\t/opsx-workflow:apply
 J="$OPSX_STATE_DIR/dispatch.json"
 assert_eq "$(jq -r '."solo/c" | [.pane, .tab, .herdr_name, .mode, .agent, .kind, .branch, (.via // "none")] | join(" ")' "$J")" "w5:pQ w5:tJ c autopilot claude dev feat/c/mikaela none"
 assert_eq "$(jq -r '."solo/c".worktree' "$J")" "$R3"
+assert_eq "$(jq -r '."solo/c".account' "$J")" "acct-a" "續接子卡繼承父卡的 account"
 assert_eq "$(jq -r '."solo/p" | [(.handed_to | join(",")), .herdr_name] | join(" ")' "$J")" "c c" "父卡交接，herdr 名跟著改名"
 assert_grep "自動派：因 p merged" "$R3/openspec/changes/c/decisions.tsv"
 
 # drive（3.4）：子卡沿用 drive，佇列多一行 drive
 git -C "$R3" switch -q feat/p/mikaela; git -C "$R3" branch -q -D feat/c/mikaela; : > "$Q"
 solo_entry drive; : > "$R3/openspec/changes/c/decisions.tsv"
+jq '."solo/p" |= del(.account)' "$J" > "$FX/j.noacct" && mv "$FX/j.noacct" "$J"
 out="$(opsx chain p 2>&1)"; assert_eq "$?" 0 "drive 續接: $out"
 assert_eq "$(jq -r '."solo/c".mode' "$J")" drive
+assert_eq "$(jq -r '."solo/c" | has("account")' "$J")" false "父卡沒記 account，子卡也不寫這個欄位"
 assert_eq "$(tail -1 "$Q")" "$(printf 'drive\tc\t%s' "$R3")" "drive 模式佇列最後一行"
 cd "$R"
 
@@ -397,7 +401,7 @@ assert_eq "$got" "$(printf 'child\tm2\tfeat/m2/u\tdev')" "主 change 合併後�
 # --- feature session：m1 合併後同一個 session 接 m2（同 feature），m3 在別的 feature 留給 coordinate ---
 # m1 的 pane 是舊值（session 重派過）：新成員的 pane 要取自 session 條目 sess/@f
 sess_wp ""
-printf '{"sess/@f":{"mode":"autopilot","pane":"w5:pS","tab":"w5:tK","workspace":"opsx","workspace_id":"w5","agent":"claude","model":"m","worktree":"%s","started_at":"t","drive_pid":null},"sess/m1":{"mode":"autopilot","pane":"w5:pQ","tab":"w5:tJ","workspace":"opsx","workspace_id":"w5","agent":"claude","kind":"dev","grants":[],"worktree":"%s","branch":"feat/m1/u","herdr_name":"f","via":"@f","feature":"f"}}' "$R4" "$R4" > "$J"
+printf '{"sess/@f":{"mode":"autopilot","pane":"w5:pS","tab":"w5:tK","workspace":"opsx","workspace_id":"w5","agent":"claude","account":"acct-a","model":"m","worktree":"%s","started_at":"t","drive_pid":null},"sess/m1":{"mode":"autopilot","pane":"w5:pQ","tab":"w5:tJ","workspace":"opsx","workspace_id":"w5","agent":"claude","kind":"dev","grants":[],"worktree":"%s","branch":"feat/m1/u","herdr_name":"f","via":"@f","feature":"f"}}' "$R4" "$R4" > "$J"
 cd "$R4"; : > "$OPSX_FAKE_LOG"
 printf 'keep me\n' > "$FX/victim"; ln -s "$FX/victim" "$OPSX_STATE_DIR/herdr-queue/sess-m2.tsv"   # symlink-safe-writes
 out="$(opsx chain m1 2>&1)"; assert_eq "$?" 0 "feature 續接: $out"
@@ -406,6 +410,7 @@ assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "feature 續接不開 pane、chain 不直
 assert_eq "$(cat "$OPSX_STATE_DIR/herdr-queue/sess-m2.tsv")" "$(printf 'prompt\tf\t[m2] /opsx-workflow:apply m2')" "佇列：送進同一個 session，前綴 [m2]"
 assert_eq "$(jq -r '."sess/m2" | [.herdr_name, .via, .feature, .pane, .branch, .worktree] | join(" ")' "$J")" "f @f f w5:pS feat/m2/u $R4" "m2 掛在同一個 session，pane 取自 session 條目"
 assert_eq "$(jq -r '."sess/m2".tab' "$J")" "w5:tK" "tab 也取自 session 條目"
+assert_eq "$(jq -r '."sess/m2".account' "$J")" "acct-a" "session 成員繼承 session 條目的 account"
 assert_eq "$(jq -r '."sess/m1".handed_to // "none"' "$J")" none "session 沒交出去，父主 change 不記交接"
 assert_eq "$(jq -r '."sess/m3" // "none"' "$J")" none "別的 feature 不由 chain 開"
 assert_eq "$(git -C "$R4" branch --show-current)" "feat/m1/mikaela" "chain 不替 session 切 branch"

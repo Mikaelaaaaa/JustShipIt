@@ -47,12 +47,13 @@ Decide small or not by `../../references/continue.md`, "Light flow" (kind chore 
 
 ```bash
 git fetch <remote> main
-git diff <remote>/main...HEAD > /tmp/review-<slug>-diff.txt
-git diff --name-only <remote>/main...HEAD > /tmp/review-<slug>-files.txt
-git log --oneline <remote>/main...HEAD > /tmp/review-<slug>-commits.txt
+opsx map-range <slug> --repo <main checkout>
+git diff <range> > /tmp/review-<slug>-diff.txt
+git diff --name-only <range> > /tmp/review-<slug>-files.txt
+git log --oneline <range> > /tmp/review-<slug>-commits.txt
 ```
 
-`<remote>` is the primary remote by `/opsx-workflow:pr` step 1's rule; a stale local `main` pulls other people's merged commits into the diff. When the card's PR in `openspec/workplan.yaml` has `mr: none`, the diff is the `openspec/` files tasks.md names: hand their full text to every reviewer in place of the three files above.
+`<remote>` is the primary remote by `/opsx-workflow:pr` step 1's rule; a stale local `main` pulls other people's merged commits into the diff. `<range>` is the one line `opsx map-range` printed, run as its own Bash call: it leaves out the code of the card's workplan dependencies that have not merged, so a card stacked on an open MR is reviewed on its own changes, the same range the logic map uses. When it exits non-zero, stop the way the logic map does (`../pr/references/logic-map.md` step 3): say `產表失敗：<the first line of its stderr>` and do not fall back to a range against main alone, since that diff would hand the dependencies' code to the reviewers as this card's. When the card's PR in `openspec/workplan.yaml` has `mr: none`, the diff is the `openspec/` files tasks.md names: hand their full text to every reviewer in place of the three files above.
 
 Paths to hand every agent: project root, branch, `proposal.md`, `design.md` (D-ids), `tasks.md`, `grill.md` if present, `CLAUDE.md`, `ARCHITECTURE.md`, `CONTEXT.md` when they exist. Scope from `$ARGUMENTS`: a slug, an MR number (`glab mr diff <n>`), or auto-detect the one in-progress change; several → **AskUserQuestion**.
 
@@ -103,7 +104,7 @@ A reviewer's `UNCHECKED:` lines go into no bucket: copy them under `### 沒查�
 
 Find every change in the diff to a number a guard test pins: a count, a ceiling or an allowlist entry, such as a census going from 78 to 79. Such a change is not folded into Act on as a routine fix: list each one under `## 守門數字` in report.md.
 
-Then scope every BUG and MUST_FIX left in Act on. 範圍內 = the failure scenario cannot happen on main (a caller this change broke counts); run the scenario on main when you can. When it cannot be run, 範圍內 = the cited file:line is inside the added or changed lines of `git diff -U0 <remote>/main...HEAD` (after the Step 1 `git fetch <remote> main`; a stale local main pulls already-merged code into scope, and the "on main" scenario runs on the same base). 範圍外 = the scenario happens on main too. For a card whose PR has `mr: none`, 範圍內 = the finding falls in the `openspec/` files tasks.md names; a finding in any other file is 範圍外. Before the code is changed (explore, grill, or apply working on code not yet changed), 範圍內 is what this card's inbox.md, explore.md or proposal.md sets out to change; the on-main rule above applies only to findings against the implemented diff. Only 範圍內 BUG and MUST_FIX are sent back to `/opsx-workflow:apply`. This rule decides where a problem goes, and nobody is asked: 「另開卡」 is never a gate option. 範圍內的產品取捨 (whether or how to change something in scope) still gets a gate.
+Then scope every BUG and MUST_FIX left in Act on. 範圍內 = the failure scenario cannot happen on main (a caller this change broke counts); run the scenario on main when you can. When it cannot be run, 範圍內 = the cited file:line is inside the added or changed lines of `git diff -U0 <range>`, with the Step 1 `<range>` (after the Step 1 `git fetch <remote> main`; a stale local main pulls already-merged code into scope, and the "on main" scenario runs on the same base). Code that came from an unmerged dependency branch is outside that range, so it is 範圍外 here. 範圍外 = the scenario happens on main too. For a card whose PR has `mr: none`, 範圍內 = the finding falls in the `openspec/` files tasks.md names; a finding in any other file is 範圍外. Before the code is changed (explore, grill, or apply working on code not yet changed), 範圍內 is what this card's inbox.md, explore.md or proposal.md sets out to change; the on-main rule above applies only to findings against the implemented diff. Only 範圍內 BUG and MUST_FIX are sent back to `/opsx-workflow:apply`. This rule decides where a problem goes, and nobody is asked: 「另開卡」 is never a gate option. 範圍內的產品取捨 (whether or how to change something in scope) still gets a gate.
 
 Run `opsx check <slug>` and read every `Must-fix 候選` line it prints: the card's explore.md wrote 影響範圍 as skip, yet the diff touches a file other files reference. A candidate is a grep hit, not proof: it misses shell variables and config keys, and it flags files only their own tests reference. Read the cited reference yourself; a candidate you confirm is a Must-fix, and review sends it back to explore (the `## R<N>. review 退回` group in tasks.md, so `/opsx-workflow:apply` and explore's 影響範圍 step redo it); one you cannot confirm goes to Consider.
 
