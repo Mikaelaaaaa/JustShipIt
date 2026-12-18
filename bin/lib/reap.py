@@ -11,12 +11,13 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gateowed  # noqa: E402
 import jsonfile  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 
-# collect 的孤兒原因裡表示卡已結束的：reap 在 agent done 時也關，派工名額不算它（coordinate.live_panes）
-CARD_FINISHED = ("archived", "card-missing", "split")
+# collect 的孤兒原因裡表示 pane 沒有事要做的（卡已結束，或在等使用者審）：reap 在 agent done 時也關，派工名額不算它（coordinate.live_panes）
+CARD_FINISHED = ("archived", "card-missing", "split", "waiting-approval")
 
 
 class ReapError(Exception):
@@ -80,11 +81,13 @@ def collect(opsx, root):
 
 
 def protected_panes(cards, dispatch):
-    """還有活卡的 pane。活卡：沒歸檔、不是 split、dispatch.json 不是 stopped 也沒被 opsx release 放掉。代管卡（via）的活也算協調它的那個 pane。"""
-    live = {"%s/%s" % (c["repo"], c["slug"]) for c in cards if not c["archived"] and c["stage"] != "split"}
+    """還有活卡的 pane。活卡：沒歸檔、不是 split、不是等使用者審（互動模式的照算）、dispatch.json 不是 stopped 也沒被 opsx release 放掉。代管卡（via）的活也算協調它的那個 pane。"""
+    live = {"%s/%s" % (c["repo"], c["slug"]): c for c in cards if not c["archived"] and c["stage"] != "split"}
     panes = set()
     for key, e in dispatch.items():
         if key not in live or e.get("mode") == "stopped" or e.get("released_at"):
+            continue
+        if gateowed.waits_for_review(live[key], e):
             continue
         panes.add(str(e.get("pane")))
         if e.get("via"):

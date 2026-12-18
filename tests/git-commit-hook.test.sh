@@ -242,6 +242,22 @@ assert_eq "$rc" 1 "分支卡 cb、pane 卡 ca 要擋: $(cat "$FX/err")"
 assert_eq "$(head_of "$WA")" "$h" "擋下時沒有 commit"
 grep -q '分支推出 cb，pane 的卡是 ca' "$FX/err" || fail "stderr 要寫兩個卡名: $(cat "$FX/err")"
 
+# --- 子 change 分支在主卡的 worktree 裡不算錯卡 ---
+for c in mm mm2 other; do
+  mkdir -p "$R/openspec/changes/$c/subs/s1"
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' | tee "$R/openspec/changes/$c/tasks.md" > "$R/openspec/changes/$c/subs/s1/tasks.md"
+done
+WM="$R/.claude/worktrees/mm"; git -C "$R" worktree add -q -b feat/mm/wt "$WM"
+for row in mm--s1:0 other:1 mm2--s1:1 other--s1:1; do
+  c="${row%:*}"; want="${row#*:}"
+  git -C "$WM" checkout -q -b "feat/$c/sub"
+  n=$((n + 1)); echo "$n" > "$WM/f.txt"; git -C "$WM" add f.txt
+  ( cd "$WM" && env -u CLAUDECODE -u OPSX_CARD git commit -q -m 'feat: x' ) 2>"$FX/err"; rc=$?
+  assert_eq "$rc" "$want" "worktree mm、分支的卡 ${c}: $(cat "$FX/err")"
+  [ "$want" = 0 ] || grep -q "分支推出 ${c}，pane 的卡是 mm" "$FX/err" || fail "stderr 要寫兩個卡名（${c}）: $(cat "$FX/err")"
+  git -C "$WM" reset -q --hard
+done
+
 # --- dispatch worktree（<top>/.claude/worktrees/<名>）裡不看環境變數，一律照卡判斷 ---
 mk_change "$R" c; printf '## 1. x\n\n- [ ] 1.1 a\n' > "$R/openspec/changes/c/tasks.md"
 git -C "$R" checkout -q feat/card/mikaela

@@ -29,6 +29,13 @@ for k in '只決定要不要拆' '一張主 change 加子 change' '同時能獨�
 done
 ! grep -qF 'D5 改看每個子 change' "$WHEN" || fail "沒有步驟會對子 change 跑 D5"
 
+# --- map-once-at-mr specs/card-size-limits「大的段切成子 change」「不再寫一個殼超過 6 個就拆」「併進來的是段不是子 change」「高風險的卡不併」；work-split「併進來的卡跨子系統不拆」 ---
+for k in '一段超過 6 個 task，或整張卡超過 5 段' '共 30 個 task' '切成同一支 PR 的子 change' '其他段照舊留在主卡' '把多的段移到新卡' '併進來的每張來源卡是 tasks.md 的一段' '不因為跨子系統就拆成子 change' '改資料庫或權限的卡不跟別張併' '不改變一張卡自己怎麼拆'; do
+  grep -qF -- "$k" "$WHEN" || fail "什麼時候拆 段沒有 $k"
+done
+! grep -qE '一個殼的 tasks (會)?超過 6 個' "$DOC" || fail "不再用一個殼超過 6 個 task 當拆卡判準"
+awk '/^## 確認一次/{f=1;next} /^## /{f=0} f' "$DOC" | grep -qF -- '`spec:`' || fail "建殼要帶母卡的 spec:"
+
 # --- Scenario（split-keep-original-main specs/work-split）：拆工文件寫原卡留作主 change ---
 CONFIRM="$FX/confirm"; awk '/^## 確認一次/{f=1;next} /^## /{f=0} f' "$DOC" > "$CONFIRM"
 SHELLS="$FX/shells"; awk '/^## 殼的位置/{f=1;next} /^## /{f=0} f' "$DOC" > "$SHELLS"

@@ -50,6 +50,20 @@ awk '/^## g1/{f=1} /^## g2/{f=0} f' "$C/gates.md" | grep -q '^status: open' || f
 assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2-5)" $'你\t已決定\t選 檔案\tg2'
 assert_grep '^agent prompt x 選 檔案$' "$OPSX_FAKE_LOG"
 case "$out" in *沒有送進*) fail "沒交接的卡不該說沒有送進 agent: $out" ;; esac
+# 審過之後行為變了，使用者答「改回審過的樣子」：先多一個沒勾的 task 才算答過，答別的不加（map-once-at-mr design D39）
+changed() {
+  printf '## changed-1\ntype: decision\nstatus: open\n問題: 以前只有管理員看得到，現在同部門都看得到\n選項: 照現在的 | 改回審過的樣子\n' > "$C/gates.md"
+  printf '## 1. 做\n\n- [x] 1.1 a\n\n## R1. review 退回\n\n- [x] R1.1 b\n' > "$C/tasks.md"
+}
+for a in 改回審過的樣子 "選 改回審過的樣子" "B. 改回審過的樣子，其他照舊"; do
+  changed; opsx answer x --gate changed-1 "$a" >/dev/null 2>&1 || fail "答 $a"
+  assert_grep '^## R2\. 使用者裁示$' "$C/tasks.md"; assert_grep '^- \[ \] R2\.1 .*改回審過的樣子（gate changed-1）$' "$C/tasks.md"
+  assert_grep '^status: answered' "$C/gates.md"
+done
+for a in 照現在的 "照現在的，不要改回審過的樣子"; do changed; opsx answer x --gate changed-1 "$a" >/dev/null 2>&1 || fail "答 $a"; assert_not_grep '使用者裁示' "$C/tasks.md"; done
+# task 寫不進去：gate 留著 open，不會變成可以合併
+changed; chmod 000 "$C/tasks.md"; opsx answer x --gate changed-1 改回審過的樣子 >/dev/null 2>&1 && fail "tasks.md 讀不了要退出非零"
+chmod 644 "$C/tasks.md"; assert_grep '^status: open' "$C/gates.md"; rm "$C/tasks.md"; : > "$OPSX_FAKE_LOG"
 # 協調者代答：decisions.tsv 記協調者、自動採用；--by 只收 coordinator
 gates
 out="$(opsx answer x --gate g2 --by someone "選 檔案" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "--by someone 要退出非零"

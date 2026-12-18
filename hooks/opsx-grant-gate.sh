@@ -318,6 +318,16 @@ ci_write_check() {
 # shortcut: 只看檔名像 env 或測試的目標，其餘寫檔不查；cwd 之後的 cd 不追蹤（相對路徑照 session cwd 解），等有人靠 cd 繞過再補
 bash_write_checks() {
   local targets t name lname dir abs
+  # 加了引號或跳脫的萬用字元是字面檔名，--shell-only 的骨架把它們換成 _，剩下的才會被 shell 展開
+  case "$cmd" in
+    *[*?[]*)
+      targets="$(printf '%s' "$cmd" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --shell-only | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
+      while IFS= read -r t; do
+        case "${t##*/}" in
+          *[*?[]*) deny "opsx 授權閘門：Bash 寫「${t}」，檔名帶萬用字元，執行時才知道寫到哪個檔，先擋下。改用字面檔名；檔名真的有這個字元就加引號" ;;
+        esac
+      done <<< "$targets" ;;
+  esac
   targets="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
   while IFS= read -r t; do
     [ -n "$t" ] || continue

@@ -12,7 +12,7 @@ sk="$(cmd_skeleton "$cmd")" || deny "opsx commit 閘門：perl 執行失敗，�
 # -c alias.<名>=… 可以把任何字變成 commit，只要出現就當成 commit 處理（寧可誤擋）。
 git_word='(^|[^[:alnum:]_./-])(\\|[^[:space:];&|()`$]*/)?git'
 tok='(\\.|[^[:space:]\\])+'
-valued='-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--exec-path'
+valued='-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--exec-path|--attr-source'
 opt="(${valued})[[:space:]]+${tok}|--[a-z][a-z-]*(=${tok})?|-[A-Za-z]"
 commit_re="${git_word}(([[:space:]]+(${opt}))*)[[:space:]]+commit([[:space:];&|)]|\$)"
 # git 設定的鍵不分大小寫；include.path 與 includeIf.<條件>.path 讀進另一份設定檔，檔裡可以有別名，一樣當別名寫入
@@ -33,7 +33,7 @@ cfg_name='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)'
 cfg_re="${cfg_name}\+?="
 # export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔或行尾
 cfg_arg_re="${cfg_name}([=+[:space:];&|)]|\$)"
-nv_re='[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+'
+nv_re='[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:];&|]*[[:space:]]+'
 pre_re="(^|[;&|({]|"$'\n'")[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|${cmd_pre})*"
 env_alias_re="(${git_word}([[:space:]]+[^;&|]*)?[[:space:]]--config-env([[:space:]=]|\$))"
 env_alias_re+="|(${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*(${nv_re})*${cfg_re})"

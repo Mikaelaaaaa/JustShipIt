@@ -88,6 +88,7 @@ FILE_ORDER = ("inbox.md", "explore.md", "grill.md", "proposal.md", "design.md", 
 # arg：第二個位置參數取哪個欄位（照 slug 的格式檢查）；有它的動作把 slug 與它放在 flag 之後，因為 split-out 的參數迴圈遇到第一個非選項就停。
 ACTIONS = {
     "answer": {"slug": True, "required": ("gate", "text"), "flags": ("sub", "gate", "grant", "repo"), "trailing": "text"},
+    "approve": {"slug": True, "required": (), "flags": ("repo", "sha"), "trailing": None},
     "merge": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "stop": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "dispatch": {"slug": True, "required": (), "flags": ("agent", "model", "mode", "kind", "repo", "note"), "trailing": None},
@@ -115,6 +116,7 @@ FLAG_RE = {
     "repo": re.compile(r"^/[^\0]{1,1024}$"),
     "source": re.compile(r"^(gitlab|github|debt|obsidian|api)$"),
     "note": re.compile(r"^[^\n\r\0]{1,2000}\Z"),   # \Z 不是 $：$ 會放過結尾的 \n
+    "sha": re.compile(r"^[0-9a-f]{7,40}\Z"),
     "pane": PANE_RE,
     "name": re.compile(r"^(?=.{1,32}\Z)[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z"),   # 卡名規則同 opsx new --name（kebab-case，最多 32 字）
 }
@@ -293,6 +295,11 @@ def build_args(action: str, body: dict) -> list[str]:
             raise ValueError("repo 不是 opsx repo 的根目錄：%r" % v)
         args += ["--%s" % flag, v]
     args += positional
+    if action == "approve":
+        # 明講要或不要，opsx 才不會把沒給當成還沒問
+        if not isinstance(body.get("auto_merge"), bool):
+            raise ValueError("auto_merge 要是 true 或 false")
+        args.append("--auto-merge" if body["auto_merge"] else "--no-auto-merge")
     if spec["trailing"]:
         text = body[spec["trailing"]]
         if "\n" in text or "\r" in text or "\0" in text:

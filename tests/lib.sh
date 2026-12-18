@@ -120,6 +120,15 @@ green_records() { # green_records <repo-dir> <slug> [PASS|FAIL]
   printf '%s----\npass=1 fail=0\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook --card "$slug" --repo "$r" --cmd 'bash tests/run.sh x' \
     || fail "green_records: $slug 的綠紀錄寫不進去"
 }
+# 使用者審過這張卡的 MR：卡有自己的分支，report.md 的 MR 網址後面接 審過（分支的 HEAD）與 審後（MR head）兩行。repo 的 .git 可以是空目錄
+fx_approve() { # fx_approve <repo-dir> <slug> <審後的 sha>
+  local sha r="$1/openspec/changes/$2/report.md"
+  [ -f "$1/.git/HEAD" ] || { git -C "$1" init -q . && git -C "$1" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init; } || fail "fx_approve: 建不了 $1"
+  git -C "$1" rev-parse -q --verify "refs/heads/feat/$2/mikaela" >/dev/null || git -C "$1" branch "feat/$2/mikaela"
+  sha="$(git -C "$1" rev-parse "feat/$2/mikaela")"
+  perl -pi -e "s{^(\\S*\\s?https?://\\S+/(?:merge_requests|pull)/\\d+.*)\$}{\$1\n審過：$sha 2026-11-10T13:00:00+08:00\n審後：$3 · 沒變}" "$r"
+  grep -q "^審過：$sha" "$r" || fail "fx_approve: $r 沒有 MR 網址"
+}
 # 跑過 opsx init 的 fixture repo：openspec/ 加 opsx schema，openspec new change --schema opsx 能用
 mk_opsx_repo() { # mk_opsx_repo <name>
   local d; d="$(mk_repo "$1")"

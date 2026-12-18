@@ -116,6 +116,12 @@ def gate_waiting(card, g):
     return {"type": "等待決定", "action": None, "options": cleaned, **{**base, "recommended": rec}}
 
 
+def waits_for_review(card, entry):
+    """卡在等使用者審 MR，pane 沒有事要做，可以收、也不佔名額。互動模式的 pane 使用者可能正拿來看 MR，
+    卡上還有 open gate 的 pane 要接答案，都不算。card 要有 stage 與 open_gates，entry 是它的 dispatch.json 條目。"""
+    return card["stage"] == "wait" and not card["open_gates"] and entry.get("mode") != "interactive"
+
+
 def live_entry(dispatch, key):
     e = dispatch.get(key)
     return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e

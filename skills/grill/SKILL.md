@@ -93,7 +93,7 @@ A branch `openspec/rules.md` answers goes in no bucket, except on an interactive
 
 If you are unsure which bucket a branch belongs to, try bucket 1 for a few minutes before defaulting to bucket 3.
 
-A problem you find while grilling that is outside this card's scope (`../review/SKILL.md` Step 3, 範圍內／範圍外) is not a branch and goes in no bucket. Open a card for it with `opsx new`, with the same flags as `../apply/SKILL.md` skeleton row 6; then, only when the printed slug is a fresh card, run `opsx note <slug> --repo <top> -- "做到 propose 完成就停（留在待指派），不要 apply"` (skip `opsx note` when it merged). Whether to handle it here or open another card is never asked: 「另開卡」 is never a gate option. 範圍內的產品取捨, whether or how to change something inside this card's scope, is still bucket 3.
+A problem you find while grilling that is outside this card's scope (`../review/SKILL.md` Step 3, 範圍內／範圍外) is not a branch and goes in no bucket. Open a card for it with `opsx new --name <描述性卡名> --type <bug|技術債|功能|想法|待定> --kind-of-work planned --standalone "<為什麼在本卡範圍外>" --repo <top> -- "<one line, with path:line>"` (an incident and the remaining flags are in `../apply/SKILL.md` skeleton row 6), then run `opsx note <slug> --repo <top> -- "做到 propose 完成就停（留在待指派），不要 apply"`. Without `--standalone`, the content is written back into this card and the command prints this card's own name. Whether to handle it here or open another card is never asked: 「另開卡」 is never a gate option. 範圍內的產品取捨, whether or how to change something inside this card's scope, is still bucket 3.
 
 ## How to ask
 

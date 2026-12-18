@@ -20,9 +20,10 @@ assert_eq "$(awk '{print $1, $2}' "$FX/evals")" "1 fixtures/stop-gate-subagent
 6 fixtures/logic-map-classify
 7 fixtures/question-reply
 8 fixtures/logic-map-spec-classify
-9 fixtures/logic-map-spec-classify"
+9 fixtures/logic-map-spec-classify
+10 fixtures/logic-map-spec-override"
 grep -v -e '^4 ' -e '^7 ' "$FX/evals" > "$FX/map-evals"
-assert_eq "$(grep -c 'HEAD^...HEAD' "$FX/map-evals")" 7 "產表題的範圍都是 HEAD^...HEAD"
+assert_eq "$(grep -c 'HEAD^...HEAD' "$FX/map-evals")" 8 "產表題的範圍都是 HEAD^...HEAD"
 grep -e '^4 ' -e '^7 ' "$FX/evals" > "$FX/question-eval"
 # 第 5 題只驗業務段：PR Overview 的位置、句數、功能表、沒有識別字，整份一個 Business Model
 python3 -I -c '
@@ -187,6 +188,26 @@ done
 assert_grep 'count(rows) > 5000' "$FX/eval8"
 assert_not_grep 'len(rows)' "$FX/eval8"
 assert_grep '角色清單若被點出' "$FX/eval8"
+# 節點與類別寫在同一條斷言：只各自出現的話，標到別的節點也會過
+grep -F '5000 列' "$FX/eval8" | grep -F '那個節點' | grep -qF '要改：違反規格 spec-M2.r7 AC2-5' || fail "eval 8 上限那條要綁節點與類別"
+grep -F '別部門' "$FX/eval8" | grep -F '那個節點' | grep -qF '要改：違反 design D3' || fail "eval 8 跨部門那條要綁節點與類別"
+grep -F 'email' "$FX/eval8" | grep -F '那個節點' | grep -qF '待決定' || fail "eval 8 email 那條要綁節點與類別"
+# eval 10：只差 design D2 是使用者定的，同一個上限改成照 design D2、改規格
+OV="$FX/fx-logic-map-spec-override"
+bash "$FIXTURES/logic-map-spec-override/setup.sh" "$OV" >/dev/null 2>&1 || fail "logic-map-spec-override setup.sh 失敗"
+assert_rc 1 bash "$FIXTURES/logic-map-spec-override/setup.sh"
+diff -r -x .git "$SC" "$OV" > "$FX/override.diff"
+assert_eq "$(grep -c '^diff ' "$FX/override.diff")" 1 "跟 spec-classify 只差 design.md"
+assert_eq "$(grep -c '^[<>]' "$FX/override.diff")" 2 "design.md 只差 D2 的理由"
+grep -A1 -E '^- D2 ' "$OV/openspec/changes/member-export/design.md" | grep -qF '理由：使用者 2026-12-07' || fail "D2 的理由要寫使用者定的"
+assert_not_grep 'D2_REASON' "$OV/openspec/changes/member-export/design.md"
+assert_not_grep 'D2_REASON' "$CLD"
+assert_eq "$(git -C "$OV" status --short)" "" "logic-map-spec-override 工作樹要乾淨"
+python3 -I -c '
+import json, sys
+e = next(x for x in json.load(open(sys.argv[1]))["evals"] if x["id"] == 10)
+print("\n".join(e["assertions"]))' "$EV/evals.json" > "$FX/eval10"
+for k in '改規格：' 'spec-M2.r7 AC2-5' '照 design D2，沒有標（agent 自定）' '沒有講 5000 列上限的列'; do assert_grep "$k" "$FX/eval10"; done
 # eval 9 的 spec: 指到不存在的路徑：要停、不寫表、回報第一行是產表失敗
 grep '^9 ' "$FX/evals" | grep -qF 'spec: docs/spec-missing' || fail "eval 9 的 prompt 沒有指到不存在的 spec: 路徑"
 python3 -I -c '

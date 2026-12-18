@@ -130,7 +130,7 @@ notes | tail -1 | grep -q ' 等鎖的指示$' || fail "放鎖後 note 要寫進�
 n="$(notes | wc -l | tr -d ' ')"
 for i in 1 2 3 4 5 6; do
   opsx note x --repo "$R" "並行指示$i" > /dev/null 2>&1 &
-  "$PYBIN" -I "$LIBDIR/inboxmerge.py" append "$C" "m$i" "2026-11-11T10:0$i:00+08:00" "agent:t" planned "" hooks "並行併入$i" > /dev/null &
+  "$PYBIN" -I "$OPSX_ROOT/tests/merged_line.py" "$LIBDIR" "$C" "m$i" "2026-11-11T10:0$i:00+08:00" "agent:t" planned "" hooks "並行併入$i" > /dev/null &
 done
 wait
 assert_eq "$(notes | wc -l | tr -d ' ')" "$((n + 6))" "並行後 6 條指示都要在"
