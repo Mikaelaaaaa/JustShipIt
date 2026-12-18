@@ -204,6 +204,29 @@ for row in "env -S 'git push x'|env -S \$(git push x)" 'env -S"git push x"|env -
   assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "會執行的字串：${row%%|*}"
 done
 
+# --- bash 的 -c 可以跟別的選項黏在一起、夾在 -o pipefail 之後或之前；eval 後面的 -- 略過 ---
+# 驗收：openspec/changes/guard-command-recognition/specs/guard-command-words/spec.md「各種包法的推送 main 被擋」的 bash／eval 列
+for row in "bash -euo pipefail -c 'git push x'|bash -euo pipefail -c \$(git push x)" "bash -c -e 'git push x'|bash -c -e \$(git push x)" \
+  "eval -- 'git push x'|eval -- \$(git push x)" "bash -o pipefail -c 'git push x'|bash -o pipefail -c \$(git push x)" \
+  "sh -e -c 'git push x'|sh -e -c \$(git push x)" "bash --noprofile -c -o pipefail 'git push x'|bash --noprofile -c -o pipefail \$(git push x)" \
+  "bash -c ls 'git push x'|bash -c ls ''" "bash -o 'git push x'|bash -o ''" \
+  "bash -O extglob -c 'git push x'|bash -O extglob -c \$(git push x)" "bash +O extglob -c 'git push x'|bash +O extglob -c \$(git push x)"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "-c 夾在別的選項間：${row%%|*}"
+done
+
+# --- $'…'：bash -c、eval 的字串照解開跳脫後的字面讀；單獨一個字（命令字 $'git'）換成字面字；其餘原樣 ---
+for row in "bash -c \$'git push x'|bash -c \$(git push x)" "eval \$'git push x'|eval \$(git push x)" \
+  "bash -c \$'git \\x70ush x'|bash -c \$(git push x)" "\$'git' push x|git push x" \
+  "echo \$'a b'|echo \$'a b'" "echo \$'a\\tb'|echo \$'a\\tb'" "\$'\\u0067it' push x|git push x" "\$'g\\151t' push x|git push x" \
+  "\$'git\\x00' push x|git push x" "bash -c \$'git push x\\x00; echo'|bash -c \$(git push x)" "bash -c \$'git \\U00000070ush x'|bash -c \$(git push x)"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "\$'…'：${row%%|*}"
+done
+
+# --- $"…"：locale 字串跟 "…" 一樣；$$ 後面的 " 是一般雙引號 ---
+for row in "\$\"git\" push x|git push x" "echo \$\"hi\"|echo hi" "echo \$\$\"x\"|echo \$\$x"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "\$\"…\"：${row%%|*}"
+done
+
 # --- --shell-only：只留 shell 自己會執行的部分，留下的 > & ( 與萬用字元都有作用 ---
 # 驗收：openspec/changes/guard-escape-fixes/specs/grant-gate-segments/spec.md「萬用字元只在來源時不擋」
 shell_only() { printf '%s' "$1" | perl "$SK" --shell-only; }
