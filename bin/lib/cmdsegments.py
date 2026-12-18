@@ -32,10 +32,12 @@
                             把它讀成每個簡單指令一筆字列（simple_commands），每行印一筆，欄位以 \\x1f 分隔：
                             call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
                             unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、引號字串、萬用字元）；
-                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin 也算）；
+                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin 也算，
+                            shell 前面有 timeout、stdbuf 這類包裝指令也算）；
                             interpreter、直譯器名：python、node、perl、ruby 的 -c／-e／-p／-E 字面字串或 heredoc 本體同時含 git 與
-                            push、commit、add。
-                            cmd-skeleton.pl 失敗、或一個字的大括號展開超過 BRACE_LIMIT 個時以 1 結束（writes、segment 同）。
+                            push、commit、add；
+                            braces、原因：一個字的大括號展開超過 BRACE_LIMIT 個字，或要展開的字太長，只印這一行。
+                            cmd-skeleton.pl 失敗時以 1 結束；writes、segment 遇到大括號讀不完也以 1 結束。
                             hooks/security-guard.sh 認 git 子命令只讀它。
 
     cmdsegments.py pushargs [別名展開]
@@ -62,7 +64,7 @@ shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、r
 """
 from __future__ import annotations
 
-import codecs
+import bisect
 import functools
 import os
 import re
@@ -1007,18 +1009,30 @@ PREFIX_OPTIONS = {
 # 子命令那個字讀不出：變數、命令替換、骨架收掉的引號字串、萬用字元
 UNREADABLE_SUBCOMMAND = re.compile(r"[$`\"'*?\[]")
 # python／node／perl／ruby 的 -c、-e、-p、-E、--eval、--print 後面那個字面字串（單引號、雙引號或 $'…'）。
-# 開頭前面不能是路徑字元，所以一長串 a/a/a/… 只從字首試一次，不會每個 / 都重掃到尾
-INTERPRETER = r"""(?<![\w./-])(?:[\w./-]*/)?(python[0-9.]*|node|nodejs|perl|ruby)\b"""
-INTERPRETER_STRING = re.compile(INTERPRETER + r"""(?:\s+-[\w-]+)*?\s+(?:-[A-Za-z]*[ceEp]|--eval|--print)\s*"""
+# 前面可以有至多 8 個選項，每個選項可帶一個值（-W ignore、--input-type=module）。
+# 開頭前面不能是路徑字元、選項數有上限，所以一長串 a/a/a/… 或 python -x python -x … 每個起點只往後試幾個字，不會重掃到尾
+INTERPRETER_NAME = r"""(?:[\w./-]*/)?(python[0-9.]*|node|nodejs|perl|ruby)(?![\w./-])"""
+INTERPRETER = r"""(?<![\w./-])""" + INTERPRETER_NAME
+INTERPRETER_WORD = re.compile(INTERPRETER_NAME)
+INTERPRETER_STRING = re.compile(INTERPRETER + r"""(?:\s+-[\w-]+(?:=[^\s'"]*)?(?:\s+(?![-'"$])[^\s;&|()<>'"]+)?){0,8}?"""
+                                r"""\s+(?:-[A-Za-z]*[ceEp]|--eval|--print)\s*"""
                                 r"""(?:'([^']*)'|"((?:[^"\\]|\\.)*)"|\$'((?:[^'\\]|\\.)*)')""")
-# 餵給直譯器的 heredoc（<<EOF、<<-'EOF'，不是 <<<）：開頭那一行，本體從它的下一行起
-# python、perl、ruby 的整行註解：只是提到 git push 的註解不算呼叫
+# heredoc 運算子（<<EOF、<<-'EOF'、<<\EOF、<<"EOF"，不是 <<<）
+HEREDOC_OP = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*\\?(['"]?)([\w.@%+-]+)\2""")
+# 簡單指令的分界：換行（續行已先換成空白）、運算子、括號、反引號
+COMMAND_BREAK = re.compile(r"[;&|()`\n]")
+REDIRECT_WORD = re.compile(r"^\d*(?:[<>]&?|&>)")
+# python 的整行註解：只是提到 git push 的註解不算呼叫。本體有三引號或行尾續行時，# 開頭的行可能在字串裡，不拿掉
 COMMENT_LINE = re.compile(r"^[ \t]*#.*$", re.M)
-INTERPRETER_HEREDOC = re.compile(INTERPRETER + r"""[^\n]*?(?<!<)<<(?!<)-?[ \t]*(['"]?)([\w.-]+)\2[^\n]*\n""")
+PY_MULTILINE_STRING = re.compile(r"\"\"\"|'''|\\\n")
 GIT_IN_STRING = re.compile(r"\bgit\b")
 GIT_WRITE_IN_STRING = re.compile(r"\b(?:push|commit|add)\b")
 HERE_STRING = re.compile(r"\d*<<<")
 STDIN_FILES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
+# 只改執行方式、後面接著要跑的指令的包裝指令；它們的選項與數字、時間、訊號這類值略過，下一個字才是被跑的指令
+RUN_WRAPPERS = frozenset(("timeout", "stdbuf", "doas", "setsid", "ionice", "chrt", "taskset", "unbuffer", "caffeinate",
+                          "sudo", "env", "nice", "nohup", "command", "time", "exec"))
+WRAPPER_VALUE = re.compile(r"[\d.]+[smhdkKMG%]?|0x[0-9A-Fa-f]+|[A-Z]+")
 # lift_substitutions 換掉的本體在字裡的記號，後面接本體的編號
 LIFTED = "\x02"
 LIFTED_NUMBERED = re.compile("\x02(\\d+)\x03")
@@ -1060,13 +1074,18 @@ class BraceLimitError(Exception):
     """一個字的大括號展開超過 BRACE_LIMIT 個字：讀不完，呼叫者當讀不出擋下。"""
 
 
-# 一個字最多展開成幾個字。幾組大括號相乘會暴增（25 組 {a,b} 是 3 千多萬個），算到 hook 逾時就等於放行
-BRACE_LIMIT = 256
+# 一個字最多展開成幾個字，跟單一範圍的上限 1000 一樣。幾組大括號相乘會暴增（25 組 {a,b} 是 3 千多萬個），算到 hook 逾時就等於放行
+BRACE_LIMIT = 1000
+# 要展開大括號的字最長幾個字元：每個 { 都往後找配對，巢狀的 {a{a{a…}}} 是二次方
+BRACE_WORD_LIMIT = 1024
+EXPANDABLE_BRACE = re.compile(r"(?<![$\\]){")
 
 
 def expand_braces(word: str) -> list[str]:
     """照 bash 展開沒加引號的 {a,b} 與 {1..3}、{a..c}；${…}、跳脫的 \\{、沒有逗號也不是範圍的 {x} 不展開。
-    展開超過 BRACE_LIMIT 個字時丟 BraceLimitError。"""
+    展開超過 BRACE_LIMIT 個字，或要展開的字長過 BRACE_WORD_LIMIT 時丟 BraceLimitError。"""
+    if len(word) > BRACE_WORD_LIMIT and EXPANDABLE_BRACE.search(word):
+        raise BraceLimitError("a word of more than %d characters has {…} to expand" % BRACE_WORD_LIMIT)
     out: list[str] = []
     _expand_braces(word, out)
     return out
@@ -1152,9 +1171,73 @@ def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bo
     return (before == "|" or here_string or "s" in options) and ("s" in options or from_stdin)
 
 
+ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+ANSI_C_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)", re.S)
+
+
+def _ansi_c_escape(m: re.Match) -> str:
+    e = m.group(1)
+    if e[0] in "xuU" and len(e) > 1:
+        n = int(e[1:], 16)
+        return chr(n) if n < 0x110000 and not 0xD800 <= n < 0xE000 else "?"
+    if e[0] in "01234567":
+        return chr(int(e, 8) & 0xFF)
+    if e[0] == "c" and len(e) > 1:
+        return chr(ord(e[1]) & 0x1F)
+    return ANSI_C.get(e, "\\" + e)
+
+
 def ansi_c(body: str) -> str:
-    """$'…' 本體解開跳脫後的字面（\\n、\\t、\\xHH、八進位、\\'）；認不得的跳脫照原樣留著。"""
-    return codecs.escape_decode(body.encode())[0].decode("utf-8", "replace")
+    """$'…' 本體照 bash 解開跳脫後的字面，跟 cmd-skeleton.pl 的 ansi_c 同一張表；bash 的字串到 NUL 就結束。
+    認不得的跳脫照原樣留著。"""
+    return ANSI_C_ESCAPE.sub(_ansi_c_escape, body).split("\0", 1)[0]
+
+
+def heredoc_command(segment: str) -> str | None:
+    """一個簡單指令的文字（heredoc 運算子已拿掉）的命令字是 python／node／perl／ruby 時回它的名字。"""
+    kept, target = [], False
+    for word in segment.split():
+        if target:
+            target = False
+        elif r := REDIRECT_WORD.match(word):
+            target = r.end() == len(word)
+        else:
+            kept.append(word)
+    words = command_words(kept)
+    m = INTERPRETER_WORD.fullmatch(words[0]) if words else None
+    return m.group(1) if m else None
+
+
+def interpreter_heredocs(command: str) -> list[tuple[str, str]]:
+    """餵給直譯器的 heredoc 本體，回 (直譯器, 本體)。照 bash 的規則：本體從運算子那一行的下一行起（同一行有幾個 heredoc 就依序接著），
+    到整行等於分隔字的那一行為止（<<- 只容許開頭 tab）。直譯器要是運算子所在簡單指令的命令字，重導向寫在命令字前面也算。
+    一次往前掃：每個本體只找一次結尾，同一段指令只讀一次命令字。"""
+    text = command.replace("\\\n", "  ")
+    masked = re.sub(r"'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\"", lambda q: " " * len(q.group()), text)
+    breaks = [m.start() for m in re.finditer(r"[;|()`\n]|(?<![<>])&(?!>)", masked)]
+    texts: list[tuple[str, str]] = []
+    names: dict[tuple[int, int], str | None] = {}
+    body_start, resume = 0, 0
+    for m in HEREDOC_OP.finditer(text):
+        if body_start <= m.start() < resume:
+            continue
+        line_end = text.find("\n", m.end())
+        if line_end < 0:
+            break
+        start = max(line_end + 1, resume)
+        end_line = re.compile((r"^\t*%s$" if m.group(1) else r"^%s$") % re.escape(m.group(3)), re.M).search(text, start)
+        body_start, resume = start, end_line.end() + 1 if end_line else len(text)
+        k = bisect.bisect_left(breaks, m.start())
+        span = (breaks[k - 1] + 1 if k else 0, breaks[k] if k < len(breaks) else len(text))
+        if span not in names:
+            names[span] = heredoc_command(HEREDOC_OP.sub(" ", text[span[0]:span[1]]))
+        if name := names[span]:
+            body = command[start:end_line.start() if end_line else len(command)]
+            if name.startswith("python") and not PY_MULTILINE_STRING.search(body):
+                body = COMMENT_LINE.sub("", body)
+            texts.append((name, body))
+    return texts
 
 
 def interpreter_texts(command: str) -> list[tuple[str, str]]:
@@ -1163,11 +1246,21 @@ def interpreter_texts(command: str) -> list[tuple[str, str]]:
     for m in INTERPRETER_STRING.finditer(command):
         body = next(g for g in m.groups()[1:] if g is not None)
         texts.append((m.group(1), ansi_c(body) if m.group(4) is not None else body))
-    for m in INTERPRETER_HEREDOC.finditer(command):
-        end = re.compile(r"^[ \t]*%s[ \t]*$" % re.escape(m.group(3)), re.M).search(command, m.end())
-        body = command[m.end():end.start() if end else len(command)]
-        texts.append((m.group(1), COMMENT_LINE.sub("", body)))
-    return texts
+    return texts + interpreter_heredocs(command)
+
+
+def run_command_index(words: list[str]) -> int:
+    """跳過 RUN_WRAPPERS 包裝指令與它們的選項、值後，被跑的那個字的位置。
+    兩個字元的短選項（-u root）下一個字當它的值，除非那個字就是 shell。"""
+    i = 0
+    while i < len(words) and words[i].rsplit("/", 1)[-1] in RUN_WRAPPERS:
+        i += 1
+        while i < len(words) and (words[i].startswith("-") or WRAPPER_VALUE.fullmatch(words[i]) or ASSIGNMENT.match(words[i])):
+            short = len(words[i]) == 2 and words[i].startswith("-") and words[i] != "--"
+            i += 1
+            if short and i < len(words) and words[i].rsplit("/", 1)[-1] not in SHELLS:
+                i += 1
+    return i
 
 
 def git_calls(command: str) -> list[tuple[str, ...]]:
@@ -1181,8 +1274,9 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
         if GIT_IN_STRING.search(body) and GIT_WRITE_IN_STRING.search(body):
             rows.append(("interpreter", name))
     for before, words, here_string in simple_commands(proc.stdout):
-        if words and words[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, words, here_string):
-            rows.append(("stdin-shell", words[0].rsplit("/", 1)[-1]))
+        run = words[run_command_index(words):]
+        if run and run[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, run, here_string):
+            rows.append(("stdin-shell", run[0].rsplit("/", 1)[-1]))
         for i, word in enumerate(words):
             if word.rsplit("/", 1)[-1] != "git":
                 continue
@@ -1215,9 +1309,11 @@ def main(mode: str, text: str, args: list[str]) -> int:
     if mode == "gitcalls" and not args:
         try:
             rows = git_calls(text)
-        except (SkeletonError, BraceLimitError) as e:
+        except SkeletonError as e:
             print("cmdsegments: %s" % e, file=sys.stderr)
             return 1
+        except BraceLimitError as e:
+            rows = [("braces", str(e))]
         for row in rows:
             print("\x1f".join(field.replace("\x1f", " ").replace("\n", " ") for field in row))
         return 0

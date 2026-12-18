@@ -39,6 +39,10 @@ done
 t0=$(date +%s)
 out="$(gg "cp /tmp/k out/x$(printf '{a,b}%.0s' $(seq 25))")"
 assert_eq "$(decision "$out")" deny "大括號展開太多要擋: $(reason "$out")"
-[ $(( $(date +%s) - t0 )) -le 2 ] || fail "25 組大括號要在 2 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "25 組大括號要在 5 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
+t0=$(date +%s)
+out="$(gg "cp /tmp/k out/x$(printf '{a%.0s' $(seq 10000))$(printf '}%.0s' $(seq 10000))")"
+assert_eq "$(decision "$out")" deny "巢狀大括號太長要擋: $(reason "$out")"
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "1 萬層巢狀大括號要在 5 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
 
 echo "grant-gate-write-prefixes ok"

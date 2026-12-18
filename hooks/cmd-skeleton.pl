@@ -267,11 +267,27 @@ sub run_text {
     return (inline(skeleton($body . substr($s, $i, $end - $i), $depth + 1)), $end);
 }
 
-# The text of $'…' after bash decodes its escapes (\n, \t, \xHH, octal, \' …); an escape bash does not know keeps its backslash
+# The text of $'…' after bash decodes its escapes (\n, \t, \xHH, \uHHHH as UTF-8, octal, \cX, \' …), cut at a NUL as bash
+# cuts the string there; an escape bash does not know keeps its backslash. cmdsegments.py ansi_c uses the same table.
 my %ANSI_C = (n => "\n", t => "\t", r => "\r", a => "\a", b => "\b", e => "\e", E => "\e", f => "\f", v => "\x0b", '\\' => '\\', $SQ => $SQ, '"' => '"', '?' => '?');
+sub ansi_c_escape {
+    my ($e) = @_;
+    return chr hex substr $e, 1 if $e =~ /^x./;
+    if ($e =~ /^[uU]./) {
+        my $n = hex substr $e, 1;
+        return '?' if $n >= 0x110000 || ($n >= 0xD800 && $n < 0xE000);
+        my $char = chr $n;
+        utf8::encode($char);
+        return $char;
+    }
+    return chr(oct($e) & 0xFF) if $e =~ /^[0-7]/;
+    return chr(ord(substr $e, 1) & 0x1F) if $e =~ /^c./s;
+    return exists $ANSI_C{$e} ? $ANSI_C{$e} : "\\$e";
+}
 sub ansi_c {
     my ($body) = @_;
-    $body =~ s/\\(x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)/my $e = $1; $e =~ m!^x(.+)! ? chr(hex $1) : $e =~ m!^[0-7]+$! ? chr(oct $e) : exists $ANSI_C{$e} ? $ANSI_C{$e} : "\\$e"/ge;
+    $body =~ s/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)/ansi_c_escape($1)/gse;
+    $body =~ s/\0.*//s;
     return $body;
 }
 
@@ -369,6 +385,8 @@ sub skeleton {
         }
         # 沒結尾的雙引號之後，" 一律當一般字元：再配對會把夾在中間的指令收成 ""，每個都用 skip_dq 重掃到尾又是二次方
         if ($c eq '"' && !$dq_open) {
+            # $"…" is bash's locale string: outside a translation it is the same as "…", so $"git" runs git
+            chop $out if $prev eq '$' && $i != $esc_end && ($i < 2 || substr($s, $i - 2, 1) ne '$') && substr($out, -1) eq '$';
             my $end = skip_dq($s, $i);
             $dq_open = $end >= $n;
             if ($end < $n) {
