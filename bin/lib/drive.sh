@@ -59,6 +59,10 @@ opsx_drive() {
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
       DRIVE_ENDED="卡目錄不在"; return 0
     fi
+    # opsx release 是 agent 在這一回合裡跑的，上面等 agent 閒下來之後才看得到；放掉的卡由協調者另開 pane 接，這裡不再送任何一站
+    if drive_released "$repo" "$slug"; then
+      say "drive: $slug 已被 opsx release 放掉，結束"; DRIVE_ENDED="已放掉"; return 0
+    fi
     # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
     # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive。
     # 失敗時重試多半撞同一個錯，所以清掉記號、寫 gate 交人看
@@ -449,6 +453,12 @@ drive_relaunch_pending() { # <repo> <slug>
   OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import json,os,sys
 c=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}; sys.exit(0 if c.get("relaunch_pending") else 1)
+PY
+}
+drive_released() { # <repo> <slug>
+  OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import json,os,sys
+c=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}; sys.exit(0 if c.get("released_at") else 1)
 PY
 }
 dispatched() { # <repo> <slug>
