@@ -224,7 +224,8 @@ out="$(in_repo "$FEATR" 'git --attr-source HEAD push origin feat')"; assert_eq "
 # 驗收：同一份 spec「不認得的全域長選項擋下」：不知道它吃不吃下一個字，就認不出哪個字是子命令
 for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x' "git -C $FEATR --made-up x push origin feat" \
   'git --no-pager log && git --made-up x push origin feat' '(git --made-up x push origin feat)' 'git --made-up x p' 'A=1 git --made-up x p' \
-  'sudo -n git --made-up x p' '/usr/bin/git --made-up x p' 'if true; then git --made-up x p; fi' 'timeout 9 git --made-up x push origin feat'; do
+  'sudo -n git --made-up x p' '/usr/bin/git --made-up x p' 'if true; then git --made-up x p; fi' 'timeout 9 git --made-up x push origin feat' \
+  'nohup git --made-up x p' 'nice git --made-up x p'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "不認得的全域長選項要擋（${c}）"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done

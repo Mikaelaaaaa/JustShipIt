@@ -142,6 +142,14 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
     while IFS= read -r refspec; do
       [[ "${refspec#+}" != ':' ]] \
         || deny "Do not push directly to main/master: the refspec $refspec is git's matching refspec, which sends every branch that exists on both sides, main/master included. Name the branch to push."
+      # The regexes further down read the raw command and stop at the | of >|; these words are the ones git gets.
+      # Denied after the allowlist, so a wildcard or variable refspec keeps its own message.
+      if [[ -z "$REFSPEC_DENY" && "$refspec" == +* ]]; then
+        REFSPEC_DENY="Force push is blocked. Use --force-with-lease if you must overwrite remote history."
+      fi
+      if [[ -z "$REFSPEC_DENY" && "${refspec##*:}" =~ ^(refs/heads/|heads/)?(main|master)$ ]]; then
+        REFSPEC_DENY="Do not push directly to main/master. Create a feature branch and open a PR."
+      fi
     done <<< "${rest#*$'\n'}"
   fi
   [[ "$remote" =~ ^[A-Za-z0-9._/@:+-]*$ ]] \
@@ -192,7 +200,7 @@ fi
 # Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too. git counts when
 # it is the command word, or when push, commit or add follows; in grep -rn git --include=*.sh it is only an argument.
 GIT_RUN="git([[:space:]]+(${GIT_GOPT}))+"
-GIT_FIRST="${GIT_CMD_POS}((env|sudo|exec)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*|${GIT_NV})*(\\\\|[^[:space:];&|()\`\$]*/)?"
+GIT_FIRST="${GIT_CMD_POS}((env|${GIT_WRAP_WORD})[[:space:]]+(-[^[:space:]]+[[:space:]]+)*|${GIT_NV})*(\\\\|[^[:space:];&|()\`\$]*/)?"
 GIT_OPTIONS=$(grep -oE "${GIT_FIRST}${GIT_RUN}|${GIT_AT}${GIT_RUN}[[:space:]]([^;&|]*[[:space:]])?(push|commit|add)${GIT_SUB_END}" <<< "$SHELL_ONLY" \
   | grep -oE "${GIT_AT}${GIT_RUN}" || true)
 while IFS= read -r run; do
@@ -246,6 +254,7 @@ if [[ "$ALIAS_PUSH" == 1 || -n "$(git_matches "push${GIT_SUB_END}")" ]]; then
   ENV_SEG=""
   SHELL_ALIAS_SEG=""
   UNLISTED=""
+  REFSPEC_DENY=""
   # A push alias is matched by its name on the command line and by what it expands to; the words after it on the
   # command line are push's arguments, shell alias or not (deny_config_push_target denies a shell alias that is not
   # a plain git push).
@@ -286,6 +295,7 @@ if [[ "$ALIAS_PUSH" == 1 || -n "$(git_matches "push${GIT_SUB_END}")" ]]; then
   fi
   # A flag is denied after the checks below, so --all, --mirror and a force push keep their own messages.
   [[ "$UNLISTED" == -* ]] || deny_unlisted "$UNLISTED"
+  [[ -z "$REFSPEC_DENY" ]] || deny "$REFSPEC_DENY"
   # 同一段 push 內，refspec 目標是 main / master（或 git 會補成 refs/heads/main 的 heads/main）才算；分支名只含 main 片段、
   # push 以外的 main 字樣不算。擋直推 main 以 security-guard 為準：hooks/opsx-grant-gate.sh 的 push_main 只用來分授權等級，認得的寫法比這裡少。
   # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
@@ -352,7 +362,7 @@ if [[ "$ALIAS_COMMIT" == 1 || -n "$(git_matches "commit${GIT_SUB_END}")" ]]; the
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
-    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command stages or writes (git add, a redirect, git config) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own."
+    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command, or a command in the same pipeline as the commit, stages or writes (git add, a redirect, git config, cp, tee) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own; a commit that takes changes from the work tree may only pipe into cat, head, tail, grep, wc, cut, tr or nl, written as the bare command name with no redirect to a file."
     deny_background commit "$seg"
     [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"
