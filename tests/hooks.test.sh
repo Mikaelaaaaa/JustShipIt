@@ -326,6 +326,14 @@ printf '{"Acmecorp-AI/eval-core":{"once":["env"]}}' > "$PD/authz.json"
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** Add File: tests/newdir/a.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: env 有授權、test-path 沒有，patch 要擋"
 reason "$out" | grep -q 'action: test-path' || fail "grant: 要說缺 test-path: $(reason "$out")"
 assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '["env"]' "grant: patch 被擋時 env 的這次還在"
+# 一個 patch 把好幾個測試檔放進沒有測試的目錄：訊息列出每個檔，授權只用掉一次（design D9）
+printf '{}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: tests/newa/a.test.ts\n+x\n*** Add File: tests/newb/b.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 兩個新目錄的測試檔沒授權要擋"
+reason "$out" | grep -qF 'tests/newa/a.test.ts' || fail "grant: test-path 訊息要列第一個檔: $(reason "$out")"
+reason "$out" | grep -qF 'tests/newb/b.test.ts' || fail "grant: test-path 訊息要列第二個檔: $(reason "$out")"
+printf '{"Acmecorp-AI/eval-core":{"once":["test-path"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: tests/newa/a.test.ts\n+x\n*** Add File: tests/newb/b.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 一次 test-path 授權放行整個 patch"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "grant: 多個測試檔只用掉一次 test-path"
 printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
 # 標頭帶前後空白或 CRLF：去掉再比對；解析不出任何檔名就擋，不放行
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env \n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 檔名尾端空白的 .env"
@@ -354,7 +362,11 @@ done
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改專案的 dispatch.json 不擋: $(reason "$out")"
 out="$(gg Write "{\"file_path\":\"$R/config/grants.toml\",\"content\":\"x\"}")"; [ "$(decision "$out")" != deny ] || fail "grant: Write 專案的 grants.toml 不擋: $(reason "$out")"
 out="$(gg Bash "$(cmdj 'printf x > config/dispatch.json')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫專案的 dispatch.json 不擋: $(reason "$out")"
-out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/../state/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 路徑含 .. 的 dispatch.json 分不出在哪，照擋"
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/../state/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 含 .. 解開後是 state 目錄的 dispatch.json 照擋"
+# design D10：.. 先解開再比路徑，專案裡的同名檔放行；展不開的變數照擋
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/../dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改 config/../dispatch.json 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'cp /tmp/x config/../grants.toml')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫 config/../grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'cp out.json $OUT/dispatch.json')")"; assert_eq "$(decision "$out")" deny "grant: 目錄是變數的 dispatch.json 展不開，照擋"
 # codex 只有 apply_patch，擋下的訊息不能只叫它用 Edit 或 Write 寫 gates.md
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch')")"
 reason "$out" | grep -q 'apply_patch' || fail "grant: deny 訊息要提到 apply_patch 也能寫 gates.md: $(reason "$out")"

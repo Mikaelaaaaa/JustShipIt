@@ -255,14 +255,31 @@ repo_rel() { # <絕對路徑>
   done
   printf '%s' "$p"
 }
+resolve_dots() { # <絕對路徑>：只照字串去掉 . 與 ..，不碰檔案系統。呼叫前已排除萬用字元，展開 $1 不會比對檔名
+  local IFS=/ part out=()
+  for part in $1; do
+    case "$part" in
+      ''|.) ;;
+      ..) [ "${#out[@]}" -eq 0 ] || unset 'out[${#out[@]}-1]' ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  [ "${#out[@]}" -eq 0 ] && { printf '/'; return; }
+  printf '/%s' "${out[@]}"
+}
 # opsx 自己的授權狀態檔：state 目錄的 dispatch.json 與 grants.toml（design D8）。專案裡同名的檔不算。
-# 目錄讀不出來（含變數、萬用字元、~、..）的同名檔分不出在哪，當成是。比字面路徑，也比解開 symlink 後的路徑（/tmp 與 /private/tmp）
+# 目錄讀不出來（含變數、萬用字元、~、引號）的同名檔分不出在哪，當成是；.. 先照字串解開再比（design D10）。
+# 比字面路徑，也比解開 symlink 後的路徑（/tmp 與 /private/tmp）
 is_state_file() { # <絕對路徑>
   local name dir sd real_dir real_sd
   name="$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')"
   case "$name" in dispatch.json|grants.toml) ;; *) return 1 ;; esac
   dir="${1%/*}"; sd="${OPSX_STATE_DIR%/}"
-  case "$dir" in *[\$\`\*\?\[\{~\\\"\']*|..|../*|*/..|*/../*) return 0 ;; esac
+  case "$dir" in *[\$\`\*\?\[\{~\\\"\']*) return 0 ;; esac
+  case "$dir" in
+    /*) dir="$(resolve_dots "$dir")" ;;
+    ..|../*|*/..|*/../*) return 0 ;;
+  esac
   [ "$(printf '%s' "$dir" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$sd" | tr '[:upper:]' '[:lower:]')" ] && return 0
   real_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
   real_sd="$(cd "$sd" 2>/dev/null && pwd -P)" || return 1
@@ -440,11 +457,12 @@ if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ] || [ "$tool" = "apply_patch" ];
     fi
   done <<< "$files"
   [ "$UNMAPPED" = 1 ] && exit 0
-  env_label=""; test_label=""
+  env_label=""; test_label=""; test_need=""
   [ -z "$env_files" ] || env_label="寫${env_files}"
   for f in ${test_files[@]+"${test_files[@]}"}; do
-    if testpath_needs_grant "$f"; then test_label="測試檔寫進沒有既有測試的目錄（${f}）"; break; fi
+    testpath_needs_grant "$f" && test_need="$test_need $f"
   done
+  [ -z "$test_need" ] || test_label="測試檔寫進沒有既有測試的目錄（${test_need# }）"
   # 先全部只查不用：有一項沒授權就整個 patch 擋下，其他項的「這次」不能先被用掉（design D5）。都有了才逐項用掉
   if [ -n "$env_label" ]; then
     rc=0; has_grant "$repo" "$slug" env peek || rc=$?
