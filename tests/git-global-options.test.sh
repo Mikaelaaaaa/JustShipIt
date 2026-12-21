@@ -52,6 +52,13 @@ for row in 'git -C "$WT" commit -m x|git -C "" commit' 'git -C `pwd` commit -m x
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 讀不出 -C 目標要擋（${row%|*}）: $(reason "$out")"
   reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名那一段 ${row##*|}: $(reason "$out")"
 done
+# 空引號的 -C 值不讓子命令錯位：push 照讀不出 -C 目標擋下；不是 push／commit 的子命令照舊放行
+# 驗收：openspec/changes/skeleton-empty-quoted-value/specs/skeleton-empty-quoted-word/spec.md
+for c in 'git -C "" --shallow-file x push origin HEAD:main' "git -C '' -C . push origin HEAD:main" \
+  'git -C $"" push origin HEAD:main' "git -C ''\"\" push origin HEAD:main"; do
+  out="$(sdc "$c")"; assert_eq "$(decision "$out")" deny "空引號的 -C 值要擋（${c}）: $(reason "$out")"
+done
+out="$(sdc "git -C '' status")"; assert_eq "$(decision "$out")" allow "不是 push／commit 的子命令不因空引號被擋: $(reason "$out")"
 # cwd 的暫存不算目標 repo 的
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt
 out="$(sdc "git -C $CLEANR commit -m x")"; assert_eq "$(decision "$out")" allow "cwd 的暫存不算 -C 目標的: $(reason "$out")"
@@ -207,8 +214,8 @@ out="$(in_repo "$SECR" '(git commit)')"; assert_eq "$(decision "$out")" deny "(g
 # 同一份 spec「只是提到 git 或推自己的分支時不擋」
 for c in '(git push origin feat)' '/usr/bin/git push origin feat' 'echo "run git push origin main later"' 'ls .git/push' \
   'grep -rn "git push" hooks' '(git add .env.example)' 'git status # then (git push)' $'python3 - <<\'EOF\'\n# (git push)\nEOF' \
-  'git add a.txt && (. ./.env; npm test)' 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev' \
-  'apt-get install -y git --no-install-recommends'; do
+  'git add a.txt && (. ./.env; npm test)' 'grep -rn --include=*.sh git hooks' 'rg --type sh git' 'npm install --save-dev git' \
+  'apt-get install -y --no-install-recommends git'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "只是提到 git 或推自己的分支要放行（${c}）: $(reason "$out")"
 done
 
@@ -225,15 +232,26 @@ out="$(in_repo "$FEATR" 'git --attr-source HEAD push origin feat')"; assert_eq "
 for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x' "git -C $FEATR --made-up x push origin feat" \
   'git --no-pager log && git --made-up x push origin feat' '(git --made-up x push origin feat)' 'git --made-up x p' 'A=1 git --made-up x p' \
   'sudo -n git --made-up x p' '/usr/bin/git --made-up x p' 'if true; then git --made-up x p; fi' 'timeout 9 git --made-up x push origin feat' \
-  'nohup git --made-up x p' 'nice git --made-up x p'; do
+  'nohup git --made-up x p' 'nice git --made-up x p' 'nice -n 5 git --made-up x p' 'sudo -u root git --made-up x p' \
+  'timeout 9 git --made-up x p' 'stdbuf -o0 git --made-up x p' 'sudo -n -u root nice -n 5 git --made-up x p' 'xargs -n 1 git --made-up x p' \
+  'nice -n 5 /usr/bin/git --made-up x p' 'echo a | xargs -n 1 /usr/bin/git --made-up x p' '"git" --made-up x p' '\git --made-up x p' \
+  $'nice -n 5 git \\\n --made-up x p'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "不認得的全域長選項要擋（${c}）"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done
+# 驗收：openspec/changes/guard-wrapper-valued-options/specs/git-global-options/spec.md「git 當搜尋字時理由提示改寫」
+for c in 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev' 'grep -rn "git" --include=*.sh hooks'; do
+  out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "git 後面接陌生長選項，不論位置都擋（${c}）"
+done
+out="$(in_repo "$FEATR" 'grep -rn git --include=*.sh hooks')"
+reason "$out" | grep -qF -- '--include' || fail "理由要點名 --include: $(reason "$out")"
+reason "$out" | grep -qF 'move the options before it' || fail "理由要提示把選項移到 git 前面: $(reason "$out")"
 # 同一份 spec「git 手冊列出的全域長選項照常放行」
 for c in 'git --no-pager push origin feat' "git --git-dir=$FEATR/.git --work-tree $FEATR push origin feat" \
   'git --literal-pathspecs --no-optional-locks commit -m "fix: x"' 'git --namespace ns push origin feat' 'git --version' 'git --exec-path' \
   'git --exec-path && echo done' 'git --list-cmds=builtins' 'git log --made-up' 'echo "git --made-up x push"' \
   'git --help' 'git --html-path' 'git --man-path' 'git --info-path' 'git --paginate log' 'git --bare log' 'git --no-replace-objects log' \
-  'git --no-lazy-fetch log' 'git --no-advice log' 'git --glob-pathspecs log' 'git --noglob-pathspecs log' 'git --icase-pathspecs log'; do
+  'git --no-lazy-fetch log' 'git --no-advice log' 'git --glob-pathspecs log' 'git --noglob-pathspecs log' 'git --icase-pathspecs log' \
+  'nice -n 5 git --no-pager log' 'grep -rn --include=*.sh git hooks'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "手冊列出的全域長選項要放行（${c}）: $(reason "$out")"
 done
