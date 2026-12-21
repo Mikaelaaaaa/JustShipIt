@@ -56,6 +56,11 @@ assert_grep '先讀 reap.sh' "$pout"
 pout="$(cd "$R" && opsx transcript-extract c --prompt '沒有這句')" || fail "--prompt 比不到要退回最新、回 0"
 assert_grep '幫我修 reap' "$pout"
 assert_rc 2 opsx transcript-extract c --prompt
+# slash 指令開的 session 只記指令名：--prompt 的第一個字去掉 / 跟它比
+printf '%s\n' '{"type":"user","message":{"content":"<command-message>opsx-workflow:apply</command-message>"}}' '{"type":"assistant","message":{"content":"slash 開的 session"}}' > "$PROJ/slash-session.jsonl"
+touch -t 202612100000 "$PROJ/slash-session.jsonl"
+pout="$(cd "$R" && opsx transcript-extract c --prompt '/opsx-workflow:apply c')" || fail "slash 指令的 --prompt 要回 0"
+assert_grep 'slash 開的 session' "$pout"
 
 # --- worktree 路徑有中文（正例）：專案資料夾名逐字元換 -，momo-筆試 是 momo---（不是逐位元組的 7 個 -）---
 mk_change "$R" zh

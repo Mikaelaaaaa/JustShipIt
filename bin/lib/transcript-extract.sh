@@ -17,7 +17,7 @@ opsx_transcript-extract() {
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "transcript-extract: 不在 git repo 裡，或給 --repo"
   top="$(opsx_repo_top "$top")"
-  local repo wt proj f newest="" matched="" first out
+  local repo wt proj f newest="" matched="" first cmd head out
   repo="$(basename "$top")"
   wt="$(jq -r --arg k "$repo/$slug" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" || true
   [ -n "$wt" ] || die "transcript-extract: 找不到 $repo/$slug 的 transcript：dispatch.json 沒記它的 worktree"
@@ -32,10 +32,13 @@ opsx_transcript-extract() {
     [ -z "$newest" ] || [ "$f" -nt "$newest" ] && newest="$f"
     [ -n "$prompt" ] || continue
     first="$(jq -r -R -n 'first(inputs | fromjson? | select(.type=="user" and .isMeta != true) | (.message.content // "") | if type=="string" then . else ([.[] | select(.type=="text") | .text] | join("\n")) end | sub("^\\s+";"") | select(. != "" and (startswith("<") and (startswith("<command-message>") | not) | not))) | split("\n")[0]' "$f" 2>/dev/null)" || first=""
+    # slash 指令開的 session 只記得指令名（不帶 /），跟開場提示的第一個字去掉 / 比
+    cmd=""
     case "$first" in
-      "<command-message>"*) first="/${first#<command-message>}"; first="${first%%<*}" ;;
+      "<command-message>"*) cmd="${first#<command-message>}"; cmd="${cmd%%<*}" ;;
     esac
-    if [ "$first" = "$prompt" ] || { [ "${first:0:1}" = / ] && [ "${prompt%% *}" = "$first" ]; }; then
+    head="${prompt%% *}"
+    if [ "$first" = "$prompt" ] || { [ -n "$cmd" ] && [ "${head#/}" = "$cmd" ]; }; then
       [ -z "$matched" ] || [ "$f" -nt "$matched" ] && matched="$f"
     fi
   done

@@ -365,7 +365,7 @@ real_path() { # <絕對路徑>：相對路徑照原樣印（底下一層層往�
     n=$((n + 1))
   done
   d="$p"
-  while [ -n "$d" ] && [ ! -d "$d" ]; do rest="/${d##*/}$rest"; d="${d%/*}"; done
+  while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d#"${d%/*}"}$rest"; d="${d%/*}"; done
   d="$(cd -P "${d:-/}" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return; }
   printf '%s%s' "${d%/}" "$rest"
 }
