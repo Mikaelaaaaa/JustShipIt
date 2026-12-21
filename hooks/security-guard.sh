@@ -173,8 +173,9 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
     git_config_values recurse "$1" "$2" --get-regexp '^(push\.recursesubmodules|submodule\.recurse)$'
     recurse=${recurse##*$'\n'}
     case "$recurse" in
-      submodule.recurse|"submodule.recurse "[Tt][Rr][Uu][Ee]|"submodule.recurse "[Yy][Ee][Ss]|"submodule.recurse "[Oo][Nn]|"submodule.recurse 1") recurse=on-demand ;;
-      "submodule.recurse "*) recurse=no ;;
+      # git 的布林：false/no/off/0/空值是假，其他（沒值的鍵、2 這類非 0 整數）都是真
+      "submodule.recurse "|"submodule.recurse "[Ff][Aa][Ll][Ss][Ee]|"submodule.recurse "[Nn][Oo]|"submodule.recurse "[Oo][Ff][Ff]|"submodule.recurse 0") recurse=no ;;
+      submodule.recurse|"submodule.recurse "*) recurse=on-demand ;;
       "push.recursesubmodules "*) recurse=${recurse#* } ;;
     esac
   fi

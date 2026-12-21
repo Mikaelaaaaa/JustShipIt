@@ -45,6 +45,18 @@ out2="$(cd "$R" && opsx transcript-extract c)" || fail "在 repo 裡不帶 --rep
 assert_eq "$out2" "$out" "同一張卡寫同一個檔"
 assert_eq "$(wc -l < "$out" | tr -d ' ')" 3 "重跑不重複寫"
 
+# --- pane 重開過（design D29）：--prompt 給開場提示的第一行，取第一則真的使用者訊息比得到的那份，不是最新的 ---
+pout="$(cd "$R" && opsx transcript-extract c --prompt '舊 session 的話' 2>"$FX/err")" || fail "--prompt 比得到要回 0: $(cat "$FX/err")"
+assert_grep '舊 session 的話' "$pout"
+assert_not_grep '幫我修 reap' "$pout"
+# 比的是第一則訊息，不是任何一則：新 session 的第一則是「幫我修 reap」
+pout="$(cd "$R" && opsx transcript-extract c --prompt '幫我修 reap')" || fail "--prompt 比新 session 要回 0"
+assert_grep '先讀 reap.sh' "$pout"
+# 比不到（反例）：退回取最新的一份
+pout="$(cd "$R" && opsx transcript-extract c --prompt '沒有這句')" || fail "--prompt 比不到要退回最新、回 0"
+assert_grep '幫我修 reap' "$pout"
+assert_rc 2 opsx transcript-extract c --prompt
+
 # --- worktree 路徑有中文（正例）：專案資料夾名逐字元換 -，momo-筆試 是 momo---（不是逐位元組的 7 個 -）---
 mk_change "$R" zh
 ZWT="$FX/momo-筆試/wt"; mkdir -p "$ZWT"
@@ -75,7 +87,7 @@ assert_rc 2 opsx transcript-extract c d --repo "$R"
 RS="$OPSX_ROOT/skills/reflect/SKILL.md"
 assert_fixed() { grep -qF -- "$1" "$2" || fail "'$1' not in $2"; }
 assert_not_fixed() { ! grep -qF -- "$1" "$2" || fail "'$1' should not be in $2"; }
-assert_fixed 'run `opsx transcript-extract <slug>` as its own Bash command' "$RS"
+assert_fixed "run \`opsx transcript-extract <slug> --prompt '<first line of the opening prompt>'\` as its own Bash command" "$RS"
 assert_fixed 'Read the file at the path it prints' "$RS"
 assert_not_fixed 'Inside autopilot the extraction command is denied' "$RS"
 assert_not_fixed '## reflect-extract' "$RS"

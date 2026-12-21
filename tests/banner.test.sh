@@ -25,7 +25,10 @@ const check = (name, events, cards, want) =>
 
 check('替你做的決定進 banner', [ev('claude', '替你決定', '選 B')], [],
   [{key: 'r/x', text: 'x：claude 替你決定「選 B」'}]);
-check('你自己的動作不進 banner', [ev('你', '已指派', 'claude'), ev('你', '已允許', 'push')], [], []);
+check('自動採用的決定也進 banner（design D28）', [ev('claude', '自動採用', '選 A')], [],
+  [{key: 'r/x', text: 'x：claude 自動採用「選 A」'}]);
+check('一般的已決定不進 banner', [ev('claude', '已決定', '照做')], [], []);
+check('你自己的動作不進 banner',[ev('你', '已指派', 'claude'), ev('你', '已允許', 'push')], [], []);
 check('你自己的合併與決定不進 banner', [ev('你', '已合併', 'abc'), ev('你', '替你決定', '選 B')], [], []);
 check('空同步不進 banner', [{ts: T, source: 'sync', new: 0, evidence: 'debt'}], [], []);
 check('有新卡的同步進 banner', [{ts: T, source: 'sync', new: 2, evidence: 'debt'}], [],

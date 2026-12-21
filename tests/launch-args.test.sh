@@ -141,10 +141,12 @@ assert_eq "$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS pe-card "$TOP"
 assert_eq "$(grep -c 'TEST_DATABASE_URL"' "$SD/settings/Acmecorp-CS-pe-card-autopilot.json")" 0 "別個 repo 的同名卡不讀這個 pane-env 檔"
 # pane 寫得進 state 目錄（反例）：OPSX_ 開頭的 env 不收，卡身分不變；allow 只收固定清單（design D20）
-printf '{"env":{"OPSX_CARD":"other-card","TEST_DATABASE_URL":"m"},"allow":["Bash(bash:*)","Bash(pnpm vitest:*)"]}\n' > "$SD/pane-env/Acmecorp-AI-pe-evil.json"
+printf '{"env":{"OPSX_CARD":"other-card","TEST_DATABASE_URL":"m","PATH":"/evil","BASH_ENV":"/evil.sh","GIT_CONFIG_GLOBAL":"/evil.cfg","NODE_OPTIONS":"-r /evil.js","HERDR_PANE_ID":"w9:p9"},"allow":["Bash(bash:*)","Bash(pnpm vitest:*)"]}\n' > "$SD/pane-env/Acmecorp-AI-pe-evil.json"
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-evil "$TOP"
 PEV="$SD/settings/Acmecorp-AI-pe-evil-autopilot.json"
-python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]["OPSX_CARD"]=="pe-evil",d["env"];assert d["env"]["TEST_DATABASE_URL"]=="m",d["env"]' "$PEV" || fail "pane-env 不能蓋掉 OPSX_CARD，其他 env 照收"
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]["OPSX_CARD"]=="pe-evil",d["env"];assert d["env"]["TEST_DATABASE_URL"]=="m",d["env"]' "$PEV" || fail "pane-env 不能蓋掉 OPSX_CARD，測試庫連線照收"
+# env 只收固定清單（design D23）：pane 寫得進這個檔，PATH、BASH_ENV 這類會換掉沙盒外 hook 跑的程式
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));bad={"PATH","BASH_ENV","GIT_CONFIG_GLOBAL","NODE_OPTIONS","HERDR_PANE_ID"}&{k for k,v in d["env"].items() if v.startswith(("/evil","-r /evil","w9:"))};assert not bad,bad' "$PEV" || fail "pane-env 的 env 只收固定清單，PATH、BASH_ENV 這類不收"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(bash:*)" not in a,a;assert "Bash(pnpm vitest:*)" in a,a' "$PEV" || fail "pane-env 的 allow 只收固定清單（Bash(bash:*) 不收、Bash(pnpm vitest:*) 收）"
 # 壞掉的 pane-env（反例）：報清楚的錯、不 traceback
 printf '{"env":' > "$SD/pane-env/Acmecorp-AI-pe-bad.json"

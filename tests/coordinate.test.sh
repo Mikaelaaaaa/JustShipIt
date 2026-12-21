@@ -319,6 +319,10 @@ round || fail "rc: $(cat "$FX/out")"
 grep '依賴成環' "$LOG" | grep 'feature x' | grep -q 'y' || fail "兩個 feature 互相依賴要記依賴成環與 x、y：$(cat "$LOG")"
 assert_not_grep '等 y1 merged 才開 session' "$LOG"
 assert_eq "$(count '^opsx dispatch')" 0 "成環不開 session：$(cat "$OPSX_FAKE_LOG")"
+# 成環要通知使用者一次（design D26），同一個環下一輪不再通知
+assert_eq "$(count '^notification show .*依賴成環')" 1 "feature 依賴成環通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show .*依賴成環')" 0 "同一個環不再通知：$(cat "$OPSX_FAKE_LOG")"
 # 單向依賴照舊等合併（反例）
 xy_wp ""; cards '[]'
 round || fail "rc: $(cat "$FX/out")"
@@ -3201,18 +3205,28 @@ hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
 rm -f "$MG" "$ATT"
 
-# --- 等 agent 修（design D18）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:apply；agent 在做、剛叫過都不送 ---
+# --- 等 agent 修（design D18、D24、D25）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:pr（把要改的列轉成 task 的是 pr）；
+# agent 在做、剛叫過都不送；交不回 pane（互動模式、有 drive）就通知使用者一次 ---
+prd() { count '^agent prompt m /opsx-workflow:pr m$'; }
 applied() { count '^agent prompt m /opsx-workflow:apply m$'; }
-fixw() { # <agent_status JSON> <次數紀錄 JSON> <送 apply 次數> <說明>
-  rm -f "$MEMO" "$MG"; printf '%s' "$2" > "$ATT"
-  cards '[{"slug":"m","section":"等待中","hold":"等 agent 修","stage":"babysit","dispatch":'"$DN"',"agent_status":'"$1"',"mr":'"$(mrj ready absent)"'}]'
+cantfix() { count '\[demo/m\] 等 agent 修但交不回 pane'; }
+fixround() { # <agent_status JSON> <dispatch JSON>
+  cards '[{"slug":"m","section":"等待中","hold":"等 agent 修","stage":"babysit","dispatch":'"$2"',"agent_status":'"$1"',"mr":'"$(mrj ready absent)"'}]'
   OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
-  assert_eq "$(applied) $(babysat)" "$3 0" "$4：$(cat "$OPSX_FAKE_LOG")"
 }
-fixw '"idle"' '{}' 1 "等 agent 修、idle、沒叫過：送 /opsx-workflow:apply"
-fixw '"done"' '{}' 1 "等 agent 修、done：送 /opsx-workflow:apply"
-fixw '"working"' '{}' 0 "等 agent 修、agent 在做：不送"
-fixw '"idle"' "$(hb '邏輯表要改' 1 3)" 0 "剛叫過 10 分鐘內：不送"
+fixw() { # <agent_status JSON> <次數紀錄 JSON> <送 pr 次數> <通知次數> <說明> [dispatch JSON]
+  rm -f "$MEMO" "$MG"; printf '%s' "$2" > "$ATT"
+  fixround "$1" "${6:-$DN}"
+  assert_eq "$(prd) $(applied) $(babysat) $(cantfix)" "$3 0 0 $4" "$5：$(cat "$OPSX_FAKE_LOG")"
+}
+fixw '"idle"' '{}' 1 0 "等 agent 修、idle、沒叫過：送 /opsx-workflow:pr"
+fixw '"done"' '{}' 1 0 "等 agent 修、done：送 /opsx-workflow:pr"
+fixw '"working"' '{}' 0 0 "等 agent 修、agent 在做：不送不通知"
+fixw '"idle"' "$(hb '邏輯表要改' 1 3)" 0 0 "剛叫過 10 分鐘內：不送不通知"
+fixw '"idle"' '{}' 0 1 "互動模式交不回：通知一次" '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+fixround '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+assert_eq "$(cantfix)" 0 "同一個 head 交不回只通知一次：$(cat "$OPSX_FAKE_LOG")"
+fixw '"idle"' '{}' 0 1 "有 drive 交不回：通知一次" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":4242}'
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---

@@ -90,8 +90,10 @@ if g.get("push"): allow.append("Bash(git push:*)")
 if g.get("mr"): allow+=["Bash(glab mr create:*)","Bash(glab mr update:*)","Bash(glab mr note create:*)","Bash(glab mr note list:*)","Bash(gh pr create:*)","Bash(gh pr edit:*)","Bash(glab issue note:*)","Bash(glab issue comment:*)","Bash(gh issue comment:*)"]   # gh pr comment 與 glab api 不進 allow：規則放行形狀之外的寫法（-R other/repo、merge?x=/notes/1）
 if g.get("migrate"): allow+=["Bash(pnpm db:migrate:*)","Bash(pnpm --filter * run db:migrate:*)","Bash(alembic upgrade:*)"]
 # pane-env/<repo>-<卡>.json：這張卡自己的測試庫 env 與多放行的指令（協調者寫，讓 pane 自己跑 tsc 與 ring3）
-# state dir 是 pane 自己寫得進的地方，所以這個檔不能拿來加任意放行或改卡的身分：OPSX_ 開頭的 env 不收，allow 只收 PANE_ALLOW 裡的
+# state dir 是 pane 自己寫得進的地方，所以這個檔不能拿來加任意放行、改卡的身分，或換掉沙盒外 hook 跑的程式（PATH、BASH_ENV）：
+# env 只收 PANE_ENV 裡的鍵，allow 只收 PANE_ALLOW 裡的
 PANE_ALLOW=("Bash(pnpm tsc:*)","Bash(pnpm typecheck:*)","Bash(pnpm test:*)","Bash(pnpm vitest:*)","Bash(pytest:*)")
+PANE_ENV=("TEST_DATABASE_URL","DATABASE_URL","TEST_REDIS_URL","REDIS_URL")
 pe=os.path.join(sd,"pane-env",f"{repo}-{os.environ['OPSX_NAME']}.json")
 try:
     extra=json.load(open(pe))
@@ -99,7 +101,7 @@ except FileNotFoundError: extra={}
 except (OSError,ValueError) as e: raise SystemExit(f"pane-env 檔 {pe} 讀不了：{e}")
 if not (isinstance(extra,dict) and isinstance(extra.get("env",{}),dict) and isinstance(extra.get("allow",[]),list)):
     raise SystemExit(f"pane-env 檔 {pe} 要是 {{\"env\": {{…}}, \"allow\": […]}}")
-env.update({k:str(v) for k,v in extra.get("env",{}).items() if not k.startswith("OPSX_")})
+env.update({k:str(v) for k,v in extra.get("env",{}).items() if k in PANE_ENV})
 allow+=[a for a in extra.get("allow",[]) if a in PANE_ALLOW and a not in allow]
 settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirectories":dirs}}
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；

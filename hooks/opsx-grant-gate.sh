@@ -149,7 +149,8 @@ URL_CHECKED=0; URL_SEGS=""
 url_external_segment() { # [<段>]：給段時問那段，沒給時問整條指令有沒有外部呼叫
   if [ "$URL_CHECKED" = 0 ]; then
     URL_CHECKED=1
-    if printf '%s' "$sk_url" | grep -qE "$RE_NET_WORD"; then
+    # 原文也要看：骨架把 python3 -c "…" 這類內嵌程式碼的引號值清空，網路指令字只在原文裡
+    if printf '%s %s' "$sk_url" "$cmd" | grep -qE "$RE_NET_WORD"; then
       URL_SEGS="$(OPSX_CMD="$cmd" OPSX_LIB="$OPSX_ROOT/bin/lib" OPSX_SKEL="$OPSX_ROOT/hooks/cmd-skeleton.pl" "$OPSX_PY" -I - <<'PY'
 import os, re, subprocess, sys
 sys.path.insert(0, os.environ["OPSX_LIB"])
@@ -163,6 +164,10 @@ def skeleton(*opts):
 
 NET = ("curl", "wget", "http", "https")
 RUNNERS = ("xargs", "find", "watch", "parallel", "eval", "sh", "bash", "zsh", "dash", "ssh")
+# 帶 -c／-e 跑內嵌程式碼的直譯器：程式碼在骨架裡是空引號，看不到要叫什麼，只能看整條原文有沒有網路指令字
+INTERP = re.compile(r"(python[0-9.]*|node|nodejs|perl|ruby|php|deno|bun)")
+INLINE = re.compile(r"-[A-Za-z]*[ce]|--eval|--print|-p")
+RAW_NET = re.compile(r"(^|[^A-Za-z0-9_.-])(curl|wget|https?)([^A-Za-z0-9_.-]|$)")
 # 吃一個值、值不是目的地的選項
 VALUED = {
     "curl": {"-o", "--output", "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-H", "--header",
@@ -195,6 +200,9 @@ def external(segment):
     # 寧可多擋：find -name curl 這種只是當參數提到的也擋，要放行改寫成不提網路指令名的寫法
     if name in RUNNERS:
         return any(w.strip("'\"").rsplit("/", 1)[-1] in NET for w in words[1:])
+    # 寧可多擋：同一條指令別段提到網路指令字，這段的內嵌程式碼也算外部
+    if INTERP.fullmatch(name) and any(INLINE.fullmatch(w) for w in words[1:]):
+        return bool(RAW_NET.search(os.environ["OPSX_CMD"]))
     if name not in NET:
         return False
     valued, redirect = VALUED.get(name, set()), REDIRECT.get(name, set())

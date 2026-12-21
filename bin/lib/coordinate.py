@@ -822,7 +822,7 @@ class Round:
 
     def hand_back(self, c, reason, skill="babysit"):
         """MR 卡在 agent 自己修得了的原因（attempts.FIXABLE）、autopilot 卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:<skill> 給這張卡的 pane。
-        邏輯表只剩要改的列（LOGIC_FIX）送 apply，其他送 babysit。
+        邏輯表只剩要改的列（LOGIC_FIX）送 pr，其他送 babysit。
         次數跟 drive 共用 attempts，綁 MR head 與原因，叫滿了由 attempts 在卡上開 gate。
         叫過之後等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；送不出去時回 False，由呼叫端通知人。
         有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡、互動模式的 pane 前有人，都不打斷。"""
@@ -2022,6 +2022,9 @@ class Round:
                 if cycle:
                     owners = [g.get("name") for g in features if any(p.get("name") in cycle for p in g.get("prs") or [])]
                     self.log("?? %s 的 feature %s 依賴成環：%s（feature %s），改 workplan" % (repo, name, " → ".join(cycle), "、".join(owners)))
+                    # 只寫 log 的話沒人看得到，這個 feature 會一直不開；鍵用環的內容，同一個環只通知一次
+                    self.send_notification("%s/cycle/%s" % (repo, "→".join(sorted(set(cycle)))), "[%s] feature %s 依賴成環" % (repo, name),
+                                           "%s（feature %s），改 %s/openspec/workplan.yaml" % (" → ".join(cycle), "、".join(owners), top))
                     continue
                 missing = [d for d in f.get("depends-on") or [] if not chain.dep_met(top, prs, d)]
                 if missing:
@@ -2808,9 +2811,11 @@ def one_round(state, dry):
             # 用量上限暫停時 pane 沒額度，不交回，照舊通知人
             if reason and (c["agent_status"] != "working" or session_scope(c)) and (paused or not r.hand_back(c, reason)):
                 r.notify(c, "mr-stuck", ident, "MR 卡在" + spaced(reason), "看板／MR：" + c["mr"]["url"])
-        # 邏輯表只剩要改的列，修的是 agent：pane 閒著沒人叫它，卡會一直停在等待中
-        if not paused and c["hold"] == "等 agent 修":
-            r.hand_back(c, LOGIC_FIX, "apply")
+        # 邏輯表只剩要改的列，修的是 agent：pane 閒著沒人叫它，卡會一直停在等待中。把要改的列轉成 task 的是 pr，不是 apply
+        if (not paused and c["hold"] == "等 agent 修" and (c["agent_status"] != "working" or session_scope(c))
+                and not r.hand_back(c, LOGIC_FIX, "pr")):
+            r.notify(c, "logic-fix", c["mr"]["head_sha"] if c["mr"] else "", "等 agent 修但交不回 pane",
+                     "邏輯表還有要改的列，pane 是互動模式、有 drive 或沒派出：在 pane 跑 /opsx-workflow:pr %s" % c["slug"])
         # 用量上限暫停時 pane 沒額度，等待中一律會超時，推了也沒人能動
         if not paused:
             r.watch_waiting(c)

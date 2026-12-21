@@ -162,7 +162,9 @@ for row in 'curl http://localhost:3000/x|allow' 'curl https://example.com/x|deny
   'find . -exec curl https://example.com \;|deny' 'find . -maxdepth 0 -execdir wget https://example.com \;|deny' 'find . -ok curl https://example.com \;|deny' \
   'watch curl https://example.com|deny' 'watch -n 5 curl https://example.com|deny' 'parallel curl ::: https://example.com|deny' \
   'eval curl https://example.com|deny' "sh -c 'curl https://example.com'|deny" 'ssh host curl https://example.com|deny' \
-  'find . -name x -print|allow' 'find . -exec grep -n x {} \;|allow' 'watch -n 5 git status|allow' 'eval echo hi|allow' 'ssh host uptime|allow'; do
+  'find . -name x -print|allow' 'find . -exec grep -n x {} \;|allow' 'watch -n 5 git status|allow' 'eval echo hi|allow' 'ssh host uptime|allow' \
+  "python3 -c \"__import__('os').system('curl https://example.com')\"|deny" "node -e \"require('child_process').execSync('curl https://example.com')\"|deny" \
+  "perl -e 'system(\"wget https://example.com\")'|deny" 'python3 tests/x.py|allow' "python3 -c \"print(1)\"|allow"; do
   c="${row%|*}"; out="$(gg "$c")"
   assert_eq "$(decision "$out")" "${row##*|}" "沒有 external 授權（${c}）: $(reason "$out")｜$(head -c 300 "$FX/hook.err")"
   if [ "${row##*|}" = deny ]; then reason "$out" | grep -qF 'action: external' || fail "要擋在 external 授權（${c}）: $(reason "$out")"; fi

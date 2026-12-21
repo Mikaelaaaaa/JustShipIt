@@ -1335,7 +1335,9 @@ function pageArchived(){
 /* ---------- 紀錄 tab：opsx timeline，開紀錄頁才拉 ---------- */
 const LOG_FILTERS=[['all','全部'],['you','你回的'],['agent','替你做的決定'],['merge','指派與合併']];
 const MERGE_TAGS=['已指派','已停止','已合併'];
-const TAG_BADGE={'已合併':'ok','已允許':'ok','已決定':'ok','替你決定':'data','已指派':'accent','已停止':'line','同步':'line','驗證':'ok','其他':'line'};
+/* agent 沒問人就定下的：替你決定，與照建議採用的自動採用 */
+const AGENT_TAGS=['替你決定','自動採用'];
+const TAG_BADGE={'已合併':'ok','已允許':'ok','已決定':'ok','替你決定':'data','自動採用':'data','已指派':'accent','已停止':'line','同步':'line','驗證':'ok','其他':'line'};
 const LOG_PAGE=200;
 ui.logLimit=LOG_PAGE;
 function logMore(){ui.logLimit+=LOG_PAGE;}
@@ -1345,7 +1347,7 @@ let logQuery=null;
 function syncLogLimit(query){if(query!==logQuery){logQuery=query;ui.logLimit=LOG_PAGE;}}
 function evKeep(e){
   const f=F.ev;
-  return f==='all'||(f==='you'&&e.who==='你')||(f==='agent'&&e.tag==='替你決定')||(f==='merge'&&MERGE_TAGS.includes(e.tag));
+  return f==='all'||(f==='you'&&e.who==='你')||(f==='agent'&&AGENT_TAGS.includes(e.tag))||(f==='merge'&&MERGE_TAGS.includes(e.tag));
 }
 const dayOf=ts=>{if(!ts)return '時間不明';const d=new Date(ts);return isNaN(d)?'時間不明':d.toLocaleDateString('sv');};
 const hhmm=ts=>{if(!ts)return '';const d=new Date(ts);return isNaN(d)?'':d.toTimeString().slice(0,5);};
@@ -1385,7 +1387,7 @@ function bannerItems(events,cards,lastSeen){
     const k=e.repo+'/'+e.slug;
     if(e.source==='sync'){if(e.new>0)items.push({text:`同步 ${e.evidence}：${e.new} 張新卡`});continue;}
     if(e.who==='你')continue;
-    if(e.tag==='替你決定')items.push({key:k,text:`${e.slug}：${e.who} 替你決定「${e.text}」`});
+    if(e.tag==='替你決定'||e.tag==='自動採用')items.push({key:k,text:`${e.slug}：${e.who} ${e.tag}「${e.text}」`});
     else if(e.tag==='已合併'){merged.add(k);items.push({key:k,text:`${e.slug} 已合併`});}
     else if(e.tag==='已指派'&&e.who==='系統')items.push({key:k,text:`${e.slug} 自動派出：${e.text}`});
   }

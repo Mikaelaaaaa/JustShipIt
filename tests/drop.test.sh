@@ -356,6 +356,17 @@ fs = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml").get("features"
 print(" ".join("%s:%s" % (p["name"], ",".join(p.get("depends-on") or [])) for f in fs for p in f.get("prs") or []))' "$OPSX_ROOT/bin/lib" "$W"; }
 assert_eq "$(wp)" "wy:wz wz:" "workplan 沒有 wx，wy、wz 的 depends-on 沒有 wx"
 assert_grep '- name: wy  # 註解留著' "$W/openspec/workplan.yaml"
+# 捨棄的卡有還沒合的依賴（design D27）：依賴它的卡接手 wa（pending），已合的 wm 不接、已有的 wc 不重複
+WD="$(opsx new --name wd --repo "$W" -- 中間那張)"
+cp "$W/openspec/workplan.yaml" "$W/wp-keep.yaml"
+printf '%s\n' 'features:' '  - name: fd' '    prs:' '      - name: wa' '        branch: feat/wa/m' '        status: pending' '        changes:' '          - name: wa' '            status: pending' \
+  '      - name: wm' '        branch: feat/wm/m' '        status: merged' '        changes:' '          - name: wm' '            status: done' \
+  '      - name: wc' '        branch: feat/wc/m' '        status: pending' '        changes:' '          - name: wc' '            status: pending' \
+  '      - name: wd' '        branch: feat/wd/m' '        status: pending' '        depends-on: [wa, wm, wc]' '        changes:' '          - name: wd' '            status: pending' \
+  '      - name: wb' '        branch: feat/wb/m' '        status: pending' '        depends-on: [wd, wc]' '        changes:' '          - name: wb' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WD" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 有依賴的卡：$out"
+assert_eq "$(wp)" "wa: wm: wc: wb:wa,wc" "wb 不再等 wd，接手 wd 還沒合的 wa，不接已合的 wm，wc 不重複"
+mv "$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
 before="$(shasum "$W/openspec/workplan.yaml")"
 out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
 assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"
@@ -367,5 +378,6 @@ rm -f "$W/openspec/workplan.yaml"; mkdir "$W/openspec/workplan.yaml"
 rc=0; out="$(opsx drop "$WV" --repo "$W" -- 不要了 2>&1)" || rc=$?
 [ "$rc" -ne 0 ] || fail "workplan 拿不掉要回非 0：$out"
 assert_no_file "$W/openspec/changes/$WV"
-case "$out" in *workplan*) ;; *) fail "stderr 要點名 workplan：$out" ;; esac
+case "$out" in *"已捨棄並歸檔，但 workplan 沒拿掉"*) ;; *) fail "要說已歸檔、workplan 沒拿掉：$out" ;; esac
+case "$out" in *"沒有捨棄"*) fail "卡已歸檔，不能報沒有捨棄：$out" ;; esac
 echo ok

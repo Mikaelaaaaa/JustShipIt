@@ -267,12 +267,14 @@ def _dep_list(lines: list, item: tuple):
 
 
 def _redirect(lines: list, item: tuple, names: set, to, own: set):
-    """item 的 depends-on 裡 names 換成 to，回 (起, 迄, 新行)；to 是 None、已經在清單裡或是 own（自己）就只拿掉。沒提到 names 回 None。"""
+    """item 的 depends-on 裡 names 換成 to（一個名字，或一串名字），回 (起, 迄, 新行)；to 是 None、已經在清單裡或是 own（自己）就只拿掉。
+    沒提到 names 回 None。"""
     got = _dep_list(lines, item)
     if got is None or not names & set(got[2]):
         return None
     start, end, old, rows = got
-    new = list(dict.fromkeys(v for v in (to if d in names else d for d in old) if v is not None and v not in own))
+    tos = to if isinstance(to, list) else [to]
+    new = list(dict.fromkeys(v for d in old for v in (tos if d in names else [d]) if v is not None and v not in own))
     head, ind = lines[start], " " * (item[2] + 2)
     if rows is None or not new:
         raw = "\n".join(lines[start:end])
@@ -283,8 +285,10 @@ def _redirect(lines: list, item: tuple, names: set, to, own: set):
     for v, r in zip(old, rows):
         if v not in names:
             line_of.setdefault(v, lines[r])
-        elif to is not None:
-            line_of.setdefault(to, lines[r].replace(v, to, 1))
+        else:
+            for t in tos:
+                if t is not None:
+                    line_of.setdefault(t, lines[r].replace(v, t, 1))
     return start, end, [head] + [line_of[v] for v in new]
 
 
@@ -331,11 +335,14 @@ def still_waiting(top: str, card: str, names: list) -> list:
     return [n for n in names if n in own or n in now]
 
 
-def _folded(text: str, src: str, into, plan: dict) -> str:
-    """workplan 全文拿掉 src 的 PR（PR 底下還有別的 change 就只拿掉它那一個），依賴它的改成依賴 into；into 是 None 時只拿掉依賴。"""
+def _folded(text: str, src: str, into, plan: dict, inherit=None) -> str:
+    """workplan 全文拿掉 src 的 PR（PR 底下還有別的 change 就只拿掉它那一個），依賴它的改成依賴 into；into 是 None 時只拿掉依賴。
+    inherit 給了（捨棄時 src 還沒合的依賴）就讓依賴 src 的 PR 與 feature 改依賴這些名字。"""
     prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
     mine, theirs = chain.find_pr(prs, src), chain.find_pr(prs, into)
     to = theirs["name"] if theirs is not None else into
+    if inherit:
+        to = list(inherit)
     (whole, names), lines = _gone(prs, src, into), text.split("\n")
     walk = lambda: [(f, _children(lines, f, "feature") or []) for f in _items(lines, _header(lines, "features", 0, len(lines), 0))]
     if mine is not None:
@@ -397,14 +404,19 @@ def fold_card(top: str, src: str, into: str, dry: bool = False) -> list:
 
 
 def drop_card(top: str, src: str) -> bool:
-    """捨棄 src：workplan 拿掉它的 PR（同 _folded），depends-on 裡的 src 直接拿掉。不在 workplan 回 False、不寫；改完讀不回或還留著 src 就 raise，不寫。"""
+    """捨棄 src：workplan 拿掉它的 PR（同 _folded），依賴 src 的改成依賴 src 還沒合的依賴，沒有就直接拿掉。
+    不然依賴 src 的卡會在 src 的依賴合進來之前就被派出去。不在 workplan 回 False、不寫；改完讀不回或還留著 src 就 raise，不寫。"""
     path = os.path.join(top, "openspec", "workplan.yaml")
     if not os.path.exists(path):
         return False
     with WorkplanLock(top):
         with open(path, encoding="utf-8") as f:
             old = f.read()
-        new = _folded(old, src, None, chain.load_workplan(path))
+        plan = chain.load_workplan(path)
+        prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
+        mine = chain.find_pr(prs, src)
+        inherit = [d for d in (mine or {}).get("depends-on") or [] if chain.dep_state(top, prs, d) == "open"]
+        new = _folded(old, src, None, plan, inherit)
         if new == old:
             return False
         got = _parsed(new).get("features") or []

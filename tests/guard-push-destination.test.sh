@@ -204,7 +204,8 @@ for row in 'none|git push --recurse-submodules=on-demand origin feat/x' 'none|gi
   'push.recurseSubmodules=on-demand|git push origin feat' 'push.recurseSubmodules=only|git push origin feat' \
   'submodule.recurse=true|git push origin feat' 'push.recurseSubmodules=check|git push --recurse-submodules=only origin feat' \
   'alias.ps=push --recurse-submodules=on-demand|git ps origin feat' \
-  'push.recurseSubmodules=no,submodule.recurse=true|git push origin feat' 'push.recurseSubmodules=check,submodule.recurse=true|git push origin feat'; do
+  'push.recurseSubmodules=no,submodule.recurse=true|git push origin feat' 'push.recurseSubmodules=check,submodule.recurse=true|git push origin feat' \
+  'submodule.recurse=2|git push origin feat' 'submodule.recurse=On|git push origin feat'; do
   expect_deny "$(fresh_repo "${row%%|*}")" "${row#*|}" "$SUBMODULE_HINT"
 done
 for row in 'none|git push --recurse-submodules=no origin feat/x' 'none|git push --recurse-submodules=check origin feat/x' \
@@ -212,7 +213,7 @@ for row in 'none|git push --recurse-submodules=no origin feat/x' 'none|git push 
   'push.recurseSubmodules=on-demand|git push --recurse-submodules=check origin feat' \
   'push.recurseSubmodules=check|git push origin feat' 'submodule.recurse=true,push.recurseSubmodules=no|git push origin feat' \
   'submodule.recurse=true,push.recurseSubmodules=check|git push origin feat' \
-  'submodule.recurse=false|git push origin feat'; do
+  'submodule.recurse=false|git push origin feat' 'submodule.recurse=0|git push origin feat' 'submodule.recurse=off|git push origin feat'; do
   expect_allow "$(fresh_repo "${row%%|*}")" "${row#*|}"
 done
 # 子模組 sub 停在 feat/x，在子模組裡單獨 push 照它自己的分支檢查

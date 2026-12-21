@@ -313,6 +313,9 @@ assert_eq "$(decide '{"question": "把 main 併進分支後，可以合併 MR �
 assert_eq "$(decide '{"question": "merge gitlab/main 之後 Ready to merge?", "recommended": "yes"}')" "('human', 'merge')" "併 main 授權邊界：剝完仍是 Ready to merge"
 # 只講衝突、沒有把 main 併進分支的片段：剩下的合併字＋授權字仍交人
 assert_eq "$(decide '{"question": "合併衝突解完，可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權反例：只有合併衝突不算同步片段"
+# 併 main 解衝突的題剝掉「合併衝突」後只剩授權字，不是在問合併（design D7，R3.1）
+assert_eq "$(decide '{"question": "把 gitlab/main 合併進分支，有合併衝突，可以直接解嗎", "recommended": "解"}')" "('coordinator', 'judge')" "併 main 解衝突：剝完沒有合併字"
+assert_eq "$(decide '{"question": "git merge origin/main 後有 merge conflict，可以我來解嗎", "recommended": "解"}')" "('coordinator', 'judge')" "併 main 解 merge conflict：剝完沒有合併字"
 # 沒有授權字的同步題不受影響（反例）
 assert_eq "$(decide '{"question": "git merge origin/main 衝突在 a.py", "recommended": "要"}')" "('coordinator', 'judge')" "併 main 沒授權字：衝突在 a.py"
 # 要人動手只看建議與題目，沒建議時選項裡的字不算（Scenario Outline，正例＋反例）；結果不依 repo 而不同
