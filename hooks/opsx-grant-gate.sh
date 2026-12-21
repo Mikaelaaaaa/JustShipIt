@@ -3,6 +3,7 @@
 #   第三級（永遠要人）一律 deny；第二級查 grants.toml（repo 永遠）與 dispatch.json（這張卡）；
 #   互動模式或不在卡上就不管。deny 訊息要 worker 寫 gates.md 然後做能做的。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/_env-file.sh"
 
 top="$(repo_top)"; slug="$(card_slug)"
 slug="${slug%%--*}"   # 子殼分支 <主>--<子> 沒有自己的 dispatch.json 條目，照主 change 的模式與授權
@@ -345,19 +346,18 @@ bash_write_checks() {
         continue ;;
     esac
     lname="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"   # macOS 預設的檔案系統不分大小寫，.Env 與 .env 是同一個檔
-    case "$lname" in
-      *.env.example) continue ;;
-      *.env|*.env.*) ;;
-      *.test.*|*.spec.*|test_*.py|*_test.*) ;;
-      *) continue ;;
-    esac
+    env_file=0; is_env_file "$name" && env_file=1
+    if [ "$env_file" = 0 ]; then
+      case "$lname" in *.test.*|*.spec.*|test_*.py|*_test.*) ;; *) continue ;; esac
+    fi
     case "$dir" in
       *[\$\`\*\?\[\{~\\\"\']*|..|../*|*/..|*/../*) deny "opsx 授權閘門：Bash 寫「${t}」，目錄讀不到（含變數、命令替換、萬用字元、~ 或 ..），分不出它是不是 env 或沒有測試的目錄，先擋下。改用不含這些的字面路徑" ;;
     esac
-    case "$lname" in
-      *.env|*.env.*) level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t") ;;
-      *) if testpath_needs_grant "$abs"; then level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t"); fi ;;
-    esac
+    if [ "$env_file" = 1 ]; then
+      level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t")
+    elif testpath_needs_grant "$abs"; then
+      level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t")
+    fi
   done <<< "$targets"
 }
 
@@ -412,10 +412,7 @@ if [ "$tool" = "Bash" ]; then
     for a in ${cmd#rm }; do
       case "$a" in /*|..|../*|*/..|*/../*) held=1; continue ;; esac
       is_secrets_path "$(hook_cwd)/$a" && held=1
-      case "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" in
-        *.env.example) ;;
-        *.env|*.env.*) held=1 ;;
-      esac
+      is_env_file "$a" && held=1
     done
     # feature 派出的 session 在 dispatch.json 只有 <repo>/@<feature> 這筆
     rm_mode="$(card_mode "$repo" "$OPSX_CARD" || true)"
@@ -450,10 +447,9 @@ if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ]; then
   shopt -s nocasematch   # APFS 預設不分大小寫：.Env 與 .env 是同一個檔
   is_ci_path "$file" && level3 "改 CI / secrets（${file}）"
   is_secrets_path "$file" && level3 "改 CI / secrets（${file}）"
-  case "$file" in
-    *.env.example) exit 0 ;;
-    *.env|*.env.*) [ "$UNMAPPED" = 1 ] && exit 0; level2 env "寫 $file"; allow ;;
-  esac
+  if is_env_file "$file"; then
+    [ "$UNMAPPED" = 1 ] && exit 0; level2 env "寫 $file"; allow
+  fi
   # 先看檔名，git 只在像測試時才跑
   case "${file##*/}" in *.test.*|*.spec.*|test_*.py|*_test.*) ;; *) exit 0 ;; esac
   [ "$UNMAPPED" = 1 ] && exit 0
