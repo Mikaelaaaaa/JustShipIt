@@ -54,15 +54,17 @@ for kind in heredoc dollar arith distinct; do
     *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
-# 反例：耗時隨長度二次方成長的骨架要判成 slow；迴圈係數讓 n 那次約 0.6 秒 CPU，+ 0.2 的寬限蓋不掉 4 倍
+# 反例：耗時隨長度二次方成長的骨架要判成 slow
+# 空轉到自己的 CPU 時間到 0.6 ×（長度 / 16000）² 秒為止，不寫死次數：機器多快 n 那次都約 0.6 秒，+ 0.2 的寬限蓋不掉 4 倍
 cat > "$FX/quad-skeleton.pl" <<'EOF'
 my $in = do { local $/; <STDIN> };
-my ($n, $i) = (length($in) ** 2 / 6, 0);
-$i++ while $i < $n;
+my $target = 0.6 * (length($in) / 16000) ** 2;
+1 while do { my @t = times; $t[0] + $t[1] < $target };
 print $in;
 EOF
 got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對二次方骨架沒跑完"
 case "$got" in *" slow both") ;; *) fail "二次方的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+perl -e 'exit !($ARGV[0] >= 0.5 && $ARGV[0] <= 1.5)' "${got%% *}" || fail "二次方骨架 n 那次的 CPU 秒數要在 0.5 到 1.5 之間，不隨機器快慢變：${got}"
 # 只等待、不用 CPU 的骨架判成線性：量的是 CPU 時間，經過時間的二次方成長不算
 cat > "$FX/sleep-skeleton.pl" <<'EOF'
 use Time::HiRes qw(sleep);
