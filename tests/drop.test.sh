@@ -366,7 +366,14 @@ printf '%s\n' 'features:' '  - name: fd' '    prs:' '      - name: wa' '        
   '      - name: wb' '        branch: feat/wb/m' '        status: pending' '        depends-on: [wd, wc]' '        changes:' '          - name: wb' '            status: pending' > "$W/openspec/workplan.yaml"
 out="$(opsx drop "$WD" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 有依賴的卡：$out"
 assert_eq "$(wp)" "wa: wm: wc: wb:wa,wc" "wb 不再等 wd，接手 wd 還沒合的 wa，不接已合的 wm，wc 不重複"
-mv "$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
+# 依賴寫在被捨棄卡所屬的 feature 上（design D27）：依賴它的卡也要接手
+WE="$(opsx new --name we --repo "$W" -- feature 層有依賴)"
+printf '%s\n' 'features:' '  - name: ff' '    prs:' '      - name: wg' '        branch: feat/wg/m' '        status: pending' '        changes:' '          - name: wg' '            status: pending' \
+  '  - name: fe' '    depends-on: [wg]' '    prs:' '      - name: we' '        branch: feat/we/m' '        status: pending' '        changes:' '          - name: we' '            status: pending' \
+  '  - name: fh' '    prs:' '      - name: wh' '        branch: feat/wh/m' '        status: pending' '        depends-on: [we]' '        changes:' '          - name: wh' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WE" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop feature 層有依賴的卡：$out"
+assert_eq "$(wp)" "wg: wh:wg" "wh 不再等 we，接手 we 所屬 feature 還沒合的 wg"
+mv"$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
 before="$(shasum "$W/openspec/workplan.yaml")"
 out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
 assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"

@@ -404,7 +404,7 @@ def fold_card(top: str, src: str, into: str, dry: bool = False) -> list:
 
 
 def drop_card(top: str, src: str) -> bool:
-    """捨棄 src：workplan 拿掉它的 PR（同 _folded），依賴 src 的改成依賴 src 還沒合的依賴，沒有就直接拿掉。
+    """捨棄 src：workplan 拿掉它的 PR（同 _folded），依賴 src 的改成依賴 src 還沒合的依賴（含所屬 feature 上的），沒有就直接拿掉。
     不然依賴 src 的卡會在 src 的依賴合進來之前就被派出去。不在 workplan 回 False、不寫；改完讀不回或還留著 src 就 raise，不寫。"""
     path = os.path.join(top, "openspec", "workplan.yaml")
     if not os.path.exists(path):
@@ -414,8 +414,7 @@ def drop_card(top: str, src: str) -> bool:
             old = f.read()
         plan = chain.load_workplan(path)
         prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
-        mine = chain.find_pr(prs, src)
-        inherit = [d for d in (mine or {}).get("depends-on") or [] if chain.dep_state(top, prs, d) == "open"]
+        inherit = [d for d in chain.card_deps(prs, plan.get("features") or [], src) if chain.dep_state(top, prs, d) == "open"]
         new = _folded(old, src, None, plan, inherit)
         if new == old:
             return False
