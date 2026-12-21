@@ -285,19 +285,36 @@ is_state_file() { # <絕對路徑>
   real_sd="$(cd "$sd" 2>/dev/null && pwd -P)" || return 1
   [ "$real_dir" = "$real_sd" ]
 }
-# Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算；sed -i 它認不得，跟檔名同時出現就算。只讀不擋
+# 一個寫檔目標是不是授權狀態檔。骨架把含 $ 或空白的引號字串換成 ""：目標讀不到，指令又提到這兩個檔，當成寫（design D12）
+state_target_check() { # <寫檔目標>
+  local abs
+  case "$1" in *\"*|*\'*) level3 "改 opsx 的授權狀態（寫檔目標讀不到：${1}）" ;; esac
+  case "$1" in /*) abs="$1" ;; *) abs="$(hook_cwd)/$1" ;; esac
+  is_state_file "$abs" && level3 "改 opsx 的授權狀態（${1}）"
+  return 0
+}
+# Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算。sed -i 它認不得，另看 sed 那一段的檔案參數（design D8）。只讀不擋
 bash_state_write_checks() {
-  local targets t abs
+  local targets t segs seg w words
   printf '%s' "$l3" | grep -qiE '(dispatch\.json|grants\.toml)' || return 0
-  printf '%s' "$l3" | grep -qE 'sed\s+(-[a-zA-Z]*i|--in-place)' && level3 "改 opsx 的授權狀態（sed -i）"
   [ -n "$OPSX_PY" ] || level3 "改 opsx 的授權狀態（讀不到 python，分不出這條指令寫不寫這兩個檔）"
+  if printf '%s' "$l3" | grep -qE 'sed\s+(-[a-zA-Z]*i|--in-place)'; then
+    segs="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)" || deny "opsx 授權閘門：讀不懂指令的分段（cmdsegments.py split 失敗），先擋下"
+    while IFS= read -r seg; do
+      printf '%s' "$seg" | grep -qE '(^|\s)sed\s+(-[a-zA-Z]*i|--in-place)' || continue
+      read -ra words <<< "$seg"
+      for w in ${words[@]+"${words[@]}"}; do
+        case "$w" in
+          '""') state_target_check "$w" ;;
+          *[Dd][Ii][Ss][Pp][Aa][Tt][Cc][Hh].[Jj][Ss][Oo][Nn]|*[Gg][Rr][Aa][Nn][Tt][Ss].[Tt][Oo][Mm][Ll]) state_target_check "$w" ;;
+        esac
+      done
+    done <<< "$segs"
+  fi
   targets="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
   while IFS= read -r t; do
     [ -n "$t" ] || continue
-    # 骨架把含 $ 或空白的引號字串換成 ""：目標讀不到，指令又提到這兩個檔，當成寫
-    case "$t" in *\"*|*\'*) level3 "改 opsx 的授權狀態（寫檔目標讀不到：${t}）" ;; esac
-    case "$t" in /*) abs="$t" ;; *) abs="$(hook_cwd)/$t" ;; esac
-    is_state_file "$abs" && level3 "改 opsx 的授權狀態（${t}）"
+    state_target_check "$t"
   done <<< "$targets"
   return 0
 }

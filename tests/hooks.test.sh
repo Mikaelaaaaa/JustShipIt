@@ -363,6 +363,10 @@ out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/dispatc
 out="$(gg Write "{\"file_path\":\"$R/config/grants.toml\",\"content\":\"x\"}")"; [ "$(decision "$out")" != deny ] || fail "grant: Write 專案的 grants.toml 不擋: $(reason "$out")"
 out="$(gg Bash "$(cmdj 'printf x > config/dispatch.json')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫專案的 dispatch.json 不擋: $(reason "$out")"
 out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/../state/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 含 .. 解開後是 state 目錄的 dispatch.json 照擋"
+# design D8：sed -i 只看它改的檔是不是 state 目錄的授權狀態檔
+out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ config/dispatch.json")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改 README 再讀 grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'sed -i "" s/a/b/ "$OPSX_STATE_DIR/grants.toml"')")"; assert_eq "$(decision "$out")" deny "grant: sed -i 的目標讀不出來又提到 grants.toml，照擋"
 # design D10：.. 先解開再比路徑，專案裡的同名檔放行；展不開的變數照擋
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/../dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改 config/../dispatch.json 不擋: $(reason "$out")"
 out="$(gg Bash "$(cmdj 'cp /tmp/x config/../grants.toml')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫 config/../grants.toml 不擋: $(reason "$out")"
