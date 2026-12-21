@@ -165,14 +165,18 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
     UNLISTED=$(printf '%s' "$words" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushunlisted "$5") \
       || deny "git push: cmdsegments.py pushunlisted failed, cannot read the arguments of: $4"
   fi
-  # The command line wins; without --recurse-submodules git reads push.recurseSubmodules, and without that a true
-  # submodule.recurse means on-demand.
+  # The command line wins. Otherwise git reads push.recurseSubmodules and submodule.recurse into the same setting in
+  # config order, so whichever comes last decides; a true submodule.recurse means on-demand.
   recurse=$(printf '%s' "$words" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushrecurse "$5") \
     || deny "git push: cmdsegments.py pushrecurse failed, cannot read the arguments of: $4"
-  [[ -n "$recurse" ]] || git_config_values recurse "$1" "$2" --get push.recurseSubmodules
   if [[ -z "$recurse" ]]; then
-    git_config_values recurse "$1" "$2" --bool --get submodule.recurse
-    [[ "$recurse" != true ]] || recurse=on-demand
+    git_config_values recurse "$1" "$2" --get-regexp '^(push\.recursesubmodules|submodule\.recurse)$'
+    recurse=${recurse##*$'\n'}
+    case "$recurse" in
+      submodule.recurse|"submodule.recurse "[Tt][Rr][Uu][Ee]|"submodule.recurse "[Yy][Ee][Ss]|"submodule.recurse "[Oo][Nn]|"submodule.recurse 1") recurse=on-demand ;;
+      "submodule.recurse "*) recurse=no ;;
+      "push.recursesubmodules "*) recurse=${recurse#* } ;;
+    esac
   fi
   [[ "$recurse" != on-demand && "$recurse" != only ]] || deny_submodule_push "$4"
   if [[ "$refspecs" != 0 ]]; then

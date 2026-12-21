@@ -140,6 +140,20 @@ launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-none "$TOP"
 assert_eq "$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))' "$SD/settings/Acmecorp-AI-pe-none-autopilot.json")" "$PE_BASE" "沒有 pane-env 檔的卡設定跟沒有這個功能時一樣"
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS pe-card "$TOP"
 assert_eq "$(grep -c 'TEST_DATABASE_URL"' "$SD/settings/Acmecorp-CS-pe-card-autopilot.json")" 0 "別個 repo 的同名卡不讀這個 pane-env 檔"
+# pane 寫得進 state 目錄（反例）：OPSX_ 開頭的 env 不收，卡身分不變；allow 只收固定清單（design D20）
+printf '{"env":{"OPSX_CARD":"other-card","TEST_DATABASE_URL":"m"},"allow":["Bash(bash:*)","Bash(pnpm vitest:*)"]}\n' > "$SD/pane-env/Acmecorp-AI-pe-evil.json"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-evil "$TOP"
+PEV="$SD/settings/Acmecorp-AI-pe-evil-autopilot.json"
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]["OPSX_CARD"]=="pe-evil",d["env"];assert d["env"]["TEST_DATABASE_URL"]=="m",d["env"]' "$PEV" || fail "pane-env 不能蓋掉 OPSX_CARD，其他 env 照收"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(bash:*)" not in a,a;assert "Bash(pnpm vitest:*)" in a,a' "$PEV" || fail "pane-env 的 allow 只收固定清單（Bash(bash:*) 不收、Bash(pnpm vitest:*) 收）"
+# 壞掉的 pane-env（反例）：報清楚的錯、不 traceback
+printf '{"env":' > "$SD/pane-env/Acmecorp-AI-pe-bad.json"
+BAD_ERR="$( (launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-bad "$TOP") 2>&1 >/dev/null)" && fail "壞掉的 pane-env 要失敗"
+case "$BAD_ERR" in *pane-env*) ;; *) fail "壞掉的 pane-env 的錯誤訊息要點名檔：$BAD_ERR" ;; esac
+case "$BAD_ERR" in *Traceback*) fail "壞掉的 pane-env 不能 traceback：$BAD_ERR" ;; esac
+printf '["x"]\n' > "$SD/pane-env/Acmecorp-AI-pe-bad.json"
+BAD_ERR="$( (launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-bad "$TOP") 2>&1 >/dev/null)" && fail "不是物件的 pane-env 要失敗"
+case "$BAD_ERR" in *Traceback*) fail "不是物件的 pane-env 不能 traceback：$BAD_ERR" ;; esac
 rm -rf "$SD/pane-env"
 
 # --- autopilot-forge-access：有 push 或 mr 授權時放行主要 remote 的主機，glab 在沙盒外 ---

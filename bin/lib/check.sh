@@ -199,8 +199,8 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }
     gates { next }
-    # design.md 只有 ## Decisions 段是決定，Context、Risks 裡提到 D 的散文行不算
-    design && /^## / { flushd(); indec = ($0 ~ /^## Decisions[ \t\r]*$/); next }
+    # design.md 只有 ## Decisions（中文寫 ## 決定）段是決定，Context、Risks 裡提到 D 的散文行不算
+    design && /^## / { flushd(); indec = ($0 ~ /^## (Decisions|決定)[ \t\r]*$/); next }
     indec && /^(- |### )D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
     /^#+ / { flushd(); next }
     # 「- D」的依據行縮排在它底下；「### D」標題底下的依據行從行首寫

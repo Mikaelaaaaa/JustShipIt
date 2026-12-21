@@ -307,10 +307,10 @@ assert_eq "$(decide '{"type": "等待授權", "action": "push", "question": "pus
 assert_eq "$(decide '{"needs": "run", "by": "coordinator", "recommended": "git merge origin/main"}')" "('human', 'run')" "代跑題含 merge main 仍交人"
 # 併 main 解衝突的題交協調者：合併字＋授權字也先剝掉把 main 併進分支的片段（Scenario Outline，正例＋反例）
 assert_eq "$(decide '{"question": "把 gitlab/main 合併進分支解衝突可以嗎", "recommended": "要"}')" "('coordinator', 'judge')" "併 main 授權：把 gitlab/main 合併進分支"
-assert_eq "$(decide '{"question": "git merge origin/main 有衝突，可以合併嗎", "recommended": "要"}')" "('coordinator', 'judge')" "併 main 授權：git merge origin/main 有衝突可以合併嗎"
+assert_eq "$(decide '{"question": "git merge origin/main 有衝突，可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權邊界：git merge origin/main 有衝突，剝完仍是可以合併嗎"
 assert_eq "$(decide '{"question": "MR !12 可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權反例：MR !12 可以合併嗎"
 assert_eq "$(decide '{"question": "把 main 併進分支後，可以合併 MR 嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權邊界：剝掉同步片段後仍在問合併 MR"
-assert_eq "$(decide '{"question": "merge gitlab/main 之後 Ready to merge?", "recommended": "yes"}')" "('coordinator', 'judge')" "併 main 授權邊界：英文 ready 配 merge gitlab/main"
+assert_eq "$(decide '{"question": "merge gitlab/main 之後 Ready to merge?", "recommended": "yes"}')" "('human', 'merge')" "併 main 授權邊界：剝完仍是 Ready to merge"
 # 只講衝突、沒有把 main 併進分支的片段：剩下的合併字＋授權字仍交人
 assert_eq "$(decide '{"question": "合併衝突解完，可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權反例：只有合併衝突不算同步片段"
 # 沒有授權字的同步題不受影響（反例）

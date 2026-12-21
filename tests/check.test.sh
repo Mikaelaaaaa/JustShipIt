@@ -641,4 +641,10 @@ printf '## Decisions\n\n- D3 用 A\n  - 理由：x\n\n## Risks\n\n- D3 那條的
 rc=0; out="$(cd "$B" && opsx check missing 2>&1)" || rc=$?
 assert_eq "$rc" 1 "Decisions 段的 D3 缺依據要非零: $out"
 assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D3: 缺依據' "只報 Decisions 段的 D3 一行: $out"
+# 中文標題「## 決定」也是 Decisions 段（design D21）：底下的 D 缺依據照報（正例）；別的中文標題底下的 D 不算（反例）
+ZD="$(mk_basis zhdec 2026-12-09)"
+printf '## 背景\n\n- D4 背景提到\n  - 理由：x\n\n## 決定\n\n- D4 用 A\n  - 理由：x\n' > "$ZD/design.md"
+rc=0; out="$(cd "$B" && opsx check zhdec 2>&1)" || rc=$?
+assert_eq "$rc" 1 "## 決定 段的 D4 缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D4: 缺依據' "## 決定 段的 D4 照報一行: $out"
 echo ok

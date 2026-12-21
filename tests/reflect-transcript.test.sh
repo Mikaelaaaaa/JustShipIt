@@ -45,6 +45,18 @@ out2="$(cd "$R" && opsx transcript-extract c)" || fail "在 repo 裡不帶 --rep
 assert_eq "$out2" "$out" "同一張卡寫同一個檔"
 assert_eq "$(wc -l < "$out" | tr -d ' ')" 3 "重跑不重複寫"
 
+# --- worktree 路徑有中文（正例）：專案資料夾名逐字元換 -，momo-筆試 是 momo---（不是逐位元組的 7 個 -）---
+mk_change "$R" zh
+ZWT="$FX/momo-筆試/wt"; mkdir -p "$ZWT"
+ZPROJ="$CLAUDE_CONFIG_DIR/projects/$(python3 -I -c 'import re,sys;print(re.sub(r"[^A-Za-z0-9]","-",sys.argv[1]))' "$ZWT")"
+case "$ZPROJ" in *momo----wt) ;; *) fail "測試自己算的資料夾名要逐字元：$ZPROJ" ;; esac
+mkdir -p "$ZPROJ"
+printf '{"type":"user","message":{"content":"中文路徑的話"}}\n' > "$ZPROJ/s.jsonl"
+jq --arg wt "$ZWT" '. + {"Acmecorp-AI/zh":{"worktree":$wt,"mode":"autopilot"}}' "$OPSX_STATE_DIR/dispatch.json" > "$FX/d.json"
+mv "$FX/d.json" "$OPSX_STATE_DIR/dispatch.json"
+zout="$(cd "$R" && opsx transcript-extract zh 2>"$FX/err")" || fail "中文路徑的 worktree 要找得到 transcript: $(cat "$FX/err")"
+assert_grep '中文路徑的話' "$zout"
+
 # --- 沒有 transcript（反例）：印找不到，退出碼非 0，不寫檔 ---
 for card in none nowt empty; do
   rc=0; (cd "$R" && opsx transcript-extract "$card") > "$FX/out" 2> "$FX/err" || rc=$?

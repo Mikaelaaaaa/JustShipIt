@@ -47,8 +47,8 @@ BRANCH_SYNC = re.compile(
     re.IGNORECASE)
 # 合併字旁邊有授權字（要授權合併嗎、Ready to merge?）是在問要不要合併，沒有 MR 錨點也交人
 MERGE_AUTH = re.compile(r"授權|允許|可以|同意|批准|(?<![a-z])(ready|now|should)(?![a-z])", re.IGNORECASE)
-# 題裡有把 main 併進分支的片段時，剩下沒有 MR 錨點的合併字講的是那次同步（「git merge origin/main 有衝突，可以合併嗎」），
-# 問合併 MR 的仍由 is_mr_merge 交人。只講合併衝突的不算：「合併衝突解完，可以合併嗎」是在問合併 MR
+# 把 main 併進分支的片段（「把 gitlab/main 合併進分支」）剝掉後，剩下的合併字加授權字（「git merge origin/main 有衝突，可以合併嗎」）
+# 仍是問合併授權，交人。只講合併衝突的不算：「合併衝突解完，可以合併嗎」是在問合併 MR
 MAIN_SYNC = re.compile(MAIN_INTO_BRANCH, re.IGNORECASE)
 # 第三級動作（部署、動 prod、強推、刪資料、打 tag、改 CI、secrets）、花錢與對外發話。單獨的 CI 不算：「等 CI 綠」是操作題，不是改 CI。
 # 英文字詞只有右字界，不比中更長的英文字（secretary、process.env、動 circuit），但 camelCase 的 clientSecret、redeploy 照比中
@@ -88,7 +88,9 @@ def is_mr_merge(text):
 
 
 def asks_merge_auth(text):
-    return bool(not MAIN_SYNC.search(text) and MERGE_WORD.search(text) and MERGE_AUTH.search(text))
+    # 剝掉併 main 那段再看：併 main 之外還問可不可以合併的，仍是合併授權
+    rest = MAIN_SYNC.sub(" ", text)
+    return bool(MERGE_WORD.search(rest) and MERGE_AUTH.search(rest))
 
 
 def chosen_option(recommended, options):

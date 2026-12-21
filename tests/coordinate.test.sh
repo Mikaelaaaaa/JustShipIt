@@ -565,7 +565,13 @@ sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已�
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^openspec archive')" 0 "答了補回但還少，不歸檔：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'scenario' || fail "答了補回但還少要記 ??：$(cat "$LOG")"
-sed -i '' 's/^answer: .*/answer: 刻意拿掉：照樣歸檔/' "$GATES_G"
+# 答了補回但還少（design D17）：用新 id 再開一題並通知一次，不只寫 log
+assert_eq "$(grep -cE '^## scenario-drop-[0-9a-f]+-r2$' "$GATES_G")" 1 "答了仍少要開 -r2：$(cat "$GATES_G")"
+assert_eq "$(count '^notification show \[demo/g\] ')" 1 "再開那輪通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^## scenario-drop-' "$GATES_G")" 2 "-r2 開著不再開：$(cat "$GATES_G")"
+assert_eq "$(count '^notification show \[demo/g\] ')" 0 "-r2 開著不再通知"
+sed -i '' '1,/^answer: /s/^answer: .*/answer: 刻意拿掉：照樣歸檔/' "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
 # 沒少就照常歸檔（反例）
@@ -583,6 +589,10 @@ assert_grep 'openspec/specs/cap/spec.md' "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## scenario-check-failed$' "$GATES_G")" 1 "沒跑成的 gate 不重開"
 assert_eq "$(count '^openspec archive')" 0 "還是讀不了就不歸檔"
+# 答過了還是讀不了（design D17）：開 -r2
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 修好了\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-check-failed-r2$' "$GATES_G")" 1 "答過仍讀不了要開 -r2：$(cat "$GATES_G")"
 # --dry：照樣不歸檔，不寫 gates.md
 scn_clean; scn_fx A; cards "[$G]"
 round --dry || fail "rc: $(cat "$FX/out")"
@@ -3189,6 +3199,20 @@ hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 0 "第 2 次之�
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 1 0 0 "原因換成衝突：從 0 算"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 紅 10 分鐘內剛叫過：先等 agent"
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
+rm -f "$MG" "$ATT"
+
+# --- 等 agent 修（design D18）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:apply；agent 在做、剛叫過都不送 ---
+applied() { count '^agent prompt m /opsx-workflow:apply m$'; }
+fixw() { # <agent_status JSON> <次數紀錄 JSON> <送 apply 次數> <說明>
+  rm -f "$MEMO" "$MG"; printf '%s' "$2" > "$ATT"
+  cards '[{"slug":"m","section":"等待中","hold":"等 agent 修","stage":"babysit","dispatch":'"$DN"',"agent_status":'"$1"',"mr":'"$(mrj ready absent)"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(applied) $(babysat)" "$3 0" "$4：$(cat "$OPSX_FAKE_LOG")"
+}
+fixw '"idle"' '{}' 1 "等 agent 修、idle、沒叫過：送 /opsx-workflow:apply"
+fixw '"done"' '{}' 1 "等 agent 修、done：送 /opsx-workflow:apply"
+fixw '"working"' '{}' 0 "等 agent 修、agent 在做：不送"
+fixw '"idle"' "$(hb '邏輯表要改' 1 3)" 0 "剛叫過 10 分鐘內：不送"
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---

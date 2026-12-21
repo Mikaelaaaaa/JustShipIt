@@ -162,6 +162,7 @@ def skeleton(*opts):
     return p.stdout
 
 NET = ("curl", "wget", "http", "https")
+RUNNERS = ("xargs", "find", "watch", "parallel", "eval", "sh", "bash", "zsh", "dash", "ssh")
 # 吃一個值、值不是目的地的選項
 VALUED = {
     "curl": {"-o", "--output", "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-H", "--header",
@@ -190,8 +191,10 @@ def external(segment):
     words = cs.command_words(segment.split())
     words = words[cs.run_command_index(words):]
     name = words[0].rsplit("/", 1)[-1] if words else ""
-    if name == "xargs":
-        return any(w.rsplit("/", 1)[-1] in NET for w in words[1:])
+    # 這些指令把後面的字當指令跑（find 的 -exec／-ok、sh -c 的字串、ssh 遠端指令）：後面任一字是網路指令就算外部呼叫。
+    # 寧可多擋：find -name curl 這種只是當參數提到的也擋，要放行改寫成不提網路指令名的寫法
+    if name in RUNNERS:
+        return any(w.strip("'\"").rsplit("/", 1)[-1] in NET for w in words[1:])
     if name not in NET:
         return False
     valued, redirect = VALUED.get(name, set()), REDIRECT.get(name, set())

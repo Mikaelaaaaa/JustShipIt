@@ -21,7 +21,7 @@ opsx_transcript-extract() {
   wt="$(jq -r --arg k "$repo/$slug" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" || true
   [ -n "$wt" ] || die "transcript-extract: 找不到 $repo/$slug 的 transcript：dispatch.json 沒記它的 worktree"
   # Claude Code 的專案資料夾名是工作目錄裡每個不是 ASCII 英數的字元換成 -
-  proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' "$wt" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+  proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$("$OPSX_PY" -I -c 'import re,sys;print(re.sub(r"[^A-Za-z0-9]","-",sys.argv[1]))' "$wt")"
   # 只看資料夾第一層：<session>/subagents/ 底下是 subagent 的 transcript
   for f in "$proj"/*.jsonl; do
     [ -f "$f" ] || continue

@@ -360,4 +360,12 @@ before="$(shasum "$W/openspec/workplan.yaml")"
 out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
 assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"
 assert_no_file "$W/openspec/changes/$WQ"
+# workplan 拿不掉（design D22）：卡照樣捨棄，但指令回非 0、stderr 點名 workplan，協調者看得到
+WV="$(opsx new --name wv --repo "$W" -- workplan 壞了)"
+# workplan.yaml 是資料夾：讀它就 OSError（壞掉的 YAML 讀成空的，drop_card 只會回「不在 workplan」）
+rm -f "$W/openspec/workplan.yaml"; mkdir "$W/openspec/workplan.yaml"
+rc=0; out="$(opsx drop "$WV" --repo "$W" -- 不要了 2>&1)" || rc=$?
+[ "$rc" -ne 0 ] || fail "workplan 拿不掉要回非 0：$out"
+assert_no_file "$W/openspec/changes/$WV"
+case "$out" in *workplan*) ;; *) fail "stderr 要點名 workplan：$out" ;; esac
 echo ok

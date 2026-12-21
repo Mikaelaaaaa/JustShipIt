@@ -678,12 +678,13 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
                 raise ValueError("還有併入的項目（%s），先用 opsx split-out 拆出來再捨棄" % " ".join(ids))
         rc = close_card(card_dir, "outcome: declined\n", "\n## 捨棄理由\n\n%s\n" % reason, argv)
         if rc == 0:
-            # 卡已經歸檔，捨棄本身算成功；workplan 改不了只提醒，留著的條目會讓依賴它的卡一直等
+            # 卡已經歸檔收不回來；workplan 改不了要回非 0，留著的條目會讓依賴它的卡一直等，呼叫端得看得到
             top, slug = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(card_dir)))), os.path.basename(os.path.abspath(card_dir))
             try:
                 workplanwrite.drop_card(top, slug)
             except (ValueError, OSError) as e:
                 print("drop: %s 已捨棄，但 workplan 沒拿掉它：%s" % (slug, e), file=sys.stderr)
+                return 4
         return rc
 
 

@@ -59,6 +59,8 @@ PRE_APPLY = ("explore", "grill", "propose")
 # 停在空提示算死掉的站別：PRE_APPLY 的閒置歸 revive 的 relaunch（接回原 session），babysit、archive 閒著是在等 MR 或合併
 EMPTY_PROMPT_STAGES = ("apply", "review", "pr")
 REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
+# 看板「等 agent 修」交回 agent 時記在 babysit-attempts 的原因
+LOGIC_FIX = "邏輯表要改"
 # 等協調者的卡重派幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
 # 同一張卡（或 session）opsx dispatch 累計失敗幾次就停派、通知人；started_at 變了（人重派過）才歸零
@@ -472,14 +474,14 @@ class Round:
             lines = scenariocheck.missing(top, c["slug"])
         except scenariocheck.Unreadable as e:
             self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
-            self.open_scenario_gate(c, top, SCENARIO_FAILED_GATE, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
+            gate_id, _ = self.scenario_gate_round(gates_path, SCENARIO_FAILED_GATE)
+            self.open_scenario_gate(c, top, gate_id, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
                                     "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | 自己跑 /opsx-workflow:archive %s 收尾" % c["slug"])
             return False
         if not lines:
             return True
-        gate_id = SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8]
-        status = late.gate_status(gates_path, gate_id)
-        if status not in (None, "open") and gate_answer(gates_path, gate_id).startswith(SCENARIO_DROP_OK):
+        gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8], SCENARIO_DROP_OK)
+        if status == "ok":
             self.log("-- %s delta 少了 scenario，gate %s 答了刻意拿掉，照樣歸檔：%s" % (key, gate_id, "；".join(lines)))
             return True
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
@@ -487,6 +489,20 @@ class Round:
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
         return False
+
+    @staticmethod
+    def scenario_gate_round(gates_path, base, ok=None):
+        """答過、問題卻還在的 scenario gate 用新 id 再問（<base>、<base>-r2、-r3…），不然答了一次就只剩 log 沒人看。
+        回 (id, 狀態)：狀態 "ok" 是某一輪答了 ok 開頭的答案，None 是這個 id 還沒開，"open" 是開著等人答。"""
+        gate_id, n = base, 1
+        while True:
+            status = late.gate_status(gates_path, gate_id)
+            if status in (None, "open"):
+                return gate_id, status
+            if ok and gate_answer(gates_path, gate_id).startswith(ok):
+                return gate_id, "ok"
+            n += 1
+            gate_id = "%s-r%d" % (base, n)
 
     def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
@@ -804,13 +820,14 @@ class Round:
         for key in [k for k in self.memo["_notified"] if k.startswith(prefix) and k != kept]:
             del self.memo["_notified"][key]
 
-    def hand_back(self, c, reason):
-        """MR 卡在 agent 自己修得了的原因（attempts.FIXABLE）、autopilot 卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:babysit 給這張卡的 pane。
+    def hand_back(self, c, reason, skill="babysit"):
+        """MR 卡在 agent 自己修得了的原因（attempts.FIXABLE）、autopilot 卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:<skill> 給這張卡的 pane。
+        邏輯表只剩要改的列（LOGIC_FIX）送 apply，其他送 babysit。
         次數跟 drive 共用 attempts，綁 MR head 與原因，叫滿了由 attempts 在卡上開 gate。
         叫過之後等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；送不出去時回 False，由呼叫端通知人。
         有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡、互動模式的 pane 前有人，都不打斷。"""
         d = c["dispatch"]
-        if (reason not in attempts.FIXABLE or not d or d.get("mode") == "interactive" or session_scope(c)
+        if (reason not in attempts.FIXABLE + (LOGIC_FIX,) or not d or not c["mr"] or d.get("mode") == "interactive" or session_scope(c)
                 or d.get("drive_pid") is not None or c["agent_status"] not in ("idle", "done")):
             return False
         key, head = card_key(c), c["mr"]["head_sha"]
@@ -824,14 +841,14 @@ class Round:
         if step != "call":
             self.log("-- %s MR 卡在%s，同一個版本叫過 %d 次，%s" % (key, spaced(reason), attempts.LIMIT, "開 gate 等使用者" if step == "gate" else "等使用者"))
             return True
-        text = "/opsx-workflow:babysit " + c["slug"]
+        text = "/opsx-workflow:%s %s" % (skill, c["slug"])
         rc, out, err = self.act(runtime.prompt(text, "nowait", card=key, dispatch=os.path.join(self.state, "dispatch.json")))
         if rc != 0:
-            self.log("?? %s MR 卡在%s，送 /opsx-workflow:babysit 失敗：%s" % (key, spaced(reason), one_line(err or out)[:200]))
+            self.log("?? %s MR 卡在%s，送 %s 失敗：%s" % (key, spaced(reason), text, one_line(err or out)[:200]))
             return False
         attempts.took(self.state, key, head, reason, self.now.isoformat(timespec="seconds"))
         self.woke(d.get("pane"))
-        self.log("ok   %s MR 卡在%s，交回 agent 送 /opsx-workflow:babysit" % (key, spaced(reason)))
+        self.log("ok   %s MR 卡在%s，交回 agent 送 %s" % (key, spaced(reason), text))
         self.confirm_sent(key, text)
         return True
 
@@ -2791,6 +2808,9 @@ def one_round(state, dry):
             # 用量上限暫停時 pane 沒額度，不交回，照舊通知人
             if reason and (c["agent_status"] != "working" or session_scope(c)) and (paused or not r.hand_back(c, reason)):
                 r.notify(c, "mr-stuck", ident, "MR 卡在" + spaced(reason), "看板／MR：" + c["mr"]["url"])
+        # 邏輯表只剩要改的列，修的是 agent：pane 閒著沒人叫它，卡會一直停在等待中
+        if not paused and c["hold"] == "等 agent 修":
+            r.hand_back(c, LOGIC_FIX, "apply")
         # 用量上限暫停時 pane 沒額度，等待中一律會超時，推了也沒人能動
         if not paused:
             r.watch_waiting(c)
