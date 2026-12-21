@@ -201,6 +201,8 @@ class Round:
         self.limit_over = set()
         # 這輪每次送協調者 channel 的 (結果, 原因)（coordq.channel）：watch_reachability 由它判斷送不送得到
         self.channel_results = []
+        # 這輪頻道收下的事件鍵：下一輪要在回執檔找到它們，才算真的進了 session
+        self.channel_keys = []
 
     def log(self, msg):
         line = "%s %s" % (self.now.strftime("%Y-%m-%d %H:%M:%S"), msg)
@@ -688,14 +690,15 @@ class Round:
     def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
         送到 channel 回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
-        line = "%s：%s" % (title, body)
+        line = coordq.with_key("%s：%s" % (title, body), key)
         if self.dry:
-            self.log("DRY channel %s %s" % (COORDINATOR, coordq.one_line(line)))
+            self.log("DRY channel %s %s" % (COORDINATOR, line))
             return None
         result, why = coordq.channel(self.state, line)
         self.channel_results.append((result, why))
         stamp = self.now.isoformat(timespec="seconds")
         if result == "sent":
+            self.channel_keys.append(key)
             self.log("ok   channel %s 收下 %s" % (COORDINATOR, key))
         if result == "unavailable":
             if not desktop:
@@ -748,6 +751,7 @@ class Round:
             return
         if not self.channel_results and (items or "_unreachable" in self.memo or self.coordinator_up):
             self.channel_results.append(coordq.probe(self.state))
+        self.check_receipts()
         before = self.memo.get("_unreachable")
         after = unreachable_since(before, [r for r, _ in self.channel_results], self.now.isoformat(timespec="seconds"))
         if (before is None) == (after is None):
@@ -769,6 +773,36 @@ class Round:
             del self.memo["_unreachable"]
         else:
             self.memo["_unreachable"] = after
+
+    def check_receipts(self):
+        """頻道收下不算送達，要協調者 session 的 hook 寫了回執才算（D12）。memo 的 _awaiting 記前幾輪收下的鍵與送出時間；
+        回執檔有其中一個，頻道就送得進 session，它和更早送的都不再等。還在等的鍵，協調者閒著就是送不到；
+        協調者在忙時事件可能還排著，判不出，這輪的收下也不算恢復。送不到又沒有別的事件收下時送一則測試事件，
+        重開的 session 收到會寫回執，下一輪就恢復。最後把這輪收下的鍵記進 _awaiting。"""
+        now = self.now.isoformat(timespec="seconds")
+        awaiting = self.memo.get("_awaiting", {})
+        got = coordq.receipts(self.state)
+        heard = [at for key, at in awaiting.items() if key in got]
+        if heard:
+            awaiting = {key: at for key, at in awaiting.items() if at > max(heard)}
+        if awaiting and self.coordinator_status == "working":
+            self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
+        elif awaiting:
+            transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
+            self.channel_results.append(("unavailable", "前幾輪頻道收下的 %d 則事件 session 都沒有回執，最早的是 %s"
+                                         % (len(awaiting), min(awaiting, key=awaiting.get))))
+            if transport_ok and not self.channel_keys and self.coordinator_up:
+                key = "opsx/receipt/%s" % now
+                result, why = coordq.channel(self.state, coordq.with_key("[opsx] 頻道回執測試，不用處理", key))
+                if result == "sent":
+                    self.channel_keys.append(key)
+                else:
+                    self.log("?? 頻道回執測試沒送出：%s" % why.replace("\n", " ")[:200])
+        awaiting = dict(awaiting, **{key: now for key in self.channel_keys})
+        if awaiting:
+            self.memo["_awaiting"] = awaiting
+        else:
+            self.memo.pop("_awaiting", None)
 
     def watch_line(self, cards, items):
         """進行中 0 張且協調者待辦不是空的就是整條線停了（D6），通知使用者並附第一件待辦。

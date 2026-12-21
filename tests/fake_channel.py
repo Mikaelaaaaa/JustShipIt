@@ -1,6 +1,7 @@
 """fake 協調者 channel：127.0.0.1 上聽，token 是 t1，連線檔照 channelserver.py 的格式寫成 {"port", "token"}。
 收到的每個連線記一行 channel-accept、每行事件原樣記成 `channel <整行>` 到 log。
 mode 檔每個連線取走第一行決定回什麼：ok（沒檔或檔空也是）、token（回 token 錯誤）、silent（不回話，等送件端自己關）。
+回 ok 的事件照協調者 session 的 UserPromptSubmit hook 那樣寫回執到 $OPSX_STATE_DIR（健康的 session）；<mode 檔>.noreceipt 存在時不寫（伺服器收下、session 沒收到）。
 連線檔所在的目錄被刪掉（測試的 $FX 清掉）就退出，不必靠呼叫端的 trap 收。
 用法：fake_channel.py <連線檔> <log> <mode 檔>
 """
@@ -9,6 +10,9 @@ import os
 import socket
 import sys
 import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "lib"))
+import coordq  # noqa: E402
 
 
 def log(path, line):
@@ -42,6 +46,8 @@ def serve(c, log_path, mode_path):
         elif not raw.partition(" ")[2]:
             c.sendall("error: 事件是空的\n".encode("utf-8"))
         else:
+            if not os.path.exists(mode_path + ".noreceipt"):
+                coordq.record_receipts(os.environ["OPSX_STATE_DIR"], '<channel source="%s">\n%s\n</channel>' % (coordq.COORDINATOR, raw.partition(" ")[2]))
             c.sendall(b"ok\n")
 
 

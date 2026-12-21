@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一次性協調者的 token 量測 script：三種固定情境各起一次 claude -p，每種印步數與四個 token 欄位，答案印到 stderr；用量大不算失敗，讀不出 usage、is_error、0 token 才非 0 結束。這裡用 fake claude。
+# 一次性協調者的 token 量測 script：三種固定情境各起一次 claude -p，每種印步數（模型回合數）、num_turns 與四個 token 欄位，答案印到 stderr；用量大不算失敗，讀不出 usage、is_error、0 token 才非 0 結束。這裡用 fake claude。
 # 驗收：openspec/changes/coordinator-channel-down-visible/subs/one-shot-judge-wake/specs/coordinator-one-shot/spec.md「token 實測由使用者跑」
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fake_oneshot
@@ -9,9 +9,11 @@ SCRIPT="$OPSX_ROOT/scripts/measure-one-shot.sh"
 usage() { printf '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"result":"x","usage":{"input_tokens":%d,"output_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d}}\n' "$2" "$3" "$4" "$5" > "$1"; }
 fresh() { rm -f "$C/calls" "$C"/stdin.* "$C"/out* "$C/rc"; }
 measure() { bash "$SCRIPT" > "$FX/out" 2> "$FX/err"; rc=$?; }
-OK='步數 3	input 10	output 90	cache 寫入 900	cache 讀取 3000'
+# 步數是模型回合數（stream-json 裡不同 message id 的 assistant 訊息），num_turns 照 claude 印的另列；usage() 的輸出沒有 assistant 訊息，步數 0
+USE='num_turns 3	input 10	output 90	cache 寫入 900	cache 讀取 3000'
+OK="步數 0	$USE"
 
-# ========== 三種情境都跑完（正例）：步數與四個欄位 ==========
+# ========== 三種情境都跑完（正例）：步數、num_turns 與四個欄位 ==========
 usage "$C/out" 10 90 900 3000
 measure
 assert_eq "$rc" 0 "都跑完結束碼 0：$(cat "$FX/out")"
@@ -51,9 +53,20 @@ printf '%s\n' \
   '{"type":"result","subtype":"success","is_error":false,"num_turns":3,"result":"x","usage":{"input_tokens":10,"output_tokens":90,"cache_creation_input_tokens":900,"cache_read_input_tokens":3000}}' > "$C/out"
 measure
 assert_eq "$rc" 0 "stream 輸出結束碼 0：$(cat "$FX/out") $(cat "$FX/err")"
-grep -qxF "1-judge	$OK" "$FX/out" || fail "stream 輸出照樣讀得出用量：$(cat "$FX/out")"
+grep -qxF "1-judge	步數 3	$USE" "$FX/out" || fail "stream 輸出照樣讀得出用量，三則訊息是 3 步：$(cat "$FX/out")"
 grep -qxF '1-judge 步驟：1 opsx answer kb-export --gate q1、opsx answer kb-export --gate q2｜2 Read /r/docs/spec.md 3+9｜3 文字' "$FX/err" || fail "要印每步做了什麼：$(cat "$FX/err")"
 grep -qF '"--output-format", "stream-json", "--verbose"' "$C/calls" || fail "量測要用 stream-json：$(cat "$C/calls")"
+
+# ========== 同一回合答三題算一步（正例，12-21 實跑的 3-judge：num_turns 4、模型回合 2）==========
+fresh
+printf '%s\n' \
+  '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash","input":{"command":"opsx answer kb-export --gate q1"}}]}}' \
+  '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash","input":{"command":"opsx answer kb-export --gate q2"}}]}}' \
+  '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash","input":{"command":"opsx answer kb-import --gate q1"}}]}}' \
+  '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"三題已答"}]}}' \
+  '{"type":"result","subtype":"success","is_error":false,"num_turns":4,"result":"x","usage":{"input_tokens":10,"output_tokens":90,"cache_creation_input_tokens":900,"cache_read_input_tokens":3000}}' > "$C/out"
+measure
+grep -qxF '3-judge	步數 2	num_turns 4	input 10	output 90	cache 寫入 900	cache 讀取 3000' "$FX/out" || fail "一回合三個工具呼叫算一步：$(cat "$FX/out")"
 
 # ========== 跑到一半失敗：照樣印用掉的欄位與原因，後面的情境照跑（反例）==========
 # 步數用完的結果沒有 result 欄位，只有 subtype 與 errors
@@ -61,7 +74,7 @@ fresh; usage "$C/out" 10 90 900 3000
 printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":9,"errors":["Reached maximum number of turns (8)"],"usage":{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":3,"cache_read_input_tokens":4}}' > "$C/out.2"
 measure
 [ "$rc" -ne 0 ] || fail "跑到一半失敗要非 0 結束：$(cat "$FX/out")"
-grep -qxF '3-judge	步數 9	input 1	output 2	cache 寫入 3	cache 讀取 4	失敗（exit 0，error_max_turns）：Reached maximum number of turns (8)' "$FX/out" || fail "要印欄位與原因：$(cat "$FX/out")"
+grep -qxF '3-judge	步數 0	num_turns 9	input 1	output 2	cache 寫入 3	cache 讀取 4	失敗（exit 0，error_max_turns）：Reached maximum number of turns (8)' "$FX/out" || fail "要印欄位與原因：$(cat "$FX/out")"
 grep -qxF "red-report	$OK" "$FX/out" || fail "後面的情境照跑：$(cat "$FX/out")"
 
 # ========== 輸出不是 JSON（claude 自己掛了）：印 exit code 與輸出（反例）==========

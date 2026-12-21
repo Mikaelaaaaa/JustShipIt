@@ -442,7 +442,7 @@ assert_eq "$(cj "$CS" sandbox.network.allowUnixSockets)" MISSING "herdr socket �
 CO="$OPSX_STATE_DIR/coordinator-settings.json"
 assert_file "$CO"
 assert_eq "$(cj "$CO" sandbox.network.allowUnixSockets)" "[\"$HOME/.config/herdr/herdr.sock\"]" "主控 session 的設定要開 herdr socket"
-assert_eq "$(cj "$CO" hooks.UserPromptSubmit)" "[{\"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$OPSX_ROOT/hooks/lead-skill-reload.sh\\\"\"}]}]" "主控 session 的設定要掛 lead skill reload hook"
+assert_eq "$(cj "$CO" hooks.UserPromptSubmit)" "[{\"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$OPSX_ROOT/hooks/lead-skill-reload.sh\\\"\"}, {\"type\": \"command\", \"command\": \"\\\"$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh\\\"\"}]}]" "主控 session 的設定要掛 lead skill reload hook 與頻道回執 hook"
 assert_not_grep 'lead-skill-reload.sh' "$CS"
 assert_eq "$(cj "$CO" sandbox.excludedCommands)" '["opsx dispatch *"]' "主控 session 的 opsx dispatch 要在沙盒外跑（git worktree add 寫 .git/worktrees）"
 assert_eq "$(cj "$CS" sandbox.excludedCommands | grep -c '"opsx dispatch \*"\|"opsx \*"')" 0 "opsx dispatch * 與整個 opsx * 不進使用者層排除清單"

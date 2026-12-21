@@ -237,7 +237,7 @@ def run(state):
 
 
 def measure(scenarios):
-    """每個情境目錄是一個假 repo：複製到暫存目錄，照 coordinate 的方式組 prompt 起一次一次性，印一行步數與四個 token 欄位；
+    """每個情境目錄是一個假 repo：複製到暫存目錄，照 coordinate 的方式組 prompt 起一次一次性，印一行步數（模型回合數）、num_turns 與四個 token 欄位；
     每題的答案印到 stderr，給人對規格。一種情境失敗時印出原因，後面的照跑。讀不出 usage、is_error 或用了 0 token 就非 0 結束：
     沒登入的 claude -p 回 is_error 且 usage 全 0，真的呼叫過不會是 0。"""
     worst = 0
@@ -268,7 +268,8 @@ def measure(scenarios):
             print("%s\t讀不出 usage（exit %d）：%s" % (name, p.returncode, " ".join(("%s %s" % (e, p.stderr)).split())[:400]), flush=True)
             worst = 1
             continue
-        cols = [name] + usage_cols(result)
+        # 步數是模型回合數；num_turns 把同一回合的每個工具呼叫各算一次（gate step-count）
+        cols = [name, "步數 %d" % len(steps), "num_turns %s" % result.get("num_turns", "沒印")] + usage_cols(result)[1:]
         if result["is_error"] or not any(result["usage"][k] for k in USAGE_FIELDS):
             # 步數用完這類中途失敗沒有 result，原因在 subtype 與 errors
             text = result.get("result") or "；".join(result.get("errors", []))

@@ -1,7 +1,7 @@
 """送給協調者 session 的事件經它的 channel server 推進 session，不經輸入框；也放判讀 Claude Code 輸入框的函式，送話給卡的地方用。
 
 bash 的 coordinator_say 走命令列，coordinate 直接 import；兩邊共用這裡的 channel 送法，結果才判得一樣。
-用法：coordq.py say <state dir> <一行> | coordq.py remember <state dir> < herdr agent get 的輸出
+用法：coordq.py say <state dir> <一行> | coordq.py remember <state dir> < herdr agent get 的輸出 | coordq.py receipt <state dir> < UserPromptSubmit hook 的輸入
 規則：openspec/specs/opsx-coordinate/spec.md「事件先送協調者 session，不在或卡住才發桌面通知」「Stop hook 對不到協調者時發桌面錯誤」。
 """
 import json
@@ -24,6 +24,13 @@ IDENTITY = "coordinator.json"
 CHANNEL = "coordinator-channel.json"
 # 連上、送一行、等回話的總秒數；server 自己讀一行最多等 2 秒
 CHANNEL_TIMEOUT = 3
+# 協調者 session 的 UserPromptSubmit hook 寫的回執檔：一行一個事件鍵，只追加，讀的時候只看尾端
+RECEIPTS = "coordinator-receipts"
+RECEIPT_TAIL = 65536
+# 頻道事件進 session 時，hook 輸入的 prompt 就是這個標籤包著事件那一行（gate coordinator-check-2 實測）
+CHANNEL_BLOCK = re.compile(r'<channel source="%s"[^>]*>\n?(.*?)\n?</channel>' % COORDINATOR, re.S)
+# 鍵可以有空白（MR 卡住的原因像「CI 紅」會進鍵）
+KEY_MARK = re.compile(r"（鍵 ([^（）\n]+)）$")
 # 輸入框的下框線：整行橫線，或橫線中間夾一段字、結尾仍是橫線
 RULE = re.compile(r"^\s*─{3,}(\s+\S(.*\S)?\s+─+)?\s*$")
 # 上框線只看開頭：Claude Code 把 session 名稱畫進上框線，名稱長時畫到行尾、不留結尾橫線
@@ -127,6 +134,45 @@ def one_line(text):
     return " ".join(text.splitlines())
 
 
+def with_key(line, key):
+    """事件行尾帶上去重鍵，協調者 session 的 hook 才寫得出回執。"""
+    return "%s（鍵 %s）" % (one_line(line), key)
+
+
+def receipt_keys(prompt):
+    """UserPromptSubmit 的 prompt 裡每則協調者頻道事件帶的鍵；使用者打的字與沒帶鍵的事件不算。"""
+    keys = []
+    for body in CHANNEL_BLOCK.findall(prompt):
+        m = KEY_MARK.search(body.strip())
+        if m:
+            keys.append(m.group(1))
+    return keys
+
+
+def record_receipts(state, prompt):
+    keys = receipt_keys(prompt)
+    if keys:
+        with open(os.path.join(state, RECEIPTS), "a", encoding="utf-8") as f:
+            f.write("".join(k + "\n" for k in keys))
+    return keys
+
+
+def receipts(state):
+    """回執檔尾端 RECEIPT_TAIL bytes 裡的鍵；沒有檔是空集合。從中間切進去的第一行不算。"""
+    try:
+        with open(os.path.join(state, RECEIPTS), "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - RECEIPT_TAIL))
+            raw = f.read()
+    except FileNotFoundError:
+        return set()
+    lines = raw.decode("utf-8", "replace").splitlines()
+    if size > RECEIPT_TAIL:
+        lines = lines[1:]
+    return {k.strip() for k in lines if k.strip()}
+
+
 def channel(state, line):
     """把一行事件交給協調者的 channel server。回 (sent | unavailable | error, 原因)：
     unavailable 是沒有連線檔、連線檔讀不懂（D30：要等協調者重開才會重寫）、port 沒人聽、token 被拒，等同協調者對不到；
@@ -176,6 +222,10 @@ def probe(state):
 def main(argv):
     if len(argv) == 4 and argv[1] == "say":
         result, why = channel(argv[2], argv[3])
+    elif len(argv) == 3 and argv[1] == "receipt":
+        # stdin 是 UserPromptSubmit hook 的輸入
+        record_receipts(argv[2], json.load(sys.stdin).get("prompt") or "")
+        return 0
     elif len(argv) == 3 and argv[1] == "remember":
         # stdin 是 herdr agent get 的輸出；沒有 session id 退出 3
         sid = session_of(json.load(sys.stdin)["result"]["agent"])
@@ -184,7 +234,8 @@ def main(argv):
         remember(argv[2], sid)
         return 0
     else:
-        print("usage: coordq.py say <state dir> <一行> | coordq.py remember <state dir> < agent get 的輸出", file=sys.stderr)
+        print("usage: coordq.py say <state dir> <一行> | coordq.py remember <state dir> < agent get 的輸出"
+              " | coordq.py receipt <state dir> < UserPromptSubmit hook 的輸入", file=sys.stderr)
         return 64
     print(result)
     if why:
