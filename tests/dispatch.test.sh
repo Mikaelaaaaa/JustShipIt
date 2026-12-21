@@ -187,6 +187,7 @@ CODEX_PLUGIN_COPY="$FX/codex-plugin"
 mkdir "$CODEX_PLUGIN_COPY"
 cp -R "$OPSX_ROOT/hooks" "$CODEX_PLUGIN_COPY/hooks"
 cp -R "$OPSX_ROOT/bin" "$CODEX_PLUGIN_COPY/bin"
+cp -R "$OPSX_ROOT/skills" "$CODEX_PLUGIN_COPY/skills"
 codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled>：寫一份 hooks/list 的 data，另帶一個別的 plugin 的未信任 hook（不該影響判斷）
   printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$1" "$2" "$CODEX_PLUGIN_COPY/hooks/hooks.json" > "$FX/codex-hooks.json"
 }
@@ -205,6 +206,12 @@ codex_hooks trusted false; refused "opsx hook 被停用"
 printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin"
 # 問不到 codex（PATH 上沒有）不能當成已信任
 out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R")"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
+# codex 一啟動就結束（舊版沒有 app-server），或 PATH 上的 codex 沒有執行權限：回 2 並印原因，不 traceback
+out="$(OPSX_TEST_CODEX_EXIT=1 python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 提前結束要回 2: $out"
+[[ -n "$out" && "$out" != *Traceback* ]] || fail "codex 提前結束要印原因、不 traceback: $out"
+mkdir -p "$FX/noexec-bin"; printf '#!/bin/sh\n' > "$FX/noexec-bin/codex"; chmod 644 "$FX/noexec-bin/codex"
+out="$(PATH="$FX/noexec-bin:/usr/bin:/bin" python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 不可執行要回 2: $out"
+[[ -n "$out" && "$out" != *Traceback* ]] || fail "codex 不可執行要印原因、不 traceback: $out"
 codex_hooks trusted true
 printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/hooks/opsx-grant-gate.sh"
 refused "信任的 hook 腳本過期"
@@ -213,6 +220,11 @@ cp "$OPSX_ROOT/hooks/opsx-grant-gate.sh" "$CODEX_PLUGIN_COPY/hooks/"
 printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/bin/opsx"
 refused "信任的 bin 腳本過期"
 cp "$OPSX_ROOT/bin/opsx" "$CODEX_PLUGIN_COPY/bin/"
+# design D7：codex worker 照副本的 skills/ 做卡，skill 舊了也要拒派
+printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
+refused "副本的 skill 過期"
+[[ "$out" == *'codex plugin add'* ]] || fail "skill 過期要提示重裝: $out"
+cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
 
 malformed_hooks() { # <field> <jq filter>
   codex_hooks trusted true

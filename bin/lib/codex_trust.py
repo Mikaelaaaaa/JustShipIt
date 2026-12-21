@@ -31,8 +31,11 @@ def on_alarm(signum, frame):
 
 
 def send(proc: subprocess.Popen, msg: dict) -> None:
-    proc.stdin.write(json.dumps(msg) + "\n")
-    proc.stdin.flush()
+    try:
+        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.flush()
+    except OSError as e:
+        raise NoAnswer("codex app-server 提前結束（%s）：%s" % (e, proc.stderr.read().strip()[-500:])) from e
 
 
 def response_field(obj: dict, field: str, expected: type):
@@ -66,6 +69,8 @@ def list_hooks(cwd: str) -> list:
                                 stderr=subprocess.PIPE, text=True)
     except FileNotFoundError as e:
         raise NoAnswer("PATH 上找不到 codex") from e
+    except OSError as e:
+        raise NoAnswer("codex 跑不起來：%s" % e) from e
     signal.signal(signal.SIGALRM, on_alarm)
     signal.alarm(TIMEOUT_S)
     try:
@@ -99,7 +104,8 @@ def list_hooks(cwd: str) -> list:
 
 def plugin_files(root: Path) -> dict:
     files = {}
-    for name in ("hooks", "bin"):
+    # hooks/ 與 bin/ 是 codex 跑的閘門，skills/ 是 codex worker 照著做卡的規則（design D7）
+    for name in ("hooks", "bin", "skills"):
         for directory, subdirs, filenames in os.walk(root / name, onerror=raise_walk_error):
             # Python generates these independently in the checkout and the installed copy.
             if "__pycache__" in subdirs:
