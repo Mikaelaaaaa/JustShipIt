@@ -22,6 +22,25 @@ pane process-info --pane w1:p7
 plugin pane focus w1:p7" "已有看板 pane：查前景行程後只 focus"
 unset OPSX_TEST_PROCESS_INFO
 
+# specs/board-tui-fixes「看板 pane 改過名（正例）」：本 tab 的看板 pane 改名成 board2，照前景行程認出來，只 focus 不另開
+printf '{"result":{"panes":[{"agent":"codex","pane_id":"w1:p3","tab_id":"w1:t1","workspace_id":"w1"},{"label":"board2","pane_id":"w1:p8","tab_id":"w1:t1","workspace_id":"w1"},{"label":"board2","pane_id":"w1:p9","tab_id":"w1:t2","workspace_id":"w1"}]}}\n' > "$FX/panes.json"
+export OPSX_TEST_PROCESS_INFO_DIR="$FX/process-info"; mkdir -p "$OPSX_TEST_PROCESS_INFO_DIR"
+cp "$OPSX_ROOT/tests/fakes/herdr-samples/process-info-board.json" "$OPSX_TEST_PROCESS_INFO_DIR/w1:p8.json"
+: > "$OPSX_FAKE_LOG"
+out="$(HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui 改過名: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p8
+plugin pane focus w1:p8" "改過名的看板 pane：查前景行程後只 focus，不查自己、不查別的 tab"
+# 改過名但前景不是看板（shell）：查過後照樣開新的
+cp "$OPSX_ROOT/tests/fakes/herdr-samples/process-info-shell.json" "$OPSX_TEST_PROCESS_INFO_DIR/w1:p8.json"
+: > "$OPSX_FAKE_LOG"
+out="$(HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui 2>&1)"; assert_eq "$?" 0 "opsx tui 改名非看板: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "pane list --workspace w1
+pane process-info --pane w1:p8
+plugin pane open --plugin opsx-board --entrypoint board --placement split --direction right --target-pane w1:p3 --focus" "改過名但不是看板：開新的"
+unset OPSX_TEST_PROCESS_INFO_DIR
+printf '{"result":{"panes":[{"agent":"codex","pane_id":"w1:p3","tab_id":"w1:t1","workspace_id":"w1"}]}}\n' > "$FX/panes.json"
+
 # 不接受參數
 : > "$OPSX_FAKE_LOG"
 out="$(HERDR_ENV=1 HERDR_PANE_ID=w1:p3 HERDR_TAB_ID=w1:t1 HERDR_WORKSPACE_ID=w1 opsx tui x 2>&1)" && fail "opsx tui x 要失敗"

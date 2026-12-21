@@ -342,4 +342,22 @@ before="$(snap)"
 err="$(opsx drop "$H" --repo "$A" -- 不要了 2>&1 >/dev/null)" && fail "半形冒號的併入段要擋住捨棄"
 case "$err" in *全形*) ;; *) fail "stderr 要叫人改成全形冒號：$err" ;; esac
 assert_eq "$(snap)" "$before" "半形冒號：卡不動"; assert_dir "$CH/$H"
+
+# ========== 捨棄時從 workplan 拿掉，依賴它的 depends-on 一併改掉 ==========
+# 驗收：opsx-runtime-fixes specs/collect-chain-workplan/spec.md「捨棄 workplan 裡的卡（正例）」「不在 workplan 的卡（反例）」
+W="$(mk_opsx_repo w)"
+WX="$(opsx new --name wx --repo "$W" -- 要捨棄的)"; WQ="$(opsx new --name wq --repo "$W" -- 不在 workplan)"
+printf '%s\n' 'features:' '  - name: fw' '    prs:' '      - name: wx' '        branch: feat/wx/m' '        status: pending' '        changes:' '          - name: wx' '            status: pending' \
+  '      - name: wy  # 註解留著' '        branch: feat/wy/m' '        status: pending' '        depends-on: [wx, wz]' '        changes:' '          - name: wy' '            status: pending' \
+  '      - name: wz' '        branch: feat/wz/m' '        status: pending' '        depends-on:' '          - wx' '        changes:' '          - name: wz' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WX" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop workplan 裡的卡：$out"
+wp() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain
+fs = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml").get("features") or []
+print(" ".join("%s:%s" % (p["name"], ",".join(p.get("depends-on") or [])) for f in fs for p in f.get("prs") or []))' "$OPSX_ROOT/bin/lib" "$W"; }
+assert_eq "$(wp)" "wy:wz wz:" "workplan 沒有 wx，wy、wz 的 depends-on 沒有 wx"
+assert_grep '- name: wy  # 註解留著' "$W/openspec/workplan.yaml"
+before="$(shasum "$W/openspec/workplan.yaml")"
+out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
+assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"
+assert_no_file "$W/openspec/changes/$WQ"
 echo ok

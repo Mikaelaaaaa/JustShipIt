@@ -80,7 +80,8 @@ mkm no-unwritten "$H"$'\n'"$(row R01 '待決定 · gate logic-map-undecided-r5')
 mkm no-ghost "$H"$'\n'"$(row R01 '待決定 · gate logic-map-undecided-r9')"
 mkm no-midline "$H"$'\n'"$(row R01 '待決定 · 開卡 agent-20261123-1200 之後再說')"
 mkm no-multi "$H"$'\n'"$(row R01 '待決定 · 開卡 agent-20261123-1200')"$'\n'"$(row R02 '待決定')"
-mkm no-word "$H"$'\n'"| R01 | F01 D4 | 描述裡寫著 · 開卡 agent-20261123-1200 | 管理員看不到。 | 待決定 |"
+mkm no-fix-and-plain "$H"$'\n'"$(row R01 '要改：違反 design D3')"$'\n'"$(row R02 '待決定')"
+mkm no-word "$H"$'\n'"| R01| F01 D4 | 描述裡寫著 · 開卡 agent-20261123-1200 | 管理員看不到。 | 待決定 |"
 mk no-both 31
 printf '# PR Review｜x\n\n### Review Findings\n\n%s\n%s\n' "$H" "$(row R01 '待決定')" > "$ROOT/r/openspec/changes/no-both/logic-map.md"
 # 標題多行尾空白也認得到：是新格式，照列擋
@@ -90,7 +91,7 @@ printf '# PR Review｜x\n\n### Review Findings \n\n%s\n%s\n' "$H" "$(row R01 '�
 mkm no-old-format ''
 printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 agent-20261123-1200\n' > "$ROOT/r/openspec/changes/no-old-format/logic-map.md"
 DISP='{'
-for s in ok-empty ok-header-only ok-card ok-bug-card ok-nodesign ok-multi no-plain no-bug no-nodesign no-gate no-unwritten no-ghost no-midline no-multi no-word no-both no-heading-space; do DISP="$DISP\"r/$s\":{\"pane\":\"p1\",\"mode\":\"autopilot\"},"; done
+for s in ok-empty ok-header-only ok-card ok-bug-card ok-nodesign ok-multi no-plain no-bug no-fix-and-plain no-nodesign no-gate no-unwritten no-ghost no-midline no-multi no-word no-both no-heading-space; do DISP="$DISP\"r/$s\":{\"pane\":\"p1\",\"mode\":\"autopilot\"},"; done
 printf '%s"r/no-old-format":{"pane":"p1","mode":"autopilot"}}' "$DISP" > "$OPSX_STATE_DIR/dispatch.json"
 J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
 assert_eq "$(q "$(card "$J" r ok-empty)" waiting.type)" 可以合併 "只寫沒有待改的項目"
@@ -104,10 +105,17 @@ assert_eq "$(q "$C" waiting.type)" "report 待你決定" "待決定的列：$C"
 assert_eq "$(q "$C" waiting.question)" "邏輯表有沒經過決定的項目沒處理"
 assert_eq "$(q "$C" waiting.options)" '["開啟 pane"]'
 assert_eq "$(q "$C" section)" 待處理
-# 要改的列沒開卡：另一個理由，同樣標 report 待你決定（design D17）
+# 只剩要改的列沒開卡：該動手的是 agent，不標 report 待你決定，在等待中等 agent 修
+# 驗收：opsx-runtime-fixes specs/collect-chain-workplan/spec.md「只剩要改列（正例）」「有待決定列仍標待你決定（反例）」
 C="$(card "$J" r no-bug)"
-assert_eq "$(q "$C" waiting.type)" "report 待你決定" "要改的列要擋：$C"
-assert_eq "$(q "$C" waiting.question)" "邏輯表有要改的列沒處理" "要改的列另記理由"
+assert_eq "$(q "$C" waiting)" null "只剩要改列不標待你決定：$C"
+assert_eq "$(q "$C" section)" 等待中 "只剩要改列：$C"
+assert_eq "$(q "$C" hold)" "等 agent 修" "只剩要改列：$C"
+assert_eq "$(q "$C" needs_you)" false
+C="$(card "$J" r no-fix-and-plain)"
+assert_eq "$(q "$C" waiting.type)" "report 待你決定" "要改列旁邊還有待決定列：$C"
+assert_eq "$(q "$C" waiting.question)" "邏輯表有要改的列沒處理、邏輯表有沒經過決定的項目沒處理"
+assert_eq "$(q "$C" section)" 待處理
 for s in no-nodesign no-gate no-unwritten no-ghost no-midline no-multi no-word no-heading-space; do
   C="$(card "$J" r "$s")"
   assert_eq "$(q "$C" waiting.type)" "report 待你決定" "$s 要擋：$C"

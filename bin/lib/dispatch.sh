@@ -14,8 +14,10 @@ source "$OPSX_ROOT/bin/lib/agents-md.sh"
 source "$OPSX_ROOT/bin/lib/launch.sh"
 
 opsx_dispatch() {
-  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue="" merge_sha=""
+  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue="" merge_sha="" given=""
   while [ $# -gt 0 ]; do
+    # 失敗提示的重下指令要帶回這些選項；kind、model 之後會被補成預設值，所以在這裡照原樣記
+    case "$1" in --agent|--model|--mode|--kind|--repo) given="$given $1 $(printf '%q' "${2:-}")" ;; esac
     case "$1" in
       --feature) feature="$2"; shift 2 ;;
       --queue) queue=1; shift ;;
@@ -74,11 +76,11 @@ mine = d.get(me)
 # opsx release 放掉、pane 還沒收：同一棵 worktree 不能再開第二個 pane
 if mine and mine.get("mode") != "stopped" and chain.released_waiting(mine):
     sys.exit("dispatch: %s 已放掉（%s），pane %s 還沒收，等 reap 收 pane 再派" % (me, mine["released_at"], mine.get("pane")))
-# 單卡條目只有人停的、或放掉且 pane 已收的可以重派；feature session 看 pane 活不活
-if mine and (chain.session_alive(mine) if feature else mine.get("mode") != "stopped" and not chain.released_done(mine)):
+# 單卡條目只有人停的、被 reap 收掉 pane 的、或放掉且 pane 已收的可以重派；feature session 看 pane 活不活
+if mine and (chain.session_alive(mine) if feature else mine.get("mode") != "stopped" and not mine.get("reaped_at") and not chain.released_done(mine)):
     sys.exit("dispatch: %s 已經派出去了，在 %s · %s · %s（%s 起）。要換人先 opsx stop %s" % (me, mine.get("workspace"), mine.get("tab"), mine.get("pane"), mine.get("started_at"), me.split("/", 1)[1]))
 members = {k for k, v in d.items() if feature and k.startswith(me.split("/", 1)[0] + "/") and v.get("via") == "@" + feature}
-clash = [k for k, v in d.items() if k != me and k not in members and v.get("mode") != "stopped" and (v.get("herdr_name") or k.split("/", 1)[1]) not in (v.get("handed_to") or []) and (v.get("herdr_name") or k.split("/", 1)[1]) == slug]
+clash = [k for k, v in d.items() if k != me and k not in members and v.get("mode") != "stopped" and not v.get("reaped_at") and (v.get("herdr_name") or k.split("/", 1)[1]) not in (v.get("handed_to") or []) and (v.get("herdr_name") or k.split("/", 1)[1]) == slug]
 if clash:
     sys.exit("dispatch: herdr agent 名字就是 slug，而 %s 還在跑、用的 herdr 名也是 %s，herdr agent prompt 會送錯 agent。先 opsx stop 那張，或把這張卡改名" % ("、".join(clash), slug))
 PY
@@ -188,7 +190,8 @@ PY
   if [ ! -d "$wt" ]; then
     fresh=1
     ensure_dir "$top/.claude/worktrees"
-    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去：先單獨下 opsx dispatch ${slug} --queue（前面不接 cd … && 或 pipe，協調者 session 的沙盒排除才對得上），仍失敗再到一般 terminal 跑 opsx dispatch ${slug}"
+    local target="$slug"; [ -z "$feature" ] || target="--feature $feature"
+    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去：先單獨下 opsx dispatch ${target} --queue${given}（前面不接 cd … && 或 pipe，協調者 session 的沙盒排除才對得上），仍失敗再到一般 terminal 跑 opsx dispatch ${target}${given}"
     if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch" || die "$wt_fail"
     else
       # 主 checkout 可能不在 main、或還沒 pull 剛合併的依賴：有 remote 的 main 就從 fetch 後的它開。

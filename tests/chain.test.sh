@@ -927,4 +927,30 @@ rm -rf "$R8/openspec/changes/archive/2026-11-01-pa"; mkdir -p "$R8/openspec/chan
 assert_eq "$(fp)" "" "pa 還在 changes/：pb 不能開工"
 fp_wp pending zz
 assert_eq "$(fp)" "" "workplan 與 archive 都找不到依賴：pb 不能開工"
+
+# --- open_dep_branches：依賴寫 feature 名展開成它的 PR；捨棄的依賴不看 branch 欄 ---
+# 驗收：opsx-runtime-fixes specs/collect-chain-workplan/spec.md「feature 名當依賴（正例）」「不存在的名字仍報錯（反例）」
+#       「捨棄的依賴沒寫分支（正例）」「沒捨棄、沒分支的依賴仍報錯（反例）」
+R9="$(mk_repo odb)"; mkdir -p "$R9/openspec/changes/a1"
+odb() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain
+wp = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml"); fs = wp.get("features") or []; prs = [p for f in fs for p in f.get("prs") or []]
+try:
+    print("ok " + " ".join(chain.open_dep_branches(sys.argv[2], prs, fs, "a1")))
+except ValueError as e:
+    print("err " + str(e))' "$OPSX_ROOT/bin/lib" "$R9"; }
+odb_wp() { printf 'features:\n  - name: a\n    depends-on: [%s]\n    prs:\n      - name: a1\n        branch: feat/a1/m\n        status: pending\n        depends-on: [%s]\n        changes:\n          - name: a1\n            status: pending\n  - name: b\n    prs:\n      - name: b1\n        branch: feat/b1/m\n        status: pending\n        changes:\n          - name: b1\n            status: pending\n      - name: b2\n        branch: feat/b2/m\n        status: merged\n        changes:\n          - name: b2\n            status: done\n  - name: c\n    prs:\n      - name: d\n        status: pending\n        depends-on: [%s]\n        changes:\n          - name: d\n            status: pending\n' "$1" "$2" "$3" > "$R9/openspec/workplan.yaml"; }
+odb_wp b "" ""
+assert_eq "$(odb)" "ok feat/b1/m" "feature 依賴 b 展開成它的 PR：排除還沒合的 b1，已合的 b2 不列"
+odb_wp "" b ""
+assert_eq "$(odb)" "ok feat/b1/m" "PR 的 depends-on 寫 feature 名也展開"
+odb_wp zzz "" ""
+got="$(odb)"
+[[ "$got" == "err "*"依賴 zzz "* ]] || fail "不是 PR 也不是 feature 的名字仍報錯並寫出 zzz：$got"
+odb_wp "" d ""
+got="$(odb)"
+[[ "$got" == "err "*"依賴 d "* ]] || fail "d 沒捨棄、沒寫 branch 仍報錯並寫出 d：$got"
+mkdir -p "$R9/openspec/changes/archive/2026-11-01-d"; printf 'schema: opsx\noutcome: declined\n' > "$R9/openspec/changes/archive/2026-11-01-d/.openspec.yaml"
+assert_eq "$(odb)" "ok " "d 已捨棄、沒寫 branch：不報錯，也不在排除清單"
+odb_wp "" d b1
+assert_eq "$(odb)" "ok feat/b1/m" "捨棄的 d 底下還沒合的依賴照樣往下走"
 echo ok

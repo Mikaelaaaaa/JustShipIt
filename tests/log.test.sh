@@ -97,4 +97,13 @@ for bad in 'm--' '--s' '--'; do
   assert_grep "$bad" "$FX/err"
 done
 assert_no_file "$R/openspec/changes/m/subs/decisions.tsv"
+
+# 自動採用（正例）：agent 沒問人就採用的決定有自己的 tag；不認得的 tag（反例）照樣拒收、不寫
+M="$R/openspec/changes/m/decisions.tsv"
+cp "$M" "$FX/m-before.tsv"
+opsx log m agent 亂寫 "x" 2> "$FX/err"; assert_eq $? 2 "不認得的 tag 退出 2"; assert_grep '不認得的 tag' "$FX/err"
+cmp -s "$M" "$FX/m-before.tsv" || fail "不認得的 tag 不該寫 decisions"
+opsx log m agent 自動採用 "x" || fail "自動採用 rc"
+assert_eq "$(tail -1 "$M" | cut -f2-4)" $'agent\t自動採用\tx' "自動採用寫成一列"
+assert_eq "$(wc -l < "$M" | tr -d ' ')" 2 "自動採用只多一列"
 echo ok

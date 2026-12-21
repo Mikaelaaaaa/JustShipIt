@@ -218,7 +218,8 @@ mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"
 # --- drive 先停、後起：條目的 drive_pid 是活著的行程 ---
 # 行程不掛在測試 shell 底下，被 kill 後才不會留成 zombie（zombie 對 kill -0 還是成功）
 # fd 全部導走：不然它握著 run.sh 收輸出的 pipe，測試失敗時要等它睡完
-( sleep 300 < /dev/null > /dev/null 2>&1 & echo $! > "$FX/old-drive.pid" )
+# 它記下收到哪個訊號：relaunch 要送 USR1（drive 當成 relaunch 停），不送 TERM（drive 當成人手動停，協調者就不補 drive）
+( bash -c 'trap "echo USR1 > \"$1\"; exit 0" USR1; trap "echo TERM > \"$1\"; exit 0" TERM; while :; do sleep 1 & wait $!; done' _ "$FX/old-drive.sig" < /dev/null > /dev/null 2>&1 & echo $! > "$FX/old-drive.pid" )
 OLD="$(cat "$FX/old-drive.pid")"
 trap 'kill "$OLD" 2>/dev/null; rm -rf "$FX"' EXIT
 kill -0 "$OLD" || fail "fixture 的 drive 行程沒起來"
@@ -237,6 +238,7 @@ export OPSX_TEST_ON_SEND_KEYS="$FX/on-keys.sh"; : > "$OPSX_FAKE_LOG"
 out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "relaunch with drive: $out"
 unset OPSX_TEST_ON_SEND_KEYS
 assert_eq "$(cat "$FX/drive-at-esc")" dead "送 esc 之前 drive 要已經被 kill"
+assert_eq "$(cat "$FX/old-drive.sig" 2>/dev/null)" USR1 "relaunch 停 drive 要送 USR1，不記人手動停"
 n=0; until grep -q '跑滿 0 輪' "$DL" 2>/dev/null; do n=$((n+1)); [ $n -lt 50 ] || fail "relaunch 成功後要在背景起 drive：$(cat "$DL" 2>&1)"; sleep 0.1; done
 python3 -I -c 'import json,sys;e=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert e["drive_pid"]!=int(sys.argv[2]),e' "$J" "$OLD" || fail "被 kill 的 drive pid 不能留在條目上"
 # pid 被別的行程重用：command 不是這張卡的 drive 就不 kill（spec 的 Scenario Outline 四列），relaunch 照樣接回 session 並起 drive

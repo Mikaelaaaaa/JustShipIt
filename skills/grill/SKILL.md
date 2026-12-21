@@ -128,7 +128,7 @@ When the router line carries `autopilot：`, nobody is watching the pane. AskUse
   預設: <what happens if nobody answers>
   ```
   The options follow the same rules as an AskUserQuestion: 2–4 real alternatives, recommended first, except a gate that quotes a user ruling (`## What to read`): it marks no option `(Recommended)` and has no `建議:` line. `type` is `approval` (a permission) or `decision` (a choice) and nothing else; when 建議 is a command the user must run themselves, add a `needs: run` line; when a `decision` can only be answered after another card merges into main, add `waits-on: <that card's name>`.
-- **Anything else.** Take the option you would have marked Recommended. Write it as a D like any other, add a `  - 自動採用：autopilot，沒問使用者` line under it, and log it with `opsx log <slug> <your agent name> 替你決定 "自動採用：<what you picked and why>" "<evidence>"`. `自動採用` is not a tag: `opsx log` accepts only its tag list and refuses any other. The user can overturn it at review or on the MR.
+- **Anything else.** Take the option you would have marked Recommended. Write it as a D like any other, add a `  - 自動採用：autopilot，沒問使用者` line under it, and log it with `opsx log <slug> <your agent name> 自動採用 "<what you picked and why>" "<evidence>"`. The user can overturn it at review or on the MR.
 
 Open every bucket-3 gate that does not depend on another at once, each as its own gate, so one round of answers clears most of them. A question whose options depend on another question's answer is not opened yet: leave it in explore.md's 待決 with this line under it, and open it when that answer comes back:
 ```

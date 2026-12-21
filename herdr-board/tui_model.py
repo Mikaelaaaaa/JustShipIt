@@ -40,15 +40,17 @@ def _line(card: dict) -> str:
     w = card.get("waiting")
     s = card.get("status")
     if w:
-        detail = "%s：%s" % (w.get("type"), w.get("question") or w.get("action") or "")
+        # 同網頁 session 樹：gate id 在題目前，沒有題目也看得出在等哪個 gate
+        detail = "%s：%s" % (w.get("type"), " ".join(x for x in (w.get("gate_id"), w.get("question") or w.get("action")) if x))
     elif s:
         detail = "%s %s/%s · %s" % (s.get("phase"), s.get("step"), s.get("total"), s.get("label"))
     else:
         detail = "階段 %s" % card.get("stage", "")
     stopped = card.get("stopped")
     if not w and stopped and card.get("agent_status") != "working":
+        # 停住原因排在站名前：窄 pane 截掉的是後面的進度，不是原因
         at = datetime.fromisoformat(stopped["at"])
-        detail += " · 停住：%s %s" % (stopped["reason"], at.strftime("%H:%M" if at.date() == datetime.now(at.tzinfo).date() else "%m/%d %H:%M"))
+        detail = "停住：%s %s · %s" % (stopped["reason"], at.strftime("%H:%M" if at.date() == datetime.now(at.tzinfo).date() else "%m/%d %H:%M"), detail)
     title = card.get("title")
     fields = (card["slug"], detail, card.get("repo", ""), card.get("since") or "", "" if title == card["slug"] else title or "", _session_line(card["feature"]))
     return "  ".join(f for f in fields if f)
@@ -63,8 +65,8 @@ def _session_line(s: dict) -> str:
 
 
 def _waiting_subs(card: dict, sessions: list[dict]) -> list[str]:
-    """跟網頁 subWaiting 同一個判斷：主卡自己不在待處理時，它在 session 裡有 waiting 的子 change。"""
-    if not card.get("session") or card.get("section") == "待處理":
+    """跟網頁 subWaiting 同一個判斷：主卡還沒歸檔、自己不在待處理時，它在 session 裡有 waiting 的子 change。"""
+    if card.get("archived") or not card.get("session") or card.get("section") == "待處理":
         return []
     s = next((s for s in sessions if "%s/%s" % (s["repo"], s["feature"]) == card["session"]), None)
     m = s and next((m for m in s["mains"] if m["slug"] == card["slug"]), None)
@@ -170,16 +172,16 @@ def rows(data: dict, done_open: bool, inbox_open: bool = False, scope: str | Non
 
 
 def enter(row: dict) -> list[str] | None:
-    """Enter：已派出的卡回 herdr agent focus 的 argv，agent 名是 slug；收進 session 的主卡由 feature 的 pane 代管，
-    用 dispatch.json 的 herdr_name，沒有才用 slug（bin/lib/route.sh）。subwait 行同它的主卡；其他回 None（什麼都不做）。"""
+    """Enter：已派出的卡回 herdr agent focus 的 argv，agent 名用 dispatch.json 的 herdr_name，沒有才用 slug
+    （bin/lib/route.sh；收進 session 的主卡由 feature 的 pane 代管，沒收進的卡 pane 也可能改過名）。
+    subwait 行同它的主卡；其他回 None（什麼都不做）。"""
     if row.get("kind") not in SELECTABLE:
         return None
     c = row["card"]
     d = c.get("dispatch") or {}
     if not d.get("pane"):
         return None
-    agent = (d.get("herdr_name") or c.get("slug")) if c.get("session") else c.get("slug")
-    return runtime.focus(agent=str(agent))
+    return runtime.focus(agent=str(d.get("herdr_name") or c.get("slug")))
 
 
 ZOOM_ARGV = ["herdr", "pane", "zoom", "--current", "--toggle"]

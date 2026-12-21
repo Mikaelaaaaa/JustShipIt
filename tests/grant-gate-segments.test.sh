@@ -143,4 +143,43 @@ assert_eq "$(decision "$out")" deny "tab 也要查 mr 授權: $(reason "$out")"
 card_grants '["mr"]'
 out="$(gg 'opsx mr-update eval-core')"
 assert_eq "$(decision "$out")" allow "有 mr 授權要放行 opsx mr-update: $(reason "$out")"
+
+# 外部呼叫逐段比主機：一段的 localhost 不遮另一段的外部網址，參數裡的 localhost 字樣不算本機，指令名之外的 curl、wget 不算
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/grant-gate-hosts/spec.md「外部呼叫判斷」「有 external 授權」
+printf '[repos."Acmecorp-AI"]\npush = false\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf '{"permissions":{"allow":["Read","Bash(git add:*)","Bash(git commit:*)","Bash(git status:*)","Bash(git push:*)","Bash(cat:*)"]}}' > "$SETTINGS"
+card_grants '[]'
+for row in 'curl http://localhost:3000/x|allow' 'curl https://example.com/x|deny' 'curl http://localhost:1 && curl https://example.com|deny' \
+  "grep -E 'curl|wget' a.sh|allow" 'curl -s https://example.com/x?next=localhost|deny' 'curl http://127.0.0.1:8791/api|allow' \
+  'echo x; curl https://example.com|deny' $'echo x\ncurl https://example.com|deny' 'curl localhost:3000/x|allow' \
+  'curl -s "http://localhost:8791/api/collect?a=1&b=2" | jq .|allow' 'curl -o out.json http://localhost:3000/x|allow' \
+  'wget -O out.json http://localhost:3000/x|allow' 'echo https://example.com|allow' 'git log --grep curl|allow' 'grep -rn wget .|allow' \
+  'curl https://localhost.example.com/x|deny' 'curl http://localhost@example.com/x|deny' 'curl http://localhost:1 https://example.com|deny' \
+  'curl $URL|deny' 'curl http://localhost:1/$(cat x)|deny' 'wget -qO- https://example.com|deny' 'curl -x http://example.com http://localhost:3000|deny' \
+  'curl --resolve localhost:80:1.2.3.4 http://localhost/|deny' 'curl -K urls.cfg|deny' 'xargs curl < urls.txt|deny' "bash -c 'curl https://example.com'|deny" \
+  'sudo curl https://example.com|deny' 'A=1 /usr/bin/curl https://example.com|deny' 'http POST https://example.com/x|deny' 'curl|deny'; do
+  c="${row%|*}"; out="$(gg "$c")"
+  assert_eq "$(decision "$out")" "${row##*|}" "沒有 external 授權（${c}）: $(reason "$out")｜$(head -c 300 "$FX/hook.err")"
+  if [ "${row##*|}" = deny ]; then reason "$out" | grep -qF 'action: external' || fail "要擋在 external 授權（${c}）: $(reason "$out")"; fi
+done
+# 有 external 授權：單段與多段都放行；外部那段有授權不能替別段放行
+card_grants '["external"]'
+for c in 'curl https://example.com/x' 'git status && curl https://example.com/x' 'curl https://example.com/x | cat' 'curl -s "https://example.com/x?a=1&b=2" | cat'; do
+  out="$(gg "$c")"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" allow "有 external 授權要明說放行（${c}）: $(reason "$out")｜$(head -c 300 "$FX/hook.err")"
+done
+# 本機那段不是第二級，照舊要在 settings allow 裡
+out="$(gg 'curl http://localhost:1 && curl https://example.com')"; assert_eq "$(decision "$out")" deny "本機那段不在 settings allow: $(reason "$out")"
+reason "$out" | grep -qF 'settings allow 裡：「curl http://localhost:1」' || fail "deny 要點名本機那段不在 settings allow: $(reason "$out")"
+out="$(gg 'curl https://example.com/x && ./evil')"; assert_eq "$(decision "$out")" deny "external 授權不能替 allow 外的段放行: $(reason "$out")"
+reason "$out" | grep -qF './evil' || fail "deny 要點名 ./evil: $(reason "$out")"
+out="$(gg 'curl https://example.com/x && git push')"; assert_eq "$(decision "$out")" deny "external 授權不能替 push 放行: $(reason "$out")"
+reason "$out" | grep -qF 'action: push' || fail "deny 要是 push 授權: $(reason "$out")"
+card_grants '["mr"]'
+out="$(gg 'gh pr create --title x && curl https://example.com/x')"; assert_eq "$(decision "$out")" deny "mr 授權不能替外部呼叫放行: $(reason "$out")"
+reason "$out" | grep -qF 'action: external' || fail "deny 要是 external 授權: $(reason "$out")"
+out="$(gg 'gh pr create --title x && curl http://localhost:3000/x')"; reason "$out" | grep -qF 'action: external' && fail "本機那段不要 external 授權: $(reason "$out")"
+card_grants '["mr","external"]'
+out="$(gg 'gh pr create --title x && curl https://example.com/x')"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" allow "mr 與 external 都有授權要放行: $(reason "$out")"
+card_grants '[]'
 echo "grant-gate-segments ok"

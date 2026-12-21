@@ -325,5 +325,62 @@ done
 out="$(cgin "$FX/wt" 'FOO+=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x')"
 assert_eq "$(decision "$out")" deny "+= 前綴後的設定注入要擋: $(reason "$out")"
 reason "$out" | grep -q '別名' || fail "deny 要提到別名: $(reason "$out")"
+
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/commit-gate-spellings/spec.md
+sg() { run_hook security-guard.sh "$(j "$1" "{\"command\":$(printf '%s' "$2" | jq -Rs .)}")"; }
+untick() { printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; }
+tick() { printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"; }
+# 設定裡既有的別名：展開是 commit 的照 commit 檢查（wt 在卡的 branch，tasks 沒勾要擋）；展開不是 commit 的不出聲
+git -C "$R" config alias.ci commit
+git -C "$R" config alias.st status
+git -C "$R" config alias.sci '!git commit -v'
+git -C "$R" config alias.c2 'ci --amend'
+untick
+for c in 'git ci -m "x"' 'git sci' 'git c2' "git -C $FX/wt ci -m x" 'git --no-pager ci -m x' 'git>/dev/null ci -m x' 'git 2>/dev/null ci -m x'; do
+  out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "別名 commit 要檢查：${c}｜$(reason "$out")"
+  reason "$out" | grep -q '還沒有任何勾' || fail "deny 要說 tasks 沒勾（${c}）: $(reason "$out")"
+done
+for c in 'git st' 'git -c k=v st' 'git log' 'git nosuchalias'; do
+  out="$(cgin "$FX/wt" "$c")"; assert_eq "$out" "" "別名不是 commit 不出聲：${c}"
+done
+tick
+out="$(cgin "$FX/wt" 'git ci -m x')"; assert_eq "$(decision "$out")" allow "tasks 有勾，別名 commit 照 branch 放行: $(reason "$out")"
+out="$(cgin "$R" 'git ci -m x')"; assert_eq "$(decision "$out")" deny "session 在 main，別名 commit 要擋: $(reason "$out")"
+reason "$out" | grep -q '對不到' || fail "deny 要說 branch 對不到卡: $(reason "$out")"
+# git 後面接重導向再接 commit 也是 commit
+for c in 'git>/dev/null commit -m x' 'git 2>/dev/null commit -m x' 'git >/dev/null -C . commit -m x'; do
+  out="$(cgin "$R" "$c")"; assert_eq "$(decision "$out")" deny "重導向之後的 commit 要擋：${c}｜$(reason "$out")"
+  reason "$out" | grep -q '對不到' || fail "deny 要說 branch 對不到卡（${c}）: $(reason "$out")"
+done
+out="$(cgin "$R" "git>/dev/null -C $FX/wt commit -m x")"; assert_eq "$(decision "$out")" allow "重導向之後的 -C 照樣算: $(reason "$out")"
+# 換目錄寫法：chdir、cd -q、cd -s 用換過去的目錄對卡
+for c in "chdir $FX/wt && git commit -m x" "cd -q $FX/wt && git commit -m x" "cd -s $FX/wt && git commit -m x" "pushd -q $FX/wt && git commit -m x"; do
+  out="$(cgin "$R" "$c")"; assert_eq "$(decision "$out")" allow "換到卡的 worktree 照那裡判：${c}｜$(reason "$out")"
+done
+for c in "chdir $R && git commit -m x" "cd -q $R && git commit -m x" "cd -s $R && git commit -m x"; do
+  out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "換到 main 要照 main 判：${c}｜$(reason "$out")"
+done
+for c in 'chdir && git commit -m x' 'cd -q && git commit -m x'; do
+  out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "沒有參數的換目錄讀不出來：${c}｜$(reason "$out")"
+done
+out="$(cgin "$R" 'bash -c "chdir /tmp"; git commit -m x')"; assert_eq "$(decision "$out")" deny "子程序裡的 chdir 要擋: $(reason "$out")"
+reason "$out" | grep -q 'git -C' || fail "deny 要說改法 git -C: $(reason "$out")"
+out="$(cgin "$FX/wt" 'git commit -m x')"; assert_eq "$(decision "$out")" allow "沒換目錄用目前目錄對卡: $(reason "$out")"
+# 設定參數名後接重導向、git 後接重導向或反引號、x=1 export 前綴：commit 閘門與 security-guard 都當設定注入
+for c in 'export GIT_CONFIG_PARAMETERS>/dev/null; git ci -m x' 'export GIT_CONFIG_COUNT<x; git ci -m x' 'export GIT_CONFIG_COUNT; git>/dev/null ci -m x' \
+  'export GIT_CONFIG_COUNT; git<x ci -m x' 'export GIT_CONFIG_COUNT; echo `git`' 'x=1 export GIT_CONFIG_COUNT; git ci -m x' 'x=1 y=2 export GIT_CONFIG_COUNT=1; git ci -m x' \
+  'x=1 declare -x GIT_CONFIG_KEY_0; git ci -m x'; do
+  out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "commit 閘門要認成 git：${c}｜$(reason "$out")"
+  reason "$out" | grep -q '別名' || fail "deny 要說別名（${c}）: $(reason "$out")"
+  out="$(sg "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "security-guard 要認成 git：${c}｜$(reason "$out")"
+  reason "$out" | grep -q 'config injection' || fail "security-guard 要說設定注入（${c}）: $(reason "$out")"
+done
+# 名字裡含 git 的其他指令與檔名不算；沒有 git 字的 = 寫法維持原判
+for c in 'cat .gitignore' 'git-lfs pull' 'export GIT_CONFIG_COUNT>/dev/null' 'x=1 export GIT_CONFIG_COUNT; git-lfs pull' 'export GIT_CONFIG_COUNT; cat .gitignore>/dev/null'; do
+  out="$(cgin "$R" "$c")"; assert_eq "$out" "" "不是 git 不檢查：${c}"
+  out="$(sg "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "security-guard 不當 git：${c}｜$(reason "$out")"
+done
+out="$(cgin "$R" 'export GIT_CONFIG_COUNT=1')"; assert_eq "$(decision "$out")" deny "沒有 git 字的 = 寫法照擋: $(reason "$out")"
+git -C "$R" config --remove-section alias
 git -C "$R" worktree remove --force "$FX/wt"
 echo "commit-gate-detect ok"

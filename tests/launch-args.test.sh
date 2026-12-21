@@ -122,6 +122,26 @@ launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI with-grant "$TOP"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(pnpm --filter * run db:migrate:*)" in a and "Bash(pnpm db:migrate:*)" in a,a' "$SD/settings/Acmecorp-AI-with-grant-autopilot.json" || fail "migrate 授權要放行 filter 寫法與原本的 db:migrate"
 rm -f "$SD/grants.toml"
 
+# --- pane-env：協調者寫的 pane-env/<repo>-<卡>.json 併進 env 與 allow，已有的 allow 不重複 ---
+# 沒有 pane-env 檔（反例）：先記下沒有這個檔時的設定，有檔的卡另取名，兩份互不影響
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-none "$TOP"
+PE_BASE="$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))' "$SD/settings/Acmecorp-AI-pe-none-autopilot.json")"
+mkdir -p "$SD/pane-env"
+printf '{"env":{"TEST_DATABASE_URL":"pane-env-db-marker"},"allow":["Bash(pnpm tsc:*)","Bash(pytest:*)"]}\n' > "$SD/pane-env/Acmecorp-AI-pe-card.json"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-card "$TOP"
+PE="$SD/settings/Acmecorp-AI-pe-card-autopilot.json"
+# 有 pane-env 檔（正例）
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"].get("TEST_DATABASE_URL")=="pane-env-db-marker",d["env"];assert d["env"]["OPSX_CARD"]=="pe-card",d["env"]' "$PE" || fail "pane-env 的 env 要併進啟動 env，原本的 env 照留"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert a.count("Bash(pnpm tsc:*)")==1,a' "$PE" || fail "pane-env 的 allow 要併進放行清單一次"
+# allow 已在預設清單（反例）：Bash(pytest:*) 本來就在，只出現一次
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert a.count("Bash(pytest:*)")==1,a' "$PE" || fail "pane-env 的 allow 已在預設清單時不重複加"
+# 檔名依 repo 與卡名：別張卡、別個 repo 的同名卡都讀不到它
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-none "$TOP"
+assert_eq "$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))' "$SD/settings/Acmecorp-AI-pe-none-autopilot.json")" "$PE_BASE" "沒有 pane-env 檔的卡設定跟沒有這個功能時一樣"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS pe-card "$TOP"
+assert_eq "$(grep -c 'TEST_DATABASE_URL"' "$SD/settings/Acmecorp-CS-pe-card-autopilot.json")" 0 "別個 repo 的同名卡不讀這個 pane-env 檔"
+rm -rf "$SD/pane-env"
+
 # --- autopilot-forge-access：有 push 或 mr 授權時放行主要 remote 的主機，glab 在沙盒外 ---
 forge_repo() { # <目錄> [<remote 名>=<url> …]：造一個帶 remote 的 git repo
   local dir="$1"; shift

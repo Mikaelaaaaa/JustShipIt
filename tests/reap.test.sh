@@ -112,6 +112,24 @@ assert_eq "$(closed w1:pG)" 1 "成員都收完，session pane 要關"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["o/@g"]["reaped_at"] and "reaped_at" not in d["o/m5"],d' "$OPSX_STATE_DIR/dispatch.json" || fail "reaped_at 記在 session 條目"
 assert_grep "o/@g w1:pG.*session-done" "$OPSX_STATE_DIR/reap.log"
 
+# 被 reap 收掉的條目（只有 reaped_at，mode 還是 autopilot）不算活的：看板資料不把它當卡的 dispatch，協調者才不會往舊 pane 重開。
+# 舊 pane id w1:pR 已被 herdr 發給別的 agent，照舊認領就會拿別人的狀態判這張卡
+mkcard rv; mkcard lv
+printf '{"o/rv":{"pane":"w1:pR","mode":"autopilot","drive_pid":null,"worktree":"%s/.claude/worktrees/rv","reaped_at":"2026-12-18T09:00:00+08:00"},"o/lv":{"pane":"w1:pL","mode":"autopilot","drive_pid":null,"worktree":"%s/.claude/worktrees/lv"}}' "$O" "$O" > "$OPSX_STATE_DIR/dispatch.json"
+{ printf '{"id":"cli:agent:list","result":{"agents":['; agent w1:pR idle /Users/me/notes; printf ','; agent w1:pL working "$O/.claude/worktrees/lv"; printf '],"type":"agent_list"}}'; } > "$FX/agents.json"
+J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
+assert_eq "$(printf '%s' "$J" | jq -c '.cards[] | select(.slug == "rv") | .dispatch')" null "只有 reaped_at 的條目不是 rv 的 dispatch"
+assert_eq "$(printf '%s' "$J" | jq -r '.cards[] | select(.slug == "lv") | .dispatch.pane')" w1:pL "還活著的條目照舊是 lv 的 dispatch"
+# live_entry 本身：gate 代跑（gateowed.owed）也靠它判卡有沒有活的 pane
+python3 -I -c '
+import sys; sys.path.insert(0, sys.argv[1]); import gateowed
+e = {"pane": "w1:pR", "mode": "autopilot", "reaped_at": "2026-12-18T09:00:00+08:00"}
+assert gateowed.live_entry({"o/rv": e}, "o/rv") is None, "reaped"
+assert gateowed.live_entry({"o/lv": {"pane": "w1:pL", "mode": "autopilot"}}, "o/lv") is not None, "live"
+assert gateowed.live_entry({}, "o/x") is None, "none"
+' "$OPSX_ROOT/bin/lib" || fail "gateowed.live_entry 要把只有 reaped_at 的條目當不活"
+rm -rf "$ROOT/o/openspec/changes/rv" "$ROOT/o/openspec/changes/lv"
+
 # collect 之後條目換了 pane（重派）或被刪：不關、不寫 reaped_at、reap.log 記「條目已換 pane」。
 # collect 與 close 之間的時間差用假的 opsx 入口模擬：collect 固定判 r/old 的 w1:p9 是孤兒
 mkdir -p "$FX/r"

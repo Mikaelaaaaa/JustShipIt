@@ -87,7 +87,7 @@ load_git_targets() { # <subcommand>
 # Segments whose repo cannot be worked out are denied only after the known ones are checked, so a known main/master
 # push is reported as such.
 deny_unknown_target() { # <subcommand> <segment>
-  [[ -z "$2" ]] || deny "git $1: cannot work out which repo this segment acts on: $2 (a variable, quoted path with spaces, ~, cd -, a glob, a relative cd that does not start with ./ or ../ (CDPATH can send it elsewhere), cd with two arguments, pushd +N or -N, chdir or cd -q / -s / -e / -@ before ; or a newline (one of bash and zsh rejects it, so the shell may stay where it was), git run through another command, or a command that changes directory in a way the hook does not follow: only a plain cd at the start of a segment joined by && ; or newlines is followed, not one inside if / for / while / { }, after || or in a pipeline, the background, a subshell, eval or source). Write the repo path literally with git -C, write a cd path as absolute or starting with ./, use a path without spaces, or split the command so the cd runs on its own."
+  [[ -z "$2" ]] || deny "git $1: cannot work out which repo this segment acts on: $2 (a variable, quoted path with spaces, ~, cd -, a glob, a relative cd that does not start with ./ or ../ (CDPATH can send it elsewhere), cd with two arguments, pushd +N or -N, chdir, cd -q / -s / -e / -@ or pushd with a flag before ; or a newline (one of bash and zsh rejects it, so the shell may stay where it was), git run through another command, or a command that changes directory in a way the hook does not follow: only a plain cd at the start of a segment joined by && ; or newlines is followed, not one inside if / for / while / { }, after || or in a pipeline, the background, a subshell, eval or source). Write the repo path literally with git -C, write a cd path as absolute or starting with ./, use a path without spaces, or split the command so the cd runs on its own."
 }
 
 # GIT_DIR and friends point git at another HEAD or index than the one the hook would read. Where in the command they are
@@ -137,6 +137,12 @@ deny_unlisted() { # <the first push argument cmdsegments.py pushunlisted does no
   [[ -z "$1" ]] || deny "git push: the argument $1 is not a literal branch or a flag this check knows (\"\" stands for quoted text with a variable, a blank or a shell operator in it). A variable, command substitution, {a,b}, @{…} or wildcard can send main/master along. Write the remote and the branch name literally, with only -u, -n, -v, -q, -o, --set-upstream, --dry-run, --verbose, --quiet, --porcelain, --force-with-lease, --force-if-includes or --follow-tags."
 }
 
+# --recurse-submodules=on-demand or only pushes each submodule too, to whatever its own push settings name; the checks
+# read only the superproject. A push run inside the submodule gets the branch checks of its own.
+deny_submodule_push() { # <segment>
+  deny "git push: --recurse-submodules=on-demand or only (or push.recurseSubmodules / submodule.recurse set to it) also pushes every submodule, and the checks cannot tell which branch each submodule sends to: $1. Push each submodule on its own with git -C <submodule> push <remote> <branch>, then push this repo with --recurse-submodules=check or no."
+}
+
 # Denies a push whose destination git takes from config: a mirror remote, a remote.<r>.push value that maps to
 # main/master, push.default matching, or push.default upstream with an upstream of main/master (only when the push
 # names no refspec).
@@ -144,7 +150,7 @@ deny_unlisted() { # <the first push argument cmdsegments.py pushunlisted does no
 # (cmdsegments.py pushargs); a shell alias is read only when its value is a plain git push command, any other shell
 # alias is denied.
 deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansion>
-  local args remote rest refspecs refspec mirror pushes value dst default merge words="$4"
+  local args remote rest refspecs refspec mirror pushes value dst default merge recurse words="$4"
   # A trailing comment is not an argument. The skeleton prints a quoted '#x' as #x, so nothing is cut when the command
   # has a # right after a quote or a backslash: the words after it are then checked as arguments.
   [[ "$COMMAND" == *[\'\"\\]'#'* ]] || words="${words%%[[:space:]]#*}"
@@ -159,6 +165,16 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
     UNLISTED=$(printf '%s' "$words" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushunlisted "$5") \
       || deny "git push: cmdsegments.py pushunlisted failed, cannot read the arguments of: $4"
   fi
+  # The command line wins; without --recurse-submodules git reads push.recurseSubmodules, and without that a true
+  # submodule.recurse means on-demand.
+  recurse=$(printf '%s' "$words" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushrecurse "$5") \
+    || deny "git push: cmdsegments.py pushrecurse failed, cannot read the arguments of: $4"
+  [[ -n "$recurse" ]] || git_config_values recurse "$1" "$2" --get push.recurseSubmodules
+  if [[ -z "$recurse" ]]; then
+    git_config_values recurse "$1" "$2" --bool --get submodule.recurse
+    [[ "$recurse" != true ]] || recurse=on-demand
+  fi
+  [[ "$recurse" != on-demand && "$recurse" != only ]] || deny_submodule_push "$4"
   if [[ "$refspecs" != 0 ]]; then
     while IFS= read -r refspec; do
       [[ "${refspec#+}" != ':' ]] \
@@ -220,14 +236,10 @@ fi
 # ── Global options git's manual does not list ──
 # Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too. git counts when
 # it is the command word, or when push, commit or add follows; in grep -rn git --include=*.sh it is only an argument.
-GIT_RUN="git([[:space:]]+(${GIT_GOPT}))+"
-GIT_FIRST="${GIT_CMD_POS}((env|${GIT_WRAP_WORD})[[:space:]]+(-[^[:space:]]+[[:space:]]+)*|${GIT_NV})*(\\\\|[^[:space:];&|()\`\$]*/)?"
-GIT_OPTIONS=$(grep -oE "${GIT_FIRST}${GIT_RUN}|${GIT_AT}${GIT_RUN}[[:space:]]([^;&|]*[[:space:]])?(push|commit|add)${GIT_SUB_END}" <<< "$SHELL_ONLY" \
-  | grep -oE "${GIT_AT}${GIT_RUN}" || true)
-while IFS= read -r run; do
-  [[ -z "$run" || "$run" =~ ^${GIT_WORD}([[:space:]]+(${GIT_KNOWN_OPT}))+$ ]] \
-    || deny "git: a global option before the subcommand is not one git's manual lists, so the checks cannot tell which word is the subcommand: ${run# }. Remove that option."
-done <<< "$GIT_OPTIONS"
+# cmdsegments.py gitcalls makes that call and prints the first unlisted option of such a git as a gopts row.
+GIT_UNKNOWN_OPT=$(awk -F$'\x1f' '$1 == "gopts" {print $2; exit}' <<< "$GIT_CALLS")
+[[ -z "$GIT_UNKNOWN_OPT" ]] \
+  || deny "git: a global option before the subcommand is not one git's manual lists, so the checks cannot tell which word is the subcommand: ${GIT_UNKNOWN_OPT}. Remove that option."
 
 # A single & runs what is before it at the same time as the rest, so the branch and the index the checks read can change
 # before git reads them. && and the & of a redirect (>&, <&, &>) or of |& do not.
@@ -315,6 +327,9 @@ if [[ "$ALIAS_PUSH" == 1 ]] || git_runs push; then
   ALIAS_DEFAULT=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl") || deny "perl failed, cannot normalize the git alias. Make sure perl works."
   ALIAS_KEEP=$(printf '%s' "$ALIAS_PUSH_TEXT" | perl "$HOOK_DIR/cmd-containers.pl" | perl "$HOOK_DIR/cmd-normalize.pl" --keep-space) || deny "perl failed, cannot normalize the git alias. Make sure perl works."
   NORM="${NORM_DEFAULT}"$'\n'"${NORM_KEEP}"$'\n'"${ALIAS_DEFAULT}"$'\n'"${ALIAS_KEEP}"
+  # A one-off push.recurseSubmodules gets the submodule advice rather than the general -c one below
+  SUBMODULE_C=$(printf '%s\n%s\n' "$SKELETON" "$ALIAS_PUSH_TEXT" | grep -ioE "${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+-c[[:space:]]+push\.recursesubmodules=(on-demand|only)[[:space:]]([^;&|]*[[:space:]])?(${PUSH_WORDS})([[:space:]]|\$)" | head -n 1 || true)
+  [[ -z "$SUBMODULE_C" ]] || deny_submodule_push "$SUBMODULE_C"
   # The checks above read config with git config, which never sees a -c or --config-env value given to this one command,
   # so any of them between git and push is denied, whatever the key.
   if printf '%s\n%s\n' "$SKELETON" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space:]]|--config-env([[:space:]=]|\$))([^;&|]*[[:space:]])?(${PUSH_WORDS})([[:space:]]|\$)"; then
@@ -339,8 +354,9 @@ if [[ "$ALIAS_PUSH" == 1 ]] || git_runs push; then
     deny "Do not use git push --all, --branches or --mirror: they push main/master along with every other branch. Name the branch to push."
   fi
   # Block force push：只看同一段 push 的參數，後面串的指令自己的 -f 不算；2>&1、&>file 這類重導向裡的 & 不是分段。
-  # --force、含 f 的短選項組合（-uf、-fu）、+ 開頭的 refspec 都是強制推送；--force-with-lease、--force-if-includes 不是
-  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
+  # --force、含 f 的短選項組合（-uf、-fu）、+ 開頭的 refspec 都是強制推送；--force-with-lease、--force-if-includes 不是。
+  # 短選項組合裡 o 之後的字是 -o 的值（-ofoo、-uofix），不是旗標
+  if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-np-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
     deny "Force push is blocked. Use --force-with-lease if you must overwrite remote history."
   fi
   deny_unlisted "$UNLISTED"
@@ -363,7 +379,8 @@ done < <(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS"
 # ── Block commits with AI attribution ──
 if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   # Only the attribution forms count: a trailer line starting with Co-Authored-By / Generated with that names
-  # Claude or Anthropic, or --author / --trailer / GIT_AUTHOR_NAME / GIT_COMMITTER_NAME carrying those names.
+  # Claude or Anthropic, or --author / --trailer / -c user.name / -c user.email (and author.*, committer.*) /
+  # GIT_AUTHOR_NAME / GIT_COMMITTER_NAME carrying those names.
   # Prose that merely mentions them, and paths like /private/tmp/claude-502/x, are not attribution.
   # shortcut: [已評估] a trailer line is recognised by its first word right after a quote or line start; fine as an accident guard, parsing -m values would not stop -F <file> or an editor message, so deliberate evasion is the commit-msg hook's job
   NAMES='(claude|anthropic)'
@@ -373,6 +390,7 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   COMMIT_TEXT="${COMMAND}${ALIAS_COMMIT_TEXT}"
   if echo "$COMMIT_TEXT" | grep -iqE "(^|[\"']|\\\\n|\\\\r)[[:space:]]*(co-authored-by|generated with).*${NAMES}" \
     || echo "$COMMIT_TEXT" | grep -iqE "(--author|--trailer)[= ]+${VALUE}${NAMES}" \
+    || echo "$COMMIT_TEXT" | grep -iqE -e "-c[[:space:]]+[\"']?(user|author|committer)\.(name|email)=${VALUE}${NAMES}" \
     || echo "$COMMIT_TEXT" | grep -iqE "GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)=${VALUE}${NAMES}"; then
     deny "Commit must not carry an AI attribution (Co-Authored-By / Generated with / author naming Claude or Anthropic)."
   fi

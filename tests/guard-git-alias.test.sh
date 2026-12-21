@@ -174,4 +174,19 @@ reason "$out" | grep -qF 'does not exist' || fail "理由要說目錄不存在: 
 reason "$out" | grep -qF 'own command' || fail "理由要建議拆指令: $(reason "$out")"
 out="$(at "$BROKEN" 'git status')"
 if reason "$out" | grep -qiF 'alias'; then fail "內建子命令不讀別名: $(reason "$out")"; fi
+
+# 同一條指令前面用 git config 設的別名，套到後面的 git 指令上再檢查
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「先設別名再推 main」「先設不相干的別名」
+for c in 'git config alias.x push && git x origin main' 'git config --global alias.x push; git x origin main' \
+  'git config set alias.x push && git x origin main' 'git config alias.X push && git x origin main' \
+  'git config alias.y push && git config alias.x y && git x origin main' 'git config alias.ci commit && git ci -m x' \
+  'git config alias.x "push --force" && git x origin feat/x' "git config alias.x '!git push origin main' && git x"; do
+  out="$(at "$FEAT" "$c")"; assert_eq "$(decision "$out")" deny "先設再用的別名要照 push／commit 檢查（${c}）: $(reason "$out")"
+done
+for c in 'git config alias.st status && git st' 'git config alias.st status && git config alias.s2 st && git s2' 'git config alias.x && git status'; do
+  out="$(at "$FEAT" "$c")"; assert_eq "$(decision "$out")" allow "先設不相干的別名要放行（${c}）: $(reason "$out")"
+done
+# 設定檔裡已有同名別名、指令又設成別的值：看不出 git 跑的時候讀到哪一個，照擋
+out="$(at "$(mk_alias_repo a31 main 0 alias.p2=push)" 'git p2 origin HEAD; git config alias.p2 status')"
+assert_eq "$(decision "$out")" deny "同名別名被改成別的值時照擋: $(reason "$out")"
 true

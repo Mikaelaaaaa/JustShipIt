@@ -201,7 +201,7 @@ assert.ok(!/color:var\(--danger\)|class="[^"]*err/.test(unOnly + orphOnly), '其
 assert.ok(fn('strayLists').includes('!a.orphan&&!a.coordinator'), '協調者不進其他 pane 區塊');
 assert.ok(fn('pageBoard').includes('${strayHtml(un,orph)}') && !fn('colExtra').includes('unmatched_agents'), '其他 pane 在看板最底下，不在進行中欄');
 // Scenario 欄的卡數：欄標題的數字是欄內卡數（收件匣另加待分類）
-assert.ok(fn('pageBoard').includes("const n=list.length+(s.name==='收件匣'?(data.unfiled||[]).length:0);"), '欄的卡數');
+assert.ok(fn('pageBoard').includes("const n=list.length+(s.name==='收件匣'?looseItems(F,data).unfiled.length:0);"), '欄的卡數（待分類照 agent 篩選數）');
 // 頂列的全域動作
 for (const t of ['id="new-open"', 'data-act="sync">立即同步', 'data-act="reap-all"']) assert.ok(html.includes(t), '頂列要有 ' + t);
 

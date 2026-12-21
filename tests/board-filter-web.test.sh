@@ -11,8 +11,8 @@ const html = fs.readFileSync(process.argv[2], 'utf8');
 const s = html.indexOf('/* 篩選 start */'), e = html.indexOf('/* 篩選 end */');
 if (s < 0 || e < s) throw new Error('index.html 找不到標記 篩選 start / end');
 const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const {emptyF, parseF, qs, matchF, facetOf, inTime, chipItems, chipsHtml, removeChip, FGROUPS, forPage, scopeHas} =
-  new Function('esc', html.slice(s, e) + ';return {emptyF, parseF, qs, matchF, facetOf, inTime, chipItems, chipsHtml, removeChip, FGROUPS, forPage, scopeHas};')(esc);
+const {emptyF, parseF, qs, matchF, facetOf, inTime, chipItems, chipsHtml, removeChip, FGROUPS, forPage, scopeHas, looseItems} =
+  new Function('esc', html.slice(s, e) + ';return {emptyF, parseF, qs, matchF, facetOf, inTime, chipItems, chipsHtml, removeChip, FGROUPS, forPage, scopeHas, looseItems};')(esc);
 
 const known = {repos: ['a', 'b', 'c'], wss: ['develop', ''], kinds: ['dev', 'chore'], pcs: ['mergeable', 'testing']};
 const LAB = {kind: {dev: '功能', chore: '雜務'}, pc: {mergeable: '可合併', testing: '測試中'}};
@@ -115,5 +115,22 @@ assert.ok(fb.includes("if(g.includes('time'))") && fb.includes("if(g.includes('p
 assert.ok(html.includes("if(e.target.id==='fq'){F.q=e.target.value;applyF(false);return;}"), '打字走 applyF(false)');
 const rc = html.slice(html.indexOf('function renderContent(){'), html.indexOf('\n}', html.indexOf('function renderContent(){')));
 assert.ok(!rc.includes('renderFbar') && !rc.includes('#fslot'), 'renderContent 不動篩選列：' + rc);
+
+// specs/board-tui-fixes「agent 篩選套到收件匣與散卡」：待分類與技術債沒有派工算沒派，沒對到卡的 agent 照 herdr 回報的種類
+const loose = {unfiled: [{id: 'u1'}], debt: {a: [{file: 'x.py', line: 1}]},
+  unmatched_agents: [{name: 'cl', agent: 'claude'}, {name: 'cx', agent: 'codex'}, {name: 'old'}]};
+const looseOf = f => { const x = looseItems(f, loose); return [x.unfiled.map(u => u.id), Object.keys(x.debt), x.unmatched.map(a => a.name)]; };
+// Scenario 選 Codex 篩選：收件匣的未指派項目與散卡的 Claude agent 都不列
+assert.deepStrictEqual(looseOf({...emptyF(), agent: ['codex']}), [[], [], ['cx']], 'Codex 篩選：待分類、技術債、Claude agent 都不列');
+assert.deepStrictEqual(looseOf({...emptyF(), agent: ['claude']}), [[], [], ['cl']], 'Claude 篩選只留 Claude agent');
+assert.deepStrictEqual(looseOf({...emptyF(), agent: ['none']}), [['u1'], ['a'], []], '沒派篩選留待分類與技術債，不留任何 agent');
+// Scenario 不篩選時全列（含舊資料沒有 agent 種類的散卡）
+assert.deepStrictEqual(looseOf(emptyF()), [['u1'], ['a'], ['cl', 'cx', 'old']], '沒選 agent 篩選時全列');
+assert.deepStrictEqual(looseItems(emptyF(), {}), {unfiled: [], debt: {}, unmatched: []}, '舊資料沒有這些鍵');
+// 收件匣、欄位數字與散卡清單都走 looseItems，不直接讀 data
+for (const name of ['inboxBody', 'pageBoard', 'strayLists']) {
+  const a = html.indexOf(`function ${name}(`), body = html.slice(a, html.indexOf('\n}', a));
+  assert.ok(body.includes('looseItems(F,data)') && !/data\.(unfiled|debt|unmatched_agents)/.test(body), `${name} 經 looseItems：` + body);
+}
 JS
 echo ok

@@ -33,6 +33,7 @@ import reap  # noqa: E402
 import rulings  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
+import scenariocheck  # noqa: E402
 import submit  # noqa: E402
 import workplanwrite  # noqa: E402
 
@@ -60,6 +61,8 @@ EMPTY_PROMPT_STAGES = ("apply", "review", "pr")
 REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
 # 等協調者的卡重派幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
+# 同一張卡（或 session）opsx dispatch 累計失敗幾次就停派、通知人；started_at 變了（人重派過）才歸零
+DISPATCH_FAIL_LIMIT = 2
 # 不是 gate 的 waiting：沒有 pane 要停、沒有題要回答
 NOT_GATES = ("可以合併", "report 待你決定", "等你審")
 # relaunch 失敗後同一個 pane 不再試的時間；跟重派同一個節流，不會每輪對壞掉的 pane 送 Esc、/exit
@@ -75,6 +78,8 @@ AUTO_CONTINUE_LINE = re.compile(r"[\s⎿│]*Automatic continue stopped")
 # 停住訊息帶這段時是登入換了，要開新 session，送「繼續」接不回來
 LOGIN_CHANGED = "login changed"
 USAGE_LIMIT_STALE_MINUTES = 30
+# 一般用量上限的時窗：過期通知的起算點不晚於進入暫停後這麼久
+USAGE_LIMIT_WINDOW_HOURS = 5
 # 放掉的 pane 前景只剩這些 shell 才算沒人在用（login shell 的 argv0 前面帶 -）
 SHELLS = ("zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh")
 # 每輪讀 pane 畫面的行數：輸入框下方的 agent 樹可能很長，停住訊息在它上面
@@ -88,6 +93,11 @@ USAGE_LIMIT_RESET_DATED = re.compile(r"resets\s+([A-Za-z]{3})\s+(\d{1,2})\s+at\s
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 # 合併後交給卡自己的 /archive（它標 workplan merged、叫 opsx chain）；過了這麼久還沒歸檔就要人看
 ARCHIVE_GRACE_MINUTES = 30
+# 收尾前 scenario 比對開的題：少了 scenario 的題 id 是這個前綴加上少掉清單的摘要（清單變了算新的一題），讀不了規格的題只有一個
+SCENARIO_DROP_GATE = "scenario-drop-"
+SCENARIO_FAILED_GATE = "scenario-check-failed"
+# 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
+SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
 STALE_WAIT_SECONDS = 7200
 STALE_WAIT_REASONS = ("等背景工作", "等背景 subagent")
@@ -396,6 +406,8 @@ class Round:
     def archive_card(self, top, c):
         key = card_key(c)
         entry = self.dispatch_file.get(key)
+        if not self.scenarios_kept(top, c):
+            return False
         self.log("++ %s 已在 forge 合併、agent 不在，收尾" % key)
         session_key = "%s/@%s" % (c["repo"], entry["feature"]) if entry and entry.get("feature") else None
         if session_key in self.dispatch_file:
@@ -449,6 +461,44 @@ class Round:
         if rc != 0:
             self.log("?? %s 分支 %s 刪不掉：%s" % (key, entry["branch"], err[:200]))
         return True
+
+    def scenarios_kept(self, top, c):
+        """歸檔前比對 delta spec（scenariocheck，跟 opsx scenario-check 同一份）：回 True 才歸檔。
+        `openspec archive -y` 會用 MODIFIED 整條換掉主規格的 requirement，delta 沒寫的 scenario 就靜默消失，所以少了就停下交人。
+        讀不了規格也停：比對沒跑成等於不知道會不會掉。"""
+        key = card_key(c)
+        gates_path = os.path.join(top, "openspec", "changes", c["slug"], "gates.md")
+        try:
+            lines = scenariocheck.missing(top, c["slug"])
+        except scenariocheck.Unreadable as e:
+            self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
+            self.open_scenario_gate(c, top, SCENARIO_FAILED_GATE, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
+                                    "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | 自己跑 /opsx-workflow:archive %s 收尾" % c["slug"])
+            return False
+        if not lines:
+            return True
+        gate_id = SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8]
+        status = late.gate_status(gates_path, gate_id)
+        if status not in (None, "open") and gate_answer(gates_path, gate_id).startswith(SCENARIO_DROP_OK):
+            self.log("-- %s delta 少了 scenario，gate %s 答了刻意拿掉，照樣歸檔：%s" % (key, gate_id, "；".join(lines)))
+            return True
+        self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
+        if status is None:
+            self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
+                                    "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
+        return False
+
+    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
+        """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
+        card_dir = os.path.join(top, "openspec", "changes", c["slug"])
+        gates_path = os.path.join(card_dir, "gates.md")
+        if self.dry or late.gate_status(gates_path, gate_id) is not None:
+            return
+        append_gate(gates_path, (
+            "## %s\ntype: decision\nstatus: open\nopened_at: %s\n問題: %s\n已確認: %s\n選項: %s\n"
+            "證據: opsx scenario-check %s --repo %s\n風險: 沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario\n預設: 不回答就不歸檔\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top))
+        self.notify(c, "gate", gate_id, "歸檔前 scenario 比對擋下", "看板：%s 的 gate %s" % (c["slug"], gate_id))
 
     def archive_member(self, top, c, entry, session_key):
         """有 session 條目的成員主 change。不送 opsx stop <slug>：它會把 stop 送進共用的 session。
@@ -954,9 +1004,14 @@ class Round:
             # 舊版寫的暫停紀錄沒有 panes，等於還沒記到任何 pane
             held["panes"] = sorted(set(held.get("panes", [])) | set(panes))
             # 過了重置時刻還有 pane 顯示訊息（停在等人的 gate、parked、按過 esc 的 pane）：沒人會替它續跑，要人看
-            stale_from = datetime.datetime.fromisoformat(held["resets_at"] or held["seen_at"])
+            # 週上限或手動重置後，畫面上的舊訊息會把記下的重置時刻留在幾天後：起算點最晚是進入暫停後 USAGE_LIMIT_WINDOW_HOURS
+            seen_at = datetime.datetime.fromisoformat(held["seen_at"])
+            stale_from = seen_at
+            if held["resets_at"]:
+                stale_from = min(seen_at + datetime.timedelta(hours=USAGE_LIMIT_WINDOW_HOURS),
+                                 datetime.datetime.fromisoformat(held["resets_at"]))
             if self.now > stale_from + datetime.timedelta(minutes=USAGE_LIMIT_STALE_MINUTES):
-                self.log("?? 重置時刻已過 %d 分鐘（讀不出時刻就從進入暫停起算），pane %s 還顯示上限訊息，繼續暫停" % (USAGE_LIMIT_STALE_MINUTES, "、".join(panes)))
+                self.log("?? 重置時刻已過 %d 分鐘（讀不出時刻就從進入暫停起算，最晚從進入暫停後 %d 小時起算），pane %s 還顯示上限訊息，繼續暫停" % (USAGE_LIMIT_STALE_MINUTES, USAGE_LIMIT_WINDOW_HOURS, "、".join(panes)))
                 self.send_notification("usage-limit/stale/" + held["seen_at"], "[usage-limit] 重置時刻過了仍暫停",
                                        "pane %s 還顯示上限訊息；看過它再回板上" % "、".join(panes))
             return True
@@ -1700,16 +1755,17 @@ class Round:
                 continue
             if never_dispatched(entry, parked, os.path.isfile(os.path.join(c["path"], "tasks.md")), discuss, c["mr"]):
                 continue
+            # 成環排在 session 代管之前：session 也開不了成環的卡，不先查的話這張卡只會一直記「由 session 做」
+            features = read_features(os.path.join(top, "openspec", "workplan.yaml"))
+            cycle = chain.dep_cycle(top, self.workplan(top), features, c["slug"])
+            if cycle:
+                self.log("?? %s 依賴成環：%s，改 workplan" % (key, " → ".join(cycle)))
+                continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
             # 放掉後 worktree 還在的補卡也一樣，分支還 checkout 在那棵 worktree
             owner = None if parked or (entry and released_in_worktree(entry)) else self.session_feature_of(top, c["repo"], c["slug"])
             if owner:
                 self.log("-- %s 屬於 feature %s，由那個 session 做，不單獨派" % (key, owner))
-                continue
-            features = read_features(os.path.join(top, "openspec", "workplan.yaml"))
-            cycle = chain.dep_cycle(top, self.workplan(top), features, c["slug"])
-            if cycle:
-                self.log("?? %s 依賴成環：%s，改 workplan" % (key, " → ".join(cycle)))
                 continue
             missing = deps_unmet(top, c["slug"], self.workplan(top), features)
             if missing:
@@ -1775,14 +1831,14 @@ class Round:
 
     def redispatch_failed(self, key):
         """這張卡或 session 現在不能再派：上次 opsx dispatch 失敗還不滿 REDISPATCH_MINUTES 回失敗時刻，
-        累計失敗已到 REVIVE_LIMIT 次回「派了 n 次都失敗」（等人處理）；都不是回 None。"""
+        累計失敗已到 DISPATCH_FAIL_LIMIT 次回「派了 n 次都失敗」（等人處理）；都不是回 None。"""
         n = self.memo["_dispatch_fails"].get(key, 0)
         # 條目的 started_at 跟最後一次失敗時不同：人在看板重派過，失敗紀錄不再算數
         starts = self.memo["_fail_start"]
         if key in starts and (self.dispatch_file.get(key) or {}).get("started_at") != starts[key]:
             self.dispatch_ok(key)
             return None
-        if n >= REVIVE_LIMIT:
+        if n >= DISPATCH_FAIL_LIMIT:
             return "派了 %d 次都失敗" % n
         failed = self.memo["_redispatch_failed"].get(key)
         if failed and self.now - datetime.datetime.fromisoformat(failed) < datetime.timedelta(minutes=REDISPATCH_MINUTES):
@@ -1791,19 +1847,19 @@ class Round:
 
     def failed_line(self, key, failed):
         """redispatch_failed 回的原因寫成 log 行。"""
-        if self.memo["_dispatch_fails"].get(key, 0) >= REVIVE_LIMIT:
+        if self.memo["_dispatch_fails"].get(key, 0) >= DISPATCH_FAIL_LIMIT:
             return "-- %s %s，不再派，等人處理" % (key, failed)
         return "-- %s %s 重派失敗，%d 分鐘後再試" % (key, failed, REDISPATCH_MINUTES)
 
     def dispatch_failed(self, c, key, err, title, body, scope=None):
-        """opsx dispatch 非 0：記失敗時刻與累計次數。第一次失敗通知 title；累計到 REVIVE_LIMIT 次改通知要人看一次，中間不重複通知。"""
+        """opsx dispatch 非 0：記失敗時刻與累計次數。第一次失敗通知 title；累計到 DISPATCH_FAIL_LIMIT 次改通知要人看一次，中間不重複通知。"""
         n = self.memo["_dispatch_fails"].get(key, 0) + 1
         self.memo["_dispatch_fails"][key] = n
         self.memo["_redispatch_failed"][key] = self.now.isoformat(timespec="seconds")
         self.memo["_fail_start"][key] = (self.dispatch_file.get(key) or {}).get("started_at")
         self.failed_now.add(key)
         self.log("?? %s %s：%s" % (key, title, one_line(err)[:200]))
-        if n >= REVIVE_LIMIT:
+        if n >= DISPATCH_FAIL_LIMIT:
             self.notify(c, "dispatch-failed", str(n), "派了 %d 次都失敗，要人看" % n,
                         "opsx dispatch 失敗：%s；看板上重派或停掉" % one_line(err)[:150], scope=scope)
         elif n == 1:
@@ -1943,6 +1999,12 @@ class Round:
             for f in session_features(top, repo, features, levels, self.dispatch_file):
                 name = f.get("name")
                 if all(p.get("status") == "merged" for p in f.get("prs") or []):
+                    continue
+                # 成環的依賴永遠等不到合併，寫成「等 … merged」會讓人以為只是還沒輪到
+                cycle = next((got for got in (chain.dep_cycle(top, prs, features, p.get("name")) for p in f.get("prs") or []) if got), None)
+                if cycle:
+                    owners = [g.get("name") for g in features if any(p.get("name") in cycle for p in g.get("prs") or [])]
+                    self.log("?? %s 的 feature %s 依賴成環：%s（feature %s），改 workplan" % (repo, name, " → ".join(cycle), "、".join(owners)))
                     continue
                 missing = [d for d in f.get("depends-on") or [] if not chain.dep_met(top, prs, d)]
                 if missing:
@@ -2515,6 +2577,12 @@ def append_gate(gates_path, text):
         f.write(prefix + text)
 
 
+def gate_answer(gates_path, gate_id):
+    """gates.md 裡 ## <gate_id> 那段 answer: 的值；沒有這段或沒答回空字串。"""
+    m = re.search(r"(?m)^answer:\s*(.*)$", late.gate_section(gates_path, gate_id) or "")
+    return m.group(1).strip() if m else ""
+
+
 def stale_wait_gate(c, now, card_dir):
     """派出去的卡 agent 閒著、沒有 open gate、停在等背景工作超過上限：回這次停住的 gate id，否則 None。
     agent 在 working 時停住紀錄是舊的，不看；等背景 subagent 時子 change 的 subagent 還在跑也不看。"""
@@ -2751,7 +2819,8 @@ def one_round(state, dry):
                     r.revive(c, repo_paths[c["repo"]])
         except DispatchFieldError as e:
             r.bad_dispatch(c, e)
-    if not paused:
+    # <state>/dispatch-paused 在時不派新卡、不補收件匣；重派死掉的卡、gate 通知照常
+    if not paused and not os.path.exists(os.path.join(r.state, "dispatch-paused")):
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
     # 用量上限暫停時照樣比對：通知不佔 pane
     r.notify_todo(cards)

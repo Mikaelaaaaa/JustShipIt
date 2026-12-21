@@ -19,7 +19,7 @@ opsx <command> [args]
 
   init [--global|--check]              在 repo 根目錄裝 openspec + opsx schema + 登記來源；--global 裝一次 CLI 與全域設定；--check 只讀，比對設定與 templates/settings.opsx.json
   status <phase> <n>/<total> <label…>  寫 changes/<slug>/status.json（--tests green|red · --change <slug> · --sub <子> · --worker <誰> · --show）
-  check <主 change>                   檢查 subs/ 底下每個子殼齊不齊，有缺項逐條印、退出 1
+  check <主 change> [--repo <path>]    檢查 subs/ 底下每個子殼齊不齊，有缺項逐條印、退出 1
   dispatch <slug> [--agent --model --mode --kind --repo --note <指示>]   派工：worktree + herdr tab + agent start + 第一句 + dispatch.json；--note 在第一句前寫進 inbox.md ## 派工指示；不給 --repo 而 cwd 的 repo 沒有這張卡時，到已登記 repo 找，剛好一個有才派
   dispatch --feature <feature> [--only <卡,…> --agent --model --mode --repo]   一個 session 代管 feature 現在能開工的主 change（不起 drive）；--only 只交出列出的卡，照列出的順序
   note <slug> [--repo] <指示…>          派工指示寫進 inbox.md ## 派工指示（追加一行）；卡已派出就送進 agent
@@ -57,8 +57,10 @@ opsx <command> [args]
   post-review <slug> [--repo]          唯讀：列出使用者審過之後可能改了行為的檔，一行一個；main 帶進來的、測試檔、產生檔（.gitattributes 標的、openspec/config.yaml 的 generated:）、只改編號的 migration 不列
   merge <slug> [--repo]                核准合併：重驗五條件、dispatch.json 寫一次性核准、叫 agent /opsx-workflow:babysit merge（不自己 glab mr merge）
   priority <slug> [--set P0|P1|P2 --reason <理由>] [--repo]   印卡的等級與理由（依事實算）；--set 由使用者覆寫，記 decisions.tsv
-  log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 已指派 已停止 已合併 同步 驗證）
+  log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 自動採用 已指派 已停止 已合併 同步 驗證）
   log --sync <source> <新卡數> <文字>   在 <state>/sync.log 記一次同步
+  scenario-check <slug> [--repo <path>]   唯讀：delta spec 的 MODIFIED 比主規格同名 requirement 少掉的 scenario（照 RENAMED 對回），一行一個；有少退出 1，讀不了退出 2
+  transcript-extract <slug> [--repo <path>]   卡的 pane 最新的 claude transcript 抽成對話文字，寫進 <state>/transcripts/<repo>-<slug>.jsonl 並印路徑；找不到退出 2
   timeline [--root ~/code] [--state …] [--since <iso>]   跨卡時間軸：所有卡的 decisions.tsv，印一份 JSON（不寫檔）
   vitest-queue '<指令>'                 拿到整台機器的 vitest 排隊鎖才跑指令，拿不到先印在等誰；退出碼照指令（hooks/vitest-queue.sh 改寫出來的）
 EOF

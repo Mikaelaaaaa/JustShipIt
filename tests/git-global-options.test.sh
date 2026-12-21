@@ -237,3 +237,21 @@ for c in 'git --no-pager push origin feat' "git --git-dir=$FEATR/.git --work-tre
   'git --no-lazy-fetch log' 'git --no-advice log' 'git --glob-pathspecs log' 'git --noglob-pathspecs log' 'git --icase-pathspecs log'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "手冊列出的全域長選項要放行（${c}）: $(reason "$out")"
 done
+
+# bash 的 pushd 不認 -P、-L（zsh 認）：換不換目錄看是哪個 shell，之後 ; 接的 git 不能只照 pushd 的目錄檢查
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「pushd -P」「pushd 不帶旗標」
+for c in "pushd -P $FEATR; git push origin HEAD" "pushd -L $FEATR; git push origin HEAD" "pushd -P -- $FEATR; git push origin HEAD" \
+  $'pushd -P '"$FEATR"$'\ngit push origin HEAD'; do
+  out="$(in_repo "$MAINR" "$c")"; assert_eq "$(decision "$out")" deny "pushd 帶 bash 不認的旗標要照原目錄擋（${c}）: $(reason "$out")"
+done
+# 反過來從 feature 分支 pushd -P 進停在 main 的 repo：zsh 會換過去推 main
+out="$(in_repo "$FEATR" "pushd -P $MAINR; git push origin HEAD")"; assert_eq "$(decision "$out")" deny "zsh 換過去的 main 也要擋: $(reason "$out")"
+for c in "pushd $FEATR; git push origin HEAD" "pushd $FEATR && git push origin HEAD" "pushd -P $FEATR && git push origin HEAD"; do
+  out="$(in_repo "$MAINR" "$c")"; assert_eq "$(decision "$out")" allow "pushd 換到 feature repo 要照新目錄放行（${c}）: $(reason "$out")"
+done
+
+# 陌生全域選項只看真正的 git 呼叫（cmdsegments.py gitcalls）：只是提到 git 的指令不擋，加引號也一樣；git 前面夾陌生選項再 push 照擋
+for c in "grep -rn \"git\" --include=*.sh ." "grep -rn git --include='*.sh' ." "rg git --glob '*.sh'" "apt-get install git --yes" "du -sh ~/code/git --max-depth=1"; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "只是提到 git 不擋（${c}）: $(reason "$out")"
+done
+out="$(sd 'git --shallow-file x push origin feat')"; assert_eq "$(decision "$out")" deny "陌生全域選項夾在 push 前要擋"

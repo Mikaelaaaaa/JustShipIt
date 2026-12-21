@@ -665,6 +665,14 @@ kill -TERM "$dpid"
 for _ in $(seq 1 50); do kill -0 "$dpid" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$dpid" 2>/dev/null && { kill -KILL "$dpid"; fail "睡在等待裡的 drive 被 TERM 後 5 秒內要結束"; }
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), .drive_ended] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null 人手動停" "睡著時被 kill 的條目: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+# relaunch 停 drive（USR1）不是人停（specs/coordinate-runtime-edges「relaunch 停 drive 不算人停」）：不記 drive_ended，
+# relaunch 失敗時協調者下一輪照補（restart_drive 只跳過有 drive_ended 的卡）
+reset_apply; : > "$FX/perr"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf 'kill -USR1 "$(jq -r %s %s)"\n' "'.\"Acmecorp-CS/retry-backoff\".drive_pid'" "$OPSX_STATE_DIR/dispatch.json" > "$FX/on_wait_usr1.sh"
+out="$(OPSX_TEST_ON_WAIT="$FX/on_wait_usr1.sh" opsx drive retry-backoff 2>&1)"; rc=$?
+assert_eq "$rc" 0 "relaunch 停的 drive 以 0 結束: $out"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), (has("drive_ended") | tostring)] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "null false" "relaunch 停的條目不記收工原因: $(cat "$OPSX_STATE_DIR/dispatch.json")"
 # 跑滿輪數結束不是刻意收工：不記 drive_ended，協調者照補
 reset_apply; printf 'boom\n' > "$FX/perr"
 printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"

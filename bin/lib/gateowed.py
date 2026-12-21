@@ -123,8 +123,9 @@ def waits_for_review(card, entry):
 
 
 def live_entry(dispatch, key):
+    """卡還在派著的條目；人停的、放掉的、被 reap 收掉 pane 的（reap 只記 reaped_at，不改 mode）都不算"""
     e = dispatch.get(key)
-    return None if not e or e.get("mode") == "stopped" or e.get("released_at") else e
+    return None if not e or e.get("mode") == "stopped" or e.get("released_at") or e.get("reaped_at") else e
 
 
 def human_stopped(dispatch, parked, key):

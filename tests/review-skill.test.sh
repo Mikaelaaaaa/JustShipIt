@@ -48,6 +48,16 @@ assert_fixed 'every row needs a matching case in the `測試：` file' "$STEP2"
 assert_fixed 'a missing row is MUST_FIX' "$STEP2"
 assert_fixed 'the finding names the missing row' "$STEP2"
 
+# --- review-scope-fallback（specs/skill-text-fixes）：刪 fallback 前先查規格與測試；範圍內含 diff 加了規格或讓它更常發生的情境 ---
+grep -F -- '- **Act on**' "$STEP3" > "$FX/acton"; [ -s "$FX/acton" ] || fail "Step 3 找不到 Act on 段"
+grep -F '範圍內 = the failure scenario' "$STEP3" > "$FX/scope"; [ -s "$FX/scope" ] || fail "Step 3 找不到範圍內／範圍外定義段"
+assert_fixed 'Before acting on a finding that removes a fallback, a default value or an error tolerance, 先 grep 規格與測試 for the situation it handles' "$FX/acton"
+assert_fixed 'when the spec states that situation, the finding is Dismissed 並引那一行' "$FX/acton"
+assert_not_fixed '先 grep 規格與測試' "$FX/scope"
+assert_fixed 'A scenario that happens on main too is still 範圍內 when the diff 加了規格列或測試 for it, or when this change makes it 更常發生.' "$FX/scope"
+assert_fixed '範圍外 = the scenario happens on main too, and the diff neither adds a spec line or test for it nor makes it happen more often.' "$FX/scope"
+assert_not_fixed '範圍外 = the scenario happens on main too. ' "$FX/scope"
+
 # --- 2.2 step 4：範圍內寫成 task 回 apply，範圍外開卡，驗不了的降 Consider ---
 assert_fixed '## R<N>. review 退回' "$STEP4"
 assert_fixed '待修（範圍內）' "$STEP4"
