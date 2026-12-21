@@ -100,7 +100,11 @@ assert "--safe-mode" in argv and "--bare" not in argv, argv
 assert argv[argv.index("--output-format") + 1] == "json", argv
 assert argv[argv.index("--system-prompt-file") + 1] == os.path.join(sys.argv[2], "skills/lead/references/one-shot.md"), argv
 i = argv.index("--allowedTools")
-assert argv[i + 1:] == ["Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)", "Read"], argv[i + 1:]
+# Read 只准讀卡的 repo 與插件的 references：gate 文字是 agent 寫的，不能叫一次性去讀 ~ 底下的憑證（design D8）
+top = os.path.realpath(sys.argv[3])
+assert argv[i + 1:] == ["Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)",
+                        "Read(/%s/**)" % top, "Read(/%s/references/**)" % sys.argv[2]], argv[i + 1:]
+assert "Read" not in argv[i + 1:], argv[i + 1:]
 assert argv[argv.index("--tools") + 1] == "Bash,Read", argv
 assert os.path.realpath(call["cwd"]) == os.path.realpath(sys.argv[3]), call["cwd"]
 PY
@@ -170,6 +174,18 @@ round || fail "組 prompt 出錯時整輪要照常結束：$(cat "$FX/out")"
 grep -q ' ?? demo/a g2 .*這輪不起一次性' "$LOG" || fail "要記 ?? 說這輪不起一次性：$(cat "$LOG")"
 grep -q '== 結束' "$LOG" || fail "整輪要跑完：$(cat "$LOG")"
 [ ! -f "$C/calls" ] || fail "組 prompt 出錯不能起一次性：$(cat "$C/calls")"
+# 一次性還在跑時先看鎖、不組 prompt：規格讀不到也只記「還在跑」，不記「組不出」（R1.8）
+chmod 755 "$R/docs/locked"
+printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
+coord idle; reset_claude; : > "$C/hold"
+round || fail "先起一個 rc：$(cat "$FX/out")"
+wait_for "$C/calls" . || fail "先起的一次性沒跑：$(cat "$LOG")"
+printf -- '---\ntype: 功能\nspec: docs/locked\n---\n' > "$A/inbox.md"; chmod 000 "$R/docs/locked"
+round || fail "在跑時 rc：$(cat "$FX/out")"
+grep -q '一次性還在跑，不重起' "$LOG" || fail "在跑時要記還在跑：$(cat "$LOG")"
+assert_not_grep '組不出' "$LOG"
+rm -f "$C/hold"; wait_unlocked
+coord 不在
 chmod 755 "$R/docs/locked"; rmdir "$R/docs/locked"
 printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
 
@@ -238,6 +254,15 @@ grep -q '轉給你：一次性出錯' "$OPSX_FAKE_LOG" || fail "逾時照出錯�
 grep -q '一次性結束：逾時 2 秒' "$LOG" || fail "log 要寫逾時：$(cat "$LOG")"
 rm -f "$C/hold"
 unset OPSX_ONESHOT_TIMEOUT
+# claude 起不來（launchd 的 PATH 沒有它）：不能只留 traceback，照出錯轉人並通知一次。沿用上一段的 job，PATH 只留 fake 與系統目錄
+gate g2 用哪個欄位 > "$A/gates.md"
+: > "$OPSX_FAKE_LOG"; : > "$LOG"
+env PATH="$FX/fakebin:/usr/bin:/bin" "$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/oneshot.py" run "$OPSX_STATE_DIR" \
+  > "$FX/nocl.out" 2>&1 || fail "claude 起不來時 run 要正常結束：$(cat "$FX/nocl.out")"
+! grep -q Traceback "$FX/nocl.out" || fail "不能丟例外：$(cat "$FX/nocl.out")"
+grep -q '^by: user$' "$A/gates.md" || fail "claude 起不來要轉人：$(cat "$A/gates.md")"
+assert_eq "$(grep -c '^notification show \[demo/a\] gate g2 轉給你：一次性出錯' "$OPSX_FAKE_LOG")" 1 "通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -q '一次性結束：起不來' "$LOG" || fail "log 要寫起不來：$(cat "$LOG")"
 # 轉人之後這題不再是 judge 待辦：下一輪不再起一次性
 reset_claude
 round || fail "轉人後 rc：$(cat "$FX/out")"

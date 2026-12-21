@@ -13,6 +13,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gateowed  # noqa: E402
@@ -67,8 +68,19 @@ def log(state, msg):
         f.write("%s %s\n" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg))
 
 
-# 代跑的程式讀不到的憑證，相對 HOME；opsx 的 state 目錄另外擋（有看板 token 與 GitLab token）
-SECRETS = (".ssh", ".aws", ".config/gcloud", ".azure", ".gnupg", ".kube", ".docker", ".netrc", ".git-credentials")
+# 代跑的程式讀不到的憑證，相對 HOME：至少是 agent pane 沙盒擋讀的那些，加上 forge CLI 與套件 registry 的 token。
+# opsx 的 state 目錄另外擋（有看板 token 與 GitLab token）
+SECRETS = (".ssh", ".aws", ".config/gcloud", ".azure", ".okta", ".vault-token", ".terraform.d", ".terraformrc", ".gnupg",
+           ".claude/.credentials.json", ".claude/.credentials.json.sealed", ".claude/.device-keys.json",
+           ".claude-work/.credentials.json", ".claude-work/.credentials.json.sealed",
+           ".config/gh", ".config/glab-cli", ".npmrc", ".kube", ".docker", ".netrc", ".git-credentials")
+# node、pnpm 起得來要的 mach 服務：查使用者與群組、log、通知、DNS、憑證鏈驗證。
+# 不放 launchd（launchctl submit 能起一支沒沙盒的 job）與 securityd（keychain）
+MACH_SERVICES = ("com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership",
+                 "com.apple.system.logger", "com.apple.logd", "com.apple.diagnosticd", "com.apple.system.notification_center",
+                 "com.apple.dnssd.service", "com.apple.trustd.agent", "com.apple.bsd.dirhelper", "com.apple.lsd.mapdb")
+# 寫得進的裝置檔：標準輸出入與終端機，其餘 /dev 不放
+DEVICES = ("/dev/null", "/dev/zero", "/dev/tty", "/dev/stdout", "/dev/stderr", "/dev/dtracehelper", "/dev/random", "/dev/urandom")
 
 
 def sb_path(p):
@@ -76,16 +88,24 @@ def sb_path(p):
 
 
 def profile_text(worktree, state, home, tmpdir):
-    """sandbox-exec 的 profile：寫入只放行卡的 worktree、TMPDIR、/private/tmp 與 /dev，擋讀憑證與 state，網路只放 loopback 與 unix socket。"""
-    writable = [worktree, tmpdir, "/private/tmp", "/dev"]
+    """sandbox-exec 的 profile，跟 agent pane 同級（D16）：預設全擋；讀檔全放行再擋憑證與 state；
+    寫入只放行卡的 worktree 與 TMPDIR；網路只放 loopback，unix socket 一支都不放；mach 服務只放 MACH_SERVICES。"""
     return "\n".join([
         "(version 1)",
-        "(allow default)",
-        "(deny file-write*)",
-        "(allow file-write* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in writable),
+        "(deny default)",
+        "(allow process-exec process-fork)",
+        "(allow signal (target same-sandbox))",
+        "(allow process-info* (target same-sandbox))",
+        "(allow sysctl-read)",
+        "(allow ipc-posix-shm* ipc-posix-sem*)",
+        "(allow pseudo-tty)",
+        "(allow file-read*)",
         "(deny file-read* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in [os.path.join(home, s) for s in SECRETS] + [state]),
+        "(allow file-write* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in (worktree, tmpdir)),
+        "(allow file-write* file-ioctl %s)" % " ".join('(literal "%s")' % d for d in DEVICES),
+        "(allow mach-lookup %s)" % " ".join('(global-name "%s")' % s for s in MACH_SERVICES),
         "(deny network*)",
-        '(allow network* (remote ip "localhost:*") (local ip "localhost:*") (remote unix-socket))',
+        '(allow network* (remote ip "localhost:*") (local ip "localhost:*"))',
     ]) + "\n"
 
 
@@ -94,7 +114,7 @@ def write_profile(state, label, gate, worktree):
     name = hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
     path = os.path.join(state, LOCK_DIR, name + ".sb")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    safefile.write_atomic(path, profile_text(worktree, state, os.path.expanduser("~"), os.environ.get("TMPDIR") or "/private/tmp"))
+    safefile.write_atomic(path, profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir()))
     return path
 
 
@@ -130,30 +150,45 @@ def gate_status(top, slug, sub, gate):
     return next((g.get("status", "").strip() for g in gates if g["id"] == gate), None)
 
 
+def give_up(state, label, gate, cmd, what, body, why):
+    """記號、通知一次、記 log。不記號的話 gate 還 open、子程序已死，下一輪又整套重跑；記號留著，通知只發這一次。"""
+    safefile.write_atomic(failed_mark(state, label, gate, cmd), why + "\n")
+    n = subprocess.run(runtime.notify("[%s] gate %s %s" % (label, gate, what), body, sound="request"),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    log(state, "?? %s gate %s %s，之後不重跑這條指令%s：%s" % (label, gate, what, "，通知發不出去" if n.returncode else "", why))
+    return 1
+
+
 def run(state, top, slug, sub, gate, worktree, label, cmd):
     # vitest 鎖在沙盒外拿（鎖檔在 state，沙盒擋讀寫 state），沙盒只包測試指令本身
     sbx = mechshape.sandbox()
     if sbx is None:
         log(state, "?? %s gate %s 找不到 sandbox-exec，不代跑：%s" % (label, gate, cmd))
         return 1
-    boxed = "%s -f %s %s" % (shlex.quote(sbx), shlex.quote(write_profile(state, label, gate, worktree)), cmd)
-    rc, out, _ = run_bounded(["opsx", "vitest-queue", boxed], TIMEOUT, merge=True, cwd=worktree, env={**os.environ, "OPSX_CARD": label})
+    profile = write_profile(state, label, gate, worktree)
+    # 沙盒套不上、opsx 起不來是環境錯誤：照測試結果作答的話，agent 會去修一個不存在的紅燈
+    try:
+        rc, out, err = run_bounded([sbx, "-f", profile, "/usr/bin/true"], 30, cwd=worktree)
+        if rc != 0:
+            why = " ".join((err or out).split())[:200] or ("exit %s" % rc)
+            return give_up(state, label, gate, cmd, "代跑起不來", "沙盒套不上：%s" % why, "沙盒套不上：%s" % why)
+        boxed = "%s -f %s %s" % (shlex.quote(sbx), shlex.quote(profile), cmd)
+        rc, out, _ = run_bounded(["opsx", "vitest-queue", boxed], TIMEOUT, merge=True, cwd=worktree, env={**os.environ, "OPSX_CARD": label})
+    except OSError as e:
+        return give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
     status = gate_status(top, slug, sub, gate)
     if status != "open":
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
     text = summary(cmd, rc, out)
-    a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    if a.returncode != 0:
-        # 不記號的話 gate 還 open、子程序已死，下一輪又整套重跑；記號留著，通知只發這一次
-        why = " ".join((a.stderr or a.stdout).split())[:200]
-        safefile.write_atomic(failed_mark(state, label, gate, cmd), why + "\n")
-        n = subprocess.run(runtime.notify("[%s] gate %s 代跑完答不進去" % (label, gate), "%s；%s" % (text[:200], why), sound="request"),
+    try:
+        a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        log(state, "?? %s gate %s 代跑完答不進去（rc %d），之後不重跑這條指令%s：%s" % (
-            label, gate, a.returncode, "，通知發不出去" if n.returncode else "", why))
-        return 1
+        arc, why = a.returncode, " ".join((a.stderr or a.stdout).split())[:200]
+    except OSError as e:
+        arc, why = None, str(e)
+    if arc != 0:
+        return give_up(state, label, gate, cmd, "代跑完答不進去", "%s；%s" % (text[:200], why), "rc %s，%s" % (arc, why))
     log(state, "ok   %s gate %s 代跑完作答：%s" % (label, gate, text[:200]))
     return 0
 

@@ -37,8 +37,9 @@ def command(text):
 
 
 def sandbox():
-    """sandbox-exec 的路徑，找不到是 None（D16：沒有沙盒就不代跑）。OPSX_SANDBOX_EXEC 給測試換成假的。"""
-    return shutil.which(os.environ.get("OPSX_SANDBOX_EXEC", "sandbox-exec"))
+    """sandbox-exec 的路徑，找不到是 None（D16：沒有沙盒就不代跑）。用系統的絕對路徑，不從 PATH 找：
+    launchd 的 PATH 前面有使用者可寫的目錄，放一支同名檔就等於沒套沙盒。OPSX_SANDBOX_EXEC 給測試換成假的。"""
+    return shutil.which(os.environ.get("OPSX_SANDBOX_EXEC", "/usr/bin/sandbox-exec"))
 
 
 def runnable(text, worktree):

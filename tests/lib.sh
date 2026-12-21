@@ -54,12 +54,14 @@ use_fake_oneshot() {
   : > "$OPSX_FAKE_CLAUDE_DIR/hold"
 }
 # 假 sandbox-exec（coordinate 代跑包在它裡面，design D16）：參數記一行到 $FX/sbx.calls、profile 抄到 $FX/sbx.profile，
-# 拿掉 -f <profile> 照跑後面的指令。真的 sandbox-exec 在測試的沙盒裡起不來（巢狀沙盒，exit 71）
+# 拿掉 -f <profile> 照跑後面的指令。真的 sandbox-exec 在測試的沙盒裡起不來（巢狀沙盒，exit 71）。
+# $FX/sbx-fail 存在時照真的 sandbox-exec 拒收 profile 那樣印錯、exit 65，不跑後面的指令
 use_fake_sandbox() {
   mkdir -p "$FX/sbxbin"
   cat > "$FX/sbxbin/sandbox-exec" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$FX/sbx.calls"
+if [ -f "$FX/sbx-fail" ]; then echo "sandbox-exec: invalid profile" >&2; exit 65; fi
 cp "\$2" "$FX/sbx.profile"
 shift 2
 exec "\$@"

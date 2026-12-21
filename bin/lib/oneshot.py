@@ -33,7 +33,7 @@ USAGE_FIELDS = {"input_tokens": "input", "output_tokens": "output", "cache_creat
 MAX_TURNS = 8
 # 卡住的一次性一直占著 oneshot.lock，之後的判斷題都起不來
 TIMEOUT = int(os.environ.get("OPSX_ONESHOT_TIMEOUT", "600"))
-ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)", "Read")
+ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)")
 LOCK = "oneshot.lock"
 JOB = "oneshot-job.json"
 OUT = "oneshot.out"
@@ -42,13 +42,16 @@ FAILED = "一次性出錯"
 UNANSWERED = "沒有作答"
 
 
-def argv(stream=False):
+def argv(top, stream=False):
     # 提示走 stdin：--allowedTools 吃後面所有參數。
     # --safe-mode 不載 CLAUDE.md、skills、hooks、MCP，認證照常；--bare 只認 ANTHROPIC_API_KEY，讀不到使用者的登入
     # stream 給量測用：每則訊息一行，最後一行才是 json 格式的那個結果
+    # 一次性在沙盒外跑，gate 文字是 agent 寫的：Read 只准卡的 repo 與原則檔，叫它讀 ~ 底下的憑證會被拒（D8）。
+    # 規則裡的絕對路徑要寫成 // 開頭
     fmt = ["stream-json", "--verbose"] if stream else ["json"]
+    reads = ["Read(/%s/**)" % os.path.realpath(top), "Read(/%s/references/**)" % ROOT]
     return ["claude", "-p", "--safe-mode", "--no-session-persistence", "--output-format", *fmt, "--max-turns", str(MAX_TURNS),
-            "--system-prompt-file", PLAYBOOK, "--tools", "Bash,Read", "--allowedTools", *ALLOWED]
+            "--system-prompt-file", PLAYBOOK, "--tools", "Bash,Read", "--allowedTools", *ALLOWED, *reads]
 
 
 def stream_steps(stdout):
@@ -229,9 +232,14 @@ def run(state):
     with open(os.path.join(state, JOB), encoding="utf-8") as f:
         job = json.load(f)
     # OPSX_ONESHOT_JOB 讓 opsx answer 只收這份 job 裡的題，不收 --grant 與 approval（gate 文字是 agent 寫的，不能借一次性給授權）
-    rc, out, err = mechrun.run_bounded(argv(), TIMEOUT, input=job["prompt"], cwd=job["top"],
-                                       env={**os.environ, "OPSX_ONESHOT_JOB": os.path.join(state, JOB)})
-    reason, detail = run_reason(out) if rc is not None else (FAILED, "逾時 %d 秒，已停掉" % TIMEOUT)
+    try:
+        rc, out, err = mechrun.run_bounded(argv(job["top"]), TIMEOUT, input=job["prompt"], cwd=job["top"],
+                                           env={**os.environ, "OPSX_ONESHOT_JOB": os.path.join(state, JOB)})
+        reason, detail = run_reason(out) if rc is not None else (FAILED, "逾時 %d 秒，已停掉" % TIMEOUT)
+    except OSError as e:
+        # 例如 launchd 的 PATH 沒有 claude：只留 traceback 的話題一直 open，Stop hook 與斷線件數都不算判斷題，沒人會知道
+        rc, out, err = None, "", ""
+        reason, detail = FAILED, "起不來：%s" % e
     for label, gate_dir, gate_id in job["gates"]:
         status = gate_field(gate_dir, gate_id, "status")
         if status is None:
@@ -271,7 +279,7 @@ def measure(scenarios):
             for i in items:
                 card_dir = os.path.join(changes, split_label(i[0])[0])
                 rows.append((i, dirs[i[0]], card_dir, ruling_note(dirs[i[0]], card_dir, i[1])))
-            p = subprocess.run(argv(stream=True), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
+            p = subprocess.run(argv(top, stream=True), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
             for i in items:
                 print("%s %s：%s" % (i[0], i[1], gate_field(dirs[i[0]], i[1], "answer") or "沒答"), file=sys.stderr, flush=True)
         line, steps = stream_steps(p.stdout)

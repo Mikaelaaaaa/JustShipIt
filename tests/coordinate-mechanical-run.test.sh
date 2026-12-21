@@ -78,30 +78,57 @@ round || fail "沙盒 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "沙盒裡跑完要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 grep -q -- '^-f .*\.sb pnpm vitest run a\.test\.ts$' "$FX/sbx.calls" || fail "要經 sandbox-exec -f <profile> 跑：$(cat "$FX/sbx.calls" 2>&1)"
 SD="$(cd "$OPSX_STATE_DIR" && pwd -P)"
-for s in '(deny file-write*)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$HOME/.ssh\")" "(subpath \"$HOME/.aws\")" \
-  "(subpath \"$SD\")" '(deny network*)' '(remote ip "localhost:*")'; do
+# 跟 agent pane 同級（design D16）：預設全擋，只放行跑 node／pnpm 要的；擋讀清單至少等於 agent pane 的憑證清單
+for s in '(deny default)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$SD\")" '(deny network*)' '(remote ip "localhost:*")' \
+  "(subpath \"$HOME/.ssh\")" "(subpath \"$HOME/.aws\")" "(subpath \"$HOME/.config/gcloud\")" "(subpath \"$HOME/.azure\")" \
+  "(subpath \"$HOME/.gnupg\")" "(subpath \"$HOME/.okta\")" "(subpath \"$HOME/.vault-token\")" "(subpath \"$HOME/.terraform.d\")" \
+  "(subpath \"$HOME/.terraformrc\")" "(subpath \"$HOME/.claude/.credentials.json\")" "(subpath \"$HOME/.config/gh\")" \
+  "(subpath \"$HOME/.config/glab-cli\")" "(subpath \"$HOME/.npmrc\")" "(subpath \"$HOME/.netrc\")" "(subpath \"$HOME/.git-credentials\")"; do
   grep -qF -- "$s" "$FX/sbx.profile" || fail "profile 要有 ${s}：$(cat "$FX/sbx.profile")"
 done
-! grep -qF '(remote ip "*:*")' "$FX/sbx.profile" || fail "profile 不能放行對外網路"
+# 反例：以 allow default 打底、沒限路徑的 unix socket、整個 /private/tmp 可寫、keychain 與 launchd 的 mach 服務，都會讓測試程式跳出沙盒
+for s in '(allow default)' '(remote unix-socket)' '(subpath "/private/tmp")' '(remote ip "*:*")' 'SecurityServer' 'securityd' 'launchd'; do
+  ! grep -qF -- "$s" "$FX/sbx.profile" || fail "profile 不能有 ${s}：$(cat "$FX/sbx.profile")"
+done
+# 沙盒套不上（profile 被拒）是環境錯誤，不能答成測試紅了：不作答、通知一次、不重跑（反例）
+: > "$FX/sbx-fail"
+run_gate "pnpm vitest run a.test.ts"
+round || fail "沙盒套不上 rc：$(cat "$FX/out")"
+wait_for "$LOG" '代跑起不來' || fail "沙盒套不上要記代跑起不來：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+grep -q '^status: open' "$A/gates.md" || fail "沙盒套不上不能作答：$(cat "$A/gates.md")"
+assert_eq "$(calls)" 0 "沙盒套不上時 fake pnpm 不能被叫"
+assert_eq "$(count '^notification show \[demo/a\] gate g1 代跑起不來')" 1 "通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "沙盒套不上第二輪 rc：$(cat "$FX/out")"
+sleep 1
+assert_eq "$(count '^notification show .*g1')" 0 "第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FX/sbx-fail" "$OPSX_STATE_DIR"/mechrun/*.failed
+
+# 不代跑的白名單題要真的經頻道送到協調者：起 fake channel，事件記成 `channel t1 <一行>` 進 $OPSX_FAKE_LOG
+export OPSX_TEST_COORDINATOR_UP=1
+fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
 # 找不到 sandbox-exec：不代跑，照不在白名單的代跑題交協調者（反例）
 export OPSX_SANDBOX_EXEC="$FX/no-sandbox-exec"
 run_gate "pnpm vitest run a.test.ts"
 round || fail "沒沙盒 rc：$(cat "$FX/out")"
 ! grep -q '代跑 demo/a g1' "$LOG" || fail "沒有 sandbox-exec 不能代跑：$(cat "$LOG")"
 assert_not_grep '是白名單指令，coordinate 代跑' "$LOG"
-grep -q 'gate g1' "$LOG" || fail "沒有 sandbox-exec 時照舊記一行給協調者：$(cat "$LOG")"
+grep -q '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || fail "沒有 sandbox-exec 時要經頻道送協調者：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(calls)" 0 "沒有 sandbox-exec 時 fake pnpm 不能被叫"
 export OPSX_SANDBOX_EXEC="$FX/sbxbin/sandbox-exec"
 
 # ========== 卡的 worktree 不在：不代跑，照不在白名單的代跑題交協調者（design D19，反例）==========
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$FX/no-such-wt" > "$DISP"
+# 同一個 gate 上一段已送過，memo 會去重；清掉才看得到這段自己送的
+rm -f "$MEMO"
 run_gate "pnpm vitest run a.test.ts"
 round || fail "沒 worktree rc：$(cat "$FX/out")"
 ! grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "worktree 不在不能代跑：$(cat "$LOG")"
 assert_not_grep '是白名單指令，coordinate 代跑' "$LOG"
-grep -q 'gate g1' "$LOG" || fail "worktree 不在要照舊記一行給協調者：$(cat "$LOG")"
+grep -q '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || fail "worktree 不在要經頻道送協調者：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(calls)" 0 "worktree 不在時 fake pnpm 不能被叫"
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
+unset OPSX_TEST_COORDINATOR_UP
+rm -f "$OPSX_STATE_DIR/coordinator-channel.json" "$MEMO"
 
 # ========== 一輪不等測試跑完（正例）==========
 run_gate "pnpm vitest run a.test.ts"
