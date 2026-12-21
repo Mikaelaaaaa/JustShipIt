@@ -101,7 +101,20 @@ except FileNotFoundError: extra={}
 except (OSError,ValueError) as e: raise SystemExit(f"pane-env 檔 {pe} 讀不了：{e}")
 if not (isinstance(extra,dict) and isinstance(extra.get("env",{}),dict) and isinstance(extra.get("allow",[]),list)):
     raise SystemExit(f"pane-env 檔 {pe} 要是 {{\"env\": {{…}}, \"allow\": […]}}")
-env.update({k:str(v) for k,v in extra.get("env",{}).items() if k in PANE_ENV})
+# 連線值只收本機與 _test 庫：pane 寫得進這個檔，不能拿它把測試指到正式庫。主機照 libpq 真的會連的那台算，
+# 所以帳密段裡的 127.0.0.1@ 不算，query 的 host／hostaddr 與多主機寫法不收。原因只寫鍵，值裡有密碼
+def pane_env_reject(k,v):
+    try: u=urllib.parse.urlsplit(v); host=u.hostname
+    except ValueError: return "不是網址"
+    if host not in ("127.0.0.1","localhost"): return "主機不是 127.0.0.1 或 localhost"
+    if {"host","hostaddr"}&{q.lower() for q in urllib.parse.parse_qs(u.query)}: return "query 另指了主機"
+    if "REDIS" not in k and not u.path.lstrip("/").endswith("_test"): return "庫名不是 _test 結尾"
+    return ""
+for k,v in extra.get("env",{}).items():
+    if k not in PANE_ENV: continue
+    why=pane_env_reject(k,str(v))
+    if why: print(f"pane-env 檔 {pe} 的 {k} 沒帶進 pane：{why}",file=sys.stderr)
+    else: env[k]=str(v)
 allow+=[a for a in extra.get("allow",[]) if a in PANE_ALLOW and a not in allow]
 settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirectories":dirs}}
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；
