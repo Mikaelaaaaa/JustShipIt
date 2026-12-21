@@ -267,6 +267,9 @@ for s in 'When an event or the user wakes you, run `opsx todo` first' \
 done
 # 叫醒時不讀整份看板（反例）
 case "$D19" in *'/api/collect'*) fail "職責 19 不能叫醒時讀整份 /api/collect — $D19" ;; esac
+# 一次性沒有 token 上限，只有出錯或沒作答才轉使用者（design D9）
+case "$D19" in *'token limit'*) fail "職責 19 不能再提 token 上限 — $D19" ;; esac
+case "$D19" in *'When the one-shot errors or leaves a gate open, coordinate adds `by: user`'*) ;; *) fail "職責 19 要寫一次性出錯或沒作答才轉使用者 — $D19" ;; esac
 # 事件照舊處理：職責 1 收事件還在
 duty 1 | grep -qF 'Take in events' || fail "職責 1 收事件要保留"
 for s in 'opsx merge' 'glab mr merge' 'gh pr merge' 'CronCreate' 'herdr pane send-keys' 'herdr agent prompt' 'opsx relaunch'; do

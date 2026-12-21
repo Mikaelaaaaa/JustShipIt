@@ -28,6 +28,7 @@ import gaterule  # noqa: E402
 import jsonfile  # noqa: E402
 import late  # noqa: E402
 import mechrun  # noqa: E402
+import mechshape  # noqa: E402
 import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
@@ -202,7 +203,9 @@ class Round:
         # 這輪每次送協調者 channel 的 (結果, 原因)（coordq.channel）：watch_reachability 由它判斷送不送得到
         self.channel_results = []
         # 這輪頻道收下的事件鍵：下一輪要在回執檔找到它們，才算真的進了 session
-        self.channel_keys = []
+        # 這輪頻道收下的事件的回執碼；下一輪起在回執檔找它們
+        self.channel_tokens = []
+        self.coordinator_session = None
 
     def log(self, msg):
         line = "%s %s" % (self.now.strftime("%Y-%m-%d %H:%M:%S"), msg)
@@ -652,10 +655,9 @@ class Round:
             self.coordinator_status = "unknown"
             self.log("?? 協調者 %s 的 herdr agent get 讀不懂，這輪沒記 session id：%s" % (COORDINATOR, out.replace("\n", " ")[:200]))
             return
-        if self.dry:
-            return
         sid = coordq.session_of(agent)
-        if not sid:
+        self.coordinator_session = sid
+        if self.dry or not sid:
             return
         # 身分檔寫不進去只少了自動掛名，不能讓整輪 coordinate 停下
         try:
@@ -690,7 +692,8 @@ class Round:
     def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
         送到 channel 回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
-        line = coordq.with_key("%s：%s" % (title, body), key)
+        token = coordq.new_token()
+        line = coordq.with_receipt("%s：%s" % (title, body), token)
         if self.dry:
             self.log("DRY channel %s %s" % (COORDINATOR, line))
             return None
@@ -698,8 +701,8 @@ class Round:
         self.channel_results.append((result, why))
         stamp = self.now.isoformat(timespec="seconds")
         if result == "sent":
-            self.channel_keys.append(key)
-            self.log("ok   channel %s 收下 %s" % (COORDINATOR, key))
+            self.channel_tokens.append(token)
+            self.log("ok   channel %s 收下 %s（回執 %s）" % (COORDINATOR, key, token))
         if result == "unavailable":
             if not desktop:
                 return None
@@ -744,12 +747,13 @@ class Round:
 
     def watch_reachability(self, items):
         """協調者送不送得到由這輪的 channel 結果更新（unreachable_since），開始時間記在 memo 的 _unreachable 給 collect 讀；
-        送得到時沒有這個鍵。這輪沒有事件經頻道送時，有待辦、已記斷線或協調者 session 開著就探測一次（coordq.probe）：
-        判斷題交一次性不經頻道也判得出斷線，換帳號 /login 斷線時沒有待辦也要說；協調者沒開又沒待辦就不探測。
+        送得到時沒有這個鍵。這輪沒有事件經頻道送時，有代跑待辦、已記斷線或協調者 session 開著就探測一次（coordq.probe）：
+        換帳號 /login 斷線時沒有待辦也要說；判斷題交一次性，重開協調者也不處理，不為它探測、不算進件數（D18）。
         斷線與恢復各發一則桌面通知（D7），頻道斷了不能經頻道送；通知送不出去就不換狀態，下一輪再送。"""
         if self.dry:
             return
-        if not self.channel_results and (items or "_unreachable" in self.memo or self.coordinator_up):
+        runs = [i for i in items if i[2] == "run"]
+        if not self.channel_results and (runs or "_unreachable" in self.memo or self.coordinator_up):
             self.channel_results.append(coordq.probe(self.state))
         self.check_receipts()
         before = self.memo.get("_unreachable")
@@ -760,7 +764,7 @@ class Round:
             title, body = "協調者已恢復", "頻道又收得下事件，看板的斷線 banner 會消失"
         else:
             why = next(w for r, w in self.channel_results if r == "unavailable")
-            title = "協調者斷線，有 %d 件在等" % len(items) if items else "協調者斷線"
+            title = "協調者斷線，有 %d 件在等" % len(runs) if runs else "協調者斷線"
             # 協調者還在跑時 opsx lead 不開第二個，要先關掉它的 pane
             fix = ("它的 session 還開著，頻道斷了（用 /login 換帳號會這樣）。關掉它的 pane，再跑：opsx lead" if self.coordinator_up
                    else "協調者 session 不在，跑：opsx lead")
@@ -771,34 +775,46 @@ class Round:
             return
         if after is None:
             del self.memo["_unreachable"]
+            # 這個 session 寫得出回執；之後再斷線（例如換帳號）可以再送一次測試事件
+            self.memo.pop("_receipt_ping", None)
         else:
             self.memo["_unreachable"] = after
 
     def check_receipts(self):
-        """頻道收下不算送達，要協調者 session 的 hook 寫了回執才算（D12）。memo 的 _awaiting 記前幾輪收下的鍵與送出時間；
-        回執檔有其中一個，頻道就送得進 session，它和更早送的都不再等。還在等的鍵，協調者閒著就是送不到；
-        協調者在忙時事件可能還排著，判不出，這輪的收下也不算恢復。送不到又沒有別的事件收下時送一則測試事件，
-        重開的 session 收到會寫回執，下一輪就恢復。最後把這輪收下的鍵記進 _awaiting。"""
+        """頻道收下不算送達，要協調者 session 的 hook 寫了回執才算（D12）。memo 的 _awaiting 記前幾輪收下的回執碼與送出時間；
+        回執檔有其中一個，頻道就送得進 session，它和更早送的都不再等。還在等的回執碼，協調者閒著就是送不到；
+        協調者在忙或開著選單等使用者時事件可能還排著，判不出（D17）。已記斷線時收下與探測都不算恢復，只認回執。
+        送不到、頻道又活著、這輪沒有別的事件收下時送一則測試事件，同一個協調者 session 只送一次：回執 hook 在 session 啟動時才掛上，
+        同一個 session 每輪叫醒也不會有回執；重開的 session 收到會寫回執，下一輪就恢復。最後把這輪收下的回執碼記進 _awaiting。"""
         now = self.now.isoformat(timespec="seconds")
         awaiting = self.memo.get("_awaiting", {})
         got = coordq.receipts(self.state)
-        heard = [at for key, at in awaiting.items() if key in got]
+        heard = [at for token, at in awaiting.items() if token in got]
         if heard:
-            awaiting = {key: at for key, at in awaiting.items() if at > max(heard)}
-        if awaiting and self.coordinator_status == "working":
+            awaiting = {token: at for token, at in awaiting.items() if at > max(heard)}
+        transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
+        down = "_unreachable" in self.memo
+        if awaiting and self.coordinator_status in ("working", "blocked"):
             self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
         elif awaiting:
-            transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
-            self.channel_results.append(("unavailable", "前幾輪頻道收下的 %d 則事件 session 都沒有回執，最早的是 %s"
-                                         % (len(awaiting), min(awaiting, key=awaiting.get))))
-            if transport_ok and not self.channel_keys and self.coordinator_up:
-                key = "opsx/receipt/%s" % now
-                result, why = coordq.channel(self.state, coordq.with_key("[opsx] 頻道回執測試，不用處理", key))
-                if result == "sent":
-                    self.channel_keys.append(key)
-                else:
-                    self.log("?? 頻道回執測試沒送出：%s" % why.replace("\n", " ")[:200])
-        awaiting = dict(awaiting, **{key: now for key in self.channel_keys})
+            self.channel_results.append(("unavailable", "前幾輪頻道收下的 %d 則事件 session 都沒有回執，最早送出的是 %s"
+                                         % (len(awaiting), min(awaiting.values()))))
+            down = True
+        if "_unreachable" in self.memo:
+            self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
+            if heard:
+                self.channel_results.append(("sent", "回執檔有前幾輪送出的事件"))
+        sid = self.coordinator_session or "不明"
+        if (down and not heard and transport_ok and not self.channel_tokens and self.coordinator_up
+                and self.memo.get("_receipt_ping") != sid):
+            token = coordq.new_token()
+            result, why = coordq.channel(self.state, coordq.with_receipt("[opsx] 頻道回執測試，不用處理", token))
+            if result == "sent":
+                self.channel_tokens.append(token)
+                self.memo["_receipt_ping"] = sid
+            else:
+                self.log("?? 頻道回執測試沒送出：%s" % why.replace("\n", " ")[:200])
+        awaiting = dict(awaiting, **{token: now for token in self.channel_tokens})
         if awaiting:
             self.memo["_awaiting"] = awaiting
         else:
@@ -820,22 +836,27 @@ class Round:
         self.memo["_line_stopped"] = stopped
 
     def run_mechanical(self, items, repo_paths):
-        """建議符合白名單形狀（mechrun.command）的 run 待辦，在 dispatch.json 記的卡的 worktree 背景跑，跑完由子程序作答。
-        這輪不等；同一個 gate 已有子程序在跑就不再起。"""
+        """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
+        跑完由子程序作答。這輪不等；同一個 gate 已有子程序在跑就不再起。不代跑的題由 gate_human 照一般代跑題交協調者。"""
         for label, gate, kind, rec in items:
-            argv = mechrun.command(rec) if kind == "run" else None
-            if argv is None:
+            if kind != "run":
                 continue
             repo, slug = label.split("/")[:2]
             key, sub = "%s/%s" % (repo, slug), label[len(repo) + len(slug) + 2:]
             entry = self.dispatch_file.get(key)
             if not entry or entry.get("mode") == "stopped":
                 continue
-            wt, cmd = entry.get("worktree"), shlex.join(argv)
-            if not wt or not os.path.isdir(wt):
-                self.log("?? %s gate %s 的卡沒有 worktree 可跑（dispatch.json 記 %s），不代跑：%s" % (label, gate, wt, cmd))
+            wt = entry.get("worktree")
+            argv = mechrun.runnable(rec, wt)
+            if argv is None:
+                if mechshape.command(rec) is not None:
+                    why = "找不到 sandbox-exec" if mechshape.sandbox() is None else "卡沒有 worktree 可跑（dispatch.json 記 %s）" % wt
+                    self.log("?? %s gate %s 是白名單指令但%s，不代跑，交協調者：%s" % (label, gate, why, rec))
                 continue
-            if self.dry:
+            cmd = shlex.join(argv)
+            if mechrun.answer_failed(self.state, label, gate, cmd):
+                self.log("-- 代跑 %s %s 上次跑完答不進去，不重跑：%s" % (label, gate, cmd))
+            elif self.dry:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
             elif mechrun.start(self.state, repo_paths[repo], slug, sub, gate, wt, label, cmd):
                 self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
@@ -853,6 +874,10 @@ class Round:
             return
         repo = judge[0][0].split("/")[0]
         mine = [i for i in judge if i[0].split("/")[0] == repo]
+        gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
+        if not self.dry and oneshot.busy(self.state):
+            self.log("-- 一次性還在跑，不重起：%s" % gates)
+            return
         top = data["repo_paths"][repo]
         shells = {label: d for c in data["cards"] for label, d in todo.shells(c)}
         card_dirs = {card_key(c): c["path"] for c in data["cards"]}
@@ -860,10 +885,15 @@ class Round:
         for i in mine:
             card_dir = card_dirs["/".join(i[0].split("/")[:2])]
             rows.append((i, shells[i[0]], card_dir, self.ruling_note(i[0], i[1], shells[i[0]], card_dir)))
-        gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
+        try:
+            text = oneshot.prompt(top, rows)
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            # 一張卡的檔案壞了不能停掉整輪；下一輪檔案好了就照常起
+            self.log("?? %s 組不出一次性的 prompt，這輪不起一次性：%s" % (gates, e))
+            return
         if self.dry:
             self.log("DRY 起一次性判斷 %s" % gates)
-        elif oneshot.start(self.state, top, oneshot.prompt(top, rows), [(i[0], shells[i[0]], i[1]) for i in mine]):
+        elif oneshot.start(self.state, top, text, [(i[0], shells[i[0]], i[1]) for i in mine]):
             self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
         else:
             self.log("-- 一次性還在跑，不重起：%s" % gates)
@@ -1194,9 +1224,11 @@ class Round:
 
     def gate_human(self, c, w, verdict):
         """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。
-        白名單形狀的代跑題由 run_mechanical 跑、子程序作答，判斷題由 wake_one_shot 交一次性，都只記一行、不通知任何人。"""
+        coordinate 會代跑的題由 run_mechanical 跑、子程序作答，判斷題由 wake_one_shot 交一次性，都只記一行、不通知任何人。
+        白名單形狀但沒有 sandbox-exec 或卡的 worktree 不在的，照一般代跑題通知協調者（D16、D19）。"""
         q = w.get("question") or ""
-        if verdict == ("coordinator", "run") and mechrun.command(w.get("recommended")) is not None:
+        wt = (self.dispatch_file.get(card_key(c)) or {}).get("worktree")
+        if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
             return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""

@@ -94,6 +94,19 @@ if idx is None:
 sec = parts[idx]
 def field(name): return field_of(sec, name)
 gtype, action = field("type"), field("action")
+# 一次性協調者（bin/lib/oneshot.py）跑的 opsx answer：只答交辦給它的判斷題
+job_path = e.get("OPSX_ONESHOT_JOB")
+if job_path:
+    if grant:
+        fail("answer: 一次性協調者不能給授權（--grant），授權只由使用者給")
+    if gatetype.normalize(gtype) == gatetype.APPROVAL:
+        fail("answer: 一次性協調者不能答 type: approval 的 gate「%s」，approval 只由使用者答" % title_of(sec))
+    try:
+        job_gates = jsonfile.load(job_path)["gates"]
+    except (OSError, ValueError, KeyError, TypeError) as ex:
+        fail("answer: 一次性協調者的交辦清單 %s 讀不了（%s），不作答" % (job_path, ex))
+    if (os.path.realpath(d), title_of(sec)) not in {(os.path.realpath(gd), gid) for _, gd, gid in job_gates}:
+        fail("answer: 「%s」不在這次交辦給一次性協調者的題目裡，不能答" % title_of(sec))
 if grant and gatetype.normalize(gtype) != gatetype.APPROVAL:
     fail("answer: --grant 只對 type: approval 的 gate 有意義，「%s」是 %s" % (gate, gtype or "沒寫 type"))
 if grant == "repo" and action == "merge":

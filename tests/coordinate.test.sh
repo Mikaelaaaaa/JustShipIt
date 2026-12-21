@@ -7,6 +7,7 @@ mkdir -p "$R/openspec/changes"
 REAL_GIT="$(command -v git)"
 use_fakes opsx git openspec gh glab herdr
 use_fake_oneshot
+use_fake_sandbox
 export OPSX_FAKE_LOG="$FX/fake.log" OPSX_TEST_COLLECT_JSON="$FX/collect.json"
 LOG="$OPSX_STATE_DIR/coordinator.log"; MEMO="$OPSX_STATE_DIR/coordinator-memo.json"; DISP="$OPSX_STATE_DIR/dispatch.json"
 # symlink-safe-writes：沙盒內的人把固定檔名換成指向 VICTIM 的 symlink，沙盒外的 coordinate 不能寫到它
@@ -2803,7 +2804,7 @@ any_stuck() { count '^channel t1 \[demo/m\] MR 卡在'; }
 stuck_push() { # <agent_status JSON> <state> <stuck> <預期接在「卡在」後的字> <說明>
   rm -f "$MEMO"; stk "$1" "$(mrj "$2" "\"$3\"")"
   assert_eq "$(stuck_n "$4")" 1 "MR 卡住要推：$5：$(cat "$OPSX_FAKE_LOG")"
-  grep "^channel t1 \[demo/m\] MR 卡在" "$OPSX_FAKE_LOG" | grep -q '看板／MR：https://gitlab.example.com/a/b/-/merge_requests/9（鍵 [^）]*）$' || fail "MR 卡住內文要帶 MR 連結：$5"
+  grep "^channel t1 \[demo/m\] MR 卡在" "$OPSX_FAKE_LOG" | grep -q '看板／MR：https://gitlab.example.com/a/b/-/merge_requests/9（回執 [0-9a-f]*）$' || fail "MR 卡住內文要帶 MR 連結：$5"
   local k="abc/$3"; case "$3" in 已關閉|衝突|draft|要求修改) k="$3" ;; esac
   [ -n "$(memo_get _notified "demo/m/mr-stuck/$k")" ] || fail "_notified 要有 demo/m/mr-stuck/${k}：$(cat "$MEMO")"
 }

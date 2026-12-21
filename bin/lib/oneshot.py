@@ -31,6 +31,8 @@ PRINCIPLES = ("ponytail", "model-the-domain", "foundational-thinking", "type-sys
 USAGE_FIELDS = {"input_tokens": "input", "output_tokens": "output", "cache_creation_input_tokens": "cache 寫入", "cache_read_input_tokens": "cache 讀取"}
 # 防無限繞圈，不是管用量
 MAX_TURNS = 8
+# 卡住的一次性一直占著 oneshot.lock，之後的判斷題都起不來
+TIMEOUT = int(os.environ.get("OPSX_ONESHOT_TIMEOUT", "600"))
 ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)", "Read")
 LOCK = "oneshot.lock"
 JOB = "oneshot-job.json"
@@ -148,6 +150,16 @@ def prompt(top, rows):
     return "\n".join(out) + "\n"
 
 
+def busy(state):
+    """已有一次性在跑（oneshot.lock 拿不到）。coordinate 先看這個，在跑時就不讀檔組 prompt。"""
+    with safefile.open_lock(os.path.join(state, LOCK)) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
 def start(state, top, text, gates):
     """沒有一次性在跑就背景起一個（不等它）回 True；已有在跑的回 False。gates：[(卡標籤, gate 所在目錄, gate id)]。"""
     with safefile.open_lock(os.path.join(state, LOCK)) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
@@ -216,23 +228,26 @@ def mark_user(gate_dir, gate_id):
 def run(state):
     with open(os.path.join(state, JOB), encoding="utf-8") as f:
         job = json.load(f)
-    p = subprocess.run(argv(), input=job["prompt"], cwd=job["top"], capture_output=True, text=True, errors="replace")
-    reason, detail = run_reason(p.stdout)
+    # OPSX_ONESHOT_JOB 讓 opsx answer 只收這份 job 裡的題，不收 --grant 與 approval（gate 文字是 agent 寫的，不能借一次性給授權）
+    rc, out, err = mechrun.run_bounded(argv(), TIMEOUT, input=job["prompt"], cwd=job["top"],
+                                       env={**os.environ, "OPSX_ONESHOT_JOB": os.path.join(state, JOB)})
+    reason, detail = run_reason(out) if rc is not None else (FAILED, "逾時 %d 秒，已停掉" % TIMEOUT)
     for label, gate_dir, gate_id in job["gates"]:
         status = gate_field(gate_dir, gate_id, "status")
         if status is None:
             mechrun.log(state, "-- %s gate %s 在一次性跑的期間不在了，不轉人" % (label, gate_id))
             continue
-        why = reason or (UNANSWERED if status == "open" else None)
-        if why is None:
+        # 已答的題不轉人，出錯前答好的也一樣（D20）
+        if status != "open":
             continue
+        why = reason or UNANSWERED
         mark_user(gate_dir, gate_id)
         title = "[%s] gate %s 轉給你：%s" % (label, gate_id, why)
-        body = "一次性的回覆：%s" % (" ".join(p.stdout.split())[:200] or " ".join(p.stderr.split())[:200])
+        body = "一次性的回覆：%s" % (" ".join(out.split())[:200] or " ".join(err.split())[:200] or detail)
         n = subprocess.run(runtime.notify(title, body, sound="request"), stdin=subprocess.DEVNULL, capture_output=True, text=True)
         mechrun.log(state, ("?? " if n.returncode else "ok   ") + "%s gate %s 加 by: user 轉給使用者（%s）%s" % (
             label, gate_id, why, "，通知發不出去：" + " ".join((n.stderr or n.stdout).split())[:200] if n.returncode else ""))
-    mechrun.log(state, "ok   一次性結束：exit %d，%s" % (p.returncode, detail))
+    mechrun.log(state, "ok   一次性結束：%s" % ("exit %d，%s" % (rc, detail) if rc is not None else detail))
     return 0
 
 

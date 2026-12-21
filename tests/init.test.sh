@@ -719,6 +719,15 @@ rm -f "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist"
 outp="$(PATH="$NOCLAUDE" opsx init --global 2>&1)"; assert_eq "$?" 0 "沒有 claude 時 init --global rc：$outp"
 printf '%s\n' "$outp" | grep 'claude' | grep -q '找不到' || fail "要有一行說找不到 claude：$outp"
 assert_file "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist"
+# --- init --check 逐項列出 coordinate plist 的 PATH 缺的 node、claude 目錄（design D10 Risks）---
+WITHTOOLS="$FX/fake/nvm/bin:$FX/fake/local/bin:$PATH"
+outk="$(PATH="$WITHTOOLS" opsx init --check 2>&1)"; rc=$?
+case "$outk" in *"launchd PATH 少了 $FX/fake/local/bin"*) ;; *) fail "--check 要說 plist 的 PATH 少了 claude 的目錄：$outk" ;; esac
+case "$outk" in *"launchd PATH 少了 $FX/fake/nvm/bin"*) ;; *) fail "--check 要說 plist 的 PATH 少了 node 的目錄：$outk" ;; esac
+[ "$rc" != 0 ] || fail "plist 的 PATH 缺目錄時 --check 要非 0：$outk"
+PATH="$WITHTOOLS" opsx init --global >/dev/null 2>&1 || fail "重寫 plist 的 init --global"
+outk="$(PATH="$WITHTOOLS" opsx init --check 2>&1)"
+case "$outk" in *"launchd PATH 少了"*) fail "plist 重寫後 --check 不該再報缺：$outk" ;; esac
 
 # python 路徑：相同就不動，不同就覆寫並印新舊
 outg="$(opsx init --global 2>&1)"; case "$outg" in *"python 已有"*) ;; *) fail "路徑相同要說已有：$outg" ;; esac

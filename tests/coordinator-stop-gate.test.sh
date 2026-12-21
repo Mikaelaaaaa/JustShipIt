@@ -31,8 +31,10 @@ fresh() { # 只留一張空卡 card-a，清掉計數與停住紀錄
 }
 dispatched() { # <autopilot|interactive|none>
   if [ "$1" = none ]; then printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
-  else printf '{"demo/card-a":{"mode":"%s","pane":"w1:p1","agent":"claude"}}' "$1" > "$OPSX_STATE_DIR/dispatch.json"; fi
+  else printf '{"demo/card-a":{"mode":"%s","pane":"w1:p1","agent":"claude","worktree":"%s"}}' "$1" "$R" > "$OPSX_STATE_DIR/dispatch.json"; fi
 }
+# coordinate 只在有 sandbox-exec 時代跑（design D16）；測試用一個一定在的執行檔頂替
+export OPSX_SANDBOX_EXEC=/usr/bin/true
 gate() { # <檔> <id> <type> <status> <其餘欄位，printf %b 展開>
   printf '## %s\ntype: %s\nstatus: %s\n問題: 要怎麼做？\n%b' "$2" "$3" "$4" "$5" > "$1"
 }
@@ -62,6 +64,12 @@ row "沒派出的代跑題" none decision open "$RUN_REC" allow
 row "沒有建議" autopilot decision open '' allow
 row "互動模式" interactive decision open "$JUDGE_REC" allow
 row "等別張卡" autopilot decision open "${JUDGE_REC}waits-on: card-b\n" allow
+# coordinate 自己代跑的白名單測試指令不歸協調者 session（design D5）
+row "白名單代跑題" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' allow
+# 沒有 sandbox-exec 時 coordinate 不代跑，這題照舊歸協調者（design D16）
+OPSX_SANDBOX_EXEC="$FX/no-sandbox-exec"
+row "白名單代跑題但沒有沙盒" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' block
+OPSX_SANDBOX_EXEC=/usr/bin/true
 
 # --- 子 change 的代跑題也擋停 ---
 fresh; dispatched autopilot; mkdir -p "$C/subs/sub-1"; gate "$C/subs/sub-1/gates.md" g2 decision open "$RUN_REC"

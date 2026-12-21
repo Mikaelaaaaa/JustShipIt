@@ -71,10 +71,13 @@ unset OPSX_TEST_COORDINATOR_UP
 round || fail "沒待辦 rc：$(cat "$FX/out")"
 export OPSX_TEST_COORDINATOR_UP=1
 assert_eq "$(grep -c '^channel-accept' "$OPSX_FAKE_LOG") $(since)" "0 " "沒待辦不探測、不記斷線：$(cat "$OPSX_FAKE_LOG")"
-# 已記斷線、待辦清空：照樣探測，頻道回來就清掉斷線
+# 已記斷線、待辦清空：照樣探測，頻道活著就送一則回執測試事件，下一輪有回執才清掉斷線
 printf '{"_unreachable":"2026-12-10T11:53:00+08:00"}' > "$MEMO"; cp "$FX/chan.json" "$CHAN"; no_todos
 round || fail "斷線後沒待辦 rc：$(cat "$FX/out")"
-assert_eq "$(since)" "" "已記斷線時沒待辦也探測，送得到就恢復：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG"
+assert_eq "$(since)" "2026-12-10T11:53:00+08:00" "探測活著還不算恢復"
+round || fail "斷線後沒待辦第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(since)" "" "測試事件有回執就恢復：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(notes '協調者已恢復 ')" 1 "恢復通知一次"
 
 # ========== 換帳號 /login 斷線：協調者 session 還開著、頻道斷了，沒有待辦也通知一次，給重開指令（task 2.1）==========
@@ -115,28 +118,29 @@ rm -f "$MEMO"; no_todos; serve; : > "$OPSX_FAKE_LOG"
 kill -9 "$CLAUDE_PID" "$(cat "$FX/srv.pid")"
 assert_eq "$(told 25)" 0 "session 正常關掉不當成斷線叫醒：$(cat "$OPSX_FAKE_LOG")"
 
-# ========== 回執 hook：頻道事件行帶的鍵追加到回執檔，別的 prompt 不寫 ==========
+# ========== 回執 hook：頻道事件行尾的回執碼追加到回執檔，別的 prompt 不寫 ==========
 hook_in() { python3 -I -c 'import json,sys; print(json.dumps({"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":sys.argv[1]}))' "$1"; }
 : > "$RCPT"
 hook_in '<channel source="opsx-coordinator">
-[demo/a] gate g9 跑一下：make check（鍵 demo/a/gate/g9）
+[demo/a] gate g9 跑一下：make check（回執 0a1b2c3d4e5f）
 </channel>' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "回執 hook rc 非 0"
-assert_eq "$(cat "$RCPT")" "demo/a/gate/g9" "hook 寫下事件的鍵"
-hook_in '請看一下 demo/a（鍵 demo/a/gate/g8）' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "一般 prompt rc 非 0"
+assert_eq "$(cat "$RCPT")" "0a1b2c3d4e5f" "hook 寫下事件的回執碼"
+hook_in '請看一下 demo/a（回執 0a1b2c3d4e60）' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "一般 prompt rc 非 0"
 hook_in '<channel source="opsx-coordinator">
-[opsx] 停住：沒有鍵的一行
-</channel>' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "沒鍵的事件 rc 非 0"
-assert_eq "$(cat "$RCPT")" "demo/a/gate/g9" "使用者打的字、沒帶鍵的事件都不寫回執"
+[opsx] 停住：沒有回執碼的一行
+</channel>' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "沒回執碼的事件 rc 非 0"
+assert_eq "$(cat "$RCPT")" "0a1b2c3d4e5f" "使用者打的字、沒帶回執碼的事件都不寫回執"
+# 事件內文有全形括號、像鍵的字樣：只認行尾的回執碼
 hook_in '<channel source="opsx-coordinator">
-[demo/m] MR 卡在 CI 紅：看板／MR：https://x/9（鍵 demo/m/mr-stuck/abc/CI 紅）
-</channel>' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "鍵有空白 rc 非 0"
-assert_eq "$(tail -n 1 "$RCPT")" "demo/m/mr-stuck/abc/CI 紅" "鍵有空白也照寫"
+[demo/m] MR 卡在 CI（紅）：看板／MR：https://x/9（鍵 demo/m/x）（回執 ffeeddccbbaa）
+</channel>' | bash "$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh" || fail "內文有括號 rc 非 0"
+assert_eq "$(tail -n 1 "$RCPT")" "ffeeddccbbaa" "內文有全形括號也寫得出回執碼"
 
 # ========== 收下又有回執才算送到（正例）==========
 rm -f "$MEMO"; : > "$RCPT"; cp "$FX/chan.json" "$CHAN"
 run_todos g1
 round || fail "收下 rc：$(cat "$FX/out")"
-assert_grep '^channel t1 \[demo/a\] gate g1 .*（鍵 demo/a/gate/g1）$' "$OPSX_FAKE_LOG"
+assert_grep '^channel t1 \[demo/a\] gate g1 .*（回執 [0-9a-f]\{12\}）$' "$OPSX_FAKE_LOG"
 round || fail "收下第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(board)" "false None" "收下又有回執，看板資料"
 assert_eq "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("_awaiting"))' "$MEMO")" "None" "有回執的鍵不留在待確認"
@@ -150,28 +154,56 @@ round || fail "沒回執第二輪 rc：$(cat "$FX/out")"
 first="$(since)"
 [ -n "$first" ] || fail "上一輪收下、這輪沒回執要記斷線：$(cat "$MEMO") $(cat "$LOG")"
 assert_grep '^notification show 協調者斷線，有 1 件在等 --body .*沒有回執' "$OPSX_FAKE_LOG"
-assert_grep '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG"
+pings="$(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG")"
 # 協調者在忙：判不出，照樣斷線，送得下不算恢復
 export OPSX_TEST_COORD_STATUS=working
 round || fail "沒回執、協調者在忙 rc：$(cat "$FX/out")"
+pings=$((pings + $(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG" || true)))
 unset OPSX_TEST_COORD_STATUS
 round || fail "沒回執第四輪 rc：$(cat "$FX/out")"
+pings=$((pings + $(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG" || true)))
 assert_eq "$(board)" "true $first" "沒回執的看板資料，since 是第一次判定的時間"
-# 重開協調者後 session 收得到：上一輪的測試事件有回執就恢復
+assert_eq "$pings" 1 "同一個協調者 session 只送一則回執測試事件，不每輪叫醒它"
+# 回執 hook 在 session 啟動時才掛上：同一個 session 收得到回執之前不會恢復，重開（session id 換了）再送一則測試事件，有回執就恢復
 rm -f "$FX/chan-mode.noreceipt"
+export OPSX_TEST_COORD_SESSION=sess-2
 round || fail "重開後第一輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG")" 1 "session 換了再送一則測試事件：$(cat "$OPSX_FAKE_LOG")"
+[ -n "$(since)" ] || fail "測試事件剛送出、回執還沒讀到，這輪不恢復"
 round || fail "重開後第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(since)" "" "測試事件有回執就恢復：$(cat "$MEMO")"
 assert_grep '^notification show 協調者已恢復' "$OPSX_FAKE_LOG"
+unset OPSX_TEST_COORD_SESSION
 
-# 協調者在忙時上一輪的鍵沒回執不判送不到（事件可能還排在 session 裡）
-rm -f "$MEMO"; : > "$RCPT"; touch "$FX/chan-mode.noreceipt"
+# 協調者在忙或開著選單等使用者時，上一輪的鍵沒回執不判送不到（事件可能還排在 session 裡）
+for st in working blocked; do
+  rm -f "$MEMO"; : > "$RCPT"; touch "$FX/chan-mode.noreceipt"
+  run_todos g1
+  round || fail "[$st] 第一輪 rc：$(cat "$FX/out")"
+  export OPSX_TEST_COORD_STATUS="$st"
+  round || fail "[$st] 第二輪 rc：$(cat "$FX/out")"
+  unset OPSX_TEST_COORD_STATUS
+  assert_eq "$(since)" "" "協調者 $st 不判送不到"
+done
+
+# 已記斷線時，探測或頻道收下都不算恢復，只認回執（反例）
+for st in idle blocked; do
+  printf '{"_unreachable":"2026-12-10T11:53:00+08:00"}' > "$MEMO"; : > "$RCPT"; cp "$FX/chan.json" "$CHAN"; no_todos
+  export OPSX_TEST_COORD_STATUS="$st"
+  round || fail "[$st] 斷線、探測活著第一輪 rc：$(cat "$FX/out")"
+  round || fail "[$st] 斷線、探測活著第二輪 rc：$(cat "$FX/out")"
+  unset OPSX_TEST_COORD_STATUS
+  assert_eq "$(since)" "2026-12-10T11:53:00+08:00" "[$st] 探測活著、沒有回執不恢復"
+  assert_eq "$(notes '協調者已恢復 ')" 0 "[$st] 沒有恢復通知"
+done
+rm -f "$FX/chan-mode.noreceipt"
+
+# 回執檔裡已經有同一個去重鍵、同一個 gate 以前的回執：這次重送沒有回執照樣判斷線（反例）
+rm -f "$MEMO"; printf 'demo/a/gate/g1\n' > "$RCPT"; touch "$FX/chan-mode.noreceipt"
 run_todos g1
-round || fail "在忙第一輪 rc：$(cat "$FX/out")"
-export OPSX_TEST_COORD_STATUS=working
-round || fail "在忙第二輪 rc：$(cat "$FX/out")"
-unset OPSX_TEST_COORD_STATUS
-assert_eq "$(since)" "" "協調者在忙不判送不到"
+round || fail "舊回執第一輪 rc：$(cat "$FX/out")"
+round || fail "舊回執第二輪 rc：$(cat "$FX/out")"
+[ -n "$(since)" ] || fail "舊的回執不能算這次送到：$(cat "$MEMO")"
 rm -f "$FX/chan-mode.noreceipt"
 
 # ========== 斷三輪只通知一次（正例）：待辦 2 件，代跑題本身不再各發桌面通知 ==========
@@ -186,6 +218,7 @@ for i in 1 2 3; do
 done
 assert_eq "$total $down" "1 1" "三輪恰好一則通知，標題是協調者斷線，有 2 件在等：$(cat "$FX/notes.all")"
 
+
 # ========== 恢復通知一次，之後不再通知（反例）==========
 cp "$FX/chan.json" "$CHAN"
 up=0; down=0; sent=0
@@ -198,6 +231,19 @@ done
 assert_eq "$up $down" "1 0" "恢復恰好一則，沒有斷線通知"
 assert_eq "$sent" 1 "斷線期間沒送到的待辦，恢復那輪經頻道補送一次"
 assert_eq "$(since)" "" "恢復後 memo 不留斷線"
+
+# ========== 斷線通知的件數只算代跑題：判斷題交一次性，重開協調者也不會處理它們 ==========
+rm -f "$MEMO"; cp "$FX/chan-dead.json" "$CHAN"
+run_todos g1
+printf '## j1\ntype: decision\nstatus: open\n問題: 用哪個欄位\n建議: A\n\n## j2\ntype: decision\nstatus: open\n問題: 用哪個格式\n建議: B\n\n' >> "$A/gates.md"
+round || fail "代跑加判斷 rc：$(cat "$FX/out")"
+assert_grep '^notification show 協調者斷線，有 1 件在等 ' "$OPSX_FAKE_LOG"
+# 只有判斷題、協調者不在、沒記斷線：不探測，也就不記斷線
+rm -f "$MEMO"; judge_only; unset OPSX_TEST_COORDINATOR_UP
+round || fail "只有判斷題 rc：$(cat "$FX/out")"
+export OPSX_TEST_COORDINATOR_UP=1
+assert_eq "$(since)" "" "只有判斷題、協調者不在時不探測：$(cat "$LOG")"
+cp "$FX/chan.json" "$CHAN"
 
 # ========== 停線條件（Scenario Outline，正例＋反例）==========
 # judge_todos <件數>：卡 a 沒派出，每件是交協調者判斷的題（不經頻道）

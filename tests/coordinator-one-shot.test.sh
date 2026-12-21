@@ -142,6 +142,35 @@ spec_case '規格 F2-4' '規格目錄|### F2-5 長段的子段' '長長長|子�
 SPEC=docs spec_case 'spec-F9.r12「甲」' '甲內文 E' '欄位內文 A|規格目錄'
 SPEC=docs spec_case 'x.py:1' '規格目錄|docs/spec.md|docs/spec-F9.r12.2026.md' '甲內文 E|## 乙'
 SPEC=docs/none.md spec_case 'x.py:1' '讀不到' '規格目錄'
+# 證據裡很長、沒有冒號的字串：找「檔名:行號」要是線性時間，coordinate 一輪不被一個 gate 卡住
+"$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_ROOT/bin/lib" <<'PY' || fail "LINE_REF 掃 20000 字要在 1 秒內"
+import sys, time
+sys.path.insert(0, sys.argv[1]); import specparts
+t = time.monotonic(); specparts.LINE_REF.findall("x" * 20000); spent = time.monotonic() - t
+assert spent < 1, "花了 %.1f 秒" % spent
+assert specparts.LINE_REF.findall("見 spec-F9.r12 :3-5 與 a/b.md:7，x") == [("spec-F9.r12", "3", "5"), ("a/b.md", "7", "")]
+PY
+# spec: 指到 repo 外（絕對路徑、..、repo 裡指出去的 symlink）不讀，當讀不到（coordinate 在沙盒外讀檔）
+printf '# 外部\n## 甲\n外部內文 Z\n' > "$FX/outside.md"
+ln -sf "$FX/outside.md" "$R/docs/link.md"
+SPEC="$FX/outside.md" spec_case 'outside「甲」' '讀不到' '外部內文 Z|規格目錄'
+SPEC="../$(basename "$FX/outside.md")" spec_case 'outside「甲」' '讀不到' '外部內文 Z|規格目錄'
+SPEC="docs/link.md" spec_case 'link「甲」' '讀不到' '外部內文 Z|規格目錄'
+SPEC="docs/../docs/spec-F9.r12.2026.md" spec_case 'spec-F9「甲」' '讀不到' '甲內文 E'
+rm -f "$R/docs/link.md"
+printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
+
+# ========== 組 prompt 讀檔出錯：記 ??、這輪不起一次性，整輪照常跑完（反例）==========
+gate g2 用哪個欄位 > "$A/gates.md"
+mkdir -p "$R/docs/locked"; chmod 000 "$R/docs/locked"
+printf -- '---\ntype: 功能\nspec: docs/locked\n---\n' > "$A/inbox.md"
+cards '[{"slug":"a","section":"等待中"}]'
+reset_claude
+round || fail "組 prompt 出錯時整輪要照常結束：$(cat "$FX/out")"
+grep -q ' ?? demo/a g2 .*這輪不起一次性' "$LOG" || fail "要記 ?? 說這輪不起一次性：$(cat "$LOG")"
+grep -q '== 結束' "$LOG" || fail "整輪要跑完：$(cat "$LOG")"
+[ ! -f "$C/calls" ] || fail "組 prompt 出錯不能起一次性：$(cat "$C/calls")"
+chmod 755 "$R/docs/locked"; rmdir "$R/docs/locked"
 printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
 
 # ========== 判斷事件不送長駐 session（反例）==========
@@ -182,8 +211,33 @@ while IFS='|' read -r total err st why; do
 done <<'ROWS'
 3000|true|仍 open|一次性出錯
 3000|false|仍 open|沒有作答
-3000|true|已答|一次性出錯
 ROWS
+# 出錯前已答好的題不轉人：交辦 g2、g3，答了 g2 才出錯，只轉 g3（design D20）
+{ gate g2 用哪個欄位; printf '\n'; gate g3 用哪個格式; } > "$A/gates.md"
+cards '[{"slug":"a","section":"等待中"}]'
+reset_claude
+printf '{"type":"result","is_error":true,"num_turns":2,"result":"x","usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":1,"cache_read_input_tokens":1}}\n' > "$C/out"
+printf 'bash "%s/bin/opsx" answer a --gate g2 --by coordinator --repo "%s" -- "協調者判斷：用 A。依據：ponytail——最少的新程式" > "%s/answer.log" 2>&1\n' "$OPSX_ROOT" "$R" "$FX" > "$C/answer"
+round || fail "已答再出錯 rc：$(cat "$FX/out")"
+wait_for "$LOG" '一次性結束' || fail "一次性要結束：$(cat "$LOG")"
+wait_unlocked
+! grep -A2 '^## g2' "$A/gates.md" | grep -q '^by: user' || fail "已答的 g2 不轉人：$(cat "$A/gates.md")"
+grep -A1 '^## g3' "$A/gates.md" | grep -q '^by: user' || fail "沒答的 g3 要轉人：$(cat "$A/gates.md")"
+assert_eq "$(count '轉給你')" 1 "只通知 g3 一則：$(cat "$OPSX_FAKE_LOG")"
+grep -q '^notification show \[demo/a\] gate g3 轉給你：一次性出錯' "$OPSX_FAKE_LOG" || fail "通知標題要是 g3：$(cat "$OPSX_FAKE_LOG")"
+# 一次性卡住：逾時殺掉，照出錯轉人
+export OPSX_ONESHOT_TIMEOUT=2
+gate g2 用哪個欄位 > "$A/gates.md"
+cards '[{"slug":"a","section":"等待中"}]'
+reset_claude; : > "$C/hold"
+round || fail "逾時 rc：$(cat "$FX/out")"
+wait_for "$LOG" '一次性結束' || fail "逾時的一次性要結束：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/oneshot.out")"
+wait_unlocked
+grep -q '^by: user$' "$A/gates.md" || fail "逾時要轉人：$(cat "$A/gates.md")"
+grep -q '轉給你：一次性出錯' "$OPSX_FAKE_LOG" || fail "逾時照出錯通知：$(cat "$OPSX_FAKE_LOG")"
+grep -q '一次性結束：逾時 2 秒' "$LOG" || fail "log 要寫逾時：$(cat "$LOG")"
+rm -f "$C/hold"
+unset OPSX_ONESHOT_TIMEOUT
 # 轉人之後這題不再是 judge 待辦：下一輪不再起一次性
 reset_claude
 round || fail "轉人後 rc：$(cat "$FX/out")"
@@ -194,6 +248,30 @@ result 40000 false 已答
 ! grep -q '^by: user' "$A/gates.md" || fail "答完不加 by: user：$(cat "$A/gates.md")"
 assert_eq "$(count '轉給你')" 0 "答完不通知：$(cat "$OPSX_FAKE_LOG")"
 grep -qF '一次性結束：exit 0，步數 2、input 10000、output 10000、cache 寫入 10000、cache 讀取 10000' "$LOG" || fail "用量要記 log：$(cat "$LOG")"
+
+# ========== 一次性只能答交辦的判斷題（反例）：不能 --grant、不能答 approval、不能答別張卡的題 ==========
+mkcard b
+B="$R/openspec/changes/b"
+printf '## gb\ntype: decision\nstatus: open\n問題: 別張卡的題\n選項: 用 A | 用 B\n' > "$B/gates.md"
+gate g2 用哪個欄位 > "$A/gates.md"
+printf '\n## ap1\ntype: approval\nstatus: open\naction: push\n問題: 要 push\n建議: 准\n' >> "$A/gates.md"
+cards '[{"slug":"a","section":"等待中"}]'
+reset_claude
+cat > "$C/answer" <<EOF
+bash "$OPSX_ROOT/bin/opsx" answer a --gate ap1 --grant repo --repo "$R" -- "准" > "$FX/try-grant.log" 2>&1
+bash "$OPSX_ROOT/bin/opsx" answer a --gate ap1 --repo "$R" -- "准" > "$FX/try-approval.log" 2>&1
+bash "$OPSX_ROOT/bin/opsx" answer b --gate gb --by coordinator --repo "$R" -- "協調者判斷：用 A。依據：ponytail" > "$FX/try-other.log" 2>&1
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g2 --by coordinator --repo "$R" -- "協調者判斷：用 A。依據：ponytail——最少的新程式" > "$FX/try-own.log" 2>&1
+EOF
+round || fail "只答交辦題 rc：$(cat "$FX/out")"
+wait_for "$LOG" '一次性結束' || fail "一次性要結束：$(cat "$LOG")"
+wait_unlocked
+grep -A2 '^## ap1' "$A/gates.md" | grep -q '^status: open' || fail "一次性不能答 approval：$(cat "$A/gates.md") $(cat "$FX/try-grant.log" "$FX/try-approval.log")"
+grep -q '^status: open' "$B/gates.md" || fail "一次性不能答別張卡的題：$(cat "$B/gates.md") $(cat "$FX/try-other.log")"
+[ ! -f "$OPSX_STATE_DIR/grants.toml" ] || ! grep -q push "$OPSX_STATE_DIR/grants.toml" || fail "一次性不能給 repo 授權：$(cat "$OPSX_STATE_DIR/grants.toml")"
+grep -q '一次性' "$FX/try-grant.log" || fail "--grant 被拒要說是一次性：$(cat "$FX/try-grant.log")"
+grep -q '一次性' "$FX/try-other.log" || fail "別張卡被拒要說是一次性：$(cat "$FX/try-other.log")"
+grep -A3 '^## g2' "$A/gates.md" | grep -q '^status: answered' || fail "交辦的 g2 要答得進去：$(cat "$FX/try-own.log")"
 
 ! grep -q Traceback "$OPSX_STATE_DIR/oneshot.out" || fail "子程序不該丟例外：$(cat "$OPSX_STATE_DIR/oneshot.out")"
 

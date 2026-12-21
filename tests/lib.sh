@@ -53,6 +53,20 @@ use_fake_oneshot() {
   export PATH="$FX/oneshotbin:$PATH" OPSX_FAKE_CLAUDE_DIR="$FX/claude-oneshot"
   : > "$OPSX_FAKE_CLAUDE_DIR/hold"
 }
+# 假 sandbox-exec（coordinate 代跑包在它裡面，design D16）：參數記一行到 $FX/sbx.calls、profile 抄到 $FX/sbx.profile，
+# 拿掉 -f <profile> 照跑後面的指令。真的 sandbox-exec 在測試的沙盒裡起不來（巢狀沙盒，exit 71）
+use_fake_sandbox() {
+  mkdir -p "$FX/sbxbin"
+  cat > "$FX/sbxbin/sandbox-exec" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$FX/sbx.calls"
+cp "\$2" "$FX/sbx.profile"
+shift 2
+exec "\$@"
+EOF
+  chmod +x "$FX/sbxbin/sandbox-exec"
+  export OPSX_SANDBOX_EXEC="$FX/sbxbin/sandbox-exec"
+}
 # 假 herdr 的 $OPSX_FAKE_LOG 把參數接成一行，分不出參數邊界。這支放在它前面，另外把每次呼叫的參數用 \x1f 分隔
 # 記進 $OPSX_FAKE_LOG.sep，再交給假 herdr。要比對「argv 逐字相同」的測試在 use_fakes herdr 之後呼叫。
 use_herdr_argv_log() {

@@ -10,12 +10,13 @@ A="$R/openspec/changes/a"
 WT="$(cd "$FX" && pwd -P)/wt-a"; mkdir -p "$WT"
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
-# fake pnpm：記 cwd 與參數；$FX/pnpm-hold 在就等它消失（最多 30 秒）；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束
+# fake pnpm：記 cwd 與參數；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束
 mkdir -p "$FX/pnpmbin"
 cat > "$FX/pnpmbin/pnpm" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s\n' "\$(pwd -P)" "\$*" >> "$FX/pnpm.calls"
 n=0; while [ -f "$FX/pnpm-hold" ] && [ \$n -lt 300 ]; do sleep 0.1; n=\$((n + 1)); done
+echo ended >> "$FX/pnpm.ended"
 [ ! -f "$FX/pnpm-out" ] || cat "$FX/pnpm-out"
 exit "\$(cat "$FX/pnpm-rc")"
 EOF
@@ -24,6 +25,7 @@ export PATH="$FX/pnpmbin:$PATH"
 
 # run_gate <建議>：卡 a 的 run 待辦 g1（needs: run、by: coordinator）
 run_gate() {
+  wait_unlocked
   printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: %s\n' "$1" > "$A/gates.md"
   cards '[{"slug":"a","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","gate_id":"g1","question":"跑測試","recommended":"'"$1"'","options":[],"items":[],"needs":"run","by":"coordinator","waits_on":null,"action":null}}]'
   rm -f "$FX/pnpm.calls" "$FX/pnpm-hold"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
@@ -31,6 +33,13 @@ run_gate() {
 # wait_for <檔> <grep pattern>：最多等 20 秒
 wait_for() { local n=0; until grep -q -- "$2" "$1" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done; grep -q -- "$2" "$1" 2>/dev/null; }
 answer_of() { sed -n 's/^answer: //p' "$A/gates.md"; }
+# 代跑子程序都退出、鎖放掉為止（最多 10 秒）：作答後子程序還要記 log、退出，下一列才不會撞到「還在跑」
+wait_unlocked() {
+  local n=0
+  until "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, glob, sys
+for p in glob.glob(sys.argv[1] + "/*.lock"):
+    fcntl.flock(open(p, "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$OPSX_STATE_DIR/mechrun" 2>/dev/null || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+}
 calls() { if [ -f "$FX/pnpm.calls" ]; then grep -c . "$FX/pnpm.calls"; else echo 0; fi; }
 
 # ========== 指令形狀判定（Scenario Outline，正例＋反例）==========
@@ -62,6 +71,37 @@ pnpm vitest run --project ring3 a.test.ts|不執行
 pnpm vitest run ../other/a.test.ts|不執行
 pnpm vitest|不執行
 ROWS
+
+# ========== 代跑經 sandbox-exec，profile 跟 agent pane 同級（design D16，正例）==========
+run_gate "pnpm vitest run a.test.ts"; rm -f "$FX/sbx.calls" "$FX/sbx.profile"
+round || fail "沙盒 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "沙盒裡跑完要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+grep -q -- '^-f .*\.sb pnpm vitest run a\.test\.ts$' "$FX/sbx.calls" || fail "要經 sandbox-exec -f <profile> 跑：$(cat "$FX/sbx.calls" 2>&1)"
+SD="$(cd "$OPSX_STATE_DIR" && pwd -P)"
+for s in '(deny file-write*)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$HOME/.ssh\")" "(subpath \"$HOME/.aws\")" \
+  "(subpath \"$SD\")" '(deny network*)' '(remote ip "localhost:*")'; do
+  grep -qF -- "$s" "$FX/sbx.profile" || fail "profile 要有 ${s}：$(cat "$FX/sbx.profile")"
+done
+! grep -qF '(remote ip "*:*")' "$FX/sbx.profile" || fail "profile 不能放行對外網路"
+# 找不到 sandbox-exec：不代跑，照不在白名單的代跑題交協調者（反例）
+export OPSX_SANDBOX_EXEC="$FX/no-sandbox-exec"
+run_gate "pnpm vitest run a.test.ts"
+round || fail "沒沙盒 rc：$(cat "$FX/out")"
+! grep -q '代跑 demo/a g1' "$LOG" || fail "沒有 sandbox-exec 不能代跑：$(cat "$LOG")"
+assert_not_grep '是白名單指令，coordinate 代跑' "$LOG"
+grep -q 'gate g1' "$LOG" || fail "沒有 sandbox-exec 時照舊記一行給協調者：$(cat "$LOG")"
+assert_eq "$(calls)" 0 "沒有 sandbox-exec 時 fake pnpm 不能被叫"
+export OPSX_SANDBOX_EXEC="$FX/sbxbin/sandbox-exec"
+
+# ========== 卡的 worktree 不在：不代跑，照不在白名單的代跑題交協調者（design D19，反例）==========
+printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$FX/no-such-wt" > "$DISP"
+run_gate "pnpm vitest run a.test.ts"
+round || fail "沒 worktree rc：$(cat "$FX/out")"
+! grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "worktree 不在不能代跑：$(cat "$LOG")"
+assert_not_grep '是白名單指令，coordinate 代跑' "$LOG"
+grep -q 'gate g1' "$LOG" || fail "worktree 不在要照舊記一行給協調者：$(cat "$LOG")"
+assert_eq "$(calls)" 0 "worktree 不在時 fake pnpm 不能被叫"
+printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
 # ========== 一輪不等測試跑完（正例）==========
 run_gate "pnpm vitest run a.test.ts"
@@ -105,6 +145,38 @@ bash "$OPSX_ROOT/bin/opsx" answer a --gate g1 --repo "$R" -- 使用者自己答 
 rm -f "$FX/pnpm-hold"
 wait_for "$LOG" 'g1.*已答，不覆寫' || fail "log 要記已答，不覆寫：$(cat "$LOG")"
 assert_eq "$(answer_of)" "使用者自己答" "g1 的答案還是使用者的"
+
+# ========== 代跑卡住：逾時殺掉整組 process、照實作答（反例）==========
+export OPSX_MECHRUN_TIMEOUT=2
+run_gate "pnpm vitest run a.test.ts"
+: > "$FX/pnpm-hold"
+round || fail "逾時 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "逾時要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → 逾時 2 秒"*) ;; *) fail "逾時的答案要寫逾時幾秒：$(answer_of)" ;; esac
+rm -f "$FX/pnpm.ended" "$FX/pnpm-hold"
+sleep 1
+[ ! -f "$FX/pnpm.ended" ] || fail "逾時要殺掉 pnpm，放行後它不該還在跑完"
+unset OPSX_MECHRUN_TIMEOUT
+
+# ========== 代跑完答不進去：通知一次，同一條指令不再代跑（反例）==========
+export OPSX_TEST_REAL="vitest-queue" OPSX_TEST_FAIL_answer="gates.md 寫不進去"
+run_gate "pnpm vitest run a.test.ts"
+round || fail "答不進去 rc：$(cat "$FX/out")"
+wait_for "$LOG" '代跑完答不進去' || fail "log 要記答不進去：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+wait_for "$OPSX_FAKE_LOG" '^notification show .*g1.*答不進去' || fail "答不進去要通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show .*g1')" 1 "答不進去只通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "答不進去第二輪 rc：$(cat "$FX/out")"
+grep -q '代跑 demo/a g1 上次跑完答不進去，不重跑' "$LOG" || fail "第二輪要說不重跑：$(cat "$LOG")"
+sleep 1
+assert_eq "$(calls)" 1 "答不進去後不再叫 pnpm"
+assert_eq "$(count '^notification show .*g1')" 0 "第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+# 建議換了一條指令就照常代跑
+run_gate "pnpm vitest run b.test.ts"
+round || fail "換指令 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "換了指令要照常代跑：$(cat "$LOG")"
+wait_for "$LOG" '代跑完答不進去' || fail "換指令後的子程序要跑完：$(cat "$LOG")"
+export OPSX_TEST_REAL="answer vitest-queue"; unset OPSX_TEST_FAIL_answer
+rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
 # ========== 頻道死掉一輪內答完（正例）／改回桌面通知要紅（反例）==========
 export OPSX_TEST_COORDINATOR_UP=1

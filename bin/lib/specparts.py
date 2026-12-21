@@ -12,7 +12,8 @@ MAX_CHARS = 8000
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 NUMBER = re.compile(r"^([A-Za-z]+\d[\w.-]*)\s+(.+)$")
-LINE_REF = re.compile(r"([\w./-]+?)\s?:(\d+)(?:-(\d+))?")
+# 只從檔名字元串的開頭試：從每個字元起試一次，遇到很長又沒有冒號的字串會是平方時間
+LINE_REF = re.compile(r"(?<![\w./-])([\w./-]+)\s?:(\d+)(?:-(\d+))?")
 
 
 @dataclass(frozen=True)
@@ -64,11 +65,19 @@ def named(gate_text, path, secs):
     return [s for s in hit if not any(s.inside(o) for o in hit)]
 
 
+def in_repo(top, rel):
+    """coordinate 在沙盒外讀檔，spec: 只收 repo 底下的相對路徑：絕對路徑、..、指到 repo 外的 symlink 都不收。"""
+    if not rel or rel.startswith(("/", "~")) or ".." in rel.split("/"):
+        return False
+    root = os.path.realpath(top)
+    return os.path.commonpath([root, os.path.realpath(os.path.join(top, rel))]) == root
+
+
 def spec_files(top, spec):
-    """spec: 的值是逗號分隔的檔案或目錄。回 [(相對路徑, 是不是從目錄展開的)]。"""
+    """spec: 的值是逗號分隔的檔案或目錄。回 [(相對路徑, 是不是從目錄展開的)]；repo 外的值不展開，for_gate 當讀不到。"""
     out = []
     for rel in (p.strip() for p in spec.split(",")):
-        if os.path.isdir(os.path.join(top, rel)):
+        if in_repo(top, rel) and os.path.isdir(os.path.join(top, rel)):
             out += [(os.path.join(rel, n), True) for n in sorted(os.listdir(os.path.join(top, rel))) if n.endswith(".md")]
         elif rel:
             out.append((rel, False))
@@ -85,6 +94,9 @@ def for_gate(top, spec, gate_text):
     fallback = []
     for rel, from_dir in spec_files(top, spec):
         path = os.path.join(top, rel)
+        if not in_repo(top, rel):
+            texts.append("規格 %s 讀不到：不在 repo 底下" % rel)
+            continue
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.read().splitlines()
