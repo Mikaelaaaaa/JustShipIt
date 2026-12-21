@@ -1291,11 +1291,11 @@ def interpreter_texts(command: str) -> list[tuple[str, str]]:
     return texts + interpreter_heredocs(command)
 
 
-def run_command_index(words: list[str]) -> int:
-    """跳過 RUN_WRAPPERS 包裝指令與它們的選項、值後，被跑的那個字的位置。
+def run_command_index(words: list[str], wrappers: frozenset[str] = RUN_WRAPPERS) -> int:
+    """跳過 wrappers 包裝指令與它們的選項、值後，被跑的那個字的位置。
     兩個字元的短選項（-u root）下一個字當它的值，除非那個字就是 shell。"""
     i = 0
-    while i < len(words) and words[i].rsplit("/", 1)[-1] in RUN_WRAPPERS:
+    while i < len(words) and words[i].rsplit("/", 1)[-1] in wrappers:
         i += 1
         while i < len(words) and (words[i].startswith("-") or WRAPPER_VALUE.fullmatch(words[i]) or ASSIGNMENT.match(words[i])):
             short = len(words[i]) == 2 and words[i].startswith("-") and words[i] != "--"
@@ -1310,6 +1310,8 @@ GIT_FLAGS = ("--version", "--help", "--exec-path", "--html-path", "--man-path", 
              "--bare", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "--no-advice",
              "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs")
 GIT_SHORT_FLAG = re.compile(r"-[A-Za-z]")
+# xargs 也把後面的字當指令跑。只在這裡算包裝指令：grant gate 的 RUNNERS 對 xargs 要看後面每個字，不能跳過
+GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs"}
 
 
 def unknown_global_option(options: list[str]) -> str:
@@ -1350,7 +1352,7 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
                 rows.append(("unreadable", sub))
             rows.append(("call", sub, " ".join(rest)))
             unknown = unknown_global_option(words[i + 1:len(words) - len(rest) - (1 if sub else 0)])
-            if unknown and (i == run_command_index(words) or {sub, *rest} & {"push", "commit", "add"}):
+            if unknown and (i == run_command_index(words, GIT_RUN_WRAPPERS) or {sub, *rest} & {"push", "commit", "add"}):
                 rows.append(("gopts", unknown))
     return rows
 

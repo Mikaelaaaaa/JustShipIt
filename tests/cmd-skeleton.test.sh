@@ -168,6 +168,17 @@ for row in "git commit -m 'a|b' a.txt|git commit -m '' a.txt" "git commit -m x '
   assert_eq "$(skel "${row%|*}")" "${row##*|}" "骨架：${row%|*}"
 done
 
+# --- 整個字只由空引號組成時留一個空引號 token，緊貼字元的空引號照舊去掉 ---
+# 驗收：openspec/changes/skeleton-empty-quoted-value/specs/skeleton-empty-quoted-word/spec.md
+for row in 'git -C "" --shallow-file x push origin HEAD:main|git -C "" --shallow-file x push origin HEAD:main' \
+  "git -C '' -C . push origin HEAD:main|git -C '' -C . push origin HEAD:main" "echo '' x|echo '' x" \
+  "git -C ''\"\" push|git -C '' push" "git -C \"\"'' push|git -C \"\" push" 'git -C $"" push|git -C "" push' \
+  "git -C ''|git -C ''" "cd '';git push|cd '';git push" \
+  "g''it commit -m x|git commit -m x" 'echo a""b|echo ab' 'git -C"" push origin feat|git -C push origin feat' \
+  "git commi''t -m x|git commit -m x" "echo ''x|echo x"; do
+  assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字：${row%|*}"
+done
+
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
 # 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
 # 印「子命令 目錄」：只印目錄的話，算不出（空目錄）跟整段消失分不出來
