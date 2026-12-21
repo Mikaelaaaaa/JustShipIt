@@ -218,15 +218,12 @@ if echo "$SKELETON" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}" \
 fi
 
 # ── Global options git's manual does not list ──
-# Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too. git counts when
-# it is the command word, or when push, commit or add follows; in grep -rn git --include=*.sh it is only an argument.
-GIT_RUN="git([[:space:]]+(${GIT_GOPT}))+"
-GIT_FIRST="${GIT_CMD_POS}((env|${GIT_WRAP_WORD})[[:space:]]+(-[^[:space:]]+[[:space:]]+)*|${GIT_NV})*(\\\\|[^[:space:];&|()\`\$]*/)?"
-GIT_OPTIONS=$(grep -oE "${GIT_FIRST}${GIT_RUN}|${GIT_AT}${GIT_RUN}[[:space:]]([^;&|]*[[:space:]])?(push|commit|add)${GIT_SUB_END}" <<< "$SHELL_ONLY" \
-  | grep -oE "${GIT_AT}${GIT_RUN}" || true)
+# Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too. Wrapper commands
+# and their options cannot all be listed, so every git in a segment counts wherever it stands, even as an argument.
+GIT_OPTIONS=$(grep -oE "${GIT_AT}git([[:space:]]+(${GIT_GOPT}))+" <<< "$SHELL_ONLY" || true)
 while IFS= read -r run; do
   [[ -z "$run" || "$run" =~ ^${GIT_WORD}([[:space:]]+(${GIT_KNOWN_OPT}))+$ ]] \
-    || deny "git: a global option before the subcommand is not one git's manual lists, so the checks cannot tell which word is the subcommand: ${run# }. Remove that option."
+    || deny "git: a global option before the subcommand is not one git's manual lists, so the checks cannot tell which word is the subcommand: ${run# }. Remove that option. If git is only a search word here, move the options before it."
 done <<< "$GIT_OPTIONS"
 
 # A single & runs what is before it at the same time as the rest, so the branch and the index the checks read can change

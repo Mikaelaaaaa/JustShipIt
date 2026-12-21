@@ -28,11 +28,8 @@ GIT_CFG_NAME='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+
 GIT_CFG_VAR="${GIT_CFG_NAME}\+?="
 # export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔或行尾，GIT_CONFIG_COUNTER 不算
 GIT_CFG_ARG="${GIT_CFG_NAME}([=+[:space:];&|)]|\$)"
-GIT_NV='[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:];&|]*[[:space:]]+'
 # 命令字前的前綴跟 bin/lib/cmdsegments.py 的 strip_prefixes 一致：那邊略過而這裡不認得的前綴，會讓設定注入漏掉
 GIT_CMD_POS="(^|[;&|({])[[:space:]]*((then|do|else|elif|if|while|until|noglob|nocorrect|-|!)[[:space:]]+|time([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|command([[:space:]]+-p+)*([[:space:]]+--)?[[:space:]]+|builtin([[:space:]]+--)?[[:space:]]+)*"
-# 包裝指令跑後面的整條指令；security-guard.sh 的 GIT_FIRST 用來找陌生的全域選項
-GIT_WRAP_WORD='(sudo|nohup|exec|nice)'
 # 包裝指令有幾種、選項帶不帶值、前綴怎麼排都列不完，所以不看 git 前面是什麼，只看賦值本身。
 # 把 GIT_CONFIG_COUNT=1 當一般參數寫在 git 前面的指令也會被擋，那種寫法換個段就過
 GIT_INJECT_ENV="(^|[[:space:];&|({])${GIT_CFG_VAR}[^;&|]*${GIT_CMD}"
