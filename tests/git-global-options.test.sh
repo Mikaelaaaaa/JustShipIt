@@ -52,6 +52,13 @@ for row in 'git -C "$WT" commit -m x|git -C "" commit' 'git -C `pwd` commit -m x
   out="$(sdc "${row%|*}")"; assert_eq "$(decision "$out")" deny "guard 讀不出 -C 目標要擋（${row%|*}）: $(reason "$out")"
   reason "$out" | grep -qF -- "${row##*|}" || fail "deny 要點名那一段 ${row##*|}: $(reason "$out")"
 done
+# 空引號的 -C 值不讓子命令錯位：push 照讀不出 -C 目標擋下；不是 push／commit 的子命令照舊放行
+# 驗收：openspec/changes/skeleton-empty-quoted-value/specs/skeleton-empty-quoted-word/spec.md
+for c in 'git -C "" --shallow-file x push origin HEAD:main' "git -C '' -C . push origin HEAD:main" \
+  'git -C $"" push origin HEAD:main' "git -C ''\"\" push origin HEAD:main"; do
+  out="$(sdc "$c")"; assert_eq "$(decision "$out")" deny "空引號的 -C 值要擋（${c}）: $(reason "$out")"
+done
+out="$(sdc "git -C '' status")"; assert_eq "$(decision "$out")" allow "不是 push／commit 的子命令不因空引號被擋: $(reason "$out")"
 # cwd 的暫存不算目標 repo 的
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt
 out="$(sdc "git -C $CLEANR commit -m x")"; assert_eq "$(decision "$out")" allow "cwd 的暫存不算 -C 目標的: $(reason "$out")"

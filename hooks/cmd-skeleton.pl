@@ -2,6 +2,7 @@
 # 讀 stdin 的 Bash 指令，印出「真的會執行的部分」（指令骨架）。hooks/_lib.sh 的 cmd_skeleton 呼叫它。
 #   單、雙引號字串換成空字串，但不含空白也不含 | & ; < > ( ) 的（"main"、'--force'）去掉引號保留內容，
 #   因為那是被引號包住的參數，不是一段文字；含這些字元的值去掉引號就會被後面的 hook 當成運算子或重導向；
+#   整個字只由空引號組成時（-C ''）留一個 '' 或 ""，不讓字消失；
 #   heredoc 本體移除，但餵給直譯器（bash、sh、psql、ssh 等）的本體會被執行，整段保留；沒加引號的 delimiter 其本體內的 $(…) 也會執行，一併保留；
 #   例外（字串裡的內容真的會執行，遞迴處理）：bash|sh|zsh|dash|ksh（可帶任意旗標）-c [旗標] <字串>、eval [--] <字串>、env -S <字串>、雙引號內的 $(…) 與反引號；
 #   這三種命令後面的字串不加引號、空白用反斜線跳脫（bash -c git\ push）時也一樣；
@@ -306,6 +307,18 @@ sub skeleton {
     my ($dq_open, $esc_end, $mask) = (0, -1, code_mask($s));
     my $lit_end = -1;    # 最後一個引號或跳脫片段在 $out 裡的結尾
     my $word_end = 0;    # 會執行的字串位置上，已經看過有沒有跳脫空白的字到哪裡結束；同一個字只看一次
+    # 整個字只由空引號組成（''、""、''""）時 shell 仍給程式一個空字；去掉它，後面每個字都錯位（git -C '' 吃掉子命令），
+    # 所以印一個空引號 token，引號種類取第一段。緊貼別的字元時（g''it、a""b、-C""）回 0，照舊去掉。
+    # $next 是結尾引號之後的位置；後面還接著字元時先記下第一段的引號，等最後一段再印
+    my ($empty_q, $empty_at) = ('', -1);
+    my $empty_word = sub {
+        my ($q, $next) = @_;
+        return 0 if $out ne '' && substr($out, -1) !~ /[\s;&|()<>]/;
+        $q = $empty_q if $empty_at == length $out;
+        if ($next < $n && substr($s, $next, 1) !~ /[\s;&|()<>]/) { ($empty_q, $empty_at) = ($q, length $out); return 1 }
+        $out .= $q x 2;
+        return 1;
+    };
     while ($i < $n) {
         my $c = substr $s, $i, 1;
         if ($SHELL_ONLY && $c ne "\n" && substr($mask, $i, 1) eq 'c') { $i++; next }
@@ -377,6 +390,7 @@ sub skeleton {
                     else { $out .= $SQ . literal($body) . $SQ }
                 }
                 elsif (runs_string($out)) { (my $text, $i) = run_text($out, $body, $s, $i, $mask, $depth); $out .= $text }
+                elsif ($body eq '' && $empty_word->($SQ, $i)) { }
                 elsif ($body =~ /^\S*$/ && $body !~ $OPERATOR) { $out .= literal($body =~ s{\\}{\\\\}gr) }    # 單引號裡的反斜線是字面字元，去掉引號後要寫成 \\
                 else { $out .= "''" }
                 $lit_end = length $out;
@@ -396,6 +410,8 @@ sub skeleton {
                     (my $plain = $body) =~ s/\\(["\\\$`])/$1/g;
                     (my $text, $i) = run_text($out, $plain, $s, $i, $mask, $depth);
                     $out .= $text;
+                } elsif ($body eq '' && $empty_word->('"', $i)) {
+                    $lit_end = length $out;
                 } elsif ($body =~ /^[^\s\\\$`]*$/ && $body !~ $OPERATOR) {
                     $out .= literal($body);
                     $lit_end = length $out;
