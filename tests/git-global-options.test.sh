@@ -226,17 +226,19 @@ for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x
   'git --no-pager log && git --made-up x push origin feat' '(git --made-up x push origin feat)' 'git --made-up x p' 'A=1 git --made-up x p' \
   'sudo -n git --made-up x p' '/usr/bin/git --made-up x p' 'if true; then git --made-up x p; fi' 'timeout 9 git --made-up x push origin feat' \
   'nohup git --made-up x p' 'nice git --made-up x p' 'nice -n 5 git --made-up x p' 'sudo -u root git --made-up x p' \
-  'timeout 9 git --made-up x p' 'stdbuf -o0 git --made-up x p' 'sudo -n -u root nice -n 5 git --made-up x p' 'xargs -n 1 git --made-up x p'; do
+  'timeout 9 git --made-up x p' 'stdbuf -o0 git --made-up x p' 'sudo -n -u root nice -n 5 git --made-up x p' 'xargs -n 1 git --made-up x p' \
+  'nice -n 5 /usr/bin/git --made-up x p' 'echo a | xargs -n 1 /usr/bin/git --made-up x p' '"git" --made-up x p' '\git --made-up x p' \
+  $'nice -n 5 git \\\n --made-up x p'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "不認得的全域長選項要擋（${c}）"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done
 # 驗收：openspec/changes/guard-wrapper-valued-options/specs/git-global-options/spec.md「git 當搜尋字時理由提示改寫」
-for c in 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev'; do
+for c in 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev' 'grep -rn "git" --include=*.sh hooks'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "git 後面接陌生長選項，不論位置都擋（${c}）"
 done
 out="$(in_repo "$FEATR" 'grep -rn git --include=*.sh hooks')"
 reason "$out" | grep -qF -- '--include' || fail "理由要點名 --include: $(reason "$out")"
-reason "$out" | grep -qF 'move' || fail "理由要提示把選項移到 git 前面: $(reason "$out")"
+reason "$out" | grep -qF 'move the options before it' || fail "理由要提示把選項移到 git 前面: $(reason "$out")"
 # 同一份 spec「git 手冊列出的全域長選項照常放行」
 for c in 'git --no-pager push origin feat' "git --git-dir=$FEATR/.git --work-tree $FEATR push origin feat" \
   'git --literal-pathspecs --no-optional-locks commit -m "fix: x"' 'git --namespace ns push origin feat' 'git --version' 'git --exec-path' \

@@ -16,8 +16,6 @@ GIT_PUSH="${GIT_PRE}push"
 # git 這個字可以從哪裡開始：行首，或括號、|、&、反引號這類不會是字的一部分的字元之後；反斜線與路徑寫成的 git 也算命令字
 GIT_AT='(^|[^[:alnum:]_./-])(\\|[^[:space:];&|()`$]*/)?'
 GIT_WORD="${GIT_AT}git"
-# 子命令到此為止：空白、指令分隔、括號、重導向或行尾
-GIT_SUB_END='([[:space:];&|()`<>]|$)'
 # 單獨一個 git 字：後面接空白、指令分隔或行尾，/tmp/gitcfg 不算
 GIT_CMD="${GIT_WORD}([[:space:];&|)]|\$)"
 # 設定鍵不分大小寫；include.path 與 includeIf.<條件>.path 讀進的設定檔裡可以有別名。鍵以引號、$、` 或反斜線開頭時骨架讀不出鍵，也算
