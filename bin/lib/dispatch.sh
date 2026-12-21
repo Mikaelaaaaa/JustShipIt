@@ -14,12 +14,13 @@ source "$OPSX_ROOT/bin/lib/agents-md.sh"
 source "$OPSX_ROOT/bin/lib/launch.sh"
 
 opsx_dispatch() {
-  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue=""
+  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue="" merge_sha=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --feature) feature="$2"; shift 2 ;;
       --queue) queue=1; shift ;;
       --only) only="$2"; shift 2 ;;
+      --merge) merge_sha="$2"; shift 2 ;;   # 只給 opsx merge 用：第一句改成執行這個 sha 的合併
       --note) has_note=1; note="$(note_oneline "$2")"; shift 2 ;;
       --agent) agent="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
@@ -120,6 +121,10 @@ PY
   fi
   local d="$top/openspec/changes/$card"
   [ -d "$d" ] || die "dispatch: 沒有這張卡：$d"
+  # 等使用者審的卡沒有事可派，送 babysit 會動到還沒審的 MR
+  if [ -z "$feature" ] && [ "$(stage_name "$top" "$card")" = wait ]; then
+    die "dispatch: $card 的 MR 在等使用者審，不派；審完跑 opsx approve $card --sha <審的版本>"
+  fi
   if [ -z "$feature" ]; then
     # 人停掉的 session 成員卡：session 還活著就交回 session（grill D1），它的 branch 可能正被 session 的 worktree checkout，單卡派會被 git 拒絕
     local session; session="$(OPSX_REPO="$repo" OPSX_SLUG="$slug" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
@@ -191,7 +196,7 @@ PY
   if [ ! -d "$wt" ]; then
     fresh=1
     ensure_dir "$top/.claude/worktrees"
-    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去，到一般 terminal 跑 opsx dispatch ${slug}"
+    local wt_fail="dispatch: git worktree add 失敗（${wt}，上面是 git 的原因）。在 Claude 沙盒裡 .git/worktrees 寫不進去：先單獨下 opsx dispatch ${slug} --queue（前面不接 cd … && 或 pipe，協調者 session 的沙盒排除才對得上），仍失敗再到一般 terminal 跑 opsx dispatch ${slug}"
     if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"; then git -C "$top" worktree add -q "$wt" "$branch" || die "$wt_fail"
     else
       # 主 checkout 可能不在 main、或還沒 pull 剛合併的依賴：有 remote 的 main 就從 fetch 後的它開。
@@ -241,13 +246,16 @@ PY
   written="$(OPSX_REPO="$repo" OPSX_FEATURE="$feature" OPSX_PLAN="$plan" OPSX_WS="$ws" OPSX_WSID="$ws_id" OPSX_TAB="$tab" OPSX_PANE="$pane" OPSX_AGENT="$agent" OPSX_MODEL="$model" OPSX_MODE="$mode" OPSX_WT="$wt" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" \
   "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import chain, jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import account, chain, jsonfile
 e = os.environ
 written = []
 def put(d):
     repo, feature = e["OPSX_REPO"], e["OPSX_FEATURE"]
     pane_part = {"workspace": e["OPSX_WS"], "workspace_id": e["OPSX_WSID"], "tab": e["OPSX_TAB"], "pane": e["OPSX_PANE"], "agent": e["OPSX_AGENT"],
                  "model": e["OPSX_MODEL"], "mode": e["OPSX_MODE"], "worktree": e["OPSX_WT"], "started_at": e["OPSX_AT"], "drive_pid": None}
+    # relaunch 憑這個欄位判斷能不能 --resume；讀不到就不寫，relaunch 當成判斷不出、開新 session
+    if e["OPSX_AGENT"] == "claude" and account.current():
+        pane_part["account"] = account.current()
     rows = [line.split("\t") for line in e["OPSX_PLAN"].splitlines()]
     if feature:
         # 從判斷人停到這裡，dispatch 開 worktree、等 agent 起來，人可能又在板上停了一張：寫入前再查一次
@@ -285,14 +293,15 @@ PY
   # 第一句：照狀態
   local first; first="$(stage_name "$top" "$card")"
   st_sendable_stage "$top" "$card" "$first" || first=explore
+  first="$first $card"; [ -z "$merge_sha" ] || first="babysit merge $merge_sha"
   # 指示要在 agent 讀到第一句前就在卡上；放在前面每一步之後，失敗的派工不會留下指示，重跑也不會寫兩條
   if [ -n "$note" ]; then note_append "$d" "$note" || die "dispatch: 寫不進 $d/inbox.md 的派工指示，第一句沒送"; fi
-  runtime_prompt "$me_key" "/opsx-workflow:$first $card" nowait >/dev/null
+  runtime_prompt "$me_key" "/opsx-workflow:$first" nowait >/dev/null
   [ -n "$feature" ] && via="（session ${feature}）"
   for c in $written; do
-    log_row "$top/openspec/changes/$c" 你 已指派 "指派給 ${agent}${via}，第一句 /opsx-workflow:${first} ${card}" "${agent} · ${mode} · ${model}"
+    log_row "$top/openspec/changes/$c" 你 已指派 "指派給 ${agent}${via}，第一句 /opsx-workflow:${first}" "${agent} · ${mode} · ${model}"
   done
-  say "dispatch: $repo/$slug → $agent $model · $mode · kind $kind · $ws $pane · 第一句 /opsx-workflow:$first $card"
+  say "dispatch: $repo/$slug → $agent $model · $mode · kind $kind · $ws $pane · 第一句 /opsx-workflow:$first"
 
   if [ -n "$feature" ]; then
     # drive 對 herdr agent 名 = 卡名送話；session 代管多張卡，跟 fan-out 的代管卡一樣不起 drive
@@ -401,20 +410,21 @@ try:
     limit = coordinate.read_max_working(os.path.join(state, "max-working"))
 except coordinate.CoordinateError as e:
     unknown("dispatch: 不數名額：%s" % e)
-n = len(coordinate.live_panes(entries, agents, set()))
-# 讓出名額要看 collect 的分區與 hold；沒讓出時都數不到上限就不必跑 collect
+n = len(coordinate.live_panes(entries, agents, set(), set()))
+# 讓出名額要看 collect 的分區、hold 與孤兒；沒讓出時都數不到上限就不必跑 collect
 if n >= limit:
     c = subprocess.run(["opsx", "collect"], capture_output=True, text=True)
     why = "rc %d：%s" % (c.returncode, c.stderr.strip()[:200]) if c.returncode != 0 else None
     if why is None:
         try:
-            released = coordinate.released_keys(json.loads(c.stdout)["cards"])
+            data = json.loads(c.stdout)
+            released, finished = coordinate.released_keys(data["cards"]), coordinate.finished_panes(data["orphans"])
         except (json.JSONDecodeError, KeyError, TypeError) as e:
             why = "輸出讀不懂：%s" % e
     if why is None:
-        n = len(coordinate.live_panes(entries, agents, released))
+        n = len(coordinate.live_panes(entries, agents, released, finished))
     else:
-        # 分不出哪些卡在等外部：上面已用不扣讓出的數法數過，寧可少派
+        # 分不出哪些卡在等外部、哪些卡已結束：上面已用不扣讓出的數法數過，寧可少派
         print("dispatch: collect 失敗（%s），活著的 pane 全算、不扣讓出" % why, file=sys.stderr)
 if n >= limit and queue:
     queue_up("dispatch: 已有 %d/%d 個 pane" % (n, limit))

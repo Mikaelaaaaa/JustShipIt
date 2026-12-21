@@ -84,6 +84,8 @@ init_global() {
 # push = true
 # mr = true
 # migrate = false
+# MCP 工具每支一個鍵，寫完整工具名、不寫整台 server；只進 autopilot claude pane 的 allow：
+# mcp__claude_ai_Claude_Docs__read = true
 '
   write_if_missing "$state/workspaces.toml" '# repo ↔ herdr workspace。opsx init 在 repo 裡跑時問一次；指派時也會自動記。
 [repos]
@@ -282,8 +284,11 @@ install_launch_jobs() { # <state> <bindir>
   done
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.sync sync 每日同步 "每天 09:00" \
     '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>' ''
+  # coordinate 派工時記、relaunch 時比的帳號，要跟 pane 裡的 claude 讀同一份設定檔（account.py 照 CLAUDE_CONFIG_DIR 找）
+  local env='<key>HERDR_ENV</key><string>1</string>'
+  [ -z "${CLAUDE_CONFIG_DIR:-}" ] || env="$env<key>CLAUDE_CONFIG_DIR</key><string>$CLAUDE_CONFIG_DIR</string>"
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.coordinate coordinate coordinate "每 5 分鐘" \
-    '<key>StartInterval</key><integer>300</integer>' '<key>HERDR_ENV</key><string>1</string>'
+    '<key>StartInterval</key><integer>300</integer>' "$env"
 }
 
 install_launch_job() { # <launchctl> <state> <bindir> <PATH> <label> <opsx 子命令> <名稱> <時間說明> <排程 plist 片段> <額外環境變數 plist 片段>

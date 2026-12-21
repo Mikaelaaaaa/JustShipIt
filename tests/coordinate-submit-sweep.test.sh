@@ -97,8 +97,10 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(enters)" 0 "pane 上有卡在 working 就不補：$(cat "$OPSX_FAKE_LOG")"
 
 # --- 用量上限暫停時不補（反例） ---
-card idle "$LP"; export OPSX_TEST_AGENT_READ="$(screen ours '❯ 跑完了')"
-printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s"}}' "$(ahead -10)" "$(ahead 60)" > "$MEMO"
+# 輸入框上方多一行上限訊息，框裡仍是 last_prompt
+rm -f "$MEMO"; card idle "$LP"
+awk '/copied 49 chars/ { print "Usage limit reached · limit resets 7pm" } { print }' "$(screen ours '❯ 跑完了')" > "$FX/limit-ours"
+export OPSX_TEST_AGENT_READ="$FX/limit-ours"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^pane send-keys')" 0 "暫停時不補 Enter：$(cat "$OPSX_FAKE_LOG")"
 

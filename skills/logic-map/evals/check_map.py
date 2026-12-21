@@ -5,7 +5,7 @@ Usage: python3 -I check_map.py <repo> <head> <logic-map.md>
 Exits 1 and prints one line per problem on stderr when a position line does not
 exist at <head>, a position line in code is not a judgment line (a Markdown
 file under skills/ is prose an agent executes, so only its line's existence is
-checked), a feature has no D node, a feature's text flowchart
+checked), a feature (a `# Fnn｜` section) has no D node, a feature's text flowchart
 and condition table do not name the same D nodes, a feature has no Mermaid
 flowchart inside <details>, or its Mermaid flowchart names different D nodes than the text one.
 Exits 2 on bad arguments. Whether a condition is faithful is left to the grader.
@@ -34,7 +34,7 @@ TABLE_NODE = re.compile(r"(D\d+)(?![\d.])")
 POSITION = re.compile(r"([\w./-]+)?:(\d+)")
 MERMAID_BLOCK = re.compile(r"^[ \t]*(```|~~~)[ \t]*mermaid[ \t]*\n(.*?)^[ \t]*\1", re.M | re.S)
 DETAILS = re.compile(r"<details>(.*?)</details>", re.S)
-FEATURE = re.compile(r"^## 功能", re.M)
+FEATURE = re.compile(r"^# (F\d+)｜", re.M)
 SUBSECTION = re.compile(r"^### (.+)$", re.M)
 
 
@@ -150,15 +150,13 @@ def check_feature(src, label, feature):
 
 def check(repo, head, text):
     problems = []
-    starts = [m.start() for m in FEATURE.finditer(text)]
-    if not starts:
-        return problems + ["沒有任何 ## 功能 段"]
+    heads = list(FEATURE.finditer(text))
+    if not heads:
+        return problems + ["沒有任何 # Fnn｜ 段"]
     src = Source(repo, head)
-    for i, start in enumerate(starts):
-        end = starts[i + 1] if i + 1 < len(starts) else len(text)
-        feature = text[start:end]
-        label = feature.splitlines()[0].lstrip("# ").split("：")[0]
-        problems += check_feature(src, label, feature)
+    for i, m in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        problems += check_feature(src, m.group(1), text[m.start():end])
     return problems
 
 

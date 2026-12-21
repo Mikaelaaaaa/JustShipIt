@@ -56,6 +56,7 @@
 | `references/writing-the-reply.md` | pstack `skills/poteto-mode/SKILL.md` §Writing the reply | 0.15.34 | 原樣；PR 連結句加 GitLab 格式；末尾加 ponytail 的「跳過 / 沒查 / 風險」一句（← ponytail `.agents/rules/ponytail.md` @ 96608e0） |
 | `references/comments.md` | pstack `skills/poteto-mode/SKILL.md` §Comments | 0.15.34 | 原樣；加 ponytail 的 `shortcut:` 格式一段（← ponytail `.agents/rules/ponytail.md` @ 96608e0） |
 | `references/bugbot-triage.md` | pstack `skills/poteto-mode/references/bugbot-triage.md` | 0.15.34 | 開頭 `../playbooks/babysit.md` → `../skills/babysit/SKILL.md` |
+| `references/principles/ponytail.md` | ponytail `.agents/rules/ponytail.md` | v5.3.3 @ 96608e0 | 原樣（30 行）；各站照 `references/principles/INDEX.md` 固定讀的清單讀它，不靠 `~/.claude/CLAUDE.md` 有沒有載入 |
 | `skills/review/references/ponytail-review.md` | ponytail `skills/ponytail-review/SKILL.md` | v5.3.3 @ 96608e0 | 去 frontmatter，原樣（review 的 SKILL.md 讀它時 scope 改 `git diff main...HEAD`，見要求檔 §8.4.2） |
 | `skills/audit/SKILL.md` | ponytail `skills/ponytail-audit/SKILL.md` | v5.3.3 @ 96608e0 | 改名 audit；§4 Output 改寫：每條 finding 一個 `openspec new change`、inbox.md 寫 type/source/severity/四部分、建殼前去重、Verdict / Lean / Not checked 只回 chat（要求檔 §8.4.3）；description 加「接手 repo」觸發句 |
 | `herdr-board/sync/debt.sh` | ponytail `skills/ponytail-debt/SKILL.md` | v5.3.3 @ 96608e0 | grep 指令與 `<ceiling>, <trigger>` 解析變 shell script，掃 `~/code/*/` 有 openspec/ 的 repo，每筆印一行 JSON（repo/file/line/comment/hash/limit/trigger/no_trigger），hash = sha1(註解)[:8]，略過 `.claude/worktrees/`；不寫 PONYTAIL-DEBT.md（要求檔 §8.4.4）。執行位元要自己 `chmod +x` |

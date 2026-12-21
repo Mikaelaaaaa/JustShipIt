@@ -674,13 +674,15 @@ assert_eq "$(pl StartInterval)" 300
 assert_eq "$(pl EnvironmentVariables.HERDR_ENV)" 1
 assert_eq "$(pl EnvironmentVariables.OPSX_STATE_DIR)" "$OPSX_STATE_DIR"
 assert_eq "$(pl EnvironmentVariables.PATH)" "$P" "coordinate 的 PATH 跟每日同步同一份"
+# 協調者派工與 relaunch 要跟 pane 的 claude 讀同一份帳號檔（design D15）：上一次 init --global 是帶 CLAUDE_CONFIG_DIR=$CCS 跑的
+assert_eq "$(pl EnvironmentVariables.CLAUDE_CONFIG_DIR)" "$CCS" "coordinate 的 plist 帶當下的 CLAUDE_CONFIG_DIR"
 assert_eq "$(pl StandardOutPath)" "$OPSX_STATE_DIR/coordinate.out"
 assert_grep "^bootstrap gui/$(id -u) $PL\$" "$OPSX_FAKE_LOG"
 PL="$SYNC_PL"
 
 # --- 已經裝過：launchctl print 成功就不重載（兩支都是） ---
 : > "$OPSX_FAKE_LOG"
-OPSX_TEST_LAUNCHCTL_LOADED=1 opsx init --global >/dev/null 2>&1 || fail "global with loaded job"
+CLAUDE_CONFIG_DIR="$CCS" OPSX_TEST_LAUNCHCTL_LOADED=1 opsx init --global >/dev/null 2>&1 || fail "global with loaded job"
 assert_grep '^print gui/' "$OPSX_FAKE_LOG"; assert_not_grep '^bootstrap' "$OPSX_FAKE_LOG"
 assert_grep "^print gui/$(id -u)/com.opsx.coordinate\$" "$OPSX_FAKE_LOG"
 
@@ -692,6 +694,13 @@ assert_grep "^bootout gui/$(id -u)/com.opsx.sync\$" "$OPSX_FAKE_LOG"; assert_gre
 # --- 沒有 launchctl：印一行略過，退出 0 ---
 outn="$(OPSX_LAUNCHCTL="$FX/no-such-launchctl" opsx init --global 2>&1)"; assert_eq "$?" 0 "no launchctl rc: $outn"
 case "$outn" in *略過*) ;; *) fail "沒有 launchctl 要說略過：$outn" ;; esac
+
+# --- 沒設 CLAUDE_CONFIG_DIR：coordinate 的 plist 不寫這個 key（claude 讀預設的 ~/.claude.json）---
+# 只跑寫 launchd job 那一段：整個 init --global 沒有 CLAUDE_CONFIG_DIR 會去寫真的 ~/.claude
+( source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load; source "$OPSX_ROOT/bin/lib/init.sh"
+  unset CLAUDE_CONFIG_DIR; install_launch_jobs "$OPSX_STATE_DIR" "$OPSX_BIN_DIR" ) >/dev/null 2>&1 || fail "沒設 CLAUDE_CONFIG_DIR 的 install_launch_jobs"
+python3 -I -c 'import plistlib,sys;d=plistlib.load(open(sys.argv[1],"rb"));assert "CLAUDE_CONFIG_DIR" not in d["EnvironmentVariables"],d' "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist" || fail "沒設 CLAUDE_CONFIG_DIR 不寫進 plist"
+opsx init --global >/dev/null 2>&1 || fail "恢復 init --global"
 
 # python 路徑：相同就不動，不同就覆寫並印新舊
 outg="$(opsx init --global 2>&1)"; case "$outg" in *"python 已有"*) ;; *) fail "路徑相同要說已有：$outg" ;; esac

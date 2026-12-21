@@ -18,19 +18,19 @@ NOTE='做到 propose 完成就停（留在待指派），不要 apply'
 
 grep -F '| 6 |' "$APPLY" > "$FX/apply6"
 grep -F -- '- **範圍外.**' "$REVIEW" > "$FX/review-oos"
-grep -F -- '- **Logic map, undecided.**' "$REVIEW" > "$FX/review-lm"
+MAPREF="$OPSX_ROOT/skills/pr/references/logic-map.md"
+awk '/^## Handle the rows/{on=1;next} /^## /{on=0} on' "$MAPREF" > "$FX/map-rows"
 grep -F 'Then scope every BUG and MUST_FIX' "$REVIEW" > "$FX/review-scope"
-grep -F "Then read the map's" "$REVIEW" > "$FX/review-1b"
 grep -F "outside this card's scope" "$GRILL" > "$FX/grill-oos"
 grep -F "outside this card's scope" "$EXPLORE" > "$FX/explore-oos"
 awk '/^## Answering questions about a map/{on=1} /^## Output template/{on=0} on' "$LMAP" > "$FX/lmap-qa"
-grep -F '2. **Forward the gates' "$LEAD" > "$FX/lead2"
+grep -F '2. **Judge the decision gates' "$LEAD" > "$FX/lead2"
 awk '/^## 怎麼問 gate/{on=1;next} /^## /{on=0} on' "$LEAD" > "$FX/lead-ask"
 awk '/^### 6b\./{on=1;next} /^##/{on=0} on' "$PROPOSE" > "$FX/propose-6b"
 grep -F 'binds only the work before propose' "$CONTINUE" > "$FX/expiry"
 grep -F '| 5 |' "$APPLY" > "$FX/apply5"
-grep -F '5c. **Logic map.**' "$OPSX_ROOT/skills/pr/SKILL.md" > "$FX/pr5c"
-for f in apply6 review-oos review-lm review-scope review-1b grill-oos explore-oos lmap-qa lead2 lead-ask propose-6b expiry apply5 pr5c; do
+grep -F '5c. **Logic map, once.**' "$OPSX_ROOT/skills/pr/SKILL.md" > "$FX/pr5c"
+for f in apply6 review-oos map-rows review-scope grill-oos explore-oos lmap-qa lead2 lead-ask propose-6b expiry apply5 pr5c; do
   [ -s "$FX/$f" ] || fail "段落找不到：$f"
 done
 [ "$(wc -l < "$FX/grill-oos" | tr -d ' ')" = 1 ] || fail "grill 的範圍出口要剛好一段"
@@ -47,11 +47,18 @@ for f in "$FX/apply6" "$FX/review-oos" "$FX/grill-oos" "$FX/explore-oos"; do
   has "$NOTE" "$f"
 done
 
-# --- 併進別張卡時不寫指示（反例）---
-for f in "$FX/apply6" "$FX/review-oos"; do
-  has 'only when the printed slug is a fresh card' "$f"
-  has 'skip `opsx note` when it merged' "$f"
+# --- 四個 skill 開範圍外的卡都帶理由（map-once-at-mr specs/card-folding）---
+for f in "$FX/apply6" "$FX/review-oos" "$FX/grill-oos" "$FX/explore-oos"; do
+  has '--standalone "<為什麼在本卡範圍外>"' "$f"
+  has '--type' "$f"
+  has 'path:line' "$f"
+  has 'Without `--standalone`, the content is written back into this card' "$f"
+  # opsx new 不再自動併進別張卡，也就沒有「併了就不寫指示」的分支
+  hasnt 'when it merged' "$f"
+  hasnt '併進 <target>' "$f"
+  hasnt 'opsx split-out' "$f"
 done
+has '--standalone "' "$OPSX_ROOT/skills/archive/SKILL.md"
 
 # --- skill 明寫範圍不問人（Scenario Outline：review、apply、grill、explore）---
 for f in "$FX/apply6" "$FX/review-scope" "$FX/grill-oos" "$FX/explore-oos"; do
@@ -66,25 +73,21 @@ has 'is still bucket 3' "$FX/grill-oos"
 has 'inbox.md, explore.md or proposal.md sets out to change' "$FX/review-scope"
 has 'only to findings against the implemented diff' "$FX/review-scope"
 
-# --- review 先判 ⚠ 的範圍；Step 1b 不再說全部進 gate ---
-has '（既有）' "$FX/review-lm"
-has 'happens on main too, is 範圍外' "$FX/review-lm"
-has 'opens a card instead of entering the gate' "$FX/review-lm"
-has 'unclassified items are scoped the same way' "$FX/review-lm"
+# --- pr 先判邏輯表每一列的範圍，範圍外開卡，不拿去問使用者 ---
+has '（既有）' "$FX/map-rows"
+has 'happens on main too, is 範圍外' "$FX/map-rows"
+has 'It is not put in front of the user as a ruling.' "$FX/map-rows"
+has '範圍外 rows open cards' "$FX/pr5c"
 has 'unclassified items are scoped the same way' "$FX/lmap-qa"
-has 'Logic map, undecided' "$FX/pr5c"
-has '範圍外' "$FX/pr5c"
-has 'which scopes them first' "$FX/review-1b"
-hasnt 'go to the gate in Step 4' "$FX/review-1b"
 
 # --- logic-map 問答標範圍外／不開卡 ---
-has '範圍外，review 會開卡' "$FX/lmap-qa"
+has '範圍外，pr 會開卡' "$FX/lmap-qa"
 hasnt 'opsx new' "$FX/lmap-qa"
 has 'Do not write or change any file' "$FX/lmap-qa"
 
-# --- 另開卡題在每個 repo 照建議答，協調者 session 不判範圍（coordinate-answer-all-repos D5）／approval 仍不代答 ---
+# --- 另開卡題在每個 repo 交協調者判斷，協調者 session 不判範圍（coordinate-answer-all-repos D5）／approval 仍不代答 ---
 has '④' "$FX/lead2"
-has 'answer none on your own judgment' "$FX/lead2"
+has 'never run `opsx answer` on a gate that was not handed to you' "$FX/lead2"
 has '要不要另開卡／併進這張' "$FX/lead2"
 hasnt '協調者判定：範圍內' "$FX/lead2"
 hasnt '協調者判定：範圍外' "$FX/lead2"

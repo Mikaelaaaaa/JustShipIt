@@ -8,8 +8,10 @@ GET /healthz     回 {"ok": true, "app": "opsx-board", "pid": <本行程 pid>, "
                  app 與 pid 讓 open-board.sh 和 opsx stop --board 確認 pid 檔指的就是這支 server 才 kill；
                  token_fp 讓 open-board.sh 認出 board-token 檔換過、這支 server 的網址會一直 401。
 GET /api/collect 回上一次 `opsx collect` 的結果（成功或失敗），超過 CACHE_S 秒就在背景刷新；--collect 給了檔就回那個檔（測試用）。
-                 同一時間只跑一支 collect，沒有請求時不跑。只有 server 剛啟動還沒有結果時，GET 才等 collect 跑完。
+                 同一時間只跑一支 collect。server 剛啟動還沒有結果、或結果舊過 STALE_MAX_S 時，GET 等新的一輪跑完。
                  動作 POST 呼叫過 opsx 後快取作廢並在背景開跑一輪，之後的 GET 等到動作之後才開始的那輪結果。
+                 背景監看到卡檔（status.json、gates.md、inbox.md）、dispatch.json、stop-said/ 變了，只在背景開跑一輪，GET 不等。
+                 沒有請求、檔也沒變時不跑。
 GET /api/log[?since=<iso>] 回 `opsx timeline [--since …]` 的輸出（紀錄 tab、抽屜、banner 用，開才拉，不快取）。
 GET /api/card-files?card=<repo>/<slug>[&path=<相對路徑>] 列出或讀取卡目錄底下的檔。卡目錄取 collect 結果裡那張卡的 path，repo 要在 repo_paths 裡；
                  沒給 path 回 {ok, files[{p, s}], subs}，給了回 {ok, p, s, t}，超過 MAX_FILE 改回 {ok, p, s, big}。
@@ -37,6 +39,7 @@ import base64
 import binascii
 import datetime
 import errno
+import glob
 import hashlib
 import json
 import os
@@ -68,6 +71,9 @@ TIMELINE_TIMEOUT = 60
 OUTPUT_TIMEOUT = 10
 ACTION_TIMEOUT = 120
 CACHE_S = 3
+STALE_MAX_S = float(os.environ.get("OPSX_TEST_STALE_MAX_S") or 30)   # 快取舊過這個秒數，GET 等新一輪；測試縮短
+WATCH_S = float(os.environ.get("OPSX_TEST_WATCH_S") or 1)   # 監看卡檔的間隔；測試縮短
+CARD_FILES = ("status.json", "gates.md", "inbox.md")
 MAX_BODY = 64 * 1024
 PASTE_MAX_BODY = 64 * 1024 * 1024   # base64 多三分之一，夠一次帶四個 10 MB 的檔（五個是 69.9 MB）
 NAME_MAX = 128
@@ -82,6 +88,7 @@ FILE_ORDER = ("inbox.md", "explore.md", "grill.md", "proposal.md", "design.md", 
 # arg：第二個位置參數取哪個欄位（照 slug 的格式檢查）；有它的動作把 slug 與它放在 flag 之後，因為 split-out 的參數迴圈遇到第一個非選項就停。
 ACTIONS = {
     "answer": {"slug": True, "required": ("gate", "text"), "flags": ("sub", "gate", "grant", "repo"), "trailing": "text"},
+    "approve": {"slug": True, "required": (), "flags": ("repo", "sha"), "trailing": None},
     "merge": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "stop": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "dispatch": {"slug": True, "required": (), "flags": ("agent", "model", "mode", "kind", "repo", "note"), "trailing": None},
@@ -109,6 +116,7 @@ FLAG_RE = {
     "repo": re.compile(r"^/[^\0]{1,1024}$"),
     "source": re.compile(r"^(gitlab|github|debt|obsidian|api)$"),
     "note": re.compile(r"^[^\n\r\0]{1,2000}\Z"),   # \Z 不是 $：$ 會放過結尾的 \n
+    "sha": re.compile(r"^[0-9a-f]{7,40}\Z"),
     "pane": PANE_RE,
     "name": re.compile(r"^(?=.{1,32}\Z)[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z"),   # 卡名規則同 opsx new --name（kebab-case，最多 32 字）
 }
@@ -126,6 +134,10 @@ class Config:
         self.running = False
         # 動作 POST 呼叫完 opsx 的時間。在這之前開始的 collect 結束時仍會寫快取，靠比開始時間把它當作過期
         self.invalidated_at = 0.0
+        # 最近一次成功的 collect 回的 repo_paths：監看卡檔要看哪些 repo
+        self.repos: dict = {}
+        # 卡檔在 collect 跑的時候變了：這輪跑完再補一輪。不動 invalidated_at，GET 照舊先回快取
+        self.dirty = False
 
 
 def collect_once(cfg: Config, env: dict, started: float) -> None:
@@ -144,12 +156,17 @@ def collect_once(cfg: Config, env: dict, started: float) -> None:
                 status, payload = 200, json.loads(r["stdout"])
             except json.JSONDecodeError as e:
                 status, payload = 502, {"error": "opsx collect 回的不是 JSON：%s" % e}
+            if status == 200 and not isinstance(payload, dict):
+                status, payload = 502, {"error": "opsx collect 回的 JSON 不是物件，是 %s" % type(payload).__name__}
     finally:
         with cfg.cond:
             cfg.cached = (time.monotonic(), started, status, payload)
+            if status == 200:
+                cfg.repos = payload.get("repo_paths") or {}   # 舊版 collect 或測試 shim 沒給 repo_paths：沒有 repo 可看
             cfg.running = False
             # 跑到一半有動作作廢了快取：這輪不一定看得到動作寫的檔，馬上再跑一輪給動作之後的 GET
-            if started <= cfg.invalidated_at:
+            if started <= cfg.invalidated_at or cfg.dirty:
+                cfg.dirty = False
                 kick(cfg, env)
             cfg.cond.notify_all()
 
@@ -160,6 +177,55 @@ def kick(cfg: Config, env: dict) -> None:
         return
     cfg.running = True
     threading.Thread(target=collect_once, args=(cfg, env, time.monotonic()), daemon=True).start()
+
+
+def invalidate(cfg: Config, env: dict) -> None:
+    """作廢快取並在背景開跑一輪；已經有一支在跑時，它結束後 collect_once 會再開一輪。呼叫端不用握 cfg.cond。"""
+    with cfg.cond:
+        cfg.invalidated_at = time.monotonic()
+        if cfg.collect_file is None:
+            kick(cfg, env)
+
+
+def stamp(path: str) -> tuple:
+    try:
+        st = os.stat(path)
+    except OSError:   # glob 列到之後才被刪：記成讀不到，跟上一次比自然不同
+        return (path, None, None)
+    return (path, st.st_mtime_ns, st.st_size)
+
+
+def signature(state: pathlib.Path, repos: list[str]) -> tuple:
+    """卡檔與狀態檔的 (路徑, mtime, 大小)；檔或整個卡目錄消失時路徑從清單裡掉出去，簽名也跟著變。"""
+    paths = [str(state / "dispatch.json"), *glob.glob(str(state / "stop-said" / "*"))]
+    for repo in repos:
+        changes = os.path.join(repo, "openspec", "changes")
+        for name in CARD_FILES:
+            paths += glob.glob(os.path.join(changes, "*", name)) + glob.glob(os.path.join(changes, "*", "subs", "*", name))
+    return tuple(stamp(p) for p in sorted(paths))
+
+
+def watch(cfg: Config, env: dict) -> None:
+    """背景 thread：卡檔或狀態檔一變就在背景跑一輪 collect。repo 清單變了（第一次 collect 回來）只記下，不算卡變了。"""
+    last_repos, last = None, None
+    while True:
+        with cfg.cond:
+            repos = sorted(cfg.repos.values())
+        sig = signature(cfg.state, repos)
+        if repos == last_repos and sig != last:
+            with cfg.cond:
+                if cfg.running:
+                    cfg.dirty = True
+                else:
+                    kick(cfg, env)
+        last_repos, last = repos, sig
+        time.sleep(WATCH_S)
+
+
+def opsx_env(cfg: Config) -> dict:
+    # 看板從 dispatch 的 agent pane 啟動時繼承 OPSX_CARD；留著，使用者按的 opsx new 會被當成 agent 開的卡
+    env = {k: v for k, v in os.environ.items() if k != "OPSX_CARD"}
+    return dict(env, OPSX_STATE_DIR=str(cfg.state))
 
 
 def load_token(path: pathlib.Path) -> str:
@@ -229,6 +295,11 @@ def build_args(action: str, body: dict) -> list[str]:
             raise ValueError("repo 不是 opsx repo 的根目錄：%r" % v)
         args += ["--%s" % flag, v]
     args += positional
+    if action == "approve":
+        # 明講要或不要，opsx 才不會把沒給當成還沒問
+        if not isinstance(body.get("auto_merge"), bool):
+            raise ValueError("auto_merge 要是 true 或 false")
+        args.append("--auto-merge" if body["auto_merge"] else "--no-auto-merge")
     if spec["trailing"]:
         text = body[spec["trailing"]]
         if "\n" in text or "\r" in text or "\0" in text:
@@ -512,9 +583,7 @@ class Handler(BaseHTTPRequestHandler):
         return bool(TOKEN_RE.match(token)) and secrets.compare_digest(token, self.cfg.token)
 
     def opsx_env(self) -> dict:
-        # 看板從 dispatch 的 agent pane 啟動時繼承 OPSX_CARD；留著，使用者按的 opsx new 會被當成 agent 開的卡
-        env = {k: v for k, v in os.environ.items() if k != "OPSX_CARD"}
-        return dict(env, OPSX_STATE_DIR=str(self.cfg.state))
+        return opsx_env(self.cfg)
 
     def collect(self) -> tuple[int, dict]:
         cfg = self.cfg
@@ -526,6 +595,9 @@ class Handler(BaseHTTPRequestHandler):
         with cfg.cond:
             # 只等這個 GET 進來前的動作：動作前就送出的 GET 拿到它等的那輪就好，不必連後來的動作一起等
             floor = cfg.invalidated_at
+            # 太舊的快取（分頁藏著、隔很久才有人查）不回，跟動作後一樣等這個 GET 之後才開始的那輪
+            if cfg.cached[0] and time.monotonic() - cfg.cached[0] >= STALE_MAX_S:
+                floor = time.monotonic()
             while cfg.cached[0] == 0 or cfg.cached[1] <= floor:
                 kick(cfg, self.opsx_env())
                 cfg.cond.wait()
@@ -535,12 +607,8 @@ class Handler(BaseHTTPRequestHandler):
             return status, payload
 
     def invalidate(self) -> None:
-        """動作呼叫過 opsx：作廢快取並在背景開跑一輪；已經有一支在跑時，它結束後 collect_once 會再開一輪。"""
-        cfg = self.cfg
-        with cfg.cond:
-            cfg.invalidated_at = time.monotonic()
-            if cfg.collect_file is None:
-                kick(cfg, self.opsx_env())
+        """動作呼叫過 opsx。"""
+        invalidate(self.cfg, self.opsx_env())
 
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
@@ -689,6 +757,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(port: int, state: pathlib.Path, collect_file: pathlib.Path | None) -> None:
     Handler.cfg = Config(state, collect_file)
+    if collect_file is None:
+        threading.Thread(target=watch, args=(Handler.cfg, opsx_env(Handler.cfg)), daemon=True).start()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     print("listening http://127.0.0.1:%d/" % httpd.server_address[1], flush=True)

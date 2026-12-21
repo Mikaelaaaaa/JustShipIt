@@ -58,8 +58,12 @@ case "$1 $2" in
     else printf '%s\n' "${OPSX_TEST_PANE_TEXT:-}"; fi ;;
   # 真格式（2026-11-11 在 pane 實跑）：herdr-samples/process-info-claude.json（caffeinate 排在 claude 前面）、process-info-shell.json（空 shell）。
   # OPSX_TEST_PROCESS_INFO 指到一個檔就印它，沒設印 claude 那份；OPSX_TEST_PROCESS_INFO_ERR 設了就回那個錯誤碼
+  # OPSX_TEST_PROCESS_INFO_DIR 指到一個目錄：--pane <id> 有 <id>.json 就印它，沒有就照上面。herdr-samples/process-info-board.json 是看板 pane（python3 herdr-board/tui.py）。
+  # OPSX_TEST_PROCESS_INFO_FAIL 設了就把它的值當 stderr 原文、非 0 結束（OPSX_TEST_PROCESS_INFO_ERR 其他測試在用，這個只給 open-pane）
   "pane process-info")
+    if [ -n "${OPSX_TEST_PROCESS_INFO_FAIL:-}" ]; then printf '%s\n' "$OPSX_TEST_PROCESS_INFO_FAIL" >&2; exit 1; fi
     [ -z "${OPSX_TEST_PROCESS_INFO_ERR:-}" ] || herdr_err "$OPSX_TEST_PROCESS_INFO_ERR" process_info
+    if [ -n "${OPSX_TEST_PROCESS_INFO_DIR:-}" ] && [ -f "$OPSX_TEST_PROCESS_INFO_DIR/${4:-}.json" ]; then cat "$OPSX_TEST_PROCESS_INFO_DIR/$4.json"; exit 0; fi
     cat "${OPSX_TEST_PROCESS_INFO:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/process-info-claude.json}" ;;
   # OPSX_TEST_ON_SEND_KEYS 設了就拿整串參數呼叫它（relaunch 測送 esc 那一刻的 dispatch.json）
   "pane send-keys") [ -n "${OPSX_TEST_ON_SEND_KEYS:-}" ] && bash "$OPSX_TEST_ON_SEND_KEYS" "$@"; echo '{"result":{"type":"ok"}}' ;;
@@ -76,12 +80,15 @@ case "$1 $2" in
   # OPSX_TEST_AGENT_READ 指到一個檔：當畫面內容（coordinate 偵測用量上限、讀協調者輸入框用）；OPSX_TEST_AGENT_READ_FAIL 設了就回錯誤
   # OPSX_TEST_AGENT_READ_ONCE 指向的檔存在時，第一次讀輸入框（--source visible）回它的內容並刪掉，之後照上面
   # （補 Enter 前後讀到不同畫面）。coordinate 每輪先讀的 10 行畫面不吃掉它
+  # 畫面檔旁邊有 <畫面檔>.<pane id> 時，那個 pane 讀它：同一輪不同 pane 顯示不同畫面
   "agent read")
     [ -z "${OPSX_TEST_AGENT_READ_FAIL:-}" ] || herdr_err pane_not_found read
+    scr="${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"
+    if [ -f "$scr.$3" ]; then scr="$scr.$3"; fi
     if [ -n "${OPSX_TEST_AGENT_READ_ONCE:-}" ] && [ -f "$OPSX_TEST_AGENT_READ_ONCE" ] && [ "$4 $5" = "--source visible" ]; then cat "$OPSX_TEST_AGENT_READ_ONCE"; rm -f "$OPSX_TEST_AGENT_READ_ONCE"
     # --lines N 跟真的 herdr 一樣只給畫面最後 N 行
-    elif [ "${4:-}" = --lines ]; then tail -n "$5" "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"
-    else cat "${OPSX_TEST_AGENT_READ:-$(dirname "${BASH_SOURCE[0]}")/herdr-samples/agent-read.txt}"; fi ;;
+    elif [ "${4:-}" = --lines ]; then tail -n "$5" "$scr"
+    else cat "$scr"; fi ;;
   # OPSX_TEST_PROMPT_ERR / OPSX_TEST_WAIT_ERR 指到一個檔，每行一個 herdr 錯誤碼：每次呼叫取走第一行，是 ok 或檔空了就照常成功
   # opsx-coordinator 預設不存在（agent_not_found）；OPSX_TEST_COORDINATOR_UP 設了、或 agent start 起過它才在，OPSX_TEST_COORD_ERR 指到一個檔時每次取走一行錯誤碼
   "agent prompt")

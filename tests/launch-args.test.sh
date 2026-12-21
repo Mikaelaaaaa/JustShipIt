@@ -33,6 +33,13 @@ assert_file "$SI"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["permissions"];assert d=={"additionalDirectories":[sys.argv[2],sys.argv[3]]},d' "$SI" "$TOP/openspec" "$SD" || fail "interactive settings 只該有可寫目錄"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]=={"OPSX_CARD":"retry-backoff","VITEST_MAX_FORKS":"2","VITEST_MAX_THREADS":"1"},d' "$SI" || fail "interactive settings 要帶 env OPSX_CARD 與 vitest worker 上限"
 assert_file "$S"   # 另一個模式那份不被蓋掉
+# repo 層准過的 MCP 工具只進 autopilot 的 allow，interactive 照舊只有可寫目錄（mcp-grant）
+printf '[repos."Acmecorp-CS"]\nmcp__claude_ai_Claude_Docs__read = true\n' > "$SD/grants.toml"
+launch_args claude claude-opus-5-5 interactive Acmecorp-CS retry-backoff "$TOP"
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["permissions"];assert d=={"additionalDirectories":[sys.argv[2],sys.argv[3]]},d' "$SI" "$TOP/openspec" "$SD" || fail "interactive 不寫 MCP allow"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS retry-backoff "$TOP"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert a.count("mcp__claude_ai_Claude_Docs__read")==1,a' "$S" || fail "autopilot 要帶 repo 層准過的 MCP 工具"
+rm -f "$SD/grants.toml"
 
 # --- config.toml 的 vitest_queue_repos 列到的 repo 帶 OPSX_VITEST_QUEUE=1，沒列、沒有這個鍵都不帶 ---
 queue_env() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get("OPSX_VITEST_QUEUE","none"))' "$1"; }

@@ -108,8 +108,10 @@ def scope_repos(data: dict, scope: str | None) -> list[str] | None:
 def top_line(data: dict, scope: str | None) -> str:
     # 待處理數照舊數全部 cards[]：不受範圍篩選，收進 session 的主 change 卡也算
     n_wait = sum(1 for c in data.get("cards") or [] if c.get("section") == "待處理")
+    n_running = sum(1 for c in data.get("cards") or [] if c.get("section") == "進行中" and c.get("needs_you"))
+    running = "（進行中另有 %d 張等你回）" % n_running if n_running else ""
     stale = "  ⚠ collect 失敗，顯示上一份" if data.get("stale") else ""
-    return " opsx  待處理 %d  範圍 %s%s" % (n_wait, scope_label(scope), stale)
+    return " opsx  待處理 %d%s  範圍 %s%s" % (n_wait, running, scope_label(scope), stale)
 
 
 def progress_text(repo: str, p: dict, with_repo: bool) -> str:

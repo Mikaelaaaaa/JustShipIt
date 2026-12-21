@@ -4,10 +4,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 F="$OPSX_ROOT/skills/lead/SKILL.md"
 assert_file "$F"
 
-# babysit 之後 MR 全綠卻沒標可以合併時 Stop hook 推的兩行（me-20261117-1421），協調者要查得到
-grep -qF '停住：babysit 做完，邏輯表不是 MR 最新 head' "$F" || fail "skill 缺新推送：邏輯表不是 MR 最新 head"
-grep -qF '停住：babysit 做完，report.md 有留給人決定的項目' "$F" || fail "skill 缺新推送：report.md 有留給人決定的項目"
-grep -qF '停住：babysit 做完，邏輯表有沒經過決定的項目沒處理' "$F" || fail "skill 缺新推送：邏輯表有沒經過決定的項目沒處理"
+# 等你審與 babysit 之後 Stop hook 推的行，協調者要查得到；字串跟 hook、mergeready.py 同一份
+grep -qF '停住：等你審，看完跑 opsx approve <card>' "$F" || fail "skill 缺推送：等你審"
+grep -qF '停住：等你審，看完跑 opsx approve $slug' "$OPSX_ROOT/hooks/openspec-stop-gate.sh" || fail "hook 的等你審字串變了，skill 要一起改"
+for s in '審過之後的改動還沒判斷' 'report.md 有留給人決定的項目' '邏輯表有沒經過決定的項目沒處理' '邏輯表有要改的列沒處理' '邏輯表格式不對，要重產'; do
+  grep -qF "\`$s\`" "$F" || fail "skill 缺推送原因：$s"
+  grep -qF "\"$s\"" "$OPSX_ROOT/bin/lib/mergeready.py" || fail "mergeready.py 沒有這個原因：$s"
+done
+! grep -qF '邏輯表不是 MR 最新 head' "$F" || fail "表只產一次，不再報表落後 head"
+grep -qF 'a row of the logic map'"'"'s `### Review Findings` whose 決定 cell does not end with ` · 已裁 D<n>`, ` · 已修 <sha>` or ` · 開卡 <slug>`' "$F" || fail "skill 要寫 Review Findings 的處理標記"
+grep -qF '(the map'"'"'s `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row;' "$F" || fail "skill 要寫格式不對包含段在但讀不出表（跟 mergeready.py 同一條，D18）"
+! grep -qF '沒經過決定` item in logic-map.md' "$F" || fail "skill 還在講舊格式的沒經過決定項"
 grep -qF 'whichever `停住：babysit 做完，…` line the hook sent for that card' "$F" || fail "skill 要把 report 待你決定跟 hook 任一條 babysit 停住行算同一項"
 ! grep -qF 'only three states stay silent: the MR is ready (coordinate sends 可以合併)' "$F" || fail "MR ready 不再一律靜音"
 
@@ -48,11 +55,11 @@ for s in 'With CI, the whole suite is CI'"'"'s job; do not ask for it.' \
 done
 case "$D4" in *"The whole suite is CI's job; do not ask for it."*) fail "職責 4 不能再把全套一律交給 CI" ;; esac
 
-# 去重是協調者的職責（specs/card-auto-merge「協調者 skill 寫明去重」）：Duties 裡有一條含 opsx merge-card 與同一件事，不受只併小事限制
+# 去重是協調者的職責（specs/card-auto-merge「協調者 skill 寫明去重」）：Duties 裡有一條含 opsx merge-card 與同一件事，只是改到同一個檔案不併
 DUTIES="$(sed -n '/^## Duties/,/^## Report format/p' "$F")"
 DEDUP="$(printf '%s\n' "$DUTIES" | grep -F 'opsx merge-card')"
 [ -n "$DEDUP" ] || fail "Duties 缺 opsx merge-card 的去重職責"
-for s in '同一件事' '只併小事' 'decisions.tsv' '④' 'kind_of_work' 'impact'; do
+for s in '同一件事' '只是改到同一個檔案不併' '## 候選' '改資料庫或權限' 'does not change how one card splits its own work' '--in-progress' 'decisions.tsv' '④' 'kind_of_work' 'impact' '`spec:`'; do
   case "$DEDUP" in *"$s"*) ;; *) fail "去重職責缺：$s — $DEDUP" ;; esac
 done
 
@@ -140,7 +147,7 @@ case "$RUN" in *'"協調者代跑：<steps> → exit 0；<that text>"'*) fail "�
 case "$RUN" in *'When either step carries `-X`, `--request`, `-d` or `--data`'*) fail "讀 log 例外要用允許清單，不是禁止清單" ;; esac
 MR17="$(printf '%s\n' "$DUTIES" | grep -F '17. **Mergeable report.**')"
 case "$MR17" in *'Never set auto-merge on your own'*) ;; *) fail "職責 17 要寫協調者不自己發起設 auto-merge：$MR17" ;; esac
-FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Forward the gates')"
+FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Judge the decision gates')"
 case "$FG" in *'`by: coordinator`'*) ;; *) fail "duty 2 開頭要寫明代跑結果是例外：$FG" ;; esac
 # 跳卡回來後重讀 open gate：只問能進跳卡的（不是 needs: run、不是 waits-on），子 change 的 gate 也讀、用 --sub 回
 RR="$(printf '%s\n' "$ASK" | grep -F 'status: open')"
@@ -200,10 +207,10 @@ case "$D18" in *'coordinate 不會派這張'*) ;; *) fail "職責 18 要寫明 -
 # 名額空出不發事件，lead 不巡檢（職責 19）：退出 4 的卡記進回報 ①、每次回報前重跑
 case "$D18" in *'名額滿沒派'*'Before each report'*) ;; *) fail "職責 18 要寫明退出 4 的卡記進 ①「名額滿沒派」、每次回報前重跑 — $D18" ;; esac
 case "$D18" in *'once a slot frees up'*) fail "職責 18 不能叫 lead 等名額空了再跑：名額空出沒有事件 — $D18" ;; esac
-# 收件匣交給 coordinate 補卡、explore 判重複；lead 不判重複、不蓋章、不列 P2 收件匣卡
+# 收件匣交給 coordinate 補卡；lead 去重但不蓋章、不列 P2 收件匣卡
 # （inbox-owner specs/opsx-lead「lead 不蓋章」「收件匣的說明還在」）
 D6="$(duty 6)"
-for s in 'Explore'"'"'s step 1' 'opsx merge-card' 'Do not judge inbox duplicates'; do
+for s in 'Explore'"'"'s step 1' 'opsx merge-card' 'Do not stamp inbox cards'; do
   case "$D6" in *"$s"*) ;; *) fail "職責 6 缺：$s — $D6" ;; esac
 done
 for s in 'opsx dedup <slug>' 'Leave P2 cards unstamped' 'Stamp P2 cards too' 'stamp every remaining card' '沒蓋章'; do
@@ -229,8 +236,8 @@ for s in 'skill-creator' '--note' '依 skill-creator 撰寫' 'design.md' 'decisi
   'evaluation loop' 'only changes code gets no such note'; do
   case "$D11" in *"$s"*) ;; *) fail "職責 11 缺：$s — $D11" ;; esac
 done
-# 授權指令由使用者自己答：職責 2 的不代答不變，Duties 裡沒有自動採用
-duty 2 | grep -qF 'answer none on your own judgment' || fail "職責 2 要保留 answer none on your own judgment"
+# 授權指令由使用者自己答：職責 2 只答交給它判斷的題，Duties 裡沒有自動採用
+duty 2 | grep -qF 'never run `opsx answer` on a gate that was not handed to you' || fail "職責 2 要寫只對交給它的題跑 opsx answer"
 case "$DUTIES" in *自動採用*) fail "Duties 不能有「自動採用」" ;; esac
 
 # lead 只處理例外（board-column-owners lead-exceptions-only D8）：不起定時巡檢，只接事件與使用者的訊息；
@@ -305,28 +312,49 @@ done
 
 # frontmatter 的 name 是 lead（/opsx-workflow:lead）
 assert_eq "$(sed -n 2p "$F")" "name: lead" "frontmatter name"
-# 職責 2：每個 repo 有建議的 decision 由 opsx coordinate 照建議答、註「協調者代決」並列在 ④，其餘 gate 轉給使用者
-# （specs/opsx-lead「職責 2 寫明所有 repo 照建議答」「職責 2 不再限定 repo、不再有範圍判斷例外」）
+# 職責 2：每個 repo 有建議的 decision 由 coordinate 交協調者判斷，答了列在 ④，其餘 gate 轉給使用者
+# （specs/opsx-lead「決定題由協調者判斷後答」，specs/coordinator-gate-judgment）
 D2="$(grep -E '^2\. ' "$F")"; [ -n "$D2" ] || fail "缺職責 2"
-for k in 'every repo' '協調者代決' 'decision' '照建議' 'ponytail' '④' 'approval' 'Every other gate is the user'"'"'s' \
+for k in 'every repo' 'decision' '協調者判斷：' '依據：' 'spec:' 'Recommended' 'opsx answer' 'needs: run' \
+  '只是參考，不是預設' '選項都不合理時協調者自己寫答案' '依據不能只寫「最小改動」' '「協調者代決，照建議：」' '沒有人判斷過' \
+  '`<選項> | <規格出處或「規格沒寫」> | <原則檔名：符合／違反> | <結論>`' \
+  'Permissions, data structures and what a field is used for are judged by the spec and the principles and answered' \
+  'a pure product preference' 'forward the gate to the user in block ①' \
+  'add the line `by: user` to that gate in gates.md with Edit' \
+  '④' 'approval' 'Every other gate is the user'"'"'s' \
   'not one that needs your hands, a merge, has no recommendation, is a stuck gate or carries `needs: run`' '①' \
   'deploys, changes CI, touches secrets, spends money or speaks outside the team'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
 case "$D2" in *"Every gate is the user's"*) fail "職責 2 不該再寫每個 gate 都是使用者的" ;; esac
+# 判斷步驟依序：規格 → 固定讀的清單 → 判斷: 區塊 → opsx answer
+prev=0
+for k in '`spec:`' '固定讀的清單' '`判斷:`' '`opsx answer'; do
+  rest="${D2#*"$k"}"; [ "$rest" != "$D2" ] || fail "職責 2 缺 [$k]"
+  n=$(( ${#D2} - ${#rest} )); [ "$n" -gt "$prev" ] || fail "職責 2 的判斷步驟順序錯：[$k]"
+  prev=$n
+done
 # 代答範圍跟卡的派工模式走：互動模式的 decision 進 ①，單主 change 的 split 除外（board-column-owners D7）
 case "$D2" in *'on an interactive card (dispatch mode `interactive`) every decision gate stays open and goes in block ①, except a split gate with one main change'*) ;; *) fail "職責 2 要寫互動模式的 decision 交人" ;; esac
 case "$D2" in *'That rule covers decisions only: a gate with both `needs: run` and `by: coordinator` is a mechanical run'*'you run it on an interactive card too'*) ;; *) fail "職責 2 要寫代跑題兩種模式都由協調者跑，互動交人只指 decision（D52）" ;; esac
 for k in 'In other repos, a gate that asks whether to open another card' 'every gate in other repos' '協調者判定：範圍內' 'In the opsx-workflow repo'; do
   case "$D2" in *"$k"*) fail "職責 2 不該再有 [$k]" ;; esac
 done
-# ④ 的資料來源是 decisions.tsv
-for k in 'decisions.tsv' 'whose who column is 協調者' 'sends you no event'; do
+# 照建議代答的題由協調者重判；答 gate 只用 --by coordinator；pane 回 AskUserQuestion 要記一列（coordinate-no-auto-answer design D11、D12）
+for k in 'For each `照建議代答，沒有判斷` line it prints, judge that gate again the same way and answer it again with `opsx answer --by coordinator`, so its `answer:` line becomes 「協調者判斷：…依據：…」' \
+  'Answer a gate only with `opsx answer --by coordinator`, never by typing the answer into the card'"'"'s pane' \
+  'opsx log <card> coordinator 已決定 "<題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>' \
+  'A pure product preference is one of these fixed types and nothing else: the wording of text a user sees, a colour, or a name (of a feature, a command or a card)' \
+  'Judge every other gate, even when the spec says nothing'; do
+  case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
+done
+# ④ 列協調者自己答掉的題；coordinate 現在會送「要協調者判斷」事件
+for k in 'List every gate you answered in block ④' '要協調者判斷'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
 case "$D2" in *"lists what it answered in block ④"*) fail "職責 2 不能寫成 opsx coordinate 自己列 ④" ;; esac
 # 轉 gate 前比對已定規則；規則答得出照規則回、推不出照舊轉；使用者講出規則就寫入（board-column-owners D1，settled-rules-list）
-for k in 'Before you put a gate in block ①, read that repo'"'"'s `openspec/rules.md` in the main checkout' \
+for k in 'Before you judge a handed gate or put a gate in block ①, read that repo'"'"'s `openspec/rules.md` in the main checkout' \
   'answer it with `opsx answer` as 「依使用者既定規則：<規則>」' \
   'When the rules do not answer it, forward it to the user as usual' \
   'a missing file means no rules' \
@@ -338,6 +366,26 @@ case "$D2" in *'on a card that is not interactive; an approval gate, and every g
 # 規則答的範圍跟協調者代答一樣：協調者不答的那幾類，規則也不答（D37）
 case "$D2" in *'Nor do the rules answer a gate `opsx coordinate` leaves open: one that needs your hands, a merge, has no recommendation, is a stuck gate, deploys, changes CI, touches secrets, spends money or speaks outside the team'*) ;; *) fail "職責 2 要寫規則不答協調者也不答的題（含沒有建議、卡住類）" ;; esac
 case "$D2" in *'The rules answer only a decision gate that has options and a recommendation, on a card that is not interactive'*) ;; *) fail "職責 2 要寫規則只答有選項、有建議的 decision 題（D42）" ;; esac
+# 職責 2 要先讀使用者裁示（正例）、不照被覆蓋的舊裁示答（反例）：放在職責 2 最後（gate-attach-user-rulings D9、D10）
+LAST2="${D2##*How to ask: see \`## 怎麼問 gate\`.}"
+for k in 'decisions.tsv' '使用者裁示' '依使用者裁示：<裁示原文>（decisions.tsv <時間>）' 'without `--by`' \
+  'When a later user ruling on the same point exists, follow the later one, not the earlier'; do
+  case "$LAST2" in *"$k"*) ;; *) fail "職責 2 最後一句缺 [$k]：$LAST2" ;; esac
+done
+# 既定規則與卡上的裁示矛盾時照日期較晚的（dispatch-sandbox-error-hint D14）
+case "$LAST2" in *'When a rule in `openspec/rules.md` and a user ruling on this card contradict each other, follow the one with the later date: a rule carries its date in the parentheses at the end of its line, a ruling in the time column of decisions.tsv.'*) ;; *) fail "職責 2 要寫規則與裁示矛盾時照較晚的：$LAST2" ;; esac
+# 只有誰欄是「你」的列是使用者裁示，協調者自稱轉述的列不算（gate-attach-user-rulings D15）
+case "$LAST2" in *'coordinator rows starting 「使用者」'*) fail "職責 2 不該再把協調者寫的「使用者…」列當裁示" ;; esac
+case "$LAST2" in *'a row whose who column is coordinator or 協調者 is not the user'"'"'s words, even when its text starts 「使用者」'*) ;; *) fail "職責 2 要寫協調者列不是使用者原話：$LAST2" ;; esac
+# 照裁示答與規則答一樣只答交來的 decision 題，授權題與互動卡照舊給使用者（gate-attach-user-rulings D13）
+case "$LAST2" in *'A ruling answers only the gates a rule may answer: a decision gate with options and a recommendation that `opsx coordinate` handed you, on a card that is not interactive; an approval gate and every gate of an interactive card still go to the user.'*) ;; *) fail "職責 2 最後要寫照裁示答的範圍：$LAST2" ;; esac
+# 多列 gate 照裁示答的每列寫法（gate-attach-user-rulings D14）
+case "$LAST2" in *'On a gate with numbered rows, write each row you answer by a ruling as 「<列號><選項>（依使用者裁示：<裁示原文>（decisions.tsv <時間>））」.'*) ;; *) fail "職責 2 要寫多列 gate 照裁示答的寫法：$LAST2" ;; esac
+# 多列 gate 只要有一列是協調者自己判斷就帶 --by coordinator；代跑題的答案不是裁示（gate-attach-user-rulings R4.3）
+case "$LAST2" in *'When you judged even one row yourself, answer the whole gate with `opsx answer --by coordinator` as 「協調者判斷：…依據：…」 and write the rows a ruling or a rule answers inside it; leave `--by` out only when every row is answered by a ruling or a rule.'*) ;; *) fail "職責 2 要寫混合的多列 gate 帶 --by coordinator：$LAST2" ;; esac
+case "$LAST2" in *'rows `你 已決定` that are not a 代跑結果, do not answer a gate with `needs: run` or `by: coordinator`, and do not cite a ruling or a rule'*) ;; *) fail "職責 2 要排除答代跑題的列：$LAST2" ;; esac
+# 「只用 --by coordinator 答」點名兩個不帶 --by 的例外，不跟最後一句矛盾（gate-attach-user-rulings D10）
+case "$D2" in *'the 代決 list finds your answers by the who column that flag writes. The two exceptions are answers that are the user'"'"'s, not your judgment: 「依使用者既定規則：」 and 「依使用者裁示：」 use `opsx answer` without `--by`.'*) ;; *) fail "職責 2 只用 --by coordinator 那句要點名兩個例外" ;; esac
 
 # 職責 17 與報告 ②：每支可合併 MR 附邏輯表連結與代決清單，不分 repo；其他 repo 照舊貼邏輯圖
 # （specs/opsx-lead「報告 ② 有連結與代決清單」「opsx-workflow 的 MR 不再只有一行」）
@@ -360,7 +408,32 @@ MARKS='(the first `FAIL`, `AssertionError`, `Failed to compile`, `error TS` or E
 sed -n '/^2\. /,/^3\. /p' "$F" | grep -qF -- "$MARKS" || fail "職責 2 的 CI log 例外要列出錯誤區塊起始標記"
 grep -E '^7\. ' "$OPSX_ROOT/skills/babysit/SKILL.md" | grep -qF -- "$MARKS" || fail "babysit 第 7 步要是同一串標記"
 # Scenario：標題與連結範本；舊標題與四條斜線的範本不在了
-duty 2 | grep -qF '**Forward the gates coordinate leaves open; answer none on your own judgment.**' || fail "職責 2 標題要照實寫"
+duty 2 | grep -qF '**Judge the decision gates coordinate hands you; forward the rest.**' || fail "職責 2 標題要照實寫"
 grep -qF 'answer none yourself' "$F" && fail "lead 不能再有舊標題 answer none yourself"
 grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四條斜線"
+# 協調者判斷並回互動卡在 pane 問的 AskUserQuestion（純產品偏好除外）；補依據時記一列帶依據的紀錄（coordinate-no-auto-answer design D22、D23）
+duty 2 | grep -qF 'Judge and answer an AskUserQuestion a card'"'"'s pane asks, on an interactive card as well, the same way as a handed gate; only a pure product preference goes to the user.' || fail "職責 2 要寫協調者判斷並回 pane 的 AskUserQuestion"
+duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordinator 已決定 "補依據 <gate id> <題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>`' || fail "職責 2 補依據後要記一列帶依據的紀錄"
+# coordinator-no-idle-stop D3、D11：職責 2 寫明歸協調者的 gate 開著時 Stop 會被擋、怎麼清掉；職責 19 不變
+duty 2 | grep -qF 'While a gate that is yours stays open (a judge gate, or a `by: coordinator` run on a dispatched card), the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
+duty 2 | grep -qF 'Answering it, running it, adding `by: user` to it or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
+duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡要留著"
+# 使用者審（map-once-at-mr specs/user-review-stage、skill-chain）：先寫裁示再核准，只憑使用者的話核准；審過前不修 MR；表不重產
+D20="$(printf '%s\n' "$DUTIES" | awk '/^20\. /{on=1} on&&/^(21\. |## )/{exit} on')"
+[ -n "$D20" ] || fail "缺職責 20"
+for s in '## 給使用者審' '--auto-merge' '--sha <審的版本>' '--no-auto-merge' 'Never approve on your own judgment' 'neither you nor coordinate fixes its CI'; do
+  case "$D20" in *"$s"*) ;; *) fail "職責 20 缺：$s" ;; esac
+done
+case "$D20" in *'The one notice that still comes before the approval is `MR 卡在已關閉`'*) ;; *) fail "職責 20 要寫審之前 MR 被關掉照樣通知（design D34）" ;; esac
+case "$(duty 6)" in *'原本依賴'*'depends-on'*) ;; *) fail "職責 6 要寫拆出去後怎麼改依賴（design D44）" ;; esac
+case "$D20" in *'opsx note <card>'*'opsx approve <card> --repo <top>'*) ;; *) fail "職責 20 要先寫裁示再核准" ;; esac
+case "$(duty 16)" in *'made once'*'never ask a pane to rebuild it'*'stays in the same card whatever its size'*) ;; *) fail "職責 16 要寫表只產一次、裁要改留在同一張卡" ;; esac
+case "$(duty 12)" in *'Only once the user has approved it'*) ;; *) fail "職責 12 只在審過之後解衝突" ;; esac
+case "$(duty 3)" in *'once the user has approved the MR'*) ;; *) fail "職責 3 只在審過之後解衝突" ;; esac
+case "$RUN" in *'babysit step 8c wrote'*'unless it prints `自動合併：要`'*) ;; *) fail "重設前要查使用者有沒有要自動合併" ;; esac
+# 區塊 ① 看 needs_you、不看欄位：pane 還在跑的卡有要你回的題也要列（board-working-count-live gate notify-working-gate）
+case "$BOARD" in *'Block ① covers every card whose `needs_you` is true, whatever its column: a card in 進行中 can hold a gate the user has to answer while its pane keeps working.'*) ;; *) fail "讀看板要寫區塊 ① 看 needs_you、不看欄位" ;; esac
+
+# coordinator-no-idle-stop D4：回報的數字與結論附證據來源
+grep -qF 'Every number and every conclusion in a report names the command or file it came from, next to it.' "$F" || fail "Report format 要寫數字與結論附證據來源"
 echo ok

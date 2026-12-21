@@ -19,9 +19,10 @@ has "$r" 'cd <worktree 根>'
 has "$r" 'bash tests/run.sh'
 has "$r" '不加 `VAR=…` 或 `export`'
 gone "$r" 'OPSX_ROOT='
-# 每個 repo 有建議的 decision 由協調者照建議答，approval 與沒有建議的由使用者答；操作類題不開 gate
+# 每個 repo 有建議的 decision 交協調者 session 判斷後作答，approval 與沒有建議的由使用者答；操作類題不開 gate
 # （coordinate-answer-all-repos D1、D2、D7，me-20261112-1415 D4）
-has "$r" '有建議的 decision 由協調者照建議答'
+has "$r" '有建議的 decision 交協調者 session 查規格、對照原則判斷後作答，你寫的建議只是參考'
+gone "$r" '由協調者照建議答'
 has "$r" 'approval 與沒有建議的題由使用者答'
 has "$r" '每個 repo'
 for k in '部署' 'CI' 'secrets' '花錢' '對外' '合併'; do has "$r" "$k"; done

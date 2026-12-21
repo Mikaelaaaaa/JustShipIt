@@ -596,7 +596,7 @@ UPDATE = {"updated_at": "2026-11-06T08:00:00Z", "title": "新", "body": "新內�
 h = make_card("gl-a-4", "gitlab:a#4")
 view_closed(4)
 os.environ["OPSX_TEST_GLAB_VIEW_HOOK"] = shlex.join(
-    ["python3", "-I", OPSX_ROOT + "/bin/lib/inboxmerge.py", "append", str(h["path"].parent), "m1", "2026-11-11T15:00:00+08:00", "me", "planned", "", "x", "併入的一句"])
+    ["python3", "-I", OPSX_ROOT + "/tests/merged_line.py", OPSX_ROOT + "/bin/lib", str(h["path"].parent), "m1", "2026-11-11T15:00:00+08:00", "me", "planned", "", "x", "併入的一句"])
 rc, row = run_sync("gitlab", {"gitlab:a#4": h}, [], None, listed={"a": "g/a"})
 text = h["path"].read_text(encoding="utf-8")
 assert rc == 0 and "\nupstream: closed\n" in text and "## 併入：" in text, (rc, row, text)

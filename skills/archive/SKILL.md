@@ -68,7 +68,7 @@ Count tasks marked with `- [ ]` (incomplete) vs `- [x]` (complete).
 
 ### 3b. Reflect on a long card
 
-A card is long when `tasks.md` has an `## R1.` review group, meaning review sent work back at least once. For a long card, `Read ../reflect/SKILL.md` and follow it: three reviewers and a synthesizer sort what went wrong into Accepted, Rejected and Backlog. Nothing in opsx's own skills changes until the user approves an Accepted item; each approved change goes through `/opsx-workflow:propose` as its own card. Do not wait for that approval here, so skip step 5 of that skill: file each Accepted item as an inbox card (`opsx new --name <描述性卡名> --kind-of-work planned -- "<item>"`; a card an agent opens has to carry its name and its kind), change no skill, and go on to step 4. A card without an R group skips this step.
+A card is long when `tasks.md` has an `## R1.` review group, meaning review sent work back at least once. For a long card, `Read ../reflect/SKILL.md` and follow it: three reviewers and a synthesizer sort what went wrong into Accepted, Rejected and Backlog. Nothing in opsx's own skills changes until the user approves an Accepted item; each approved change goes through `/opsx-workflow:propose` as its own card. Do not wait for that approval here, so skip step 5 of that skill: file each Accepted item as an inbox card (`opsx new --name <描述性卡名> --kind-of-work planned --standalone "<為什麼在本卡範圍外>" -- "<item>"`; a card an agent opens has to carry its name and its kind, and without `--standalone` the item is written back into this card, which is about to be archived), change no skill, and go on to step 4. A card without an R group skips this step.
 
 ### 4. Assess delta spec sync state
 
@@ -77,7 +77,10 @@ Check for delta specs at `openspec/changes/<name>/specs/`. If none exist, procee
 **If delta specs exist:**
 - Compare each delta spec with its corresponding main spec at `openspec/specs/<capability>/spec.md`
 - Determine what changes would be applied (adds, modifications, removals, renames)
+- For each requirement under `## MODIFIED Requirements`, compare its `#### Scenario:` titles with those of the requirement of the same name in the main spec. A scenario the main spec has and the delta lacks is dropped at sync, because MODIFIED replaces the whole requirement: list each one as `<requirement> 少了 scenario <title>` in the combined summary. A MODIFIED requirement with no requirement of the same name in the main spec (renamed in the same delta, say) is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario` in the same list.
 - Show a combined summary before prompting
+
+When the list is not empty, interactive mode asks whether to add the scenarios back to the delta or drop them on purpose before any sync option; autopilot writes a `type: decision` gate with the list and stops. When it is empty, the prompt options below stay as they are. When the user picks adding them back, add each listed scenario back to its MODIFIED requirement in the delta yourself, run this step's comparison again, and offer the sync options only when no `少了 scenario` line is left. When the user picks dropping them on purpose, offer the sync options below as usual. You are in autopilot when the card's dispatch mode is `autopilot` (the opsx router line in your context says so) or AskUserQuestion is not available to you.
 
 **Prompt options:**
 - If changes needed: "Sync now (recommended)", "Archive without syncing"
@@ -89,7 +92,7 @@ Run `opsx late <name>`. Exit 0 (`none` or `acked <sha>`): continue. Exit 1 (`lat
 
 ### 5. Perform the archive
 
-First run `opsx check <name>`. Among other things it lists every `## 併入` item in inbox.md (a problem another agent's card was merged into this one) that no task names, on a built card and on a declined one alike. An archived card's merged items are out of reach of `opsx split-out`, so while it prints anything, stop: give each listed item its own card with `opsx split-out <name> <id>`, then run the check again. A line starting `workplan.yaml: mr:` is not a merged item and `split-out` does not clear it: write a `type: decision` gate (set that PR's `mr:` to `none`, or delete the line) and stop; when the answer arrives, edit `openspec/workplan.yaml` accordingly and run the check again.
+First run `opsx check <name>`. Among other things it lists every `## 併入` item in inbox.md (a problem another agent's card was merged into this one) that no task names, on a built card and on a declined one alike. A 依據 line (`缺依據`, `依據沒點名原則檔或規格`, `照建議代答，沒有判斷`, `找不到「- D<數字>」或「### D<數字>」寫法的決定`) does not stop archive: 依據 is checked where the decision is written (propose, lead), and archive cannot supply the 依據 of a decision the user made, so list those lines in the reply as a hint and leave them out of what follows. An archived card's merged items are out of reach of `opsx split-out`, so while it prints anything else, stop: give each listed item its own card with `opsx split-out <name> <id>`, then run the check again. A line starting `workplan.yaml: mr:` is not a merged item and `split-out` does not clear it: write a `type: decision` gate (set that PR's `mr:` to `none`, or delete the line) and stop; when the answer arrives, edit `openspec/workplan.yaml` accordingly and run the check again.
 
 Create the archive directory if it doesn't exist:
 ```bash

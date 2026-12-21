@@ -10,4 +10,6 @@
 
 第一級不記，第三級不可授權。授權由人在 gate 上答（這次 / 這張卡 / 這個 repo 永遠）；沒答就做能做的，別繞過去。
 
+MCP 工具（`mcp__<server>__<tool>`，一次一支完整工具名）只給「這張卡」與「這個 repo 永遠」，不給「這次」；只有 autopilot 的 claude pane 讀得到這個授權。
+
 閘門的程式碼形式在 `hooks/opsx-grant-gate.sh` 與 `bin/lib/authz.py`；改這份清單時兩邊一起看。

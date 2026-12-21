@@ -17,7 +17,7 @@ printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
 cg() { run_hook openspec-commit-gate.sh "$(j "$R" "{\"command\":$(printf '%s' "$1" | jq -Rs .)}")"; }
 
 # tasks 全未勾、branch 對到卡：每一種 git 全域選項寫法都要擋
-for c in 'git -c user.name=x commit -m fix' 'git --no-pager commit -m fix' "git --git-dir=$R/.git commit -m fix" "git --git-dir $R/.git commit -m fix" 'git -c a=b -c c=d commit -m fix' 'git -c "k=v w" commit -m fix' 'git -P commit -m fix' 'git -p commit -m fix' 'git --super-prefix x/ commit -m fix' 'git -c k=v -P commit -m fix'; do
+for c in 'git -c user.name=x commit -m fix' 'git --no-pager commit -m fix' "git --git-dir=$R/.git commit -m fix" "git --git-dir $R/.git commit -m fix" 'git -c a=b -c c=d commit -m fix' 'git -c "k=v w" commit -m fix' 'git -P commit -m fix' 'git -p commit -m fix' 'git --super-prefix x/ commit -m fix' 'git -c k=v -P commit -m fix' 'git --attr-source HEAD commit -m x'; do
   out="$(cg "$c")"; assert_eq "$(decision "$out")" deny "commit 閘門要認得：${c}｜${out}｜$(head -c 300 "$FX/hook.err")"
   reason "$out" | grep -q '還沒有任何勾' || fail "deny 要說 tasks 沒勾（${c}）: $(reason "$out")"
 done
@@ -185,7 +185,14 @@ out="$(cgin "$R" "cd $FX/wt>/dev/null && git commit -m x")"; assert_eq "$(decisi
 for c in 'GIT_CONFIG_COUNT=0 pnpm test' 'env GIT_CONFIG_COUNT=0 pnpm test'; do
   out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "沒有 git 的指令不算別名寫入：${c}｜$(reason "$out")"
 done
-for c in 'env -i GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' 'typeset -x GIT_CONFIG_COUNT=1; git ci -m x' 'export GIT_CONFIG_COUNT=1; git ci -m x'; do
+# design D6：裸名 export 要整條指令有 git 才算別名寫入（有 workplan 的 repo）
+for c in 'export GIT_CONFIG_COUNT' 'export FOO GIT_CONFIG_COUNT GIT_CONFIG_KEY_0' 'declare -x GIT_CONFIG_GLOBAL; echo done'; do
+  out="$(cgin "$R" "$c")"; assert_eq "$(decision "$out")" allow "沒有 git 的裸名 export 要放行：${c}｜$(reason "$out")"
+done
+for c in 'env -i GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x' 'typeset -x GIT_CONFIG_COUNT=1; git ci -m x' 'export GIT_CONFIG_COUNT=1; git ci -m x' \
+  'GIT_CONFIG_COUNT=1; export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; git ci -m x' 'export FOO GIT_CONFIG_COUNT; git ci -m x' \
+  'declare -x GIT_CONFIG_COUNT; git ci -m x' 'export GIT_CONFIG_COUNT&& git ci -m x' \
+  'export GIT_CONFIG_COUNT+=1; git commit -m x' 'FOO=1 GIT_CONFIG_COUNT+=1 git ci -m x' 'declare -x GIT_CONFIG_KEY_0+=x; git ci -m x'; do
   out="$(cgin "$R" "$c")"; assert_eq "$(decision "$out")" deny "GIT_CONFIG_* 設別名要擋：${c}｜$(reason "$out")"
   reason "$out" | grep -q '別名' || fail "deny 要說別名: $(reason "$out")"
 done
@@ -313,5 +320,10 @@ done
 for pre in 'command -v' 'command -V' 'command -pv'; do
   c="$pre cd $R && git commit -m x"; out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" allow "command -v 後面的 cd 不算：${c}｜$(reason "$out")"
 done
+# NAME+=值 前綴之後的 GIT_CONFIG_* 也算別名寫入
+# 驗收：openspec/changes/guard-escape-fixes/specs/guard-git-alias/spec.md
+out="$(cgin "$FX/wt" 'FOO+=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x')"
+assert_eq "$(decision "$out")" deny "+= 前綴後的設定注入要擋: $(reason "$out")"
+reason "$out" | grep -q '別名' || fail "deny 要提到別名: $(reason "$out")"
 git -C "$R" worktree remove --force "$FX/wt"
 echo "commit-gate-detect ok"

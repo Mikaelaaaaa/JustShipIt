@@ -11,16 +11,25 @@ herdr="${HERDR_BIN_PATH:-herdr}"
 # 先存起來再解析：pane list 失敗時在這裡就停，stderr 只留 herdr 自己的錯誤，不接著印 python 解析空輸出的 traceback
 panes="$("$herdr" pane list --workspace "$ws")"
 
-# label 是 manifest [[panes]] board 的 title；pane list 沒有 plugin id 可認
-existing="$(python3 -I -c '
+# label 是 manifest [[panes]] board 的 title，但 pane rename 或別的 plugin 也能叫 opsx、pane list 又沒有 plugin id：
+# label 相符的只是候選，前景行程 argv 含 herdr-board/tui.py 的才是看板。查失敗時在這裡停，stderr 只留 herdr 的錯誤
+candidates="$(python3 -I -c '
 import json, sys
 tab = sys.argv[1]
 for p in json.load(sys.stdin)["result"]["panes"]:
     if p["tab_id"] == tab and p.get("label") == "opsx":
-        print(p["pane_id"]); break
+        print(p["pane_id"])
 ' "$tab" <<<"$panes")"
 
-if [ -n "$existing" ]; then
-  exec "$herdr" plugin pane focus "$existing"
-fi
+for candidate in $candidates; do
+  info="$("$herdr" pane process-info --pane "$candidate")"
+  is_board="$(python3 -I -c '
+import json, sys
+fg = json.load(sys.stdin)["result"]["process_info"]["foreground_processes"]
+print("yes" if any("herdr-board/tui.py" in p["argv"] for p in fg) else "no")
+' <<<"$info")"
+  if [ "$is_board" = yes ]; then
+    exec "$herdr" plugin pane focus "$candidate"
+  fi
+done
 exec "$herdr" plugin pane open --plugin opsx-board --entrypoint board --placement split --direction right --target-pane "$pane" --focus

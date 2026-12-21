@@ -8,9 +8,7 @@ cd "$FX"
 
 E="$(mk_opsx_repo e)"
 C="$E/openspec/changes"
-mkdir -p "$E/bin" "$E/.claude/worktrees"; printf 'x\n' > "$E/bin/x.sh"
-git -C "$E" worktree add -q -b fix/foo/mikaela "$E/.claude/worktrees/foo" || fail "worktree foo 建不起來"
-W="$(cd "$E/.claude/worktrees/foo" && pwd -P)"
+mkdir -p "$E/bin"; printf 'x\n' > "$E/bin/x.sh"
 OUT="$FX/out"; ERR="$FX/err"
 ID=a-sh-quote
 
@@ -20,15 +18,24 @@ card() { # card <slug> [frontmatter 行…]：只有 inbox.md、證據提到 bin
   mkdir -p "$C/$s"; printf 'schema: opsx\n' > "$C/$s/.openspec.yaml"
   { printf -- '---\ntype: 功能\nsource: me\nfound: 2026-11-10\nrelated:\nkind_of_work: planned\n'; [ $# -eq 0 ] || printf '%s\n' "$@"; printf -- '---\n\n## 一句話\n\n%s\n\n## 證據\n\n- 原本的證據 bin/x.sh\n' "$s"; } > "$C/$s/inbox.md"
 }
-# 併入靠共同檔案：預設帶 --evidence bin/x.sh，呼叫端再帶一次 --evidence 會蓋掉它
-merge() { (cd "$W" && opsx new --name "$ID" --repo "$E" --evidence bin/x.sh "$@") > /dev/null 2> "$ERR" || fail "併入失敗：$(cat "$ERR")"; }
+# 一行形狀的併入段：opsx new 已不寫，舊卡上還有，照樣要拆得出
+merge() { # merge [--name <id>] [--type <type>] [--evidence <一行>] -- <一句話>：在 x 追加一段
+  local id="$ID" type=bug ev=bin/x.sh
+  while [ "$1" != -- ]; do
+    case "$1" in --name) id="$2" ;; --type) type="$2" ;; --evidence) ev="$2" ;; esac
+    shift 2
+  done
+  python3 -I "$OPSX_ROOT/tests/merged_line.py" "$OPSX_ROOT/bin/lib" "$C/x" "$id" 2026-11-11T10:40:00+08:00 agent:foo planned "$ev" "$type" "$2" 2> "$ERR" \
+    || fail "寫不進併入段：$(cat "$ERR")"
+  printf '2026-11-11T10:40:00+08:00\t系統\t已決定\t併入 %s\tagent:foo\n' "$id" >> "$C/x/decisions.tsv"
+}
 split() { opsx split-out --repo "$E" "$@" > "$OUT" 2> "$ERR"; }
 dirs() { find "$C" -mindepth 1 -maxdepth 1 -type d | sed 's#.*/##' | LC_ALL=C sort | tr '\n' ' '; }
 
-# --- 拆回獨立的卡：併入 id 是 opsx new 的 --name，拆出來的卡就叫這個名字（board-actions「併入 id 是卡名」）---
+# --- 拆回獨立的卡：拆出來的卡就叫併入 id 的名字（board-actions「併入 id 是卡名」）---
 # 併入時在段前補的空行不屬於那一段，拆完留著：x 是併入前的內容加一個空行
 reset; card x; cp "$C/x/inbox.md" "$FX/orig.md"; printf '\n' >> "$FX/orig.md"
-merge --kind-of-work planned --evidence "bin/x.sh 紅" -- 鉤子漏擋
+merge --evidence "bin/x.sh 紅" -- 鉤子漏擋
 assert_grep "^- id: $ID\$" "$C/x/inbox.md"
 split x "$ID"; assert_eq "$?" 0 "拆出要退出 0：$(cat "$ERR")"
 assert_eq "$(cat "$OUT")" "$ID" "stdout 是新 slug"
@@ -43,7 +50,7 @@ assert_eq "$(find "$E/openspec" -maxdepth 1 -name '.reserve-*' | wc -l | tr -d '
 
 # planned、沒有 impact/evidence 的段：新殼也不寫這兩行；段內 type 寫回去
 reset; card x
-(cd "$W" && opsx new --name "$ID" --type 技術債 --kind-of-work planned --repo "$E" -- "bin/x.sh 沒有事實") > /dev/null 2> "$ERR" || fail "併入失敗：$(cat "$ERR")"
+merge --type 技術債 --evidence "" -- "bin/x.sh 沒有事實"
 assert_grep "^- id: $ID\$" "$C/x/inbox.md"
 split x "$ID"; assert_eq "$?" 0 "$(cat "$ERR")"
 assert_grep '^source: agent:foo$' "$C/$ID/inbox.md"; assert_grep '^type: 技術債$' "$C/$ID/inbox.md"
@@ -54,8 +61,8 @@ assert_grep '^## 證據$' "$C/$ID/inbox.md"
 # --- 32 字的卡名併入兩次：第二段 id 是 <名>-2（34 字），拆出來的殼要截回 32 字以內 ---
 reset; card x
 L32=keyboard-covers-chat-input-box-1
-(cd "$W" && opsx new --name "$L32" --kind-of-work planned --repo "$E" --evidence bin/x.sh -- 第一段) > /dev/null 2> "$ERR" || fail "併入失敗：$(cat "$ERR")"
-(cd "$W" && opsx new --name "$L32" --kind-of-work planned --repo "$E" --evidence bin/x.sh -- 第二段) > /dev/null 2> "$ERR" || fail "併入失敗：$(cat "$ERR")"
+merge --name "$L32" -- 第一段
+merge --name "$L32" -- 第二段
 assert_grep "^- id: $L32-2\$" "$C/x/inbox.md"
 split x "$L32-2"; assert_eq "$?" 0 "$(cat "$ERR")"
 assert_eq "$(cat "$OUT")" keyboard-covers-chat-input-box-2 "截中段、保留最後一段"

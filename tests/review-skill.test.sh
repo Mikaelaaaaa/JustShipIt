@@ -17,7 +17,12 @@ for f in "$STEP2" "$STEP3" "$STEP4" "$STEP5" "$GUARD"; do [ -s "$f" ] || fail "s
 # --- 1.1 Agent A 被要求回傳 D_TABLE（含照做的），每個 finding 註明 D-id ---
 assert_fixed 'Also return `D_TABLE`' "$STEP2"
 assert_fixed 'followed as well as violated' "$STEP2"
-assert_fixed 'status: <followed|violated>' "$STEP2"
+assert_fixed 'status: <followed|violated|superseded>' "$STEP2"
+# grill-honor-inbox-rulings R2.2：帶 `已被 D<n> 取代` 的 D 不檢查
+assert_fixed 'A D with an `已被 D<n> 取代` line is not checked: its D_TABLE row says superseded and points at the D that replaced it.' "$STEP2"
+assert_fixed '(followed → 照做, violated → 偏離, superseded → 已取代)' "$STEP3"
+# D17：跳過前確認取代它的 D 存在
+assert_fixed 'Before it skips one, it checks that the D named in that line exists in design.md and is not the same D; when it does not, that is a MUST_FIX finding against the skipped D.' "$STEP2"
 assert_fixed 'd_id: <related D-id, or none>' "$STEP2"
 assert_fixed 'Agents B and C write `d_id: none`' "$STEP3"
 assert_fixed 'keep every row, followed ones included' "$STEP3"
@@ -31,7 +36,7 @@ n=$(grep -cF 'D-id <Dn|none>' "$STEP5"); [ "$n" -ge 4 ] || fail "D-id slot in al
 # --- 2.1 範圍：因果判準，退回看 diff 行；task 已勾但沒實作屬範圍內 ---
 assert_fixed 'cannot happen on main' "$STEP3"
 assert_fixed 'a caller this change broke' "$STEP3"
-assert_fixed 'git diff -U0 <remote>/main...HEAD' "$STEP3"
+assert_fixed 'git diff -U0 <range>' "$STEP3"
 assert_fixed 'happens on main too' "$STEP3"
 assert_not_fixed 'always Consider, never Act on' "$STEP3"
 assert_fixed 'BUG = task checked and the diff has no code for it' "$STEP2"
@@ -57,12 +62,11 @@ assert_fixed '確認: <sha>' "$STEP5"
 
 # --- 範圍外開卡帶 --type 與 path:line，slug 可能是既有的卡（specs/card-auto-merge「review 的範圍外開卡」）---
 grep -F -- '- **範圍外.**' "$STEP4" > "$FX/oos"; [ -s "$FX/oos" ] || fail "Step 4 找不到範圍外段"
-for k in 'opsx new' '--type' 'path:line' 'existing card'; do assert_fixed "$k" "$FX/oos"; done
+for k in 'opsx new' '--type' '--standalone' 'path:line'; do assert_fixed "$k" "$FX/oos"; done
 assert_not_fixed 'openspec new change' "$FX/oos"; assert_not_fixed '--area' "$FX/oos"; assert_not_fixed 'areas.txt' "$FX/oos"
 # me-20261111-1326：開卡步驟不教 agent 帶 --source
 assert_fixed '不要帶 `--source`' "$FX/oos"
-assert_fixed '併進' "$FX/oos"; assert_fixed '--evidence' "$FX/oos"
-assert_fixed 'before you know whether it merges' "$FX/oos"; assert_fixed 'opsx split-out' "$FX/oos"
+assert_fixed '--evidence' "$FX/oos"
 
 # --- 2.3 hook 擋下：引用的共用文件要解析得到，不在本文重寫 ---
 assert_fixed '../../references/harness-claude-code.md' "$STEP4"
@@ -98,7 +102,7 @@ for k in 'an empty workflows directory is no CI' 'has no CI when the repo has a 
 done
 # 沒 CI 開審前不跑測試；全套交給 MR 開了之後的 babysit，結果擋合併、不擋 review
 for k in 'Without CI, review runs no test before it starts and does not run the whole suite.' \
-  'The whole suite runs once after the MR opens, in step 6b of `../babysit/SKILL.md`, and its result is a merge condition, not a review condition.'; do
+  'The whole suite runs once after the user approves the MR, in step 6b of `../babysit/SKILL.md`, and its result is a merge condition, not a review condition.'; do
   assert_fixed "$k" "$FX/noci"
 done
 # 舊的「review 前跑全套、有紅退回」不能回來
@@ -162,169 +166,34 @@ assert_fixed 'Before opening a card for a guard red on main, look for a card who
 assert_fixed 'When that gate is answered, run the whole of Step 0 again, not only the guards that could not run.' "$FX/ci"
 awk -v a="$FIRST" -v b='A red guard is compared with the base' '{ i=index($0,a); j=index($0,b); exit !(i>0 && j>0 && i<j) }' "$FX/ci" || fail "環境跑不起來的優先句要寫在紅守門比對之前"
 
-# --- 產表步：Step 1 之後、Step 2 之前；每輪都產，確認 pass 不產；prompt 四行加 design:（specs/review-logic-map、pr-logic-map）---
-MAP="$FX/map"; section "Step 1b" > "$MAP"; [ -s "$MAP" ] || fail "section missing: Step 1b"
-[ "$(line_of '## Step 1b' "$SK")" -gt "$(line_of '## Step 1: shared inputs' "$SK")" ] || fail "Step 1b 要在 Step 1 之後"
-[ "$(line_of '## Step 2' "$SK")" -gt "$(line_of '## Step 1b' "$SK")" ] || fail "Step 1b 要在 Step 2 之前"
-assert_fixed 'Wait for the map before Step 2' "$MAP"
-assert_fixed 'The confirm pass and the base-merge confirm pass in Step 4 do not run this step' "$MAP"
-assert_fixed 'git fetch <remote> main' "$MAP"
-assert_fixed '產表失敗：fetch 失敗' "$MAP"
-assert_fixed '`<map path>` is the absolute path of `openspec/changes/<slug>/logic-map.md` in the checkout that holds `openspec/`' "$MAP"
-python3 -I - "$MAP" <<'PY' || fail "產表步的 prompt 區塊不是那五行，或 sentinel 不在派之前"
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-if not text.index("write the sentinel file `logic-map.started`") < text.index("Spawn one fresh subagent"):
-    sys.exit("sentinel 在派之後")
-blocks = [b for b in re.findall(r"```\n(.*?)```", text, re.S) if b.lstrip().startswith("repo: ")]
-if len(blocks) != 1:
-    sys.exit("找不到以 repo: 開頭的 prompt 區塊")
-lines = [l.strip() for l in blocks[0].strip().splitlines()]
-want = ["repo: ", "range: <remote>/main...HEAD", "output: <map path>", "design: <absolute path of", "Load "]
-if len(lines) != 5 or not all(l.startswith(w) for l, w in zip(lines, want)) or "../logic-map/SKILL.md" not in lines[4]:
-    sys.exit("prompt：%r" % lines)
-PY
-grep -F 'Nothing else goes into the prompt' "$MAP" > "$FX/map-deny"
-for k in 'spec' 'proposal' 'report' 'tasks' 'explore' 'grill' 'conversation' 'PR title or description'; do
-  grep -qF -- "$k" "$FX/map-deny" || fail "產表步禁止清單缺 $k"
-done
-for k in 'never build the map in this session' '產表失敗：無 Agent 工具' '`產表失敗：<reason>`' \
-  'replaces the one line under `## 邏輯表`' 'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>' 'overwrite the whole line'; do
-  assert_fixed "$k" "$MAP"
-done
+# 依據行不擋 review，列進 report.md 的 ## 依據提示；照建議代答的題由協調者重新判斷（coordinate-no-auto-answer design D9、D11）
+assert_fixed 'A 依據 line (`缺依據`, `依據沒點名原則檔或規格`, `照建議代答，沒有判斷`, `找不到「- D<數字>」或「### D<數字>」寫法的決定`) does not stop review: copy it under `## 依據提示` in report.md.' "$SK"
+assert_fixed 'A `照建議代答，沒有判斷` gate is cleared only by the coordinator judging it again (`../lead/SKILL.md` duty 2)' "$SK"
+assert_fixed '## 依據提示' "$STEP5"
 
-# --- 產表失敗停在 gate，不回呼叫端（specs/review-logic-map「產表失敗停在 gate」）---
-assert_not_fixed 'A failed map stops nothing' "$MAP"
-assert_not_fixed 'Then end this step and go on to the caller' "$MAP"
-assert_fixed 'Then write a gate in gates.md and stop' "$MAP"
-assert_fixed 'the caller'"'"'s next step does not run' "$MAP"
-assert_fixed 'Never fall back to the `<remote>/main` already on disk' "$MAP"
-assert_fixed '`logic-map-failed-<n>`' "$MAP"
-# R1.3 最大號加 1，跟 hooks/openspec-stop-gate.sh write_auto_gate 一樣；較早的 gate 被刪時不重名
-assert_not_fixed 'one more than the number of' "$MAP"
-assert_fixed 'one more than the largest number among the `## logic-map-failed-<n>` gates already in gates.md, so the first gate is `logic-map-failed-1`' "$MAP"
-assert_not_fixed '0 when there are none' "$MAP"
-# R1.4 失敗 Outline「subagent 回報成功，但輸出檔不存在」列；FETCH_HEAD 比對釘整句方向
-assert_fixed 'or `<map path>` does not exist or is not newer than `logic-map.started` afterwards' "$MAP"
-assert_fixed 'When the file is newer, the user fetched into this worktree: skip the fetch of sub-step 1' "$MAP"
-# R1.1 pane 重開後只收到答案的 prompt：先看最新的 logic-map-failed gate，不從子步 1 重來
-grep -F 'look at the newest `## logic-map-failed-<n>` gate in gates.md' "$MAP" > "$FX/failed-entry"
-[ -s "$FX/failed-entry" ] || fail "1b 缺入口讀 logic-map-failed gate"
-for k in 'When it is open, repeat its question and stop; open no new gate' \
-  'When it is answered and the line under `## 邏輯表` is a `產表失敗：` line, or there is no such line yet' \
-  'continue by that answer as the list under sub-step 3 says, instead of starting at sub-step 1'; do
-  grep -qF -- "$k" "$FX/failed-entry" || fail "入口讀 gate 缺 $k"
+# --- 整支 PR 只 review 一次、之後只確認（map-once-at-mr specs/review-once）---
+for k in 'A card is reviewed once.' '| has the title, and every `R` task is checked | the confirm pass in Step 4. Spawn no reviewer |' \
+  '| has the title, and an item under `### 待修（範圍內）` has an unchecked `R` task | nothing to confirm yet: continue to `/opsx-workflow:apply <slug>` |'; do
+  assert_fixed "$k" "$STEP0"
 done
-python3 -I - "$MAP" <<'PY' || fail "讀 logic-map-failed gate 要在 mr: none 預檢與子步 1 之前"
-import sys
-t = open(sys.argv[1], encoding="utf-8").read()
-if not t.index("look at the newest `## logic-map-failed-<n>`") < t.index("skip：mr: none") < t.index("1. `git fetch <remote> main`"):
-    sys.exit("順序")
-PY
-# R1.2 ref 不存在時 git log 只有 stderr，不能當成空 diff
-assert_fixed '`git rev-parse --verify <remote>/main` succeeds, and `git log --oneline <remote>/main..HEAD` exits 0 and prints nothing' "$MAP"
-# Examples 表每列：失敗行 → type、選項
-grep -F -- '- `產表失敗：fetch 失敗`:' "$MAP" > "$FX/gate-fetch"
-for k in '`type: decision`' '`needs: run`' 'git -C <absolute path of this checkout> fetch <remote> main'; do
-  grep -qF -- "$k" "$FX/gate-fetch" || fail "fetch gate 缺 $k"
+grep -F -A6 -- '- **Confirm pass**' "$STEP4" > "$FX/confirm"; [ -s "$FX/confirm" ] || fail "Step 4 找不到 Confirm pass 段"
+# 沒修好：第 1 次回 apply、第 2 次開 gate；這次修改弄壞的算同一項
+for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 第 1 次確認沒過` to the item'"'"'s line' \
+  'An item that already carries that mark gets a `type: decision` gate instead' 'What the fix broke counts as the same item.' \
+  '`### 確認時看到的其他 bug`' 'Add no task and do not hold the MR for it.' \
+  'write one line `確認: <sha>` (the current HEAD) in report.md' 'Write it also when the review sent nothing back but HEAD has moved since' \
+  'While an item is still open, write no such line.'; do
+  assert_fixed "$k" "$FX/confirm"
 done
-grep -F -- '- `產表失敗：無 Agent 工具`:' "$MAP" > "$FX/gate-noagent"
-# 沒有建議也沒有 Recommended 的題協調者不代答，一定交人（docs-lead-reflect-text：不靠建議字句裡的「你在看板」）
-for k in '`type: decision`' '`你在看板派一個 claude pane 重產`' '這張不要表，直接放行' 'no `建議:` line and no `(Recommended)` label'; do
-  grep -qF -- "$k" "$FX/gate-noagent" || fail "無 Agent 工具 gate 缺 $k"
-done
-grep -qF '建議: 你在看板派一個 claude pane 重產' "$FX/gate-noagent" && fail "無 Agent 工具 gate 不能再寫建議行"
-grep -qF '重產 (Recommended)' "$FX/gate-noagent" && fail "無 Agent 工具 gate 的選項不能標 Recommended"
-grep -F -- '- any other `產表失敗：<reason>`' "$MAP" > "$FX/gate-other"
-for k in '`type: decision`' '重跑產表 (Recommended)' '這張不要表，直接放行'; do
-  grep -qF -- "$k" "$FX/gate-other" || fail "subagent 失敗 gate 缺 $k"
-done
-! grep -qF 'needs: run' "$FX/gate-noagent" "$FX/gate-other" || fail "只有 fetch gate 帶 needs: run"
+assert_fixed '### 確認時看到的其他 bug' "$STEP5"
+assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$STEP5"
+# review 不產邏輯表，brief 也不帶；舊的多輪寫法不能回來
+for k in 'Step 1b' 'logic-map-undecided' 'logic-map bug item' 'Spawn one fresh subagent' 'In round 2' 'Two rounds at most'; do assert_not_fixed "$k" "$SK"; done
+assert_fixed 'The review writes no `## 邏輯表` section' "$STEP5"
+assert_fixed 'The lead writes the paths `opsx spec-paths <slug> --repo <main checkout>` prints into the brief' "$STEP2"
+# 卡有 spec: 時，非使用者的 Dn 跟規格相反、程式照規格做，Agent A 不算違反
+assert_fixed 'When the card has `spec:`, code that follows a spec entry does not violate a Dn that says otherwise unless that Dn is a user'"'"'s Dn, as `../logic-map/SKILL.md` defines it; only a user'"'"'s Dn overrides the spec.' "$STEP2"
 
-# --- gate 答完的接續（「使用者跑過 fetch」「使用者沒跑或跑錯目錄」「選放行」「選重跑不寫 skip」）---
-grep -F -- '- fetch gate:' "$MAP" > "$FX/ans-fetch"
-for k in 'git rev-parse --git-path FETCH_HEAD' '`opened_at`' 'skip the fetch of sub-step 1' 'write another fetch gate' 'FETCH_HEAD 不存在'; do
-  grep -qF -- "$k" "$FX/ans-fetch" || fail "fetch gate 答完的接續缺 $k"
-done
-# R3.1 重跑與改派的 claude pane 都從 mr: none 預檢重來，不跳過 D4；只有沒有 Agent 工具的 session 記 log 後停
-grep -F -- '- 重跑產表:' "$MAP" | grep -qF 'start again from the `mr: none` check before sub-step 1' || fail "重跑產表要從 mr: none 預檢重來"
-grep -F -- '- 你在看板派一個 claude pane 重產:' "$MAP" > "$FX/ans-claude"
-[ -s "$FX/ans-claude" ] || fail "缺「你在看板派一個 claude pane 重產」答完的接續"
-for k in 'A session that has the Agent tool starts again from the `mr: none` check before sub-step 1' \
-  'Only a session without the Agent tool runs `opsx log'; do
-  grep -qF -- "$k" "$FX/ans-claude" || fail "派 claude pane 缺 $k"
-done
-grep -F -- '- 這張不要表，直接放行:' "$MAP" > "$FX/ans-skip"
-for k in 'skip：使用者放行（logic-map-failed-<n>）' "go on to the caller's next step"; do
-  grep -qF -- "$k" "$FX/ans-skip" || fail "放行缺 $k"
-done
-
-# --- mr: none 空 diff 卡不產表（「只動 openspec 的卡」「mr: none 但有 commit」）---
-grep -F 'skip：mr: none' "$MAP" > "$FX/mrnone"; [ -s "$FX/mrnone" ] || fail "缺 mr: none 不產表"
-for k in '`mr: none`' 'git log --oneline <remote>/main..HEAD' 'prints nothing' 'spawn nothing and open no gate'; do
-  grep -qF -- "$k" "$FX/mrnone" || fail "mr: none 段缺 $k"
-done
-python3 -I - "$MAP" <<'PY' || fail "mr: none 判斷要在子步 1 之前"
-import sys
-t = open(sys.argv[1], encoding="utf-8").read()
-if not t.index("skip：mr: none") < t.index("1. `git fetch <remote> main`"):
-    sys.exit("順序")
-PY
-for k in 'comment' '留言' 'gh pr' 'glab api'; do assert_not_fixed "$k" "$MAP"; done
-assert_fixed '## 邏輯表' "$STEP5"
-
-# --- bug 類 ⚠ 交 Agent A 確認；沒確認的進 Dismissed ---
-assert_fixed 'Also confirm every `bug：違反 design Dn` item of the logic map' "$STEP2"
-assert_fixed 'A logic-map bug item that Agent A does not confirm goes to Dismissed' "$STEP3"
-
-# --- 沒經過決定與未分類的 ⚠ 進同一個 gate；程式整理與照 design D 不進；答案寫回 design ---
-grep -F -- '- **Logic map, undecided.**' "$STEP4" > "$FX/undecided"; [ -s "$FX/undecided" ] || fail "Step 4 找不到 Logic map, undecided 段"
-for k in '`logic-map-undecided-r<N>`' '`type: decision`' '2 to 4 options' 'Recommended' '沒有 design.md，未分類' \
-  '`程式整理` items, `協調者代決：` items and 照 design D items never go into the gate' 'not verified'; do
-  assert_fixed "$k" "$FX/undecided"
-done
-grep -F -- '- **Logic map gate answered.**' "$STEP4" > "$FX/answered"; [ -s "$FX/answered" ] || fail "Step 4 找不到 Logic map gate answered 段"
-for k in 'design.md' '使用者 <日期> 回邏輯表 ⚠ 選 <選項>' 'review 退回' '/opsx-workflow:apply <slug>' '/opsx-workflow:pr <slug>' 'not a round'; do
-  assert_fixed "$k" "$FX/answered"
-done
-# 協調者代答的題不記成使用者答的
-for k in 'starts with 「協調者代決」' '協調者 <日期> 代決邏輯表 ⚠ 選 <選項>'; do
-  assert_fixed "$k" "$FX/answered"
-done
-assert_fixed 'A `沒經過決定` ⚠ in the logic map is not Consider: its gate holds the card before `/opsx-workflow:pr`.' "$STEP5"
-
-# --- R1.1 第 1 輪產表不建出 report.md：router 看到 report.md 會判成 pr（bin/lib/stage.sh） ---
-assert_fixed 'When report.md does not exist yet (round 1), do not create it here: keep the line and write it under `## 邏輯表` in Step 5.' "$MAP"
-# --- R1.2 design: 行跟 <map path> 同一個 checkout：dispatch worktree 沒有 openspec/ ---
-assert_fixed 'design: <absolute path of `openspec/changes/<slug>/design.md` in the same checkout as `<map path>`>' "$MAP"
-# --- R1.3 gate 答完的處理：review 重進不算一輪；寫回後記 寫回: 行、清掉邏輯表行、照 Step 5 規則接下一步 ---
-for k in '`寫回: <日期> · <新的 D>`' 'continue by Step 5'"'"'s rule'; do
-  assert_fixed "$k" "$FX/answered"
-done
-assert_not_fixed 'when no answer changes the code, continue to `/opsx-workflow:pr <slug>`' "$FX/answered"
-
-# --- R2.4 Step 0 先認 gate、再算輪數；寫回後照那步的接續，不停 ---
-GATE0='Before reading the round: when the newest `logic-map-undecided-r*` gate is answered and has no `寫回:` line, the answers are not in design.md yet: run only the **Logic map gate answered** step of Step 4, which is not a round, then continue as that step says.'
-assert_fixed "$GATE0" "$STEP0"
-[ "$(line_of "$GATE0" "$SK")" -lt "$(line_of 'Read the round from report.md' "$SK")" ] || fail "Step 0 認 gate 的段落要在算輪數之前"
-assert_not_fixed 'and stop there' "$STEP0"
-# --- R2.2 每輪自己的 gate id，認最新一個；logic-map-undecided-gate D2：取比現有都大的號，至少等於輪次，pr／babysit 同一條 ---
-assert_fixed 'with id `logic-map-undecided-r<N>`, where N is the largest existing `logic-map-undecided-r*` number plus 1, and at least this review round' "$FX/undecided"
-assert_fixed '`/opsx-workflow:pr` and babysit take N the same way' "$FX/undecided"
-assert_fixed 'Never reuse an id' "$FX/undecided"
-assert_not_fixed 'where N is this review round' "$FX/undecided"
-# --- logic-map-undecided-gate D3：處理過的項在 logic-map.md 行尾留標記，bug 與程式整理不加 ---
-assert_fixed 'append ` · 開卡 <slug>` (card opened) or ` · gate <gate id>` (entered the gate) at the end of that item'"'"'s line under `### ⚠ 要看的地方` in logic-map.md; nothing follows it.' "$FX/undecided"
-assert_fixed '`bug：` and `程式整理` items get no mark.' "$FX/undecided"
-# --- R2.1 改程式的答案也進待修，pr 與 Stop hook 才擋得到；R2.3 群組編號接現有最大的 R ---
-assert_fixed 'list it under `### 待修（範圍內）` in report.md with its task id' "$FX/answered"
-assert_fixed 'numbered after the largest `## R<k>.` group already in tasks.md, not after the round' "$FX/answered"
-assert_not_fixed '## R<N>. review 退回' "$FX/answered"
-# --- R2.5 失敗行第 1 輪也不建 report.md；寫回時整段刪掉 ## 邏輯表，對上 pr 5c 的「沒有這一段」 ---
-assert_not_fixed '(add the heading when it is missing)' "$MAP"
-assert_fixed 'In round 1, when report.md does not exist yet, keep the failure line for Step 5 the same way.' "$MAP"
-assert_fixed 'Delete the whole `## 邏輯表` section from report.md' "$FX/answered"
-assert_not_fixed 'Clear the line under `## 邏輯表`' "$FX/answered"
 # --- Consider 的行尾標記（me-20261117-1421 D10）：使用者自己加「· 接受」，重寫時保留，不為 Consider 開 gate ---
 assert_fixed 'keeps the `· 接受` or `· 開卡 <slug>` mark at the end of every Consider item that is still listed' "$STEP5"
 assert_fixed 'The user accepts a Consider item by adding `· 接受` at the end of its line' "$STEP5"
@@ -339,7 +208,11 @@ CONT="$OPSX_ROOT/references/continue.md"
 STEP1="$FX/step1"; section "Step 1:" > "$STEP1"; [ -s "$STEP1" ] || fail "section missing: Step 1"
 # Scenario：本地 main 舊了；寫死 main 的舊指令
 assert_fixed 'git fetch <remote> main' "$STEP1"
-for k in 'git diff <remote>/main...HEAD' 'git diff --name-only <remote>/main...HEAD' 'git log --oneline <remote>/main...HEAD'; do assert_fixed "$k" "$STEP1"; done
+# deps-met-by-open-mr：reviewer 的 diff、檔案、commit 清單與範圍內判定用 opsx map-range 的範圍，跟邏輯表同一個；不再寫死 main...HEAD
+assert_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
+for k in 'git diff <range>' 'git diff --name-only <range>' 'git log --oneline <range>'; do assert_fixed "$k" "$STEP1"; done
+assert_fixed '產表失敗' "$STEP1"
+for f in "$STEP1" "$STEP3"; do grep -qF 'main...HEAD' "$f" && fail "reviewer diff 與範圍判定段不能寫死 main...HEAD：$(grep -F 'main...HEAD' "$f")"; done
 assert_fixed 'git diff --name-only <remote>/main...HEAD' "$CONT"
 for f in "$SK" "$CONT"; do
   for k in 'git diff main...HEAD' 'git diff --name-only main...HEAD' 'git log --oneline main...HEAD' 'git diff -U0 main...HEAD'; do assert_not_fixed "$k" "$f"; done
@@ -353,9 +226,10 @@ assert_fixed 'For a card whose PR has `mr: none`, 範圍內 = the finding falls 
 # Scenario：找不到靜態守門；沒有輪次標題的 report.md
 assert_fixed 'Step 0 never creates or writes report.md.' "$STEP0"
 assert_not_fixed 'under `## 測試` in report.md' "$STEP0"
-assert_fixed 'A report.md whose first line is not `# Review · <slug> · 第 <N> 輪` counts as round 0: this run rewrites it from the template and keeps its `## MR` section, its `## 邏輯表` line and its unfinished `### 待修（範圍內）` items, as Step 5 says.' "$STEP0"
+assert_fixed '| missing, or its first line is not `# Review · <slug> · 第 <N> 輪` | the review: Steps 1 to 5. It rewrites such a report from the template and keeps its `## MR` section, its `## 邏輯表` line and its unfinished `### 待修（範圍內）` items, as Step 5 says |' "$STEP0"
 # 從模板重寫時保留清單含 ## MR、## 邏輯表、### 待修（範圍內）（D87）
-assert_fixed 'It also keeps the line under `## 邏輯表` (the map, failure or `skip：` line Step 1b wrote) and every item under `### 待修（範圍內）` whose `R` task in tasks.md is still unchecked' "$SK"
+assert_fixed 'above all an existing `## MR` section and `## 邏輯表` line' "$STEP5"
+assert_fixed 'it carries those two over, and every item under `### 待修（範圍內）` whose `R` task in tasks.md is still unchecked' "$STEP5"
 # Scenario：CI 偵測的邊界（Examples 每一列）
 assert_fixed 'A GitLab primary has CI when the repo has a committed `.gitlab-ci.yml`, one `git ls-files` lists; a file only in the working tree is no CI;' "$FX/noci"
 assert_fixed 'a GitHub primary has CI when `.github/workflows/` itself holds a `.yml` or `.yaml` file; one in a subdirectory of it does not count' "$FX/noci"
@@ -366,7 +240,6 @@ assert_fixed 'A card whose spec has a Requirement describing stored data or the 
 assert_fixed 'no Requirement about stored data or a migration' "$SK"
 
 # --- board-driven-automation/subs/review-report-rules specs/opsx-review-fix、specs/pr-logic-map ---
-section "Step 1b" > "$FX/step1b"; [ -s "$FX/step1b" ] || fail "section missing: Step 1b"
 # Scenario：讀過證據後駁回；引不出證據
 assert_fixed '**Dismissed**: evidence does not hold; say why, citing a file:line you read in this session.' "$STEP3"
 assert_fixed 'When you cannot cite one, hand the finding'"'"'s text to that reviewer for one more run; when it still gives none, the finding goes to Consider. Never dismiss from memory.' "$STEP3"
@@ -375,20 +248,13 @@ assert_fixed 'Such a change is not folded into Act on as a routine fix: list eac
 assert_fixed '## 守門數字' "$STEP5"
 assert_fixed '<file:line> <改前> → <改後> · <原因>' "$STEP5"
 assert_fixed 'With no such change, report.md has no `## 守門數字` section.' "$STEP5"
-# Scenario：寫 gate 再標；先標再當掉
-assert_fixed 'Mark an item only after its action landed: ` · gate <gate id>` after the gate is in gates.md and its `## <gate id>` heading reads back there, ` · 開卡 <slug>` after `opsx new` printed the slug.' "$STEP4"
-assert_fixed 'A mark never comes before its gate or card, so a crash in between leaves no mark pointing at a gate that does not exist.' "$STEP4"
-# Scenario：同一條既有項重產後仍有開卡標記；措辭不同的項目
-assert_fixed 'Before spawning, read the old map at `<map path>` and note every item under `### ⚠ 要看的地方` that ends with ` · 開卡 <slug>` or ` · gate <gate id>`.' "$FX/step1b"
-assert_fixed 'append its mark to the new item whose node and text are both the same, so it opens no second card or gate; every other item is new.' "$FX/step1b"
-assert_fixed '`/opsx-workflow:pr` and babysit move the marks the same way, since they run these sub-steps.' "$FX/step1b"
-# Scenario：新表寫成；subagent 沒寫新表
-assert_not_fixed 'Delete `<map path>` before spawning' "$FX/step1b"
-assert_fixed 'write the sentinel file `logic-map.started` next to `<map path>`, holding the head sha' "$FX/step1b"
-assert_fixed 'or `<map path>` does not exist or is not newer than `logic-map.started` afterwards' "$FX/step1b"
-# Scenario：放行行算不算已處理（review 寫的放行行帶 sha）
-assert_fixed '`skip：使用者放行（logic-map-failed-<n>）· <head sha 前 7 碼>`' "$FX/step1b"
-assert_not_fixed '`skip：使用者放行（logic-map-failed-<n>）`,' "$FX/step1b"
+# --- 沒查完要列出（me-20261120-1138-2 D3）---
+assert_fixed 'Every reviewer ends its report with `UNCHECKED:`, the files and parts it did not finish reading or verifying, or `none`; an unchecked part is not clean.' "$STEP2"
+assert_fixed 'UNCHECKED: <file or part not finished, one per line, or none>' "$STEP2"
+assert_fixed "A reviewer's \`UNCHECKED:\` lines go into no bucket: copy them under \`### 沒查完\` in report.md, and never write those parts up as checked and clean." "$STEP3"
+assert_fixed '### 沒查完' "$STEP5"
+assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
+[ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
 
 # --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---
 PROBE='Look with `git ls-files .github` and `ls -a` at the repo root: the grant hook denies any Bash command whose text names `.gitlab-ci.yml` or `.github/workflows`, even a read.'

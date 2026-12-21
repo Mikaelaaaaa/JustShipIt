@@ -15,6 +15,7 @@ st_card_dir() { # <top> <slug>
 # pane 的卡在 dispatch.json 記了交接給分支卡（handed_to，同一個 pane 續接）不算：那個 worktree 本來就換到子卡的分支
 st_slug_conflict() { # <top> <分支卡> <pane 卡>
   [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] || return 1
+  case "$2" in "$3"--*) return 1 ;; esac   # 子 change 的分支在主卡的 worktree 裡是同一張卡的工作
   [ -d "$(st_card_dir "$1" "$2")" ] && [ -d "$(st_card_dir "$1" "$3")" ] || return 1
   [ -f "$OPSX_STATE_DIR/dispatch.json" ] \
     && jq -e --arg k "${1##*/}/$3" --arg c "$2" '(.[$k].handed_to // []) | index($c) != null' "$OPSX_STATE_DIR/dispatch.json" >/dev/null 2>&1 \
@@ -93,19 +94,64 @@ st_needs_grill() {
 # ## MR 段（標題那一行之後到下一個 ## 之前）的第一個 MR 網址：別段引用的 MR 不是這張卡的。
 # 不 fork：collect 每張卡都判。整段一次比對，字元類排除換行，跟 grep 逐行找第一個相同
 st_mr_url() {
-  local c re='https?://[^ )'$'\n'']+/(merge_requests|pull)/[0-9]+'
+  local ST_SECTION re='https?://[^ )'$'\n'']+/(merge_requests|pull)/[0-9]+'
+  st_section "$1" MR
+  [[ $ST_SECTION =~ $re ]] && printf '%s\n' "${BASH_REMATCH[0]}"
+  return 0
+}
+st_mr_in_report() { [ -n "$(st_mr_url "$1")" ]; }
+# 把 report.md 的 `## <標題>` 段（到下一個 ## 之前）放進呼叫端的 ST_SECTION，開頭多一個換行；沒有檔或沒有這一段是空字串
+st_section() { # <卡目錄> <標題>
+  local c head=$'\n'"## $2[[:blank:]]*"$'\n'
+  ST_SECTION=""
   [ -f "$1/report.md" ] || return 0
   IFS= read -r -d '' c < "$1/report.md" || true # -d '' 讀到檔尾一定回 1，呼叫端多半是 set -e
   c=$'\n'"${c//$'\r'/}"
   # 標題行尾端的空白跟 mr_update_url 一樣容許
-  local head=$'\n''## MR[[:blank:]]*'$'\n'
   [[ $c =~ $head ]] || return 0
-  c="${c#*"${BASH_REMATCH[0]}"}"
-  c="${c%%$'\n''## '*}"
-  [[ $c =~ $re ]] && printf '%s\n' "${BASH_REMATCH[0]}"
+  c=$'\n'"${c#*"${BASH_REMATCH[0]}"}"
+  ST_SECTION="${c%%$'\n''## '*}"
+}
+# 邏輯表產好了：`## 邏輯表` 第一個非空行是本卡的表，或使用者放行的 skip：。跟 mergeready.card_blockers 的 MAP_NOT_READY 同一條
+st_map_ready() { # <卡目錄> <slug>
+  local ST_SECTION first
+  st_section "$1" 邏輯表
+  first="${ST_SECTION#"${ST_SECTION%%[![:space:]]*}"}"; first="${first%%$'\n'*}"
+  local re='^openspec/changes/([^ ]+)/logic-map\.md · [0-9a-f]{7,40}[[:blank:]]*$'
+  case "$first" in skip：*) return 0 ;; esac
+  [[ $first =~ $re ]] && [ "${BASH_REMATCH[1]}" = "$2" ]
+}
+# 使用者打得開邏輯表：檔案在，或放行不要表。只在還沒審過時看，審過之後不重產表，檔案不見由 mergeready 擋合併
+st_map_openable() { # <卡目錄>
+  local ST_SECTION re='^[[:space:]]*skip：'
+  [ ! -f "$1/logic-map.md" ] || return 0
+  st_section "$1" 邏輯表
+  [[ $ST_SECTION =~ $re ]]
+}
+# `## MR` 段 `審過：<sha>` 的 sha，沒有這一行或不到 7 碼印空
+st_approved_sha() { # <卡目錄>
+  local ST_SECTION re=$'\n''審過：([0-9a-f]{7,40})([[:space:]]|$)'
+  st_section "$1" MR
+  [[ $ST_SECTION =~ $re ]] && printf '%s\n' "${BASH_REMATCH[1]}"
   return 0
 }
-st_mr_in_report() { [ -n "$(st_mr_url "$1")" ]; }
+# 使用者審過這支 MR：審過的 sha 在卡的分支上（本機或 remote-tracking 都算）。分支或 commit 在本機讀不到就當沒審過
+st_approved() { # <top> <slug> <卡目錄>
+  local sha
+  sha="$(st_approved_sha "$3")"
+  [ -n "$sha" ] && st_sha_on_card "$1" "$2" "$sha"
+}
+# pr 最後一步寫的 `## 給使用者審`：還沒寫就是 pr 沒做完，處理表上的列、推修正都在它之前
+st_handed_over() { # <卡目錄>
+  local ST_SECTION
+  st_section "$1" 給使用者審
+  [[ $ST_SECTION =~ [^[:space:]] ]]
+}
+st_sha_on_card() { # <top> <slug> <sha>
+  local branch
+  branch="$(wp_pr_field "$1" "$2" branch)"; branch="${branch:-*/$2/*}"
+  [ -n "$(git -C "$1" for-each-ref --contains "$3" --count=1 --format='%(refname)' "refs/heads/$branch" "refs/remotes/*/$branch" 2>/dev/null)" ]
+}
 # 一張卡的 open gate 數：主殼加每個子殼（subs/<子>/gates.md，apply 把 NEEDS-USER 寫在那）
 st_open_gates() {
   local f n=0
@@ -126,7 +172,7 @@ st_open_gates_blocking() {
 }
 st_gates_file_blocking() { st_gates_file_count "$1" blocking; } # <gates.md>
 # <gates.md> <all|blocking>：open gate 數，blocking 不算只問接站的。
-# 帶 blocks-from: apply 的（dispatch 開的 install-deps）在同目錄還沒有 tasks.md 時不算：explore／grill／propose 用不到依賴。collect.sh 的 gates_in_force 同一條
+# 帶 blocks-from: apply 的（dispatch 開的 install-deps）在同目錄還沒有 tasks.md 時不算：explore／grill／propose 用不到依賴。gateowed.py 的 gates_in_force 同一條
 st_gates_file_count() {
   local early=0
   [ -f "${1%/*}/tasks.md" ] || early=1
@@ -237,7 +283,13 @@ stage_of() { # <top> <slug>
   if [ -n "$split" ]; then printf 'split · %s · %s · 已拆成 %s，這張不再往下做\n' "$slug" "$kind" "$split"; return; fi
   if st_workplan_merged "$top" "$slug"; then printf 'archive · %s · %s · skills/archive/SKILL.md\n' "$slug" "$kind"; return; fi
   if [ -f "$d/report.md" ]; then
-    if st_mr_in_report "$d"; then printf 'babysit · %s · %s · skills/babysit/SKILL.md（MR 已開，等合併；有留言用 babysit）\n' "$slug" "$kind"
+    if st_mr_in_report "$d"; then
+      if ! st_map_ready "$d" "$slug"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）\n' "$slug" "$kind"
+      elif [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（MR 已開，先把 task 做完）\n' "$slug" "$kind" "$reads"
+      elif st_approved "$top" "$slug" "$d"; then printf 'babysit · %s · %s · skills/babysit/SKILL.md（使用者審過了，做到可以合併）\n' "$slug" "$kind"
+      elif ! st_map_openable "$d"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，logic-map.md 不見了，要重產）\n' "$slug" "$kind"
+      elif st_handed_over "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s --sha <審的版本>，這一站不做事\n' "$slug" "$kind" "$slug"
+      else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，給使用者審的訊息還沒寫）\n' "$slug" "$kind"; fi
     elif [ -f "$d/tasks.md" ] && [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（review 退回了 task，先做完）\n' "$slug" "$kind" "$reads"
     elif why="$(st_no_mr_why "$top" "$slug")"; then printf 'archive · %s · %s · skills/archive/SKILL.md（沒有 MR：workplan mr: none、branch 沒有 commit）\n' "$slug" "$kind"
     else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md%s\n' "$slug" "$kind" "${why:+（workplan mr: $(wp_pr_field "$top" "$slug" mr)，但 ${why}）}"; fi; return
