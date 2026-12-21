@@ -44,19 +44,34 @@ has_commit "$(printf 'x=$((1)); cat <<EOF\ngit commit -m x\nEOF')" && fail "算�
 has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail "引號內的 << 之後的真 heredoc 本體要去掉"
 # --- R1.1：$'…\'…' 裡的 \' 是字面引號，<<EOF 還在字串裡，後一行的 commit 仍在骨架 ---
 has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
-# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：每個 CPU 都忙的時候，2n 的最短耗時 < n 的 3 倍 + 0.2 秒 ---
-# 比例斷言不看絕對秒數，機器忙不忙都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
-burners=()
-cpus="$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
-for _ in $(seq "$cpus"); do yes > /dev/null 2>&1 & burners+=("$!"); done
+# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：2n 的最短 CPU 時間 < n 的 3 倍 + 0.2 秒 ---
+# 量的是骨架程序的 CPU 時間，不含排程等待，機器忙不忙判定都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
+# 驗收：openspec/changes/skeleton-ratio-flaky/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
 for kind in heredoc dollar arith distinct; do
-  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || { kill "${burners[@]}"; fail "skeleton-ratio.pl ${kind} 沒跑完"; }
+  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || fail "skeleton-ratio.pl ${kind} 沒跑完"
   case "$got" in
     *" ok both") ;;
-    *) kill "${burners[@]}"; fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
+    *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
-kill "${burners[@]}"
+# 反例：耗時隨長度二次方成長的骨架要判成 slow；迴圈係數讓 n 那次約 0.6 秒 CPU，+ 0.2 的寬限蓋不掉 4 倍
+cat > "$FX/quad-skeleton.pl" <<'EOF'
+my $in = do { local $/; <STDIN> };
+my ($n, $i) = (length($in) ** 2 / 6, 0);
+$i++ while $i < $n;
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對二次方骨架沒跑完"
+case "$got" in *" slow both") ;; *) fail "二次方的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+# 只等待、不用 CPU 的骨架判成線性：量的是 CPU 時間，經過時間的二次方成長不算
+cat > "$FX/sleep-skeleton.pl" <<'EOF'
+use Time::HiRes qw(sleep);
+my $in = do { local $/; <STDIN> };
+sleep(0.35 * (length($in) / 16000) ** 2);
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sleep-skeleton.pl" dollar "$FX")" || fail "skeleton-ratio.pl 對只等待的骨架沒跑完"
+case "$got" in *" ok both") ;; *) fail "只等待的骨架要判成線性（n 秒 2n 秒 判定）：${got}" ;; esac
 # 前面 4000 個沒結尾的 <<a 之後，真的 heredoc 本體照舊去掉
 big="$(perl -e 'print "<<a\n" x 4000, "cat <<EOF\ngit commit -m x\nEOF"')"
 has_commit "$big" && fail "4000 個沒結尾的 <<a 之後，真 heredoc 的本體要去掉"
