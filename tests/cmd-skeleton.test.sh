@@ -167,6 +167,17 @@ for row in 'git -C "" --shallow-file x push origin HEAD:main|git -C "" --shallow
   "git commi''t -m x|git commit -m x" "echo ''x|echo x"; do
   assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字：${row%|*}"
 done
+# 空引號後面接續行：shell 先拿掉續行再切字，續行後是字界時照樣保留空引號 token，後面緊接字元時照舊去掉
+# 驗收：openspec/changes/skeleton-empty-quote-newline/specs/skeleton-empty-quoted-word/spec.md
+for row in $'git -C \'\'\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C ""\\\n push origin HEAD:main|git -C "" push origin HEAD:main' \
+  $'git -C \'\'\\\n\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C \'\'\\\n\'\'\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C \'\'\\\n|git -C \'\'' $'git -C \'\'\\\n;git push|git -C \'\';git push' \
+  $'git -C \'\'\\\npush origin HEAD:main|git -C push origin HEAD:main' $'g\'\'\\\nit push|git push' \
+  $'g\\\n\'\'it push|git push' $'git -C \'\'\\\\\n push|git -C \\\\\n push'; do
+  assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字接續行：${row%|*}"
+done
 
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
 # 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
