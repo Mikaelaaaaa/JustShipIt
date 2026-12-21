@@ -225,6 +225,13 @@ printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
 refused "副本的 skill 過期"
 [[ "$out" == *'codex plugin add'* ]] || fail "skill 過期要提示重裝: $out"
 cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
+# design D13：只比 git 追蹤的檔，副本多一個 .DS_Store 不是程式，不拒派
+printf 'x' > "$CODEX_PLUGIN_COPY/skills/.DS_Store"
+out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "副本多一個沒追蹤的檔仍算一致: $out"
+# opsx 根目錄不是 git checkout、列不出追蹤的檔時，退回整目錄比對：同一個 .DS_Store 算不一致
+mkdir "$FX/nogit-opsx"; cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$FX/nogit-opsx/"
+out="$(python3 -I "$FX/nogit-opsx/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 3 "不是 git checkout 時整目錄比對，多一個檔算不一致: $out"
+rm "$CODEX_PLUGIN_COPY/skills/.DS_Store"
 
 malformed_hooks() { # <field> <jq filter>
   codex_hooks trusted true

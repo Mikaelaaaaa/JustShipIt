@@ -102,6 +102,25 @@ def list_hooks(cwd: str) -> list:
     return hooks
 
 
+def tracked_files(root: Path) -> list | None:
+    # design D13：.DS_Store、編輯器暫存檔不是程式。根目錄不是 git checkout（或列不出檔）時回 None，退回整目錄比對
+    try:
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "hooks", "bin", "skills"],
+                             capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    names = [Path(n.decode()) for n in out.split(b"\0") if n]
+    return names or None
+
+
+def tracked_plugin_files(root: Path, names: list) -> dict:
+    files = {}
+    for name in names:
+        path = root / name
+        files[name] = (path.read_bytes(), path.stat().st_mode & 0o111) if path.is_file() else None
+    return files
+
+
 def plugin_files(root: Path) -> dict:
     files = {}
     # hooks/ 與 bin/ 是 codex 跑的閘門，skills/ 是 codex worker 照著做卡的規則（design D7）
@@ -134,13 +153,18 @@ def problems(hooks: list, root: Path) -> list:
         return bad
     sources = {Path(h["sourcePath"]) for h in mine}
     current = None
+    names = tracked_files(root)
     for source in sorted(sources):
         if source.is_absolute() and source.parts[-2:] == ("hooks", "hooks.json") and source.is_file():
             try:
-                if current is None:
-                    current = plugin_files(root)
-                if plugin_files(source.parent.parent) == current:
-                    continue
+                if names is not None:
+                    if tracked_plugin_files(source.parent.parent, names) == tracked_plugin_files(root, names):
+                        continue
+                else:
+                    if current is None:
+                        current = plugin_files(root)
+                    if plugin_files(source.parent.parent) == current:
+                        continue
             except (OSError, ValueError) as e:
                 return [f"無法比對 codex plugin 副本 {source}：{e}，請重跑 codex plugin add"]
         return [f"codex plugin 副本 {source} 與目前的 opsx 不一致，請重跑 codex plugin add"]
