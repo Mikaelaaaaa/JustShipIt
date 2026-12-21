@@ -265,7 +265,8 @@ resolve_dots() { # <絕對路徑>：只照字串去掉 . 與 ..，不碰檔案�
     esac
   done
   [ "${#out[@]}" -eq 0 ] && { printf '/'; return; }
-  printf '/%s' "${out[@]}"
+  # IFS 是 /：${out[*]} 用 / 接起各段，前面再補根目錄的 /
+  printf '%s%s' "$IFS" "${out[*]}"
 }
 # opsx 自己的授權狀態檔：state 目錄的 dispatch.json 與 grants.toml（design D8）。專案裡同名的檔不算。
 # 目錄讀不出來（含變數、萬用字元、~、引號）的同名檔分不出在哪，當成是；.. 先照字串解開再比（design D10）。
