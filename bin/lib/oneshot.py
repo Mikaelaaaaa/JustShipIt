@@ -50,7 +50,7 @@ def argv(top, stream=False):
     # 一次性在沙盒外跑，gate 文字是 agent 寫的：Read 只准卡的 repo 與原則檔，叫它讀 ~ 底下的憑證會被拒（D8）。
     # 規則裡的絕對路徑要寫成 // 開頭
     fmt = ["stream-json", "--verbose"] if stream else ["json"]
-    reads = ["Read(/%s/**)" % os.path.realpath(top), "Read(/%s/references/**)" % ROOT]
+    reads = ["Read(/" + os.path.realpath(top) + "/**)", "Read(/" + ROOT + "/references/**)"]
     return ["claude", "-p", "--safe-mode", "--no-session-persistence", "--output-format", *fmt, "--max-turns", str(MAX_TURNS),
             "--system-prompt-file", PLAYBOOK, "--tools", "Bash,Read", "--allowedTools", *ALLOWED, *reads]
 
