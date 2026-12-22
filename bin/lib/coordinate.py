@@ -847,16 +847,19 @@ class Round:
             if not entry or entry.get("mode") == "stopped":
                 continue
             wt = entry.get("worktree")
-            argv = mechrun.runnable(rec, wt)
+            argv = mechrun.runnable(rec, wt, self.state, label, gate)
             if argv is None:
                 if mechshape.command(rec) is not None:
-                    why = "找不到 sandbox-exec" if mechshape.sandbox() is None else "卡沒有 worktree 可跑（dispatch.json 記 %s）" % wt
+                    if mechshape.sandbox() is None:
+                        why = "找不到 sandbox-exec"
+                    elif mechshape.runnable(rec, wt) is None:
+                        why = "卡沒有 worktree 可跑（dispatch.json 記 %s）" % wt
+                    else:
+                        why = "上次跑完答不進去"
                     self.log("?? %s gate %s 是白名單指令但%s，不代跑，交協調者：%s" % (label, gate, why, rec))
                 continue
             cmd = shlex.join(argv)
-            if mechrun.answer_failed(self.state, label, gate, cmd):
-                self.log("-- 代跑 %s %s 上次跑完答不進去，不重跑：%s" % (label, gate, cmd))
-            elif self.dry:
+            if self.dry:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
             elif mechrun.start(self.state, repo_paths[repo], slug, sub, gate, wt, label, cmd):
                 self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
@@ -865,11 +868,13 @@ class Round:
 
     def wake_one_shot(self, items, data):
         """judge 待辦交一次性 claude -p（oneshot）：長駐協調者在 working 時不起，免得兩邊答同一題；已有一次性在跑也不起。
-        一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout；別的 repo 等它結束後的那輪。"""
+        一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout；別的 repo 等它結束後的那輪。
+        一題組不出 prompt 時跳過那題、加 by: user 並通知，其他題照常交（D23）。"""
         judge = [i for i in items if i[2] == "judge"]
         if not judge:
             return
-        if self.coordinator_status in ("working", "unknown"):
+        # 讀不懂（unknown）當協調者不在照常起：只有 working 會跟一次性搶同一題，萬一真的在答，opsx answer 會重讀 status 擋雙答（D22）
+        if self.coordinator_status == "working":
             self.log("-- 判斷待辦 %d 件，長駐協調者是 %s，這輪不起一次性" % (len(judge), self.coordinator_status))
             return
         repo = judge[0][0].split("/")[0]
@@ -885,18 +890,37 @@ class Round:
         for i in mine:
             card_dir = card_dirs["/".join(i[0].split("/")[:2])]
             rows.append((i, shells[i[0]], card_dir, self.ruling_note(i[0], i[1], shells[i[0]], card_dir)))
+        skipped = []
         try:
-            text = oneshot.prompt(top, rows)
+            text = oneshot.prompt(top, rows, skipped)
         except (OSError, UnicodeDecodeError, ValueError) as e:
-            # 一張卡的檔案壞了不能停掉整輪；下一輪檔案好了就照常起
-            self.log("?? %s 組不出一次性的 prompt，這輪不起一次性：%s" % (gates, e))
+            self.log("?? %s 組不出一次性的 prompt（原則檔讀不到），這輪不起一次性：%s" % (gates, e))
             return
+        cards = {card_key(c): c for c in data["cards"]}
+        for (i, gate_dir, _, _), e in skipped:
+            self.hand_unbuildable(cards["/".join(i[0].split("/")[:2])], i[0], i[1], gate_dir, e)
+        mine = [r[0] for r in rows if r not in [s[0] for s in skipped]]
+        if not mine:
+            return
+        gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
         if self.dry:
             self.log("DRY 起一次性判斷 %s" % gates)
         elif oneshot.start(self.state, top, text, [(i[0], shells[i[0]], i[1]) for i in mine]):
             self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
         else:
             self.log("-- 一次性還在跑，不重起：%s" % gates)
+
+    def hand_unbuildable(self, c, label, gate_id, gate_dir, err):
+        """組不出 prompt 的題轉給使用者：加 by: user、通知一次（D23）。gate 段落本身找不到時加不了 by: user，照樣通知。dry 只記。"""
+        self.log("?? %s %s 組不出一次性的 prompt，加 by: user 轉給你：%s" % (label, gate_id, err))
+        if self.dry:
+            return
+        try:
+            oneshot.mark_user(gate_dir, gate_id)
+        except (OSError, UnicodeDecodeError, StopIteration) as e:
+            self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, e or "gates.md 沒有這題"))
+        self.notify(c, "gate", gate_id, "gate %s 組不出一次性的 prompt，轉給你" % gate_id,
+                    "%s；看板上答這題" % one_line(str(err))[:200])
 
     def ruling_note(self, label, gate_id, gate_dir, card_dir):
         """讀不了裁示照樣交這題，註明讀不到、記 ??：附帶資訊不能擋住判斷題。"""
@@ -1225,10 +1249,10 @@ class Round:
     def gate_human(self, c, w, verdict):
         """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。
         coordinate 會代跑的題由 run_mechanical 跑、子程序作答，判斷題由 wake_one_shot 交一次性，都只記一行、不通知任何人。
-        白名單形狀但沒有 sandbox-exec 或卡的 worktree 不在的，照一般代跑題通知協調者（D16、D19）。"""
+        白名單形狀但沒有 sandbox-exec、卡的 worktree 不在、或上次跑完答不進去的，照一般代跑題通知協調者（D16、D19、D21）。"""
         q = w.get("question") or ""
         wt = (self.dispatch_file.get(card_key(c)) or {}).get("worktree")
-        if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt) is not None:
+        if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, card_key(c), w["gate_id"]) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
             return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""

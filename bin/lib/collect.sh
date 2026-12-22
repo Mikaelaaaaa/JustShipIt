@@ -432,7 +432,7 @@ now_dt = datetime.datetime.fromisoformat(now)
 # 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算，子 change 的題也排在同一個佇列（design D24、D33）。
 # 判斷題的處置只看 gate 與派工模式，用不到 agent 狀態；子 change 的模式跟主卡
 live_cards = [tuple(l.split("\t")[:3]) for l in read(os.path.join(work, "cards.tsv")).split("\n") if l and l.split("\t")[3] != "true"]
-judge_total = sum(1 for o in gateowed.owed(live_cards, dispatch, parked, plans) if o[3] == gateowed.JUDGE)
+judge_total = sum(1 for o in gateowed.owed(live_cards, dispatch, parked, plans, state) if o[3] == gateowed.JUDGE)
 for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if not line: continue
     repo_, slug_, dir_, archived_, stage_, mrfile, no_mr_ = line.split("\t")

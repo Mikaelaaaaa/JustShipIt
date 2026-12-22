@@ -132,20 +132,37 @@ def ruling_note(gate_dir, card_dir, gate_id):
     return rulings.for_gate([("", gate_dir)] + ([("主 change ", card_dir)] if gate_dir != card_dir else []), gate_dir, gate_id)
 
 
-def prompt(top, rows):
-    """rows：[(todo 項, gate 所在目錄, 卡目錄, 使用者裁示)]。每題的 todo 行、作答指令、規格（specparts）、裁示、gate 整段，最後是原則檔全文。"""
-    out = ["這輪要判斷的 gate 有 %d 題，照 playbook 逐題判斷。repo 主 checkout：%s" % (len(rows), top)]
-    for i, (item, gate_dir, card_dir, note) in enumerate(rows, 1):
-        label, gate_id = item[0], item[1]
-        with open(os.path.join(gate_dir, "gates.md"), encoding="utf-8") as f:
-            text = section(f.read(), gate_id)
-        spec = spec_of(card_dir)
-        out += ["", "## 第 %d 題 %s %s" % (i, label, gate_id), "todo：" + "\t".join(item),
-                "作答：" + answer_command(top, label, gate_id),
-                "規格：" + (spec or "沒有 spec:，視為沒有規格")]
-        out += specparts.for_gate(top, spec, text) if spec else []
-        out += ["使用者裁示：" + note] if note else []
-        out += ["gate 整段（%s）：" % os.path.join(gate_dir, "gates.md"), text]
+def question(top, row):
+    """一題的 prompt 段（題號標題之後的行）：todo 行、作答指令、規格（specparts）、裁示、gate 整段。讀檔出錯就丟例外。"""
+    item, gate_dir, card_dir, note = row
+    label, gate_id = item[0], item[1]
+    with open(os.path.join(gate_dir, "gates.md"), encoding="utf-8") as f:
+        text = section(f.read(), gate_id)
+    spec = spec_of(card_dir)
+    out = ["todo：" + "\t".join(item), "作答：" + answer_command(top, label, gate_id),
+           "規格：" + (spec or "沒有 spec:，視為沒有規格")]
+    out += specparts.for_gate(top, spec, text) if spec else []
+    out += ["使用者裁示：" + note] if note else []
+    return out + ["gate 整段（%s）：" % os.path.join(gate_dir, "gates.md"), text]
+
+
+def prompt(top, rows, skipped=None):
+    """rows：[(todo 項, gate 所在目錄, 卡目錄, 使用者裁示)]。每題一段（question），最後是原則檔全文。
+    給了 skipped（list）時，組不出的題不放進 prompt，(row, 例外) 加進 skipped；沒給就照丟例外。
+    一題也組不出時回 None。原則檔讀不到一律丟例外：那不是哪一題的問題。"""
+    blocks = []
+    for row in rows:
+        try:
+            blocks.append((row, question(top, row)))
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            if skipped is None:
+                raise
+            skipped.append((row, e))
+    if not blocks:
+        return None
+    out = ["這輪要判斷的 gate 有 %d 題，照 playbook 逐題判斷。repo 主 checkout：%s" % (len(blocks), top)]
+    for i, (row, lines) in enumerate(blocks, 1):
+        out += ["", "## 第 %d 題 %s %s" % (i, row[0][0], row[0][1])] + lines
     out += ["", "## 原則檔（協調者判 gate 固定讀的清單）"]
     for name in PRINCIPLES:
         with open(os.path.join(PRINCIPLES_DIR, name + ".md"), encoding="utf-8") as f:

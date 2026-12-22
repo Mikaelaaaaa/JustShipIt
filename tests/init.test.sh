@@ -728,6 +728,13 @@ case "$outk" in *"launchd PATH 少了 $FX/fake/nvm/bin"*) ;; *) fail "--check �
 PATH="$WITHTOOLS" opsx init --global >/dev/null 2>&1 || fail "重寫 plist 的 init --global"
 outk="$(PATH="$WITHTOOLS" opsx init --check 2>&1)"
 case "$outk" in *"launchd PATH 少了"*) fail "plist 重寫後 --check 不該再報缺：$outk" ;; esac
+# PATH 上找不到 claude 也要報、回非 0：之後一次性才失敗就太晚了（design D24，反例）
+NOCLAUDE="$FX/fake/nvm/bin:$(dirname "$(cat "$OPSX_STATE_DIR/python")"):$(dirname "$(command -v openspec)"):$(dirname "$(command -v git)"):/usr/bin:/bin"
+outk="$(PATH="$NOCLAUDE" bash "$OPSX_ROOT/bin/opsx" init --check 2>&1)"; rc=$?
+PATH="$NOCLAUDE" command -v claude >/dev/null 2>&1 && fail "fixture 的 PATH 不該找得到 claude：$(PATH="$NOCLAUDE" command -v claude)"
+case "$outk" in *"PATH 上找不到 claude"*) ;; *) fail "--check 要說 PATH 上找不到 claude：$outk" ;; esac
+case "$outk" in *"找不到 node"*) fail "node 在 PATH 上不該報：$outk" ;; esac
+[ "$rc" != 0 ] || fail "找不到 claude 時 --check 要非 0：$outk"
 
 # python 路徑：相同就不動，不同就覆寫並印新舊
 outg="$(opsx init --global 2>&1)"; case "$outg" in *"python 已有"*) ;; *) fail "路徑相同要說已有：$outg" ;; esac

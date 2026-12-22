@@ -118,14 +118,7 @@ def write_profile(state, label, gate, worktree):
     return path
 
 
-def failed_mark(state, label, gate, cmd):
-    """這條指令跑完卻答不進 gate 的記號；含指令，建議換了就照常代跑。"""
-    name = hashlib.sha1(("%s\t%s\t%s" % (label, gate, cmd)).encode("utf-8")).hexdigest()[:16]
-    return os.path.join(state, LOCK_DIR, name + ".failed")
-
-
-def answer_failed(state, label, gate, cmd):
-    return os.path.exists(failed_mark(state, label, gate, cmd))
+failed_mark = mechshape.failed_mark
 
 
 def start(state, top, slug, sub, gate, worktree, label, cmd):

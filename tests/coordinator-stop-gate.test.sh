@@ -70,6 +70,12 @@ row "白名單代跑題" autopilot decision open 'needs: run\nby: coordinator\n�
 OPSX_SANDBOX_EXEC="$FX/no-sandbox-exec"
 row "白名單代跑題但沒有沙盒" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' block
 OPSX_SANDBOX_EXEC=/usr/bin/true
+# 代跑完答不進去（有 .failed 記號）的白名單題，coordinate 不再跑，照一般代跑題歸協調者（design D21）
+MARK="$("$(cat "$OPSX_STATE_DIR/python")" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import mechshape
+print(mechshape.failed_mark(sys.argv[2], "demo/card-a", "g1", "pnpm vitest run a.test.ts"))' "$OPSX_ROOT/bin/lib" "$OPSX_STATE_DIR")"
+mkdir -p "$(dirname "$MARK")"; : > "$MARK"
+row "白名單代跑題但上次答不進去" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' block
+rm -f "$MARK"
 
 # --- 子 change 的代跑題也擋停 ---
 fresh; dispatched autopilot; mkdir -p "$C/subs/sub-1"; gate "$C/subs/sub-1/gates.md" g2 decision open "$RUN_REC"

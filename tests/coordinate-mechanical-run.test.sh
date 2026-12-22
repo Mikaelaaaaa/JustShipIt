@@ -192,11 +192,19 @@ round || fail "答不進去 rc：$(cat "$FX/out")"
 wait_for "$LOG" '代跑完答不進去' || fail "log 要記答不進去：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 wait_for "$OPSX_FAKE_LOG" '^notification show .*g1.*答不進去' || fail "答不進去要通知：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^notification show .*g1')" 1 "答不進去只通知一次：$(cat "$OPSX_FAKE_LOG")"
+# 下一輪不重跑，照一般代跑題經頻道交協調者（design D21）
+export OPSX_TEST_COORDINATOR_UP=1
+fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
+rm -f "$MEMO"
 round || fail "答不進去第二輪 rc：$(cat "$FX/out")"
-grep -q '代跑 demo/a g1 上次跑完答不進去，不重跑' "$LOG" || fail "第二輪要說不重跑：$(cat "$LOG")"
+grep -q 'demo/a gate g1 是白名單指令但上次跑完答不進去，不代跑，交協調者' "$LOG" || fail "第二輪要說不重跑、交協調者：$(cat "$LOG")"
+assert_not_grep '是白名單指令，coordinate 代跑' "$LOG"
+grep -q '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || fail "答不進去的題要經頻道送協調者：$(cat "$OPSX_FAKE_LOG")"
 sleep 1
 assert_eq "$(calls)" 1 "答不進去後不再叫 pnpm"
-assert_eq "$(count '^notification show .*g1')" 0 "第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show .*g1')" 0 "第二輪不再發桌面通知：$(cat "$OPSX_FAKE_LOG")"
+unset OPSX_TEST_COORDINATOR_UP
+rm -f "$OPSX_STATE_DIR/coordinator-channel.json" "$MEMO"
 # 建議換了一條指令就照常代跑
 run_gate "pnpm vitest run b.test.ts"
 round || fail "換指令 rc：$(cat "$FX/out")"

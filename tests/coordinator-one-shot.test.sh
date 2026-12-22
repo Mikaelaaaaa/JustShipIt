@@ -41,8 +41,10 @@ wait_unlocked() {
 f = open(sys.argv[1], "a")
 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$OPSX_STATE_DIR/oneshot.lock" 2>/dev/null || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
 }
-coord() { # <長駐狀態：idle|working|不在>
+coord() { # <長駐狀態：idle|working|不在|讀不懂>
+  unset OPSX_TEST_AGENT_GET_RAW
   if [ "$1" = 不在 ]; then unset OPSX_TEST_COORDINATOR_UP OPSX_TEST_COORD_STATUS
+  elif [ "$1" = 讀不懂 ]; then export OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_AGENT_GET_RAW='herdr 回了看不懂的東西'
   else export OPSX_TEST_COORDINATOR_UP=1 OPSX_TEST_COORD_STATUS="$1"; fi
 }
 
@@ -67,6 +69,7 @@ done <<'ROWS'
 1|working|沒在跑|0
 1|idle|已在跑|0
 1|不在|沒在跑|1
+1|讀不懂|沒在跑|1
 ROWS
 coord 不在
 
@@ -164,18 +167,33 @@ SPEC="docs/../docs/spec-F9.r12.2026.md" spec_case 'spec-F9「甲」' '讀不到'
 rm -f "$R/docs/link.md"
 printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
 
-# ========== 組 prompt 讀檔出錯：記 ??、這輪不起一次性，整輪照常跑完（反例）==========
+# ========== 一題組不出 prompt：跳過那題、加 by: user 並通知，同 repo 別張卡的題照常交一次性（design D23，反例）==========
 gate g2 用哪個欄位 > "$A/gates.md"
 mkdir -p "$R/docs/locked"; chmod 000 "$R/docs/locked"
 printf -- '---\ntype: 功能\nspec: docs/locked\n---\n' > "$A/inbox.md"
+mkcard b; B="$R/openspec/changes/b"
+gate g5 b 的問題 > "$B/gates.md"
+cards '[{"slug":"a","section":"等待中"},{"slug":"b","section":"等待中"}]'
+reset_claude; : > "$C/hold"
+round || fail "組 prompt 出錯時整輪要照常結束：$(cat "$FX/out")"
+grep -q ' ?? demo/a g2 組不出一次性的 prompt' "$LOG" || fail "要記 ?? 說 a g2 組不出：$(cat "$LOG")"
+grep -q '== 結束' "$LOG" || fail "整輪要跑完：$(cat "$LOG")"
+grep -q '^by: user' "$A/gates.md" || fail "組不出的題要加 by: user：$(cat "$A/gates.md")"
+assert_eq "$(count '^notification show \[demo/a\] gate g2 ')" 1 "組不出的題要通知一次：$(cat "$OPSX_FAKE_LOG")"
+wait_for "$C/calls" . || fail "b 的題要照常交一次性：$(cat "$LOG")"
+grep -qF 'demo/b	g5' "$C/stdin.1" || fail "prompt 要有 b g5：$(cat "$C/stdin.1")"
+! grep -qF 'demo/a	g2' "$C/stdin.1" || fail "prompt 不能有組不出的 a g2"
+rm -f "$C/hold"; wait_unlocked
+rm -rf "$B"
+# 只有組不出的那題：不起一次性
+gate g2 用哪個欄位 > "$A/gates.md"
 cards '[{"slug":"a","section":"等待中"}]'
 reset_claude
-round || fail "組 prompt 出錯時整輪要照常結束：$(cat "$FX/out")"
-grep -q ' ?? demo/a g2 .*這輪不起一次性' "$LOG" || fail "要記 ?? 說這輪不起一次性：$(cat "$LOG")"
-grep -q '== 結束' "$LOG" || fail "整輪要跑完：$(cat "$LOG")"
-[ ! -f "$C/calls" ] || fail "組 prompt 出錯不能起一次性：$(cat "$C/calls")"
+round || fail "只有組不出的題 rc：$(cat "$FX/out")"
+[ ! -f "$C/calls" ] || fail "沒有組得出的題不能起一次性：$(cat "$C/calls")"
 # 一次性還在跑時先看鎖、不組 prompt：規格讀不到也只記「還在跑」，不記「組不出」（R1.8）
 chmod 755 "$R/docs/locked"
+gate g2 用哪個欄位 > "$A/gates.md"
 printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
 coord idle; reset_claude; : > "$C/hold"
 round || fail "先起一個 rc：$(cat "$FX/out")"

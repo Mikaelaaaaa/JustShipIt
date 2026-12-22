@@ -1,6 +1,6 @@
 """gates.md 的解析與「歸協調者的 gate」清單；collect 與協調者的 Stop hook（hooks/opsx-coordinator-stop.sh）共用。
 哪題歸協調者只認 gaterule.decide：開著、判給協調者判斷的題，加上卡有活著派工條目的代跑題。人停掉的卡不算，
-coordinate 會自己代跑的題（mechshape.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在）也不算。
+coordinate 會自己代跑的題（mechshape.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在、沒有答不進去的記號）也不算。
 
 命令列：gateowed.py <code root> <state dir>，每個歸協調者的代跑題印一行 `<repo>/<slug> <gate id>`，判斷題由一次性 claude 答、不列；
 讀不到判斷要的資料時原因寫 stderr、以 2 結束。specs/coordinator-stop-gate/spec.md。
@@ -156,9 +156,10 @@ def mode_of(dispatch, plans, repo, slug):
     return None
 
 
-def owed(cards, dispatch, parked, plans):
+def owed(cards, dispatch, parked, plans, state):
     """cards 是 (repo, slug, 卡目錄) 的清單，只放沒歸檔的卡。回 (repo, slug, gate id, verdict)：開著、decide 判給協調者判斷的題，
-    以及卡有活著派工條目時的代跑題（沒派出的卡沒有 worktree 可跑）。人停的卡跳過；子 change 的 gate 用主卡的派工模式。"""
+    以及卡有活著派工條目時的代跑題（沒派出的卡沒有 worktree 可跑）。人停的卡跳過；子 change 的 gate 用主卡的派工模式。
+    state 是 opsx 狀態目錄，看代跑答不進去的記號（D21）。"""
     out = []
     for repo, slug, d in cards:
         key = "%s/%s" % (repo, slug)
@@ -169,12 +170,13 @@ def owed(cards, dispatch, parked, plans):
         dispatched = entry is not None
         worktree = (entry or {}).get("worktree")
         for gd in [d] + sorted(os.path.dirname(p) for p in glob.glob(os.path.join(d, "subs", "*", "gates.md"))):
+            label = key if gd == d else "%s/%s" % (key, os.path.basename(gd))
             for g in gates_in_force(parse_gates(read(os.path.join(gd, "gates.md"))), gd):
                 if g.get("status", "").strip() != "open":
                     continue
                 verdict = gaterule.decide(gate_waiting(card, g))
-                # coordinate 會自己代跑的題（D5、D16、D19）不歸協調者 session
-                if verdict == RUN and mechshape.runnable(g.get("建議"), worktree) is not None:
+                # coordinate 會自己代跑的題（D5、D16、D19、D21）不歸協調者 session
+                if verdict == RUN and mechshape.runnable(g.get("建議"), worktree, state, label, g["id"]) is not None:
                     continue
                 if verdict == JUDGE or (verdict == RUN and dispatched):
                     out.append((repo, slug, g["id"], verdict))
@@ -234,7 +236,7 @@ def main(argv):
         print("dispatch.json 或 coordinator-memo.json 讀不懂：%s" % e, file=sys.stderr)
         return 2
     try:
-        found = owed(live_cards(repos), dispatch, parked, plans_of(repos))
+        found = owed(live_cards(repos), dispatch, parked, plans_of(repos), state)
     except (OSError, UnicodeDecodeError) as e:
         print("讀不了卡的檔案：%s" % e, file=sys.stderr)
         return 2

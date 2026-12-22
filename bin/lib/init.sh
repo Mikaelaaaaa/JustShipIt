@@ -265,6 +265,7 @@ init_check() {
 }
 
 # coordinate 的 plist 裝過時，比對它的 PATH 與現在 node、claude 所在目錄，缺的逐項印出、回非 0。
+# PATH 上找不到 node 或 claude 也報、回非 0：coordinate 代跑與一次性要它們（D24）。
 # 沒裝過（不是 macOS、還沒跑 --global）不報，那是 --global 的事
 check_launch_path() {
   local plist="${OPSX_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/com.opsx.coordinate.plist" lpath tool d ok=0
@@ -272,7 +273,8 @@ check_launch_path() {
   lpath="$("$OPSX_PY" -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")).get("EnvironmentVariables",{}).get("PATH",""))' "$plist")" || {
     say "init --check: ${plist} 讀不了，跑 opsx init --global 重寫"; return 1; }
   for tool in node claude; do
-    d="$(command -v "$tool")" || continue
+    d="$(command -v "$tool")" || {
+      say "init --check: PATH 上找不到 ${tool}，coordinate 代跑測試或叫一次性 claude 會失敗；裝好後跑 opsx init --global 更新"; ok=1; continue; }
     d="$(dirname "$d")"
     case ":$lpath:" in
       *":$d:"*) ;;
