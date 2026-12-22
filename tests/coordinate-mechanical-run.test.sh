@@ -183,7 +183,30 @@ case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → 逾時 2
 rm -f "$FX/pnpm.ended" "$FX/pnpm-hold"
 sleep 1
 [ ! -f "$FX/pnpm.ended" ] || fail "逾時要殺掉 pnpm，放行後它不該還在跑完"
+
+# ========== 排 vitest 鎖的時間不算進逾時（design D31）：別人占鎖 3 秒、逾時 2 秒，放鎖後照常跑完 ==========
+run_gate "pnpm vitest run a.test.ts"
+rm -f "$FX/lock-held"
+"$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644); fcntl.flock(fd, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(3)' \
+  "$OPSX_STATE_DIR/vitest.lock" "$FX/lock-held" &
+holder=$!
+n=0; until [ -e "$FX/lock-held" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+round || fail "排鎖 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "排鎖後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+wait "$holder"
+case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → exit 0"*) ;; *) fail "排鎖的時間不算逾時，要照常跑完：$(answer_of)" ;; esac
 unset OPSX_MECHRUN_TIMEOUT
+
+# ========== 只剩 coordinate 自己代跑的題不算整條線停了（design D34、D6）==========
+rm -f "$MEMO"
+run_gate "pnpm vitest run a.test.ts"
+: > "$FX/pnpm-hold"
+round || fail "代跑中停線 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "g1 要代跑：$(cat "$LOG")"
+assert_not_grep '^notification show 整條線停了' "$OPSX_FAKE_LOG"
+rm -f "$FX/pnpm-hold"
+wait_for "$A/gates.md" '^status: answered' || fail "放行後要作答：$(cat "$LOG")"
 
 # ========== 代跑完答不進去：通知一次，同一條指令不再代跑（反例）==========
 export OPSX_TEST_REAL="vitest-queue" OPSX_TEST_FAIL_answer="gates.md 寫不進去"

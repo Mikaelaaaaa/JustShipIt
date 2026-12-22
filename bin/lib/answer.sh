@@ -99,6 +99,9 @@ job_path = e.get("OPSX_ONESHOT_JOB")
 if job_path:
     if grant:
         fail("answer: 一次性協調者不能給授權（--grant），授權只由使用者給")
+    # 不帶 --by 的答案在 decisions.tsv 記成「你 已決定」，之後會被當成使用者的裁示（D32）
+    if e["OPSX_A_BY"] != "coordinator":
+        fail("answer: 一次性協調者作答要帶 --by coordinator，照使用者裁示答也一樣")
     if gatetype.normalize(gtype) == gatetype.APPROVAL:
         fail("answer: 一次性協調者不能答 type: approval 的 gate「%s」，approval 只由使用者答" % title_of(sec))
     try:

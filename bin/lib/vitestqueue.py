@@ -9,7 +9,8 @@ import subprocess
 import sys
 
 
-def main(lock_path, command):
+def acquire(lock_path, card):
+    """等到拿到鎖、寫上持有者，回鎖的 fd；fd 關掉或行程結束就放鎖。"""
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -17,9 +18,13 @@ def main(lock_path, command):
         holder = os.pread(fd, 4096, 0).decode(errors="replace").strip()
         print("vitest 排隊等 %s 跑完" % (holder or "另一支 vitest"), file=sys.stderr, flush=True)
         fcntl.flock(fd, fcntl.LOCK_EX)
-    card = os.environ.get("OPSX_CARD") or "沒有卡名的 session"
     os.ftruncate(fd, 0)
     os.pwrite(fd, ("%s pid %d" % (card, os.getpid())).encode(), 0)
+    return fd
+
+
+def main(lock_path, command):
+    acquire(lock_path, os.environ.get("OPSX_CARD") or "沒有卡名的 session")
     return subprocess.run(["bash", "-c", command]).returncode
 
 

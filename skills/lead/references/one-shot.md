@@ -16,12 +16,12 @@ For each gate:
 
 After the gates come the principle files of the 「協調者判 gate」 row, in full. Do not Read gates.md, inbox.md or the principle files again.
 
-Your tools are `opsx answer`, `opsx log`, `opsx todo` and Read. Nothing else runs. Every turn re-reads the whole context, so use as few as you can: 同一輪的題目在同一步一起答, all `opsx answer` calls in one message. Only when a gate has a 規格目錄, do the Reads of all gates in one message before that.
+Your tools are `opsx answer`, `opsx todo` and Read. Nothing else runs. Every turn re-reads the whole context, so use as few as you can: 同一輪的題目在同一步一起答, all `opsx answer` calls in one message. Only when a gate has a 規格目錄, do the Reads of all gates in one message before that.
 
 ## Per gate
 
 1. **Spec first.** Judge by the 規格段落. With a 規格目錄, pick the headings that bear on the question; when none does, the spec does not decide the gate. When the spec reads 讀不到, leave the gate.
-2. **Then the 使用者裁示 line**, then the principles in the prompt. When a ruling answers the whole gate, do not judge it: run the same command without `--by coordinator`, with the text `依使用者裁示：<裁示原文>（decisions.tsv <時間>）`.
+2. **Then the 使用者裁示 line**, then the principles in the prompt. When a ruling answers the whole gate, do not judge it: run the same command, `--by coordinator` included (opsx answer refuses you without it), with the text `依使用者裁示：<裁示原文>（decisions.tsv <時間>）`.
 3. **Judge every option**: does the spec decide it, which principle file it complies with or breaks. The recommendation (the `(Recommended)` option or the 建議 line) is only a reference, not a default. When every option breaks the spec or a principle, write your own answer and choose it.
 4. **Answer** with the command from the prompt, the text in this form:
 

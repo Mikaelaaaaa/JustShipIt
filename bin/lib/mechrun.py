@@ -21,11 +21,12 @@ import runtime  # noqa: E402
 import safefile  # noqa: E402
 from mechshape import runnable  # noqa: E402,F401  coordinate 經 mechrun.runnable 判代不代跑
 import mechshape  # noqa: E402
+import vitestqueue  # noqa: E402
 
 LOCK_DIR = "mechrun"
 OUT = "mechrun.out"
 ANSWER_HEAD = "協調者代跑："
-# 卡住的子程序一直占著鎖，這個 gate 就永遠不再代跑；含排 vitest 鎖的時間
+# 卡住的子程序一直占著鎖，這個 gate 就永遠不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
 
 
@@ -166,7 +167,12 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
             why = " ".join((err or out).split())[:200] or ("exit %s" % rc)
             return give_up(state, label, gate, cmd, "代跑起不來", "沙盒套不上：%s" % why, "沙盒套不上：%s" % why)
         boxed = "%s -f %s %s" % (shlex.quote(sbx), shlex.quote(profile), cmd)
-        rc, out, _ = run_bounded(["opsx", "vitest-queue", boxed], TIMEOUT, merge=True, cwd=worktree, env={**os.environ, "OPSX_CARD": label})
+        # 拿到鎖才開始計時：排隊不是測試慢（D31）
+        lock = vitestqueue.acquire(os.path.join(state, "vitest.lock"), label)
+        try:
+            rc, out, _ = run_bounded(["bash", "-c", boxed], TIMEOUT, merge=True, cwd=worktree)
+        finally:
+            os.close(lock)
     except OSError as e:
         return give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
     status = gate_status(top, slug, sub, gate)

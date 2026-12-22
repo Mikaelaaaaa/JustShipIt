@@ -105,7 +105,8 @@ assert argv[argv.index("--system-prompt-file") + 1] == os.path.join(sys.argv[2],
 i = argv.index("--allowedTools")
 # Read 只准讀卡的 repo 與插件的 references：gate 文字是 agent 寫的，不能叫一次性去讀 ~ 底下的憑證（design D8）
 top = os.path.realpath(sys.argv[3])
-assert argv[i + 1:] == ["Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)",
+# 不給 opsx log：一次性寫的決定紀錄會記成使用者的（design D32）
+assert argv[i + 1:] == ["Bash(opsx answer:*)", "Bash(opsx todo:*)",
                         "Read(/%s/**)" % top, "Read(/%s/references/**)" % sys.argv[2]], argv[i + 1:]
 assert "Read" not in argv[i + 1:], argv[i + 1:]
 assert argv[argv.index("--tools") + 1] == "Bash,Read", argv
@@ -306,7 +307,22 @@ result 40000 false 已答
 assert_eq "$(count '轉給你')" 0 "答完不通知：$(cat "$OPSX_FAKE_LOG")"
 grep -qF '一次性結束：exit 0，步數 2、input 10000、output 10000、cache 寫入 10000、cache 讀取 10000' "$LOG" || fail "用量要記 log：$(cat "$LOG")"
 
-# ========== 一次性只能答交辦的判斷題（反例）：不能 --grant、不能答 approval、不能答別張卡的題 ==========
+# ========== 原則檔讀不到：這輪的判斷題加 by: user 並通知，不起一次性（design D33，反例）==========
+mkdir -p "$FX/no-principles"
+export OPSX_TEST_PRINCIPLES_DIR="$FX/no-principles"
+# 上面 D23 那段已把 a g2 的轉人通知記在 memo
+rm -f "$MEMO"
+gate g2 用哪個欄位 > "$A/gates.md"
+cards '[{"slug":"a","section":"等待中"}]'
+reset_claude
+round || fail "原則檔讀不到 rc：$(cat "$FX/out")"
+grep -q '原則檔讀不到' "$LOG" || fail "要記原則檔讀不到：$(cat "$LOG")"
+grep -q '^by: user' "$A/gates.md" || fail "原則檔讀不到時題目要加 by: user：$(cat "$A/gates.md")"
+assert_eq "$(count '^notification show \[demo/a\] gate g2 ')" 1 "原則檔讀不到要通知一次：$(cat "$OPSX_FAKE_LOG")"
+[ ! -f "$C/calls" ] || fail "原則檔讀不到不能起一次性：$(cat "$C/calls")"
+unset OPSX_TEST_PRINCIPLES_DIR
+
+# ========== 一次性只能答交辦的判斷題（反例）：不能 --grant、不能答 approval、不能答別張卡的題、不能不帶 --by coordinator ==========
 mkcard b
 B="$R/openspec/changes/b"
 printf '## gb\ntype: decision\nstatus: open\n問題: 別張卡的題\n選項: 用 A | 用 B\n' > "$B/gates.md"
@@ -318,6 +334,7 @@ cat > "$C/answer" <<EOF
 bash "$OPSX_ROOT/bin/opsx" answer a --gate ap1 --grant repo --repo "$R" -- "准" > "$FX/try-grant.log" 2>&1
 bash "$OPSX_ROOT/bin/opsx" answer a --gate ap1 --repo "$R" -- "准" > "$FX/try-approval.log" 2>&1
 bash "$OPSX_ROOT/bin/opsx" answer b --gate gb --by coordinator --repo "$R" -- "協調者判斷：用 A。依據：ponytail" > "$FX/try-other.log" 2>&1
+bash "$OPSX_ROOT/bin/opsx" answer a --gate g2 --repo "$R" -- "照使用者裁示：用 B" > "$FX/try-noby.log" 2>&1
 bash "$OPSX_ROOT/bin/opsx" answer a --gate g2 --by coordinator --repo "$R" -- "協調者判斷：用 A。依據：ponytail——最少的新程式" > "$FX/try-own.log" 2>&1
 EOF
 round || fail "只答交辦題 rc：$(cat "$FX/out")"
@@ -329,6 +346,8 @@ grep -q '^status: open' "$B/gates.md" || fail "一次性不能答別張卡的題
 grep -q '一次性' "$FX/try-grant.log" || fail "--grant 被拒要說是一次性：$(cat "$FX/try-grant.log")"
 grep -q '一次性' "$FX/try-other.log" || fail "別張卡被拒要說是一次性：$(cat "$FX/try-other.log")"
 grep -A3 '^## g2' "$A/gates.md" | grep -q '^status: answered' || fail "交辦的 g2 要答得進去：$(cat "$FX/try-own.log")"
+grep -q '一次性' "$FX/try-noby.log" || fail "不帶 --by coordinator 被拒要說是一次性：$(cat "$FX/try-noby.log")"
+grep -A10 '^## g2' "$A/gates.md" | grep -q '^answer: 協調者判斷：用 A' || fail "g2 要是 --by coordinator 的答案（design D32）：$(cat "$A/gates.md")"
 
 ! grep -q Traceback "$OPSX_STATE_DIR/oneshot.out" || fail "子程序不該丟例外：$(cat "$OPSX_STATE_DIR/oneshot.out")"
 

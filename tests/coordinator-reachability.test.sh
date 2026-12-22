@@ -250,6 +250,21 @@ export OPSX_TEST_COORDINATOR_UP=1
 assert_eq "$(since)" "" "只有判斷題、協調者不在時不探測：$(cat "$LOG")"
 cp "$FX/chan.json" "$CHAN"
 
+# ========== 斷線通知發不出去：看板照樣顯示斷線，下一輪補送一次（design D30）==========
+rm -f "$MEMO"; cp "$FX/chan-dead.json" "$CHAN"; run_todos g1
+printf 'internal\ninternal\ninternal\ninternal\n' > "$FX/notify-err"
+export OPSX_TEST_NOTIFY_ERR="$FX/notify-err"
+round || fail "通知發不出去 rc：$(cat "$FX/out")"
+[ -n "$(since)" ] || fail "通知發不出去也要記斷線：$(cat "$LOG")"
+assert_eq "$(board | cut -d' ' -f1)" true "通知發不出去看板也要顯示斷線"
+: > "$FX/notify-err"
+round || fail "補送 rc：$(cat "$FX/out")"
+assert_eq "$(notes '協調者斷線')" 1 "下一輪補送斷線通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "補送後 rc：$(cat "$FX/out")"
+assert_eq "$(notes '協調者斷線')" 0 "補送過就不再送：$(cat "$OPSX_FAKE_LOG")"
+unset OPSX_TEST_NOTIFY_ERR
+cp "$FX/chan.json" "$CHAN"
+
 # ========== 停線條件（Scenario Outline，正例＋反例）==========
 # judge_todos <件數>：卡 a 沒派出，每件是交協調者判斷的題（不經頻道）
 judge_todos() {

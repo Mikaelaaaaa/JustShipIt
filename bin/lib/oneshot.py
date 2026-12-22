@@ -24,7 +24,7 @@ import todo  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PLAYBOOK = os.path.join(ROOT, "skills", "lead", "references", "one-shot.md")
-PRINCIPLES_DIR = os.path.join(ROOT, "references", "principles")
+PRINCIPLES_DIR = os.environ.get("OPSX_TEST_PRINCIPLES_DIR") or os.path.join(ROOT, "references", "principles")
 # references/principles/INDEX.md 固定讀的清單「協調者判 gate」那列（同 grill 那列）；tests/coordinator-one-shot.test.sh 對照 INDEX
 PRINCIPLES = ("ponytail", "model-the-domain", "foundational-thinking", "type-system-discipline", "boundary-discipline", "redesign-from-first-principles")
 # 值是 log 與量測印的欄名
@@ -33,7 +33,8 @@ USAGE_FIELDS = {"input_tokens": "input", "output_tokens": "output", "cache_creat
 MAX_TURNS = 8
 # 卡住的一次性一直占著 oneshot.lock，之後的判斷題都起不來
 TIMEOUT = int(os.environ.get("OPSX_ONESHOT_TIMEOUT", "600"))
-ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx log:*)", "Bash(opsx todo:*)")
+# 沒有 opsx log：一次性寫的決定紀錄會記成使用者的（D32）
+ALLOWED = ("Bash(opsx answer:*)", "Bash(opsx todo:*)")
 LOCK = "oneshot.lock"
 JOB = "oneshot-job.json"
 OUT = "oneshot.out"

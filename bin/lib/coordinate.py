@@ -770,12 +770,22 @@ class Round:
         self.check_receipts()
         before = self.memo.get("_unreachable")
         after = unreachable_since(before, [r for r, _ in self.channel_results], self.now.isoformat(timespec="seconds"))
-        if (before is None) == (after is None):
+        changed = (before is None) != (after is None)
+        if not changed and not self.memo.get("_reach_unsent"):
             return
+        # 看板讀的狀態先改，桌面通知發不出去也不影響看板（D30）
+        if after is None:
+            self.memo.pop("_unreachable", None)
+            if changed:
+                # 這個 session 寫得出回執；之後再斷線（例如換帳號）可以再送一次測試事件
+                self.memo.pop("_receipt_ping", None)
+        else:
+            self.memo["_unreachable"] = after
         if after is None:
             title, body = "協調者已恢復", "頻道又收得下事件，看板的斷線 banner 會消失"
         else:
-            why = next(w for r, w in self.channel_results if r == "unavailable")
+            # 補送那輪頻道可能只是沒回執，沒有 unavailable 的結果
+            why = next((w for r, w in self.channel_results if r == "unavailable"), "還收不到回執")
             title = "協調者斷線，有 %d 件在等" % len(runs) if runs else "協調者斷線"
             # 協調者還在跑時 opsx lead 不開第二個，要先關掉它的 pane
             fix = ("它的 session 還開著，頻道斷了（用 /login 換帳號會這樣）。關掉它的 pane，再跑：opsx lead" if self.coordinator_up
@@ -783,14 +793,10 @@ class Round:
             body = "%s（%s）" % (fix, why)
         rc, out, err = self.act(runtime.notify(title, body, sound="request"))
         if rc != 0:
+            self.memo["_reach_unsent"] = True
             self.log("?? %s 的通知送不出去，下一輪再送：%s" % (title, (err or out).replace("\n", " ")[:200]))
             return
-        if after is None:
-            del self.memo["_unreachable"]
-            # 這個 session 寫得出回執；之後再斷線（例如換帳號）可以再送一次測試事件
-            self.memo.pop("_receipt_ping", None)
-        else:
-            self.memo["_unreachable"] = after
+        self.memo.pop("_reach_unsent", None)
 
     def check_receipts(self):
         """頻道收下不算送達，要協調者 session 的 hook 寫了回執才算（D12）。memo 的 _awaiting 記前幾輪收下的回執碼與送出時間；
@@ -846,7 +852,9 @@ class Round:
 
     def watch_line(self, cards, items):
         """進行中 0 張且協調者待辦不是空的就是整條線停了（D6），通知使用者並附第一件待辦。
-        通知過的那組待辦（排序後的卡與 gate id）記在 memo 的 _line_stopped，同一組不再通知；線沒停記成空的。"""
+        通知過的那組待辦（排序後的卡與 gate id）記在 memo 的 _line_stopped，同一組不再通知；線沒停記成空的。
+        coordinate 自己代跑的題（mech_handled）不算，跟 opsx todo 與斷線件數同一份（D34）。"""
+        items = [i for i in items if (i[0], i[1]) not in self.mech_handled]
         stopped = [] if any(c["section"] == "進行中" for c in cards) else sorted([i[0], i[1]] for i in items)
         # 沒有 _line_stopped 是還沒通知過，跟記成空的一樣
         if stopped == self.memo.get("_line_stopped", []):
@@ -919,7 +927,11 @@ class Round:
         try:
             text = oneshot.prompt(top, rows, skipped)
         except (OSError, UnicodeDecodeError, ValueError) as e:
+            # 原則檔是每題共用的，讀不到就沒有一題判得了：照 D23 一題一題轉給使用者，卡才不會靜靜停住（D33）
             self.log("?? %s 組不出一次性的 prompt（原則檔讀不到），這輪不起一次性：%s" % (gates, e))
+            cards = {card_key(c): c for c in data["cards"]}
+            for i, gate_dir, _, _ in rows:
+                self.hand_unbuildable(cards["/".join(i[0].split("/")[:2])], i[0], i[1], gate_dir, "原則檔讀不到：%s" % e)
             return
         cards = {card_key(c): c for c in data["cards"]}
         for (i, gate_dir, _, _), e in skipped:
