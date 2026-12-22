@@ -33,6 +33,7 @@ sub fastest {
     print $fh build($len);
     close $fh;
     my $best;
+    # shortcut: n and 2n are not pinned to the same kind of core (performance or efficiency), so the same work can cost different CPU seconds; if the ratio check in cmd-skeleton.test.sh again reports slow under load, sample n and 2n interleaved.
     for (1 .. 3) {
         my (undef, undef, $cu0, $cs0) = times;
         system("perl \"$sk\" < \"$in\" > \"$out\" 2>/dev/null") == 0 or die "skeleton failed on $in\n";
