@@ -219,6 +219,20 @@ grep -q 'ok   起一次性' "$LOG" || fail "要起一次性：$(cat "$LOG")"
 ! grep -q '^channel .*g2' "$OPSX_FAKE_LOG" || fail "judge 事件不能送頻道：$(cat "$OPSX_FAKE_LOG")"
 ! grep -q '^notification show .*g2' "$OPSX_FAKE_LOG" || fail "judge 事件不發桌面通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$C/hold"; wait_unlocked
+# 頻道活著、協調者閒著時一題組不出 prompt：轉給使用者的題直接發桌面，不送協調者頻道（design D27，反例）
+gate g3 組不出的題 > "$A/gates.md"
+mkdir -p "$R/docs/locked"; chmod 000 "$R/docs/locked"
+printf -- '---\ntype: 功能\nspec: docs/locked\n---\n' > "$A/inbox.md"
+cards '[{"slug":"a","section":"等待中"}]'
+reset_claude; : > "$OPSX_FAKE_LOG"
+round || fail "頻道活著時組不出 rc：$(cat "$FX/out")"
+grep -q ' ?? demo/a g3 組不出一次性的 prompt' "$LOG" || fail "要記 g3 組不出：$(cat "$LOG")"
+assert_eq "$(count '^notification show \[demo/a\] gate g3 ')" 1 "協調者在也要直接發桌面一次：$(cat "$OPSX_FAKE_LOG")"
+! grep -q '^channel .*g3' "$OPSX_FAKE_LOG" || fail "轉給使用者的題不送協調者頻道：$(cat "$OPSX_FAKE_LOG")"
+round || fail "第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(count '^notification show \[demo/a\] gate g3 ')" 0 "同一題第二輪不再發：$(cat "$OPSX_FAKE_LOG")"
+chmod 755 "$R/docs/locked"; rmdir "$R/docs/locked"
+printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
 coord 不在
 
 # result <usage 加總> <is_error> <已答|仍 open>：fake claude 印這個結果；已答時它用真的 opsx answer 答 g2，跑一輪並等一次性結束

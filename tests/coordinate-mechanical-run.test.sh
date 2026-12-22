@@ -223,6 +223,20 @@ wait_for "$A/gates.md" '^status: answered' || fail "頻道死掉也要一輪內�
 ! grep -q 'agent prompt opsx-coordinator' "$OPSX_FAKE_LOG" || fail "不對協調者 pane 送輸入：$(cat "$OPSX_FAKE_LOG")"
 ! grep -q '^notification show .*gate g1' "$OPSX_FAKE_LOG" || fail "白名單 gate 不發桌面通知：$(cat "$OPSX_FAKE_LOG")"
 
+# ========== 斷線件數不算 coordinate 自己會跑的白名單代跑題（design D25，反例）==========
+# 協調者不在、頻道死掉、只有一題白名單代跑題：重開協調者也不處理它，不探測、不記斷線
+unset OPSX_TEST_COORDINATOR_UP; rm -f "$MEMO"
+run_gate "pnpm vitest run a.test.ts"; : > "$FX/pnpm-hold"
+round || fail "只有白名單題 rc：$(cat "$FX/out")"
+! grep -q '^notification show 協調者斷線' "$OPSX_FAKE_LOG" || fail "只有白名單代跑題不能報斷線：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("_unreachable"))' "$MEMO")" "None" "只有白名單代跑題不記斷線"
+# 再加一題不在白名單的代跑題：斷線通知只算那一件
+printf '\n## g2\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: make check\n' >> "$A/gates.md"
+round || fail "白名單加非白名單 rc：$(cat "$FX/out")"
+grep -q '^notification show 協調者斷線，有 1 件在等 ' "$OPSX_FAKE_LOG" || fail "斷線件數只算非白名單那件：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FX/pnpm-hold"
+wait_for "$A/gates.md" '^status: answered' || fail "放行後白名單題要作答：$(cat "$LOG")"
+
 ! grep -q Traceback "$OPSX_STATE_DIR/mechrun.out" || fail "子程序不該丟例外：$(cat "$OPSX_STATE_DIR/mechrun.out")"
 
 echo "coordinate-mechanical-run ok"

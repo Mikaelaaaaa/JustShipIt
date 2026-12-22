@@ -173,6 +173,11 @@ assert_eq "$(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG")
 round || fail "重開後第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(since)" "" "測試事件有回執就恢復：$(cat "$MEMO")"
 assert_grep '^notification show 協調者已恢復' "$OPSX_FAKE_LOG"
+# 斷線期間頻道收下、沒有回執的 g1 沒進過 session：恢復後下一輪重送一次，之後有回執不再送（design D26）
+round || fail "恢復後第一輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || true)" 1 "沒回執的事件恢復後要重送一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "恢復後第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || true)" 0 "重送有回執後不再送：$(cat "$OPSX_FAKE_LOG")"
 unset OPSX_TEST_COORD_SESSION
 
 # 協調者在忙或開著選單等使用者時，上一輪的鍵沒回執不判送不到（事件可能還排在 session 裡）

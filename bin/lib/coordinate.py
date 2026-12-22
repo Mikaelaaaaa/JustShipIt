@@ -205,9 +205,12 @@ class Round:
         self.limit_over = set()
         # 這輪每次送協調者 channel 的 (結果, 原因)（coordq.channel）：watch_reachability 由它判斷送不送得到
         self.channel_results = []
-        # 這輪頻道收下的事件鍵：下一輪要在回執檔找到它們，才算真的進了 session
         # 這輪頻道收下的事件的回執碼；下一輪起在回執檔找它們
         self.channel_tokens = []
+        # 這輪頻道收下的回執碼對應的 _notified 鍵：斷線期間收下、沒回執的，恢復時清掉讓它重送（D26）
+        self.channel_keys = {}
+        # 這輪 run_mechanical 自己會跑的 (卡, gate)：重開協調者也不處理，不算進斷線件數（D25）
+        self.mech_handled = set()
         self.coordinator_session = None
 
     def log(self, msg):
@@ -710,6 +713,7 @@ class Round:
         stamp = self.now.isoformat(timespec="seconds")
         if result == "sent":
             self.channel_tokens.append(token)
+            self.channel_keys[token] = key
             self.log("ok   channel %s 收下 %s（回執 %s）" % (COORDINATOR, key, token))
         if result == "unavailable":
             if not desktop:
@@ -760,7 +764,7 @@ class Round:
         斷線與恢復各發一則桌面通知（D7），頻道斷了不能經頻道送；通知送不出去就不換狀態，下一輪再送。"""
         if self.dry:
             return
-        runs = [i for i in items if i[2] == "run"]
+        runs = [i for i in items if i[2] == "run" and (i[0], i[1]) not in self.mech_handled]
         if not self.channel_results and (runs or "_unreachable" in self.memo or self.coordinator_up):
             self.channel_results.append(coordq.probe(self.state))
         self.check_receipts()
@@ -796,9 +800,16 @@ class Round:
         同一個 session 每輪叫醒也不會有回執；重開的 session 收到會寫回執，下一輪就恢復。最後把這輪收下的回執碼記進 _awaiting。"""
         now = self.now.isoformat(timespec="seconds")
         awaiting = self.memo.get("_awaiting", {})
+        keys = self.memo.get("_awaiting_keys", {})
         got = coordq.receipts(self.state)
         heard = [at for token, at in awaiting.items() if token in got]
         if heard:
+            if "_unreachable" in self.memo:
+                # 恢復：比收到回執的那則更早送出、自己沒回執的事件沒進過 session，清掉 _notified 鍵讓它下一輪重送（D26）
+                lost = [keys.get(t) for t, at in awaiting.items() if t not in got and at <= max(heard)]
+                for key in [k for k in lost if k and not self.memo["_notified"].get(k, DESKTOP_ONLY).startswith(DESKTOP_ONLY)]:
+                    del self.memo["_notified"][key]
+                    self.log("-- %s 在斷線期間收下但沒回執，恢復後重送" % key)
             awaiting = {token: at for token, at in awaiting.items() if at > max(heard)}
         transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
         down = "_unreachable" in self.memo
@@ -823,10 +834,15 @@ class Round:
             else:
                 self.log("?? 頻道回執測試沒送出：%s" % why.replace("\n", " ")[:200])
         awaiting = dict(awaiting, **{token: now for token in self.channel_tokens})
+        keys = {t: k for t, k in dict(keys, **self.channel_keys).items() if t in awaiting}
         if awaiting:
             self.memo["_awaiting"] = awaiting
         else:
             self.memo.pop("_awaiting", None)
+        if keys:
+            self.memo["_awaiting_keys"] = keys
+        else:
+            self.memo.pop("_awaiting_keys", None)
 
     def watch_line(self, cards, items):
         """進行中 0 張且協調者待辦不是空的就是整條線停了（D6），通知使用者並附第一件待辦。
@@ -866,6 +882,7 @@ class Round:
                         why = "上次跑完答不進去"
                     self.log("?? %s gate %s 是白名單指令但%s，不代跑，交協調者：%s" % (label, gate, why, rec))
                 continue
+            self.mech_handled.add((label, gate))
             cmd = shlex.join(argv)
             if self.dry:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
@@ -927,8 +944,17 @@ class Round:
             oneshot.mark_user(gate_dir, gate_id)
         except (OSError, UnicodeDecodeError, StopIteration) as e:
             self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, str(e) or "gates.md 沒有這題"))
-        self.notify(c, "gate", gate_id, "gate %s 組不出一次性的 prompt，轉給你" % gate_id,
-                    "%s；看板上答這題" % one_line(str(err))[:200])
+        # 轉給使用者的題直接發桌面，不先送協調者頻道，跟 oneshot.run 轉人一致（D27）；鍵只記一次，段落找不到時每輪都會來
+        key = "%s/unbuildable/%s" % (card_key(c), gate_id)
+        if key in self.memo["_notified"]:
+            return
+        rc, out, err2 = self.act(runtime.notify("[%s] gate %s 組不出一次性的 prompt，轉給你" % (card_key(c), gate_id),
+                                                "%s；看板上答這題" % one_line(str(err))[:200], sound="request"))
+        if rc != 0:
+            self.log("?? %s gate %s 轉給你的通知送不出去：%s" % (label, gate_id, (err2 or out).replace("\n", " ")[:200]))
+            return
+        self.memo["_notified"][key] = self.now.isoformat(timespec="seconds")
+        self.save()
 
     def ruling_note(self, label, gate_id, gate_dir, card_dir):
         """讀不了裁示照樣交這題，註明讀不到、記 ??：附帶資訊不能擋住判斷題。"""
