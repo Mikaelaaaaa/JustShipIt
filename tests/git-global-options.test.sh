@@ -59,6 +59,13 @@ for c in 'git -C "" --shallow-file x push origin HEAD:main' "git -C '' -C . push
   out="$(sdc "$c")"; assert_eq "$(decision "$out")" deny "空引號的 -C 值要擋（${c}）: $(reason "$out")"
 done
 out="$(sdc "git -C '' status")"; assert_eq "$(decision "$out")" allow "不是 push／commit 的子命令不因空引號被擋: $(reason "$out")"
+# 空引號的 -C 值後面接續行，子命令仍讀成 push；少掉空字時 -C 吃掉 push，子命令被讀成 origin，deny 理由就不對
+# 驗收：openspec/changes/skeleton-empty-quote-newline/specs/skeleton-empty-quoted-word/spec.md
+for c in $'git -C \'\'\\\n push origin HEAD:main' $'git -C ""\\\n push origin HEAD:main' $'git -C \'\'\\\n\\\n push origin HEAD:main'; do
+  out="$(sdc "$c")"; assert_eq "$(decision "$out")" deny "空引號的 -C 值接續行要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'git push:' || fail "子命令要讀成 push（${c}）: $(reason "$out")"
+done
+out="$(sdc $'git -C \'\'\\\n status')"; assert_eq "$(decision "$out")" allow "空引號接續行、子命令不是 push／commit 要放行: $(reason "$out")"
 # cwd 的暫存不算目標 repo 的
 printf 'key = "AKIA%s"\n' ABCDEFGHIJKLMNOP > "$CW/k.txt"; git -C "$CW" add k.txt
 out="$(sdc "git -C $CLEANR commit -m x")"; assert_eq "$(decision "$out")" allow "cwd 的暫存不算 -C 目標的: $(reason "$out")"
