@@ -29,8 +29,8 @@ assert_eq "$(grep -A1 '^FAIL c-bad' "$OUT" | tail -1)" "    boom-line"
 # START 在同一檔的結果之前
 [ "$(grep -n '^START c-bad$' "$OUT" | cut -d: -f1)" -lt "$(grep -n '^FAIL c-bad' "$OUT" | cut -d: -f1)" ] || fail "START c-bad 要在 FAIL c-bad 之前"
 
-# 總結行與退出碼不變
-assert_eq "$(grep '^pass=' "$OUT")" "pass=2 fail=1"
+# 總結行與退出碼
+assert_eq "$(grep '^pass=' "$OUT")" "pass=2 fail=1 skip=0"
 [ "$rc" -ne 0 ] || fail "有失敗時退出碼要非 0"
 
 # 每個參數都是過濾字，任一個命中就跑，同一檔只跑一次

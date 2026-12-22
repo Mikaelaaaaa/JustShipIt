@@ -63,6 +63,8 @@ opsx_collect() {
   # archive 只取最新 N 張，已完成不能無限長。
   local repo_dir repo d slug archived stage mrfile no_mr n=0 archive_cap="${OPSX_COLLECT_ARCHIVE_CAP:-30}" seen_archive real
   : > "$work/cards.tsv"; : > "$work/legacy"; mkdir -p "$work/mr"
+  # stage_of 判測試紀錄時順手寫下結果，下面的 python 讀它當卡的 tests，不讀 status.json 自報的
+  local ST_VERDICT_DIR="$work/verdict"
   # repo 清單跟 sync、dispatch 同一份（sync.scan_repos）。sources.toml 寫壞或形狀不對只列 root 底下的 repo、記 errors；
   # 同名的兩個都不收、沒有 .git 的與讀不了的不收，都記 errors
   "$OPSX_PY" -I - "$root" "$state" > "$work/scan" <<'PY' || die "collect: 取 repo 清單失敗"
@@ -472,6 +474,13 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     stopped = None if c["archived"] else stopped_of(os.path.join(state, "stop-said", "%s-%s" % (repo_, slug_)))
     status_path = os.path.join(d, "status.json")
     status = load_json(status_path, None)
+    if isinstance(status, dict):
+        # tests 只顯示紀錄的判定；這一輪沒判（tasks 還沒全勾、已有 report）就不顯示，不拿 agent 自報的頂
+        status = {k: v for k, v in status.items() if k != "tests"}
+        verdict = read(os.path.join(work, "verdict", repo_, slug_)).split("\n")
+        if verdict[0]:
+            status["tests"] = verdict[0]
+            status["tests_why"] = verdict[1] if len(verdict) > 1 else ""
     answered = answered_at_of(gates, gates_path)
     hold, needs_you = None, False
     if c["archived"] or c["stage"] == "split" or (c["stage"] == "archive" and no_mr_ != "true"): section = "已完成"

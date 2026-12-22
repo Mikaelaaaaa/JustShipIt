@@ -266,13 +266,13 @@ assert_fixed '### 沒查完' "$STEP5"
 assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
 [ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
 
-# --- No CI 的探查指令要過得了 grant hook（D8、D9）：點名 CI 路徑的 Bash 連唯讀都判第三級 ---
-PROBE='Look with `git ls-files .github` and `ls -a` at the repo root: the grant hook denies any Bash command whose text names `.gitlab-ci.yml` or `.github/workflows`, even a read.'
-grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令與 hook 的限制"
+# --- No CI 的探查指令要過得了 grant hook：授權閘門只擋寫入 CI 檔，唯讀探查直接點名 CI 路徑（untested-tests-cannot-pass D7）---
+PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'
+grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令"
+! grep -qF -- 'even a read' "$FX/noci" || fail "No CI 段不該再寫 hook 連讀都擋的繞路說明"
 # grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的；這段要留在檔尾
 rm -rf "$FX"
 source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"
-for c in 'git ls-files .github' 'ls -a'; do
-  out="$(gg "$c")"; assert_eq "$(decision "$out")" allow "探查指令要放行（${c}）: $(reason "$out")"
+for c in 'git ls-files .gitlab-ci.yml .github/workflows' 'ls .github/workflows'; do
+  out="$(gg "$c")"; [ "$(decision "$out")" != deny ] || fail "探查指令要放行（${c}）: $(reason "$out")"
 done
-out="$(gg 'ls .github/workflows')"; assert_eq "$(decision "$out")" deny "點名 .github/workflows 的唯讀指令被擋，SKILL.md 才要繞開: $(reason "$out")"

@@ -54,6 +54,24 @@ for kind in heredoc dollar arith distinct; do
     *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
+# sys 時間二次方成長、user 時間很少的骨架要判成 slow：比例腳本只算 user 時這支會判成 ok
+# 放在 user 為主的二次方骨架前面，量法退回只算 user 時先由這條報錯
+# 驗收：openspec/changes/skeleton-ratio-cpu-gaps/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
+# 讀失敗就 die：停止條件只看 sys 時間，讀不到時會在 user 時間裡空轉不停
+# user 時間超過目標的 25% 也 die：平台把讀 /dev/zero 記成 user 時，只算 user 的量法也會判 slow，這條就分不出來了
+cat > "$FX/sys-quad-skeleton.pl" <<'EOF'
+my $in = do { local $/; <STDIN> };
+my $target = 0.6 * (length($in) / 16000) ** 2;
+open my $z, '<', '/dev/zero' or die "cannot open /dev/zero: $!\n";
+my $buf;
+while ((times)[1] < $target) {
+    die "讀 /dev/zero 的時間記成 user，這支假骨架分不出只算 user 的量法\n" if (times)[0] > 0.25 * $target;
+    defined sysread($z, $buf, 1 << 20) or die "sysread /dev/zero: $!\n";
+}
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sys-quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對 sys 二次方骨架沒跑完"
+case "$got" in *" slow both") ;; *) fail "sys 時間二次方成長的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
 # 反例：耗時隨長度二次方成長的骨架要判成 slow
 # 空轉到自己的 CPU 時間到 0.6 ×（長度 / 16000）² 秒為止，不寫死次數：機器多快 n 那次都約 0.6 秒，+ 0.2 的寬限蓋不掉 4 倍
 cat > "$FX/quad-skeleton.pl" <<'EOF'
