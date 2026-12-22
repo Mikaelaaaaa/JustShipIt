@@ -378,7 +378,7 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     files, totals, unattributed, unlisted = parsed
     # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑的 pytest 本來就只記總數
     if not files and sum(totals.values()) > 0 and not picked:
-        print("opsx test-record: 輸出沒有每檔結果，去掉 -q 或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
+        print("opsx test-record: 輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
         return NOT_RECOGNISED
     if files:
         summed = {k: sum(c[k] for c in files.values()) for k in totals}

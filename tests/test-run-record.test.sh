@@ -106,12 +106,12 @@ assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_b.py"]')" "2 3 0" "dese
 # ---------- 輸出讀不出任何檔，不寫紀錄（hook 與 answer 兩個來源）----------
 n="$(lines "$J")"
 out="$(hook "$R" PostToolUse 'pytest -q' "$F/pytest-q.txt")" || fail "讀不出檔 hook 不能報錯"
-printf '%s' "$out" | grep -q '輸出沒有每檔結果，去掉 -q 或帶上測試檔路徑重跑' || fail "讀不出檔要告訴 agent 怎麼重跑：$out"
+printf '%s' "$out" | grep -q '輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑' || fail "讀不出檔要告訴 agent 怎麼重跑：$out"
 assert_eq "$(lines "$J")" "$n" "hook 讀不出檔不寫"
 while IFS='|' read -r source cmd; do
   rc=0; opsx test-record add --source "$source" --card demo-card --repo "$R" --cmd "$cmd" < "$F/pytest-q.txt" 2>"$FX/err" || rc=$?
   assert_eq "$rc" 3 "讀不出檔 add 退出 3：${source}「${cmd}」"
-  assert_grep '輸出沒有每檔結果，去掉 -q 或帶上測試檔路徑重跑' "$FX/err"
+  assert_grep '輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑' "$FX/err"
   assert_eq "$(lines "$J")" "$n" "讀不出檔不寫：${source}「${cmd}」"
 done <<'EOF'
 hook|pytest -q
@@ -123,6 +123,11 @@ rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "pnpm vitest run -
 assert_eq "$rc" 3 "vitest 帶 :: 沒有每檔結果要退出 3"
 assert_grep '輸出沒有每檔結果' "$FX/err"
 assert_eq "$(lines "$J")" "$n" "vitest 帶 :: 沒有每檔結果不寫"
+# 用 vitest 精簡輸出的 agent 也要拿到它用得上的修法，不能只叫它去掉指令裡沒有的 -q
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run --reporter=dot a.test.ts' < "$FX/vitest-dot.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "vitest dot 沒有每檔結果要退出 3"
+assert_grep 'vitest 用預設 reporter' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "vitest dot 沒有每檔結果不寫"
 
 # ---------- 失敗的執行對不上也要寫紅：不能讓同內容較舊的綠紀錄繼續算數 ----------
 hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
