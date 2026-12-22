@@ -308,6 +308,75 @@ out="$(gg Write '{"file_path":"/x/.env.local","content":"A=1"}')"; assert_eq "$(
 out="$(gg Write '{"file_path":"/x/.env.example","content":"A="}')"; assert_eq "$(decision "$out")" allow "grant: .env.example 可以"
 out="$(gg Edit '{"file_path":"/x/.gitlab-ci.yml","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" deny "grant: 改 CI 第三級"
 out="$(gg Edit '{"file_path":"/x/src/a.ts","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" allow "grant: 一般檔直接做"
+# codex 的 apply_patch：tool_input 只有 command（整段 patch），檔名是相對 cwd 的路徑；形狀照 codex-cli 0.170 實錄
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 新增 .env"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: .gitlab-ci.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 改 CI 第三級"
+reason "$out" | grep -q '第三級' || fail "grant: apply_patch 改 CI 要說第三級: $(reason "$out")"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: ci.yml\n*** Move to: .github/workflows/ci.yml\n@@\n a\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 改名進 workflows"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Delete File: config/secrets.yml\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 刪 secrets"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: src/a.ts\n+a\n*** Add File: .env\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 一個 patch 兩個檔，其中一個要擋"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: src/a.ts\n+a\n*** Update File: src/b.ts\n@@\n-x\n+y\n*** End Patch')")"; assert_eq "$out" "" "grant: apply_patch 一般檔不出聲"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.example\n+A=\n*** End Patch')")"; assert_eq "$out" "" "grant: apply_patch .env.example 可以"
+# 這張卡的 env「這次」授權：一個 patch 改兩個 .env 只用掉一次
+printf '{"Acmecorp-AI/eval-core":{"once":["env"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env\n+A=1\n*** Add File: .env.local\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 有 env 授權的 patch 放行"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "grant: 一個 patch 只用掉一次 once"
+# 一個 patch 要 env 與 test-path 兩種授權，只有 env 的「這次」：整個 patch 被擋，env 的「這次」不能先被用掉（design D5）
+printf '{"Acmecorp-AI/eval-core":{"once":["env"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** Add File: tests/newdir/a.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: env 有授權、test-path 沒有，patch 要擋"
+reason "$out" | grep -q 'action: test-path' || fail "grant: 要說缺 test-path: $(reason "$out")"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '["env"]' "grant: patch 被擋時 env 的這次還在"
+# 一個 patch 把好幾個測試檔放進沒有測試的目錄：訊息列出每個檔，授權只用掉一次（design D9）
+printf '{}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: tests/newa/a.test.ts\n+x\n*** Add File: tests/newb/b.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 兩個新目錄的測試檔沒授權要擋"
+reason "$out" | grep -qF 'tests/newa/a.test.ts' || fail "grant: test-path 訊息要列第一個檔: $(reason "$out")"
+reason "$out" | grep -qF 'tests/newb/b.test.ts' || fail "grant: test-path 訊息要列第二個檔: $(reason "$out")"
+printf '{"Acmecorp-AI/eval-core":{"once":["test-path"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: tests/newa/a.test.ts\n+x\n*** Add File: tests/newb/b.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 一次 test-path 授權放行整個 patch"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "grant: 多個測試檔只用掉一次 test-path"
+printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
+# 標頭帶前後空白或 CRLF：去掉再比對；解析不出任何檔名就擋，不放行
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env \n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 檔名尾端空白的 .env"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\r\n*** Update File: .gitlab-ci.yml\r\n@@\r\n-a\r\n+b\r\n*** End Patch\r\n')")"; assert_eq "$(decision "$out")" deny "grant: CRLF 的 CI 檔"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n  *** Update File: .github/workflows/x.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 縮排標頭的 workflows"
+out="$(gg apply_patch "$(cmdj 'echo not a patch')")"; assert_eq "$(decision "$out")" deny "grant: 解析不出檔名要擋"
+reason "$out" | grep -q '讀不出' || fail "grant: 要說讀不出改哪些檔: $(reason "$out")"
+# worker 不能改自己的授權：state dir 的 dispatch.json / grants.toml 是第三級，不論 Edit / Write / apply_patch / shell；讀可以
+out="$(gg Write "{\"file_path\":\"$OPSX_STATE_DIR/grants.toml\",\"content\":\"x\"}")"; assert_eq "$(decision "$out")" deny "grant: Write grants.toml"
+reason "$out" | grep -q '第三級' || fail "grant: 改授權檔要說第三級: $(reason "$out")"
+out="$(gg Edit "{\"file_path\":\"$OPSX_STATE_DIR/dispatch.json\",\"old_string\":\"a\",\"new_string\":\"b\"}")"; assert_eq "$(decision "$out")" deny "grant: Edit dispatch.json"
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: apply_patch dispatch.json"
+out="$(gg Bash "$(cmdj "jq '.x=1' $OPSX_STATE_DIR/dispatch.json > t && mv t $OPSX_STATE_DIR/dispatch.json")")"; assert_eq "$(decision "$out")" deny "grant: shell 改寫 dispatch.json"
+out="$(gg Bash "$(cmdj "printf 'push = true' >> $OPSX_STATE_DIR/grants.toml")")"; assert_eq "$(decision "$out")" deny "grant: shell 附加 grants.toml"
+out="$(gg Bash "$(cmdj "jq . $OPSX_STATE_DIR/dispatch.json")")"; assert_eq "$out" "" "grant: 讀 dispatch.json 不擋"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core"' "$OPSX_STATE_DIR/dispatch.json")" '{"mode":"autopilot","grants":[]}' "grant: 被擋的寫入沒動到 dispatch.json"
+# 只有寫進這兩個檔才擋：提到檔名又帶 2>/dev/null、2>&1、比較用的 > 都是讀
+for c in "cat $OPSX_STATE_DIR/dispatch.json 2>/dev/null" "grep -rn dispatch.json bin 2>&1" "jq 'select(.n > 0)' $OPSX_STATE_DIR/dispatch.json" "cat $OPSX_STATE_DIR/grants.toml | grep push"; do
+  out="$(gg Bash "$(cmdj "$c")")"; [ "$(decision "$out")" != deny ] || fail "grant: 讀授權狀態不擋（${c}）: $(reason "$out")"
+done
+for c in "printf x > $OPSX_STATE_DIR/dispatch.json" "echo x | tee $OPSX_STATE_DIR/dispatch.json" "cp /tmp/x $OPSX_STATE_DIR/grants.toml" "mv /tmp/x $OPSX_STATE_DIR/grants.toml" "sed -i '' s/a/b/ $OPSX_STATE_DIR/grants.toml" "printf x > \$OPSX_STATE_DIR/grants.toml"; do
+  out="$(gg Bash "$(cmdj "$c")")"; assert_eq "$(decision "$out")" deny "grant: 寫授權狀態（${c}）"
+  reason "$out" | grep -q '授權狀態' || fail "grant: 要說改授權狀態（${c}）: $(reason "$out")"
+done
+# design D8：只認 state 目錄的這兩個檔，專案裡同名的設定檔照一般檔
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg Write "{\"file_path\":\"$R/config/grants.toml\",\"content\":\"x\"}")"; [ "$(decision "$out")" != deny ] || fail "grant: Write 專案的 grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'printf x > config/dispatch.json')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/../state/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 含 .. 解開後是 state 目錄的 dispatch.json 照擋"
+# design D8：sed -i 只看它改的檔是不是 state 目錄的授權狀態檔
+out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ config/dispatch.json")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改 README 再讀 grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'sed -i "" s/a/b/ "$OPSX_STATE_DIR/grants.toml"')")"; assert_eq "$(decision "$out")" deny "grant: sed -i 的目標讀不出來又提到 grants.toml，照擋"
+# design D10：.. 先解開再比路徑，專案裡的同名檔放行；展不開的變數照擋
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/../dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改 config/../dispatch.json 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'cp /tmp/x config/../grants.toml')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫 config/../grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'cp out.json $OUT/dispatch.json')")"; assert_eq "$(decision "$out")" deny "grant: 目錄是變數的 dispatch.json 展不開，照擋"
+# codex 只有 apply_patch，擋下的訊息不能只叫它用 Edit 或 Write 寫 gates.md
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch')")"
+reason "$out" | grep -q 'apply_patch' || fail "grant: deny 訊息要提到 apply_patch 也能寫 gates.md: $(reason "$out")"
+# hooks.json 要把 apply_patch 送進 grant gate
+jq -e '[.hooks.PreToolUse[] | select(.matcher | split("|") | index("apply_patch")) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "hooks.json: apply_patch 要進 grant gate"
+
 # 字樣只在引號 / heredoc 內 → 不管；字串裡真的在執行的仍照第三級擋
 out="$(gg Bash "$(cmdj 'git commit -m "docs: 說明 glab mr merge 與 gh pr merge 的核准流程"')")"; assert_eq "$out" "" "grant: commit 訊息提到 merge 不觸發"
 out="$(gg Bash "$(cmdj 'opsx answer s g1 -- "不要 git push --force origin main，也不要 pnpm add x"')")"; assert_eq "$out" "" "grant: answer 文字提到 force-push / 裝套件不觸發"
@@ -838,7 +907,7 @@ gt() { printf '{"cwd":"%s","tool_name":"%s","tool_input":{"file_path":"%s"},"hoo
 # gt 但連 stderr 一起收：「沒有輸出」要連 stderr 都沒有
 gt_all() { printf '{"tool_name":"%s","tool_input":{"file_path":"%s"}}' "${2:-Write}" "$1" | CLAUDE_PLUGIN_ROOT="$GP" OPSX_NOW=2026-11-06T14:05:00+08:00 bash "$H/gate-timestamp.sh" 2>&1; echo "rc=$?"; }
 G="$C/gates.md"
-assert_eq "$(jq -r '.hooks.PostToolUse[] | select(.matcher=="Edit|Write") | .hooks[].command' "$OPSX_ROOT/hooks/hooks.json")" '"${CLAUDE_PLUGIN_ROOT}/hooks/gate-timestamp.sh"' "gate-ts: hooks.json 要把它註冊在 PostToolUse 的 Edit|Write"
+assert_eq "$(jq -r '.hooks.PostToolUse[] | select(.matcher | split("|") | (index("Edit") and index("Write") and index("apply_patch"))) | .hooks[].command' "$OPSX_ROOT/hooks/hooks.json")" '"${CLAUDE_PLUGIN_ROOT}/hooks/gate-timestamp.sh"' "gate-ts: hooks.json 要把它註冊在 PostToolUse 的 Edit|Write|apply_patch（codex 只能用 apply_patch 寫 gates.md）"
 [ -x "$OPSX_ROOT/hooks/gate-timestamp.sh" ] || fail "gate-ts: hook 要可執行"
 printf 'intro\n\n## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$G"
 out="$(gt "$G")"; assert_eq "$out" "rc=0" "gate-ts: 沒有輸出"
@@ -853,6 +922,14 @@ assert_eq "$(cat "$G")" "$(printf '## g1\nstatus: open (等 push 授權)')" "gat
 printf '## g1\nstatus: open\n' > "$C/tasks.md"; out="$(gt "$C/tasks.md")"
 assert_eq "$out" "rc=0" "gate-ts: 不是 gates.md 沒輸出"
 assert_eq "$(cat "$C/tasks.md")" "$(printf '## g1\nstatus: open')" "gate-ts: 不是 gates.md 不動"
+# codex 的 apply_patch：沒有 file_path，檔名在 patch 標頭、相對 cwd；一個 patch 也可能順帶改別的檔
+gtp() { jq -n --arg cwd "$R" --arg cmd "$1" '{cwd:$cwd,tool_name:"apply_patch",tool_input:{command:$cmd},hook_event_name:"PostToolUse"}' | CLAUDE_PLUGIN_ROOT="$GP" OPSX_NOW=2026-11-06T14:05:00+08:00 bash "$H/gate-timestamp.sh" 2>/dev/null; echo "rc=$?"; }
+printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$G"; : > "$KL"
+out="$(gtp $'*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: openspec/changes/eval-core/gates.md\n@@\n+x\n*** End Patch')"; assert_eq "$out" "rc=0" "gate-ts: apply_patch 沒有輸出"
+assert_eq "$(cat "$G")" "$(printf '## g1\ntype: decision\nstatus: open\nopened_at: 2026-11-06T14:05:00+08:00\n問題: 哪個？')" "gate-ts: apply_patch 寫 gates.md 也補時間"
+grep -q 'coordinate --kick' "$KL" || fail "gate-ts: apply_patch 寫 gates.md 也要 kick 協調者: $(cat "$KL")"
+printf '## g1\nstatus: open\n' > "$C/tasks.md"; out="$(gtp $'*** Begin Patch\n*** Update File: openspec/changes/eval-core/tasks.md\n@@\n+x\n*** End Patch')"
+assert_eq "$(cat "$C/tasks.md")" "$(printf '## g1\nstatus: open')" "gate-ts: apply_patch 不是 gates.md 不動"
 rm -f "$G"; out="$(gt "$G")"; assert_eq "$out" "rc=0" "gate-ts: 檔案不存在不擋"
 [ ! -e "$G" ] || fail "gate-ts: 不存在的檔不該被建出來"
 printf '## g1\nstatus: open\n' > "$G"

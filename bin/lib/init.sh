@@ -131,6 +131,15 @@ $term_line
   warn_skill_clashes
   write_coordinator_settings "$py" "$state"
   install_launch_jobs "$state" "$bindir"
+  # codex：只印步驟不代做。信任 hook 本來就要人在 codex 畫面上按，config.toml 是使用者的設定
+  if command -v codex >/dev/null 2>&1; then
+    say "init --global: 要讓 opsx 的閘門在 codex worker 上也生效（dispatch 派 codex autopilot 要求這步），在 terminal 跑："
+    say "  codex plugin marketplace add $OPSX_ROOT"
+    say "  codex plugin add opsx-workflow@opsx-workflow"
+    say "  然後開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue。opsx 更新後要重跑這三步，codex 的信任綁 plugin 內容"
+  else
+    say "init --global: 沒找到 codex。之後裝了 codex、要派 codex autopilot，先重跑 opsx init --global，或照 docs/setup.md 把 opsx 裝進 codex"
+  fi
   say "init --global: 設定在 $state"
   say "init --global: 開協調者：在 herdr pane 跑 opsx lead"
 }

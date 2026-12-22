@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PostToolUse（Edit|Write）：寫入 openspec/changes/<slug>/gates.md 後做四件事。
+# PostToolUse（Edit|Write|apply_patch）：寫入 openspec/changes/<slug>/gates.md 後做四件事。
 # 1. status 是 open、沒有 opened_at 的 gate，在 status 行下面補 opened_at（本機時間，offset 帶冒號）。
 #    時間由機器產生，agent 手寫的會寫錯時區或忘了寫。
 # 2. type 行的值剛好命中同義詞表（SYN）就改成 approval / decision。值不在表內、或 open 的 gate 沒寫 type，
@@ -20,7 +20,20 @@ source "$root/bin/lib/common.sh"
 
 SYN='authorization=approval 授權=approval 等待授權=approval 等待決定=decision 決定=decision'
 
-file="$(jq -r '.tool_input.file_path // empty' 2>/dev/null)" || exit 0
+input="$(cat)"
+# codex 的 apply_patch 沒有 file_path：檔名在 patch 標頭、相對 cwd（解析同 hooks/_lib.sh 的 hook_files）。
+# 每個 gates.md 各用 Write 的形狀再跑一次這支，其他檔不管
+if [ "$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" = apply_patch ]; then
+  cwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"; cwd="${cwd:-$PWD}"
+  printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null | tr -d '\r' \
+    | sed -nE 's/^[[:space:]]*\*\*\*[[:space:]]*(Add File|Update File|Move to):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p' \
+    | while IFS= read -r f; do
+        case "$f" in /*) ;; *) f="$cwd/$f" ;; esac
+        case "$f" in */openspec/changes/*/gates.md) jq -n --arg f "$f" '{tool_name:"Write",tool_input:{file_path:$f}}' | bash "${BASH_SOURCE[0]}" ;; esac
+      done
+  exit 0
+fi
+file="$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null)" || exit 0
 case "$file" in */openspec/changes/*/gates.md) ;; *) exit 0 ;; esac
 [ -f "$file" ] || exit 0
 

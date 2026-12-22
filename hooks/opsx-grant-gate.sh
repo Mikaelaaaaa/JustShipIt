@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse(Bash / Edit / Write)：autopilot 模式下的授權閘門。要求檔 §3.6 授權三級、§8.5。
+# PreToolUse(Bash / Edit / Write / codex 的 apply_patch)：autopilot 模式下的授權閘門。要求檔 §3.6 授權三級、§8.5。
 #   第三級（永遠要人）一律 deny；第二級查 grants.toml（repo 永遠）與 dispatch.json（這張卡）；
 #   互動模式或不在卡上就不管。deny 訊息要 worker 寫 gates.md 然後做能做的。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
@@ -47,8 +47,8 @@ if [ -z "$OPSX_PY" ] && [ "$UNMAPPED" = 0 ]; then
 fi
 PY_FAIL="opsx 授權閘門：python 執行失敗（${OPSX_PY}），讀不到授權，先擋下。跑 opsx init --global"
 
-tool="$(hook_tool)"; cmd="$(hook_cmd)"; file="$(hook_file)"
-GATE_MSG="用 Edit 或 Write 寫 gates.md（type: approval | decision，要使用者在終端機跑指令的另加 needs: run，decision 要等別張卡合進 main 才能做的另加 waits-on: <卡名>；問題、建議、證據、風險、沒回答的預設；不要用 Bash 寫，opened_at 不用寫，hook 會補），然後做能做的；人在板上回了會自動繼續"
+tool="$(hook_tool)"; cmd="$(hook_cmd)"
+GATE_MSG="用寫檔工具（Edit／Write／apply_patch）寫 gates.md（type: approval | decision，要使用者在終端機跑指令的另加 needs: run，decision 要等別張卡合進 main 才能做的另加 waits-on: <卡名>；問題、建議、證據、風險、沒回答的預設；不要用 Bash 寫，opened_at 不用寫，hook 會補），然後做能做的；人在板上回了會自動繼續"
 
 level3() { deny "opsx 授權閘門：「$1」是永遠要人的動作（第三級），任何授權蓋不掉。$GATE_MSG"; }
 
@@ -255,6 +255,70 @@ repo_rel() { # <絕對路徑>
   done
   printf '%s' "$p"
 }
+resolve_dots() { # <絕對路徑>：只照字串去掉 . 與 ..，不碰檔案系統。呼叫前已排除萬用字元，展開 $1 不會比對檔名
+  local IFS=/ part out=()
+  for part in $1; do
+    case "$part" in
+      ''|.) ;;
+      ..) [ "${#out[@]}" -eq 0 ] || unset 'out[${#out[@]}-1]' ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  [ "${#out[@]}" -eq 0 ] && { printf '/'; return; }
+  # IFS 是 /：${out[*]} 用 / 接起各段，前面再補根目錄的 /
+  printf '%s%s' "$IFS" "${out[*]}"
+}
+# opsx 自己的授權狀態檔：state 目錄的 dispatch.json 與 grants.toml（design D8）。專案裡同名的檔不算。
+# 目錄讀不出來（含變數、萬用字元、~、引號）的同名檔分不出在哪，當成是；.. 先照字串解開再比（design D10）。
+# 比字面路徑，也比解開 symlink 後的路徑（/tmp 與 /private/tmp）
+is_state_file() { # <絕對路徑>
+  local name dir sd real_dir real_sd
+  name="$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')"
+  case "$name" in dispatch.json|grants.toml) ;; *) return 1 ;; esac
+  dir="${1%/*}"; sd="${OPSX_STATE_DIR%/}"
+  case "$dir" in *[\$\`\*\?\[\{~\\\"\']*) return 0 ;; esac
+  case "$dir" in
+    /*) dir="$(resolve_dots "$dir")" ;;
+    ..|../*|*/..|*/../*) return 0 ;;
+  esac
+  [ "$(printf '%s' "$dir" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$sd" | tr '[:upper:]' '[:lower:]')" ] && return 0
+  real_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  real_sd="$(cd "$sd" 2>/dev/null && pwd -P)" || return 1
+  [ "$real_dir" = "$real_sd" ]
+}
+# 一個寫檔目標是不是授權狀態檔。骨架把含 $ 或空白的引號字串換成 ""：目標讀不到，指令又提到這兩個檔，當成寫（design D12）
+state_target_check() { # <寫檔目標>
+  local abs
+  case "$1" in *\"*|*\'*) level3 "改 opsx 的授權狀態（寫檔目標讀不到：${1}）" ;; esac
+  case "$1" in /*) abs="$1" ;; *) abs="$(hook_cwd)/$1" ;; esac
+  is_state_file "$abs" && level3 "改 opsx 的授權狀態（${1}）"
+  return 0
+}
+# Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算。sed -i 它認不得，另看 sed 那一段的檔案參數（design D8）。只讀不擋
+bash_state_write_checks() {
+  local targets t segs seg w words
+  printf '%s' "$l3" | grep -qiE '(dispatch\.json|grants\.toml)' || return 0
+  [ -n "$OPSX_PY" ] || level3 "改 opsx 的授權狀態（讀不到 python，分不出這條指令寫不寫這兩個檔）"
+  if printf '%s' "$l3" | grep -qE 'sed\s+(-[a-zA-Z]*i|--in-place)'; then
+    segs="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)" || deny "opsx 授權閘門：讀不懂指令的分段（cmdsegments.py split 失敗），先擋下"
+    while IFS= read -r seg; do
+      printf '%s' "$seg" | grep -qE '(^|\s)sed\s+(-[a-zA-Z]*i|--in-place)' || continue
+      read -ra words <<< "$seg"
+      for w in ${words[@]+"${words[@]}"}; do
+        case "$w" in
+          '""') state_target_check "$w" ;;
+          *[Dd][Ii][Ss][Pp][Aa][Tt][Cc][Hh].[Jj][Ss][Oo][Nn]|*[Gg][Rr][Aa][Nn][Tt][Ss].[Tt][Oo][Mm][Ll]) state_target_check "$w" ;;
+        esac
+      done
+    done <<< "$segs"
+  fi
+  targets="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    state_target_check "$t"
+  done <<< "$targets"
+  return 0
+}
 is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo 根，不對的寫入不多跑 git
   case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) ;; *) return 1 ;; esac
   case "$(repo_rel "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) return 0 ;; esac
@@ -347,6 +411,8 @@ if [ "$tool" = "Bash" ]; then
   printf '%s' "$l3" | grep -qiE '(^|\s|/)deploy(\.sh)?(\s|$)' && level3 "deploy"
   printf '%s' "$l3" | grep -qiE 'drop\s+(table|database|schema)|truncate\s+table|db:reset' && level3 "刪資料"
   printf '%s' "$l3" | grep -qiE 'sops\s+(-e|--encrypt|edit)|\.gitlab-ci\.yml|\.github/workflows' && level3 "改 CI / secrets"
+  # worker 自己改授權狀態（dispatch.json 的模式、grants.toml）
+  bash_state_write_checks
   # 權限檔不放 rm：派工的 session（OPSX_CARD 的卡是 autopilot／drive，subagent 繼承這個 env）送出形狀嚴格的普通 rm 才在這裡明說放行。
   # 單行、只有 rm 一段、旗標只有 -v／-i、參數只含一般路徑字元且不以 - 開頭；其他寫法不出聲，交給 dontAsk 拒
   RE_PLAIN_RM='^rm( -[vi]+)*( [A-Za-z0-9._/@+=,:][A-Za-z0-9._/@+=,:-]*)+$'
@@ -387,21 +453,45 @@ if [ "$tool" = "Bash" ]; then
   exit 0
 fi
 
-if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ]; then
-  [ -n "$file" ] || exit 0
-  shopt -s nocasematch   # APFS 預設不分大小寫：.Env 與 .env 是同一個檔
-  case "$file" in
-    *.gitlab-ci.yml|*/.github/workflows/*) level3 "改 CI / secrets（${file}）" ;;
-  esac
-  is_secrets_path "$file" && level3 "改 CI / secrets（${file}）"
-  if is_env_file "$file"; then
-    [ "$UNMAPPED" = 1 ] && exit 0; level2 env "寫 $file"; allow
+if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ] || [ "$tool" = "apply_patch" ]; then
+  files="$(hook_files)"
+  if [ -z "$files" ]; then
+    [ "$tool" = apply_patch ] && deny "opsx 授權閘門：讀不出這個 apply_patch 改哪些檔（找不到 *** Add File / Update File / Delete File / Move to 標頭），先擋下。$GATE_MSG"
+    exit 0
   fi
-  # 先看檔名，git 只在像測試時才跑
-  case "${file##*/}" in *.test.*|*.spec.*|test_*.py|*_test.*) ;; *) exit 0 ;; esac
+  shopt -s nocasematch   # APFS 預設不分大小寫：.Env 與 .env 是同一個檔
+  # 一個 patch 可以改好幾個檔：先看完全部的第三級，要 env 或 test-path 授權的檔各合起來只查（並用掉 once）一次（design D5）
+  env_files=""; test_files=()
+  while IFS= read -r f; do
+    is_state_file "$f" && level3 "改 opsx 的授權狀態（${f}）"
+    case "$f" in
+      *.gitlab-ci.yml|*/.github/workflows/*) level3 "改 CI / secrets（${f}）" ;;
+    esac
+    is_secrets_path "$f" && level3 "改 CI / secrets（${f}）"
+    if is_env_file "$f"; then
+      env_files="$env_files $f"
+    else
+      case "${f##*/}" in *.test.*|*.spec.*|test_*.py|*_test.*) test_files+=("$f") ;; esac
+    fi
+  done <<< "$files"
   [ "$UNMAPPED" = 1 ] && exit 0
-  testpath_needs_grant "$file" || exit 0
-  level2 test-path "測試檔寫進沒有既有測試的目錄（${file}）"
-  allow
+  env_label=""; test_label=""; test_need=""
+  [ -z "$env_files" ] || env_label="寫${env_files}"
+  for f in ${test_files[@]+"${test_files[@]}"}; do
+    testpath_needs_grant "$f" && test_need="$test_need $f"
+  done
+  [ -z "$test_need" ] || test_label="測試檔寫進沒有既有測試的目錄（${test_need# }）"
+  # 先全部只查不用：有一項沒授權就整個 patch 擋下，其他項的「這次」不能先被用掉（design D5）。都有了才逐項用掉
+  if [ -n "$env_label" ]; then
+    rc=0; has_grant "$repo" "$slug" env peek || rc=$?
+    case "$rc" in 0) ;; 3) level2 env "$env_label" ;; *) deny "$PY_FAIL" ;; esac
+  fi
+  if [ -n "$test_label" ]; then
+    rc=0; has_grant "$repo" "$slug" test-path peek || rc=$?
+    case "$rc" in 0) ;; 3) level2 test-path "$test_label" ;; *) deny "$PY_FAIL" ;; esac
+  fi
+  [ -z "$env_label" ] || level2 env "$env_label"
+  [ -z "$test_label" ] || level2 test-path "$test_label"
+  [ "$GRANTED" = 1 ] && allow
 fi
 exit 0
