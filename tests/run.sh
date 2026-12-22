@@ -10,14 +10,21 @@ SHIM="$(mktemp -d "$TMPDIR/opsx-shim.XXXXXX")"
 printf '#!/usr/bin/env bash\nexec bash "%s/bin/opsx" "$@"\n' "$OPSX_ROOT" > "$SHIM/opsx"; chmod +x "$SHIM/opsx"
 export PATH="$SHIM:$PATH"
 trap 'rm -rf "$SHIM"' EXIT
-pass=0; fail=0; failed=()
+pass=0; fail=0; skip=0
+report() { # <名> <退出碼> <起始秒數> <輸出>：退出碼 77 是測試檔自己說這次沒跑（缺環境），不算通過也不算失敗
+  local secs=$((SECONDS-$3))
+  case "$2" in
+    0) pass=$((pass+1)); echo "PASS $1 (${secs}s)"; return ;;
+    77) skip=$((skip+1)); echo "SKIP $1 (${secs}s)" ;;
+    *) fail=$((fail+1)); echo "FAIL $1 (${secs}s)" ;;
+  esac
+  echo "$4" | sed 's/^/    /'
+}
 for t in "$HERE"/*.test.sh; do
   case "$(basename "$t")" in *"${1:-}"*) ;; *) continue;; esac
   name="$(basename "$t" .test.sh)"
   echo "START $name"; t0=$SECONDS
-  out="$(bash "$t" 2>&1)"; rc=$?
-  if [ $rc -eq 0 ]; then pass=$((pass+1)); echo "PASS $name ($((SECONDS-t0))s)"
-  else fail=$((fail+1)); failed+=("$name"); echo "FAIL $name ($((SECONDS-t0))s)"; echo "$out" | sed 's/^/    /'; fi
+  out="$(bash "$t" 2>&1)"; report "$name" $? "$t0" "$out"
 done
 # python 側（herdr-board/tests/test_*.py，unittest，直接跑檔案：目錄名有連字號不能當模組）
 for t in "$OPSX_ROOT"/herdr-board/tests/test_*.py; do
@@ -25,9 +32,7 @@ for t in "$OPSX_ROOT"/herdr-board/tests/test_*.py; do
   case "$(basename "$t")" in *"${1:-}"*) ;; *) continue;; esac
   name="$(basename "$t" .py)"
   echo "START $name"; t0=$SECONDS
-  out="$(cd "$OPSX_ROOT" && python3 -I "$t" 2>&1)"; rc=$?
-  if [ $rc -eq 0 ]; then pass=$((pass+1)); echo "PASS $name ($((SECONDS-t0))s)"
-  else fail=$((fail+1)); failed+=("$name"); echo "FAIL $name ($((SECONDS-t0))s)"; echo "$out" | sed 's/^/    /'; fi
+  out="$(cd "$OPSX_ROOT" && python3 -I "$t" 2>&1)"; report "$name" $? "$t0" "$out"
 done
-echo "----"; echo "pass=$pass fail=$fail"
+echo "----"; echo "pass=$pass fail=$fail skip=$skip"
 [ $fail -eq 0 ]

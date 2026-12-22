@@ -30,7 +30,7 @@ done
 # 多個 -C 依序疊出作用目錄：session 在 main，wt 在卡的 branch 上且 tasks 已勾
 git -C "$R" checkout -q -B main "$(git -C "$R" rev-list --max-parents=0 HEAD)"
 git -C "$R" worktree add -q "$FX/wt" feat/eval-core/mikaela
-printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"
 out="$(cg "git -C $FX -C wt commit -m x")"; assert_eq "$(decision "$out")" allow "兩個 -C 要疊起來: $(reason "$out")"
 out="$(cg "git -C /nonexistent-opsx -C $FX/wt commit -m x")"; assert_eq "$(decision "$out")" allow "後面的絕對 -C 蓋掉前面的: $(reason "$out")"
 out="$(cg "git -c k=v -C $FX/wt commit -m x")"; assert_eq "$(decision "$out")" allow "-c 在 -C 前面也要看到 -C: $(reason "$out")"

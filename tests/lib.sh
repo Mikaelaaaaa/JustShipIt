@@ -103,6 +103,23 @@ mk_change() { # mk_change <repo-dir> <slug>
   printf 'schema: opsx\ncreated: 2026-11-05\n' > "$1/openspec/changes/$2/.openspec.yaml"
   git -C "$1" checkout -q -b "feat/$2/mikaela" 2>/dev/null || git -C "$1" checkout -q "feat/$2/mikaela"
 }
+# 卡的 tasks.md 列的每個測試檔寫一筆綠紀錄（跟 hook 寫的一樣，經 opsx test-record add），給要讓卡算「測試綠」的 fixture 用。
+# 紀錄綁在當下的工作樹指紋上，所以 openspec/ 照真的 opsx repo 排除；之後改 openspec/ 以外的檔，紀錄就不算了。
+# 第三個參數給 FAIL 就寫紅紀錄：同一個檔最新的那筆算數，紅蓋掉先前的綠
+green_records() { # green_records <repo-dir> <slug> [PASS|FAIL]
+  local r="$1" slug="$2" result="${3:-PASS}" d f out="" py
+  grep -qx 'openspec/' "$r/.git/info/exclude" || printf 'openspec/\n' >> "$r/.git/info/exclude"
+  case "$slug" in *--*) d="$r/openspec/changes/${slug%%--*}/subs/${slug#*--}" ;; *) d="$r/openspec/changes/$slug" ;; esac
+  py="$(cat "$OPSX_STATE_DIR/python")"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in *.test.sh) f="${f##*/}"; f="${f%.test.sh}" ;; esac
+    out="${out}${result} ${f} (1s)"$'\n'
+  done <<< "$("$py" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" all)"
+  [ -n "$out" ] || return 0
+  printf '%s----\npass=1 fail=0\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook --card "$slug" --repo "$r" --cmd 'bash tests/run.sh x' \
+    || fail "green_records: $slug 的綠紀錄寫不進去"
+}
 # 使用者審過這張卡的 MR：卡有自己的分支，report.md 的 MR 網址後面接 審過（分支的 HEAD）與 審後（MR head）兩行。repo 的 .git 可以是空目錄
 fx_approve() { # fx_approve <repo-dir> <slug> <審後的 sha>
   local sha r="$1/openspec/changes/$2/report.md"

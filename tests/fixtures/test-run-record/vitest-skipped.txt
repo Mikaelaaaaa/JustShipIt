@@ -1,0 +1,10 @@
+
+ RUN  v2.1.8 /Users/dev/code/demo
+
+ ↓ |ring3| packages/db/src/queries/__tests__/record-visibility.integration.test.ts (5 tests | 5 skipped)
+
+ Test Files  1 skipped (1)
+      Tests  5 skipped (5)
+   Start at  10:14:51
+   Duration  402ms (transform 88ms, setup 0ms, collect 120ms, tests 0ms, environment 0ms, prepare 70ms)
+
