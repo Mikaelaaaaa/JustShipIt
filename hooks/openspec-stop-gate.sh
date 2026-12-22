@@ -50,7 +50,7 @@ stop_reason() { # <dir> <slug> <stage>
     if [ -n "$missing" ]; then
       printf '%s' "facts|opsx：${slug} 或它開出去的卡缺事實欄位（opsx check ${slug}）：
 $missing
-開卡用 opsx new --name <描述性卡名> --kind-of-work …（incident 加 --impact 與 --evidence；卡名會是 PR 名和 branch 名）；手寫的卡補 inbox.md 的 kind_of_work、impact、evidence。補齊再停；事實查不到就用 Edit 或 Write 寫 gates.md 說缺哪一欄、為什麼，不要編 evidence。"
+開卡用 opsx new --name <描述性卡名> --kind-of-work …（incident 加 --impact 與 --evidence；卡名會是 PR 名和 branch 名）；手寫的卡補 inbox.md 的 kind_of_work、impact、evidence。補齊再停；事實查不到就用寫檔工具（Edit／Write／apply_patch）寫 gates.md 說缺哪一欄、為什麼，不要編 evidence。"
       return 0
     fi
   fi
@@ -100,7 +100,7 @@ $missing
       [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
       # 子 change 的 subagent 在背景做：session 只能等通知，不算沒接站
       st_subagent_running "$d" && return 0
-      printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用 Edit 或 Write 寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
+      printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用寫檔工具（Edit／Write／apply_patch）寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
       return 0
     fi
     if ! why="$(st_tests_verdict "$(repo_top)" "$slug" "$(session_wt)")"; then

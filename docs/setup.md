@@ -37,6 +37,19 @@ herdr socket 不在使用者層標準設定裡：能連它的 session 可以用 
 
 合併核准、「這張卡」與「這次」的授權存在 `~/.local/state/opsx-protected/authz.json`（`init --global` 建，0700）。它刻意放在 `~/.local/state/opsx/` 之外，不要把它或它的父目錄加進任何 `additionalDirectories`：沙盒內的 session 寫得到 `dispatch.json`，所以閘門只信這裡。`opsx merge`、`opsx answer --grant card|this` 要在沙盒外跑（終端機或看板），在 agent 的沙盒裡會報「受保護位置寫不進去」。`opsx init` 的上層目錄檢查也涵蓋它：repo 根目錄是 state 目錄的上層時直接拒絕，`opsx-protected` 與 state 目錄同層，所以一併不會被開成可寫。
 
+### codex worker
+
+派給 codex 的卡要受同一組閘門管，opsx 也要裝成 codex plugin（codex 0.162 起會執行 Claude Code 格式的 plugin hook）：
+
+```
+codex plugin marketplace add ~/code/sandbox/opsx-workflow
+codex plugin add opsx-workflow@opsx-workflow
+```
+
+再開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue。codex 只跑信任過的 hook，信任綁 plugin 的內容：opsx 更新、重跑 `codex plugin add` 之後要重新信任，沒信任的 hook codex 一律不跑。
+`opsx dispatch --agent codex --mode autopilot` 會先問 codex（`codex app-server` 的 `hooks/list`）opsx 的 hook 是否都已信任、codex 跑的那份 plugin 複本是否跟目前的 opsx 一致，沒有就拒派；interactive 不檢查，因為人在 pane 上看得到信任畫面。
+`opsx init --global` 在 PATH 上有 codex 時會印出這幾步，但不改 `~/.codex/config.toml`。
+
 ## 看板
 
 資料全是投影（`opsx collect`：`openspec/changes/*/`、`~/.local/state/opsx/`、`herdr agent list`、`glab mr view`），看板自己不存狀態。
