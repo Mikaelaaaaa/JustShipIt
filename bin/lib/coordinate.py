@@ -212,6 +212,7 @@ class Round:
         # 這輪 run_mechanical 自己會跑的 (卡, gate)：重開協調者也不處理，不算進斷線件數（D25）
         self.mech_handled = set()
         self.coordinator_session = None
+        self.coordinator_pane = None
 
     def log(self, msg):
         line = "%s %s" % (self.now.strftime("%Y-%m-%d %H:%M:%S"), msg)
@@ -662,6 +663,7 @@ class Round:
         try:
             agent = json.loads(out)["result"]["agent"]
             self.coordinator_status = agent["agent_status"]
+            self.coordinator_pane = agent.get("pane_id")
         except (json.JSONDecodeError, KeyError, TypeError):
             self.coordinator_status = "unknown"
             self.log("?? 協調者 %s 的 herdr agent get 讀不懂，這輪沒記 session id：%s" % (COORDINATOR, out.replace("\n", " ")[:200]))
@@ -835,7 +837,8 @@ class Round:
             self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
             if heard:
                 self.channel_results.append(("sent", "回執檔有前幾輪送出的事件"))
-        sid = self.coordinator_session or "不明"
+        # 同一個協調者 session 只叫醒一次（D18）；--resume 重開 session id 不變、讀不到 id 都是「不明」，所以連 pane 一起比，重開就再送（D44）
+        sid = "%s@%s" % (self.coordinator_session or "不明", self.coordinator_pane or "不明")
         if (down and not heard and transport_ok and not self.channel_tokens and self.coordinator_up
                 and self.memo.get("_receipt_ping") != sid):
             token = coordq.new_token()

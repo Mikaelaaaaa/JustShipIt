@@ -184,6 +184,22 @@ round || fail "恢復後第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(grep -c '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || true)" 0 "重送有回執後不再送：$(cat "$OPSX_FAKE_LOG")"
 unset OPSX_TEST_COORD_SESSION
 
+# --resume 重開：session id 不變但 pane 換了，照樣再送一則測試事件，有回執就恢復（design D44）
+rm -f "$MEMO"; : > "$RCPT"; touch "$FX/chan-mode.noreceipt"
+run_todos g1
+round || fail "[resume] 第一輪 rc：$(cat "$FX/out")"
+round || fail "[resume] 第二輪 rc：$(cat "$FX/out")"
+[ -n "$(since)" ] || fail "[resume] 沒回執要記斷線：$(cat "$MEMO")"
+round || fail "[resume] 第三輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG" || true)" 0 "[resume] 同一個 pane 的同一個 session 不再送：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FX/chan-mode.noreceipt"
+export OPSX_TEST_COORD_PANE=w3:p9
+round || fail "[resume] 換 pane 第一輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c '^channel t1 \[opsx\] 頻道回執測試' "$OPSX_FAKE_LOG")" 1 "[resume] pane 換了要再送一則測試事件：$(cat "$OPSX_FAKE_LOG")"
+round || fail "[resume] 換 pane 第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(since)" "" "[resume] 測試事件有回執就恢復：$(cat "$MEMO")"
+unset OPSX_TEST_COORD_PANE
+
 # 協調者在忙或開著選單等使用者時，上一輪的鍵沒回執不判送不到（事件可能還排在 session 裡）
 for st in working blocked unknown; do
   rm -f "$MEMO"; : > "$RCPT"; touch "$FX/chan-mode.noreceipt"
