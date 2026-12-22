@@ -151,14 +151,14 @@ python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["al
 # 連線值只收本機、_test 庫（design D30；specs/pane-env「連線值只收本機、_test 庫」每一列 Examples）
 # 不收的鍵不帶進 env、pane 照樣啟動，stderr 點名鍵與原因、不印值（值裡有密碼）
 n=0
-for row in 'TEST_DATABASE_URL|postgres://u:fake-pw@127.0.0.1:5532/agentory_r1f_test|keep' \
-  'DATABASE_URL|postgres://localhost:5532/agentory_x_test|keep' \
+for row in 'TEST_DATABASE_URL|postgres://u:fake-pw@127.0.0.1:5532/app_r1f_test|keep' \
+  'DATABASE_URL|postgres://localhost:5532/app_x_test|keep' \
   'TEST_REDIS_URL|redis://127.0.0.1:6479/0|keep' \
-  'DATABASE_URL|postgres://agentory:pw@prod.example.com:5432/agentory_x_test|drop' \
-  'DATABASE_URL|postgres://127.0.0.1:5532/agentory|drop' \
-  'TEST_DATABASE_URL|postgres://127.0.0.1@prod.example.com/agentory_x_test|drop' \
-  'TEST_DATABASE_URL|postgres://127.0.0.1:5532/agentory_x_test?host=prod.example.com|drop' \
-  'TEST_DATABASE_URL|postgres://127.0.0.1,prod.example.com:5432/agentory_x_test|drop' \
+  'DATABASE_URL|postgres://app:pw@prod.example.com:5432/app_x_test|drop' \
+  'DATABASE_URL|postgres://127.0.0.1:5532/app|drop' \
+  'TEST_DATABASE_URL|postgres://127.0.0.1@prod.example.com/app_x_test|drop' \
+  'TEST_DATABASE_URL|postgres://127.0.0.1:5532/app_x_test?host=prod.example.com|drop' \
+  'TEST_DATABASE_URL|postgres://127.0.0.1,prod.example.com:5432/app_x_test|drop' \
   'REDIS_URL|redis://cache.example.com:6379/0|drop' \
   'TEST_DATABASE_URL|pane-env-db-marker|drop'; do
   n=$((n+1)); key="${row%%|*}"; rest="${row#*|}"; val="${rest%|*}"; want="${rest##*|}"
