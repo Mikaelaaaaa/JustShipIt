@@ -33,6 +33,7 @@ sub fastest {
     print $fh build($len);
     close $fh;
     my $best;
+    # shortcut: n 與 2n 沒釘在同一類核心（效能核／節能核），同樣的工作 CPU 秒數可能不同；cmd-skeleton.test.sh 的比例斷言在負載下又誤判 slow 時，改成 n、2n 交錯取樣。
     for (1 .. 3) {
         my (undef, undef, $cu0, $cs0) = times;
         system("perl \"$sk\" < \"$in\" > \"$out\" 2>/dev/null") == 0 or die "skeleton failed on $in\n";
