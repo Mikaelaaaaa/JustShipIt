@@ -23,20 +23,39 @@ printf 'schema: opsx\nkind: bug-fix\n' > "$C/.openspec.yaml"
 printf '## 1\n\n- [ ] 1.1 a\n  - 驗收：R1\n  - 測試：t.py\n' > "$C/tasks.md"
 printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 export OPSX_TEST_GLAB_JSON="$FX/mr.json"
-printf '{"state":"opened","draft":false,"has_conflicts":false,"head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
+# 使用者審過的 commit 要在卡的分支上；MR head 是它後面的 abc1234def，已經判斷過沒變
+git -C "$R" branch feat/retry-backoff/mikaela; OK_SHA="$(git -C "$R" rev-parse HEAD)"
+MR_URL=https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431
+mr_report() { # [審過與審後兩行，預設審過了]：有 MR 與邏輯表的 report.md，印到 stdout
+  printf '# report\n\n## MR\n%s\n%b\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · 9f8e7d6\n\n## 給使用者審\n看這支\n' "$MR_URL" "${1-審過：$OK_SHA 2026-11-05T15:00:00+08:00\n審後：abc1234def · 沒變\n}"
+}
 
 # 假 agent：收到 /apply → 勾完 tasks + tests green；/review → report.md；/pr → report 加 MR URL；/babysit → 把 pipeline 修綠、threads 清掉
 cat > "$FX/on_prompt.sh" <<EOF
 case "\$1" in
   "/opsx-workflow:apply retry-backoff") printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json" ;;
   "/opsx-workflow:review retry-backoff") printf '# report\n' > "$C/report.md" ;;
-  "/opsx-workflow:pr retry-backoff") printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · abc1234\n' > "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md" ;;
+  "/opsx-workflow:pr retry-backoff") cp "$FX/pr-report.md" "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md" ;;
   "/opsx-workflow:babysit retry-backoff") printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON" ;;
 esac
 EOF
 export OPSX_TEST_ON_PROMPT="$FX/on_prompt.sh"
 
-cd "$R"; out="$(opsx drive retry-backoff 2>&1)"; rc=$?
+# --- MR 開了、邏輯表產好、使用者還沒審：停在等你審，CI 紅也不送 babysit ---
+mr_report '' > "$FX/pr-report.md"
+cd "$R"; out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "等你審 drive rc: $out"
+assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | sed 's/ --wait$//' | cut -d' ' -f4- | tr '\n' '|')" "/opsx-workflow:apply retry-backoff|/opsx-workflow:review retry-backoff|/opsx-workflow:pr retry-backoff|" "等使用者審不送 babysit"
+echo "$out" | grep -q "等使用者審" || fail "要說在等使用者審: $out"
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" "等你審" "drive_ended 記等你審"
+assert_eq "$(grep -c '^opsx coordinate --kick$' "$KL")" 1 "等你審要 kick 一次: $(cat "$KL")"
+
+# --- 使用者審過的卡：一路做到可以合併 ---
+mr_report > "$FX/pr-report.md"
+: > "$OPSX_FAKE_LOG"; : > "$KL"; rm -f "$C/status.json" "$C/report.md" "$C/logic-map.md"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(opsx drive retry-backoff 2>&1)"; rc=$?
 assert_eq "$rc" 0 "drive rc: $out"
 seq="$(grep '^agent prompt' "$OPSX_FAKE_LOG" | sed 's/ --wait$//' | cut -d' ' -f4- | tr '\n' '|')"
 assert_eq "$seq" "/opsx-workflow:apply retry-backoff|/opsx-workflow:review retry-backoff|/opsx-workflow:pr retry-backoff|/opsx-workflow:babysit retry-backoff|" "prompt 順序"
@@ -72,7 +91,7 @@ assert_grep '^agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wa
 assert_eq "$(sed -n 3p "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "gate 回完要先等 agent settle 再送 prompt"
 unset OPSX_TEST_ON_WAIT
 
-reset_apply() { : > "$OPSX_FAKE_LOG"; printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md" "$C/gates.md"; }
+reset_apply() { : > "$OPSX_FAKE_LOG"; printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md" "$C/gates.md" "$OPSX_STATE_DIR/babysit-attempts.json"; }
 
 # --- herdr agent_blocked → 不再 prompt，改成等人在 pane 處理完 ---
 reset_apply; printf 'agent_blocked\n' > "$FX/perr"; export OPSX_TEST_PROMPT_ERR="$FX/perr"
@@ -284,8 +303,8 @@ assert_eq "$(sleep_without_wait)" 0 "error 退避的 sleep 之後要先 agent wa
 # babysit：MR 的 CI 還紅，送 /babysit 後睡 poll 秒
 reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
-printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n' > "$C/report.md"
-printf '{"state":"opened","draft":false,"has_conflicts":false,"head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
+mr_report > "$C/report.md"
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
 unset OPSX_TEST_PANE_TEXT
 out="$(PATH="$FX/sleepbin:$PATH" OPSX_DRIVE_POLL=7 OPSX_DRIVE_MAX=3 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive babysit 睡完: $out"
 assert_grep '^agent prompt retry-backoff /opsx-workflow:babysit retry-backoff --wait$' "$OPSX_FAKE_LOG"
@@ -296,7 +315,7 @@ for row in ok:-:1 boom:-:1 agent_prompt_stalled:-:1 timeout:-:1 agent_blocked:bo
   IFS=: read -r pcode wcode want <<< "$row"
   reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
   printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
-  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431\n' > "$C/report.md"
+  mr_report > "$C/report.md"
   printf '%s\n' "$pcode" > "$FX/perr"
   if [ "$wcode" = - ]; then : > "$FX/werr"; else printf 'ok\n%s\n' "$wcode" > "$FX/werr"; fi
   out="$(PATH="$FX/sleepbin:$PATH" OPSX_TEST_ON_PROMPT="$FX/noop.sh" OPSX_TEST_PROMPT_ERR="$FX/perr" OPSX_TEST_WAIT_ERR="$FX/werr" OPSX_DRIVE_POLL=7 OPSX_DRIVE_MAX=2 opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive babysit $row: $out"
@@ -304,6 +323,32 @@ for row in ok:-:1 boom:-:1 agent_prompt_stalled:-:1 timeout:-:1 agent_blocked:bo
   assert_eq "$(awk '/^agent prompt retry-backoff \/opsx-workflow:babysit/ {n++} n == 1 && /^sleep 7$/ {c++} END {print c + 0}' "$OPSX_FAKE_LOG")" "$want" "babysit $row 兩次送出之間的 sleep 數: $(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(sleep_without_wait)" 0 "babysit $row 的 sleep 之後要先 agent wait: $(cat "$OPSX_FAKE_LOG")"
 done
+
+# --- 叫 babysit 的次數（Scenario Outline「要不要叫 babysit」）：同一個 head 的同一個原因最多 2 次 ---
+ATT="$OPSX_STATE_DIR/babysit-attempts.json"
+bs_row() { # <說明> <pipeline> <threads 數> <叫過幾次，0 是沒有紀錄> <紀錄的 head> <紀錄的原因> <pane 畫面> <預期送幾次> <預期 gate 數>
+  reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; mr_report > "$C/report.md"
+  printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+  printf '{"state":"%s","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"%s"},"unresolved_discussions_count":%s}' "${BS_STATE:-opened}" "$2" "$3" > "$OPSX_TEST_GLAB_JSON"
+  [ "$4" = 0 ] || printf '{"Acmecorp-CS/retry-backoff":{"head":"%s","reasons":{"%s":{"n":%s,"at":"2026-11-05T15:00:00+08:00"}}}}' "$5" "$6" "$4" > "$ATT"
+  printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+  out="$(PATH="$FX/sleepbin:$PATH" OPSX_TEST_ON_PROMPT="$FX/noop.sh" OPSX_TEST_PANE_TEXT="$7" OPSX_DRIVE_MAX=1 opsx drive retry-backoff 2>&1)" || fail "$1 rc: $out"
+  assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" "$8" "$1 的送出次數: $out"
+  assert_eq "$(cat "$C/gates.md" 2>/dev/null | grep -c '^## babysit-stuck-')" "$9" "$1 的 gate 數: $out"
+}
+: > "$FX/perr"; : > "$FX/werr"
+bs_row "CI 紅、沒叫過" failed 0 0 - - "" 1 0
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | .head + " " + (.reasons["CI 紅"].n | tostring)' "$ATT")" "abc1234def 1" "叫一次記 1: $(cat "$ATT")"
+bs_row "CI 紅、叫過 1 次" failed 0 1 abc1234def "CI 紅" "" 1 0
+bs_row "CI 紅、叫過 2 次" failed 0 2 abc1234def "CI 紅" "" 0 1
+bs_row "換了 head 從 0 算" failed 0 2 9f8e7d6 "CI 紅" "" 1 0
+bs_row "換了原因從 0 算" success 2 2 abc1234def "CI 紅" "" 1 0
+bs_row "CI 還在跑" running 0 0 - - "" 0 0
+bs_row "pane 顯示用量上限" failed 0 0 - - "API Error: HTTP 429 rate_limit" 0 0
+[ ! -f "$ATT" ] || fail "用量上限那次不記次數: $(cat "$ATT")"
+BS_STATE=closed bs_row "MR 已關閉" failed 0 0 - - "" 0 0
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
+
 # herdr 回錯誤時 herdr_step 退避睡 poll 秒，睡完也要先重等；迴圈頂端的 wait 失敗不算 settled
 printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 reset_apply; printf 'boom\n' > "$FX/perr"
@@ -628,11 +673,10 @@ assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff" | [(.drive_pid | tostring), (ha
 : > "$FX/perr"
 
 # --- MR 全綠時寫的 label 照看板「可以合併」的判斷（Scenario Outline）---
-MR_URL=https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431
-label_row() { # <說明> <期望 label> <report.md 邏輯表行的 sha> [report.md 附加段]：logic-map.md 由呼叫端備好
+label_row() { # <說明> <期望 label> <審後行的 sha> [report.md 附加段]：logic-map.md 由呼叫端備好
   reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"
   printf '{"phase":"babysit","step":1,"total":1,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
-  printf '# report\n\n## MR\n%s\n\n## 邏輯表\nopenspec/changes/retry-backoff/logic-map.md · %s\n%b' "$MR_URL" "$3" "${4:-}" > "$C/report.md"
+  mr_report "審過：$OK_SHA 2026-11-05T15:00:00+08:00\n審後：$3 · 沒變\n" > "$C/report.md"; printf '%b' "${4:-}" >> "$C/report.md"
   printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
   printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
   out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "$1 drive rc: $out"
@@ -641,11 +685,10 @@ label_row() { # <說明> <期望 label> <report.md 邏輯表行的 sha> [report.
 }
 EMPTY_MAP='# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n'
 printf "$EMPTY_MAP" > "$C/logic-map.md"
-label_row "邏輯表對應 head、沒有留給人的項目" 可以合併 abc1234
-label_row "邏輯表行指到舊的 head" "邏輯表不是 MR 最新 head" 9f8e7d6
-[ "$(jq -r .label "$C/status.json")" != 可以合併 ] || fail "邏輯表舊時不寫可以合併"
+label_row "改動判斷過、邏輯表是舊 commit 產的" 可以合併 abc1234
+label_row "審過之後的改動沒判斷" "審過之後的改動還沒判斷" 9f8e7d6
 rm -f "$C/logic-map.md"
-label_row "沒有 logic-map.md" "邏輯表不是 MR 最新 head" abc1234
+label_row "沒有 logic-map.md" "邏輯表還沒產好" abc1234
 printf "$EMPTY_MAP" > "$C/logic-map.md"
 label_row "Consider 有一項沒標記" "report.md 有留給人決定的項目" abc1234 '\n### Consider\n- 要不要改名\n'
 assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" "report.md 有留給人決定的項目" "有擋的條件時 drive_ended 記第一個擋的條件"
@@ -662,4 +705,32 @@ label_row "Review Findings 有待決定的列" "邏輯表有沒經過決定的�
 printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 沒經過決定。D4：以後都 判斷 · 開卡 a-1\n' > "$C/logic-map.md"
 label_row "舊格式邏輯表" "邏輯表格式不對，要重產" abc1234
 rm -f "$C/logic-map.md"
+
+# --- 放掉的卡 drive 收工：卡已有 tasks.md，放掉後不送 /apply，drive_ended 記已放掉 ---
+rm -f "$C/report.md" "$C/status.json" "$C/gates.md"
+printf '## 1\n\n- [ ] 1.1 a\n  - 驗收：R1\n  - 測試：t.py\n' > "$C/tasks.md"
+cat > "$FX/on_wait_release.sh" <<EOF
+python3 -I -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));d["Acmecorp-CS/retry-backoff"]["released_at"]="2026-12-18T10:00:00+08:00";json.dump(d,open(p,"w"))' "$OPSX_STATE_DIR/dispatch.json"
+EOF
+# release_row <放掉的時機：turn 或 before>
+release_row() {
+  : > "$OPSX_FAKE_LOG"
+  if [ "$1" = before ]; then
+    printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[],"released_at":"2026-12-18T10:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+    out="$(opsx drive retry-backoff 2>&1)"; rc=$?
+  else
+    printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+    out="$(OPSX_TEST_ON_WAIT="$FX/on_wait_release.sh" opsx drive retry-backoff 2>&1)"; rc=$?
+  fi
+  assert_eq "$rc" 0 "放掉（$1）drive rc: $out"
+  assert_eq "$(grep -c '^agent prompt.*/opsx-workflow:apply retry-backoff' "$OPSX_FAKE_LOG")" 0 "放掉（$1）不送 /apply: $(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".drive_ended' "$OPSX_STATE_DIR/dispatch.json")" 已放掉 "放掉（$1）drive_ended: $out"
+}
+release_row turn
+release_row before
+# 反例：沒放掉照常送 /apply
+: > "$OPSX_FAKE_LOG"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"autopilot","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(OPSX_DRIVE_MAX=1 opsx drive retry-backoff 2>&1)"
+assert_eq "$(grep '^agent prompt' "$OPSX_FAKE_LOG" | sed 's/ --wait$//' | cut -d' ' -f4- | head -1)" "/opsx-workflow:apply retry-backoff" "沒放掉照送 /apply: $out"
 echo ok

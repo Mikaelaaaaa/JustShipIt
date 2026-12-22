@@ -16,6 +16,11 @@ git_toplevel() {
 }
 # 目前所在 worktree 自己的根（要動 worktree 裡的檔才用這個）
 git_worktree_top() { git rev-parse --show-toplevel 2>/dev/null || true; }
+# 目前在派出去的卡的 pane 裡：dispatch 的 claude 帶 OPSX_CARD；codex 沒有 env 通道，看 worktree 路徑
+in_card_pane() {
+  [ -z "${OPSX_CARD:-}" ] || return 0
+  case "$(git_worktree_top)" in */.claude/worktrees/*/*) return 1 ;; */.claude/worktrees/*) return 0 ;; *) return 1 ;; esac
+}
 # 共用的 .git 目錄（worktree 時指向主 repo 的 .git）
 git_common_dir() { git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true; }
 git_branch() { git rev-parse --abbrev-ref HEAD 2>/dev/null || true; }
@@ -70,6 +75,11 @@ warn_untrusted() { # <repo 主 checkout 根>
 single_line() { # <text>，不合格就 die
   case "$1" in *$'\n'*|*$'\r'*) die "一句話不能有換行" ;; esac
   [ -n "${1//[[:space:]]/}" ] || die "一句話是空的"
+}
+
+# 印 inbox.md frontmatter 裡 <key> 的值；沒有這個欄就什麼都不印
+frontmatter_field() { # <inbox.md> <key>
+  awk -v k="$2" 'NR==1 && !/^---/{exit} NR>1 && /^---/{exit} index($0, k ":") == 1 {v = substr($0, length(k) + 2); sub(/^ +/, "", v); sub(/\r$/, "", v); print v; exit}' "$1"
 }
 
 # repo 根：有 openspec/changes/ 的目錄，印實體路徑

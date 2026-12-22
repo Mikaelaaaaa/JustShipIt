@@ -36,6 +36,11 @@ grep -F 'own feature and PR named after the slug' "$P" | grep -qF 'when 5b appli
 # --- new-auto-merge：寫 tasks.md 前，每段 ## 併入 要嘛變成 task，要嘛先 opsx split-out ---
 has '## 併入' "$P"; has 'opsx split-out' "$P"
 
+# --- map-once-at-mr specs/card-size-limits：大的段切成子 change；超過 5 段移到新卡並寫 gate；併進來的卡是一段 ---
+SIZE="$FX/size"; grep -F -- '**Keep the card within its size limits.**' "$P" > "$SIZE" || fail "propose 少大小上限那一條"
+for k in 'at most 6 tasks' 'at most 5 sections' '30 tasks' '`## R<N>.`' 'sub-change in the same PR' 'move the extra sections to a new card' 'gate' 'Each card folded into this one is a section'; do has "$k" "$SIZE"; done
+! grep -qF 'more than 6 means the split was wrong' "$P" || fail "子 change 的上限跟段一樣，不再另講拆錯"
+
 # --- Scenario：review 步驟 0 呼叫 check ---
 S0="$FX/s0"; sec "$RV" "## Step 0: the gate" > "$S0"; [ -s "$S0" ] || fail "review 少 Step 0"
 has 'opsx check <slug>' "$S0"
@@ -137,7 +142,7 @@ has '  - 依據：<principle file name, or 規格 <path or section>>' "$GR"
 has '**Every D has a 依據 line.**' "$GR"
 has '依據不能只寫「最小改動」' "$GR"
 has '  - 依據：' "$OPSX_ROOT/schemas/opsx/templates/grill.md"
-has 'with their 理由 / 否決 / 依據 lines; every D has a `依據：` line' "$P"
+has 'with their 理由 / 否決 / 依據 lines and any `已被 D<n> 取代` line; every D has a `依據：` line' "$P"
 has 'After writing design.md, run `opsx check <name>` and fill in every D it lists as 缺依據' "$P"
 has 'After answering, run `opsx check <card>`' "$OPSX_ROOT/skills/lead/SKILL.md"
 # design D19：gate 的依據行 propose 補不了，列成提示照常接 apply

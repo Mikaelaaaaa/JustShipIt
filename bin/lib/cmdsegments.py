@@ -3,16 +3,19 @@
     cmdsegments.py split    stdin 一條骨架，每一段印一行。段以 &&、||、;、|、&、換行與子 shell 括號分隔；
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
-    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數，git mv 的最後一個參數；
-                            命令字前的 NAME=值、command、env、sudo 與路徑前綴不算。tee、cp、mv 的第一個全字的 --
+    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數（它是目錄時
+                            再加上每個來源放進去的路徑），git mv 的最後一個參數；命令字前的關鍵字（{、then、!…）、NAME=值、
+                            command、env、sudo、nice 這類包裝指令連同它們的選項與路徑前綴不算（command_words）。tee、cp、mv 的第一個全字的 --
                             （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
+                            參數照命令收到的字讀：重導向不算、跳脫還原、大括號展開；macOS 與 Linux 選項讀法不同時兩種目標都印。
     cmdsegments.py segment  stdin 一段指令，第一行印命令種類（cp、mv、tee、git mv 印 writer，其餘印命令字的 basename），其後每行一個寫檔目標。
     cmdsegments.py gitdirs <cwd>
                             stdin 一條骨架，每個 git push／commit 段印一行「子命令、指令裡寫的子命令字、別名展開後的指令、目標目錄、
                             --git-dir、生效的 git 環境變數（逗號分隔）、會不會從 work tree 收改動（commit 帶 -a、路徑等印 1，其餘空字串）、
                             --work-tree、前面有沒有 cd、chdir、pushd 以外的段（有印 1，命令替換本體裡的一律印 1，其餘空字串）、
                             那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
-                            子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，
+                            子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，指向 subtree、send-pack、
+                            http-push 的印 other（推不推送由 security-guard 讀展開判斷），
                             ! 開頭的 shell 別名 push 與 commit 各印一行；展開是 git <子命令> <別名值的參數>，shell 別名是 ! 加上值；
                             不是別名時展開是空字串。讀別名的 git 指令失敗時以 1 結束；
                             要讀別名的目錄還不存在時只印那個目錄、以 3 結束。
@@ -24,6 +27,18 @@
                             追段首的 cd，其餘有換目錄寫法的指令，以及變數、引號、~、-、glob、不以 /、./、../ 開頭的相對目錄、
                             兩個參數的 cd 與 pushd ±N，算不準就印空字串。
                             骨架要用 cmd-skeleton.pl --subshells 產生，命令替換裡的 cd 才不會被當成外層的 cd。
+
+    cmdsegments.py gitcalls stdin 一條原始指令（不是骨架：自己跑 cmd-skeleton.pl --subshells --shell-only，直譯器的字串要讀原文），
+                            把它讀成每個簡單指令一筆字列（simple_commands），每行印一筆，欄位以 \\x1f 分隔：
+                            call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
+                            unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、引號字串、萬用字元）；
+                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin 也算，
+                            shell 前面有 timeout、stdbuf 這類包裝指令也算）；
+                            interpreter、直譯器名：python、node、perl、ruby 的 -c／-e／-p／-E 字面字串或 heredoc 本體同時含 git 與
+                            push、commit、add；
+                            braces、原因：一個字的大括號展開超過 BRACE_LIMIT 個字，或要展開的字太長，只印這一行。
+                            cmd-skeleton.pl 失敗時以 1 結束；writes、segment 遇到大括號讀不完也以 1 結束。
+                            hooks/security-guard.sh 認 git 子命令只讀它。
 
     cmdsegments.py pushargs [別名展開]
                             stdin 一段 git push 指令，第一行印目標 remote（第一個非選項參數；沒有時是 --repo 的值，都沒寫是空字串），
@@ -40,12 +55,16 @@
                             引號外的反斜線跳脫照 bash 還原（-\-repo 是 --repo，\> 是字面的 >），單獨的 - 是參數不是選項。
                             讀不成一個字（跳脫的空白被照空白切開）時以非 0 結束。
                             hooks/security-guard.sh 用它決定要讀哪個 remote 的 push 設定、push 有沒有寫 refspec、refspec 的目的地。
+    cmdsegments.py pushunlisted [別名展開]
+                            stdin 與參數跟 pushargs 一樣，印第一個不在白名單的字（push_unlisted），都認得時印空行。
+                            不是單純 git push 的 shell 別名也印空行，security-guard.sh 另外擋它。
 
 骨架只在引號值不含空白與 | & ; < > ( ) 時去掉引號留下內容，其餘換成空引號，所以這裡看到的運算子都是真的。
 shortcut: 只認 >、>>、tee、cp、mv、git mv 的目的地；install、ln、rsync、sed -i、cp -t 與直譯器自己開檔寫入認不得，等真的有人用這些繞過再補。
 """
 from __future__ import annotations
 
+import bisect
 import functools
 import os
 import re
@@ -67,8 +86,11 @@ SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob", "nocorrect", "-")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
-GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path")
+GIT_VALUED = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path", "--attr-source")
 GIT_TARGETED = ("push", "commit")
+# 別名鏈走到這些子命令時 gitdirs 印一列 other，展開交給 hooks/security-guard.sh 判斷是不是推送（subtree split 不是）
+OTHER_PUSHERS = ("subtree", "send-pack", "http-push")
+OTHER_PUSH = "other"
 # 能當 git 別名查的字；骨架裡的引號、變數與路徑不是別名名
 ALIAS_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # 別名值裡讓 git 改讀另一個 repo 的全域選項
@@ -107,6 +129,17 @@ COMPOUND_WORDS = SHELL_KEYWORDS + ("fi", "done", "case", "esac", "for", "select"
 TRACKED_OPS = ("", "&&", ";", "\n")
 INDEX_WRITERS = frozenset(("add", "rm", "mv", "reset", "checkout", "restore", "stash", "apply", "update-index", "read-tree", "commit", "merge", "cherry-pick", "revert",
                            "pull", "rebase", "switch", "am", "sparse-checkout", "submodule"))
+# 只讀輸入、沒有寫檔寫法的指令；sort -o、uniq 的第二個參數、sed -i、awk 的 print > f 會寫檔，所以不在這裡。
+# less、more 會照 LESSOPEN 這類環境變數跑別的指令，export 可以寫在前面的段，所以也不在這裡
+READ_ONLY_PIPE = frozenset(("cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "cut", "tr", "nl"))
+# 寫出去的重導向（運算子, 目標）。>& 與 &> 後面接檔名一樣寫檔，<> 以讀寫開檔
+OUTPUT_REDIRECT = re.compile(r"(&>>?|\d*(?:>>|>\||<>|>&|>))\s*([^\s;&|<>]*)")
+# 寫到這些目標不會改 work tree；>& 後面的數字與 - 是複製或關掉 fd
+SINK_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr")
+FD_TARGET = re.compile(r"\d+-?|-")
+# 管線裡的段可以是複合指令的開頭或結尾；這些字開頭的段把層數加一、減一
+GROUP_OPENERS = ("{", "if", "while", "until", "for", "case", "select")
+GROUP_CLOSERS = ("}", "fi", "done", "esac")
 STATEMENT_BREAKS = (";", "\n")
 # heredoc 本體餵給這些程式時，骨架整段保留本體（跟 hooks/cmd-skeleton.pl 的 $EXECUTOR 同一份），本體的字會被當成外層的段
 EXECUTOR = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|eval|source|psql|mysql|sqlite3|ssh|python[0-9]?|node|perl|ruby)\b")
@@ -224,28 +257,35 @@ def long_value_option(name: str) -> str:
     return hits[0] if len(hits) == 1 else ""
 
 
-def git_words(tokens: list[str]) -> list[str]:
+def git_words(tokens: list[str], strict: bool = True, unescape: bool = True) -> list[str]:
     """骨架 token 換成 bash 交給程式的字：拿掉重導向（符號後面沒字時連下一個 token），引號外的 \\X 還原成 X。
     跳脫的 \\< \\> 是字面字元，不是重導向。讀不成一個字時 raise ValueError：最後單獨一個反斜線，
-    或兩位以上的數字直接接重導向（12>f 在 bash 是 fd、在 zsh 是參數）。"""
+    或兩位以上的數字直接接重導向（12>f 在 bash 是 fd、在 zsh 是參數）。
+    strict 為 False 時不報錯：讀不成的字換成 ""，跟骨架收掉的引號字串同一個記號；數字照 bash 當 fd。
+    unescape 為 False 時跳脫留著：gitdirs 靠目錄裡的反斜線認出讀不出的路徑。"""
+    keep = (lambda w: ESCAPE.sub(r"\1", w)) if unescape else (lambda w: w)
     words, i = [], 0
     while i < len(tokens):
         token = tokens[i]
         if not ESCAPED_WORD.fullmatch(token):
+            if not strict:
+                words.append('""')
+                i += 1
+                continue
             raise ValueError("pushargs: 讀不出一個字（跳脫的空白）：%r" % token)
         pos = BEFORE_REDIRECT.match(token).end()
         if pos == len(token):
-            words.append(ESCAPE.sub(r"\1", token))
+            words.append(keep(token))
             i += 1
             continue
         # &>file 的 & 是符號的一部分，它前面不能寫 fd，所以 2&>file 的 2 是參數
         both = token[pos] == ">" and token[pos - 1:pos] == "&" and ESCAPED_WORD.fullmatch(token[:pos - 1])
         pos -= bool(both)
         before = token[:pos]
-        if not both and before.isdigit() and len(before) > 1:
+        if strict and not both and before.isdigit() and len(before) > 1:
             raise ValueError("pushargs: bash 與 zsh 對重導向前的數字讀法不同：%r" % token)
         if before and (both or not REDIRECT_FD.fullmatch(before)):
-            words.append(ESCAPE.sub(r"\1", before))     # origin>/dev/null：bash 先切出 origin 這個字
+            words.append(keep(before))     # origin>/dev/null：bash 先切出 origin 這個字
         op = REDIRECT_OP.match(token, pos)
         i += 2 if op.end() == len(token) else 1
     return words
@@ -270,47 +310,98 @@ def shell_alias_push_args(text: str) -> list[str] | None:
     return rest if sub == "push" else None
 
 
-def push_args(segment: str, expansion: str) -> list[str]:
-    """push 段的 [目標 remote, refspec 個數, refspec…]，見模組說明的 pushargs。"""
+def push_words(segment: str, expansion: str) -> list[str] | None:
+    """push 段裡 push 之後的字，別名值的參數接在前面；不是單純 git push 的 shell 別名回 None。"""
     sub, rest = git_word_args(segment)
     if sub == "":
         raise ValueError("pushargs: 段裡沒有 git 字：%r" % segment)
     if expansion.startswith("!"):
         if not re.search(r"\bpush\b", expansion):
-            return ["", "0"]    # gitdirs 對每個 shell 別名都印 push 一列，值裡沒有 push 字的別名推不出東西
+            return []    # gitdirs 對每個 shell 別名都印 push 一列，值裡沒有 push 字的別名推不出東西
         alias_rest = shell_alias_push_args(expansion[1:])
-        if alias_rest is None:
-            return ["!", "0"]
-        rest = alias_rest + rest
-    elif expansion:
+        return None if alias_rest is None else alias_rest + rest
+    if expansion:
         # alias_subcommands 用 shlex.join 組出展開，照 shell 規則切才會去掉引號
-        rest = git_subcommand_args(shlex.split(expansion))[1] + rest
-    positionals, repo, i = [], "", 0
-    while i < len(rest):
-        token = rest[i]
-        if token in ("--", "--end-of-options"):
-            positionals += rest[i + 1:]
-            break
-        if token.startswith("--"):
-            name, has_value, value = token[2:].partition("=")
-            option = long_value_option(name)
-            if option == "repo" and has_value:
-                repo = value
-            elif option == "repo" and i + 1 < len(rest):
-                repo, i = rest[i + 1], i + 1
-            elif option and not has_value:
-                i += 1
-        elif token.startswith("-") and token != "-":
-            # 短選項群組裡第一個 o 吃掉它後面的字當值，o 在群組最後時才吃下一個 token
-            if token.find("o") == len(token) - 1:
-                i += 1
-        else:
-            positionals.append(token)
+        return git_subcommand_args(shlex.split(expansion))[1] + rest
+    return rest
+
+
+def push_parts(words: list[str]) -> list[tuple[str, str]]:
+    """push 之後的字照 git 的讀法分成 (種類, 字)：arg 是 remote 或 refspec，flag 是不帶值的選項（含 --x=值 裡 pushargs 不認得的 x），
+    其餘種類是帶值選項的名字，字是它的值。"""
+    parts, i = [], 0
+    while i < len(words):
+        word = words[i]
         i += 1
+        if word in ("--", "--end-of-options"):
+            return parts + [("arg", w) for w in words[i:]]
+        if word.startswith("--"):
+            name, has_value, value = word[2:].partition("=")
+            option = long_value_option(name)
+        elif word.startswith("-") and word != "-":
+            # 短選項群組裡第一個 o 吃掉它後面的字當值，o 在群組最後時才吃下一個字
+            flags, has_o, value = word[1:].partition("o")
+            option, has_value = "push-option" if has_o else "", value
+            if flags:
+                parts.append(("flag", "-" + flags))
+            if not option:
+                continue
+        else:
+            parts.append(("arg", word))
+            continue
+        if not option:
+            parts.append(("flag", word))
+        elif has_value:
+            parts.append((option, value))
+        else:
+            parts.append((option, words[i] if i < len(words) else ""))
+            i += 1
+    return parts
+
+
+def push_args(segment: str, expansion: str) -> list[str]:
+    """push 段的 [目標 remote, refspec 個數, refspec…]，見模組說明的 pushargs。"""
+    words = push_words(segment, expansion)
+    if words is None:
+        return ["!", "0"]
+    parts = push_parts(words)
+    args = [word for kind, word in parts if kind == "arg"]
     # git 的規則：指令列的 remote 參數優先，沒有才用 --repo
-    if positionals:
-        return [positionals[0], str(len(positionals) - 1), *positionals[1:]]
-    return [repo, "0"]
+    if args:
+        return [args[0], str(len(args) - 1), *args[1:]]
+    return [next((word for kind, word in reversed(parts) if kind == "repo"), ""), "0"]
+
+
+PUSH_FLAG = re.compile(r"-[unvq]+|--(?:set-upstream|dry-run|verbose|quiet|porcelain|force-if-includes|follow-tags|force-with-lease(?:=.*)?)")
+# 字面的 refspec：沒有 shell 會展開的字元（開頭的 ~、= 也會），也沒有 @{…}；單獨的 @ 是 HEAD 的別名，看不出推哪個分支。
+# 來源可以是 HEAD~1、HEAD^。萬用字元只准在 refs/tags/ 底下，那裡的來源與目的地都不是分支
+PUSH_REF = re.compile(r"""(?!\+?@$|[~=])\+?[^\s$`*?\[{}"'\\:]*(?::[^\s$`*?\[{}"'\\:~^]+)?|\+?refs/tags/[A-Za-z0-9._/*-]+(?::refs/tags/[A-Za-z0-9._/*-]+)?""")
+# 選項的值裡 shell 會展開成好幾個字的寫法：變數、命令替換、{a,b} 與 {a..b}；多出來的字會變成 remote 與 refspec。
+# 萬用字元不在這裡看：骨架已經去掉引號，分不出 'x*' 與 x*，由 hooks/security-guard.sh 讀 --shell-only 的骨架擋
+EXPANDS = re.compile(r"[$`]|\{.*(?:,|\.\.).*\}")
+# push 選項裡指定遠端執行哪個程式來收推送的
+REMOTE_PROGRAM = ("receive-pack", "exec")
+
+
+def push_unlisted(segment: str, expansion: str) -> str:
+    """push 段裡第一個不在白名單的字：refspec 不是 PUSH_REF、旗標不是 PUSH_FLAG，或選項的值會展開成好幾個字；都認得時回空字串。
+    --receive-pack 與 --exec（含縮寫）不管值是什麼都回選項名本身，例如 --receive-pack。
+    remote 由 hooks/security-guard.sh 的 deny_config_push_target 檢查，這裡略過。"""
+    words = push_words(segment, expansion)
+    args = 0
+    for kind, word in push_parts(words or []):
+        if kind in REMOTE_PROGRAM:
+            return "--" + kind
+        if kind == "arg":
+            args += 1
+            listed = args == 1 or PUSH_REF.fullmatch(word)
+        elif kind == "flag":
+            listed = PUSH_FLAG.fullmatch(word) and not EXPANDS.search(word)
+        else:
+            listed = not EXPANDS.search(word)
+        if not listed:
+            return word
+    return ""
 
 
 def command_tokens(segment: str) -> list[str]:
@@ -331,21 +422,38 @@ def strip_prefixes(tokens: list[str]) -> list[str]:
     return tokens
 
 
+def bsd_positional(words: list[str]) -> list[str]:
+    """macOS 的讀法：選項到第一個不是選項的字或 -- 為止，之後的字全是檔名，以 - 開頭的也是。"""
+    start = next((i for i, w in enumerate(words) if w in ("-", "--") or not w.startswith("-")), len(words))
+    return words[start + (words[start:start + 1] == ["--"]):]
+
+
+def copy_targets(args: list[str]) -> list[str]:
+    """cp、mv 寫到的路徑：最後一個參數；它是目錄時（來源不只一個，或結尾是 /）再加上每個來源放進去的路徑。
+    shortcut: 帶萬用字元的來源（cp src/*.txt out/）不加，寫進目錄的檔名要執行時才知道；有人用 cp src/.e* out/ 寫 env 檔再補。"""
+    target, sources = args[-1], args[:-1]
+    if len(sources) == 1 and not target.endswith("/"):
+        return [target]
+    names = [source.rstrip("/").rsplit("/", 1)[-1] for source in sources]
+    return [target] + [target.rstrip("/") + "/" + name for name in names if not re.search(r"[*?\[]", name)]
+
+
 def segment_command(segment: str) -> tuple[str, list[str]]:
     """回 (命令種類, 寫檔目標們)。cp、mv、tee、git mv 的種類是 writer，其餘是命令字的 basename，空段是空字串。
-    留在目標裡的 "" 代表骨架拿掉了一塊，呼叫者看到引號就知道這個路徑讀不全。"""
+    cp、mv、tee 的目標是 macOS 與 Linux 兩種選項讀法的聯集，所以 cp a b -f 印 b 與 -f；不看平台，只會多查。
+    留在目標裡的 "" 代表骨架拿掉了一塊，或是跳脫的空白讓這個字讀不全，呼叫者看到引號就知道這個路徑讀不全。"""
     targets = [m.group(1) or m.group(2) for m in REDIRECT.finditer(segment)]
-    tokens = command_tokens(segment)
-    if not tokens:
+    words = [w for word in command_words(git_words(segment.split(), strict=False)) for w in expand_braces(word)]
+    if not words:
         return "", targets
-    word = tokens[0].rsplit("/", 1)[-1]
-    if word == "tee":
-        return "writer", targets + positional(tokens[1:])
-    if word in ("cp", "mv"):
-        args = positional(tokens[1:])
-        return "writer", targets + (args[-1:] if len(args) >= 2 else [])
+    word, rest = words[0].rsplit("/", 1)[-1], words[1:]
+    if word in ("tee", "cp", "mv"):
+        readings = [positional(rest), bsd_positional(rest)]
+        if word != "tee":
+            readings = [copy_targets(args) for args in readings if len(args) >= 2]
+        return "writer", targets + list(dict.fromkeys(target for args in readings for target in args))
     if word == "git":
-        sub, rest = git_subcommand_args(tokens)
+        sub, rest = git_subcommand_args(words)
         args = positional(rest, ("--", "--end-of-options"))
         if sub == "mv":
             return "writer", targets + (args[-1:] if len(args) >= 2 else [])
@@ -472,6 +580,8 @@ def alias_subcommands(target: str, git_dir: str | None, word: str, session: str,
         args = rest + args
     if word in GIT_TARGETED:
         return (word,), shlex.join(["git", word] + args), moved, args
+    if word in OTHER_PUSHERS:
+        return (OTHER_PUSH,), shlex.join(["git", word] + args), moved, args
     return (), "", False, []
 
 
@@ -665,12 +775,11 @@ def git_env(skeleton: str) -> set[str]:
     return names
 
 
-def split_with_ops(text: str) -> list[tuple[str, str, str]]:
-    """跟 split_text 一樣拆段（不拆命令替換，呼叫者先 lift），每段帶著前後的運算子 (前, 段, 後)，開頭與結尾是空字串。
-    兩段之間夾了幾個運算子（&& 後面換行）時取不是換行的那個，換行只是排版。"""
+def split_gaps(text: str) -> tuple[list[str], list[list[str]]]:
+    """跟 split_text 一樣拆段（不拆命令替換，呼叫者先 lift），回 (段, 每段之前夾的全部運算子)；運算子清單比段多一份，最後一份是結尾的。"""
     protected = REDIRECT_GLUED.sub(lambda m: m.group(0).translate(PLACEHOLDERS), text)
     parts = re.split("(%s)" % SPLIT.pattern, protected)
-    segments, ops, gap = [], [], []
+    segments, gaps, gap = [], [], []
     for k, part in enumerate(parts):
         if k % 2:
             gap.append(part)
@@ -678,10 +787,18 @@ def split_with_ops(text: str) -> list[tuple[str, str, str]]:
         seg = part.translate(RESTORE).strip()
         if not seg:
             continue
-        ops.append(next((op for op in gap if op != "\n"), gap[0] if gap else ""))
+        gaps.append(gap)
         segments.append(seg)
         gap = []
-    ops.append("")
+    gaps.append(gap)
+    return segments, gaps
+
+
+def split_with_ops(text: str) -> list[tuple[str, str, str]]:
+    """每段帶著前後的運算子 (前, 段, 後)，開頭與結尾是空字串。
+    兩段之間夾了幾個運算子（&& 後面換行）時取不是換行的那個，換行只是排版。"""
+    segments, gaps = split_gaps(text)
+    ops = [next((op for op in gap if op != "\n"), gap[0] if gap else "") for gap in gaps[:-1]] + [""]
     return [(ops[k], seg, ops[k + 1]) for k, seg in enumerate(segments)]
 
 
@@ -735,15 +852,83 @@ def pipes_into_index_writer(parts: list[tuple[str, str, str]], k: int, inner: li
     return parts[j][2] == "&"
 
 
-def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], inner: list[str], here: str | None, track: bool, env: set[str],
-                  session: str, seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
+def writes_nothing(seg: str) -> bool:
+    """這段沒有命令替換，每個寫出去的重導向都寫到 SINK_TARGETS，或是 >& 接 fd。"""
+    return WRITE_SUBST not in seg and all(target in SINK_TARGETS or (op.endswith(">&") and FD_TARGET.fullmatch(target))
+                                          for op, target in OUTPUT_REDIRECT.findall(seg))
+
+
+def reads_only(seg: str) -> bool:
+    """略過 if、{ 這類關鍵字後，第一個字就是 READ_ONLY_PIPE 裡的名字：前面有賦值、env 或寫成路徑都不算，
+    賦值可以讓指令照環境變數跑別的東西，路徑可能是 repo 裡同名的腳本。"""
+    words = seg.split()
+    while words and words[0] in SHELL_KEYWORDS:
+        words = words[1:]
+    return bool(words) and words[0] in READ_ONLY_PIPE and writes_nothing(seg)
+
+
+def pipes_into_writer(parts: list[tuple[str, str, str]], gaps: list[list[str]], k: int) -> bool:
+    """第 k 段所在的管線元素接著 | 時，管線後面有段不是只讀：commit 從 work tree 收改動時，管線兩邊同時跑，那段可能在憑證掃描之後才改檔。
+    commit 在 ( )、{ } 或 if、while 這類複合指令裡時，整個群組是管線的一個元素，群組裡 commit 之後的 ;、&& 不讓管線結束。
+    commit 自己這層的管線結束後還要往外看：包住它的群組也可能接著管線。
+    level 是相對第 k 段的層數，floor 是目前包住 commit 的最外層；done 表示 commit 在 floor 這層已經結束，這層後面的 | 跟它無關；
+    piped 是正在檢查的那條管線所在的層。"""
+    level = floor = 0
+    piped, done = None, False
+
+    def close() -> None:
+        nonlocal floor, done, piped
+        if piped is not None and level < piped:
+            piped = None
+        if level < floor:
+            floor, done = level, False
+
+    for i in range(k + 1, len(parts) + 1):
+        prev = ""
+        layout_newline = any(op != "\n" for op in gaps[i])
+        for op in gaps[i]:
+            if (op == "&" and prev == "|") or (op == "\n" and layout_newline):
+                pass  # |& 也是管線；跟別的運算子夾在一起的換行只是排版
+            elif op == "(":
+                level += 1
+            elif op == ")":
+                level -= 1
+                close()
+            elif op == "|":
+                if piped is None and not done and level == floor:
+                    piped = level
+            else:
+                if piped is not None and level <= piped:
+                    piped = None
+                done = done or level == floor
+            prev = op
+        if i == len(parts):
+            break
+        seg = parts[i][1]
+        word = seg.split()[0]
+        if word in GROUP_CLOSERS:
+            level -= 1
+            if piped is not None and level >= piped and not writes_nothing(seg):
+                return True
+            close()
+            continue
+        if word in GROUP_OPENERS:
+            level += 1
+        if piped is not None and not reads_only(seg):
+            return True
+    return False
+
+
+def walk_git_dirs(parts: list[tuple[str, str, str]], gaps: list[list[str]], prints_only: list[bool], inner: list[str], here: str | None,
+                  track: bool, env: set[str], session: str, seen_aliases: frozenset[str]) -> list[tuple[str, str, str, str | None, str | None, set[str], bool, str | None, bool, str]]:
     """依序走過各段，回每個 push／commit 段的 (子命令, 子命令字, 別名展開, 目錄, --git-dir, 生效的 git 環境變數,
     會不會從 work tree 收改動, --work-tree, 前面有沒有 cd、chdir、pushd 以外的段, 段)。track 時照段首的 cd、pushd 疊目錄：
     && 之後的 cd 可能沒執行，只有一種 shell 認得的 cd（chdir、cd -q 等）可能執行了卻失敗，所以從第一個這樣的 cd 起，
     shell 可能停在之後走過的任何一個目錄。&& 鏈裡照最後一個 cd 算；鏈在 ; 或換行斷掉之後，走過的目錄不只一個就算不準。
     env 是整條指令的 git_env，不空時每一段的目錄都算不出。prints_only 跟 parts 同順序，是這段自己帶的命令替換本體
     都 message_only：本體在 commit 之前跑，不是的話那個 commit 也當成前面有別的段。commit 在 while、until 的條件裡
-    會在迴圈本體之後再跑，後面接 & 時跟後面的段同時跑，兩種也都當成前面有別的段。"""
+    會在迴圈本體之後再跑，後面接 & 時跟後面的段同時跑，兩種也都當成前面有別的段。從 work tree 收改動的 commit 後面接管線、
+管線裡有段不是只讀時也一樣，commit 在群組裡時看包住它的群組接的管線。gaps 是每段之前夾的全部運算子，跟 parts 對齊。"""
     found, visited, other = [], None, False
     for k, ((before, seg, after), own_ok) in enumerate(zip(parts, prints_only)):
         if visited is not None and before in STATEMENT_BREAKS:
@@ -756,9 +941,11 @@ def walk_git_dirs(parts: list[tuple[str, str, str]], prints_only: list[bool], in
             if visited is not None:
                 visited.add(here)
             continue
-        for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, tokens, session, seen_aliases):
+        # git 2>/dev/null push：重導向夾在 git 與子命令之間
+        for sub, word, expansion, target, git_dir, scan, work_tree in git_target(here, git_words(tokens, False, False), session, seen_aliases):
             after_other = other or (sub == "commit" and (not own_ok or after == "&" or seg.split()[0] in ("while", "until")
-                                                         or (after == "|" and pipes_into_index_writer(parts, k, inner))))
+                                                         or (after == "|" and pipes_into_index_writer(parts, k, inner))
+                                                         or (scan and pipes_into_writer(parts, gaps, k))))
             found.append((sub, word, expansion, None if env else target, git_dir, env, scan, work_tree, after_other, seg))
         other = other or not tracked_cd(seg)
     return found
@@ -802,10 +989,302 @@ def git_dirs(skeleton: str, cwd: str | None, session: str, subshell: bool = Fals
     track = not moved or (not subshell and cd_trackable(outer, parts))
     env = set(env) | git_env(skeleton)
     prints_only = segments_print_only(skeleton, parts, inner)
-    found = walk_git_dirs(parts, prints_only, inner, cwd if track else None, track, env, session, seen_aliases)
+    found = walk_git_dirs(parts, split_gaps(outer)[1], prints_only, inner, cwd if track else None, track, env, session, seen_aliases)
     for body in inner:
         found += [row[:8] + (True,) + row[9:] for row in git_dirs(body, None if moved else cwd, session, True, frozenset(env), seen_aliases)]
     return found
+
+
+SKELETON_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir, "hooks", "cmd-skeleton.pl")
+SHELLS = frozenset(("bash", "sh", "zsh", "dash", "ksh"))
+# 命令字前的包裝指令與它們吃值的選項：選項整個略過，後面才是命令字
+PREFIX_OPTIONS = {
+    "sudo": frozenset(("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt",
+                       "--close-from", "--chdir", "--chroot", "--command-timeout", "--other-user", "--role", "--type")),
+    "env": frozenset(("-u", "-C", "-P", "-S", "--unset", "--chdir", "--split-string")),
+    "nice": frozenset(("-n", "--adjustment")),
+    "exec": frozenset(("-a",)),
+    **{word: frozenset() for word in ("command", "time", "nohup", "noglob", "nocorrect", "-")},
+}
+# 子命令那個字讀不出：變數、命令替換、骨架收掉的引號字串、萬用字元
+UNREADABLE_SUBCOMMAND = re.compile(r"[$`\"'*?\[]")
+# python／node／perl／ruby 的 -c、-e、-p、-E、--eval、--print 後面那個字面字串（單引號、雙引號或 $'…'）。
+# 前面可以有至多 8 個選項，每個選項可帶一個值（-W ignore、--input-type=module）。
+# 開頭前面不能是路徑字元、選項數有上限，所以一長串 a/a/a/… 或 python -x python -x … 每個起點只往後試幾個字，不會重掃到尾
+INTERPRETER_NAME = r"""(?:[\w./-]*/)?(python[0-9.]*|node|nodejs|perl|ruby)(?![\w./-])"""
+INTERPRETER = r"""(?<![\w./-])""" + INTERPRETER_NAME
+INTERPRETER_WORD = re.compile(INTERPRETER_NAME)
+INTERPRETER_STRING = re.compile(INTERPRETER + r"""(?:\s+-[\w-]+(?:=[^\s'"]*)?(?:\s+(?![-'"$])[^\s;&|()<>'"]+)?){0,8}?"""
+                                r"""\s+(?:-[A-Za-z]*[ceEp]|--eval|--print)\s*"""
+                                r"""(?:'([^']*)'|"((?:[^"\\]|\\.)*)"|\$'((?:[^'\\]|\\.)*)')""")
+# heredoc 運算子（<<EOF、<<-'EOF'、<<\EOF、<<"EOF"，不是 <<<）
+HEREDOC_OP = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*\\?(['"]?)([\w.@%+-]+)\2""")
+# 簡單指令的分界：換行（續行已先換成空白）、運算子、括號、反引號
+COMMAND_BREAK = re.compile(r"[;&|()`\n]")
+REDIRECT_WORD = re.compile(r"^\d*(?:[<>]&?|&>)")
+# python 的整行註解：只是提到 git push 的註解不算呼叫。本體有三引號或行尾續行時，# 開頭的行可能在字串裡，不拿掉
+COMMENT_LINE = re.compile(r"^[ \t]*#.*$", re.M)
+PY_MULTILINE_STRING = re.compile(r"\"\"\"|'''|\\\n")
+GIT_IN_STRING = re.compile(r"\bgit\b")
+GIT_WRITE_IN_STRING = re.compile(r"\b(?:push|commit|add)\b")
+HERE_STRING = re.compile(r"\d*<<<")
+STDIN_FILES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
+# 只改執行方式、後面接著要跑的指令的包裝指令；它們的選項與數字、時間、訊號這類值略過，下一個字才是被跑的指令
+RUN_WRAPPERS = frozenset(("timeout", "stdbuf", "doas", "setsid", "ionice", "chrt", "taskset", "unbuffer", "caffeinate",
+                          "sudo", "env", "nice", "nohup", "command", "time", "exec"))
+WRAPPER_VALUE = re.compile(r"[\d.]+[smhdkKMG%]?|0x[0-9A-Fa-f]+|[A-Z]+")
+# lift_substitutions 換掉的本體在字裡的記號，後面接本體的編號
+LIFTED = "\x02"
+LIFTED_NUMBERED = re.compile("\x02(\\d+)\x03")
+
+
+class SkeletonError(Exception):
+    """cmd-skeleton.pl 失敗。"""
+
+
+def skip_options(words: list[str], valued: frozenset[str]) -> list[str]:
+    """略過開頭的選項，吃值的選項連值一起；短選項群組裡吃值的那個字在群組最後時，下一個字是它的值。"""
+    i = 0
+    while i < len(words) and words[i].startswith("-") and words[i] != "-":
+        word = words[i]
+        i += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            i += "=" not in word and word in valued
+            continue
+        k = next((k for k, ch in enumerate(word[1:], 1) if "-" + ch in valued), None)
+        i += k == len(word) - 1
+    return words[i:]
+
+
+def command_words(words: list[str]) -> list[str]:
+    """去掉命令字前的關鍵字（{、if、then、!…）、NAME=值與包裝指令（連同它們的選項）。"""
+    while words:
+        if words[0] in SHELL_KEYWORDS or ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif words[0] in PREFIX_OPTIONS:
+            words = skip_options(words[1:], PREFIX_OPTIONS[words[0]])
+        else:
+            break
+    return words
+
+
+class BraceLimitError(Exception):
+    """一個字的大括號展開超過 BRACE_LIMIT 個字：讀不完，呼叫者當讀不出擋下。"""
+
+
+# 一個字最多展開成幾個字，跟單一範圍的上限 1000 一樣。幾組大括號相乘會暴增（25 組 {a,b} 是 3 千多萬個），算到 hook 逾時就等於放行
+BRACE_LIMIT = 1000
+# 要展開大括號的字最長幾個字元：每個 { 都往後找配對，巢狀的 {a{a{a…}}} 是二次方
+BRACE_WORD_LIMIT = 1024
+EXPANDABLE_BRACE = re.compile(r"(?<![$\\]){")
+
+
+def expand_braces(word: str) -> list[str]:
+    """照 bash 展開沒加引號的 {a,b} 與 {1..3}、{a..c}；${…}、跳脫的 \\{、沒有逗號也不是範圍的 {x} 不展開。
+    展開超過 BRACE_LIMIT 個字，或要展開的字長過 BRACE_WORD_LIMIT 時丟 BraceLimitError。"""
+    if len(word) > BRACE_WORD_LIMIT and EXPANDABLE_BRACE.search(word):
+        raise BraceLimitError("a word of more than %d characters has {…} to expand" % BRACE_WORD_LIMIT)
+    out: list[str] = []
+    _expand_braces(word, out)
+    return out
+
+
+def _expand_braces(word: str, out: list[str]) -> None:
+    at = 0
+    while (start := word.find("{", at)) >= 0:
+        at = start + 1
+        if word[start - 1:start] in ("$", "\\"):
+            continue
+        depth, parts, last = 0, [], start + 1
+        for end in range(start, len(word)):
+            ch = word[end]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif ch == "," and depth == 1:
+                parts.append(word[last:end])
+                last = end + 1
+        else:
+            break
+        if parts:
+            choices = parts + [word[last:end]]
+        else:
+            m = re.fullmatch(r"(-?\d+)\.\.(-?\d+)|([A-Za-z])\.\.([A-Za-z])", word[start + 1:end])
+            if not m:
+                continue
+            lo, hi = (int(m.group(1)), int(m.group(2))) if m.group(1) else (ord(m.group(3)), ord(m.group(4)))
+            if abs(hi - lo) > 1000:
+                continue    # shortcut: 超過 1000 個的範圍不展開，沒有指令會這樣寫檔名，真的遇到再改成照需要展開
+            step = 1 if hi >= lo else -1
+            choices = [str(n) if m.group(1) else chr(n) for n in range(lo, hi + step, step)]
+        for choice in choices:
+            _expand_braces(word[:start] + choice + word[end + 1:], out)
+        return
+    if len(out) >= BRACE_LIMIT:
+        raise BraceLimitError("a word expands to more than %d words through {…}" % BRACE_LIMIT)
+    out.append(word)
+
+
+def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
+    """骨架（cmd-skeleton.pl --subshells）裡每個會執行的簡單指令，回 (前面的運算子, 字列, 有沒有 <<<)。
+    字列去掉命令字前的關鍵字與包裝指令、拿掉重導向、展開大括號；$(…)、反引號與 bash -c、eval 的字串各自再讀成簡單指令，
+    在外層的字裡照原文寫回 $(…)（本體數目跟記號對不上時寫成 $(…)）。"""
+    outer, inner = lift_substitutions(skeleton, LIFTED)
+    count = iter(range(len(outer)))
+    numbered = re.sub(LIFTED, lambda _: "%s%d\x03" % (LIFTED, next(count)), outer)
+    exact = outer.count(LIFTED) == len(inner)
+
+    def restore(word: str) -> str:
+        return LIFTED_NUMBERED.sub(lambda m: "$(%s)" % inner[int(m.group(1))] if exact else "$(…)", word)
+
+    rows = []
+    for before, seg, _ in split_with_ops(numbered):
+        tokens = seg.split()
+        words = command_words(git_words(tokens, strict=False))
+        rows.append((before, [restore(w) for word in words for w in expand_braces(word)],
+                     any(HERE_STRING.match(t) for t in tokens)))
+    for body in inner:
+        rows += simple_commands(body)
+    return rows
+
+
+def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bool:
+    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。第一個位置參數是 -、/dev/stdin 這類 stdin 的檔名時，也是讀 stdin。"""
+    options, i = set(), 1
+    while i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
+        word = words[i]
+        i += 1
+        if word.startswith("--"):
+            i += word in ("--rcfile", "--init-file")
+            continue
+        options.update(word[1:])
+        i += word[-1:] in ("o", "O")
+    if "c" in options:
+        return False
+    i += words[i:i + 1] == ["--"]
+    from_stdin = i >= len(words) or words[i] in STDIN_FILES
+    return (before == "|" or here_string or "s" in options) and ("s" in options or from_stdin)
+
+
+ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+ANSI_C_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)", re.S)
+
+
+def _ansi_c_escape(m: re.Match) -> str:
+    e = m.group(1)
+    if e[0] in "xuU" and len(e) > 1:
+        n = int(e[1:], 16)
+        return chr(n) if n < 0x110000 and not 0xD800 <= n < 0xE000 else "?"
+    if e[0] in "01234567":
+        return chr(int(e, 8) & 0xFF)
+    if e[0] == "c" and len(e) > 1:
+        return chr(ord(e[1]) & 0x1F)
+    return ANSI_C.get(e, "\\" + e)
+
+
+def ansi_c(body: str) -> str:
+    """$'…' 本體照 bash 解開跳脫後的字面，跟 cmd-skeleton.pl 的 ansi_c 同一張表；bash 的字串到 NUL 就結束。
+    認不得的跳脫照原樣留著。"""
+    return ANSI_C_ESCAPE.sub(_ansi_c_escape, body).split("\0", 1)[0]
+
+
+def heredoc_command(segment: str) -> str | None:
+    """一個簡單指令的文字（heredoc 運算子已拿掉）的命令字是 python／node／perl／ruby 時回它的名字。"""
+    kept, target = [], False
+    for word in segment.split():
+        if target:
+            target = False
+        elif r := REDIRECT_WORD.match(word):
+            target = r.end() == len(word)
+        else:
+            kept.append(word)
+    words = command_words(kept)
+    m = INTERPRETER_WORD.fullmatch(words[0]) if words else None
+    return m.group(1) if m else None
+
+
+def interpreter_heredocs(command: str) -> list[tuple[str, str]]:
+    """餵給直譯器的 heredoc 本體，回 (直譯器, 本體)。照 bash 的規則：本體從運算子那一行的下一行起（同一行有幾個 heredoc 就依序接著），
+    到整行等於分隔字的那一行為止（<<- 只容許開頭 tab）。直譯器要是運算子所在簡單指令的命令字，重導向寫在命令字前面也算。
+    一次往前掃：每個本體只找一次結尾，同一段指令只讀一次命令字。"""
+    text = command.replace("\\\n", "  ")
+    masked = re.sub(r"'[^'\n]*'|\"(?:[^\"\\\n]|\\.)*\"", lambda q: " " * len(q.group()), text)
+    breaks = [m.start() for m in re.finditer(r"[;|()`\n]|(?<![<>])&(?!>)", masked)]
+    texts: list[tuple[str, str]] = []
+    names: dict[tuple[int, int], str | None] = {}
+    body_start, resume = 0, 0
+    for m in HEREDOC_OP.finditer(text):
+        if body_start <= m.start() < resume:
+            continue
+        line_end = text.find("\n", m.end())
+        if line_end < 0:
+            break
+        start = max(line_end + 1, resume)
+        end_line = re.compile((r"^\t*%s$" if m.group(1) else r"^%s$") % re.escape(m.group(3)), re.M).search(text, start)
+        body_start, resume = start, end_line.end() + 1 if end_line else len(text)
+        k = bisect.bisect_left(breaks, m.start())
+        span = (breaks[k - 1] + 1 if k else 0, breaks[k] if k < len(breaks) else len(text))
+        if span not in names:
+            names[span] = heredoc_command(HEREDOC_OP.sub(" ", text[span[0]:span[1]]))
+        if name := names[span]:
+            body = command[start:end_line.start() if end_line else len(command)]
+            if name.startswith("python") and not PY_MULTILINE_STRING.search(body):
+                body = COMMENT_LINE.sub("", body)
+            texts.append((name, body))
+    return texts
+
+
+def interpreter_texts(command: str) -> list[tuple[str, str]]:
+    """原始指令裡交給 python／node／perl／ruby 的程式文字：-c／-e／-p／-E 的字面字串與 heredoc 本體，回 (直譯器, 文字)。"""
+    texts = []
+    for m in INTERPRETER_STRING.finditer(command):
+        body = next(g for g in m.groups()[1:] if g is not None)
+        texts.append((m.group(1), ansi_c(body) if m.group(4) is not None else body))
+    return texts + interpreter_heredocs(command)
+
+
+def run_command_index(words: list[str]) -> int:
+    """跳過 RUN_WRAPPERS 包裝指令與它們的選項、值後，被跑的那個字的位置。
+    兩個字元的短選項（-u root）下一個字當它的值，除非那個字就是 shell。"""
+    i = 0
+    while i < len(words) and words[i].rsplit("/", 1)[-1] in RUN_WRAPPERS:
+        i += 1
+        while i < len(words) and (words[i].startswith("-") or WRAPPER_VALUE.fullmatch(words[i]) or ASSIGNMENT.match(words[i])):
+            short = len(words[i]) == 2 and words[i].startswith("-") and words[i] != "--"
+            i += 1
+            if short and i < len(words) and words[i].rsplit("/", 1)[-1] not in SHELLS:
+                i += 1
+    return i
+
+
+def git_calls(command: str) -> list[tuple[str, ...]]:
+    """指令裡每個 git 字與要擋的寫法，見模組說明的 gitcalls。"""
+    # --shell-only: a comment, a python heredoc body or [[ ]] is not a command the shell runs
+    proc = subprocess.run(["perl", SKELETON_SCRIPT, "--subshells", "--shell-only"], input=command, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SkeletonError("cmd-skeleton.pl exited %d: %s" % (proc.returncode, proc.stderr.strip()))
+    rows: list[tuple[str, ...]] = []
+    for name, body in interpreter_texts(command):
+        if GIT_IN_STRING.search(body) and GIT_WRITE_IN_STRING.search(body):
+            rows.append(("interpreter", name))
+    for before, words, here_string in simple_commands(proc.stdout):
+        run = words[run_command_index(words):]
+        if run and run[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, run, here_string):
+            rows.append(("stdin-shell", run[0].rsplit("/", 1)[-1]))
+        for i, word in enumerate(words):
+            if word.rsplit("/", 1)[-1] != "git":
+                continue
+            sub, rest = git_subcommand_args(words[i:])
+            if i == 0 and UNREADABLE_SUBCOMMAND.search(sub):
+                rows.append(("unreadable", sub))
+            rows.append(("call", sub, " ".join(rest)))
+    return rows
 
 
 def main(mode: str, text: str, args: list[str]) -> int:
@@ -827,21 +1306,38 @@ def main(mode: str, text: str, args: list[str]) -> int:
                                "1" if scan else "", work_tree or "", "1" if after_other else "",
                                seg.replace("\x1f", " ").replace(WRITE_SUBST, "$(…)"))))
         return 0
-    if args and (mode != "pushargs" or len(args) > 1):
-        print("cmdsegments: %s 不吃參數（pushargs 吃一個別名展開），拿到 %r" % (mode, args), file=sys.stderr)
+    if mode == "gitcalls" and not args:
+        try:
+            rows = git_calls(text)
+        except SkeletonError as e:
+            print("cmdsegments: %s" % e, file=sys.stderr)
+            return 1
+        except BraceLimitError as e:
+            rows = [("braces", str(e))]
+        for row in rows:
+            print("\x1f".join(field.replace("\x1f", " ").replace("\n", " ") for field in row))
+        return 0
+    if args and (mode not in ("pushargs", "pushunlisted") or len(args) > 1):
+        print("cmdsegments: %s 不吃參數（pushargs 與 pushunlisted 吃一個別名展開），拿到 %r" % (mode, args), file=sys.stderr)
         return 2
-    if mode == "split":
-        lines = split_text(text, SPLIT_SUBST)
-    elif mode == "writes":
-        lines = [t for seg in split_text(text, WRITE_SUBST) for t in segment_command(seg)[1]]
-    elif mode == "segment":
-        kind, targets = segment_command(text.strip())
-        lines = [kind] + targets
-    elif mode == "pushargs":
-        lines = push_args(text.strip(), args[0] if args else "")
-    else:
-        print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs 或 pushargs）" % mode, file=sys.stderr)
-        return 2
+    try:
+        if mode == "split":
+            lines = split_text(text, SPLIT_SUBST)
+        elif mode == "writes":
+            lines = [t for seg in split_text(text, WRITE_SUBST) for t in segment_command(seg)[1]]
+        elif mode == "segment":
+            kind, targets = segment_command(text.strip())
+            lines = [kind] + targets
+        elif mode == "pushargs":
+            lines = push_args(text.strip(), args[0] if args else "")
+        elif mode == "pushunlisted":
+            lines = [push_unlisted(text.strip(), args[0] if args else "")]
+        else:
+            print("cmdsegments: 不認得的模式 %r（split、writes、segment、gitdirs、gitcalls、pushargs 或 pushunlisted）" % mode, file=sys.stderr)
+            return 2
+    except BraceLimitError as e:
+        print("cmdsegments: %s" % e, file=sys.stderr)
+        return 1
     for line in lines:
         print(line)
     return 0
@@ -849,6 +1345,6 @@ def main(mode: str, text: str, args: list[str]) -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("用法：cmdsegments.py split|writes|segment|pushargs|gitdirs <cwd>（stdin 一條指令骨架或一段指令）", file=sys.stderr)
+        print("用法：cmdsegments.py split|writes|segment|pushargs|pushunlisted|gitcalls|gitdirs <cwd>（stdin 一條指令骨架或一段指令；gitcalls 讀原始指令）", file=sys.stderr)
         sys.exit(2)
     sys.exit(main(sys.argv[1], sys.stdin.read(), sys.argv[2:]))

@@ -44,19 +44,36 @@ has_commit "$(printf 'x=$((1)); cat <<EOF\ngit commit -m x\nEOF')" && fail "算�
 has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail "引號內的 << 之後的真 heredoc 本體要去掉"
 # --- R1.1：$'…\'…' 裡的 \' 是字面引號，<<EOF 還在字串裡，後一行的 commit 仍在骨架 ---
 has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
-# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：每個 CPU 都忙的時候，2n 的最短耗時 < n 的 3 倍 + 0.2 秒 ---
-# 比例斷言不看絕對秒數，機器忙不忙都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
-burners=()
-cpus="$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
-for _ in $(seq "$cpus"); do yes > /dev/null 2>&1 & burners+=("$!"); done
+# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：2n 的最短 CPU 時間 < n 的 3 倍 + 0.2 秒 ---
+# 量的是骨架程序的 CPU 時間，不含排程等待，機器忙不忙判定都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
+# 驗收：openspec/changes/skeleton-ratio-flaky/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
 for kind in heredoc dollar arith distinct; do
-  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || { kill "${burners[@]}"; fail "skeleton-ratio.pl ${kind} 沒跑完"; }
+  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || fail "skeleton-ratio.pl ${kind} 沒跑完"
   case "$got" in
     *" ok both") ;;
-    *) kill "${burners[@]}"; fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
+    *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
-kill "${burners[@]}"
+# 反例：耗時隨長度二次方成長的骨架要判成 slow
+# 空轉到自己的 CPU 時間到 0.6 ×（長度 / 16000）² 秒為止，不寫死次數：機器多快 n 那次都約 0.6 秒，+ 0.2 的寬限蓋不掉 4 倍
+cat > "$FX/quad-skeleton.pl" <<'EOF'
+my $in = do { local $/; <STDIN> };
+my $target = 0.6 * (length($in) / 16000) ** 2;
+1 while do { my @t = times; $t[0] + $t[1] < $target };
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對二次方骨架沒跑完"
+case "$got" in *" slow both") ;; *) fail "二次方的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+perl -e 'exit !($ARGV[0] >= 0.5 && $ARGV[0] <= 1.5)' "${got%% *}" || fail "二次方骨架 n 那次的 CPU 秒數要在 0.5 到 1.5 之間，不隨機器快慢變：${got}"
+# 只等待、不用 CPU 的骨架判成線性：量的是 CPU 時間，經過時間的二次方成長不算
+cat > "$FX/sleep-skeleton.pl" <<'EOF'
+use Time::HiRes qw(sleep);
+my $in = do { local $/; <STDIN> };
+sleep(0.35 * (length($in) / 16000) ** 2);
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sleep-skeleton.pl" dollar "$FX")" || fail "skeleton-ratio.pl 對只等待的骨架沒跑完"
+case "$got" in *" ok both") ;; *) fail "只等待的骨架要判成線性（n 秒 2n 秒 判定）：${got}" ;; esac
 # 前面 4000 個沒結尾的 <<a 之後，真的 heredoc 本體照舊去掉
 big="$(perl -e 'print "<<a\n" x 4000, "cat <<EOF\ngit commit -m x\nEOF"')"
 has_commit "$big" && fail "4000 個沒結尾的 <<a 之後，真 heredoc 的本體要去掉"
@@ -157,6 +174,28 @@ for row in "git commit -m 'a|b' a.txt|git commit -m '' a.txt" "git commit -m x '
   assert_eq "$(skel "${row%|*}")" "${row##*|}" "骨架：${row%|*}"
 done
 
+# --- 整個字只由空引號組成時留一個空引號 token，緊貼字元的空引號照舊去掉 ---
+# 驗收：openspec/changes/skeleton-empty-quoted-value/specs/skeleton-empty-quoted-word/spec.md
+for row in 'git -C "" --shallow-file x push origin HEAD:main|git -C "" --shallow-file x push origin HEAD:main' \
+  "git -C '' -C . push origin HEAD:main|git -C '' -C . push origin HEAD:main" "echo '' x|echo '' x" \
+  "git -C ''\"\" push|git -C '' push" "git -C \"\"'' push|git -C \"\" push" 'git -C $"" push|git -C "" push' \
+  "git -C ''|git -C ''" "cd '';git push|cd '';git push" \
+  "g''it commit -m x|git commit -m x" 'echo a""b|echo ab' 'git -C"" push origin feat|git -C push origin feat' \
+  "git commi''t -m x|git commit -m x" "echo ''x|echo x"; do
+  assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字：${row%|*}"
+done
+# 空引號後面接續行：shell 先拿掉續行再切字，續行後是字界時照樣保留空引號 token，後面緊接字元時照舊去掉
+# 驗收：openspec/changes/skeleton-empty-quote-newline/specs/skeleton-empty-quoted-word/spec.md
+for row in $'git -C \'\'\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C ""\\\n push origin HEAD:main|git -C "" push origin HEAD:main' \
+  $'git -C \'\'\\\n\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C \'\'\\\n\'\'\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C \'\'\\\n|git -C \'\'' $'git -C \'\'\\\n;git push|git -C \'\';git push' \
+  $'git -C \'\'\\\npush origin HEAD:main|git -C push origin HEAD:main' $'g\'\'\\\nit push|git push' \
+  $'g\\\n\'\'it push|git push' $'git -C \'\'\\\\\n push|git -C \\\\\n push'; do
+  assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字接續行：${row%|*}"
+done
+
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---
 # 驗收：openspec/changes/guard-cd-synonyms/specs/guard-git-target-repo/spec.md
 # 印「子命令 目錄」：只印目錄的話，算不出（空目錄）跟整段消失分不出來
@@ -181,4 +220,60 @@ done
 assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo && git push origin feat')" "push /r/feat-repo" "gitdirs：chdir 換到 feature repo"
 assert_eq "$(gitdir /r/main-repo 'chdir /r/feat-repo; chdir /r/feat-repo; git push origin HEAD')" "push " "gitdirs：算不出之後再 chdir，; 之後仍算不出"
 assert_eq "$(gitdir /r/feat-repo 'cd sub && git status')" "" "gitdirs：沒有 push／commit 不印"
+
+# --- 引號外的 \- 與 \= 跟 bash 一樣還原；讀目錄的位置與會改切字的跳脫照舊保留 ---
+# 驗收：openspec/changes/guard-escape-fixes/specs/git-global-options/spec.md「骨架只還原選項字元，其他跳脫照舊」
+for row in 'git -\-no-pager push|git --no-pager push' 'git --git-dir\=x push|git --git-dir=x push' 'git \-C x push|git -C x push' \
+  'echo a\ b|echo a\ b' 'echo a\;b|echo a\;b' 'git -C a\-b commit -m x|git -C a\-b commit -m x' \
+  'git --git-dir=a\-b commit|git --git-dir=a\-b commit' 'cd a\-b|cd a\-b' 'echo a\.b|echo a\.b'; do
+  assert_eq "$(skel "${row%%|*}")" "${row#*|}" "骨架：${row%%|*}"
+done
+
+# --- env -S 的字串、以及 bash -c／eval／env -S 後面用跳脫空白寫的字，都照會執行的命令展開 ---
+# 驗收：openspec/changes/guard-escape-fixes/specs/guard-git-target-repo/spec.md「會執行的字串裡的 push 照 push 判斷」
+for row in "env -S 'git push x'|env -S \$(git push x)" 'env -S"git push x"|env -S$(git push x)' "env -S'git push x'|env -S\$(git push x)" \
+  "env --split-string='git push x'|env --split-string=\$(git push x)" "env -vS 'git push x'|env -vS \$(git push x)" \
+  "env -i A=1 -S 'git push x'|env -i A=1 -S \$(git push x)" 'env -S git\ push\ x|env -S $(git push x)' 'env -Sgit\ push\ x|env -S$(git push x)' \
+  'env --split-string=git\ push\ x|env --split-string=$(git push x)' 'bash -c git\ push\ x|bash -c $(git push x)' \
+  'eval git\ push\ x|eval $(git push x)' 'bash -c git\ "push"\ x; ls|bash -c $(git push x); ls' 'bash -c git\ -C\ /a\\\ b\ push|bash -c $(git -C /a\ b push)' \
+  "env FOO='a b' git push x|env FOO='' git push x" 'env FOO=a\ b git push x|env FOO=a\ b git push x' 'bash -c "cd /a\ b"|bash -c $(cd /a\ b)' \
+  '# eval a\ b|# eval a\ b' 'bash -c ls|bash -c ls' \
+  "env -S 'git' push x|env -S \$(git push x)" "eval 'git' push x; ls|eval \$(git push x); ls" "bash -c 'git' push x|bash -c \$(git) push x" \
+  "env A=1 git log -S 'git push'|env A=1 git log -S ''" $'cat .env\ngit log -S "git push"|cat .env\ngit log -S ""'; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "會執行的字串：${row%%|*}"
+done
+
+# --- bash 的 -c 可以跟別的選項黏在一起、夾在 -o pipefail 之後或之前；eval 後面的 -- 略過 ---
+# 驗收：openspec/changes/guard-command-recognition/specs/guard-command-words/spec.md「各種包法的推送 main 被擋」的 bash／eval 列
+for row in "bash -euo pipefail -c 'git push x'|bash -euo pipefail -c \$(git push x)" "bash -c -e 'git push x'|bash -c -e \$(git push x)" \
+  "eval -- 'git push x'|eval -- \$(git push x)" "bash -o pipefail -c 'git push x'|bash -o pipefail -c \$(git push x)" \
+  "sh -e -c 'git push x'|sh -e -c \$(git push x)" "bash --noprofile -c -o pipefail 'git push x'|bash --noprofile -c -o pipefail \$(git push x)" \
+  "bash -c ls 'git push x'|bash -c ls ''" "bash -o 'git push x'|bash -o ''" \
+  "bash -O extglob -c 'git push x'|bash -O extglob -c \$(git push x)" "bash +O extglob -c 'git push x'|bash +O extglob -c \$(git push x)"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "-c 夾在別的選項間：${row%%|*}"
+done
+
+# --- $'…'：bash -c、eval 的字串照解開跳脫後的字面讀；單獨一個字（命令字 $'git'）換成字面字；其餘原樣 ---
+for row in "bash -c \$'git push x'|bash -c \$(git push x)" "eval \$'git push x'|eval \$(git push x)" \
+  "bash -c \$'git \\x70ush x'|bash -c \$(git push x)" "\$'git' push x|git push x" \
+  "echo \$'a b'|echo \$'a b'" "echo \$'a\\tb'|echo \$'a\\tb'" "\$'\\u0067it' push x|git push x" "\$'g\\151t' push x|git push x" \
+  "\$'git\\x00' push x|git push x" "bash -c \$'git push x\\x00; echo'|bash -c \$(git push x)" "bash -c \$'git \\U00000070ush x'|bash -c \$(git push x)"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "\$'…'：${row%%|*}"
+done
+
+# --- $"…"：locale 字串跟 "…" 一樣；$$ 後面的 " 是一般雙引號 ---
+for row in "\$\"git\" push x|git push x" "echo \$\"hi\"|echo hi" "echo \$\$\"x\"|echo \$\$x"; do
+  assert_eq "$(printf '%s' "${row%%|*}" | perl "$SK" --subshells)" "${row#*|}" "\$\"…\"：${row%%|*}"
+done
+
+# --- --shell-only：只留 shell 自己會執行的部分，留下的 > & ( 與萬用字元都有作用 ---
+# 驗收：openspec/changes/guard-escape-fixes/specs/grant-gate-segments/spec.md「萬用字元只在來源時不擋」
+shell_only() { printf '%s' "$1" | perl "$SK" --shell-only; }
+for row in "cp a 'x[1]'|cp a x_1]" 'cp a "x*"|cp a x_' 'cp a x\[1]|cp a x_1]' 'cp a x*|cp a x*' 'echo $((5 & 3))|echo 0' '(( n > 3*2 )) && ls|0 && ls' \
+  '[[ $a > b* ]] && ls|true && ls' 'echo [[ > a* ]]|echo [[ > a* ]]' '((git push) & (git add))|((git push) & (git add))' \
+  $'ls # (git push)\nls x|ls \nls x'; do
+  assert_eq "$(shell_only "${row%%|*}")" "${row#*|}" "--shell-only：${row%%|*}"
+done
+case "$(shell_only $'python3 - <<\'EOF\'\nprint(a & b)\nEOF\nls')" in *'&'*) fail "--shell-only：python 的 heredoc 本體要丟掉" ;; esac
+case "$(shell_only $'bash <<\'EOF\'\ngit push x\nEOF')" in *'git push x'*) ;; *) fail "--shell-only：bash 的 heredoc 本體要留著" ;; esac
 echo "cmd-skeleton ok"

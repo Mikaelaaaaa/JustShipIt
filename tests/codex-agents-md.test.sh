@@ -137,8 +137,13 @@ for s in '對客戶或外部人發話' '閘門不判' '沒被擋不代表可以�
 
 # --- 3.1 / 3.2 / 4.1 dispatch codex ---
 FAKES="$OPSX_ROOT/tests/fakes"; mkdir -p "$FX/fakebin"
-printf '#!/usr/bin/env bash\nexec bash "%s/herdr" "$@"\n' "$FAKES" > "$FX/fakebin/herdr"; chmod +x "$FX/fakebin/herdr"
+for f in herdr codex; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
 export PATH="$FX/fakebin:$PATH"
+# codex autopilot 派工前要問到 opsx hook 已信任、codex 的 plugin 副本跟 opsx 一樣（design D1）：假 codex 回一份已信任的 hooks/list
+CODEX_PLUGIN_COPY="$FX/codex-plugin"; mkdir "$CODEX_PLUGIN_COPY"
+cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$CODEX_PLUGIN_COPY/"
+printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true}]}]' "$FX" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$CODEX_PLUGIN_COPY/hooks/hooks.json" > "$FX/codex-hooks.json"
+export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_USER=mikaela
 export OPSX_DRIVE_MAX=0

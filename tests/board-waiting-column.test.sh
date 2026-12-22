@@ -53,6 +53,29 @@ assert.ok(!row.includes('data-act="merge"'), '不能有合併按鈕');
 assert.ok(!row.includes('data-act="stop"'), '不能有停止按鈕：' + row);
 assert.ok(!row.includes('照建議'), '不能有照建議');
 
+// 等你審的列：審過了、審過了並自動合併、開啟 MR，沒有合併與停止；GitHub 的 MR 沒有自動合併那顆
+assert.ok(WAIT_BADGE['等你審'], 'WAIT_BADGE 要有等你審');
+const approveActs = new Function('esc', html.slice(html.indexOf('const approveActs='), html.indexOf('\n', html.indexOf('const approveActs='))) + ';return approveActs;')(esc);
+const rowWait = new Function('esc', 'WAIT_BADGE', 'GRANT_OF', 'pendBadge', 'priorityBadge', 'bot', 'since', 'key', 'ui', 'joinDot', 'nw', 'cardFeatureLine', 'approveActs',
+  body('rowAttn') + ';return rowAttn;')(esc, WAIT_BADGE, {}, () => '', () => '', () => '', () => '', c => c.slug, {sel: null}, joinDot, nw, () => '', approveActs);
+const review = url => rowWait({slug: 'm', title: 'm', repo: 'r', mr: {url}, waiting: {type: '等你審', action: 'approve', question: 'MR 與邏輯表都好了', options: ['審過了']}});
+const lab = review('https://gitlab.example.com/a/b/-/merge_requests/7');
+assert.ok(lab.includes('等你審') && lab.includes('MR 與邏輯表都好了') && lab.includes('merge_requests/7'), '列上要有標籤、問題與 MR：' + lab);
+assert.strictEqual(lab.split('data-act="approve"').length - 1, 2, '審過了與自動合併兩顆：' + lab);
+assert.strictEqual(lab.split('data-auto="1"').length - 1, 1, '只有一顆帶自動合併');
+assert.ok(!lab.includes('data-act="merge"') && !lab.includes('data-act="stop"'), '還沒審過不給合併、不給停止：' + lab);
+assert.ok(!review('https://github.com/a/b/pull/7').includes('data-auto'), 'GitHub 不給自動合併');
+assert.ok(body('askBox').includes("w.type==='等你審'"), '細節頁也要有審過了');
+// 核准綁使用者畫面上的那個版本；讀不到版本就不帶
+const posted = [];
+const approve = new Function('act', 'api', 'repoTop', body('approve') + ';return approve;')((cmd, run) => { posted.push(cmd); run(); }, {post: (name, b) => posted.push(b)}, () => '/r');
+approve({slug: 'm', mr: {head_sha: 'abc1234def'}}, false);
+assert.ok(posted[0].includes('--sha abc1234def'), '畫面顯示的指令要有版本：' + posted[0]);
+assert.strictEqual(posted[1].sha, 'abc1234def', '送出的版本');
+approve({slug: 'm', mr: {head_sha: null}}, true);
+assert.ok(!posted[2].includes('--sha') && !posted[3].sha, '沒有版本不帶');
+assert.ok(/ORPHAN_WHY=\{[^}]*'waiting-approval'/.test(html), '孤兒 pane 的原因要有等你審');
+
 // 待指派列：已派出的卡給開啟 pane、不給指派；沒派出的照舊給指派
 const rowReady = new Function('esc', 'KIND', 'pendBadge', 'priorityBadge', 'since', 'stoppedLine', 'key', 'ui', 'paneStage', 'bot', 'joinDot', 'nw', 'cardFeatureLine',
   body('rowReady') + ';return rowReady;')(esc, {}, () => '', () => '', () => '', () => '', c => c.slug, {sel: null}, paneStage, () => '', joinDot, nw, () => '');

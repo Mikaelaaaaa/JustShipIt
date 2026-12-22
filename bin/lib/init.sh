@@ -131,6 +131,15 @@ $term_line
   warn_skill_clashes
   write_coordinator_settings "$py" "$state"
   install_launch_jobs "$state" "$bindir"
+  # codex：只印步驟不代做。信任 hook 本來就要人在 codex 畫面上按，config.toml 是使用者的設定
+  if command -v codex >/dev/null 2>&1; then
+    say "init --global: 要讓 opsx 的閘門在 codex worker 上也生效（dispatch 派 codex autopilot 要求這步），在 terminal 跑："
+    say "  codex plugin marketplace add $OPSX_ROOT"
+    say "  codex plugin add opsx-workflow@opsx-workflow"
+    say "  然後開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue。opsx 更新後要重跑這三步，codex 的信任綁 plugin 內容"
+  else
+    say "init --global: 沒找到 codex。之後裝了 codex、要派 codex autopilot，先重跑 opsx init --global，或照 docs/setup.md 把 opsx 裝進 codex"
+  fi
   say "init --global: 設定在 $state"
   say "init --global: 開協調者：在 herdr pane 跑 opsx lead"
 }
@@ -303,8 +312,11 @@ install_launch_jobs() { # <state> <bindir>
   done
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.sync sync 每日同步 "每天 09:00" \
     '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>' ''
+  # coordinate 派工時記、relaunch 時比的帳號，要跟 pane 裡的 claude 讀同一份設定檔（account.py 照 CLAUDE_CONFIG_DIR 找）
+  local env='<key>HERDR_ENV</key><string>1</string>'
+  [ -z "${CLAUDE_CONFIG_DIR:-}" ] || env="$env<key>CLAUDE_CONFIG_DIR</key><string>$CLAUDE_CONFIG_DIR</string>"
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.coordinate coordinate coordinate "每 5 分鐘" \
-    '<key>StartInterval</key><integer>300</integer>' '<key>HERDR_ENV</key><string>1</string>'
+    '<key>StartInterval</key><integer>300</integer>' "$env"
 }
 
 install_launch_job() { # <launchctl> <state> <bindir> <PATH> <label> <opsx 子命令> <名稱> <時間說明> <排程 plist 片段> <額外環境變數 plist 片段>

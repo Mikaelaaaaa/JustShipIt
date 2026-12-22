@@ -102,10 +102,26 @@ def is_archived(top: str, name: str) -> bool:
 
 
 def archived_declined(top: str, name: str) -> bool:
-    """最新一份同名歸檔是被捨棄的（opsx drop、opsx merge-card 會在 .openspec.yaml 寫 outcome: declined），不是合進 main。
-    名字被捨棄過又重做的卡，看最新那份。"""
+    """最新一份同名歸檔是被捨棄的（opsx drop 會在 .openspec.yaml 寫 outcome: declined），不是合進 main。"""
+    return bool(re.search(r"^outcome:\s*declined\s*$", _archived_yaml(top, name), re.M))
+
+
+def _archived_yaml(top: str, name: str) -> str:
+    """最新一份同名歸檔的 .openspec.yaml；沒歸檔過是空字串。名字收掉過又重做的卡，看最新那份。"""
     dirs = sorted(glob.glob(os.path.join(top, "openspec", "changes", "archive", "????-??-??-" + glob.escape(name))))
-    return bool(dirs) and bool(re.search(r"^outcome:\s*declined\s*$", priority.read_text(os.path.join(dirs[-1], ".openspec.yaml")), re.M))
+    return priority.read_text(os.path.join(dirs[-1], ".openspec.yaml")) if dirs else ""
+
+
+def followed(top: str, name: str) -> str:
+    """併到別張卡的卡（opsx merge-card 寫 merged_into: <目標>）現在由哪張卡做，目標又併到別張就一路跟到底；沒併過回自己。"""
+    seen = {name}
+    while is_archived(top, name):
+        m = re.search(r"^merged_into:\s*(\S+)\s*$", _archived_yaml(top, name), re.M)
+        if m is None or m.group(1) in seen:
+            break
+        name = m.group(1)
+        seen.add(name)
+    return name
 
 
 def merged_into_main(top: str, prs: list, name: str) -> bool:
@@ -115,13 +131,68 @@ def merged_into_main(top: str, prs: list, name: str) -> bool:
 
 def dep_state(top: str, prs: list, name: str) -> str:
     """依賴（卡名或 PR 名）的狀態：workplan 裡它所屬的 PR 是 merged 回 merged；否則它已歸檔而且不是被捨棄的回 archived；
-    都不是（含 workplan 與 archive 都沒有它：卡名寫錯、還沒進 workplan）回 open。coordinate、collect 與 opsx deps 共用。"""
+    都不是（含 workplan 與 archive 都沒有它：卡名寫錯、還沒進 workplan）回 open。併到別張的卡看那張的狀態（followed）。coordinate、collect 與 opsx deps 共用。"""
     pr = find_pr(prs, name)
+    if pr is None or pr.get("status") != "merged":   # 已合併的不必翻歸檔目錄，協調者每輪每個依賴都問
+        name = followed(top, name)
+        pr = find_pr(prs, name)
     if pr is not None and pr.get("status") == "merged":
         return "merged"
     if is_archived(top, name) and not archived_declined(top, name):
         return "archived"
     return "open"
+
+
+MR_URL = re.compile(r"https?://[^ )]+")
+
+
+def mr_opened(top: str, prs: list, name: str) -> bool:
+    """依賴卡的 report.md `## MR` 段（到下一個 `## ` 標題為止）底下有網址，規則同 mr-update.sh 的 mr_update_url。
+    不問 forge：MR 關掉不做時這裡看不出來，要人處理。卡目錄照 card_of 找，PR 不在 workplan 時用名字本身。"""
+    name = followed(top, name)
+    pr = find_pr(prs, name)
+    card = name
+    if pr is not None:
+        names = [c.get("name") for c in pr.get("changes") or []]
+        todo = [c.get("name") for c in pr.get("changes") or [] if c.get("status") != "done"]
+        card = card_of(top, pr, todo or names or [pr["name"]])
+    try:
+        with open(os.path.join(top, "openspec", "changes", card, "report.md"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return False
+    inside = False
+    for line in lines:
+        if inside and line.startswith("## "):
+            return False
+        if inside and MR_URL.search(line):
+            return True
+        if re.fullmatch(r"## MR\s*", line):
+            inside = True
+    return False
+
+
+def dep_status(top: str, prs: list, name: str) -> str:
+    """opsx deps 印的狀態：dep_state 是 open 而依賴的 MR 已開時回 mr-open，其餘同 dep_state。"""
+    state = dep_state(top, prs, name)
+    return "mr-open" if state == "open" and mr_opened(top, prs, name) else state
+
+
+def dep_met(top: str, prs: list, name: str) -> bool:
+    """派工用的「滿足」：合了、歸檔了，或 MR 已開。判斷合進 main 了沒的地方（waits-on、依賴分支清單、成環）照舊用 dep_state。"""
+    return dep_status(top, prs, name) != "open"
+
+
+def unmerged_deps(top: str, slug: str) -> list:
+    """卡的 workplan 依賴裡還沒合進 main 的（dep_state 是 open；MR 已開的也算），每個是 (依賴名, 是不是被捨棄)。
+    mergeready 的依賴原因用：疊在別張 MR 上的卡，依賴合進 main 之前不能合；被捨棄的依賴永遠不會合，原因要另寫。
+    沒有 workplan.yaml 或卡不在 workplan 就是沒有。"""
+    wp_path = os.path.join(top, "openspec", "workplan.yaml")
+    if not os.path.exists(wp_path):
+        return []
+    features = load_workplan(wp_path).get("features") or []
+    prs = [pr for f in features for pr in f.get("prs") or []]
+    return [(d, archived_declined(top, followed(top, d))) for d in card_deps(prs, features, slug) if dep_state(top, prs, d) == "open"]
 
 
 def card_deps(prs: list, features: list, slug: str) -> list:
@@ -150,7 +221,7 @@ def cycle_from(top: str, prs: list, features: list, name: str, path: list, done:
         return []
     path.append(name)
     for d in card_deps(prs, features, name):
-        dp = find_pr(prs, d)
+        dp = find_pr(prs, followed(top, d))
         if dp is None or dep_state(top, prs, d) != "open":
             continue
         found = cycle_from(top, prs, features, dp["name"], path, done)
@@ -169,7 +240,7 @@ def open_dep_branches(top: str, prs: list, features: list, slug: str) -> list:
     out, seen = [], set()
     todo = list(card_deps(prs, features, slug))
     while todo:
-        d = todo.pop(0)
+        d = followed(top, todo.pop(0))
         if d in seen or dep_state(top, prs, d) != "open":
             continue
         seen.add(d)
@@ -405,7 +476,7 @@ def _by_level(top: str, rows: list) -> list:
 
 def feature_plan(top: str, feature: str) -> list:
     """opsx dispatch --feature：feature 底下現在能開工的主 change，(卡名, branch, kind) 依 workplan 順序。
-    能開工 = PR 沒合、depends-on 都合了或已歸檔（dep_state 不是 open）、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
+    能開工 = PR 沒合、depends-on 都滿足（dep_met：合了、歸檔了或 MR 已開）、還有沒 done 的 change、卡有 tasks.md、卡的等級算得出來（P2 也開工，排序由呼叫端的 --only 決定）。
     沒有這個 feature 或一個都不能開工就 exit。"""
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     features = load_workplan(wp_path).get("features") if os.path.exists(wp_path) else []
@@ -419,7 +490,7 @@ def feature_plan(top: str, feature: str) -> list:
     prs = [pr for f in features for pr in f.get("prs") or []]
     out = []
     for pr in hit[0].get("prs") or []:
-        if pr.get("status") == "merged" or any(dep_state(top, prs, d) == "open" for d in pr.get("depends-on") or []):
+        if pr.get("status") == "merged" or not all(dep_met(top, prs, d) for d in pr.get("depends-on") or []):
             continue
         todo = [c.get("name") for c in pr.get("changes") or [] if c.get("status") != "done"]
         if not todo:
@@ -505,9 +576,13 @@ def sub_deps(top: str, main: str, sub: str) -> list:
 
 
 def _child_entry(me: dict, slug: str, branch: str, kind: str, model: str, mode: str, worktree, now: str) -> dict:
-    return {"workspace": me.get("workspace"), "workspace_id": me.get("workspace_id"), "tab": me.get("tab"), "pane": me.get("pane"),
-            "agent": me.get("agent"), "model": model, "mode": mode, "kind": kind, "worktree": worktree, "branch": branch,
-            "grants": [], "once": [], "started_at": now, "drive_pid": None}
+    entry = {"workspace": me.get("workspace"), "workspace_id": me.get("workspace_id"), "tab": me.get("tab"), "pane": me.get("pane"),
+             "agent": me.get("agent"), "model": model, "mode": mode, "kind": kind, "worktree": worktree, "branch": branch,
+             "grants": [], "once": [], "started_at": now, "drive_pid": None}
+    # 子卡跑在父卡（或 session）同一個 claude session 裡，帳號相同；relaunch 憑它決定能不能 --resume
+    if me.get("account"):
+        entry["account"] = me["account"]
+    return entry
 
 
 def register_continue(d: dict) -> None:
@@ -594,18 +669,20 @@ if __name__ == "__main__":
         if cycle:
             sys.exit("deps: 依賴成環：" + " → ".join(cycle))
         for d in card_deps(prs, features, sys.argv[3]):
-            print("%s\t%s" % (d, dep_state(sys.argv[2], prs, d)))
-    elif len(sys.argv) == 4 and sys.argv[1] == "open-dep-branches":
+            print("%s\t%s" % (d, dep_status(sys.argv[2], prs, d)))
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == "open-dep-branches":
+        # 第 4 個參數是錯誤訊息的指令名：map-range 與 opsx deps --branches 共用這份清單
+        who = sys.argv[4] if len(sys.argv) == 5 else "map-range"
         wp_path = os.path.join(sys.argv[2], "openspec", "workplan.yaml")
         features = (load_workplan(wp_path).get("features") or []) if os.path.exists(wp_path) else []
         prs = [pr for f in features for pr in f.get("prs") or []]
         cycle = dep_cycle(sys.argv[2], prs, features, sys.argv[3])
         if cycle:
-            sys.exit("map-range: 依賴成環：" + " → ".join(cycle))
+            sys.exit("%s: 依賴成環：%s" % (who, " → ".join(cycle)))
         try:
             print("\n".join(open_dep_branches(sys.argv[2], prs, features, sys.argv[3])))
         except ValueError as e:
-            sys.exit("map-range: %s" % e)
+            sys.exit("%s: %s" % (who, e))
     elif len(sys.argv) == 4 and sys.argv[1] == "feature":
         for row in feature_plan(sys.argv[2], sys.argv[3]):
             print("\t".join(row))

@@ -31,7 +31,7 @@ review_card() { base "$1"; printf '## 1\n\n- [x] 1.1 a\n' > "$CH/$1/tasks.md"; p
 pr_card() { review_card "$1"; printf '# report\n' > "$CH/$1/report.md"; }
 babysit_card() { # <slug> <iid> <mr json>
   review_card "$1"
-  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/%s\n' "$2" > "$CH/$1/report.md"
+  printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/%s\n\n## 邏輯表\nopenspec/changes/%s/logic-map.md · abc1234\n' "$2" "$1" > "$CH/$1/report.md"; fx_approve "$ROOT/r" "$1" abc1234def
   printf '%s' "$3" > "$FX/mr-$2.json"
 }
 stopped() { printf '%s\n2026-11-20T10:00:00+08:00\n' "$2" > "$OPSX_STATE_DIR/stop-said/r-$1"; }

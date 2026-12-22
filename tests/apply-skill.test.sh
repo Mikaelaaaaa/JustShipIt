@@ -61,16 +61,17 @@ has '/opsx-workflow:apply <slug>' "$OPSX_ROOT/skills/pr/SKILL.md"
 # --- 範圍外開卡一律走 opsx new，帶 --type 與 path:line，slug 可能是既有的卡（specs/card-auto-merge「apply 的範圍外開卡」）---
 grep -F "A problem outside this card's scope" "$SK" > "$FX/row6"
 [ "$(wc -l < "$FX/row6" | tr -d ' ')" = 1 ] || fail "skeleton 第 6 列要剛好一行"
-for k in 'opsx new' '--kind-of-work' '--type' 'path:line' 'existing card' 'never dispatch'; do has "$k" "$FX/row6"; done
+for k in 'opsx new' '--kind-of-work' '--type' '--standalone' 'path:line' '## 候選' 'never dispatch'; do has "$k" "$FX/row6"; done
 # 沒帶 --name 的 opsx new 會被拒絕：教的指令要帶卡名（board-actions「卡名由 --name 指定」）
 has 'opsx new --name <描述性卡名>' "$FX/row6"
 for k in 'openspec new change' '--area' 'areas.txt'; do ! grep -qF -- "$k" "$FX/row6" || fail "第 6 列不能再提 $k"; done
-# 開卡前不知道會不會被併：完整證據事前就寫進 --evidence；放不下時 split-out 再寫；priority 只對沒被併的新卡跑
-has '併進' "$FX/row6"
-has 'before you know whether it merges' "$FX/row6"
-has 'opsx split-out' "$FX/row6"
-has 'only when it was not merged' "$FX/row6"
-! grep -qF "Put longer evidence under \`## 證據\` in that slug's" "$FX/row6" || fail "第 6 列不能叫被併入的 agent 把證據寫進目標卡的 ## 證據"
+# opsx new 一律開新卡，長的證據寫進新卡自己的 ## 證據
+has 'Put longer evidence under `## 證據` in the new card' "$FX/row6"
+
+# --- 修完回到哪一站看使用者審過了沒；opsx stack 認得已經在分支上的 commit（map-once-at-mr specs/skill-chain、subchange-stack）---
+has 'before the user approves it' "$SK"
+has 'after the user approved it' "$SK"
+has 'already on the PR branch' "$SK"
 
 # --- me-20261111-1326：開卡步驟不教 agent 帶 --source（第 6 列）---
 has '不要帶 `--source`' "$FX/row6"
@@ -256,6 +257,29 @@ has 'It exits non-zero (a dependency cycle, for one): stdout is empty then too, 
 nz="$(grep -nF 'It exits non-zero (a dependency cycle' "$MM" | head -1 | cut -d: -f1)"
 e0="$(grep -nF 'exits 0 and prints nothing' "$MM" | head -1 | cut -d: -f1)"
 [ -n "$nz" ] && [ -n "$e0" ] && [ "$nz" -lt "$e0" ] || fail "step 2b 的非 0 規則要排在 exits 0 and prints nothing 前面"
+# deps-met-by-open-mr：有 mr-open 時先 merge main（D14：已合的依賴也要進來），再疊依賴分支（opsx deps --branches 的清單）；
+# 已經 merge 過的依賴分支不再 merge（D4：review 退回再 apply 也一樣）；fetch 失敗開 decision gate 停
+MO="$(grep -F 'Any line is `mr-open`' "$MM")"
+[ -n "$MO" ] || fail "2b 要有 mr-open 那一條：$(cat "$MM")"
+for k in 'opsx deps <name> --branches --repo' 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' "git log --merges -E --grep=\"<primary remote>/<branch>('|\$)\""; do
+  printf '%s\n' "$MO" | grep -qF -- "$k" || fail "mr-open 那一條要有「${k}」：$MO"
+done
+# 比對完整分支名（D16）：子字串比對會把 feat/x 當成 feat/x-2 合過
+printf '%s\n' "$MO" | grep -qF -- '--fixed-strings' && fail "mr-open 那一條不能用 --fixed-strings 子字串比對（D16）：$MO"
+printf '%s\n' "$MO" | grep -qF 'do not merge main' && fail "mr-open 那一條不能再寫 do not merge main（D14）：$MO"
+mmain="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/main' | head -1 | cut -d: -f1)"
+mbr="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/<branch>' | head -1 | cut -d: -f1)"
+[ -n "$mmain" ] && [ -n "$mbr" ] && [ "$mmain" -lt "$mbr" ] || fail "mr-open 那一條要先 merge main 再疊依賴分支：$MO"
+FF="$(grep -F 'A fetch of a dependency branch fails' "$MM")"
+[ -n "$FF" ] || fail "2b 要寫 fetch 依賴分支失敗的處理：$(cat "$MM")"
+for k in 'type: decision' 'stderr' 'then stop' 'do not fall back to merging main'; do
+  printf '%s\n' "$FF" | grep -qF -- "$k" || fail "fetch 失敗那一條要有「${k}」：$FF"
+done
+# 有一行 open 照舊不開工；mr-open 的規則排在 open 之後、merge main 那條之前
+op="$(grep -nF 'Any line is `open`' "$MM" | head -1 | cut -d: -f1)"
+mo="$(grep -nF 'Any line is `mr-open`' "$MM" | head -1 | cut -d: -f1)"
+mm="$(grep -nF 'every line is `merged` or `archived`' "$MM" | head -1 | cut -d: -f1)"
+[ -n "$op" ] && [ -n "$mo" ] && [ -n "$mm" ] && [ "$op" -lt "$mo" ] && [ "$mo" -lt "$mm" ] || fail "2b 的順序要是 open → mr-open → 全部合了：$(cat "$MM")"
 
 # --- Scenario（propose-done-to-queue/subs/dedup-merged-scope specs/merged-overlap-check）：apply 開工第一步跑 opsx overlap ---
 OV="$FX/overlap"

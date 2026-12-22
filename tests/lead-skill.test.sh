@@ -4,16 +4,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 F="$OPSX_ROOT/skills/lead/SKILL.md"
 assert_file "$F"
 
-# babysit 之後 MR 全綠卻沒標可以合併時 Stop hook 推的兩行（me-20261117-1421），協調者要查得到
-grep -qF '停住：babysit 做完，邏輯表不是 MR 最新 head' "$F" || fail "skill 缺新推送：邏輯表不是 MR 最新 head"
-grep -qF '停住：babysit 做完，report.md 有留給人決定的項目' "$F" || fail "skill 缺新推送：report.md 有留給人決定的項目"
-grep -qF '停住：babysit 做完，邏輯表有沒經過決定的項目沒處理' "$F" || fail "skill 缺新推送：邏輯表有沒經過決定的項目沒處理"
-# 合併判斷改讀 Review Findings（logic-map-findings-format/subs/findings-merge-check）：舊格式表另一條推送，舊段名不再出現
-grep -qF '停住：babysit 做完，邏輯表格式不對，要重產' "$F" || fail "skill 缺新推送：邏輯表格式不對，要重產"
-grep -qF 'a row of the logic map'"'"'s `### Review Findings` whose 決定 cell does not end with ` · 開卡 <slug>`' "$F" || fail "skill 要寫 Review Findings 的列"
+# 等你審與 babysit 之後 Stop hook 推的行，協調者要查得到；字串跟 hook、mergeready.py 同一份
+grep -qF '停住：等你審，看完跑 opsx approve <card>' "$F" || fail "skill 缺推送：等你審"
+grep -qF '停住：等你審，看完跑 opsx approve $slug' "$OPSX_ROOT/hooks/openspec-stop-gate.sh" || fail "hook 的等你審字串變了，skill 要一起改"
+for s in '審過之後的改動還沒判斷' 'report.md 有留給人決定的項目' '邏輯表有沒經過決定的項目沒處理' '邏輯表有要改的列沒處理' '邏輯表格式不對，要重產'; do
+  grep -qF "\`$s\`" "$F" || fail "skill 缺推送原因：$s"
+  grep -qF "\"$s\"" "$OPSX_ROOT/bin/lib/mergeready.py" || fail "mergeready.py 沒有這個原因：$s"
+done
+! grep -qF '邏輯表不是 MR 最新 head' "$F" || fail "表只產一次，不再報表落後 head"
+grep -qF 'a row of the logic map'"'"'s `### Review Findings` whose 決定 cell does not end with ` · 已裁 D<n>`, ` · 已修 <sha>` or ` · 開卡 <slug>`' "$F" || fail "skill 要寫 Review Findings 的處理標記"
 grep -qF '(the map'"'"'s `### Review Findings` section is missing, or holds neither the one line 沒有待改的項目 nor a table whose every line starts with `|` and whose second line is a separator row;' "$F" || fail "skill 要寫格式不對包含段在但讀不出表（跟 mergeready.py 同一條，D18）"
-# D17：要改的列沒開卡另一條推送
-grep -qF '停住：babysit 做完，邏輯表有要改的列沒處理' "$F" || fail "skill 缺新推送：邏輯表有要改的列沒處理"
 ! grep -qF '沒經過決定` item in logic-map.md' "$F" || fail "skill 還在講舊格式的沒經過決定項"
 grep -qF 'whichever `停住：babysit 做完，…` line the hook sent for that card' "$F" || fail "skill 要把 report 待你決定跟 hook 任一條 babysit 停住行算同一項"
 ! grep -qF 'only three states stay silent: the MR is ready (coordinate sends 可以合併)' "$F" || fail "MR ready 不再一律靜音"
@@ -55,11 +55,11 @@ for s in 'With CI, the whole suite is CI'"'"'s job; do not ask for it.' \
 done
 case "$D4" in *"The whole suite is CI's job; do not ask for it."*) fail "職責 4 不能再把全套一律交給 CI" ;; esac
 
-# 去重是協調者的職責（specs/card-auto-merge「協調者 skill 寫明去重」）：Duties 裡有一條含 opsx merge-card 與同一件事，不受只併小事限制
+# 去重是協調者的職責（specs/card-auto-merge「協調者 skill 寫明去重」）：Duties 裡有一條含 opsx merge-card 與同一件事，只是改到同一個檔案不併
 DUTIES="$(sed -n '/^## Duties/,/^## Report format/p' "$F")"
 DEDUP="$(printf '%s\n' "$DUTIES" | grep -F 'opsx merge-card')"
 [ -n "$DEDUP" ] || fail "Duties 缺 opsx merge-card 的去重職責"
-for s in '同一件事' '只併小事' 'decisions.tsv' '④' 'kind_of_work' 'impact'; do
+for s in '同一件事' '只是改到同一個檔案不併' '## 候選' '改資料庫或權限' 'does not change how one card splits its own work' '--in-progress' 'decisions.tsv' '④' 'kind_of_work' 'impact' '`spec:`'; do
   case "$DEDUP" in *"$s"*) ;; *) fail "去重職責缺：$s — $DEDUP" ;; esac
 done
 
@@ -213,10 +213,10 @@ case "$D18" in *'coordinate 不會派這張'*) ;; *) fail "職責 18 要寫明 -
 # 名額空出不發事件，lead 不巡檢（職責 19）：退出 4 的卡記進回報 ①、每次回報前重跑
 case "$D18" in *'名額滿沒派'*'Before each report'*) ;; *) fail "職責 18 要寫明退出 4 的卡記進 ①「名額滿沒派」、每次回報前重跑 — $D18" ;; esac
 case "$D18" in *'once a slot frees up'*) fail "職責 18 不能叫 lead 等名額空了再跑：名額空出沒有事件 — $D18" ;; esac
-# 收件匣交給 coordinate 補卡、explore 判重複；lead 不判重複、不蓋章、不列 P2 收件匣卡
+# 收件匣交給 coordinate 補卡；lead 去重但不蓋章、不列 P2 收件匣卡
 # （inbox-owner specs/opsx-lead「lead 不蓋章」「收件匣的說明還在」）
 D6="$(duty 6)"
-for s in 'Explore'"'"'s step 1' 'opsx merge-card' 'Do not judge inbox duplicates'; do
+for s in 'Explore'"'"'s step 1' 'opsx merge-card' 'Do not stamp inbox cards'; do
   case "$D6" in *"$s"*) ;; *) fail "職責 6 缺：$s — $D6" ;; esac
 done
 for s in 'opsx dedup <slug>' 'Leave P2 cards unstamped' 'Stamp P2 cards too' 'stamp every remaining card' '沒蓋章'; do
@@ -434,6 +434,19 @@ duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordi
 duty 2 | grep -qF 'While a `by: coordinator` run on a dispatched card stays open, the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
 duty 2 | grep -qF 'Running and answering it, or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
 duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡要留著"
+# 使用者審（map-once-at-mr specs/user-review-stage、skill-chain）：先寫裁示再核准，只憑使用者的話核准；審過前不修 MR；表不重產
+D20="$(printf '%s\n' "$DUTIES" | awk '/^20\. /{on=1} on&&/^(21\. |## )/{exit} on')"
+[ -n "$D20" ] || fail "缺職責 20"
+for s in '## 給使用者審' '--auto-merge' '--sha <審的版本>' '--no-auto-merge' 'Never approve on your own judgment' 'neither you nor coordinate fixes its CI'; do
+  case "$D20" in *"$s"*) ;; *) fail "職責 20 缺：$s" ;; esac
+done
+case "$D20" in *'The one notice that still comes before the approval is `MR 卡在已關閉`'*) ;; *) fail "職責 20 要寫審之前 MR 被關掉照樣通知（design D34）" ;; esac
+case "$(duty 6)" in *'原本依賴'*'depends-on'*) ;; *) fail "職責 6 要寫拆出去後怎麼改依賴（design D44）" ;; esac
+case "$D20" in *'opsx note <card>'*'opsx approve <card> --repo <top>'*) ;; *) fail "職責 20 要先寫裁示再核准" ;; esac
+case "$(duty 16)" in *'made once'*'never ask a pane to rebuild it'*'stays in the same card whatever its size'*) ;; *) fail "職責 16 要寫表只產一次、裁要改留在同一張卡" ;; esac
+case "$(duty 12)" in *'Only once the user has approved it'*) ;; *) fail "職責 12 只在審過之後解衝突" ;; esac
+case "$(duty 3)" in *'once the user has approved the MR'*) ;; *) fail "職責 3 只在審過之後解衝突" ;; esac
+case "$RUN" in *'babysit step 8c wrote'*'unless it prints `自動合併：要`'*) ;; *) fail "重設前要查使用者有沒有要自動合併" ;; esac
 # 區塊 ① 看 needs_you、不看欄位：pane 還在跑的卡有要你回的題也要列（board-working-count-live gate notify-working-gate）
 case "$BOARD" in *'Block ① covers every card whose `needs_you` is true, whatever its column: a card in 進行中 can hold a gate the user has to answer while its pane keeps working.'*) ;; *) fail "讀看板要寫區塊 ① 看 needs_you、不看欄位" ;; esac
 

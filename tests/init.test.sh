@@ -405,6 +405,30 @@ case "$outg" in *"herdr plugin link"*) ;; *) fail "should say plugin linked: $ou
 case "$outg" in *'"linked"'*) fail "herdr JSON leaked into output: $outg" ;; esac
 assert_file "$OPSX_STATE_DIR/grants.toml"
 assert_file "$OPSX_STATE_DIR/workspaces.toml"
+# codex 不在 PATH 上：只印一行，說之後裝了 codex 要重跑 init 或照 docs/setup.md 裝（design D11）。
+# 開發機可能真的裝了 codex：含 codex 的 PATH 目錄換成影子目錄，裡面連結除了 codex 以外的每個檔
+nocodex_path=""; n=0
+IFS=: read -ra path_dirs <<< "$PATH"
+for d in "${path_dirs[@]}"; do
+  if [ -x "$d/codex" ]; then
+    n=$((n + 1)); mkdir -p "$FX/nocodex$n"
+    for e in "$d"/*; do [ "${e##*/}" = codex ] || ln -s "$e" "$FX/nocodex$n/${e##*/}"; done
+    d="$FX/nocodex$n"
+  fi
+  nocodex_path="${nocodex_path:+$nocodex_path:}$d"
+done
+outn="$(PATH="$nocodex_path" opsx init --global 2>&1)"; assert_eq "$?" 0 "global without codex rc: $outn"
+case "$outn" in *"opsx init --global"*"docs/setup.md"*) ;; *) fail "沒有 codex 要提示之後怎麼裝：$outn" ;; esac
+case "$outn" in *"codex plugin marketplace add"*) fail "沒有 codex 不印安裝指令：$outn" ;; esac
+# codex 在 PATH 上：印出把 opsx 裝進 codex、信任 hook 的步驟，但不動使用者的 codex 設定
+export CODEX_HOME="$FX/codex-home"; mkdir -p "$CODEX_HOME"; printf 'model = "x"\n' > "$CODEX_HOME/config.toml"
+use_fakes codex
+outc="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global with codex rc: $outc"
+case "$outc" in *"codex plugin marketplace add $OPSX_ROOT"*) ;; *) fail "要印 marketplace add：$outc" ;; esac
+case "$outc" in *"codex plugin add opsx-workflow@opsx-workflow"*) ;; *) fail "要印 plugin add：$outc" ;; esac
+case "$outc" in *"Trust all and continue"*) ;; *) fail "要說怎麼信任 hook：$outc" ;; esac
+assert_eq "$(cat "$CODEX_HOME/config.toml")" 'model = "x"' "init 不能改 codex 設定"
+unset CODEX_HOME
 [ -L "$OPSX_BIN_DIR/opsx" ] || fail "symlink missing"
 assert_eq "$(readlink "$OPSX_BIN_DIR/opsx")" "$OPSX_ROOT/bin/opsx"
 # 受保護授權位置：state 目錄的兄弟（不在 additionalDirectories 內），0700（protected-authorization「init 建目錄」）
@@ -665,13 +689,15 @@ assert_eq "$(pl StartInterval)" 300
 assert_eq "$(pl EnvironmentVariables.HERDR_ENV)" 1
 assert_eq "$(pl EnvironmentVariables.OPSX_STATE_DIR)" "$OPSX_STATE_DIR"
 assert_eq "$(pl EnvironmentVariables.PATH)" "$P" "coordinate 的 PATH 跟每日同步同一份"
+# 協調者派工與 relaunch 要跟 pane 的 claude 讀同一份帳號檔（design D15）：上一次 init --global 是帶 CLAUDE_CONFIG_DIR=$CCS 跑的
+assert_eq "$(pl EnvironmentVariables.CLAUDE_CONFIG_DIR)" "$CCS" "coordinate 的 plist 帶當下的 CLAUDE_CONFIG_DIR"
 assert_eq "$(pl StandardOutPath)" "$OPSX_STATE_DIR/coordinate.out"
 assert_grep "^bootstrap gui/$(id -u) $PL\$" "$OPSX_FAKE_LOG"
 PL="$SYNC_PL"
 
 # --- 已經裝過：launchctl print 成功就不重載（兩支都是） ---
 : > "$OPSX_FAKE_LOG"
-OPSX_TEST_LAUNCHCTL_LOADED=1 opsx init --global >/dev/null 2>&1 || fail "global with loaded job"
+CLAUDE_CONFIG_DIR="$CCS" OPSX_TEST_LAUNCHCTL_LOADED=1 opsx init --global >/dev/null 2>&1 || fail "global with loaded job"
 assert_grep '^print gui/' "$OPSX_FAKE_LOG"; assert_not_grep '^bootstrap' "$OPSX_FAKE_LOG"
 assert_grep "^print gui/$(id -u)/com.opsx.coordinate\$" "$OPSX_FAKE_LOG"
 
@@ -729,12 +755,18 @@ PATH="$WITHTOOLS" opsx init --global >/dev/null 2>&1 || fail "重寫 plist 的 i
 outk="$(PATH="$WITHTOOLS" opsx init --check 2>&1)"
 case "$outk" in *"launchd PATH 少了"*) fail "plist 重寫後 --check 不該再報缺：$outk" ;; esac
 # PATH 上找不到 claude 也要報、回非 0：之後一次性才失敗就太晚了（design D24，反例）
-NOCLAUDE="$FX/fake/nvm/bin:$(dirname "$(cat "$OPSX_STATE_DIR/python")"):$(dirname "$(command -v openspec)"):$(dirname "$(command -v git)"):/usr/bin:/bin"
-outk="$(PATH="$NOCLAUDE" bash "$OPSX_ROOT/bin/opsx" init --check 2>&1)"; rc=$?
-PATH="$NOCLAUDE" command -v claude >/dev/null 2>&1 && fail "fixture 的 PATH 不該找得到 claude：$(PATH="$NOCLAUDE" command -v claude)"
+NOCLAUDE="$(PATH="$WITHTOOLS" path_without claude "$FX/noclaude-check")"
+PATH="$NOCLAUDE" command -v claude >/dev/null && fail "替身 PATH 不該找得到 claude：$NOCLAUDE"
+outk="$(PATH="$NOCLAUDE" opsx init --check 2>&1)"; rc=$?
 case "$outk" in *"PATH 上找不到 claude"*) ;; *) fail "--check 要說 PATH 上找不到 claude：$outk" ;; esac
 case "$outk" in *"找不到 node"*) fail "node 在 PATH 上不該報：$outk" ;; esac
 [ "$rc" != 0 ] || fail "找不到 claude 時 --check 要非 0：$outk"
+# --- 沒設 CLAUDE_CONFIG_DIR：coordinate 的 plist 不寫這個 key（claude 讀預設的 ~/.claude.json）---
+# 只跑寫 launchd job 那一段：整個 init --global 沒有 CLAUDE_CONFIG_DIR 會去寫真的 ~/.claude
+( source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load; source "$OPSX_ROOT/bin/lib/init.sh"
+  unset CLAUDE_CONFIG_DIR; install_launch_jobs "$OPSX_STATE_DIR" "$OPSX_BIN_DIR" ) >/dev/null 2>&1 || fail "沒設 CLAUDE_CONFIG_DIR 的 install_launch_jobs"
+python3 -I -c 'import plistlib,sys;d=plistlib.load(open(sys.argv[1],"rb"));assert "CLAUDE_CONFIG_DIR" not in d["EnvironmentVariables"],d' "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist" || fail "沒設 CLAUDE_CONFIG_DIR 不寫進 plist"
+opsx init --global >/dev/null 2>&1 || fail "恢復 init --global"
 
 # python 路徑：相同就不動，不同就覆寫並印新舊
 outg="$(opsx init --global 2>&1)"; case "$outg" in *"python 已有"*) ;; *) fail "路徑相同要說已有：$outg" ;; esac

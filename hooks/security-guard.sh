@@ -22,10 +22,42 @@ deny() {
 SKELETON=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-skeleton.pl") || deny "perl failed, cannot read the command skeleton. Make sure perl works."
 # git 與子命令之間可以夾全域選項（-C、-c、--git-dir 等），樣式跟 hooks/opsx-grant-gate.sh 共用
 source "$(dirname "${BASH_SOURCE[0]}")/_git-re.sh"
-CMD_AT='(^|\s|&&|\|\||;)'
+source "$(dirname "${BASH_SOURCE[0]}")/_env-file.sh"
+
+# What the shell itself runs: no comments, python or SQL heredoc bodies, arithmetic or [[ ]]. Only a command with git in it needs it.
+SHELL_ONLY=""
+if [[ "$SKELETON" == *git* ]]; then
+  SHELL_ONLY=$(printf '%s' "$COMMAND" | perl "$(dirname "${BASH_SOURCE[0]}")/cmd-skeleton.pl" --shell-only) || deny "perl failed, cannot read the command skeleton. Make sure perl works."
+fi
 
 OPSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
+
+# Which git subcommands the command runs, read only from cmdsegments.py gitcalls: a spelling it cannot read is denied
+# rather than taken for no git command. The skeleton has split words put back together (g''it is git), so a skeleton with
+# none of these names calls no git, shell or interpreter by its own words; a command word built at run time ($(printf g%s it))
+# is not read, as design D1 accepts.
+GIT_CALLS=""
+if [[ "$SKELETON" =~ git|sh|python|node|perl|ruby|eval ]]; then
+  # shellcheck source=/dev/null
+  source "$OPSX_ROOT/bin/lib/python.sh"
+  opsx_python_load || deny "cannot read the command: no python to run cmdsegments.py gitcalls, so the git checks cannot run. $OPSX_PY_ERR"
+  GIT_CALLS=$(printf '%s' "$COMMAND" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitcalls) \
+    || deny "cannot read the command: cmd-skeleton.pl or cmdsegments.py gitcalls failed, so the git checks cannot run. Make sure perl and python work."
+fi
+while IFS=$'\x1f' read -r kind name _; do
+  case "$kind" in
+    unreadable) deny "git: cannot read the subcommand $name (a variable, command substitution, quoted text or wildcard), so the push, add and commit checks cannot tell what this git command does. Write the subcommand literally (git push, git add, git commit, git status …) and run that git command on its own." ;;
+    stdin-shell) deny "$name: it reads the commands it runs from a pipe, a <<< string or -s, which the checks cannot read. Write the commands to a file and run the file (download a script to a file before you run it), or run them directly." ;;
+    braces) deny "cannot read the command: $name, so the git checks cannot tell which words it runs. Write the words out, or use fewer {…} groups in one word." ;;
+    interpreter) deny "$name: its -c, -e, -p or -E string or its heredoc calls git push, commit or add, which the checks cannot follow, so run the git command directly, as its own command." ;;
+  esac
+done <<< "$GIT_CALLS"
+# "<subcommand> <words after it>" for every git word in the command, one line each
+GIT_SUB_LINES=$(awk -F$'\x1f' '$1 == "call" {print $2 " " $3}' <<< "$GIT_CALLS")
+git_runs() { # <extended regex of the subcommand and the words after it>
+  grep -qE "^($1)( |\$)" <<< "$GIT_SUB_LINES"
+}
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
@@ -101,6 +133,10 @@ git_config_values() { # <variable> <dir> <git-dir> <git config args...>
   printf -v "$1" '%s' "$out"
 }
 
+deny_unlisted() { # <the first push argument cmdsegments.py pushunlisted does not know, empty when it knows them all>
+  [[ -z "$1" ]] || deny "git push: the argument $1 is not a literal branch or a flag this check knows (\"\" stands for quoted text with a variable, a blank or a shell operator in it). A variable, command substitution, {a,b}, @{…} or wildcard can send main/master along. Write the remote and the branch name literally, with only -u, -n, -v, -q, -o, --set-upstream, --dry-run, --verbose, --quiet, --porcelain, --force-with-lease, --force-if-includes or --follow-tags."
+}
+
 # Denies a push whose destination git takes from config: a mirror remote, a remote.<r>.push value that maps to
 # main/master, push.default matching, or push.default upstream with an upstream of main/master (only when the push
 # names no refspec).
@@ -119,16 +155,21 @@ deny_config_push_target() { # <dir> <git-dir> <branch> <segment> <alias expansio
   refspecs="${rest%%$'\n'*}"
   # denied after the argument checks below, so a main refspec or a force push in the alias still gets its own message
   if [[ "$remote" == '!' ]]; then SHELL_ALIAS_SEG="${SHELL_ALIAS_SEG:-$4}"; return 0; fi
-  # A wildcard destination can map main onto the remote's main; only refs/tags/ cannot carry a branch. Without a colon the
-  # destination is the source. Option values (-o x*) are not refspecs, which is why pushargs reads them.
+  if [[ -z "$UNLISTED" ]]; then
+    UNLISTED=$(printf '%s' "$words" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" pushunlisted "$5") \
+      || deny "git push: cmdsegments.py pushunlisted failed, cannot read the arguments of: $4"
+  fi
   if [[ "$refspecs" != 0 ]]; then
     while IFS= read -r refspec; do
       [[ "${refspec#+}" != ':' ]] \
         || deny "Do not push directly to main/master: the refspec $refspec is git's matching refspec, which sends every branch that exists on both sides, main/master included. Name the branch to push."
-      dst="${refspec#+}"
-      dst="${dst##*:}"
-      if [[ "$dst" == *'*'* && "$dst" != refs/tags/* ]]; then
-        deny "git push: the refspec $refspec has a wildcard destination, which can send main/master along with other branches. Name the branch to push."
+      # The regexes further down read the raw command and stop at the | of >|; these words are the ones git gets.
+      # Denied after the allowlist, so a wildcard or variable refspec keeps its own message.
+      if [[ -z "$REFSPEC_DENY" && "$refspec" == +* ]]; then
+        REFSPEC_DENY="Force push is blocked. Use --force-with-lease if you must overwrite remote history."
+      fi
+      if [[ -z "$REFSPEC_DENY" && "${refspec##*:}" =~ ^(refs/heads/|heads/)?(main|master)$ ]]; then
+        REFSPEC_DENY="Do not push directly to main/master. Create a feature branch and open a PR."
       fi
     done <<< "${rest#*$'\n'}"
   fi
@@ -176,13 +217,28 @@ if echo "$SKELETON" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}" \
   deny_injection
 fi
 
+# ── Global options git's manual does not list ──
+# Whether such an option takes the next word is unknown, so the word that is the subcommand is unknown too. Wrapper commands
+# and their options cannot all be listed, so every git in a segment counts wherever it stands, even as an argument.
+GIT_OPTIONS=$(grep -oE "${GIT_AT}git([[:space:]]+(${GIT_GOPT}))+" <<< "$SHELL_ONLY" || true)
+while IFS= read -r run; do
+  [[ -z "$run" || "$run" =~ ^${GIT_WORD}([[:space:]]+(${GIT_KNOWN_OPT}))+$ ]] \
+    || deny "git: a global option before the subcommand is not one git's manual lists, so the checks cannot tell which word is the subcommand: ${run# }. Remove that option. If git is only a search word here, move the options before it."
+done <<< "$GIT_OPTIONS"
+
+# A single & runs what is before it at the same time as the rest, so the branch and the index the checks read can change
+# before git reads them. && and the & of a redirect (>&, <&, &>) or of |& do not.
+deny_background() { # <subcommand> <segment>
+  ! grep -qE '(^|[^&|<>\\])&([^&>]|$)' <<< "$SHELL_ONLY" || deny "git $1: the command has a & that runs part of it in the background, at the same time as the rest, so the branch and the changes the checks read can change before git reads them: $2. Run git $1 as its own command, without &."
+}
+
 # ── Aliases already in the git config ──
 # A subcommand that is not a git builtin may be an alias for push or commit; cmdsegments.py gitdirs reads the alias in the
 # target repo, and its push and commit rows go through the same checks as a literal git push / git commit.
 ALIAS_PUSH=0
 ALIAS_COMMIT=0
 ALIAS_COMMIT_TEXT=""
-GIT_SUBS=$(echo "$SKELETON" | grep -oE "${CMD_AT}${GIT_PRE}[A-Za-z0-9][A-Za-z0-9_.-]*" | awk '{print $NF}' || true)
+GIT_SUBS=$(awk '{print $1}' <<< "$GIT_SUB_LINES" | grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*$' || true)
 if [[ -n "$GIT_SUBS" ]]; then
   BUILTINS=$(git --list-cmds=builtins) || deny "git: git --list-cmds=builtins failed, cannot tell a git alias from a builtin command."
   ALIAS_SUB=""
@@ -199,17 +255,30 @@ if [[ -n "$GIT_SUBS" ]]; then
     done <<< "$GIT_TARGETS"
     # An alias value (or a shell alias's command) can carry the same one-off injection as the command line.
     if echo "$ALIAS_TEXT" | grep -qE "${GIT_INJECT_OPT}|${GIT_INJECT_ENV}"; then deny_injection; fi
+    # What an alias runs is read by the same entry as the command line, so an alias for subtree push is one too.
+    if [[ -n "${ALIAS_TEXT//$'\n'/}" ]]; then
+      ALIAS_CALLS=$(printf '%s' "$ALIAS_TEXT" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" gitcalls) \
+        || deny "cannot read the command: cmdsegments.py gitcalls failed on the git alias $ALIAS_SUB, so the git checks cannot run. Make sure perl and python work."
+      GIT_SUB_LINES+=$'\n'"$(awk -F$'\x1f' '$1 == "call" {print $2 " " $3}' <<< "$ALIAS_CALLS")"
+    fi
   fi
 fi
 
+# ── Block the other subcommands that push ──
+if git_runs 'subtree( .*)? push|send-pack|http-push'; then
+  deny "git: subtree push, send-pack and http-push send commits without the checks on git push, so they are blocked. Use git push <remote> <branch> instead."
+fi
+
 # ── Block push to main/master ──
-if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}(\\s|\$)"; then
+if [[ "$ALIAS_PUSH" == 1 ]] || git_runs push; then
   load_git_targets push
   FOUND=0
   UNKNOWN=""
   ENV_VARS=""
   ENV_SEG=""
   SHELL_ALIAS_SEG=""
+  UNLISTED=""
+  REFSPEC_DENY=""
   # A push alias is matched by its name on the command line and by what it expands to; the words after it on the
   # command line are push's arguments, shell alias or not (deny_config_push_target denies a shell alias that is not
   # a plain git push).
@@ -229,6 +298,7 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
       deny "Do not push directly to main/master. Create a feature branch and open a PR."
     fi
     [[ -z "$after_other" ]] || deny "git push: the branch and the push settings are read before the whole command runs, so anything an earlier part of the command changes (git switch, git checkout, git config, git branch -u) is not seen: $seg. Split it: run the earlier part as its own command, then git push as its own command."
+    deny_background push "$seg"
     deny_config_push_target "$dir" "$gitdir" "$BRANCH" "$seg" "$expansion"
   done <<< "$GIT_TARGETS"
   deny_git_env push "$ENV_VARS" "$ENV_SEG"
@@ -247,12 +317,12 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   if printf '%s\n%s\n' "$SKELETON" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_WORD}(([[:space:]]+(${GIT_GOPT}))*)[[:space:]]+(-c[[:space:]]|--config-env([[:space:]=]|\$))([^;&|]*[[:space:]])?(${PUSH_WORDS})([[:space:]]|\$)"; then
     deny "git push: a one-off -c or --config-env setting is not seen by the checks, which read the repo config before the command runs, and it can change where the push goes. Write the setting into the repo config (git config <key> <value>) as its own command, then run git push on its own."
   fi
-  # The hook reads the push arguments before the shell expands them, and @{…} is resolved by git as it runs. The raw
-  # command is read, because the skeleton blanks quoted text; only the arguments of the same push segment count. grep works
-  # line by line, so the command is read a second time with its backslash-newline continuations joined the way bash joins them.
-  if printf '%s\n%s\n%s\n' "$COMMAND" "${COMMAND//\\$'\n'/}" "$ALIAS_PUSH_TEXT" | grep -qE "${GIT_PRE}(${PUSH_WORDS})[[:space:]]([^;&|]|>&|&>)*([\$\`]|@\\{)"; then
-    deny "git push: the arguments use \$, a backquote or @{…} (a variable, command substitution or a ref git resolves as it runs), so the destination is only known once the command runs. Write the remote and the branch name literally."
-  fi
+  # A flag is denied after the checks below, so --all, --mirror and a force push keep their own messages.
+  case "$UNLISTED" in
+    --receive-pack|--exec) deny "git push: $UNLISTED names the program that runs on the remote to receive the push, which the checks cannot see. Remove $UNLISTED and push with git push <remote> <branch>." ;;
+  esac
+  [[ "$UNLISTED" == -* ]] || deny_unlisted "$UNLISTED"
+  [[ -z "$REFSPEC_DENY" ]] || deny "$REFSPEC_DENY"
   # 同一段 push 內，refspec 目標是 main / master（或 git 會補成 refs/heads/main 的 heads/main）才算；分支名只含 main 片段、
   # push 以外的 main 字樣不算。擋直推 main 以 security-guard 為準：hooks/opsx-grant-gate.sh 的 push_main 只用來分授權等級，認得的寫法比這裡少。
   # 指向 push 的別名（PUSH_WORDS）跟 push 一樣比對
@@ -270,19 +340,25 @@ if [[ "$ALIAS_PUSH" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PUSH}
   if printf '%s\n' "$NORM" | grep -qE "${GIT_PRE}(${PUSH_WORDS})([[:space:]]([^;&|]|>&|&>)*)?[[:space:]](--force|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)"; then
     deny "Force push is blocked. Use --force-with-lease if you must overwrite remote history."
   fi
+  deny_unlisted "$UNLISTED"
+  # An unquoted wildcard in an option's value can match several files, and the extra words become the remote and the
+  # refspec. After key= they all start with key=, so none of them is a branch.
+  deny_unlisted "$(grep -oE "${GIT_PRE}(${PUSH_WORDS})([[:space:]][^;&|]*)?[[:space:]](-[A-Za-z]*o|--[a-z-]+)([[:space:]]+|=)[^[:space:]=;&|]*[*?[][^[:space:];&|]*" <<< "$SHELL_ONLY" | awk 'NR == 1 {print $NF}')"
   [[ -z "$SHELL_ALIAS_SEG" ]] \
     || deny "git push: the shell alias in $SHELL_ALIAS_SEG is not a plain git push command (a function, a pipeline or several commands), so the remote and the push settings cannot be read. Write it as a git alias (alias.<name> = push ...) or run the full git push command."
 fi
 
-# ── Block git add of .env files ──
-if echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}add(\\s|\$)"; then
-  if echo "$COMMAND" | grep -E '\.(env|env\.local|env\.docker)(\s|$)' | grep -qv 'example'; then
-    deny "Adding .env files is blocked. Only .env.example files should be committed."
+# ── Block git add of env files ──
+# Each word git add itself gets is judged on its own: (. ./.env; npm test) after it just reads the file, and an
+# .env.example next to it lets nothing else through.
+while IFS= read -r path; do
+  if [[ -n "$path" ]] && is_env_file "$path"; then
+    deny "Adding env files is blocked ($path; .env, .env.<anything> and *.env are env files). Only .env.example files should be committed."
   fi
-fi
+done < <(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS" | tr ' ' '\n')
 
 # ── Block commits with AI attribution ──
-if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
+if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   # Only the attribution forms count: a trailer line starting with Co-Authored-By / Generated with that names
   # Claude or Anthropic, or --author / --trailer / GIT_AUTHOR_NAME / GIT_COMMITTER_NAME carrying those names.
   # Prose that merely mentions them, and paths like /private/tmp/claude-502/x, are not attribution.
@@ -300,7 +376,7 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE
 fi
 
 # ── Credential leak scan on commit ──
-if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE}commit(\\s|\$)"; then
+if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   load_git_targets commit
   FOUND=0
   UNKNOWN=""
@@ -314,7 +390,8 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || echo "$SKELETON" | grep -qE "${CMD_AT}${GIT_PRE
     FOUND=1
     if [[ -n "$env" && -z "$ENV_VARS" ]]; then ENV_VARS="$env"; ENV_SEG="$seg"; fi
     if [[ -z "$dir" ]]; then UNKNOWN="${UNKNOWN:-$seg}"; continue; fi
-    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command stages or writes (git add, a redirect, git config) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own."
+    [[ -z "$after_other" ]] || deny "git commit: the credential scan reads the index and work tree before the whole command runs, so anything an earlier part of the command, or a command in the same pipeline as the commit, stages or writes (git add, a redirect, git config, cp, tee) is not scanned: $seg. Split it: run the earlier part as its own command, then git commit on its own; a commit that takes changes from the work tree may only pipe into cat, head, tail, grep, wc, cut, tr or nl, written as the bare command name with no redirect to a file."
+    deny_background commit "$seg"
     [[ "$wt" != "?" ]] || deny "git commit: cannot work out which directory --work-tree names, so the credential scan cannot read it: $seg (a variable, quoted path with spaces, ~ or a glob). Write the work tree path literally."
     require_target_repo "$dir" "$gitdir" commit "$seg"
     # A session cwd that is not a repo yet has no index for git diff to read, and nothing has been committed there,

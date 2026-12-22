@@ -14,12 +14,13 @@ source "$OPSX_ROOT/bin/lib/agents-md.sh"
 source "$OPSX_ROOT/bin/lib/launch.sh"
 
 opsx_dispatch() {
-  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue=""
+  local slug="" agent=claude model="" mode=autopilot kind="" top="" feature="" plan="" note="" has_note="" only="" queue="" merge_sha=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --feature) feature="$2"; shift 2 ;;
       --queue) queue=1; shift ;;
       --only) only="$2"; shift 2 ;;
+      --merge) merge_sha="$2"; shift 2 ;;   # 只給 opsx merge 用：第一句改成執行這個 sha 的合併
       --note) has_note=1; note="$(note_oneline "$2")"; shift 2 ;;
       --agent) agent="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
@@ -82,6 +83,14 @@ if clash:
     sys.exit("dispatch: herdr agent 名字就是 slug，而 %s 還在跑、用的 herdr 名也是 %s，herdr agent prompt 會送錯 agent。先 opsx stop 那張，或把這張卡改名" % ("、".join(clash), slug))
 PY
 
+  # codex autopilot 沒人按 hook 的信任提示：opsx hook 沒被 codex 信任（或 plugin 內容改版後失效）就等於沒有閘門，不派。
+  # interactive 有人在 pane 上，看得到提示，不檢查
+  if [ "$agent" = codex ] && [ "$mode" = autopilot ]; then
+    local why
+    why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" \
+      || die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive"
+  fi
+
   if [ -n "$feature" ]; then
     plan="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" feature "$top" "$feature")" || exit 2
     # 這個 session 的成員條目（via @<feature>）是 stopped 就是人停的：不寫它的條目、不給它第一句。feature_plan 只管 workplan 上能不能開工
@@ -112,6 +121,10 @@ PY
   fi
   local d="$top/openspec/changes/$card"
   [ -d "$d" ] || die "dispatch: 沒有這張卡：$d"
+  # 等使用者審的卡沒有事可派，送 babysit 會動到還沒審的 MR
+  if [ -z "$feature" ] && [ "$(stage_name "$top" "$card")" = wait ]; then
+    die "dispatch: $card 的 MR 在等使用者審，不派；審完跑 opsx approve $card --sha <審的版本>"
+  fi
   if [ -z "$feature" ]; then
     # 人停掉的 session 成員卡：session 還活著就交回 session（grill D1），它的 branch 可能正被 session 的 worktree checkout，單卡派會被 git 拒絕
     local session; session="$(OPSX_REPO="$repo" OPSX_SLUG="$slug" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
@@ -233,13 +246,16 @@ PY
   written="$(OPSX_REPO="$repo" OPSX_FEATURE="$feature" OPSX_PLAN="$plan" OPSX_WS="$ws" OPSX_WSID="$ws_id" OPSX_TAB="$tab" OPSX_PANE="$pane" OPSX_AGENT="$agent" OPSX_MODEL="$model" OPSX_MODE="$mode" OPSX_WT="$wt" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" \
   "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import chain, jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import account, chain, jsonfile
 e = os.environ
 written = []
 def put(d):
     repo, feature = e["OPSX_REPO"], e["OPSX_FEATURE"]
     pane_part = {"workspace": e["OPSX_WS"], "workspace_id": e["OPSX_WSID"], "tab": e["OPSX_TAB"], "pane": e["OPSX_PANE"], "agent": e["OPSX_AGENT"],
                  "model": e["OPSX_MODEL"], "mode": e["OPSX_MODE"], "worktree": e["OPSX_WT"], "started_at": e["OPSX_AT"], "drive_pid": None}
+    # relaunch 憑這個欄位判斷能不能 --resume；讀不到就不寫，relaunch 當成判斷不出、開新 session
+    if e["OPSX_AGENT"] == "claude" and account.current():
+        pane_part["account"] = account.current()
     rows = [line.split("\t") for line in e["OPSX_PLAN"].splitlines()]
     if feature:
         # 從判斷人停到這裡，dispatch 開 worktree、等 agent 起來，人可能又在板上停了一張：寫入前再查一次
@@ -277,14 +293,15 @@ PY
   # 第一句：照狀態
   local first; first="$(stage_name "$top" "$card")"
   st_sendable_stage "$top" "$card" "$first" || first=explore
+  first="$first $card"; [ -z "$merge_sha" ] || first="babysit merge $merge_sha"
   # 指示要在 agent 讀到第一句前就在卡上；放在前面每一步之後，失敗的派工不會留下指示，重跑也不會寫兩條
   if [ -n "$note" ]; then note_append "$d" "$note" || die "dispatch: 寫不進 $d/inbox.md 的派工指示，第一句沒送"; fi
-  runtime_prompt "$me_key" "/opsx-workflow:$first $card" nowait >/dev/null
+  runtime_prompt "$me_key" "/opsx-workflow:$first" nowait >/dev/null
   [ -n "$feature" ] && via="（session ${feature}）"
   for c in $written; do
-    log_row "$top/openspec/changes/$c" 你 已指派 "指派給 ${agent}${via}，第一句 /opsx-workflow:${first} ${card}" "${agent} · ${mode} · ${model}"
+    log_row "$top/openspec/changes/$c" 你 已指派 "指派給 ${agent}${via}，第一句 /opsx-workflow:${first}" "${agent} · ${mode} · ${model}"
   done
-  say "dispatch: $repo/$slug → $agent $model · $mode · kind $kind · $ws $pane · 第一句 /opsx-workflow:$first $card"
+  say "dispatch: $repo/$slug → $agent $model · $mode · kind $kind · $ws $pane · 第一句 /opsx-workflow:$first"
 
   if [ -n "$feature" ]; then
     # drive 對 herdr agent 名 = 卡名送話；session 代管多張卡，跟 fan-out 的代管卡一樣不起 drive

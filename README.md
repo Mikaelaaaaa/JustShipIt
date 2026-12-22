@@ -26,7 +26,7 @@
 
 三個角色在背景推進：
 
-- `opsx drive`：`opsx dispatch <卡> --mode autopilot` 開 worktree 與 herdr pane 後在背景啟動，每輪看卡的狀態送下一站，從 explore 推到 babysit。卡上有開著的 gate 時它等你回。MR 開了之後，開著、不是 draft、沒衝突、CI 綠、沒有未解的 review 五項都綠就停。
+- `opsx drive`：`opsx dispatch <卡> --mode autopilot` 開 worktree 與 herdr pane 後在背景啟動，每輪看卡的狀態送下一站，從 explore 推到開 MR、產出邏輯表，停下等你審。審過之後接 babysit，解衝突、修 CI。卡上有開著的 gate 時它等你回。MR 開著、不是 draft、沒衝突、CI 綠、沒有未解的 review 五項都綠就停。
 - `opsx coordinate`：launchd 每 5 分鐘跑一輪，收尾已合併的卡、通知等你回的 gate、重派 pane 死掉的卡，並派依賴都已合併的 P0、P1 卡。它不送站，也不合併。
 - `opsx lead`：協調者 session。卡停下來要人處理時會收到通知，把每個 gate 連同建議轉給你，不替你回。它也列出可合併的卡與不會互相衝突的合併順序，合併後停掉 pane 並歸檔。
 
@@ -40,7 +40,7 @@
 - **固定流程。** 每一站一個 skill，每一站留下文件，事後查得到每個決定的來源。
 - **先寫測試。** apply 每條 task 先寫測試、看它紅，再寫 code。review 在測試沒綠時拒絕開始。
 - **三位 reviewer。** spec 對照、程式品質、對抗式審查平行跑；chore 與 bug-fix 的小卡只跑一位合併 reviewer、不跑對抗式審查。範圍內的問題退回 apply，範圍外的開成新卡。
-- **邏輯表。** 從 diff 畫出功能清單、流程圖與條件表，只看 code，不看說明。
+- **邏輯表。** 開 MR 時產一次，從 diff 畫出功能清單、流程圖與條件表，只看 code，不看說明。你審過才往下走。
 - **大卡自動拆。** 太大的卡拆成 session、主 change、子 change，確認一次後照 workplan 做，見 [references/work-split.md](references/work-split.md)。
 - **授權閘門。** 沒給過授權的動作一律寫成 gate，agent 不在終端機乾等。
 
@@ -117,6 +117,7 @@ opsx init
 | `opsx new --name <卡名> -- <一句話>` | 開一張收件卡 |
 | `opsx dispatch <卡>` | 派給 agent：開 worktree、pane，送出第一句 |
 | `opsx answer <卡> --gate <id> <文字>` | 回 agent 留下的 gate |
+| `opsx approve <卡> --sha <審的版本>` | 審過 MR，讓卡往下走；要自動合併加 `--auto-merge` |
 | `opsx merge <卡>` | 一次性核准合併，在沙盒外執行 |
 | `opsx stop <卡>` | 停下派出去的卡 |
 | `opsx sync` | 把指派給你的 issue 與程式碼裡的 `shortcut:` 註解撈進收件匣 |

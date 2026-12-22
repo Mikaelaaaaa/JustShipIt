@@ -73,7 +73,7 @@ for c in "git push origin 'refs/tags/*:refs/tags/*'" 'git push origin feat' "git
   expect_allow "$c"
 done
 # 行尾註解不是參數；'#x' 加了引號是參數，後面的字照查
-for c in 'git push origin feat # see foo*' 'git push origin feat # note : done' 'git push origin feat # why\ not' \
+for c in 'git push origin feat # $later' 'git push origin feat # see foo*' 'git push origin feat # note : done' 'git push origin feat # why\ not' \
   $'git push origin feat # it\'s foo*\ngit status'; do
   expect_allow "$c"
 done

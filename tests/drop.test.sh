@@ -190,10 +190,9 @@ assert_grep "$CH/$L2" "$FX/drop.out"
 assert_no_file "$CH/$L2"; assert_not_grep '捨棄' "$CH/$L2.moved/decisions.tsv"
 assert_not_grep '^outcome: declined$' "$CH/$L2.moved/.openspec.yaml"; assert_not_grep '捨棄理由' "$CH/$L2.moved/inbox.md"
 
-# --- drop-card-lock：archive 進行中，另一個行程 opsx new 要併進同一張卡：等鎖，放鎖後併不進（不是併進歸檔的卡）---
-mkdir -p "$A/.claude/worktrees" "$FX/slowbin" "$A/bin"; printf 'x\n' > "$A/bin/x.sh"
-git -C "$A" worktree add -q -b fix/foo/mikaela "$A/.claude/worktrees/foo" || fail "worktree foo 建不起來"
-W="$(cd "$A/.claude/worktrees/foo" && pwd -P)"
+# --- drop-card-lock：archive 進行中，另一個行程要把別張卡併進同一張卡：等鎖，放鎖後併不進（不是併進歸檔的卡）---
+mkdir -p "$FX/slowbin"
+opsx new --name late-merge --repo "$A" -- 晚到的併入 > /dev/null 2>&1 || fail "late-merge 建不起來"
 T=target
 mkdir -p "$CH/$T"; printf 'schema: opsx\n' > "$CH/$T/.openspec.yaml"
 printf -- '---\ntype: 功能\nsource: me\nfound: 2026-11-10\nrelated:\nkind_of_work: planned\n---\n\n## 一句話\n\n要被捨棄的\n\n## 證據\n\nbin/x.sh\n' > "$CH/$T/inbox.md"
@@ -203,21 +202,16 @@ PATH="$FX/slowbin:$PATH" opsx drop "$T" --repo "$A" -- 不要了 > "$FX/drop.out
 DROP=$!
 for _ in $(seq 100); do [ -e "$OPSX_TEST_ARCHIVING" ] && break; sleep 0.05; done
 [ -e "$OPSX_TEST_ARCHIVING" ] || fail "drop 沒有跑到 archive：$(cat "$FX/drop.out")"
-# new 在鎖外選併入目標，選完才叫 inboxmerge.py append 拿卡鎖：標記出現前放行 archive，new 會找不到目標而另開新卡
-printf '#!/usr/bin/env bash\ncase "$*" in *"inboxmerge.py append"*) : > "$OPSX_TEST_MERGING" ;; esac\nexec "%s" "$@"\n' "$PYBIN" > "$FX/pywrap"; chmod +x "$FX/pywrap"
-export OPSX_TEST_MERGING="$FX/merging"; rm -f "$OPSX_TEST_MERGING"
-printf '%s\n' "$FX/pywrap" > "$OPSX_STATE_DIR/python"
-(cd "$W" && opsx new --name late-merge --kind-of-work planned --repo "$A" -- "bin/x.sh 晚到的併入") > "$FX/new.out" 2> "$FX/new.err" &
-NEW=$!
-for _ in $(seq 200); do [ -e "$OPSX_TEST_MERGING" ] && break; sleep 0.05; done
-[ -e "$OPSX_TEST_MERGING" ] || fail "opsx new 沒有走到併入：$(cat "$FX/new.out" "$FX/new.err")"
+opsx merge-card late-merge --into "$T" --repo "$A" > "$FX/late.out" 2>&1 &
+LATE=$!
+sleep 2
+kill -0 "$LATE" 2>/dev/null || fail "歸檔中 merge-card 要等鎖：$(cat "$FX/late.out")"
 assert_not_grep '晚到的併入' "$CH/$T/inbox.md"
 : > "$OPSX_TEST_RELEASE"
 wait "$DROP"; assert_eq "$?" 0 "drop: $(cat "$FX/drop.out")"
-wait "$NEW"; rc=$?
-printf '%s\n' "$PYBIN" > "$OPSX_STATE_DIR/python"
-[ $rc -ne 0 ] || fail "卡已歸檔，opsx new 不能併進去：$(cat "$FX/new.out")"
-assert_grep '併不進' "$FX/new.err"
+wait "$LATE" && fail "卡已歸檔，不能併進去：$(cat "$FX/late.out")"
+assert_grep '併不進' "$FX/late.out"
+assert_dir "$CH/late-merge"
 assert_not_grep '晚到的併入' "$CH/archive/2026-11-11-$T/inbox.md"
 
 # --- 今天已有同名歸檔時拒絕捨棄（specs/slug-archive-unique）：什麼都不寫，卡留在 changes/ ---

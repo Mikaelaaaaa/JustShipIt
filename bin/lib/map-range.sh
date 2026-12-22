@@ -6,12 +6,13 @@
 # 這些 merge-base 都是 HEAD 的祖先，合出來的樹只有 HEAD 已經有的內容，範圍只剩這張卡自己的改動。
 # 算之前先 fetch 每個依賴分支：本機的遠端分支停在舊位置時，這張卡已經合進來的依賴新 commit 會被算成這張卡的。
 # fetch 失敗（依賴分支在 remote 上找不到、連不上）：非零退出、stdout 空，不退回 <remote>/main...HEAD（那會把依賴的程式放回表上）。
-# 合成有衝突：用 merge-tree 照樣寫出的樹（衝突檔帶標記）當基準，衝突檔因此留在範圍內；解衝突是這張卡做的事。
+# 依賴跟 main 衝突：用 merge-tree 照樣寫出的樹（衝突檔帶標記）當基準，衝突檔因此留在範圍內；解衝突是這張卡做的事。
+# 兩個未合依賴互相衝突：非零退出、stdout 空。拿帶標記的樹當基準，表上會多出依賴的程式。
 # <remote> 跟 pr skill step 1 同一條：有 gitlab remote 用 gitlab，否則 origin。基準 commit 不掛 ref，每次產表重算。
 
 opsx_map-range() {
-  local slug="" top="" remote branches base b ref mb other keep merge_base merged rc tree
-  local -a mbs=() tips=()
+  local slug="" top="" remote branches base b ref mb other keep merge_base merged rc tree i j f files in_i in_j
+  local -a names=() mbs=() tips=() tip_names=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) [ $# -ge 2 ] || die "map-range: --repo 要接路徑"; top="$2"; shift 2 ;;
@@ -34,17 +35,34 @@ opsx_map-range() {
     # 寫明 refspec：remote 的 fetch 設定只含 main 時，只給分支名不會更新 refs/remotes/<remote>/<b>
     git fetch -q "$remote" "+refs/heads/$b:refs/remotes/$ref" </dev/null || die "map-range: fetch $ref 失敗（remote 上找不到這個分支，或連不上）"
     mb="$(git merge-base HEAD "$ref")" || die "map-range: 找不到 HEAD 跟 $ref 的 merge-base"
-    mbs+=("$mb")
+    mbs+=("$mb"); names+=("$b")
   done <<< "$branches"
   # 只合各條依賴鏈的末端：另一條依賴已經包含的 merge-base 再合一次，會跟末端已解好的衝突重新衝突，結果隨 depends-on 順序不同
-  for mb in "${mbs[@]}"; do
-    keep=1
+  for i in "${!mbs[@]}"; do
+    mb="${mbs[i]}"; keep=1
     for other in "${mbs[@]}"; do
       if [ "$other" != "$mb" ] && git merge-base --is-ancestor "$mb" "$other"; then keep=0; break; fi
     done
     [ "$keep" = 1 ] || continue
     case " ${tips[*]-} " in *" $mb "*) continue ;; esac
-    tips+=("$mb")
+    tips+=("$mb"); tip_names+=("${names[i]}")
+  done
+  for ((i = 0; i < ${#tips[@]}; i++)); do
+    for ((j = i + 1; j < ${#tips[@]}; j++)); do
+      rc=0
+      merged="$(git -c core.quotePath=false merge-tree --write-tree --no-messages --name-only "${tips[i]}" "${tips[j]}")" || rc=$?
+      [ "$rc" -le 1 ] || die "map-range: git merge-tree 比對 ${tip_names[i]} 與 ${tip_names[j]} 失敗（退出碼 ${rc}）"
+      [ "$rc" = 1 ] || continue
+      files=""
+      while IFS= read -r f; do
+        # 只有一邊自己改過的檔，衝突的另一方是那一邊合進來的 main，照依賴跟 main 衝突處理
+        in_i=0; in_j=0
+        git diff --quiet "$base...${tips[i]}" -- ":(top,literal)$f" || in_i=1
+        git diff --quiet "$base...${tips[j]}" -- ":(top,literal)$f" || in_j=1
+        [ "$in_i" != "$in_j" ] || files="${files:+${files}、}$f"
+      done <<< "${merged#*$'\n'}"
+      [ -z "$files" ] || die "map-range: 未合的依賴 ${tip_names[i]} 與 ${tip_names[j]} 互相衝突（${files}），等其中一張進 main 再產表"
+    done
   done
   for mb in "${tips[@]}"; do
     merge_base="$(git merge-base "$base" "$mb")" || die "map-range: 找不到 $base 跟 $mb 的共同祖先"

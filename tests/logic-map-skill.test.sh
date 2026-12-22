@@ -259,7 +259,7 @@ for k in "$HEADER7" "$HPLINE" '| | | 其他 | | 其他 |' '原本就有'; do ass
 # --- Review Findings：五欄、功能欄、不放的欄、決定欄起始值、不進表的分類、沒有項目 ---
 for k in '`| ID | 功能 | 問題 | 影響 | 決定 |`' '`F01 D3`' '`F01 無節點`' 'no 位置, 選項, 現在 or 規格 column' \
   'starts as 「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark, 「要改：違反 design Dn」 for a `bug：違反 design Dn` mark, 「待決定」 for a `沒經過決定` mark, and 「待決定（沒有 design.md）」 for a `沒經過決定` mark in a map with no design.md' \
-  '` · gate <id>` or ` · 開卡 <slug>`' 'the merge check reads it' \
+  '` · 已修 <sha>`, ` · 已裁 D<n>` or ` · 開卡 <slug>`' 'the merge check reads it' \
   'With no rows, the whole section is the one line 沒有待改的項目.' \
   'gets no Review Findings row' 'A `程式整理` mark is not written into the file' \
   'every other mark becomes a row whose 決定 is 「待決定（沒有 design.md）」'; do
@@ -515,7 +515,7 @@ section "Answering questions about a map" > "$ANS"
 assert_eq "$(grep '^## ' "$SK" | grep -B1 -x '## Output template' | head -1)" '## Answering questions about a map'
 # 第一個非標題的行寫分界，整句比對：只查關鍵字的話，把規則反寫也會過
 sed -n '2,$p' "$ANS" | grep -m1 . > "$FX/answer-first"
-assert_fixed 'When the prompt gives you a repo, a diff range, and an output path, you are producing a map, with or without a `design:` line (review'"'"'s map step adds one): skip this section and follow Steps.' "$FX/answer-first"
+assert_fixed 'When the prompt gives you a repo, a diff range, and an output path, you are producing a map, with or without a `design:` line (pr'"'"'s map step adds one): skip this section and follow Steps.' "$FX/answer-first"
 assert_fixed 'Use this section when the user quotes a D node, a condition-table row, a Review Findings row, or a sentence of the PR Overview or the Business Model of an existing map and asks what it means.' "$FX/answer-first"
 # 四條規則各自那一行要帶自己的表頭與整句：表頭也出現在範例裡，只查全段會讓刪掉的規則照樣過
 grep -m1 '^1\. ' "$ANS" > "$FX/rule1"; grep -m1 '^2\. ' "$ANS" > "$FX/rule2"
@@ -537,9 +537,16 @@ assert_fixed 'nor what it records under 照規格 or 改規格' "$FX/rule3"
 assert_fixed 'path:line' "$FX/rule4"
 assert_fixed 'outside the table, on its own line' "$FX/rule4"
 assert_fixed '文件都沒寫，只有程式這樣做' "$FX/rule4"
-assert_fixed 'design.md mentions it, explore.md and grill.md do not' "$FX/rule4"
+assert_fixed 'design.md mentions it, explore.md, grill.md and the spec do not' "$FX/rule4"
+assert_fixed 'one of four sources' "$FX/rule4"
+assert_fixed 'the project spec decided it (規格定的), cited as the spec file'"'"'s `path:line` and the entry' "$FX/rule4"
+assert_fixed 'neither the spec, explore.md, grill.md nor design.md mentions it' "$FX/rule4"
+assert_fixed 'say what the spec says, what the user changed it to and by which Dn, and cite both places' "$FX/rule4"
 # 規則句整句比對：這些字在規則 4 與範例裡也有，只查關鍵字的話刪掉規則句照樣過
-for k in 'Read the logic map, then the `design.md`, `explore.md`, and `grill.md` in the same change directory as the map. Do not read the code.' \
+for k in 'Read the logic map, then the `design.md`, `explore.md`, and `grill.md` in the same change directory as the map, and the card'"'"'s project spec.' \
+  'run `opsx spec-paths <slug> --repo <that checkout>`' \
+  'write 「規格讀不到，沒辦法確認」 instead of 「文件都沒寫」' \
+  'Do not read the code. The map is the version' \
   'When a file is missing, or none of them says something, such as who sets a value, write 「沒寫」 in the table cell. Do not guess.' \
   'In this mode, answer in the reply. Do not write or change any file.' \
   'In a dispatch worktree that is the main checkout, not the current directory' \

@@ -57,8 +57,8 @@ printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/m2/tasks.md"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/m3/tasks.md"
 printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/o1/tasks.md"
 printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/o2/tasks.md"
-printf '# report\n\n## MR\nhttps://github.com/o/r/pull/7\n' > "$R/openspec/changes/m1/report.md"
-printf '# report\n\n## MR\nhttps://github.com/o/r/pull/9\n' > "$R/openspec/changes/o1/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/7\n\n## 邏輯表\nopenspec/changes/m1/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$R/openspec/changes/m1/report.md"; printf '# map\n' > "$R/openspec/changes/m1/logic-map.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/9\n\n## 邏輯表\nopenspec/changes/o1/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$R/openspec/changes/o1/report.md"; printf '# map\n' > "$R/openspec/changes/o1/logic-map.md"
 # session 的 worktree 叫 feature 名，checkout 目前主 change 的 branch
 git -C "$R" worktree add -q "$R/.claude/worktrees/fs" feat/m1/mikaela
 git -C "$R" worktree add -q -b feat/p1/mikaela "$R/.claude/worktrees/old"
@@ -72,13 +72,23 @@ cd "$R/.claude/worktrees/fs"
 printf '{%s,%s,%s,%s}' "$(session fs)" "$(entry m3 fs)" "$(entry m1 fs)" "$(entry m2 fs)" > "$J"
 assert_eq "$(opsx next)" "/opsx-workflow:apply m2" "m1 等合併，接 m2"
 
+# --- m1 開了 MR 但邏輯表還沒產：先回去把表產完，使用者才有東西審 ---
+cp "$R/openspec/changes/m1/report.md" "$FX/m1-report"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/7\n' > "$R/openspec/changes/m1/report.md"
+assert_eq "$(opsx next)" "/opsx-workflow:pr m1" "m1 還沒產邏輯表"
+cp "$FX/m1-report" "$R/openspec/changes/m1/report.md"
+
 # --- 三個兄弟：m2 也開了 MR，接 m3 ---
-printf '# report\n\n## MR\nhttps://github.com/o/r/pull/8\n' > "$R/openspec/changes/m2/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/8\n\n## 邏輯表\nopenspec/changes/m2/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$R/openspec/changes/m2/report.md"; printf '# map\n' > "$R/openspec/changes/m2/logic-map.md"
+printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/m2/tasks.md"
 assert_eq "$(opsx next)" "/opsx-workflow:apply m3" "m1、m2 等合併，接 m3"
 
 # --- Scenario：沒有下一個（全部都開了 MR）---
-printf '# report\n\n## MR\nhttps://github.com/o/r/pull/10\n' > "$R/openspec/changes/m3/report.md"
+printf '# report\n\n## MR\nhttps://github.com/o/r/pull/10\n\n## 邏輯表\nopenspec/changes/m3/logic-map.md · abc1234\n\n## 給使用者審\n看這支\n' > "$R/openspec/changes/m3/report.md"; printf '# map\n' > "$R/openspec/changes/m3/logic-map.md"
+printf -- '- [x] 1.1 x\n' > "$R/openspec/changes/m3/tasks.md"
 assert_eq "$(opsx next)" "none" "全部都開了 MR"
+printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/m2/tasks.md"
+printf -- '- [ ] 1.1 x\n' > "$R/openspec/changes/m3/tasks.md"
 rm "$R/openspec/changes/m2/report.md" "$R/openspec/changes/m3/report.md"
 
 # --- 已歸檔（卡資料夾不在）的成員不算 ---

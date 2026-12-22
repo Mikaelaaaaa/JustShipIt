@@ -2,7 +2,8 @@
 # opsx drive <slug> --repo <top>：「開到可合併」的迴圈。dispatch 在背景跑它，pid 記在 dispatch.json。
 # 每一輪：看卡的狀態（跟 hook 同一張表）→ 該丟哪句就丟哪句 `herdr agent prompt … --wait` → 等 settled。
 # 有開著的 gate → `herdr agent wait --until working` 阻塞到人在板上回；絕不定時 prompt 問「好了沒」。
-# MR 開了 → 查 glab 五條件；全綠就停（merge 永遠人）；沒綠就 /babysit 一次，然後 sleep 等 CI。
+# MR 與邏輯表都好了 → 結束，等使用者審。使用者審過後 → 查 glab 五條件；全綠就停（merge 永遠人）；
+# CI 紅、衝突、要求修改就 /babysit，同一個版本的同一個原因最多兩次（attempts.py，跟協調者共用），再來開 gate。
 # 要求檔 §3.6 自主程度表。
 
 # shellcheck source=/dev/null
@@ -58,6 +59,10 @@ opsx_drive() {
       else say "drive: $slug 卡目錄不見了（${d}），結束"; fi
       DRIVE_ENDED="卡目錄不在"; return 0
     fi
+    # opsx release 是 agent 在這一回合裡跑的，上面等 agent 閒下來之後才看得到；放掉的卡由協調者另開 pane 接，這裡不再送任何一站
+    if drive_released "$repo" "$slug"; then
+      say "drive: $slug 已被 opsx release 放掉，結束"; DRIVE_ENDED="已放掉"; return 0
+    fi
     # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
     # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive。
     # 失敗時重試多半撞同一個錯，所以清掉記號、寫 gate 交人看
@@ -111,6 +116,9 @@ opsx_drive() {
     case "$stage" in
       split)
         say "drive: $slug 已拆成別的卡，結束"; DRIVE_ENDED="已拆卡"; return 0 ;;
+      wait)
+        say "drive: $slug 的 MR 與邏輯表都好了，等使用者審，結束；審完跑 opsx approve $slug --sha <審的版本>"
+        DRIVE_ENDED="等你審"; coordinate_kick "$slug"; return 0 ;;
       babysit)
         local mrj mr blocker
         mrj="$(OPSX_MR_CACHE_TTL=0 mr_json "$d")"   # 剛 /babysit 過，要看新值，不吃看板的 60 秒快取
@@ -122,9 +130,29 @@ opsx_drive() {
             say "drive: $slug MR 五條件全綠，${blocker:-可以合併}，停在這裡等人"; opsx_status_quiet "$top" "$slug" pr 5/5 "${blocker:-可以合併}"
             DRIVE_ENDED="${blocker:-可以合併}"; coordinate_kick "$slug"; return 0 ;;
           none)  say "drive: $slug report.md 有 MR 但 glab 讀不到，等 $poll 秒再看"; drive_sleep "$poll"; settled=0 ;;
-          *)     say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
+          *)
+             local why head step
+             why="$(printf '%s' "$mrj" | "$OPSX_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["stuck"] or "")')"
+             head="$(printf '%s' "$mrj" | "$OPSX_PY" -I -c 'import json,sys; print(json.load(sys.stdin)["head_sha"] or "")')"
+             case "$why" in
+               "CI 紅"|衝突|要求修改) ;;
+               # CI 還在跑，或 draft、已關閉這類 agent 修不了的：後者由協調者通知使用者
+               *) say "drive: $slug MR 是 ${mr}，agent 沒有事可做，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;
+             esac
+             if [ "$(pane_state "$repo" "$slug")" = error ]; then
+               say "drive: $slug 的 pane 顯示用量上限或 API 錯誤，不叫 babysit，等 $poll 秒"; drive_sleep "$poll"; settled=0; continue
+             fi
+             step="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/attempts.py" next "$OPSX_STATE_DIR" "$repo/$slug" "$d" "$head" "$why" "$(st_mr_url "$d")")" || die "drive: 算不出叫過幾次 babysit（上面是原因）"
+             case "$step" in
+               gate) say "drive: $slug MR 卡在${why}，同一個版本叫過兩次 babysit，開了 gate 等使用者"; coordinate_kick "$slug"; continue ;;
+               hold) say "drive: $slug MR 卡在${why}，使用者說自己處理，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;
+             esac
+             say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
-             if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then drive_sleep "$poll"; fi
+             if [ "$HERDR_STEP_OK" = 1 ] || [ "$HERDR_STEP_TIMEOUT" = 1 ]; then
+               "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/attempts.py" took "$OPSX_STATE_DIR" "$repo/$slug" "$head" "$why" || die "drive: 記不下叫過 babysit（上面是原因）"
+               drive_sleep "$poll"
+             fi
              settled=0 ;;
         esac ;;
       explore|grill|propose|apply|review|pr|archive)
@@ -425,6 +453,12 @@ drive_relaunch_pending() { # <repo> <slug>
   OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import json,os,sys
 c=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}; sys.exit(0 if c.get("relaunch_pending") else 1)
+PY
+}
+drive_released() { # <repo> <slug>
+  OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
+import json,os,sys
+c=json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}; sys.exit(0 if c.get("released_at") else 1)
 PY
 }
 dispatched() { # <repo> <slug>

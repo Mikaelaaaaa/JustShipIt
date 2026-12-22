@@ -5,6 +5,7 @@
 #   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目；
 #   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
 #   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
+#   wait 站（等你審：MR 與邏輯表都好了、使用者還沒審過）一律放行；
 #   babysit 站若 forge 說 MR 已合併（workplan 還沒標 merged），下一站改成 /archive；
 #   workplan 標 mr: none 且 branch 沒有 commit 的卡在 archive 站也推 /archive（workplan 標 merged 的 archive 站不推）。
 # dispatch.json 把卡、它的 @<feature> session 或 worktree 名條目標成 stopped（人按了停止）時一律放行，擋停次數歸零。
@@ -49,7 +50,7 @@ stop_reason() { # <dir> <slug> <stage>
     if [ -n "$missing" ]; then
       printf '%s' "facts|opsx：${slug} 或它開出去的卡缺事實欄位（opsx check ${slug}）：
 $missing
-開卡用 opsx new --name <描述性卡名> --kind-of-work …（incident 加 --impact 與 --evidence；卡名會是 PR 名和 branch 名）；手寫的卡補 inbox.md 的 kind_of_work、impact、evidence。補齊再停；事實查不到就用 Edit 或 Write 寫 gates.md 說缺哪一欄、為什麼，不要編 evidence。"
+開卡用 opsx new --name <描述性卡名> --kind-of-work …（incident 加 --impact 與 --evidence；卡名會是 PR 名和 branch 名）；手寫的卡補 inbox.md 的 kind_of_work、impact、evidence。補齊再停；事實查不到就用寫檔工具（Edit／Write／apply_patch）寫 gates.md 說缺哪一欄、為什麼，不要編 evidence。"
       return 0
     fi
   fi
@@ -99,7 +100,7 @@ $missing
       [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
       # 子 change 的 subagent 在背景做：session 只能等通知，不算沒接站
       st_subagent_running "$d" && return 0
-      printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用 Edit 或 Write 寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
+      printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用寫檔工具（Edit／Write／apply_patch）寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
       return 0
     fi
     if [ "$(status_tests "$d")" != green ]; then
@@ -120,7 +121,8 @@ $missing
     # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
     # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
     # 看 HEAD 而不是 workplan 的 branch：session 可能在另一個 branch 上 commit
-    if { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; } \
+    # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變
+    if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; } \
       && [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
       printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
       return 0
@@ -211,7 +213,7 @@ wait_reason() { # <dir> <站>
 }
 
 # MR 卡住只記不推：由 coordinate 送（它在 agent 停了之後還會再看），兩邊都推會重複。
-# MR 全綠但卡沒過（邏輯表舊、review 項沒處理）coordinate 不送，這裡要推。
+# MR 全綠但卡沒過（審過之後的改動沒判斷、review 項沒處理）coordinate 不送，這裡要推。
 # 升級前寫的 MR 快取沒有 stuck 欄位，分不出卡住沒有，當查不到
 babysit_reason() {
   local stuck="?" card
@@ -250,7 +252,7 @@ d="$(card_dir)"
 slug="$(card_slug)"
 stage="$(stage_name "$(repo_top)" "$slug")"
 case "$stage" in
-  explore|grill|propose|apply|review|pr|babysit) ;;
+  explore|grill|propose|apply|review|pr|babysit|wait) ;;
   # 沒有 MR 的卡 review 完就該歸檔；workplan 標 merged 的 archive 站不推
   archive) st_no_mr_done "$(repo_top)" "$slug" || exit 0 ;;
   *) exit 0 ;;
@@ -276,6 +278,9 @@ case "$lost_rc" in
   2) say_once "[$slug] 無法判斷啟動參數：$lost_why" "$said.args" ;;
   *) rm -f "$said.args" ;;
 esac
+
+# 等你審：輪到使用者，agent 沒有下一站，任何一項都不擋。pane 由 reap 收
+if [ "$stage" = wait ]; then rm -f "$state"; stop_record "等你審"; say_once "[$slug] 停住：等你審，看完跑 opsx approve $slug --sha <審的版本>"; exit 0; fi
 
 # 背景工作還在跑：agent 只能等通知，這一輪不算沒接站。babysit 站先判，在跑就不查 forge：兩件都做會超過 hook 的 10 秒
 bg_wait=""

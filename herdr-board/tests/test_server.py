@@ -315,6 +315,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(lines[1], "stop x")
         self.assertEqual(lines[2], "dispatch x --agent claude --model claude-opus-5-5 --mode autopilot --kind dev --repo %s" % r)
 
+    def test_approve(self):
+        r = str(self.repo)
+        self.req("/api/approve", {"slug": "x", "auto_merge": True, "repo": r}, token=self.token)
+        self.req("/api/approve", {"slug": "x", "auto_merge": False, "repo": r}, token=self.token)
+        self.assertEqual(self.log.read_text().strip().split("\n"), ["approve x --repo %s --auto-merge" % r, "approve x --repo %s --no-auto-merge" % r])
+        self.req("/api/approve", {"slug": "x", "auto_merge": False, "sha": "abc1234def", "repo": r}, token=self.token)
+        self.assertEqual(self.log.read_text().strip().split("\n")[-1], "approve x --repo %s --sha abc1234def --no-auto-merge" % r)
+        self.assertEqual(self.req("/api/approve", {"slug": "x", "auto_merge": False, "sha": "main", "repo": r}, token=self.token)[0], 400)
+        status, _, _ = self.req("/api/approve", {"slug": "x", "repo": r}, token=self.token)
+        self.assertEqual(status, 400)
+
     def test_new_without_and_with_repo(self):
         r = str(self.repo)
         status, _, body = self.req("/api/new", {"name": "x", "text": "試試看"}, token=self.token)

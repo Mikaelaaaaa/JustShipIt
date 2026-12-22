@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # opsx stack <主> <子> <sha>：在主 change 的 PR 分支上 先勾主殼 tasks.md 那一項（以反引號包的子 change 名對到）再 cherry-pick 子 change 的 commit，cherry-pick 失敗就把 tasks.md 寫回原樣。
-# 退出 0 疊好；2 拒絕（不在 PR 分支、依賴還沒疊、sha 或子 change 不對），歷史不動；
+# sha 已經在 PR 分支上、不在 <remote>/main：只勾那一項，不 cherry-pick。
+# 退出 0 疊好；2 拒絕（不在 PR 分支、依賴還沒疊、sha 或子 change 不對、sha 已在 <remote>/main），歷史不動；
 # 3 衝突：已 cherry-pick --abort，主殼 decisions.tsv 記一行，session 在 PR 分支上自己重做這個子 change。
 # 不在衝突標記上手解：subagent 的測試是在舊基底上綠的。驗收：specs/subchange-stack/spec.md。
 
@@ -23,11 +24,27 @@ opsx_stack() {
   [ -z "$missing" ] || die "stack: $sub 依賴的子 change 還沒疊回：${missing# }"
   task_line "$d/tasks.md" "$sub" '\[ \]' || die "stack: 主殼 tasks.md 沒有未勾的「\`$sub\`」那一項；項目要寫成「- [ ] <編號> \`$sub\`：…」，子名用反引號包住"
   git cat-file -e "$sha^{commit}" 2>/dev/null || die "stack: 沒有這個 commit：$sha"
-  [ -z "$(git status --porcelain)" ] || die "stack: $branch 有未 commit 的改動，先收乾淨再疊"
+
+  local base has_base="" on_branch=""
+  base="$(primary_remote "$top")/main"
+  if git show-ref --verify --quiet "refs/remotes/$base"; then has_base=1; fi
+  if [ -n "$has_base" ] && git merge-base --is-ancestor "$sha" "refs/remotes/$base"; then
+    die "stack: $sha 已經在 ${base}，不是 $sub 在這支 PR 的 commit"
+  fi
+  if git merge-base --is-ancestor "$sha" HEAD; then
+    [ -n "$has_base" ] || die "stack: $sha 已經在 $branch 上，但本機沒有 ${base}，分不出它是不是 main 的 commit；先 git fetch 再跑"
+    on_branch=1
+  fi
+  # 已在分支上的只勾、不動工作目錄；主殼全未勾時 commit 閘門不讓人先 commit，這裡再要求乾淨就互卡
+  [ -n "$on_branch" ] || [ -z "$(git status --porcelain)" ] || die "stack: $branch 有未 commit 的改動，先收乾淨再疊"
 
   # 先勾再 cherry-pick：git 端 commit 閘門在 cherry-pick 的 commit 當下要看到主殼已勾
   local ln; ln="$(grep -nE "^[[:space:]]*- \[ \] [0-9.]+ \`$sub\`" "$d/tasks.md" | head -n 1 | cut -d: -f1)"
   flip_task "$d/tasks.md" "$ln" ' ' x || die "stack: 勾 $d/tasks.md 失敗，檔案沒動（上面有原因）"
+  if [ -n "$on_branch" ]; then
+    say "stack: ${sub} 的 ${sha} 已經在 ${branch} 上，沒有 cherry-pick，主殼 tasks.md 已勾"
+    return 0
+  fi
 
   local out
   if ! out="$(git cherry-pick "$sha" 2>&1)"; then

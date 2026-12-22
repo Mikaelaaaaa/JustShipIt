@@ -1,7 +1,7 @@
 """opsx reap：關掉 opsx collect 列出的孤兒 pane。規則見 openspec/specs/opsx-reap/spec.md。
 
 孤兒的判定只在 collect 算一次（orphans[]）；這裡只決定「這一個現在能不能關」：
-agent 要 idle（放掉的、卡已結束而且不是 interactive 的，done 也關），而且 pane 上不能還有活著的卡（代管卡與兄弟卡、fan-out 的父子卡共用 pane）。
+agent 要 idle（放掉的、卡已結束的、session-done 的，done 也關；interactive 條目在卡已結束與 session-done 時由人關，見 verdict），而且 pane 上不能還有活著的卡（代管卡與兄弟卡、fan-out 的父子卡共用 pane）。
 用法：reap.py <state dir> <opsx 入口> [--root <dir>] [--pane <id>] [--dry]
 """
 import datetime
@@ -11,12 +11,26 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gateowed  # noqa: E402
 import jsonfile  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
 
-# collect 的孤兒原因裡表示卡已結束的：reap 在 agent done 時也關，派工名額不算它（coordinate.live_panes）
-CARD_FINISHED = ("archived", "card-missing", "split")
+# collect 的孤兒原因裡表示 pane 沒有事要做的（卡已結束，或在等使用者審）：reap 在 agent done 時也關，派工名額不算它（coordinate.live_panes）
+CARD_FINISHED = ("archived", "card-missing", "split", "waiting-approval")
+# interactive 條目在這些原因下是人自己的 session，idle、done 都由人關
+HUMAN_HELD = CARD_FINISHED + ("session-done",)
+# 這些原因下 agent done 等於做完了，跟 idle 一樣關
+DONE_IS_OVER = ("released",) + HUMAN_HELD
+
+
+def verdict(reason, mode, agent_status):
+    """孤兒（pane 上已沒有活卡）關不關：回傳 None 是關，否則是不關的原因。"""
+    if mode == "interactive" and reason in HUMAN_HELD:
+        return "agent 是 %s，由人關：條目是 interactive" % agent_status
+    if agent_status == "idle" or (agent_status == "done" and reason in DONE_IS_OVER):
+        return None
+    return "agent 是 %s，這輪不關" % agent_status
 
 
 class ReapError(Exception):
@@ -80,11 +94,13 @@ def collect(opsx, root):
 
 
 def protected_panes(cards, dispatch):
-    """還有活卡的 pane。活卡：沒歸檔、不是 split、dispatch.json 不是 stopped 也沒被 opsx release 放掉。代管卡（via）的活也算協調它的那個 pane。"""
-    live = {"%s/%s" % (c["repo"], c["slug"]) for c in cards if not c["archived"] and c["stage"] != "split"}
+    """還有活卡的 pane。活卡：沒歸檔、不是 split、不是等使用者審（互動模式的照算）、dispatch.json 不是 stopped 也沒被 opsx release 放掉。代管卡（via）的活也算協調它的那個 pane。"""
+    live = {"%s/%s" % (c["repo"], c["slug"]): c for c in cards if not c["archived"] and c["stage"] != "split"}
     panes = set()
     for key, e in dispatch.items():
         if key not in live or e.get("mode") == "stopped" or e.get("released_at"):
+            continue
+        if gateowed.waits_for_review(live[key], e):
             continue
         panes.add(str(e.get("pane")))
         if e.get("via"):
@@ -166,15 +182,14 @@ def main():
     protected = protected_panes(data["cards"], dispatch)
     try:
         for o in orphans:
-            done = o["agent_status"] == "done"
             if o["pane"] in protected:
                 r.skip(o, "pane %s 上還有活著的卡，不關" % o["pane"])
-            # interactive 是人自己的 session：停在 done 由人關。條目可能在 collect 之後被刪，交給 close 記「條目已換 pane」
-            elif done and o["reason"] in CARD_FINISHED and (dispatch.get("%s/%s" % (o["repo"], o["slug"])) or {}).get("mode") == "interactive":
-                r.skip(o, "pane %s 的 agent 是 done，條目是 interactive，由人關" % o["pane"])
-            # 放掉的 pane 是 propose 做完才放的、卡已結束的 agent 跑完 /archive 停在 done：done 也是做完了
-            elif o["agent_status"] != "idle" and not (done and o["reason"] in ("released",) + CARD_FINISHED):
-                r.skip(o, "pane %s 的 agent 是 %s，這輪不關" % (o["pane"], o["agent_status"]))
+                continue
+            # 條目可能在 collect 之後被刪，交給 close 記「條目已換 pane」
+            mode = (dispatch.get("%s/%s" % (o["repo"], o["slug"])) or {}).get("mode")
+            why = verdict(o["reason"], mode, o["agent_status"])
+            if why:
+                r.skip(o, "pane %s 的 %s" % (o["pane"], why))
             else:
                 r.close(o)
     except ReapError as e:

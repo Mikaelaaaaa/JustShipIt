@@ -7,7 +7,9 @@ export OPSX_FAKE_LOG="$FX/fake.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_TEST_GLAB_JSON="$FX/mr.json"
 
 R="$(mk_repo Acmecorp-AI)"; C="$R/openspec/changes/x"; mk_change "$R" x; mkdir -p "$OPSX_STATE_DIR"
-REPORT='# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n\n## 邏輯表\n%s\n'
+UNAPPROVED='# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/Acmecorp-AI/-/merge_requests/431\n\n## 邏輯表\n%s\n'
+# 使用者審過分支上的 commit，之後推的 abc1234def 判斷過沒變
+REPORT="${UNAPPROVED/431\\n/431\\n審過：$(git -C "$R" rev-parse HEAD) 2026-11-10T13:00:00+08:00\\n審後：abc1234def · 沒變\\n}"
 printf "$REPORT" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"; printf '# PR Review｜x\n\n### Review Findings\n\n沒有待改的項目\n' > "$C/logic-map.md"
 export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"p4","agent_status":"idle"}],"type":"agent_list"}}' > "$OPSX_TEST_HERDR_AGENTS"
@@ -30,7 +32,7 @@ out="$(opsx merge x 2>&1)"; [ $? -ne 0 ] || fail "互動模式要拒絕"; echo "
 printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"; : > "$OPSX_FAKE_LOG"
 assert_not_grep '^mr merge' "$OPSX_FAKE_LOG"   # 不自己合
 
-# --- 五條件全綠，但 agent 還在改或邏輯表舊：拒絕、什麼都不寫（specs/board-actions「核准合併前確認 agent 停手、邏輯表對應最新 head」） ---
+# --- 五條件全綠，但 agent 還在改、使用者沒審過或 task 沒做完：拒絕、什麼都不寫（specs/board-actions「少一項就拒絕核准」） ---
 refused() { # <訊息關鍵字> <說明> [訊息不該含的字]
   local out; out="$(opsx merge x 2>&1)" && fail "$2 要拒絕: $out"
   echo "$out" | grep -q "$1" || fail "$2 的訊息要含「$1」: $out"
@@ -49,8 +51,13 @@ printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"
 printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$C/gates.md"
 refused 'gate' "open gate"
 rm -f "$C/gates.md"
-printf "$REPORT" 'openspec/changes/x/logic-map.md · 9f8e7d6' > "$C/report.md"
-refused '邏輯表' "邏輯表 sha 舊"
+printf "$UNAPPROVED" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"
+refused '使用者還沒審過' "沒有審過那一行"
+printf "${REPORT/審後：abc1234def/審後：9f8e7d6abc}" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"
+refused '審過之後的改動還沒判斷' "審過之後又推了 commit"
+printf "$REPORT" 'openspec/changes/x/logic-map.md · abc1234' > "$C/report.md"; printf -- '- [ ] 1.1 x\n' > "$C/tasks.md"
+refused '還有沒勾的 task' "tasks.md 有沒勾的 task"
+printf -- '- [x] 1.1 x\n' > "$C/tasks.md"
 # specs/board-mergeable-map「opsx merge 拒絕路徑是別張卡的邏輯表行」；本卡路徑的核准由上面「全綠」那段蓋
 printf "$REPORT" 'openspec/changes/other/logic-map.md · abc1234' > "$C/report.md"
 refused '邏輯表' "邏輯表路徑是別張卡"
@@ -102,6 +109,25 @@ out="$(opsx merge x 2>&1)"; [ $? -ne 0 ] || fail "merge 要重抓，不吃快取
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(opsx merge x 2>&1)"; [ $? -ne 0 ] || fail "沒派出要拒絕"; echo "$out" | grep -q '沒派出' || fail "要說沒派出: $out"
+# --- pane 已經關掉：先重新起 pane，第一句就是合併這個版本；起不來不留核准（specs/post-review-babysit「沒有 pane 也能按合併」） ---
+printf '[repos]\n"Acmecorp-AI" = "acmecorp-ai"\n' > "$OPSX_STATE_DIR/workspaces.toml"; git checkout -q -b main 2>/dev/null || git checkout -q main
+cat > "$FX/fakebin/opsx" <<EOF
+#!/usr/bin/env bash
+case "\$1" in coordinate|collect) exec bash "$OPSX_ROOT/tests/fakes/opsx" "\$@" ;; esac
+exec bash "$OPSX_ROOT/bin/opsx" "\$@"
+EOF
+chmod +x "$FX/fakebin/opsx"; printf '{"repo_paths":{},"cards":[],"errors":[],"orphans":[]}\n' > "$FX/collect-empty.json"
+export OPSX_TEST_COLLECT_JSON="$FX/collect-empty.json" OPSX_DRIVE_MAX=0 OPSX_USER=mikaela
+CLOSED='{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p9","agent":"claude","kind":"dev","grants":[],"reaped_at":"2026-12-16T10:00:00+08:00"}}'
+printf '%s' "$CLOSED" > "$OPSX_STATE_DIR/dispatch.json"; rm -rf "$PD"; : > "$OPSX_FAKE_LOG"; cp "$C/decisions.tsv" "$FX/before.tsv"
+out="$(OPSX_TEST_START_FAIL=agent_target_not_found opsx merge x 2>&1)" && fail "pane 起不來要退出非零：$out"
+assert_eq "$(jq -r '."Acmecorp-AI/x" | has("merge_approved")' "$PD/authz.json")" false "起不來不留核准"
+assert_not_grep '核准合併' <(diff "$FX/before.tsv" "$C/decisions.tsv")
+printf '%s' "$CLOSED" > "$OPSX_STATE_DIR/dispatch.json"; : > "$OPSX_FAKE_LOG"
+out="$(opsx merge x 2>&1)"; assert_eq "$?" 0 "重新起 pane 再合併: $out"
+assert_grep '^agent start x ' "$OPSX_FAKE_LOG"
+assert_eq "$(grep '^agent prompt x ' "$OPSX_FAKE_LOG" | head -1)" "agent prompt x /opsx-workflow:babysit merge abc1234def" "第一句是合併這個版本"
+assert_eq "$(jq -r '."Acmecorp-AI/x".merge_approved' "$PD/authz.json")" abc1234def
 # --- 代管卡（auto-dispatch）：送給 herdr_name，prompt 帶 slug ---
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"claude","grants":[],"via":"p","herdr_name":"p"}}' > "$OPSX_STATE_DIR/dispatch.json"; : > "$OPSX_FAKE_LOG"
