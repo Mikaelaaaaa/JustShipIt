@@ -58,12 +58,16 @@ done
 # 放在 user 為主的二次方骨架前面，量法退回只算 user 時先由這條報錯
 # 驗收：openspec/changes/skeleton-ratio-cpu-gaps/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
 # 讀失敗就 die：停止條件只看 sys 時間，讀不到時會在 user 時間裡空轉不停
+# user 時間超過目標的 25% 也 die：平台把讀 /dev/zero 記成 user 時，只算 user 的量法也會判 slow，這條就分不出來了
 cat > "$FX/sys-quad-skeleton.pl" <<'EOF'
 my $in = do { local $/; <STDIN> };
 my $target = 0.6 * (length($in) / 16000) ** 2;
 open my $z, '<', '/dev/zero' or die "cannot open /dev/zero: $!\n";
 my $buf;
-while ((times)[1] < $target) { defined sysread($z, $buf, 1 << 20) or die "sysread /dev/zero: $!\n" }
+while ((times)[1] < $target) {
+    die "讀 /dev/zero 的時間記成 user，這支假骨架分不出只算 user 的量法\n" if (times)[0] > 0.25 * $target;
+    defined sysread($z, $buf, 1 << 20) or die "sysread /dev/zero: $!\n";
+}
 print $in;
 EOF
 got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sys-quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對 sys 二次方骨架沒跑完"
