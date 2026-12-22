@@ -185,7 +185,7 @@ assert_eq "$(grep -c '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || true)
 unset OPSX_TEST_COORD_SESSION
 
 # 協調者在忙或開著選單等使用者時，上一輪的鍵沒回執不判送不到（事件可能還排在 session 裡）
-for st in working blocked; do
+for st in working blocked unknown; do
   rm -f "$MEMO"; : > "$RCPT"; touch "$FX/chan-mode.noreceipt"
   run_todos g1
   round || fail "[$st] 第一輪 rc：$(cat "$FX/out")"
@@ -194,6 +194,14 @@ for st in working blocked; do
   unset OPSX_TEST_COORD_STATUS
   assert_eq "$(since)" "" "協調者 $st 不判送不到"
 done
+# herdr 回的協調者資料讀不懂：不知道它在不在處理，跟 working 一樣不判送不到（design D43）
+rm -f "$MEMO"; : > "$RCPT"; touch "$FX/chan-mode.noreceipt"
+run_todos g1
+round || fail "[讀不懂] 第一輪 rc：$(cat "$FX/out")"
+export OPSX_TEST_AGENT_GET_RAW='not json'
+round || fail "[讀不懂] 第二輪 rc：$(cat "$FX/out")"
+unset OPSX_TEST_AGENT_GET_RAW
+assert_eq "$(since)" "" "協調者狀態讀不懂不判送不到：$(cat "$LOG")"
 
 # 已記斷線時，探測或頻道收下都不算恢復，只認回執（反例）
 for st in idle blocked; do

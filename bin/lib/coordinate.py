@@ -824,7 +824,8 @@ class Round:
             awaiting = {token: at for token, at in awaiting.items() if at > max(heard)}
         transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
         down = "_unreachable" in self.memo
-        if awaiting and self.coordinator_status in ("working", "blocked"):
+        # 讀不懂（unknown）就是不知道它在不在處理，跟 working 一樣不判；判錯的代價是使用者關掉還在工作的 session（D43）
+        if awaiting and self.coordinator_status in ("working", "blocked", "unknown"):
             self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
         elif awaiting:
             self.channel_results.append(("unavailable", "前幾輪頻道收下的 %d 則事件 session 都沒有回執，最早送出的是 %s"
