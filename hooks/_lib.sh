@@ -79,7 +79,62 @@ card_kind() { st_card_kind "$1"; }
 status_tests() { st_status_tests "$1"; }
 tasks_open() { st_tasks_open "$1"; }
 tasks_done() { st_tasks_done "$1"; }
-card_stage() { stage_of "$(repo_top)" "$(card_slug)"; }
+session_wt() { git -C "$(hook_cwd)" rev-parse --show-toplevel 2>/dev/null || true; }
+card_stage() { stage_of "$(repo_top)" "$(card_slug)" "$(session_wt)"; }
+
+# 這次要 commit 的 index（pathspec commit 時 git 用 GIT_INDEX_FILE 指到另一份）跟測過的工作目錄同一棵樹回 0；不同印原因回 1
+commit_index_check() {
+  local cwd idx work files; cwd="$(hook_cwd)"
+  idx="$(git -C "$cwd" write-tree)" && work="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$cwd")" \
+    && files="$(git -C "$cwd" -c core.quotePath=false diff --name-only "$idx" "$work")" \
+    || { printf '%s' "opsx commit 閘門：比不出要 commit 的內容跟測過的工作目錄一不一樣，先擋下（上面是 git 的錯誤）。"; return 1; }
+  [ -n "$files" ] || return 0
+  printf '%s' "opsx commit 閘門：測試跑在工作目錄上，但這些檔的內容沒有進這次 commit，別的 checkout 跑起來可能是紅的：
+$(printf '%s\n' "$files" | sed 's/^/- /')
+屬於這次改動的先 git add（pathspec commit 要把它列進去）；不屬於的移出 worktree 或寫進 .git/info/exclude，重跑測試再 commit。"
+  return 1
+}
+
+# commit 閘門（PreToolUse 與 git 端）共用：要查的 task 的「測試：」「相關：」檔，都要有跑在這次要 commit 的內容上的綠紀錄。
+# 通過回 0 不印；不通過印擋下的原因回 1。which 是 checked（一般卡）或 all（子殼的 subagent 勾不到，每個 task 都查）。
+# 第五個參數 index 只有 git 端給：紀錄測的是工作目錄，commit 的是 index，兩邊不同就擋（PreToolUse 時 index 還不是這次要 commit 的）。
+commit_record_check() { # <top> <卡資料夾> <checked|all> <卡> [index]
+  local top="$1" d="$2" which="$3" slug="$4" with_index="${5:-}" tf_out tf_rc=0 v_out v_rc=0 wt f st why b r bad='' runs=''
+  local files=()
+  [ -n "${OPSX_PY:-}" ] || { printf '%s' "opsx commit 閘門：讀不到 python，沒辦法判定測試紀錄，先擋下。${OPSX_PY_ERR:-}"; return 1; }
+  tf_out="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" "$which" 2>&1)" || tf_rc=$?
+  if [ "$tf_rc" = 2 ]; then
+    printf '%s' "opsx commit 閘門：${d#"$top"/}/tasks.md 這些 task 的「測試：」「相關：」要改：
+${tf_out}
+只列測試檔的路徑，或沒有可驗收行為時寫「測試：無 · <原因>」。"
+    return 1
+  fi
+  [ "$tf_rc" = 0 ] || { printf '%s' "opsx commit 閘門：讀 ${d#"$top"/}/tasks.md 的測試檔失敗（退出 ${tf_rc}）：${tf_out}"; return 1; }
+  [ -n "$tf_out" ] || return 0
+  while IFS= read -r f; do files+=("$f"); done <<< "$tf_out"
+  v_out="$(bash "$OPSX_ROOT/bin/opsx" test-record verdict "$slug" --repo "$(hook_cwd)" "${files[@]}" 2>&1)" || v_rc=$?
+  if [ "$v_rc" = 0 ]; then
+    [ "$with_index" = index ] || return 0
+    commit_index_check
+    return
+  fi
+  wt="$(git -C "$(hook_cwd)" rev-parse --show-toplevel)"
+  while IFS=$'\t' read -r f st why; do
+    case "$st" in red|missing) ;; *) continue ;; esac
+    bad="${bad}- ${f}：${st}（${why}）"$'\n'
+    b="${f##*/}"
+    if [[ "$b" == *.test.sh ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh ${b%.test.sh}"
+    elif [[ "$f" == herdr-board/tests/test_*.py ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh ${b%.py}"
+    elif [[ "$b" == *.py ]]; then r="pytest $f"
+    else r="pnpm vitest run $f"; fi
+    runs="${runs}- ${r}"$'\n'
+  done <<< "$v_out"
+  [ -n "$bad" ] || { printf '%s' "opsx commit 閘門：判定測試紀錄失敗（退出 ${v_rc}）：${v_out}"; return 1; }
+  printf '%s' "opsx commit 閘門：${d#"$top"/}/tasks.md 的 task 列的測試，沒有跑在這次要 commit 的內容上的綠紀錄（passed≥1、skipped=0、failed=0）：
+${bad}在 worktree 根單獨跑下面的指令（不接管線、不先 cd，hook 才記得到），全綠再 commit：
+${runs}有勾 task 的改動不能用 [no-change]。"
+  return 1
+}
 
 deny() { # PreToolUse deny
   jq -n --arg reason "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$reason}}'

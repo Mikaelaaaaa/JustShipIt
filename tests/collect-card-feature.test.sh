@@ -28,7 +28,7 @@ base() { # <dir> <slug>：只有 inbox 的卡（stage explore）
 STEPS='## 步驟\n\n- 1 讀卡：done\n- 2 how：已知\n- 3 影響範圍：已知\n- 4 why：skip：x\n- 5 prototype：skip：x\n- 6 查資料：skip：x\n- 7 對照 code：skip：x\n- 8 待決：待決\n- 9 unslop：done\n'
 grill_card() { base "$CH/$1" "$1"; printf '## 已知\n\n- x\n\n## 待決\n\n- 選 a 還是 b\n\n## 不做\n\n- x\n\n%b' "$STEPS" > "$CH/$1/explore.md"; }
 apply_card() { base "$CH/$1" "$1"; printf '## 1\n\n- [ ] 1.1 a\n' > "$CH/$1/tasks.md"; }
-review_card() { base "$CH/$1" "$1"; printf '## 1\n\n- [x] 1.1 a\n' > "$CH/$1/tasks.md"; printf '{"phase":"apply","step":1,"total":1,"label":"x","tests":"green"}' > "$CH/$1/status.json"; }
+review_card() { base "$CH/$1" "$1"; printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$CH/$1/tasks.md"; printf '{"phase":"apply","step":1,"total":1,"label":"x","tests":"green"}' > "$CH/$1/status.json"; }
 archived_card() { base "$CH/archive/2026-11-01-$1" "$1"; }
 
 archived_card pa

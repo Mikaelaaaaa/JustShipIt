@@ -20,10 +20,16 @@ rule_tests_runsh() {
 
 rule_tests() { # <repo 根>
   if [ -f "$1/tests/run.sh" ]; then rule_tests_runsh; else rule_tests_repo; fi
+  rule_tests_record
 }
 
 rule_tests_both() {
   printf '%s' "worktree 根有 \`tests/run.sh\` 時：$(rule_tests_runsh) · 沒有時：$(rule_tests_repo)"
+  rule_tests_record
+}
+
+rule_tests_record() {
+  printf '%s' ' · tasks.md 列的測試與相關測試要有 hook 寫的測試紀錄才能 commit：前景跑、指令後不接 pipe 或重導（背景跑或 | tail 沒有紀錄），skip 或 0 個案例不算綠；這裡跑不了的開 needs: run gate，答案要貼完整輸出；只有全套交給 CI'
 }
 
 # TEST_DATABASE_URL 例外對應 bin/lib/launch.sh 允許清單裡帶前綴的兩個形狀，清單改了這句跟著改

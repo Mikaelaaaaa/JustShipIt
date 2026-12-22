@@ -43,12 +43,16 @@ if conflict="$(card_conflict)"; then
 fi
 d="$(card_dir)"
 [ -n "$d" ] || block "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"
-case "$(card_slug)" in
+slug="$(card_slug)"
+case "$slug" in
   *--*)
-    [ -f "$d/tasks.md" ] || block "opsx commit 閘門：${d#"$top"/} 沒有 tasks.md。先 /opsx-workflow:propose 寫出子殼的 tasks.md 再 commit；不屬於 task 的改動加 [no-change]。" ;;
+    [ -f "$d/tasks.md" ] || block "opsx commit 閘門：${d#"$top"/} 沒有 tasks.md。先 /opsx-workflow:propose 寫出子殼的 tasks.md 再 commit；不屬於 task 的改動加 [no-change]。"
+    which_tasks=all ;;
   *)
     if [ "$(tasks_done "$d")" -eq 0 ]; then
       block "opsx commit 閘門：${d#"$top"/} 的 tasks.md 還沒有任何勾（$( [ -f "$d/tasks.md" ] && echo '有 tasks.md 但全未勾' || echo '沒有 tasks.md' )）。先 /opsx-workflow:apply 做完一個 task 並勾起來再 commit；不屬於 task 的改動加 [no-change]。"
-    fi ;;
+    fi
+    which_tasks=checked ;;
 esac
+msg="$(commit_record_check "$top" "$d" "$which_tasks" "$slug" index)" || block "$msg"
 exit 0

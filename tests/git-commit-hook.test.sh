@@ -7,7 +7,7 @@ install_hook() { git -C "$1" config hook.opsx.event prepare-commit-msg; git -C "
 
 R="$(mk_repo gitgateR)"; mk_change "$R" card
 printf 'prs:\n  - name: card\n    status: in-progress\n' > "$R/openspec/workplan.yaml"
-printf 'openspec/\n' >> "$R/.git/info/exclude"
+printf 'openspec/\n.claude/\n' >> "$R/.git/info/exclude"   # dispatch 的 worktree 開在 .claude/worktrees/ 底下
 C="$R/openspec/changes/card"
 printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
 install_hook "$R"
@@ -100,12 +100,15 @@ git -C "$R" checkout -q -b feat/nocard/u
 blocked "$R" 'git commit -m x'
 grep -q 'feat/nocard/u' "$FX/err" || fail "stderr 要含 branch 名: $(cat "$FX/err")"
 
-# --- 子殼有 tasks.md 就放行 ---
-mkdir -p "$C/subs/sub"; printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/subs/sub/tasks.md"
+# --- 子殼：每個 task 的測試檔都要有綠紀錄才放行（跟 PreToolUse 閘門同一段判定） ---
+mkdir -p "$C/subs/sub"; printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/s.test.sh\n' > "$C/subs/sub/tasks.md"
 git -C "$R" checkout -q -b feat/card--sub/mikaela
-stage "$R"; h="$(head_of "$R")"
+blocked "$R" 'git commit -m x'
+grep -q 'tests/s.test.sh' "$FX/err" || fail "子殼沒紀錄要列出檔: $(cat "$FX/err")"
+git -C "$R" add -A; stage "$R"; h="$(head_of "$R")"   # 前面的案例留下沒追蹤的檔，不進 commit 就跟測過的內容不同
+green_records "$R" card--sub
 ( cd "$R" && env -u CLAUDECODE OPSX_CARD=m git commit -q -m x ) 2>"$FX/err"
-[ "$(head_of "$R")" != "$h" ] || fail "子殼有 tasks.md 要放行: $(cat "$FX/err")"
+[ "$(head_of "$R")" != "$h" ] || fail "子殼有綠紀錄要放行: $(cat "$FX/err")"
 rm "$C/subs/sub/tasks.md"
 blocked "$R" 'git commit -m x'
 grep -q 'tasks.md' "$FX/err" || fail "子殼沒有 tasks.md 要說原因: $(cat "$FX/err")"
@@ -171,16 +174,49 @@ assert_eq "$(head_of "$W")" "$h" "linked worktree 主殼未勾要擋下: $(cat "
 grep -q 'opsx commit 閘門' "$FX/err" || fail "linked worktree 擋下要印閘門訊息: $(cat "$FX/err")"
 
 # --- 主殼有勾就放行，量一次耗時 ---
-printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture，測試紀錄的判定在下面另測\n' > "$C/tasks.md"
 agent "$W" 'git commit -q -m x'
 [ "$(head_of "$W")" != "$h" ] || fail "linked worktree 主殼有勾要放行: $(cat "$FX/err")"
-stage "$R"; h="$(head_of "$R")"
+# 已勾 task 沒有「測試：」行：擋，要它補檔名或寫「測試：無 · <原因>」
+printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+blocked "$R" 'git commit -m x'
+grep -q '測試：無' "$FX/err" || fail "沒有測試行要說怎麼補: $(cat "$FX/err")"
+# 已勾 task 列的測試檔沒有紀錄：擋並列出檔；補上綠紀錄就放行
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"
+blocked "$R" 'git commit -m x'
+grep -q 'tests/a.test.sh' "$FX/err" || fail "沒紀錄要列出檔: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"; green_records "$R" card
 t0="$EPOCHREALTIME"; agent "$R" 'git commit -q -m x'; t1="$EPOCHREALTIME"
-[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾要放行: $(cat "$FX/err")"
-stage "$R"; h="$(head_of "$R")"
+[ "$(head_of "$R")" != "$h" ] || fail "主殼有勾、有綠紀錄要放行: $(cat "$FX/err")"
+stage "$R"; h="$(head_of "$R")"; green_records "$R" card
 agent "$N" "time -p cd $R && git commit -q -m x"
 [ "$(head_of "$R")" != "$h" ] || fail "主殼有勾時 time -p cd 要放行: $(cat "$FX/err")"
 echo "agent commit 耗時 $(( (${t1/./} - ${t0/./}) / 1000 )) ms" >&2
+
+# --- 測試跑在工作目錄，commit 的是 index：兩邊不同就擋並列出檔，別的 checkout 才不會是紅的 ---
+diverged() { # <說明> <指令> <要列出的檔>：紀錄是綠的，只差沒進 commit 的檔
+  local h; h="$(head_of "$R")"; green_records "$R" card
+  agent "$R" "$2"
+  assert_eq "$(head_of "$R")" "$h" "${1}要擋: $(cat "$FX/err")"
+  grep -q "^- $3\$" "$FX/err" || fail "${1}要列出 ${3}: $(cat "$FX/err")"
+}
+stage "$R"; echo fixture > "$R/新 fixture.txt"
+diverged "忘了 add 的新檔" 'git commit -q -m x' '新 fixture.txt'
+git -C "$R" add "新 fixture.txt"; echo more > "$R/新 fixture.txt"
+diverged "add 之後又改的檔" 'git commit -q -m x' '新 fixture.txt'
+diverged "pathspec 漏列的檔" 'git commit -q -m x -- f.txt' '新 fixture.txt'
+git -C "$R" add "新 fixture.txt"; h="$(head_of "$R")"; green_records "$R" card
+agent "$R" 'git commit -q -m x'
+[ "$(head_of "$R")" != "$h" ] || fail "全部進 commit 就放行: $(cat "$FX/err")"
+n=$((n + 1)); echo "$n" > "$R/f.txt"; h="$(head_of "$R")"; green_records "$R" card
+agent "$R" 'git commit -q -m x -- f.txt'
+[ "$(head_of "$R")" != "$h" ] || fail "pathspec 列全了就放行: $(cat "$FX/err")"
+# 沒有測試要查的卡不比：沒有紀錄，也就沒有「測過的內容」
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · 純文件\n' > "$C/tasks.md"
+stage "$R"; echo other > "$R/other.txt"; h="$(head_of "$R")"
+agent "$R" 'git commit -q -m x'
+[ "$(head_of "$R")" != "$h" ] || fail "測試：無 的卡不比 index: $(cat "$FX/err")"
+rm "$R/other.txt"
 
 # --- 讀不到主 checkout 就擋 ---
 REAL_GIT="$(command -v git)"
@@ -209,7 +245,7 @@ grep -q '分支推出 cb，pane 的卡是 ca' "$FX/err" || fail "stderr 要寫�
 # --- 子 change 分支在主卡的 worktree 裡不算錯卡 ---
 for c in mm mm2 other; do
   mkdir -p "$R/openspec/changes/$c/subs/s1"
-  printf '## 1. x\n\n- [x] 1.1 a\n' | tee "$R/openspec/changes/$c/tasks.md" > "$R/openspec/changes/$c/subs/s1/tasks.md"
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' | tee "$R/openspec/changes/$c/tasks.md" > "$R/openspec/changes/$c/subs/s1/tasks.md"
 done
 WM="$R/.claude/worktrees/mm"; git -C "$R" worktree add -q -b feat/mm/wt "$WM"
 for row in mm--s1:0 other:1 mm2--s1:1 other--s1:1; do
