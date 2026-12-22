@@ -1,0 +1,8 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.15, pytest-9.0.3, pluggy-1.6.0
+rootdir: /Users/dev/code/demo
+collected 3 items / 1 skipped
+
+tests/test_a.py ...                                                      [100%]
+
+========================= 3 passed, 1 skipped in 0.02s =========================

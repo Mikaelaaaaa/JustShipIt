@@ -171,6 +171,7 @@ while IFS='|' read -r field file; do
   has "$out" "$file" || fail "要點名 ${file}：$(reason "$out")"
   has "$out" "測試：無（e2e，CI 跑）" || fail "要教改寫成 測試：無（e2e，CI 跑）：$(reason "$out")"
   has "$out" "vitest" || fail "要教改列 vitest 測試：$(reason "$out")"
+  has "$out" "拿掉" || fail "要先教拿掉這個路徑，不是整行改成無：$(reason "$out")"
   ! has "$out" "${file}：missing" || fail "不該把 $file 當成缺紀錄的測試：$(reason "$out")"
 done <<'EOF'
 測試|e2e/office/project-s4-create.spec.ts
@@ -178,6 +179,13 @@ done <<'EOF'
 相關|e2e/login.spec.tsx
 測試|apps/web/e2e/kb/search.spec.ts
 EOF
+# 同一行還有真的測試檔：訊息只能叫人拿掉 e2e 路徑，「無」只給這一行沒有別的測試檔時
+reset; rec demo-card PASS a
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/a.test.sh、e2e/x.spec.ts\n' > "$C/tasks.md"
+out="$(cg "git commit -m 'feat: a'")"
+assert_eq "$(decision "$out")" deny "混合列的 e2e 檔要擋"
+has "$out" "拿掉 e2e/x.spec.ts" || fail "混合列要叫人拿掉 e2e/x.spec.ts：$(reason "$out")"
+has "$out" "沒有別的測試檔" || fail "「無」只給這一行沒有別的測試檔時：$(reason "$out")"
 
 # ---------- 有解析器的測試檔照收 ----------
 vitest_out=$' RUN  v2.1.8 /x\n\n ✓ packages/db/src/kb.test.ts (2 tests) 3ms\n ✓ apps/web/lib/format.spec.ts (1 test) 1ms\n\n      Tests  3 passed (3)\n'

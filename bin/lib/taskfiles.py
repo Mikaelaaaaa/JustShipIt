@@ -71,7 +71,7 @@ def collect(lines: list, mode: str) -> tuple:
         found, others, mixed, unparsed = tokens(body)
         for path in unparsed:
             bad.append("%s\t「%s：」的 %s 沒有測試紀錄的解析器（只認 vitest、tests/run.sh、pytest），永遠記不到；"
-                       "改寫成「測試：無（e2e，CI 跑）」或改列 vitest 測試" % (task, kind, path))
+                       "拿掉 %s，這一行沒有別的測試檔時寫「測試：無（e2e，CI 跑）」，或改列 vitest 測試" % (task, kind, path, path))
         for text in mixed:
             bad.append("%s\t「%s：」的「%s」夾了說明，測試檔要寫成單獨的路徑，說明放進全形括號" % (task, kind, text))
         for path in others:

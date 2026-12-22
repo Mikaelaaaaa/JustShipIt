@@ -68,6 +68,9 @@ python3 -m pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/tes
 opsx vitest-queue 'pnpm vitest run a.test.ts'|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 pnpm vitest run a.test.ts|vitest-fail.txt|PostToolUseFailure|2 0 1|a.test.ts|2 0 1
 bash tests/run.sh nomatch|runsh-none.txt|PostToolUse|0 0 0|-|-
+pytest tests/test_a.py tests/test_b.py|pytest-wrapped.txt|PostToolUse|12 0 0|tests/test_a.py|10 0 0
+pytest tests|pytest-modskip.txt|PostToolUse|3 1 0|tests/test_a.py|3 0 0
+pytest tests|pytest-rerun.txt|PostToolUse|3 0 0|tests/test_b.py|1 0 0
 EOF
 # vitest-queue 改寫時用 printf %q（反斜線跳脫空白），一樣認得
 n="$(lines "$J")"
@@ -114,6 +117,19 @@ done <<'EOF'
 hook|pytest -q
 answer|
 EOF
+# 只有 pytest 的 :: 是挑案例跑；vitest 的 -t 裡出現 :: 不算，沒有每檔結果一樣不寫
+printf '\n      Tests  3 passed (3)\n' > "$FX/vitest-dot.txt"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "pnpm vitest run --reporter=dot -t 'Foo::bar'" < "$FX/vitest-dot.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "vitest 帶 :: 沒有每檔結果要退出 3"
+assert_grep '輸出沒有每檔結果' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "vitest 帶 :: 沒有每檔結果不寫"
+
+# ---------- 失敗的執行對不上也要寫紅：不能讓同內容較舊的綠紀錄繼續算數 ----------
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" green "前提：a.test.ts 綠"
+hook "$R" PostToolUseFailure 'pnpm vitest run a.test.ts' "$F/vitest-fake-file.txt" >/dev/null || fail "hook 報錯"
+rc=0; out="$(verdict demo-card --repo "$R" a.test.ts)" || rc=$?
+assert_eq "$(printf '%s' "$out" | cut -f2)" red "失敗且對不上的執行要蓋掉較舊的綠：$out"
 
 # ---------- 背景跑（hook 當下 stdout 是空的）與逾時轉背景（只有 START）都不能變成綠 ----------
 # 實測 hook-probe 12-10：run_in_background 的 PostToolUse stdout 長度 0；逾時轉背景的 stdout 只有「START hooks」

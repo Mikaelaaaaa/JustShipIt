@@ -51,13 +51,18 @@ RUNSH_WORDS = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}
 RUNSH_PY_DIR = "herdr-board/tests"
 
 PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
-PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExX]+)\s*(?:\[\s*\d+%\])?$")
+PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXR]+)\s*(?:\[\s*\d+%\])?$")
+PYTEST_CONT = re.compile(r"^([.sFExXR]+)\s*(?:\[\s*\d+%\])?$")
+# import 時就整個模組 skip 的檔只在 collected 行留下數字，沒有進度字元
+PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
+PYTEST_MODULE_SKIPPED = re.compile(r"(\d+) skipped")
 # xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
                 "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped"}
 PYTEST_IGNORED = {"warning", "warnings", "rerun", "reruns"}
 PYTEST_DESELECTED = re.compile(r"(\d+) deselected")
-PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped"}
+# R 是 pytest-rerunfailures 重跑前的記號，最後的結果字元跟在後面，R 本身不算案例
+PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped", "R": None}
 
 
 def zero() -> dict:
@@ -174,7 +179,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             return None
         c["passed"] = int(m.group(2)) - c["skipped"] - c["failed"]
         add_counts(files, rel(m.group(1), cwd, wt), c)
-    return files, totals, 0
+    return files, totals, 0, 0
 
 
 def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
@@ -191,7 +196,7 @@ def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             add_counts(files, m.group(2), {**zero(), RUNSH_WORDS[m.group(1)]: 1})
     if totals is None:
         return None
-    return files, totals, 0
+    return files, totals, 0, 0
 
 
 def picks_cases(args: list) -> bool:
@@ -213,24 +218,38 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         return None
     files = {}
     if picks_cases(args):
-        return files, totals, 0
-    # 檔名一行太長時 pytest 會換行、重印檔名，所以同一個檔可能出現好幾行，加總
+        return files, totals, 0, 0
+    # 一個檔的進度字元太多時 pytest 會換行，接續行只有進度字元、沒有檔名，算給緊接在上面的檔；
+    # 同一個檔也可能在好幾行帶著檔名出現，加總
+    current, module_skipped = None, 0
     for line in output.splitlines():
+        m = PYTEST_COLLECTED.match(line)
+        if m is not None:
+            s = PYTEST_MODULE_SKIPPED.search(m.group(1))
+            module_skipped = int(s.group(1)) if s else 0
         m = PYTEST_FILE.match(line)
-        if m is None:
-            continue
+        if m is not None:
+            current, chars = rel(m.group(1), cwd, wt), m.group(2)
+        else:
+            m = PYTEST_CONT.match(line)
+            if m is None or current is None:
+                # -q 的進度行前面沒有檔行，不屬於任何檔
+                current = None
+                continue
+            chars = m.group(1)
         c = zero()
-        for ch in m.group(2):
-            c[PYTEST_CHARS[ch]] += 1
-        add_counts(files, rel(m.group(1), cwd, wt), c)
+        for ch in chars:
+            if PYTEST_CHARS[ch] is not None:
+                c[PYTEST_CHARS[ch]] += 1
+        add_counts(files, current, c)
     if files:
         m = PYTEST_DESELECTED.search(body)
-        return files, totals, int(m.group(1)) if m else 0
+        return files, totals, int(m.group(1)) if m else 0, module_skipped
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
-    return files, totals, 0
+    return files, totals, 0, 0
 
 
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
@@ -334,8 +353,8 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
     if source == "answer" and not cmd:
-        # 人貼回的輸出沒有指令：照總結行認格式，先認到的算
-        args = []
+        # 人貼回的輸出沒有指令：照總結行認格式，先認到的算；不知道是不是 pytest，:: 不能當成挑案例跑
+        picked = False
         wt = worktree_top(cwd)
         parsed = next((p for p in (PARSERS[k](output, [], cwd, wt) for k in ("vitest", "runsh", "pytest")) if p is not None), None)
         if parsed is None:
@@ -349,24 +368,28 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
                 return NOT_RECOGNISED
             print("opsx test-record: 不是測試指令，不寫紀錄：%s" % cmd, file=sys.stderr)
             return NOT_RECOGNISED
-        args = kind[1]
+        picked = kind[0] == "pytest" and picks_cases(kind[1])
         wt = worktree_top(cwd)
-        parsed = PARSERS[kind[0]](output, args, cwd, wt)
+        parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
-    files, totals, unattributed = parsed
+    # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
+    files, totals, unattributed, unlisted = parsed
     # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑的 pytest 本來就只記總數
-    if not files and sum(totals.values()) > 0 and not picks_cases(args):
+    if not files and sum(totals.values()) > 0 and not picked:
         print("opsx test-record: 輸出沒有每檔結果，去掉 -q 或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
         return NOT_RECOGNISED
     if files:
         summed = {k: sum(c[k] for c in files.values()) for k in totals}
-        summed["skipped"] += unattributed
-        if summed != totals:
+        summed["skipped"] += unattributed + unlisted
+        # 失敗的執行對不上也照寫：run_failed 讓列到的檔都算紅，蓋掉同內容較舊的綠紀錄
+        if summed != totals and outcome != "failed" and totals["failed"] == 0:
             print("opsx test-record: 每檔加總 %d 個案例，總數 %d 個，對不上（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
                   % (sum(summed.values()), sum(totals.values()), cmd), file=sys.stderr)
             return NOT_RECOGNISED
+        if summed != totals:
+            outcome = "failed"
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
     for c in files.values():
         c["skipped"] += unattributed
