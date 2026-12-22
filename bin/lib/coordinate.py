@@ -918,7 +918,7 @@ class Round:
         try:
             oneshot.mark_user(gate_dir, gate_id)
         except (OSError, UnicodeDecodeError, StopIteration) as e:
-            self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, e or "gates.md 沒有這題"))
+            self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, str(e) or "gates.md 沒有這題"))
         self.notify(c, "gate", gate_id, "gate %s 組不出一次性的 prompt，轉給你" % gate_id,
                     "%s；看板上答這題" % one_line(str(err))[:200])
 
