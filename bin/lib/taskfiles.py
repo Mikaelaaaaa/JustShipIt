@@ -19,6 +19,8 @@ TEST_NAME = re.compile(r"\.test\.|\.spec\.|^test_.*\.py$|_test\.")
 SPACE = re.compile(r"\s")
 # 「無」後面除了標點與空白還有字，才算寫了原因
 REASON = re.compile(r"\w")
+# 「測試：無」只認「無」後面是行尾、空白或標點；「無法…」「無需…」是一般測試行，不能拿來跳過檢查（design D39）
+NO_TEST = re.compile(r"^無(?:$|[\s·・。，、；;:：,（(])")
 NO_FILE = 2
 
 
@@ -58,7 +60,7 @@ def collect(lines: list, mode: str) -> tuple:
             continue
         kind, body = m.group(1), m.group(2).strip()
         has_test = has_test or kind == "測試"
-        if kind == "測試" and body.startswith("無"):
+        if kind == "測試" and NO_TEST.match(body):
             if not REASON.search(body[1:]):
                 bad.append("%s\t「測試：無」沒寫原因" % task)
             continue

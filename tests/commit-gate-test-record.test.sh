@@ -181,6 +181,12 @@ for body in '無 · 純文件' '無（純文件）' '無，純文件'; do
   printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$body" > "$C/tasks.md"
   out="$(cg "git commit -m 'docs: a'")"; assert_eq "$(decision "$out")" allow "有原因要放行：「${body}」$(reason "$out")"
 done
+# 「無」後面直接接字（無法、無需）不是「測試：無」，照一般測試行查（design D39）
+for body in '無法在本機跑 tests/never.test.sh' '無需測試'; do
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$body" > "$C/tasks.md"
+  out="$(cg "git commit -m 'docs: a'")"
+  assert_eq "$(decision "$out")" deny "「無」接字不算不用測試：「${body}」$(reason "$out")"
+done
 
 # ---------- 沒有勾的卡照舊擋 ----------
 printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"

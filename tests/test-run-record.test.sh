@@ -77,7 +77,8 @@ assert_eq "$(lines "$J")" "$((n + 1))" "printf %q 形式的 vitest-queue 也要�
 # ---------- 認不出的輸出不寫紀錄 ----------
 n="$(lines "$J")"
 out="$(hook "$R" PostToolUseFailure 'pnpm vitest run a.test.ts' "$F/vitest-none.txt")" || fail "認不出的輸出 hook 不能報錯"
-assert_eq "$out" "" "認不出的輸出 hook 不輸出"
+# 測試指令認得、輸出認不得：當下告訴 agent 沒記到（design D38）
+printf '%s' "$out" | grep -q '這次沒記到，要前景單獨跑' || fail "認不出的輸出要提醒沒記到：$out"
 assert_eq "$(lines "$J")" "$n" "認不出的輸出不寫紀錄"
 rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$F/vitest-none.txt" 2>"$FX/err" || rc=$?
 assert_eq "$rc" 3 "add 認不出輸出退出 3"
@@ -87,7 +88,8 @@ assert_eq "$(lines "$J")" "$n" "add 認不出也不寫"
 # ---------- 背景跑（hook 當下 stdout 是空的）與逾時轉背景（只有 START）都不能變成綠 ----------
 # 實測 hook-probe 12-10：run_in_background 的 PostToolUse stdout 長度 0；逾時轉背景的 stdout 只有「START hooks」
 printf '' > "$FX/empty.txt"
-hook "$R" PostToolUse 'bash tests/run.sh stage' "$FX/empty.txt" >/dev/null || fail "背景跑 hook 不能報錯"
+out="$(hook "$R" PostToolUse 'bash tests/run.sh stage' "$FX/empty.txt")" || fail "背景跑 hook 不能報錯"
+printf '%s' "$out" | grep -q '這次沒記到，要前景單獨跑' || fail "背景跑要提醒沒記到：$out"
 hook "$R" PostToolUse 'pnpm vitest run bg.test.ts' "$FX/empty.txt" >/dev/null || fail "背景跑 vitest hook 不能報錯"
 hook "$R" PostToolUse 'bash tests/run.sh hooks' "$F/runsh-timeout.txt" >/dev/null || fail "逾時轉背景 hook 不能報錯"
 assert_eq "$(verdict demo-card --repo "$R" tests/stage.test.sh bg.test.ts | cut -f2 | sort -u | tr '\n' ' ')" "missing " "背景跑沒有紀錄"
