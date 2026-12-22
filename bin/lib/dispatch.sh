@@ -85,6 +85,14 @@ if clash:
     sys.exit("dispatch: herdr agent 名字就是 slug，而 %s 還在跑、用的 herdr 名也是 %s，herdr agent prompt 會送錯 agent。先 opsx stop 那張，或把這張卡改名" % ("、".join(clash), slug))
 PY
 
+  # codex autopilot 沒人按 hook 的信任提示：opsx hook 沒被 codex 信任（或 plugin 內容改版後失效）就等於沒有閘門，不派。
+  # interactive 有人在 pane 上，看得到提示，不檢查
+  if [ "$agent" = codex ] && [ "$mode" = autopilot ]; then
+    local why
+    why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" \
+      || die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive"
+  fi
+
   if [ -n "$feature" ]; then
     plan="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" feature "$top" "$feature")" || exit 2
     # 這個 session 的成員條目（via @<feature>）是 stopped 就是人停的：不寫它的條目、不給它第一句。feature_plan 只管 workplan 上能不能開工

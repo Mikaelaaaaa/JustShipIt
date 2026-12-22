@@ -2,7 +2,7 @@
 # opsx dispatch / stop：用假 herdr 驗呼叫順序和寫下的檔。要求檔 §3.6「派」、§3.1。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 FAKES="$OPSX_ROOT/tests/fakes"; mkdir -p "$FX/fakebin"
-for f in herdr glab; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
+for f in herdr glab codex; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' "$FAKES" "$f" > "$FX/fakebin/$f"; chmod +x "$FX/fakebin/$f"; done
 # glab 的每次呼叫另外記在不會被清空的檔（OPSX_FAKE_LOG 中途會被清掉），結尾檢查沒有人查真的 GitLab project
 : > "$FX/glab-all.log"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/glab-all.log"\nexec bash "%s/glab" "$@"\n' "$FX" "$FAKES" > "$FX/fakebin/glab"
@@ -193,6 +193,85 @@ opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before redispatch"
 out="$(opsx dispatch retry-backoff --agent codex --mode interactive 2>&1)" || fail "redispatch: $out"
 assert_grep '^agent start retry-backoff --kind codex --pane w1:pE -- -a on-request -s workspace-write --add-dir '"$R"'/openspec --add-dir '"$OPSX_STATE_DIR"' -c shell_environment_policy.set.OPSX_CARD="retry-backoff"$' "$OPSX_FAKE_LOG"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert d["agent"]=="codex" and d["model"]=="gpt-5" and d["mode"]=="interactive",d' "$OPSX_STATE_DIR/dispatch.json" || fail "redispatch must rewrite the entry"
+# 上面的 interactive 派成功時，假 codex 回的是空清單（沒裝 opsx plugin）：interactive 不檢查 hook 信任
+
+# --- codex autopilot：opsx hook 要已信任（codex app-server hooks/list 的 trustStatus），否則不開 worktree、不碰 herdr ---
+mkdir -p "$R/openspec/changes/codex-card"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/codex-card/.openspec.yaml"
+CODEX_PLUGIN_COPY="$FX/codex-plugin"
+mkdir "$CODEX_PLUGIN_COPY"
+cp -R "$OPSX_ROOT/hooks" "$CODEX_PLUGIN_COPY/hooks"
+cp -R "$OPSX_ROOT/bin" "$CODEX_PLUGIN_COPY/bin"
+cp -R "$OPSX_ROOT/skills" "$CODEX_PLUGIN_COPY/skills"
+codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled>：寫一份 hooks/list 的 data，另帶一個別的 plugin 的未信任 hook（不該影響判斷）
+  printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$1" "$2" "$CODEX_PLUGIN_COPY/hooks/hooks.json" > "$FX/codex-hooks.json"
+}
+export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
+refused() { # <label>：拒派要非 0、說要重新信任，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json
+  : > "$OPSX_FAKE_LOG"
+  out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)"; [ $? -ne 0 ] || fail "$1: 要拒派"
+  echo "$out" | grep -q '信任' || fail "$1: 訊息要說去 codex 信任 opsx hook: $out"
+  assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "$1: 拒派不碰 herdr"
+  [ ! -d "$R/.claude/worktrees/codex-card" ] || fail "$1: 拒派不開 worktree"
+  python3 -I -c 'import json,sys;assert "Acmecorp-CS/codex-card" not in json.load(open(sys.argv[1]))' "$OPSX_STATE_DIR/dispatch.json" || fail "$1: 拒派不寫 dispatch.json"
+}
+codex_hooks untrusted true; refused "沒信任"
+codex_hooks modified true; refused "hook 改版後信任失效"
+codex_hooks trusted false; refused "opsx hook 被停用"
+printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin"
+# 問不到 codex（PATH 上沒有）不能當成已信任
+out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R")"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
+# codex 一啟動就結束（舊版沒有 app-server），或 PATH 上的 codex 沒有執行權限：回 2 並印原因，不 traceback
+out="$(OPSX_TEST_CODEX_EXIT=1 python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 提前結束要回 2: $out"
+[[ -n "$out" && "$out" != *Traceback* ]] || fail "codex 提前結束要印原因、不 traceback: $out"
+mkdir -p "$FX/noexec-bin"; printf '#!/bin/sh\n' > "$FX/noexec-bin/codex"; chmod 644 "$FX/noexec-bin/codex"
+out="$(PATH="$FX/noexec-bin:/usr/bin:/bin" python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 不可執行要回 2: $out"
+[[ -n "$out" && "$out" != *Traceback* ]] || fail "codex 不可執行要印原因、不 traceback: $out"
+codex_hooks trusted true
+printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/hooks/opsx-grant-gate.sh"
+refused "信任的 hook 腳本過期"
+[[ "$out" == *'codex plugin add'* ]] || fail "過期副本要提示重裝: $out"
+cp "$OPSX_ROOT/hooks/opsx-grant-gate.sh" "$CODEX_PLUGIN_COPY/hooks/"
+printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/bin/opsx"
+refused "信任的 bin 腳本過期"
+cp "$OPSX_ROOT/bin/opsx" "$CODEX_PLUGIN_COPY/bin/"
+# design D7：codex worker 照副本的 skills/ 做卡，skill 舊了也要拒派
+printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
+refused "副本的 skill 過期"
+[[ "$out" == *'codex plugin add'* ]] || fail "skill 過期要提示重裝: $out"
+cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
+# design D13：只比 git 追蹤的檔，副本多一個 .DS_Store 不是程式，不拒派
+printf 'x' > "$CODEX_PLUGIN_COPY/skills/.DS_Store"
+out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "副本多一個沒追蹤的檔仍算一致: $out"
+# opsx 根目錄不是 git checkout、列不出追蹤的檔時，退回整目錄比對：同一個 .DS_Store 算不一致
+mkdir "$FX/nogit-opsx"; cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$FX/nogit-opsx/"
+out="$(python3 -I "$FX/nogit-opsx/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 3 "不是 git checkout 時整目錄比對，多一個檔算不一致: $out"
+rm "$CODEX_PLUGIN_COPY/skills/.DS_Store"
+
+malformed_hooks() { # <field> <jq filter>
+  codex_hooks trusted true
+  jq "$2" "$FX/codex-hooks.json" > "$FX/malformed-hooks.json"
+  mv "$FX/malformed-hooks.json" "$FX/codex-hooks.json"
+  out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"
+  assert_eq "$?" 2 "回應缺欄位 $1: $out"
+  [[ "$out" == *"回應缺欄位 $1"* && "$out" != *Traceback* ]] || fail "要印欄位 $1: $out"
+  refused "回應缺欄位 $1"
+  [[ "$out" == *"回應缺欄位 $1"* ]] || fail "拒派訊息要印欄位 $1: $out"
+}
+OPSX_TEST_CODEX_NO_RESULT=1 malformed_hooks result '.'
+malformed_hooks data 'null'
+malformed_hooks hooks 'del(.[0].hooks)'
+malformed_hooks key 'del(.[0].hooks[0].key)'
+malformed_hooks enabled '.[0].hooks[0].enabled = "true"'
+malformed_hooks trustStatus 'del(.[0].hooks[0].trustStatus)'
+malformed_hooks sourcePath 'del(.[0].hooks[0].sourcePath)'
+codex_hooks trusted true
+: > "$OPSX_FAKE_LOG"
+out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)" || fail "已信任要派得出去: $out"
+wait_drive Acmecorp-CS codex-card
+assert_grep '^agent start codex-card --kind codex --pane w1:pE -- -a never -s workspace-write --add-dir '"$R"'/openspec --add-dir '"$OPSX_STATE_DIR"' -c shell_environment_policy.set.OPSX_CARD="codex-card"$' "$OPSX_FAKE_LOG"
+assert_not_grep 'dangerously-bypass-hook-trust' "$OPSX_FAKE_LOG"
+opsx stop codex-card >/dev/null 2>&1 || fail "stop codex-card"
+unset OPSX_TEST_CODEX_HOOKS
 # interactive 的 claude 也要 --add-dir（互動模式一樣在沙盒裡）
 opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before redispatch"
 : > "$OPSX_FAKE_LOG"
