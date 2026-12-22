@@ -335,6 +335,9 @@ RE_CI_READERS='^(cat|head|tail|more|grep|egrep|fgrep|rg|awk|sed|ls|wc|diff|file|
 RE_CI_GIT_READ='^[[:space:]]*git[[:space:]]+(log|show|diff|ls-files|status|blame|grep)([[:space:]]|$)'
 # git 唯讀子命令裡會寫檔或跑程式的選項：--output（長選項可以縮成前綴）、git grep 的 -O 與 --open-files-in-pager
 RE_CI_GIT_WRITE='[[:space:]](--ou[a-z-]*|--op[a-z-]*|-O[^[:space:]]*)([=[:space:]]|$)'
+# 唯讀清單裡會跑程式或寫檔的選項：rg --pre 對每個檔跑程式，yq --split-exp（-s，可與其他短旗標連寫）寫出檔案
+RE_CI_RG_RUN='[[:space:]]--pre([=[:space:]]|$)'
+RE_CI_YQ_WRITE='[[:space:]](--split-exp([=[:space:]]|$)|-[A-Za-z]*s([[:space:]]|$))'
 ci_mentions() { printf '%s' "$1" | grep -oiE "$RE_CI_PATH" | wc -l | tr -d ' ' || true; }
 # 碰 CI 檔的 awk、sed：腳本在引號裡，骨架看不到，所以從原文讀。每個都要認得出是純讀；原文找不齊（bash -c 裡的、"$(…)" 裡的）也擋
 ci_filter_check() { # <骨架裡碰 CI 檔的 awk、sed 段數>
@@ -367,7 +370,11 @@ ci_write_check() {
       printf '%s' "$seg" | grep -qE '(^|[[:space:]/])mv[[:space:]]' && level3 "改 CI / secrets（mv 搬動 CI 檔）"
       continue
     fi
-    case "$kind" in awk|sed) filters=$((filters + 1)) ;; esac
+    case "$kind" in
+      awk|sed) filters=$((filters + 1)) ;;
+      rg) printf '%s' "$seg" | grep -qE "$RE_CI_RG_RUN" && level3 "改 CI / secrets（rg --pre 會對 CI 檔跑程式）" ;;
+      yq) printf '%s' "$seg" | grep -qE "$RE_CI_YQ_WRITE" && level3 "改 CI / secrets（yq --split-exp 會寫檔）" ;;
+    esac
     [[ $kind =~ $RE_CI_READERS ]] && continue
     if printf '%s' "$seg" | grep -qE "$RE_CI_GIT_READ"; then
       printf '%s' "$seg" | grep -qE "$RE_CI_GIT_WRITE" && level3 "改 CI / secrets（git 的選項會寫檔或跑程式）"

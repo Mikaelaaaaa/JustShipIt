@@ -83,6 +83,13 @@ sed 's/a/b/e' .gitlab-ci.yml
 sed -n -e 1p -e 'w out' .gitlab-ci.yml
 sed -f edit.sed .gitlab-ci.yml
 bash -c "awk '{print \"x\" > FILENAME}' .gitlab-ci.yml"
+rg --pre ./x.sh stages .gitlab-ci.yml
+rg --pre=./x.sh stages .github/workflows
+rg -n --pre ./x.sh --pre-glob '*.yml' stages .gitlab-ci.yml
+yq --split-exp '.a' .gitlab-ci.yml
+yq --split-exp=.a .github/workflows/ci.yml
+yq -s '.a' .gitlab-ci.yml
+yq -Ps '.a' .gitlab-ci.yml
 EOF
 [ -z "$missed" ] || fail "這些要判改 CI：$missed"
 
@@ -90,7 +97,8 @@ EOF
 for c in "sed -n --expression=/ring3/p .gitlab-ci.yml" 'yq .stages .gitlab-ci.yml' "awk '{print}' .gitlab-ci.yml" 'cat .gitlab-ci.yml | grep sh' 'cat .gitlab-ci.yml | sort | head -5' 'cat .gitlab-ci.yml; ls docs | xargs wc -l' 'cat deploy.gitlab-ci.yml' \
   "sed -n '1,40p' .gitlab-ci.yml" "sed -n '/^stages:/,/^build:/p' .gitlab-ci.yml 2>/dev/null" "sed -e 's/#.*//' -e '/^ *\$/d' .gitlab-ci.yml | head" 'sed -n 1,5p < .gitlab-ci.yml' "sed '10q;d' .gitlab-ci.yml" \
   "awk '{print \$1, \$2}' .gitlab-ci.yml" "awk -F'|' 'NR==3 || /build|test/ {print \$1}' .gitlab-ci.yml 2>/dev/null | sort" "awk -v n=3 'NR<n' .gitlab-ci.yml" \
-  'git diff HEAD~1 --stat -- .gitlab-ci.yml' 'cp .github/workflows/ci.yml /tmp/out' "cat .gitlab-ci.yml && echo 'a b'"; do
+  'git diff HEAD~1 --stat -- .gitlab-ci.yml' 'cp .github/workflows/ci.yml /tmp/out' "cat .gitlab-ci.yml && echo 'a b'" \
+  'rg -n stages .gitlab-ci.yml' 'rg --no-ignore -S presets .github/workflows' 'yq -P .stages .gitlab-ci.yml' "yq -o json '.stages' .gitlab-ci.yml"; do
   out="$(gg "$c")"
   ! reason "$out" | grep -qF '改 CI' || fail "讀 CI 檔不該判改 CI（${c}）: $(reason "$out")"
 done

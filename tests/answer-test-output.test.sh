@@ -124,7 +124,8 @@ err="$(opsx answer demo-card --sub api --gate ring3-run -- "$(cat "$F/vitest-pas
 assert_eq "$(lines "$SJ")" 1 "子殼的 worktree 不在就不寫，不拿主卡的頂替"
 printf '%s' "$err" | grep -q 'worktree' || fail "stderr 要說找不到 worktree：$err"
 
-# 卡沒派出（dispatch.json 沒有 worktree）：不寫紀錄，stderr 說明，答案照寫
+# 卡沒派出（dispatch.json 沒有 worktree），也沒有 checkout 著卡 branch 的 worktree：不寫紀錄，stderr 說明，答案照寫
+git -C "$R" switch -q -c other-work
 gates
 printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
 n="$(lines "$J")"
@@ -132,5 +133,16 @@ err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2
 assert_eq "$(lines "$J")" "$n" "沒 worktree 不寫紀錄"
 printf '%s' "$err" | grep -q 'worktree' || fail "stderr 要說沒有 worktree：$err"
 assert_grep '^status: answered' "$C/gates.md"
+
+# 卡沒派出、但使用者自己開了 worktree checkout 卡的 branch：開 gate 記指紋與貼回寫紀錄都用那個 worktree（design D34）
+# 主 checkout 在別的 branch 上，指紋才分得出是不是退回主 checkout
+OW="$FX/own-wt"; git -C "$R" worktree add -q "$OW" feat/demo-card/mikaela
+echo own > "$OW/own.txt"
+gates; opened
+n="$(lines "$J")"
+opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" >/dev/null || fail "answer 退出非 0：自己開的 worktree"
+assert_eq "$(lines "$J")" "$((n + 1))" "自己開 worktree 的卡要寫紀錄"
+assert_eq "$(tail -n 1 "$J" | jq -r .fingerprint)" "$("$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$OW")" "指紋取 checkout 著卡 branch 的 worktree"
+git -C "$R" worktree remove --force "$OW"
 
 echo "answer-test-output ok"

@@ -24,14 +24,15 @@ st_slug_conflict() { # <top> <分支卡> <pane 卡>
     && return 1
   printf '分支推出 %s，pane 的卡是 %s' "$2" "$3"
 }
-# 印 needs: run 的指令該跑在哪個 worktree：卡是 dispatch.json 記的那個；子殼（<主>--<子>）是 checkout 著子殼 branch 的那個，
-# 不拿主卡的頂替，內容不同。找不到回 1 不印
+# 印 needs: run 的指令該跑在哪個 worktree：卡是 dispatch.json 記的那個，沒記（自己開 worktree 做的卡）就是 checkout 著卡 branch 的那個；
+# 子殼（<主>--<子>）只看 checkout 著子殼 branch 的那個，不拿主卡的頂替，內容不同。找不到回 1 不印
 st_card_worktree() { # <top> <卡>
   local wt=""
   case "$2" in
-    *--*) wt="$(git -C "$1" worktree list --porcelain | awk -v c="$2" '/^worktree /{ w = substr($0, 10) } /^branch / && index($0, "/" c "/") && f == "" { f = w } END { print f }')" ;;
+    *--*) ;;
     *) [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${1##*/}/$2" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")" ;;
   esac
+  [ -n "$wt" ] || wt="$(git -C "$1" worktree list --porcelain | awk -v c="$2" '/^worktree /{ w = substr($0, 10) } /^branch / && index($0, "/" c "/") && f == "" { f = w } END { print f }')"
   [ -n "$wt" ] && [ -d "$wt" ] || return 1
   printf '%s' "$wt"
 }
