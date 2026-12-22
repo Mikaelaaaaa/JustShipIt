@@ -329,7 +329,7 @@ reason "$out" | grep -q '別名' || fail "deny 要提到別名: $(reason "$out")
 # 驗收：openspec/changes/opsx-runtime-fixes/specs/commit-gate-spellings/spec.md
 sg() { run_hook security-guard.sh "$(j "$1" "{\"command\":$(printf '%s' "$2" | jq -Rs .)}")"; }
 untick() { printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; }
-tick() { printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"; }
+tick() { printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/tasks.md"; }
 # 設定裡既有的別名：展開是 commit 的照 commit 檢查（wt 在卡的 branch，tasks 沒勾要擋）；展開不是 commit 的不出聲
 git -C "$R" config alias.ci commit
 git -C "$R" config alias.st status
