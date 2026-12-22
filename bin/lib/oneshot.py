@@ -221,6 +221,15 @@ def run_reason(stdout):
     return FAILED if result["is_error"] else None, "、".join(usage_cols(result))
 
 
+def last_message(stdout):
+    """一次性最後一則訊息（JSON 的 result 欄），讀不到時回空字串。原始輸出開頭是用量欄位，轉人的理由在這裡（D41）。"""
+    try:
+        text = json.loads(stdout).get("result")
+    except (json.JSONDecodeError, AttributeError):
+        return ""
+    return text if isinstance(text, str) else ""
+
+
 def gate_field(gate_dir, gate_id, field):
     """gate 的一個欄位，沒寫是空字串；卡在一次性跑的期間歸檔（gates.md 不在）或 gate 被刪了回 None。"""
     try:
@@ -269,7 +278,7 @@ def run(state):
         why = reason or UNANSWERED
         mark_user(gate_dir, gate_id)
         title = "[%s] gate %s 轉給你：%s" % (label, gate_id, why)
-        body = "一次性的回覆：%s" % (" ".join(out.split())[:200] or " ".join(err.split())[:200] or detail)
+        body = "一次性的回覆：%s" % (" ".join(last_message(out).split())[:200] or " ".join(out.split())[:200] or " ".join(err.split())[:200] or detail)
         n = subprocess.run(runtime.notify(title, body, sound="request"), stdin=subprocess.DEVNULL, capture_output=True, text=True)
         mechrun.log(state, ("?? " if n.returncode else "ok   ") + "%s gate %s 加 by: user 轉給使用者（%s）%s" % (
             label, gate_id, why, "，通知發不出去：" + " ".join((n.stderr or n.stdout).split())[:200] if n.returncode else ""))

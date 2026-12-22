@@ -259,6 +259,8 @@ while IFS='|' read -r total err st why; do
   result "$total" "$err" "$st"
   grep -q '^by: user$' "$A/gates.md" || fail "[$total $err $st] g2 要有 by: user：$(cat "$A/gates.md")"
   assert_eq "$(count "^notification show \\[demo/a\\] gate g2 轉給你：$why ")" 1 "[$total $err $st] 通知一次，標題含 ${why}：$(cat "$OPSX_FAKE_LOG")"
+  # 內文放一次性最後一則訊息（result 欄），不是原始 JSON 開頭的機器欄位（design D41）
+  assert_eq "$(count '^notification show .* --body 一次性的回覆：demo/a g2 ')" 1 "[$total $err $st] 通知內文要是 result 欄：$(cat "$OPSX_FAKE_LOG")"
 done <<'ROWS'
 3000|true|仍 open|一次性出錯
 3000|false|仍 open|沒有作答
