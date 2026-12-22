@@ -237,6 +237,25 @@ grep -q '^notification show 協調者斷線，有 1 件在等 ' "$OPSX_FAKE_LOG"
 rm -f "$FX/pnpm-hold"
 wait_for "$A/gates.md" '^status: answered' || fail "放行後白名單題要作答：$(cat "$LOG")"
 
+# ========== 子 change 的白名單代跑題：coordinate 代跑，不再送事件給協調者（design D28，反例）==========
+export OPSX_TEST_COORDINATOR_UP=1; rm -f "$MEMO"
+fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
+printf '## g1\ntype: decision\nstatus: answered\nanswer: A\n' > "$A/gates.md"
+mkdir -p "$A/subs/s1"
+printf '## g7\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run a.test.ts\n' > "$A/subs/s1/gates.md"
+SW='{"type":"等待決定","gate_id":"g7","question":"跑測試","recommended":"pnpm vitest run a.test.ts","options":[],"items":[],"needs":"run","by":"coordinator","waits_on":null,"action":null,"mode":null}'
+cards '[{"slug":"a","section":"進行中","dispatch":'"$D"',"agent_status":"working"}]'
+jq --argjson w "$SW" '.sessions = [{"repo":"demo","feature":"f","mains":[{"slug":"a","subs":[{"slug":"s1","waiting":$w}]}]}]' "$OPSX_TEST_COLLECT_JSON" > "$FX/sub-collect.json"
+mv "$FX/sub-collect.json" "$OPSX_TEST_COLLECT_JSON"
+rm -f "$FX/pnpm.calls"; : > "$FX/pnpm-hold"
+round || fail "子 change 白名單 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a/s1 g7' "$LOG" || fail "子 change 的白名單題要代跑：$(cat "$LOG")"
+! grep -q '^channel .*g7' "$OPSX_FAKE_LOG" || fail "coordinate 自己代跑的子 change 題不送協調者：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FX/pnpm-hold"
+wait_for "$A/subs/s1/gates.md" '^status: answered' || fail "子 change 的白名單題要作答：$(cat "$LOG")"
+rm -r "$A/subs"
+unset OPSX_TEST_COORDINATOR_UP
+
 ! grep -q Traceback "$OPSX_STATE_DIR/mechrun.out" || fail "子程序不該丟例外：$(cat "$OPSX_STATE_DIR/mechrun.out")"
 
 echo "coordinate-mechanical-run ok"

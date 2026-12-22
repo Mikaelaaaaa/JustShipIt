@@ -1284,8 +1284,10 @@ class Round:
         coordinate 會代跑的題由 run_mechanical 跑、子程序作答，判斷題由 wake_one_shot 交一次性，都只記一行、不通知任何人。
         白名單形狀但沒有 sandbox-exec、卡的 worktree 不在、或上次跑完答不進去的，照一般代跑題通知協調者（D16、D19、D21）。"""
         q = w.get("question") or ""
-        wt = (self.dispatch_file.get(card_key(c)) or {}).get("worktree")
-        if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, card_key(c), w["gate_id"]) is not None:
+        # 子 change 的 c 是 <主>/<子>，標籤照 run_mechanical 帶子 change，worktree 看主卡的派工條目（D28）
+        label = card_key(c)
+        wt = (self.dispatch_file.get("/".join(label.split("/")[:2])) or {}).get("worktree")
+        if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, label, w["gate_id"]) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
             return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""

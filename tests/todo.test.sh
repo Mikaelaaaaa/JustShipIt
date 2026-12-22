@@ -74,6 +74,27 @@ todo || fail "子 change rc：$(cat "$FX/err")"
 assert_eq "$(cat "$FX/out")" "$(printf 'demo/a/s1\tg3\tjudge\t要不要分頁')" "子 change 的 gate"
 rm -r "$A/subs"
 
+# ========== coordinate 會自己代跑的白名單題不列，跟 Stop hook 一致（design D29）==========
+use_fake_sandbox
+WT="$FX/wt-a"; mkdir -p "$WT"
+printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"p1","worktree":"%s"}}' "$WT" > "$OPSX_STATE_DIR/dispatch.json"
+printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run a.test.ts\n\n## g2\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: make check\n' > "$A/gates.md"
+todo || fail "白名單 rc：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/out")" "$(printf 'demo/a\tg2\trun\tmake check')" "coordinate 會代跑的白名單題不列，非白名單照列"
+# 子 change 的白名單題看主卡的 worktree，一樣不列
+printf '## g1\ntype: decision\nstatus: answered\nanswer: A\n' > "$A/gates.md"
+mkdir -p "$A/subs/s1"
+printf '## g5\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run a.test.ts\n' > "$A/subs/s1/gates.md"
+todo || fail "子 change 白名單 rc：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/out")" "" "子 change 的白名單題也不列"
+rm -r "$A/subs"
+# worktree 不在：coordinate 不代跑，照列（反例）
+printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"p1","worktree":"%s"}}' "$FX/no-such-wt" > "$OPSX_STATE_DIR/dispatch.json"
+printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run a.test.ts\n' > "$A/gates.md"
+todo || fail "沒 worktree rc：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/out")" "$(printf 'demo/a\tg1\trun\tpnpm vitest run a.test.ts')" "worktree 不在的白名單題照列"
+disp autopilot
+
 # 多行問題與 TAB 壓成空白，欄位數不變
 printf '## g4\ntype: decision\nstatus: open\n問題: 第一行\n  第二行\t有 tab\n建議: A\n' > "$A/gates.md"
 todo || fail "多行 rc：$(cat "$FX/err")"

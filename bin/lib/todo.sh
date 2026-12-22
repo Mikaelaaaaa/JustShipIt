@@ -7,5 +7,5 @@ source "$OPSX_ROOT/bin/lib/collect.sh"
 
 opsx_todo() {
   [ $# -eq 0 ] || die "todo: 不收參數：$*"
-  opsx_collect | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/todo.py"
+  opsx_collect | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/todo.py" "$OPSX_STATE_DIR"
 }
