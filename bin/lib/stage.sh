@@ -60,6 +60,7 @@ st_tests_verdict() { # <top> <slug> [session 的 worktree]
   return "$rc"
 }
 st_tests_verdict_run() { # <top> <slug> [session 的 worktree]
+  # shortcut: 每張 task 全勾的卡每輪看板都要算一次指紋，約 0.9 秒；看板明顯變慢時加快取
   local top="$1" slug="$2" d wt="${3:-}" list out rc=0 f st why bad=""
   local files=()
   d="$(st_card_dir "$top" "$slug")"

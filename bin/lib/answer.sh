@@ -264,7 +264,11 @@ answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> 
   err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
     0) ;;
-    3) [ "${6:-}" != " test" ] || printf '答案裡沒有測試輸出，沒寫成紀錄；要算數就貼回完整的測試輸出' ;;
+    3)
+      case "$err" in
+        *對不上*|*沒有每檔結果*) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
+        *) [ "${6:-}" != " test" ] || printf '答案裡沒有測試輸出，沒寫成紀錄；要算數就貼回完整的測試輸出' ;;
+      esac ;;
     *) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
   esac
   return 0

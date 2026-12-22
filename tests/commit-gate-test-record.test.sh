@@ -102,10 +102,10 @@ out="$(cg "git commit -m 'feat: a'")"; assert_eq "$(decision "$out")" allow "相
 
 # ---------- 分隔符與註記：全形、半形、括號註記、反引號都拆得開；指令不算檔 ----------
 reset
-printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：`tests/a.test.sh`（ring0；附註）；tests/b.test.sh、tests/c.test.sh，tests/d.test.sh; tests/e.test.sh (note, x/y), src/f_test.go；pnpm --filter @acme/db exec tsc --noEmit\n  - 相關：test_g.py\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：`tests/a.test.sh`（ring0；附註）；tests/b.test.sh、tests/c.test.sh，tests/d.test.sh; tests/e.test.sh (note, x/y), src/f_test.py；pnpm --filter @acme/db exec tsc --noEmit\n  - 相關：test_g.py\n' > "$C/tasks.md"
 out="$(cg "git commit -m 'feat: a'")"
 assert_eq "$(decision "$out")" deny "全部沒紀錄要擋"
-for f in tests/a.test.sh tests/b.test.sh tests/c.test.sh tests/d.test.sh tests/e.test.sh src/f_test.go test_g.py; do
+for f in tests/a.test.sh tests/b.test.sh tests/c.test.sh tests/d.test.sh tests/e.test.sh src/f_test.py test_g.py; do
   has "$out" "${f}：missing" || fail "要拆出 ${f}：$(reason "$out")"
 done
 for bad in ring0 附註 note x/y @acme/db tsc; do
@@ -156,6 +156,41 @@ tests/a.test.sh、src/a.sh||src/a.sh
 tests/a.test.sh|tests/|tests/
 src/a.sh||src/a.sh
 EOF
+
+# ---------- 沒有解析器的測試檔（Playwright e2e、Go）：讀 tasks.md 時就擋，教兩種改法 ----------
+while IFS='|' read -r field file; do
+  reset; rec demo-card PASS a
+  if [ "$field" = 測試 ]; then
+    printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$file" > "$C/tasks.md"
+  else
+    printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n  - 相關：%s\n' "$file" > "$C/tasks.md"
+  fi
+  out="$(cg "git commit -m 'feat: a'")"
+  assert_eq "$(decision "$out")" deny "沒有解析器的 $file 要擋"
+  has "$out" "1.1" || fail "要點名 task：$(reason "$out")"
+  has "$out" "$file" || fail "要點名 ${file}：$(reason "$out")"
+  has "$out" "測試：無（e2e，CI 跑）" || fail "要教改寫成 測試：無（e2e，CI 跑）：$(reason "$out")"
+  has "$out" "vitest" || fail "要教改列 vitest 測試：$(reason "$out")"
+  ! has "$out" "${file}：missing" || fail "不該把 $file 當成缺紀錄的測試：$(reason "$out")"
+done <<'EOF'
+測試|e2e/office/project-s4-create.spec.ts
+測試|internal/foo_test.go
+相關|e2e/login.spec.tsx
+測試|apps/web/e2e/kb/search.spec.ts
+EOF
+
+# ---------- 有解析器的測試檔照收 ----------
+vitest_out=$' RUN  v2.1.8 /x\n\n ✓ packages/db/src/kb.test.ts (2 tests) 3ms\n ✓ apps/web/lib/format.spec.ts (1 test) 1ms\n\n      Tests  3 passed (3)\n'
+pytest_out=$'tests/test_a.py ..                 [ 66%]\ntests/foo_test.py .                [100%]\n\n======= 3 passed in 0.02s =======\n'
+reset
+printf '%s' "$vitest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts' >/dev/null || fail "vitest add 失敗"
+printf '%s' "$pytest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/foo_test.py' >/dev/null || fail "pytest add 失敗"
+rec demo-card PASS hooks
+for file in packages/db/src/kb.test.ts tests/hooks.test.sh tests/test_a.py apps/web/lib/format.spec.ts tests/foo_test.py; do
+  printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$file" > "$C/tasks.md"
+  out="$(cg "git commit -m 'feat: a'")"; assert_eq "$(decision "$out")" allow "有解析器的 $file 照收：$(reason "$out")"
+done
+grep -qF '測試：無（e2e，CI 跑）' "$OPSX_ROOT/schemas/opsx/templates/tasks.md" || fail "tasks.md 範本要寫明 e2e 怎麼列"
 
 # ---------- 測試檔名後面用空格接說明：那個檔不會被查到，擋下要求改寫 ----------
 while IFS='|' read -r tests related; do
