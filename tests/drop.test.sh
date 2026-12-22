@@ -373,7 +373,18 @@ printf '%s\n' 'features:' '  - name: ff' '    prs:' '      - name: wg' '        
   '  - name: fh' '    prs:' '      - name: wh' '        branch: feat/wh/m' '        status: pending' '        depends-on: [we]' '        changes:' '          - name: wh' '            status: pending' > "$W/openspec/workplan.yaml"
 out="$(opsx drop "$WE" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop feature 層有依賴的卡：$out"
 assert_eq "$(wp)" "wg: wh:wg" "wh 不再等 we，接手 we 所屬 feature 還沒合的 wg"
-mv"$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
+# 捨棄的是 PR 底下的子 change（design D27）：同 PR 依賴它的子 change 接手它還沒做完的兄弟依賴 wt，做完的 wu 不接
+WR="$(opsx new --name wr --repo "$W" -- 子 change 中間那個)"
+printf '%s\n' 'features:' '  - name: fk' '    prs:' '      - name: wk' '        branch: feat/wk/m' '        status: pending' '        changes:' \
+  '          - name: wt' '            status: pending' '          - name: wu' '            status: done' \
+  '          - name: wr' '            status: pending' '            depends-on: [wt, wu]' \
+  '          - name: ws' '            status: pending' '            depends-on: [wr]' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WR" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 子 change：$out"
+wc_deps() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain
+fs = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml").get("features") or []
+print(" ".join("%s:%s" % (c["name"], ",".join(c.get("depends-on") or [])) for f in fs for p in f.get("prs") or [] for c in p.get("changes") or []))' "$OPSX_ROOT/bin/lib" "$W"; }
+assert_eq "$(wc_deps)" "wt: wu: ws:wt" "ws 不再等 wr，接手 wr 還沒做完的 wt，不接做完的 wu"
+mv "$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
 before="$(shasum "$W/openspec/workplan.yaml")"
 out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
 assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"

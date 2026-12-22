@@ -343,6 +343,13 @@ def _folded(text: str, src: str, into, plan: dict, inherit=None) -> str:
     to = theirs["name"] if theirs is not None else into
     if inherit:
         to = list(inherit)
+    # 捨棄的是子 change 時，同 PR 依賴它的兄弟改等它還沒做完的兄弟依賴；PR 層的依賴兄弟已經透過 PR 在等，不寫進子 change
+    sibs = None
+    if into is None and mine is not None:
+        kids = mine.get("changes") or []
+        own = next((c for c in kids if c.get("name") == src), {})
+        finished = {c.get("name") for c in kids if c.get("status") in ("done", "skipped")}
+        sibs = [d for d in own.get("depends-on") or [] if d != src and d not in finished] or None
     (whole, names), lines = _gone(prs, src, into), text.split("\n")
     walk = lambda: [(f, _children(lines, f, "feature") or []) for f in _items(lines, _header(lines, "features", 0, len(lines), 0))]
     if mine is not None:
@@ -364,7 +371,8 @@ def _folded(text: str, src: str, into, plan: dict, inherit=None) -> str:
         edits.append(_redirect(lines, f, names, to, {p[3] for p in ps}))
         for p in ps:
             edits.append(_redirect(lines, p, names, to, {p[3]}))
-            edits += [_redirect(lines, c, names, into, {c[3]}) for c in _children(lines, p, "PR") or []]
+            kid_to = into if into is not None else (sibs if mine is not None and p[3] == mine["name"] else to)
+            edits += [_redirect(lines, c, names, kid_to, {c[3]}) for c in _children(lines, p, "PR") or []]
     for start, end, new in sorted((e for e in edits if e), reverse=True):
         lines[start:end] = new
     return "\n".join(lines)
