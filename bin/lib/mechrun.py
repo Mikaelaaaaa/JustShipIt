@@ -45,7 +45,7 @@ def run_bounded(cmd, timeout, input=None, merge=False, **kw):
 
 
 def summary(cmd, rc, output):
-    """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>。沒有的段不寫。"""
+    """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>；輸出尾段：<最後 3 行>。沒有的段不寫。"""
     lines = [s.strip() for s in output.splitlines()]
     parts = ["%s%s → %s" % (ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % TIMEOUT)]
     for head in ("Test Files ", "Tests "):
@@ -61,6 +61,10 @@ def summary(cmd, rc, output):
                 reds.append(title)
     if reds:
         parts.append("紅例：" + "、".join(reds))
+    # 指令起不來（126、127）或不是 vitest 的輸出時，exit 碼看不出原因，附上最後幾行（D35）
+    tail = [s for s in lines if s][-3:]
+    if tail and (rc in (126, 127) or not any(s.startswith("Test Files ") for s in lines)):
+        parts.append("輸出尾段：" + " / ".join(tail)[-300:])
     return "；".join(parts)
 
 

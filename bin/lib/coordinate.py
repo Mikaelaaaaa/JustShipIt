@@ -770,6 +770,11 @@ class Round:
         self.check_receipts()
         before = self.memo.get("_unreachable")
         after = unreachable_since(before, [r for r, _ in self.channel_results], self.now.isoformat(timespec="seconds"))
+        # 斷線時 session 在不在每輪更新，看板 banner 跟桌面通知一樣分兩種說法（D39）
+        if after is None:
+            self.memo.pop("_unreachable_up", None)
+        else:
+            self.memo["_unreachable_up"] = bool(self.coordinator_up)
         changed = (before is None) != (after is None)
         if not changed and not self.memo.get("_reach_unsent"):
             return
@@ -810,12 +815,12 @@ class Round:
         got = coordq.receipts(self.state)
         heard = [at for token, at in awaiting.items() if token in got]
         if heard:
-            if "_unreachable" in self.memo:
-                # 恢復：比收到回執的那則更早送出、自己沒回執的事件沒進過 session，清掉 _notified 鍵讓它下一輪重送（D26）
-                lost = [keys.get(t) for t, at in awaiting.items() if t not in got and at <= max(heard)]
-                for key in [k for k in lost if k and not self.memo["_notified"].get(k, DESKTOP_ONLY).startswith(DESKTOP_ONLY)]:
-                    del self.memo["_notified"][key]
-                    self.log("-- %s 在斷線期間收下但沒回執，恢復後重送" % key)
+            # 比收到回執的那則更早送出、自己沒回執的事件沒進過 session，清掉 _notified 鍵讓它下一輪重送；
+            # 恢復時（D26）與沒記斷線時（D38）都一樣，送達以回執為準
+            lost = [keys.get(t) for t, at in awaiting.items() if t not in got and at <= max(heard)]
+            for key in [k for k in lost if k and not self.memo["_notified"].get(k, DESKTOP_ONLY).startswith(DESKTOP_ONLY)]:
+                del self.memo["_notified"][key]
+                self.log("-- %s 頻道收下但沒回執，重送" % key)
             awaiting = {token: at for token, at in awaiting.items() if at > max(heard)}
         transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
         down = "_unreachable" in self.memo
@@ -929,13 +934,11 @@ class Round:
         except (OSError, UnicodeDecodeError, ValueError) as e:
             # 原則檔是每題共用的，讀不到就沒有一題判得了：照 D23 一題一題轉給使用者，卡才不會靜靜停住（D33）
             self.log("?? %s 組不出一次性的 prompt（原則檔讀不到），這輪不起一次性：%s" % (gates, e))
-            cards = {card_key(c): c for c in data["cards"]}
             for i, gate_dir, _, _ in rows:
-                self.hand_unbuildable(cards["/".join(i[0].split("/")[:2])], i[0], i[1], gate_dir, "原則檔讀不到：%s" % e)
+                self.hand_unbuildable(i[0], i[1], gate_dir, "原則檔讀不到：%s" % e)
             return
-        cards = {card_key(c): c for c in data["cards"]}
         for (i, gate_dir, _, _), e in skipped:
-            self.hand_unbuildable(cards["/".join(i[0].split("/")[:2])], i[0], i[1], gate_dir, e)
+            self.hand_unbuildable(i[0], i[1], gate_dir, e)
         mine = [r[0] for r in rows if r not in [s[0] for s in skipped]]
         if not mine:
             return
@@ -947,7 +950,7 @@ class Round:
         else:
             self.log("-- 一次性還在跑，不重起：%s" % gates)
 
-    def hand_unbuildable(self, c, label, gate_id, gate_dir, err):
+    def hand_unbuildable(self, label, gate_id, gate_dir, err):
         """組不出 prompt 的題轉給使用者：加 by: user、通知一次（D23）。gate 段落本身找不到時加不了 by: user，照樣通知。dry 只記。"""
         self.log("?? %s %s 組不出一次性的 prompt，加 by: user 轉給你：%s" % (label, gate_id, err))
         if self.dry:
@@ -956,11 +959,12 @@ class Round:
             oneshot.mark_user(gate_dir, gate_id)
         except (OSError, UnicodeDecodeError, StopIteration) as e:
             self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, str(e) or "gates.md 沒有這題"))
-        # 轉給使用者的題直接發桌面，不先送協調者頻道，跟 oneshot.run 轉人一致（D27）；鍵只記一次，段落找不到時每輪都會來
-        key = "%s/unbuildable/%s" % (card_key(c), gate_id)
+        # 轉給使用者的題直接發桌面，不先送協調者頻道，跟 oneshot.run 轉人一致（D27）；鍵只記一次，段落找不到時每輪都會來。
+        # 標題與鍵用含子 change 的標籤，子 change 同名的 gate 才不共用一則通知（D36）
+        key = "%s/unbuildable/%s" % (label, gate_id)
         if key in self.memo["_notified"]:
             return
-        rc, out, err2 = self.act(runtime.notify("[%s] gate %s 組不出一次性的 prompt，轉給你" % (card_key(c), gate_id),
+        rc, out, err2 = self.act(runtime.notify("[%s] gate %s 組不出一次性的 prompt，轉給你" % (label, gate_id),
                                                 "%s；看板上答這題" % one_line(str(err))[:200], sound="request"))
         if rc != 0:
             self.log("?? %s gate %s 轉給你的通知送不出去：%s" % (label, gate_id, (err2 or out).replace("\n", " ")[:200]))

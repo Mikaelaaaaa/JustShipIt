@@ -144,6 +144,8 @@ spec_case 'spec-F9.r12 :3-5' '甲內文 E|乙內文 F' '欄位內文 A|規格目
 # 沒點名、同名的別份檔案、編號只對到一半：只放目錄
 spec_case 'x.py:1' '規格目錄|第 13–15 行 ## F2-3 權限|docs/spec-F9.r12.2026.md|## 乙' '權限內文 C|甲內文 E|圍欄裡不是標題'
 spec_case 'other/spec.md:4，AF2-3，F2-30' '規格目錄' '欄位內文 A|權限內文 C'
+# 編號單獨出現不算點名，要寫「規格 <編號>」或「<檔名> <編號>」（design D37）
+spec_case '照 design F2-3' '規格目錄' '權限內文 C'
 # 點名的段太大：只放那段自己的目錄
 spec_case '規格 F2-4' '規格目錄|### F2-5 長段的子段' '長長長|子段內文 D|## 欄位'
 # spec: 是目錄、讀不到
@@ -320,6 +322,19 @@ grep -q '原則檔讀不到' "$LOG" || fail "要記原則檔讀不到：$(cat "$
 grep -q '^by: user' "$A/gates.md" || fail "原則檔讀不到時題目要加 by: user：$(cat "$A/gates.md")"
 assert_eq "$(count '^notification show \[demo/a\] gate g2 ')" 1 "原則檔讀不到要通知一次：$(cat "$OPSX_FAKE_LOG")"
 [ ! -f "$C/calls" ] || fail "原則檔讀不到不能起一次性：$(cat "$C/calls")"
+# 子 change 的題組不出：通知標題與只通知一次的鍵帶 <主>/<子>，跟主卡同名的題分開通知（design D36）
+rm -f "$MEMO"
+gate g2 用哪個欄位 > "$A/gates.md"
+mkdir -p "$A/subs/s1"
+gate g2 用哪個欄位 > "$A/subs/s1/gates.md"
+SW='{"type":"等待決定","gate_id":"g2","question":"用哪個欄位","recommended":"用 A","options":[],"items":[],"needs":null,"by":null,"waits_on":null,"action":null,"mode":null}'
+jq --argjson w "$SW" '.sessions = [{"repo":"demo","feature":"f","mains":[{"slug":"a","subs":[{"slug":"s1","waiting":$w}]}]}]' "$OPSX_TEST_COLLECT_JSON" > "$FX/sub-collect.json"
+mv "$FX/sub-collect.json" "$OPSX_TEST_COLLECT_JSON"
+round || fail "子 change 原則檔讀不到 rc：$(cat "$FX/out")"
+assert_eq "$(count '^notification show \[demo/a/s1\] gate g2 ')" 1 "子 change 的題要帶子 change 名通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show \[demo/a\] gate g2 ')" 1 "主卡同名的題也要通知：$(cat "$OPSX_FAKE_LOG")"
+rm -r "$A/subs"
+cards '[{"slug":"a","section":"等待中"}]'
 unset OPSX_TEST_PRINCIPLES_DIR
 
 # ========== 一次性只能答交辦的判斷題（反例）：不能 --grant、不能答 approval、不能答別張卡的題、不能不帶 --by coordinator ==========

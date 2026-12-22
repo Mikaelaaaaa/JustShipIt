@@ -1402,10 +1402,12 @@ function bannerItems(events,cards,lastSeen){
 function coordinatorStaleHtml(d){
   return d.coordinator_stale?`<div class="banner stale" role="alert"><span class="t">協調者停了</span>coordinate 超過 ${d.coordinator_stale_minutes} 分鐘沒跑完一輪：沒有人照建議答 gate、補派卡。看 coordinator.log 與 launchd 排程（opsx init --global 裝的）</div>`:'';
 }
-/* 協調者斷線同樣不能關：送不到時待辦沒人處理，恢復那輪 collect 不再標就消失 */
+/* 協調者斷線同樣不能關：送不到時待辦沒人處理，恢復那輪 collect 不再標就消失。
+   說法跟 coordinate 的桌面通知一樣：session 還開著時 opsx lead 不開第二個，要先關 pane */
 function coordinatorUnreachableHtml(d){
   const s=String(d.coordinator_unreachable_since);
-  return d.coordinator_unreachable?`<div class="banner down" role="alert"><span class="t">協調者斷線</span>從 ${s.slice(0,10)} ${s.slice(11,16)} 起事件送不進協調者 session，待辦沒人處理。關掉它的 pane，再跑 opsx lead</div>`:'';
+  const fix=d.coordinator_session_up?'它的 session 還開著。關掉它的 pane，再跑 opsx lead':'協調者 session 不在，跑 opsx lead';
+  return d.coordinator_unreachable?`<div class="banner down" role="alert"><span class="t">協調者斷線</span>從 ${s.slice(0,10)} ${s.slice(11,16)} 起事件送不進協調者 session，待辦沒人處理。${fix}</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';

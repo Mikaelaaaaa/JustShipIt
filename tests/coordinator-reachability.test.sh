@@ -88,6 +88,9 @@ for i in 1 2; do
   total=$((total + $(notes '協調者斷線 --body .*session 還開著.*/login.*關掉它的 pane，再跑：opsx lead')))
 done
 assert_eq "$total" 1 "session 還開著、頻道斷了要通知一次，帶 opsx lead：$(cat "$OPSX_FAKE_LOG")"
+# 看板 banner 照 session 在不在換說法（design D39）
+sessup() { bash "$OPSX_ROOT/bin/opsx" collect --root "$FX/code" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("coordinator_session_up"))'; }
+assert_eq "$(sessup)" True "session 還開著，collect 給看板 coordinator_session_up"
 
 # 協調者 session 不在時不說是換帳號，直接給 opsx lead（反例）
 rm -f "$MEMO"; run_todos g1; unset OPSX_TEST_COORDINATOR_UP
@@ -95,6 +98,7 @@ round || fail "協調者不在 rc：$(cat "$FX/out")"
 export OPSX_TEST_COORDINATOR_UP=1
 assert_grep '^notification show 協調者斷線，有 1 件在等 --body 協調者 session 不在，跑：opsx lead' "$OPSX_FAKE_LOG"
 assert_not_grep '/login' "$OPSX_FAKE_LOG"
+assert_eq "$(sessup)" False "session 不在，coordinator_session_up 是 false"
 
 # ========== 斷線當下就叫醒 coordinate，不等 5 分鐘一輪（task 2.1）==========
 # serve：起真的 channel server，父程序是一個假的 claude（$CLAUDE_PID）；server 的 pid 在 $FX/srv.pid
@@ -209,6 +213,24 @@ run_todos g1
 round || fail "舊回執第一輪 rc：$(cat "$FX/out")"
 round || fail "舊回執第二輪 rc：$(cat "$FX/out")"
 [ -n "$(since)" ] || fail "舊的回執不能算這次送到：$(cat "$MEMO")"
+rm -f "$FX/chan-mode.noreceipt"
+
+# ========== 沒斷線時，比有回執那則更早送、自己沒回執的事件下一輪重送（design D38）==========
+rm -f "$MEMO"; : > "$RCPT"; cp "$FX/chan.json" "$CHAN"; touch "$FX/chan-mode.noreceipt"
+# 一張卡一輪只送它等的那題：卡 a 等 g1、卡 c 等 g2，同一輪送出兩則
+run_todos g1
+printf '## g2\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑一下\n建議: make check\n' > "$R/openspec/changes/c/gates.md"
+wt() { printf '{"type":"等待決定","action":null,"gate_id":"%s","question":"跑一下","recommended":"make check","needs":"run","by":"coordinator","options":[],"items":[],"waits_on":null}' "$1"; }
+DC='{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"drive_ended":"拆卡"}'
+cards '[{"slug":"a","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":'"$(wt g1)"'},{"slug":"c","section":"等待中","dispatch":'"$DC"',"agent_status":"idle","waiting":'"$(wt g2)"'},{"slug":"b","section":"進行中","dispatch":'"$W"',"agent_status":"working"}]'
+round || fail "兩則第一輪 rc：$(cat "$FX/out")"
+assert_grep '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG"
+grep '^channel t1 \[demo/c\] gate g2 ' "$OPSX_FAKE_LOG" | sed -n 's/.*（回執 \([0-9a-f]\{12\}\)）$/\1/p' > "$RCPT"
+[ -s "$RCPT" ] || fail "g2 要經頻道送出：$(cat "$OPSX_FAKE_LOG")"
+round || fail "只有 g2 回執 rc：$(cat "$FX/out")"
+assert_eq "$(since)" "" "有回執就不判斷線"
+round || fail "重送那輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c '^channel t1 \[demo/a\] gate g1 ' "$OPSX_FAKE_LOG" || true)" 1 "沒回執的 g1 要重送一次：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$FX/chan-mode.noreceipt"
 
 # ========== 斷三輪只通知一次（正例）：待辦 2 件，代跑題本身不再各發桌面通知 ==========

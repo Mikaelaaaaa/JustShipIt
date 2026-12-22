@@ -364,10 +364,11 @@ for k in 'For each `照建議代答，沒有判斷` line it prints, judge that g
   'Judge every other gate, even when the spec says nothing'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
-# ④ 列協調者自己答掉的題；coordinate 現在會送「要協調者判斷」事件
-for k in 'List every gate you answered in block ④' '要協調者判斷'; do
-  case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
-done
+# ④ 列協調者自己答掉的題
+case "$D2" in *'List every gate you answered in block ④'*) ;; *) fail "職責 2 缺 [List every gate you answered in block ④]" ;; esac
+# 有建議的 decision gate 交一次性 claude -p，不交長駐協調者，跟職責 19 一致（coordinator-channel-down-visible D40、D8）
+case "$D2" in *'It hands each decision gate that has a recommendation'*'to the one-shot `claude -p` (duty 19), not to you'*) ;; *) fail "職責 2 要寫有建議的 decision gate 交一次性" ;; esac
+case "$D2" in *'It hands you each decision gate'*) fail "職責 2 不能再寫交給長駐協調者" ;; esac
 case "$D2" in *"lists what it answered in block ④"*) fail "職責 2 不能寫成 opsx coordinate 自己列 ④" ;; esac
 # 轉 gate 前比對已定規則；規則答得出照規則回、推不出照舊轉；使用者講出規則就寫入（board-column-owners D1，settled-rules-list）
 for k in 'Before you judge a handed gate or put a gate in block ①, read that repo'"'"'s `openspec/rules.md` in the main checkout' \

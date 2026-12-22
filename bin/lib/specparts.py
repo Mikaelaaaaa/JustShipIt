@@ -47,6 +47,16 @@ def cites(token, path):
     return tail == token or tail.startswith(token + ".")
 
 
+def number_cited(number, gate_text, path):
+    """編號前面緊接「規格」或指到 path 的檔名才算點名；單獨的編號（例如「照 design D1」裡的 D1）會誤帶段落（D37）。"""
+    for m in re.finditer(r"(?<![\w-])%s(?![\w-])" % re.escape(number), gate_text):
+        before = gate_text[:m.start()].rstrip()
+        token = re.split(r"[\s「」（）()，、：:]", before)[-1] if before else ""
+        if before.endswith("規格") or (token and cites(token, path)):
+            return True
+    return False
+
+
 def named(gate_text, path, secs):
     """gate 點名的段落，照檔案順序；已經包在另一個點名段落裡的不重複列。"""
     cited = set()
@@ -60,7 +70,7 @@ def named(gate_text, path, secs):
         m = NUMBER.match(s.title)
         names = {s.title, m.group(2)} if m else {s.title}
         if (s in cited or any("「%s」" % name in gate_text for name in names)
-                or (m and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(m.group(1)), gate_text))):
+                or (m and number_cited(m.group(1), gate_text, path))):
             hit.append(s)
     return [s for s in hit if not any(s.inside(o) for o in hit)]
 

@@ -156,11 +156,11 @@ while IFS='|' read -r rc out want; do
   printf '%s\n' "${out// \/ /$'\n'}" > "$FX/pnpm-out"
   round || fail "[exit $rc] rc：$(cat "$FX/out")"
   wait_for "$A/gates.md" '^status: answered' || fail "[exit $rc] 要作答：$(cat "$LOG")"
-  case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → "*"$want"*) ;; *) fail "[exit $rc] 答案要含 $want：$(answer_of)" ;; esac
+  case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → "*"$want"*) ;; *) fail "[exit $rc] 答案要含 ${want}：$(answer_of)" ;; esac
 done <<'ROWS'
 0|Test Files  1 passed (1) / Tests  3 passed (3)|exit 0；Test Files  1 passed (1)；Tests  3 passed (3)
 1|Test Files  1 failed (1) / Tests  1 failed (3) / FAIL a.test.ts > 匯出 > 空集合|exit 1；Test Files  1 failed (1)；Tests  1 failed (3)；紅例：匯出 > 空集合
-127|pnpm: command not found|exit 127
+127|pnpm: command not found|exit 127；輸出尾段：pnpm: command not found
 ROWS
 
 # ========== 跑的期間被答掉不覆寫（反例）==========
