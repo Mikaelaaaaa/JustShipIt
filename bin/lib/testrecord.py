@@ -79,6 +79,30 @@ def split_cmd(cmd: str) -> list | None:
     return toks
 
 
+def has_test_segment(cmd: str) -> bool:
+    """被 shell 運算子切開的某一段是認得的測試指令：整條不記，但 agent 跑的確實是測試。"""
+    if "\n" in cmd:
+        return False
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        toks = list(lex)
+    except ValueError:
+        return False
+    seg: list = []
+    for t in toks + [";"]:
+        if OPERATOR.match(t):
+            # 2>&1 這類重導把檔案描述子留在前一段尾巴，拿掉才認得出指令
+            while seg and seg[-1].isdigit():
+                seg.pop()
+            if seg and command_kind(shlex.join(seg)) is not None:
+                return True
+            seg = []
+        else:
+            seg.append(t)
+    return False
+
+
 def command_kind(cmd: str) -> tuple | None:
     """認得的測試指令回 (格式, 參數)，格式是 vitest、runsh、pytest；其他回 None。"""
     toks = split_cmd(cmd)
@@ -318,6 +342,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     else:
         kind = command_kind(cmd)
         if kind is None:
+            if split_cmd(cmd) is None and has_test_segment(cmd):
+                print("opsx test-record: 測試指令帶了 shell 運算子（管線、重導、串接），不寫紀錄：%s" % cmd, file=sys.stderr)
+                return NOT_RECOGNISED
             print("opsx test-record: 不是測試指令，不寫紀錄：%s" % cmd, file=sys.stderr)
             return NOT_RECOGNISED
         wt = worktree_top(cwd)

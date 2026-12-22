@@ -67,16 +67,30 @@ EOF
 opsx test-record verdict demo-card --repo "$R" tests/test_a.py | grep -q $'\tred\tskipped 1' || fail "answer 寫的紀錄 verdict 要讀得到"
 
 # ---------- 不寫紀錄的情況：答案照寫 ----------
+# needs: run 的 gate 在講測試，答案裡沒有測試輸出：答案照收，stderr 與送給 agent 的話都說沒寫成紀錄（design D37）
 while IFS='|' read -r gate text; do
   gates
-  n="$(lines "$J")"
-  opsx answer demo-card --gate "$gate" -- "$text" >/dev/null || fail "answer 退出非 0：$gate $text"
+  n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+  err="$(opsx answer demo-card --gate "$gate" -- "$text" 2>&1 >/dev/null)" || fail "answer 退出非 0：$gate $text"
   assert_eq "$(lines "$J")" "$n" "不該寫紀錄：$gate $text"
   grep -qF "answer: $(printf '%s' "$text" | head -n 1)" "$C/gates.md" || fail "答案要照寫：$gate $text"
+  printf '%s' "$err" | grep -q '沒有測試輸出，沒寫成紀錄' || fail "stderr 要說沒有測試輸出：$text → $err"
+  grep -q '沒有測試輸出，沒寫成紀錄' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有測試輸出：$text"
 done <<'EOF'
 ring3-run|跑過了，綠
 ring3-run|ring3 不在本機跑，交給 GitLab CI
 EOF
+# needs: run 但不是在講測試（push）：答案沒有測試輸出是正常的，不提
+cat > "$C/gates.md" <<'EOF'
+## push-run
+type: decision
+status: open
+needs: run
+問題: 沙盒擋了 push，請代跑
+建議: git push origin feat/untested-tests-cannot-pass/mikaela
+EOF
+err="$(opsx answer demo-card --gate push-run -- "exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：push-run"
+! printf '%s' "$err" | grep -q '沒有測試輸出' || fail "不是測試的 needs: run 不提沒有測試輸出：$err"
 
 # 不是 needs: run 的 gate，答案裡有測試輸出也不解析
 gates

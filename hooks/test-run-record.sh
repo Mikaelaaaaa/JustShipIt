@@ -19,8 +19,11 @@ case "$ev" in
 esac
 rc=0
 err="$(printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook ${failed:+"$failed"} --card "$(card_slug)" --repo "$(hook_cwd)" --cmd "$cmd" 2>&1 >/dev/null)" || rc=$?
-# 退出 3 是不是測試指令或認不得輸出，本來就不寫；其他失敗要讓 agent 知道這次沒有紀錄
-if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+# 退出 3 是不是測試指令或認不得輸出，本來就不寫；其中跑了測試卻帶 shell 運算子的，agent 會以為記到了，當下就說（design D35）。
+# 其他失敗要讓 agent 知道這次沒有紀錄
+if [ "$rc" = 3 ]; then
+  case "$err" in *shell\ 運算子*) ctx "$ev" "opsx 測試紀錄：這次沒記到，要前景單獨跑同一條測試指令（不接管線、重導、串接或 cd），commit 閘門才認得。" ;; esac
+elif [ "$rc" != 0 ]; then
   ctx "$ev" "opsx 測試紀錄沒寫進去（退出 ${rc}）：${err}。這次測試不算數，修好後重跑同一條測試指令。"
 fi
 exit 0

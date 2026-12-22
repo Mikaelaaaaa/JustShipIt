@@ -113,8 +113,14 @@ assert_not_grep 'ls-files' "$FX/git.log"
 assert_eq "$(lines "$J")" "$n" "add 給非測試指令不寫"
 # 有 shell 運算子（管線、重導、串接）的不算：輸出可能被濾掉、目錄可能換掉
 n="$(lines "$J")"
-hook "$R" PostToolUse 'pnpm vitest run a.test.ts | tail -5' "$F/vitest-pass.txt" >/dev/null || fail "管線 hook 報錯"
-hook "$R" PostToolUse 'cd x && pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "&& hook 報錯"
+# 沒記到要當下告訴 agent，不能讓它以為測試記到了，到 commit 才被擋（design D35）
+for c in 'pnpm vitest run a.test.ts | tail -5' 'cd x && pnpm vitest run a.test.ts' 'bash tests/run.sh hooks 2>&1' 'bash tests/run.sh hooks; echo done'; do
+  out="$(hook "$R" PostToolUse "$c" "$F/vitest-pass.txt")" || fail "有 shell 運算子 hook 報錯：$c"
+  printf '%s' "$out" | grep -q '這次沒記到，要前景單獨跑' || fail "有 shell 運算子要提醒沒記到：$c → $out"
+done
+# 沒有一段是測試指令（只是提到測試字樣）不提醒
+out="$(hook "$R" PostToolUse 'grep -n vitest package.json | head -3' "$F/vitest-pass.txt")" || fail "grep vitest hook 報錯"
+assert_eq "$out" "" "只是提到測試字樣不提醒"
 assert_eq "$(lines "$J")" "$n" "有 shell 運算子的指令不寫紀錄"
 
 # ---------- 對不到卡不寫紀錄 ----------

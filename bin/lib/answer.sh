@@ -193,8 +193,13 @@ out = "dispatched" if dispatched else "undispatched"
 if dispatched and agent == "claude" and forge_grant: out += " relaunch"
 elif agent == "claude" and mcp_relaunch: out += " relaunch mcp"
 elif mcp and dispatched: out += " mcp-unread"
-# 前三行給 bash 判斷要不要把答案當測試輸出解析，以及是哪一個 gate（--gate 可以只給標題第一個詞，這裡印完整標題）
-print("needs-run" if field("needs") == "run" else "-")
+# 前三行給 bash 判斷要不要把答案當測試輸出解析，以及是哪一個 gate（--gate 可以只給標題第一個詞，這裡印完整標題）。
+# 問題或建議在講測試的 needs: run 多帶 test：答案沒有測試輸出時要說一聲（design D37）；push 這類代跑的答案本來就沒有
+TEST_GATE = re.compile(r"測試|vitest|pytest|tests/run\.sh|pnpm\s+test|ring[0-9]|\.test\.|\btest_")
+if field("needs") == "run":
+    print("needs-run test" if TEST_GATE.search(field("問題") + "\n" + field("建議")) else "needs-run")
+else:
+    print("-")
 print(title_of(sec))
 print(field("opened_at"))
 print(out)
@@ -204,8 +209,8 @@ PY
   needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"
   opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
-  if [ "$needs_run" = needs-run ]; then
-    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at")"
+  if [ "${needs_run%% *}" = needs-run ]; then
+    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}")"
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -248,9 +253,9 @@ PY
 }
 
 # needs: run 的答案若貼了測試輸出，用紀錄 hook 同一套解析器寫成 source answer 的紀錄，指紋取卡 worktree 當下。
-# 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫也不說。
+# 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫，gate 在講測試時說一聲（design D37）。
 # 沒寫成時印一行原因，給 stderr 與送給 agent 的話用；這一步失敗不擋答案，一律回 0。
-answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at>
+answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空>
   local wt rc=0 err
   if ! wt="$(st_card_worktree "$1" "$2")"; then
     printf '找不到 %s 的 worktree，貼回的輸出沒寫成測試紀錄' "$2"
@@ -258,7 +263,8 @@ answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at>
   fi
   err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
-    0|3) ;;
+    0) ;;
+    3) [ "${6:-}" != " test" ] || printf '答案裡沒有測試輸出，沒寫成紀錄；要算數就貼回完整的測試輸出' ;;
     *) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
   esac
   return 0
