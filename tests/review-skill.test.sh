@@ -270,6 +270,26 @@ assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'
 grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令"
 ! grep -qF -- 'even a read' "$FX/noci" || fail "No CI 段不該再寫 hook 連讀都擋的繞路說明"
+# --- guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes ---
+grep -F '**Agent A, spec conformance**' "$STEP2" > "$FX/agentA"; [ -s "$FX/agentA" ] || fail "Agent A 段不見了"
+# Scenario：規格卡逐子句附出處
+assert_fixed '逐子句附 file:line' "$FX/agentA"
+assert_fixed '已知缺口 → 卡' "$FX/agentA"
+assert_fixed 'can tell that row apart from the others' "$FX/agentA"
+# Scenario：已知缺口不寫成規範句（反例：寫成 SHALL 或 MAY 的已知安全缺口是發現）
+assert_fixed 'A known security gap written as SHALL or MAY is a MUST_FIX finding' "$FX/agentA"
+grep -F 'has `mr: none`, 範圍內' "$STEP3" > "$FX/mrnone"; [ -s "$FX/mrnone" ] || fail "Step 3 的 mr: none 段不見了"
+assert_fixed '逐子句附 file:line' "$FX/mrnone"
+# Scenario：安全發現排在範圍外規則開頭；共用 brief 寫未重現
+assert_fixed '未重現' "$STEP2"
+assert_fixed 'Bash may be denied' "$STEP2"
+grep -F -- '- **範圍外.**' "$STEP4" > "$FX/outscope"; [ -s "$FX/outscope" ] || fail "Step 4 範圍外 bullet 不見了"
+OUT_FIRST="$(sed -E 's/^- \*\*範圍外\.\*\* //; s/\. .*//' "$FX/outscope")"
+grep -qF '閘門繞過' <<< "$OUT_FIRST" || fail "範圍外第一句要提閘門繞過: $OUT_FIRST"
+# 反例：安全規則不藏在括號裡
+! grep -qE '\([^)]*閘門繞過[^)]*\)' <<< "$OUT_FIRST" || fail "閘門繞過不能寫在括號裡: $OUT_FIRST"
+! grep -qF '(a security or data-loss incident' "$FX/outscope" || fail "範圍外不該再用括號帶安全規則"
+
 # grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的；這段要留在檔尾
 rm -rf "$FX"
 source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"
