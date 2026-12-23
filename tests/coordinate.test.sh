@@ -571,7 +571,7 @@ assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
 assert_eq "$(count '^notification show \[demo/g\] ')" 0 "第二輪不重送"
 # 答「刻意拿掉」：照樣歸檔；答別的（說補回了但 delta 還是少）：不歸檔
 # 驗收：specs/archive-scenario-drop-check/spec.md「答別的而 delta 仍少時不歸檔（反例）」「答刻意拿掉時照樣歸檔（正例）」
-sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta\n' >> "$GATES_G"
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta，照常歸檔\n' >> "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^openspec archive')" 0 "答了補回但還少，不歸檔：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'scenario' || fail "答了補回但還少要記 ??：$(cat "$LOG")"

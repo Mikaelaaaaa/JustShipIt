@@ -48,7 +48,7 @@ opsx_transcript-extract() {
   mkdir -p "$OPSX_STATE_DIR/transcripts"
   out="$OPSX_STATE_DIR/transcripts/$repo-$slug.jsonl"
   jq -c -R --rawfile pats "$OPSX_ROOT/hooks/secret-patterns.txt" -f "$OPSX_ROOT/bin/lib/transcript-filter.jq" \
-    "$newest" > "$out.tmp" || die "transcript-extract: jq 抽不出 $newest"
+    "$newest" > "$out.tmp" || { rm -f "$out.tmp"; die "transcript-extract: jq 抽不出 $newest"; }
   mv "$out.tmp" "$out"
   printf '%s\n' "$out"
 }

@@ -4,12 +4,14 @@
 # $pats 是 commit 密鑰掃描用的同一份 pattern 檔（label:::regex 一行一條）。命中的片段換成 [REDACTED]。
 # 遮在每個字串上、tostring 之前：tostring 後引號會變成 \"，帶引號的 pattern 就對不到；也在截斷之前，密鑰切在截斷點上時前半段不會漏出。
 [$pats | split("\n")[] | select(. != "") | split(":::") | last] as $res
+# 一條規則都沒有時什麼都遮不到，跟 commit 掃描一樣擋下，不寫出未遮的檔
+| if ($res | length) == 0 then error("secret-patterns.txt 沒有任何規則，遮不了密鑰") else . end
 | def redact: reduce $res[] as $re (.; gsub($re; "[REDACTED]"));
   def clean: walk(if type == "string" then redact else . end);
   fromjson?
   | select(.type == "user" or .type == "assistant")
   | {t: .type, c: ((.message.content // "") | if type == "string" then redact else ([.[] |
-      if .type == "text" then (.text | redact)
+      if .type == "text" then (.text | if type == "string" then redact else . end)
       elif .type == "tool_use" then "[tool] \(.name) \(.input | clean | tostring | .[0:400])"
       elif .type == "tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | clean | tostring | .[0:300])"
       else empty end] | join("\n")) end)}

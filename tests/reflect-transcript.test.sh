@@ -116,6 +116,8 @@ HF="hf_$(rep c 34)"
   # tostring 後 {"command":" 佔 12 字，ghp_ 從第 390 字開始，跨過 400 字截斷點
   tool "$(rep x 378)$LATE"
   jq -nc --arg c "token is $HF" '{type:"user",message:{content:[{type:"tool_result",content:$c}]}}'
+  # text 是 null 的區塊：照舊當空字串，不讓整次抽取失敗
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":null},{"type":"text","text":"null 之後的話"}]}}'
 } > "$SPROJ/s.jsonl"
 sout="$(cd "$R" && opsx transcript-extract sec 2>"$FX/err")" || fail "有密鑰的 transcript 要回 0: $(cat "$FX/err")"
 for s in "${SECRETS[@]}" "$HF"; do
@@ -124,6 +126,7 @@ done
 grep -qF 'ghp_b' "$sout" && fail "跨過截斷點的密鑰前半段不能漏出：$(cat "$sout")"
 assert_eq "$(jq -r 'select(.c | contains("[REDACTED]")) | .c' "$sout" | grep -c '^\[')" 8 "八則都要遮成 [REDACTED]：$(cat "$sout")"
 assert_grep '\[tool\] Bash' "$sout"; assert_grep '\[result\] token is \[REDACTED\]' "$sout"
+assert_grep 'null 之後的話' "$sout"
 
 # --- 沒有密鑰的內容不變（反例）：上面「有 transcript」那段的逐列比對沒有 [REDACTED] ---
 assert_not_grep 'REDACTED' "$out"
@@ -135,6 +138,14 @@ rc=0; (cd "$R" && OPSX_ROOT="$FX/root" bash "$FX/root/bin/opsx" transcript-extra
 [ "$rc" -ne 0 ] || fail "讀不到 pattern 檔要非零：$(cat "$FX/out")"
 assert_grep 'secret-patterns.txt' "$FX/err"
 [ ! -s "$FX/out" ] || fail "讀不到 pattern 檔不印路徑: $(cat "$FX/out")"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl.tmp"
+# pattern 檔在但一條規則都沒有（D9）：跟 commit 掃描一樣擋，不寫出未遮的檔
+printf '\n\n' > "$FX/root/hooks/secret-patterns.txt"
+rc=0; (cd "$R" && OPSX_ROOT="$FX/root" bash "$FX/root/bin/opsx" transcript-extract sec) > "$FX/out" 2> "$FX/err" || rc=$?
+[ "$rc" -ne 0 ] || fail "pattern 檔沒有規則要非零：$(cat "$FX/out")"
+assert_grep 'secret-patterns.txt' "$FX/err"
+[ ! -s "$FX/out" ] || fail "pattern 檔沒有規則不印路徑: $(cat "$FX/out")"
 assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
 assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl.tmp"
 

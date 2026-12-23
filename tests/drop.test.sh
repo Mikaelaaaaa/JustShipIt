@@ -396,15 +396,29 @@ before="$(shasum "$W/openspec/workplan.yaml")"
 out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
 assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"
 assert_no_file "$W/openspec/changes/$WQ"
-# workplan 拿不掉（design D22）：卡照樣捨棄，但指令回非 0、stderr 點名 workplan，協調者看得到
+# workplan 讀不了（runtime-fixes-followups D8，取代 #368 D22 的「卡照樣捨棄」）：動卡前就擋，回非 0、說讀不到哪個檔、卡不動
 WV="$(opsx new --name wv --repo "$W" -- workplan 壞了)"
 # workplan.yaml 是資料夾：讀它就 OSError（壞掉的 YAML 讀成空的，drop_card 只會回「不在 workplan」）
 rm -f "$W/openspec/workplan.yaml"; mkdir "$W/openspec/workplan.yaml"
 rc=0; out="$(opsx drop "$WV" --repo "$W" -- 不要了 2>&1)" || rc=$?
-[ "$rc" -ne 0 ] || fail "workplan 拿不掉要回非 0：$out"
+[ "$rc" -ne 0 ] || fail "workplan 讀不了要回非 0：$out"
+assert_dir "$W/openspec/changes/$WV"; assert_not_grep '^outcome: declined$' "$W/openspec/changes/$WV/.openspec.yaml"
+arch=("$W"/openspec/changes/archive/*-"$WV"); [ ! -e "${arch[0]}" ] || fail "workplan 讀不了，卡不能被歸檔"
+case "$out" in *"$W/openspec/workplan.yaml"*) ;; *) fail "要說讀不到哪個檔：$out" ;; esac
+case "$out" in *"沒有捨棄"*) ;; *) fail "卡沒動，要說沒有捨棄：$out" ;; esac
+# workplan 讀得了但寫不進去（#368 D22 照舊）：試算過了，卡照樣歸檔，回非 0、說 workplan 沒拿掉
+rmdir "$W/openspec/workplan.yaml"
+printf '%s\n' 'features:' '  - name: fv' '    prs:' '      - name: wv' '        branch: feat/wv/m' '        status: pending' '        changes:' '          - name: wv' '            status: pending' \
+  '      - name: wy' '        branch: feat/wy/m' '        status: pending' '        depends-on: [wv]' '        changes:' '          - name: wy' '            status: pending' > "$W/openspec/workplan.yaml"
+assert_file "$W/openspec/workplan.lock"
+# openspec/ 不能開新檔：write_atomic 的暫存檔建不起來；changes/ 底下照樣能歸檔
+chmod 555 "$W/openspec"
+rc=0; out="$(opsx drop "$WV" --repo "$W" -- 不要了 2>&1)" || rc=$?
+chmod 755 "$W/openspec"
+[ "$rc" -ne 0 ] || fail "workplan 寫不進去要回非 0：$out"
 assert_no_file "$W/openspec/changes/$WV"
 case "$out" in *"已捨棄並歸檔，但 workplan 沒拿掉"*) ;; *) fail "要說已歸檔、workplan 沒拿掉：$out" ;; esac
-case "$out" in *"沒有捨棄"*) fail "卡已歸檔，不能報沒有捨棄：$out" ;; esac
+assert_grep '^      - name: wv$' "$W/openspec/workplan.yaml"
 
 # ========== 捨棄前先驗 workplan 形狀（drop-workplan-shape-check）==========
 S2="$(mk_opsx_repo s2)"; SX="$(opsx new --name wx --repo "$S2" -- 要捨棄的)"; SCH="$S2/openspec/changes"
@@ -427,7 +441,7 @@ pr_lines() { # <PR 名> [depends-on 的值]
 }
 shape_refused "features 是字串" features 'features: abc'
 shape_refused "PR 的 depends-on 是字串" depends-on 'features:' '  - name: fs' '    prs:' "$(pr_lines wx wy)"
-shape_refused "最上層是 list" workplan '- features'
+shape_refused "最上層是 list" 最上層 '- features'
 shape_refused "prs 是 mapping" prs 'features:' '  - name: fs' '    prs:' '      wx: pending'
 shape_refused "changes 的元素是字串" changes 'features:' '  - name: fs' '    prs:' '      - name: wx' '        branch: feat/wx/m' '        status: pending' '        changes: [wx]'
 shape_refused "feature 的 depends-on 是字串" depends-on 'features:' '  - name: fs' '    depends-on: fz' '    prs:' "$(pr_lines wx)"
