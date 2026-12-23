@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
+# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] [--cmd <指令> --output-file <檔> [--failed]] <text…>：回一個 gate。
+# --cmd 與 --output-file 一起給時，needs: run gate 的測試紀錄從輸出檔照指令解析，不解析答案文字；--failed 表示指令以非 0 結束。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
@@ -15,9 +16,12 @@
 source "$OPSX_ROOT/bin/lib/route.sh"
 
 opsx_answer() {
-  local slug="" sub="" gate="" grant="" top="" by="" text=()
+  local slug="" sub="" gate="" grant="" top="" by="" text=() run_cmd="" run_cmd_set="" run_out="" run_failed=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --cmd) [ $# -ge 2 ] || die "answer: --cmd 要接指令"; run_cmd="$2"; run_cmd_set=1; shift 2 ;;
+      --output-file) [ $# -ge 2 ] || die "answer: --output-file 要接檔案"; run_out="$2"; shift 2 ;;
+      --failed) run_failed=1; shift ;;
       --sub) sub="$2"; shift 2 ;;
       --by) by="$2"; shift 2 ;;
       --gate) gate="$2"; shift 2 ;;
@@ -28,7 +32,13 @@ opsx_answer() {
       *) if [ -z "$slug" ]; then slug="$1"; else text+=("$1"); fi; shift ;;
     esac
   done
-  [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] <text…>"
+  [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--cmd <指令> --output-file <檔> [--failed]] <text…>"
+  if [ -n "$run_out" ] || [ -n "$run_cmd_set" ]; then
+    [ -n "$run_out" ] && [ -n "$run_cmd_set" ] || die "answer: --output-file 與 --cmd 要一起給"
+    [ -f "$run_out" ] && [ -r "$run_out" ] || die "answer: 讀不到 --output-file $run_out"
+  elif [ -n "$run_failed" ]; then
+    die "answer: --failed 要跟 --output-file、--cmd 一起給"
+  fi
   case "$grant" in ""|this|card|repo) ;; *) die "answer: --grant 要是 this|card|repo，收到 $grant" ;; esac
   case "$by" in ""|coordinator) ;; *) die "answer: --by 只收 coordinator，收到 $by" ;; esac
   [ -n "$top" ] || top="$(git_toplevel)"
@@ -226,7 +236,7 @@ PY
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"
   opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
   if [ "${needs_run%% *}" = needs-run ]; then
-    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}")"
+    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$run_out" "$run_cmd" "$run_failed")"
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -270,11 +280,17 @@ PY
 
 # needs: run 的答案若貼了測試輸出，用紀錄 hook 同一套解析器寫成 source answer 的紀錄，指紋取卡 worktree 當下。
 # 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫，gate 在講測試時說一聲（design D37）。
+# 帶了輸出檔與指令（協調者代跑）時改用它們：一行答案裡沒有每檔行，照指令解析才有範圍檢查。
 # 沒寫成時印一行原因，給 stderr 與送給 agent 的話用；這一步失敗不擋答案，一律回 0。
-answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空>
+answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空> [<輸出檔> <指令> <1 表示指令失敗>]
   local wt rc=0 err
   if ! wt="$(st_card_worktree "$1" "$2")"; then
     printf '找不到 %s 的 worktree，貼回的輸出沒寫成測試紀錄' "$2"
+    return 0
+  fi
+  if [ -n "${7:-}" ]; then
+    err="$(bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$8" ${9:+--failed} --gate "$4" --opened-at "$5" < "$7" 2>&1 >/dev/null)" || rc=$?
+    [ "$rc" = 0 ] || printf '代跑的輸出沒寫成測試紀錄：%s' "$err"
     return 0
   fi
   err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
