@@ -163,6 +163,39 @@ done <<'ROWS'
 127|pnpm: command not found|exit 127；輸出尾段：pnpm: command not found
 ROWS
 
+# ========== 代跑 vitest 把完整輸出與指令交給 opsx answer 寫每檔紀錄（Scenario Outline，正例）==========
+# answer_call：最後一次 opsx answer 的整行（fake opsx 記下參數後交給真的 opsx）
+answer_call() { grep '^opsx answer a --gate g1 ' "$OPSX_FAKE_LOG" | tail -n 1; }
+# 指令,exit,每檔行,要不要 --failed
+while IFS=',' read -r cmd rc line failed; do
+  run_gate "$cmd"; : > "$OPSX_FAKE_LOG"
+  printf '%s' "$rc" > "$FX/pnpm-rc"
+  printf ' %s\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n' "$line" > "$FX/pnpm-out"
+  round || fail "[$cmd exit $rc] rc：$(cat "$FX/out")"
+  wait_for "$A/gates.md" '^status: answered' || fail "[$cmd exit $rc] 要作答：$(cat "$LOG")"
+  call="$(answer_call)"
+  case "$call" in *" --cmd $cmd --output-file "*) ;; *) fail "[$cmd exit $rc] 作答要帶 --cmd 與 --output-file：$call" ;; esac
+  case "$call" in *" --failed -- "*) got=yes ;; *) got=no ;; esac
+  assert_eq "$got" "$failed" "[$cmd exit $rc] --failed"
+  case "$call" in *" -- 協調者代跑：$cmd → exit $rc"*) ;; *) fail "[$cmd exit $rc] 答案文字還是一行摘要：$call" ;; esac
+  out="${call#* --output-file }"; out="${out%% *}"
+  grep -qF -- "$line" "$out" || fail "[$cmd exit $rc] 輸出檔要有完整輸出（每檔行）：$(cat "$out" 2>&1)"
+  case "$out" in "$OPSX_STATE_DIR"/mechrun/*) ;; *) fail "[$cmd exit $rc] 輸出檔要放在 state 的 mechrun 底下：$out" ;; esac
+  # 紀錄寫不成（這裡的 worktree 不是 git）不算答不進去：答案照寫，不記號、不通知
+  assert_not_grep '代跑完答不進去' "$LOG"
+done <<'ROWS'
+pnpm vitest run a.test.ts,0,✓ a.test.ts (3 tests),no
+pnpm exec vitest run a.test.ts,0,✓ a.test.ts (3 tests),no
+pnpm vitest run a.test.ts,1,× a.test.ts (3 tests | 1 failed),yes
+ROWS
+
+# ========== 型別檢查代跑不帶輸出檔，不寫紀錄（反例）==========
+run_gate "pnpm exec tsc --noEmit"; : > "$OPSX_FAKE_LOG"
+round || fail "tsc rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "tsc 要作答：$(cat "$LOG")"
+call="$(answer_call)"
+case "$call" in *--output-file*|*--cmd*|*--failed*) fail "型別檢查不帶 --cmd、--output-file、--failed：$call" ;; esac
+
 # ========== 跑的期間被答掉不覆寫（反例）==========
 run_gate "pnpm vitest run a.test.ts"
 : > "$FX/pnpm-hold"
@@ -180,6 +213,7 @@ run_gate "pnpm vitest run a.test.ts"
 round || fail "逾時 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "逾時要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → 逾時 2 秒"*) ;; *) fail "逾時的答案要寫逾時幾秒：$(answer_of)" ;; esac
+case "$(answer_call)" in *" --failed -- "*) ;; *) fail "逾時算整次失敗，要帶 --failed：$(answer_call)" ;; esac
 rm -f "$FX/pnpm.ended" "$FX/pnpm-hold"
 sleep 1
 [ ! -f "$FX/pnpm.ended" ] || fail "逾時要殺掉 pnpm，放行後它不該還在跑完"

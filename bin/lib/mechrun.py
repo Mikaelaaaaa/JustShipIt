@@ -1,4 +1,5 @@
 """coordinate 自己跑的機械性 run gate：建議指令切成 argv 比對白名單，在卡的 worktree 背景跑，跑完照實 opsx answer。
+vitest 的完整輸出另存在 <state>/mechrun/<名>.out，帶 --cmd、--output-file 交給 answer 寫每檔測試紀錄。
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
@@ -114,10 +115,14 @@ def profile_text(worktree, state, home, tmpdir):
     ]) + "\n"
 
 
+def gate_name(label, gate):
+    """這個 gate 在 <state>/mechrun/ 底下的檔名（不含副檔名）：鎖、profile 與輸出檔共用。"""
+    return hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
+
+
 def write_profile(state, label, gate, worktree):
     """寫這個 gate 的 profile 到 <state>/mechrun/<名>.sb，回路徑。"""
-    name = hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-    path = os.path.join(state, LOCK_DIR, name + ".sb")
+    path = os.path.join(state, LOCK_DIR, gate_name(label, gate) + ".sb")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     safefile.write_atomic(path, profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir()))
     return path
@@ -130,8 +135,7 @@ def start(state, top, slug, sub, gate, worktree, label, cmd):
     """這個 gate 沒有子程序在跑就起一個（不等它）回 True；已有在跑的回 False。"""
     d = os.path.join(state, LOCK_DIR)
     os.makedirs(d, exist_ok=True)
-    name = hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-    with safefile.open_lock(os.path.join(d, name + ".lock")) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
+    with safefile.open_lock(os.path.join(d, gate_name(label, gate) + ".lock")) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -184,8 +188,15 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
     text = summary(cmd, rc, out)
+    # 一行答案裝不下每檔行：vitest 的完整輸出另存一份交給 answer 寫紀錄；型別檢查不是測試，不寫
+    record = []
+    argv = mechshape.command(cmd) or []
+    if any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
+        path = os.path.join(state, LOCK_DIR, gate_name(label, gate) + ".out")
+        safefile.write_atomic(path, out)
+        record = ["--cmd", cmd, "--output-file", path, *(["--failed"] if rc != 0 else [])]
     try:
-        a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
+        a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, *record, "--", text],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
         arc, why = a.returncode, " ".join((a.stderr or a.stdout).split())[:200]
     except OSError as e:
