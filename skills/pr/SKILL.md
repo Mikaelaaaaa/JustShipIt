@@ -56,6 +56,8 @@ The chain stops here for the user. After this skill nobody touches the MR, not f
 5c. **Logic map, once.** After the MR URL is in report.md, `Read references/logic-map.md` and follow it: it builds the map with one fresh subagent, says what to do when that fails, and how to handle each row. When `## 邏輯表` already names this card's map or starts with `skip：`, build nothing, however far the head has moved since; only handle the rows. A row that contradicts design.md or the spec is fixed in this card: the file adds its task and sends the card to `/opsx-workflow:apply <slug>`, which comes back here to push. On the way back, after the push, append ` · 已修 <sha>` to the 決定 cell of every row whose task is now checked, where `<sha>` is the fixing commit. 範圍外 rows open cards. 「待決定」 rows open no gate; they go into the message of step 6. When the map failed, its gate is open: stop here and do not go on to step 6.
 6. **Hand it to the user, then stop.** Read the CI state once (`glab mr view <iid> --output json`, or `gh pr checks <n>`, as its own Bash command). Write the message below under `## 給使用者審` in report.md, placed after the `## MR` section and replacing an earlier one, and send the same text as your reply. It goes into the file because this pane is closed once you stop, and the coordinator and the user read it there. Write it last, after every row is handled and every fix is pushed: the section is what puts the card in 等你審, and 審的版本 is the version the approval is checked against. `Read ../unslop/SKILL.md` and apply it first; the reader judges business behavior, so write that, not function names.
 
+   Before you write the message, run `opsx post-review <slug> --from-map --repo <main checkout>` from this checkout as its own Bash command. It lists the files the card changed after the version the map was built from, with the same exclusions as after an approval, so commits that fixed map rows after the map was built show up here. When it lists files, read their diff (`git diff <map sha>..HEAD -- <file>`, and `git show --remerge-diff <merge>` for a conflict) and add the part that starts `邏輯表停在 <sha>，之後改了：`, with one line per change in business language. `<sha>` is the first 7 characters of the sha on the `## 邏輯表` line. When it lists nothing, leave that part out. A non-zero exit is not "nothing changed": write a `type: decision` gate with its stderr and stop, and do not write `## 給使用者審`. Do not rebuild the map for these changes, and leave the `## 邏輯表` line as it is.
+
    ```
    <MR 網址>
    審的版本：<MR head sha 前 7 碼>
@@ -63,6 +65,9 @@ The chain stops here for the user. After this skill nobody touches the MR, not f
 
    這支改了什麼
    - <照業務寫，一項一行，取自邏輯表的 PR Overview 與功能清單>
+
+   邏輯表停在 <sha>，之後改了：
+   - <照業務寫，一項一行，讀那段範圍的 diff>
 
    要你裁的（回「1A 2B」就好）
    1. <情境，用誰做了什麼會看到什麼來寫> A. <選項>（建議） B. <選項>
@@ -73,12 +78,17 @@ The chain stops here for the user. After this skill nobody touches the MR, not f
    review 留下的建議
    3. <照業務寫，不改會怎樣> A. 接受，不改（建議） B. 開卡 C. 這支修
 
+   不算數的實跑（要重跑嗎？回「重跑」或「不用」）
+   - <實跑的 sha> · <涵蓋的檔> · <過期標的 sha> 之後改過，沒重跑
+
    CI：<下表的寫法>
 
    審過請按看板的「審過了」，或回我「審過」加上面的答案；要不要 CI 綠了自動合併也一起說。
    ```
 
    Number the three lists together. They are the 「待決定」 rows without a mark, and the items under `### 確認時看到的其他 bug` and under `### Consider` in report.md without `· 接受` or `· 開卡 <slug>`. Each of them blocks the merge until it is marked, so one left out here would stop the card later with nobody asked. When all three are empty, write `沒有要你裁的項目` instead of leaving the part out, so the user knows it was checked. A 「待決定」 row is a product decision nobody has made, so say what happens today and what each option changes.
+
+   List under 不算數的實跑 every line under `## 實跑` in report.md that ends with `過期（…）`, one line each, and ask whether to rerun them. The review's confirm pass marked them because a later fix changed a file the run covered, so the run no longer proves the version the user reviews. When no line there ends with `過期（…）`, or report.md has no `## 實跑`, leave that part out.
 
    | CI | 寫法 |
    |---|---|

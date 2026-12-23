@@ -240,6 +240,34 @@ assert_fixed '| missing, or its first line is not `# Review · <slug> · 第 <N>
 # 從模板重寫時保留清單含 ## MR、## 邏輯表、### 待修（範圍內）（D87）
 assert_fixed 'above all an existing `## MR` section and `## 邏輯表` line' "$STEP5"
 assert_fixed 'it carries those two over, and every item under `### 待修（範圍內）` whose `R` task in tasks.md is still unchecked' "$STEP5"
+# --- logic-map-own-diff-rebuild specs/review-once「review 重寫報告時保留實跑段」---
+assert_grep '^## 實跑$' "$STEP5"
+assert_fixed '- <sha 前 7 碼> · <涵蓋的檔，逗號分隔> · <結果>' "$STEP5"
+assert_fixed 'Both the review and the confirm pass keep the `## 實跑` section as it is, the same way as `## MR` and `## 邏輯表`: a rewrite from the template carries it over line for line, and only the confirm pass changes a line of it, by Step 4.' "$STEP5"
+# Scenario：review 把 tasks.md 記的實跑搬進報告；已經在的行不重複加；第一次 review 與確認那一步都搬
+assert_fixed 'Whenever review writes report.md, in this step and in the confirm pass, copy every `- 實跑：<sha> · <files> · <result>` sub-line in tasks.md whose sha is not already on a line under `## 實跑` into that section as `- <sha> · <files> · <result>`.' "$STEP5"
+assert_fixed 'A sha already listed is never added a second time.' "$STEP5"
+
+# --- logic-map-own-diff-rebuild specs/review-once「改到實跑涵蓋的檔就標過期」（Examples 每一列）、「已經過期的再被改到只換 sha」---
+grep -F -- '- **Real runs gone stale**' "$STEP4" > "$FX/stale"; [ -s "$FX/stale" ] || fail "Step 4 找不到 Real runs gone stale 段"
+# 先把 tasks.md 的實跑搬進報告再比對，R task 記的實跑也會被檢查
+assert_fixed 'Before the stale check, copy every `實跑：` sub-line of tasks.md into `## 實跑` as Step 5 says, so a run recorded under an `R` task is checked too.' "$FX/stale"
+# 一般確認與合 main 後的確認都做；段落在兩種確認之後
+assert_fixed 'In both confirm passes above, the ordinary one and the base-merge one' "$FX/stale"
+[ "$(line_of '- **Base-merge confirm pass**' "$SK")" -lt "$(line_of '- **Real runs gone stale**' "$SK")" ] || fail "過期段要在兩種確認之後"
+# 改了涵蓋檔 skills/grill/SKILL.md：行尾標過期，sha 是改到它的最後一個 commit
+assert_fixed 'When that diff changes a covered file of a line, append ` · 過期（<sha> 後未重跑）` to the end of the line, where `<sha>` is the first 7 characters of the last commit in that diff that changed one of the line'"'"'s covered files.' "$FX/stale"
+# 改了 skills/review/SKILL.md（不是涵蓋檔）：不變
+assert_fixed 'A line none of whose covered files the diff changed stays as it is.' "$FX/stale"
+# 只改測試檔：不變
+assert_fixed 'A test file is not rule text a real run covers, so a diff that changes only tests marks nothing.' "$FX/stale"
+# 只是合進 main：不變
+assert_fixed 'What a merge brought in from main is not this card'"'"'s fix and marks nothing; a conflict resolution that changes a covered file does.' "$FX/stale"
+# 已經過期的再被改到只換 sha，不疊第二個過期（
+assert_fixed 'A line that already ends with ` · 過期（<old sha> 後未重跑）` gets only its sha replaced, so a line never has two `過期（`.' "$FX/stale"
+# 不重派實跑
+assert_fixed 'Never dispatch the real run again' "$FX/stale"
+
 # Scenario：CI 偵測的邊界（Examples 每一列）
 assert_fixed 'A GitLab primary has CI when the repo has a committed `.gitlab-ci.yml`, one `git ls-files` lists; a file only in the working tree is no CI;' "$FX/noci"
 assert_fixed 'a GitHub primary has CI when `.github/workflows/` itself holds a `.yml` or `.yaml` file; one in a subdirectory of it does not count' "$FX/noci"

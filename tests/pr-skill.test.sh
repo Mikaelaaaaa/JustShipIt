@@ -79,6 +79,27 @@ for k in '<MR 網址>' '邏輯表：' '這支改了什麼' '要你裁的' '確�
   'under `## 給使用者審` in report.md' 'Red CI is reported, not fixed' 'Open no gate and do not continue to `/opsx-workflow:babysit <slug>`'; do
   assert_fixed "$k" "$HAND"
 done
+# --- logic-map-own-diff-rebuild specs/user-review-stage「交審訊息列出邏輯表沒涵蓋的改動」 ---
+# 交審訊息列出表沒涵蓋的改動：寫訊息前單獨跑 --from-map，列出檔就加「邏輯表停在」一段，照業務一項一行，不重產表
+assert_fixed 'Before you write the message, run `opsx post-review <slug> --from-map --repo <main checkout>` from this checkout as its own Bash command.' "$HAND"
+assert_fixed '邏輯表停在 <sha>，之後改了：' "$HAND"
+assert_fixed 'When it lists files, read their diff (`git diff <map sha>..HEAD -- <file>`, and `git show --remerge-diff <merge>` for a conflict) and add the part that starts `邏輯表停在 <sha>，之後改了：`, with one line per change in business language.' "$HAND"
+assert_fixed 'Do not rebuild the map for these changes, and leave the `## 邏輯表` line as it is.' "$HAND"
+[ "$(grep -nF 'opsx post-review <slug> --from-map' "$SK" | head -1 | cut -d: -f1)" -lt "$(grep -nF '<MR 網址>' "$SK" | head -1 | cut -d: -f1)" ] || fail "--from-map 要在訊息樣板之前跑"
+# 表之後沒有改動就不加這一段
+assert_fixed 'When it lists nothing, leave that part out.' "$HAND"
+# 算不出改動就停下：decision gate 附 stderr，不寫 ## 給使用者審
+assert_fixed 'A non-zero exit is not "nothing changed": write a `type: decision` gate with its stderr and stop, and do not write `## 給使用者審`.' "$HAND"
+# references/logic-map.md 開頭指向這一步，HEAD 往前走仍不重產
+assert_fixed 'What the card changed between the map'"'"'s sha and the version handed to the user is listed in the message of `/opsx-workflow:pr` step 6, from `opsx post-review <slug> --from-map`, not by a new map.' "$MAP"
+assert_fixed 'nobody builds it again when the head moves' "$MAP"
+
+# --- logic-map-own-diff-rebuild specs/user-review-stage「交審訊息列出過期的實跑」「沒有過期的實跑不加這一段」---
+assert_fixed '不算數的實跑（要重跑嗎？回「重跑」或「不用」）' "$HAND"
+assert_fixed '- <實跑的 sha> · <涵蓋的檔> · <過期標的 sha> 之後改過，沒重跑' "$HAND"
+assert_fixed 'List under 不算數的實跑 every line under `## 實跑` in report.md that ends with `過期（…）`, one line each, and ask whether to rerun them.' "$HAND"
+assert_fixed 'When no line there ends with `過期（…）`, or report.md has no `## 實跑`, leave that part out.' "$HAND"
+
 # 審的是哪個版本要寫在訊息裡；推之前先拿掉舊訊息，斷在半路的卡才會回 pr，不會停在等你審
 assert_fixed "審的版本：<MR head sha 前 7 碼>" "$HAND"
 assert_fixed "While the user has not approved this MR, delete the \`## 給使用者審\` section from report.md before the push" "$SK"

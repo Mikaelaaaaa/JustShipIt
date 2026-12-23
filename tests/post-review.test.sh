@@ -80,5 +80,39 @@ reset; git checkout -q main; put src/z.ts z; commit src/z.ts; SIDE="$(git rev-pa
 bad "審過的版本不在分支上" '不在目前分支'
 approved 1234567; bad "沒有這個 commit" '不在目前分支'
 printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/7\n' > "$C/report.md"; bad "還沒審過" '還沒審過'
+
+# --from-map：從 `## 邏輯表` 那一行的 sha 算起，不看 審過：、審後：
+# 驗收：openspec/changes/logic-map-own-diff-rebuild/specs/post-review-babysit/spec.md
+mapped() { printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/7\n\n## 邏輯表\n\nopenspec/changes/m1/logic-map.md · %s\n' "$1" > "$C/report.md"; }
+remap() { reset; mapped "$BASE"; }
+from_map() { # <名> <要印的>：退出 0、stdout 是要印的
+  local out; out="$(opsx post-review m1 --from-map 2>"$FX/err")" || fail "$1：要退出 0：$(cat "$FX/err")"
+  assert_eq "$out" "$2" "$1"
+}
+remap; put skills/grill/SKILL.md x; commit skills/grill/SKILL.md
+from_map "從邏輯表算起：改了 skill" "skills/grill/SKILL.md"
+remap; on_main src/other.ts new; git merge -q --no-edit main
+from_map "從邏輯表算起：乾淨地合進 main" ""
+remap; put tests/a.test.sh x; commit tests
+from_map "從邏輯表算起：只改測試檔" ""
+reset; conflict src/b.ts both; mapped "$(git rev-parse HEAD^1)"
+from_map "從邏輯表算起：解衝突時改了 src/b.ts" "src/b.ts"
+remap
+from_map "從邏輯表算起：沒有新 commit" ""
+remap; put src/a.ts changed; commit src/a.ts; printf '審過：9999999 2026-12-16T10:00:00+08:00\n' >> "$C/report.md"
+from_map "從邏輯表算起：不讀 審過：" "src/a.ts"
+remap; put src/a.ts changed; commit src/a.ts; printf '審後：%s · 已問\n' "$(git rev-parse HEAD)" >> "$C/report.md"
+from_map "從邏輯表算起：不讀 審後：" "src/a.ts"
+reset; put src/a.ts changed; commit src/a.ts; printf '# report\n\n## 邏輯表\nskip：使用者放行（logic-map-failed-1）\n' > "$C/report.md"
+from_map "邏輯表 skip：" ""
+reset; put src/a.ts changed; commit src/a.ts; printf '# report\n\n## MR\nhttps://gitlab.example.com/a/b/-/merge_requests/7\n' > "$C/report.md"
+from_map "沒有邏輯表這一段" ""
+bad_map() { local out; out="$(opsx post-review m1 --from-map 2>"$FX/err")" && fail "$1：要退出非零"; assert_eq "$out" "" "$1：stdout 要空"; assert_grep "$2" "$FX/err"; }
+reset; mapped "$SIDE"
+bad_map "邏輯表的 sha 不在分支上" '邏輯表的版本.*不在目前分支上'
+mapped 1234567
+bad_map "邏輯表的 sha 沒有這個 commit" '邏輯表的版本.*不在目前分支上'
+printf '# report\n\n## 邏輯表\nopenspec/changes/other/logic-map.md · %s\n' "$BASE" > "$C/report.md"
+bad_map "邏輯表那一行是別張卡的" '邏輯表那一行讀不懂'
 assert_rc 2 opsx post-review
 echo ok
