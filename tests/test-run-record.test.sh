@@ -21,13 +21,18 @@ printf 'exit 0\n' > "$R/tests/fine.test.sh"
 printf 'test("a", () => {})\n' > "$R/a.test.ts"
 printf 'test("b", () => {})\n' > "$R/b.test.ts"
 printf 'test("u", () => {})\n' > "$R/src/UserCard.test.ts"
+# vitest 印相對 project root 的路徑（ring0-dom 的 root 是 apps/web）；dup.test.ts 有兩個同結尾的檔
+mkdir -p "$R/apps/web/components" "$R/apps/a" "$R/apps/b"
+printf 'test("x", () => {})\n' > "$R/apps/web/components/x.test.tsx"
+printf 'test("d", () => {})\n' > "$R/apps/a/dup.test.ts"
+printf 'test("d", () => {})\n' > "$R/apps/b/dup.test.ts"
 # 帶值選項的值剛好是存在的資料夾（-m e2e、--cache-dir .pytest_cache）
 mkdir -p "$R/e2e" "$R/.pytest_cache"
 printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
 # 選項帶的設定檔真的存在，才看得出它不會被當成路徑參數縮小範圍
 printf '[tool.pytest.ini_options]\n' > "$R/pyproject.toml"
 printf 'export default {}\n' > "$R/vitest.config.ts"
-git -C "$R" add src tests packages a.test.ts b.test.ts pyproject.toml vitest.config.ts
+git -C "$R" add src tests packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
@@ -107,6 +112,20 @@ n="$(lines "$J")"
 hook "$R" PostToolUse 'pnpm vitest run usercard.test.ts' "$FX/vitest-usercard.txt" >/dev/null || fail "hook 退出非 0：大寫檔名"
 assert_eq "$(lines "$J")" "$((n + 1))" "大寫檔名、小寫篩選字也要寫"
 assert_eq "$(tail -n 1 "$J" | counts '.files["src/UserCard.test.ts"]')" "3 0 0" "src/UserCard.test.ts 的計數"
+# vitest 印相對 project root 的路徑（實跑 ring0-dom 印 components/...）：換成 cwd 底下結尾相同的唯一一個檔
+sed 's#✓ a\.test\.ts#✓ |ring0-dom| components/x.test.tsx#' "$F/vitest-pass.txt" > "$FX/vitest-project-root.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run --project ring0-dom apps/web/components/x.test.tsx' "$FX/vitest-project-root.txt" >/dev/null || fail "hook 退出非 0：project root 相對路徑"
+assert_eq "$(lines "$J")" "$((n + 1))" "相對 project root 的路徑也要寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["apps/web/components/x.test.tsx"]')" "3 0 0" "鍵換成相對 worktree 根的 apps/web/components/x.test.tsx"
+# 結尾相同的檔有兩個：不猜，照原樣交給存在性檢查擋
+printf ' ✓ dup.test.ts (2 tests) 1ms\n\n Test Files  1 passed (1)\n      Tests  2 passed (2)\n' > "$FX/vitest-dup.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-dup.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "同結尾兩個檔 add 退出 3"
+assert_grep 'dup.test.ts' "$FX/err"
+assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "同結尾兩個檔不寫紀錄"
 # 從子資料夾跑、點開頭但不是 ./ 的篩選字：照原樣比對子字串，不換算成路徑
 sed 's#packages/db/##' "$F/vitest-skipped.txt" > "$FX/vitest-skipped-sub.txt"
 n="$(lines "$J")"

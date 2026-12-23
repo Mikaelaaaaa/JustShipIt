@@ -174,6 +174,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
     if totals is None:
         return None
     files = {}
+    listing = []
     for line in output.splitlines():
         m = VITEST_FILE.match(line)
         if m is None:
@@ -182,8 +183,23 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         if c is None:
             return None
         c["passed"] = int(m.group(2)) - c["skipped"] - c["failed"]
-        add_counts(files, rel(m.group(1), cwd, wt), c)
+        add_counts(files, vitest_key(m.group(1), cwd, wt, listing), c)
     return files, totals, 0, 0
+
+
+def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
+    # vitest 印的路徑相對 project 的 root（root: apps/web 印 components/x.test.tsx）：
+    # 相對 cwd 找不到時，換成 cwd 底下結尾相同的唯一一個檔；零個或兩個以上照原樣，交給存在性檢查擋
+    k = rel(printed, cwd, wt)
+    if os.path.isfile(os.path.join(wt, k)):
+        return k
+    if not listing:
+        out = git(wt, "ls-files", "-z", "--cached", "--others", "--exclude-standard").decode("utf-8", "replace")
+        listing.append([p for p in out.split("\0") if p])
+    suffix = "/" + os.path.normpath(printed)
+    base = rel(".", cwd, wt)
+    hits = [p for p in listing[0] if p.endswith(suffix) and under(p, base)]
+    return hits[0] if len(hits) == 1 else k
 
 
 def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
