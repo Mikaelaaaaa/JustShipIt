@@ -7,7 +7,7 @@
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
 #       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， coordinator_unreachable（coordinate 判定事件送不進協調者 session）， coordinator_unreachable_since（判定送不到的開始時間，送得到時 null）， coordinator_session_up（斷線時協調者 session 還開著；沒斷線時 false），
-#       dispatch_paused（<state>/dispatch-paused 在時 true：協調者不派新卡，看板顯示「暫停派新卡」）， unmatched_agents[], errors[{source,message}],
+#       dispatch_paused（<state>/dispatch-paused 在時 true：協調者不派新卡，看板顯示「暫停派新卡」）， main_checkout_stale{repo: {behind, reason, files[], since}}（<state>/main-stale/<repo>.json，主 checkout 跟不上 main 時 coordinate 寫的；沒有時 {}）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch,
@@ -794,10 +794,18 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
               "agent_status": a.get("agent_status"), "cwd": a.get("cwd"), "workspace": a.get("workspace_id"),
               "orphan": str(a.get("pane_id")) in orphan_panes, "coordinator": a.get("name") == coordq.COORDINATOR}
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
+# 主 checkout 落後：coordinate 在跟不上 main 時寫 <state>/main-stale/<repo>.json，跟上時刪掉。壞掉的檔記 errors、不列
+main_checkout_stale = {}
+for p in sorted(glob.glob(os.path.join(state, "main-stale", "*.json"))):
+    got = load_json(p, None)
+    if isinstance(got, dict):
+        main_checkout_stale[os.path.basename(p)[:-len(".json")]] = got
+    elif got is not None:
+        errors.append({"source": p, "message": "落後狀態要是 object：%r" % (got,)})
 reported = {e["source"] for e in errors}
 errors.extend({"source": p, "message": m} for p, m in unreadable.items() if p not in reported)
 print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "coordinator_unreachable": coordinator_unreachable_since is not None, "coordinator_unreachable_since": coordinator_unreachable_since, "coordinator_session_up": coordinator_session_up,
-                  "dispatch_paused": os.path.exists(os.path.join(state, "dispatch-paused")), "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
+                  "dispatch_paused": os.path.exists(os.path.join(state, "dispatch-paused")), "main_checkout_stale": main_checkout_stale, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
                   "progress": progress, "legacy": legacy, "worktrees_skipped": worktrees}, ensure_ascii=False))
 PY
 }

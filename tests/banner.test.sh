@@ -68,7 +68,7 @@ assert.ok(stale45.includes('超過 45 分鐘'), `banner 顯示 collect 給的分
 assert.ok(!stale45.includes('30'), `banner 不寫死 30：${stale45}`);
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: false}), '', '沒停不出 banner');
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒有 coordinator_stale 值不出 banner');
-assert.ok(html.includes('${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
+assert.ok(html.includes('${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}'), '首頁要放協調者停了的 banner');
 // dispatch-paused 在時（使用者 2026-12-23 題 9A）：collect 標 dispatch_paused，看板顯示「暫停派新卡」，沒有關閉鈕
 const dispatchPausedHtml = new Function(html.slice(s, e) + ';return dispatchPausedHtml;')();
 const dp = dispatchPausedHtml({dispatch_paused: true});
@@ -76,7 +76,18 @@ assert.ok(dp.includes('暫停派新卡'), `dispatch_paused 時要有 banner：${
 assert.ok(!dp.includes('banner-close'), `暫停派新卡的 banner 不能關：${dp}`);
 assert.strictEqual(dispatchPausedHtml({dispatch_paused: false}), '', '沒暫停不出 banner');
 assert.strictEqual(dispatchPausedHtml({}), '', '沒有 dispatch_paused 值不出 banner');
-assert.ok(html.includes('${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}'), '首頁要放暫停派新卡的 banner');
+assert.ok(html.includes('${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}'), '首頁要放暫停派新卡的 banner');
+// 主 checkout 落後（main-checkout-freshness「看板顯示主 checkout 落後」）：collect 的 main_checkout_stale 有 repo 就出 banner
+const mainStaleHtml = new Function('esc', html.slice(s, e) + ';return mainStaleHtml;')(
+  t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])));
+const ms = mainStaleHtml({main_checkout_stale: {'opsx-workflow': {behind: 19, reason: '沒 commit 的改動擋住 pull',
+  files: ['bin/lib/coordinate.py'], since: '2026-12-23T10:00:00+08:00'}}});
+for (const want of ['主 checkout 落後', 'opsx-workflow', '19', 'bin/lib/coordinate.py', '沒 commit 的改動擋住 pull'])
+  assert.ok(ms.includes(want), `落後 banner 要有 ${want}：${ms}`);
+assert.ok(mainStaleHtml({main_checkout_stale: {'<x>': {behind: 1, reason: 'r', files: [], since: ''}}}).includes('&lt;x&gt;'), '檔裡的字要 escape');
+assert.strictEqual(mainStaleHtml({main_checkout_stale: {}}), '', '沒落後不出 banner');
+assert.strictEqual(mainStaleHtml({}), '', '沒有 main_checkout_stale 不出 banner');
+assert.ok(html.includes('${dispatchPausedHtml(data)}${mainStaleHtml(data)}${renderBanner()}'), '首頁要放主 checkout 落後的 banner');
 
 // 協調者斷線（coordinator-reachability「看板顯示協調者斷線」）：collect 標 coordinator_unreachable 才出紅 banner，寫開始時間
 const coordinatorUnreachableHtml = new Function(html.slice(s, e) + ';return coordinatorUnreachableHtml;')();

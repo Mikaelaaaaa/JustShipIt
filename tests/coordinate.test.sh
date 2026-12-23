@@ -455,8 +455,7 @@ assert_eq "$(cat "$VICTIM")" "keep me" "workplan 的舊暫存檔名上的 symlin
 rm -f "$R/openspec/workplan.yaml.coordinate.tmp"
 got="$(grep -E '^(git|opsx stop|openspec)' "$OPSX_FAKE_LOG")"
 want="git -C $R rev-parse --abbrev-ref HEAD
-git -C $R status --porcelain
-git -C $R pull -q --ff-only
+git -C $R rev-list --count HEAD..origin/main
 openspec archive g -y
 git -C $R rev-list --count refs/heads/feat/g/m --not def --remotes
 git -C $R worktree remove $R/.claude/worktrees/g-wt
@@ -475,15 +474,82 @@ assert_eq "$(count '^openspec archive g -y')" 1 "等你審時被合併也要歸�
 assert_eq "$(wp_status g)" merged "等你審時被合併，workplan 也標 merged"
 cp "$WP0" "$R/openspec/workplan.yaml"; cards "[$G]"
 
-# --- 收尾：主 checkout 不在 main 或有改動就不 pull，也不 checkout ---
-OPSX_TEST_GIT_BRANCH=feat/x round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count 'pull')" 0 "不在 main 不 pull"; assert_eq "$(count 'checkout')" 0 "永遠不 checkout"
+# --- 收尾：主 checkout 不在 main 卡照樣收尾，不 pull 也不 checkout；有改動照樣 pull，收尾不另外 pull ---
+OPSX_TEST_GIT_BRANCH=feat/x OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull ')" 0 "不在 main 不 pull"; assert_eq "$(count '^git .* checkout')" 0 "永遠不 checkout"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
 grep -q 'feat/x' "$LOG" || fail "要記不 pull 的原因：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
-OPSX_TEST_GIT_DIRTY=" M x.txt" round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count 'pull')" 0 "有改動不 pull"
+OPSX_TEST_GIT_DIRTY=" M x.txt" OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull -q --ff-only')" 1 "有改動照樣 pull，一輪只一次：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
 cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 主 checkout 每輪跟上 main（main-checkout-freshness「落後、有改動或沒改動都試 pull」）：卡片清單裡沒有已合併的卡 ---
+cards '[]'
+# fresh <分支> <落後數> <改動> <pull 次數>
+fresh() {
+  OPSX_TEST_GIT_BRANCH="$1" OPSX_TEST_GIT_BEHIND="$2" OPSX_TEST_GIT_DIRTY="$3" round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^git .* pull -q --ff-only')" "$4" "$1 落後 $2 改動「$3」pull 次數：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^git .* (checkout|stash|reset|fetch)( |$)')" 0 "$1 落後 $2 不 checkout、stash、reset、fetch：$(cat "$OPSX_FAKE_LOG")"
+}
+fresh main 3 "" 1
+fresh main 3 " M x.txt" 1
+fresh main 0 "" 0
+fresh feat/x 3 "" 0
+fresh main 1 " M x.txt" 1
+
+# --- 讀不到主 checkout 的狀態不 pull（反例）：log 有 ?? 帶 git 的錯誤，這輪其他工作照跑 ---
+OPSX_TEST_GIT_FAIL=--abbrev-ref OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull ')" 0 "讀不到狀態不 pull：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'fake 失敗' || fail "要記 ?? 帶 git 的錯誤：$(cat "$LOG")"
+assert_grep '== 結束' "$LOG"
+assert_grep '^opsx reap' "$OPSX_FAKE_LOG"
+OPSX_TEST_GIT_FAIL=HEAD..origin/main OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull ')" 0 "數不出落後數不 pull：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'fake 失敗' || fail "數不出落後數要記 ??：$(cat "$LOG")"
+
+# --- 跟不上 main 時記下落後狀態並通知（main-checkout-freshness「跟不上 main 時記下落後狀態」「開始落後與恢復各通知一次」）---
+STALE="$OPSX_STATE_DIR/main-stale/demo.json"
+stale_get() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]], ensure_ascii=False))' "$STALE" "$1"; }
+stale_notes() { count '^(channel t1|notification show) \[demo\] 主 checkout 落後 main'; }
+fresh_notes() { count '^(channel t1|notification show) \[demo\] 主 checkout 跟上 main'; }
+BLOCKED="bin/lib/coordinate.py bin/lib/launch.sh skills/logic-map/SKILL.md a.txt"
+rm -f "$STALE"
+OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull -q --ff-only')" 1 "被擋也試了 pull：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(stale_get behind)" 19 "落後數"
+assert_eq "$(stale_get reason)" '"沒 commit 的改動擋住 pull"' "原因"
+assert_eq "$(stale_get files)" '["bin/lib/coordinate.py", "bin/lib/launch.sh", "skills/logic-map/SKILL.md"]' "檔名只留前 3 個"
+grep '??' "$LOG" | grep -q '沒 commit 的改動擋住 pull' || fail "log 要有 ?? 寫原因：$(cat "$LOG")"
+assert_eq "$(stale_notes)" 1 "開始落後通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -F "git -C $R status" "$OPSX_FAKE_LOG" | grep -q '主 checkout 落後 main' || fail "通知內文要有 git -C <主 checkout> status：$(cat "$OPSX_FAKE_LOG")"
+since1="$(stale_get since)"
+OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_notes)" 0 "連續落後第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(stale_get since)" "$since1" "同一段落後 since 不變"
+OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull -q --ff-only')" 1 "第三輪 pull：$(cat "$OPSX_FAKE_LOG")"
+[ ! -e "$STALE" ] || fail "pull 成功後不留落後狀態：$(cat "$STALE")"
+assert_eq "$(fresh_notes) $(stale_notes)" "1 0" "恢復通知一次：$(cat "$OPSX_FAKE_LOG")"
+# 不在 main：原因帶分支名，檔名清單是空的
+OPSX_TEST_GIT_BRANCH=feat/x OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+grep -q 'feat/x' "$STALE" || fail "原因要帶分支名：$(cat "$STALE")"
+assert_eq "$(stale_get files)" '[]' "不在 main 檔名清單是空的"
+# pull 失敗但不是被改動擋：原因帶 git 的錯誤
+OPSX_TEST_GIT_FAIL=pull OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+grep -q 'pull --ff-only 失敗：fatal: fake 失敗' "$STALE" || fail "pull 失敗原因要帶 stderr：$(cat "$STALE")"
+# --dry：不寫狀態檔、不通知
+rm -f "$STALE"
+OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round --dry || fail "rc: $(cat "$FX/out")"
+[ ! -e "$STALE" ] || fail "dry 不寫落後狀態：$(cat "$STALE")"
+assert_eq "$(stale_notes)" 0 "dry 不通知：$(cat "$OPSX_FAKE_LOG")"
+# 一直沒落後：兩輪都不通知
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "沒落後第一輪不通知：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "沒落後第二輪不通知：$(cat "$OPSX_FAKE_LOG")"
+cards "[$G]"
 
 # --- 收尾：worktree 刪不掉就不刪分支 ---
 OPSX_TEST_GIT_FAIL=remove round || fail "rc: $(cat "$FX/out")"
@@ -1310,7 +1376,7 @@ rm -f "$MEMO" "$DISP"
 mkcard u
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$|git -C .* (rev-parse --abbrev-ref HEAD|rev-list --count HEAD\.\.origin/main)$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get、主 checkout 的分支與落後數：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # --- agent 不見了就重派 ---
@@ -1407,7 +1473,7 @@ rm -f "$MEMO" "$DISP"
 
 # --- drive pid 被別的程序用了：命令列不是這張卡的 drive 就重派 ---
 use_fakes ps
-sleep 30 & live=$!
+sleep 300 & live=$!
 reused() { # <命令列> <重派：0 或 1> <原因片段，空字串是不檢查>
   export OPSX_TEST_PS_CMD="$1"
   cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'

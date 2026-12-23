@@ -205,6 +205,20 @@ assert_eq "$(q "$J7" dispatch_paused)" false "沒有 dispatch-paused 檔是 fals
 : > "$OPSX_STATE_DIR/dispatch-paused"
 assert_eq "$(q "$(opsx collect --root "$ROOT")" dispatch_paused)" true "有 dispatch-paused 檔是 true"
 mv "$OPSX_STATE_DIR/dispatch-paused" "$FX/dispatch-paused-done"
+# ---------- 主 checkout 落後（main-checkout-freshness「看板顯示主 checkout 落後」）：<state>/main-stale/<repo>.json 帶進 main_checkout_stale；壞掉記 errors ----------
+assert_eq "$(q "$J7" main_checkout_stale)" '{}' "沒有落後狀態檔時是空物件"
+mkdir -p "$OPSX_STATE_DIR/main-stale"
+printf '{"behind":19,"reason":"沒 commit 的改動擋住 pull","files":["bin/lib/coordinate.py"],"since":"2026-12-23T10:00:00+08:00"}' > "$OPSX_STATE_DIR/main-stale/opsx-workflow.json"
+JS="$(opsx collect --root "$ROOT")"
+assert_eq "$(q "$JS" main_checkout_stale.opsx-workflow.behind)" 19
+assert_eq "$(q "$JS" main_checkout_stale.opsx-workflow.files)" '["bin/lib/coordinate.py"]'
+assert_eq "$(q "$JS" main_checkout_stale.opsx-workflow.reason)" '沒 commit 的改動擋住 pull'
+assert_eq "$(q "$JS" errors)" '[]'
+printf '{' > "$OPSX_STATE_DIR/main-stale/broken.json"
+JS="$(opsx collect --root "$ROOT")"
+assert_eq "$(q "$JS" main_checkout_stale.opsx-workflow.behind)" 19 "壞一個檔不影響別的 repo"
+case "$(q "$JS" errors)" in *main-stale/broken.json*) ;; *) fail "壞掉的落後狀態檔要進 errors：$(q "$JS" errors)" ;; esac
+mv "$OPSX_STATE_DIR/main-stale" "$FX/main-stale-done"
 # ---------- shortcut 快照 debt.json（debt-board-count）：沒有檔是 {}；有就帶出每筆的 file、line、limit、trigger；壞掉記 errors ----------
 assert_eq "$(q "$J7" debt)" '{}' "沒有 debt.json 時 debt 是空物件"
 printf '{"a":[{"file":"x.py","line":3,"comment":"單 worker, 量大再拆","limit":"單 worker","trigger":"量大再拆"},{"file":"y.py","line":9,"limit":"上限","trigger":""}],"b":[{"file":"z.py","line":1,"limit":"l","trigger":"t"}]}' > "$OPSX_STATE_DIR/debt.json"

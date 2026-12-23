@@ -388,26 +388,70 @@ class Round:
         return False
 
     def clean_up(self, top, merged):
-        """agent 已經不在的已合併卡：代做 /opsx-workflow:archive 的事。回傳收尾成功的卡。"""
-        self.update_main(top)
+        """agent 已經不在的已合併卡：代做 /opsx-workflow:archive 的事。回傳收尾成功的卡。主 checkout 跟上 main 是每輪的 update_main，不在這裡。"""
         done = [c for c in merged if self.archive_card(top, c)]
         self.act(["git", "-C", top, "worktree", "prune"])
         return done
 
-    def update_main(self, top):
-        """主 checkout 是別的 session 共用的：只在它本來就在 main 而且乾淨時快轉，絕不 checkout。"""
-        rc1, branch, err1 = self.run(["git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD"])
-        rc2, dirty, err2 = self.run(["git", "-C", top, "status", "--porcelain"])
-        if rc1 != 0 or rc2 != 0:
-            self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, (err1 or err2)[:200]))
-        elif branch != "main":
-            self.log("-- %s 主 checkout 在 %s，不 pull" % (top, branch))
-        elif dirty:
-            self.log("-- %s 主 checkout 有沒 commit 的改動，不 pull" % top)
-        else:
+    def behind_main(self, top):
+        """主 checkout 的 HEAD 落後本機 origin/main 幾個 commit，回 (落後數, None)；讀不到回 (None, 錯誤訊息)。只讀本機 ref，不 fetch。"""
+        rc, out, err = self.run(["git", "-C", top, "rev-list", "--count", "HEAD..origin/main"])
+        if rc != 0 or not out.isdigit():
+            return None, (err or out)[:200]
+        return int(out), None
+
+    def update_main(self, repo, top):
+        """每輪每個 repo 一次：主 checkout 在 main 而且落後才 pull --ff-only，有沒 commit 的改動也照樣試。
+        ff-only 會不會蓋掉改動交給 git 判斷，它碰到會被蓋掉的檔就拒絕、什麼都不動。主 checkout 是別的 session 共用的，絕不 checkout、stash、reset。"""
+        rc, branch, err = self.run(["git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD"])
+        behind, why = self.behind_main(top) if rc == 0 else (None, err[:200])
+        if behind is None:
+            self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, why))
+            return
+        reason, files = "", []
+        if behind and branch != "main":
+            reason = "主 checkout 在 %s，不 pull" % branch
+        elif behind:
             rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only"])
-            if rc != 0:
-                self.log("?? %s 主 checkout pull --ff-only 失敗：%s" % (top, err[:200]))
+            if rc == 0:
+                behind, why = self.behind_main(top)
+                if behind is None:
+                    self.log("?? %s pull 之後數不出落後數：%s" % (top, why))
+                    return
+                reason = "pull --ff-only 之後還落後"
+            elif "would be overwritten by merge:" in err:
+                reason, files = "沒 commit 的改動擋住 pull", blocked_files(err)
+            else:
+                reason = "pull --ff-only 失敗：%s" % err.split("\n")[0][:200]
+        self.mark_main_stale(repo, top, behind, reason, files)
+
+    def mark_main_stale(self, repo, top, behind, reason, files):
+        """<state>/main-stale/<repo>.json 在就是這個 repo 的主 checkout 正在落後，跟上時刪掉。
+        since 沿用舊檔的，同一段落後的通知鍵才不變、只送一次。dry 不寫檔也不通知。"""
+        path = os.path.join(self.state, "main-stale", repo + ".json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = json.load(f)
+        except FileNotFoundError:
+            old = None
+        except (OSError, ValueError):
+            old = {}
+        if not behind:
+            if old is not None and not self.dry:
+                os.remove(path)
+                self.log("ok   %s 主 checkout 跟上 main 了" % top)
+                self.send_notification("%s/main-fresh/%s" % (repo, (old or {}).get("since")),
+                                       "[%s] 主 checkout 跟上 main" % repo, "%s 已跟上 origin/main" % top)
+            return
+        self.log("?? %s 主 checkout 落後 main %d 個 commit：%s%s" % (top, behind, reason, "（%s）" % "、".join(files) if files else ""))
+        if self.dry:
+            return
+        since = old.get("since") if isinstance(old, dict) and old.get("since") else self.now.isoformat(timespec="seconds")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        safefile.write_atomic(path, json.dumps({"behind": behind, "reason": reason, "files": files, "since": since}, ensure_ascii=False))
+        self.send_notification("%s/main-stale/%s" % (repo, since), "[%s] 主 checkout 落後 main" % repo,
+                               "落後 %d 個 commit：%s%s。看哪些改動擋住：git -C %s status"
+                               % (behind, reason, "（%s）" % "、".join(files) if files else "", top))
 
     def unpushed(self, top, branch, head_sha=None):
         """本機分支上有只存在本機的 commit，或查不出來，回一句說明；沒有回 None。刪分支前叫它：-D 之後那些 commit 就沒了。
@@ -2684,6 +2728,16 @@ def one_line(text):
     return text.split("\n", 1)[0][:100]
 
 
+def blocked_files(err):
+    """git pull 拒絕時，would be overwritten by merge: 之後縮排列出的檔名，一行一個，最多 3 個。git 改了格式讀不到就是空清單。"""
+    files = []
+    for line in err.partition("would be overwritten by merge:\n")[2].split("\n"):
+        if not line.startswith(("\t", " ")):
+            break
+        files.append(line.strip())
+    return files[:3]
+
+
 def read_json(path, what):
     """不存在等於空的；存在但讀不懂就失敗，不當成空的（parked 會無聲消失）。"""
     if not os.path.exists(path):
@@ -3030,6 +3084,9 @@ def one_round(state, dry):
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
     r.session_done = {"%s/%s" % (o["repo"], o["slug"]) for o in data["orphans"] if o["reason"] == "session-done"}
     r.close_gone_released()
+    # agent 自己 /archive 是收尾的正常路徑，不會經過 clean_up：主 checkout 每輪都要比一次
+    for repo, top in sorted(repo_paths.items()):
+        r.update_main(repo, top)
 
     merged = [c for c in cards if is_merged(c)]
     # 收不收尾都先標 workplan，依賴它的卡才不被擋；opsx late 每次都 git fetch，有東西要標才跑
