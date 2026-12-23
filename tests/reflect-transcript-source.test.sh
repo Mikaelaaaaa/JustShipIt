@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # reflect §1 取得被審 transcript 的順序：原檔，讀不動就抽取（卡上跑 opsx transcript-extract、沒卡交 ! sh），做不到才用標明來源的自述摘要。
-# 驗收：openspec/changes/agent-20261126-1119-4/specs/reflect-transcript-source/spec.md；卡上改跑 opsx transcript-extract 見
-# tests/reflect-transcript.test.sh（opsx-runtime-fixes 6.4、6.7）
+# 驗收：openspec/changes/reflect-extract-cmd/specs/reflect-transcript-source/spec.md（退路交卡的紀錄檔、讀不動時先抽取不停下）；
+# 卡上跑 opsx transcript-extract、不開 gate 的斷言見 tests/reflect-transcript.test.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 S1="$FX/reflect-s1"
@@ -63,6 +63,25 @@ assert_grep 'no `EXTRACT_OK`' "$FB"
 assert_grep 'opsx transcript-extract` exits non-zero' "$FB"
 assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
+
+# 驗收：卡上的退路交卡的紀錄檔（正例）、沒卡時退路只有自述（反例）（reflect-extract-cmd D1）
+CARD="$FX/fallback-card"
+grep -F '摘要來源：卡的' "$S1" > "$CARD"
+[ -s "$CARD" ] || fail "§1 要有卡上退路的標籤「摘要來源：卡的」"
+assert_grep '`report.md`, `decisions.tsv`, `gates.md` and `tasks.md`' "$CARD"
+assert_grep 'absolute paths' "$CARD"
+assert_grep 'short digest' "$CARD"
+assert_grep '摘要來源：卡的 <the files you passed> 與被審 agent 自述，未對照 transcript' "$CARD"
+card_line=$(grep -n '摘要來源：卡的' "$S1" | head -1 | cut -d: -f1)
+[ "$extract_line" -lt "$card_line" ] || fail "卡上退路（第 $card_line 行）要寫在抽取（第 $extract_line 行）之後"
+assert_grep 'Without a card' "$FB"
+# 驗收：卡的紀錄檔有缺時只交存在的（Scenario Outline）（D2）
+# 四份都在：四個檔都列在標籤可填的清單裡
+assert_grep 'pass only those that exist' "$CARD"
+# 缺 report.md：標籤只列交出的檔
+assert_grep 'listing only the files you passed' "$CARD"
+# 四份都缺：退回沒卡的自述標籤
+assert_grep 'none of the four exists' "$FB"
 
 # 抽取指令真的能跑：留文字、tool_use 名稱與截短的 tool_result，content 缺漏也不中止
 long=$(printf '%0600d' 0)
