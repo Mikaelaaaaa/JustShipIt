@@ -73,6 +73,11 @@ S="$(mk_main removedthenadded)"; printf '## REMOVED Requirements\n\n### Requirem
 out="$(chk removedthenadded)" && fail "REMOVED 段後接沒 Scenario 的 ADDED 要非零"
 printf '%s' "$out" | grep 'subs/a/specs/cap/spec.md: ' | grep -qF 'Requirement「New」沒有 #### Scenario:' || fail "要指出 New: $out"
 ! printf '%s' "$out" | grep -qF 'Requirement「Old」' || fail "REMOVED 段的 Old 不該報: $out"
+# ``` 區塊裡的 ## REMOVED 是範例不是段標題（design D6）：區塊後沒 Scenario 的 Requirement 照報
+S="$(mk_main fencedremoved)"; printf '## ADDED Requirements\n\n```\n## REMOVED Requirements\n### Requirement: Example\n```\n\n### Requirement: After\nz SHALL w\n' > "$S/specs/cap/spec.md"
+out="$(chk fencedremoved)" && fail "程式碼區塊後沒 Scenario 的 Requirement 要非零"
+printf '%s' "$out" | grep -qF 'Requirement「After」沒有 #### Scenario:' || fail "要指出 After: $out"
+! printf '%s' "$out" | grep -qF 'Requirement「Example」' || fail "程式碼區塊裡的 Example 不該報: $out"
 
 # --- Scenario：D-id 對不到 ---
 S="$(mk_main badd)"; printf '引用主殼 D1、D12，還有 ADD12 不是 D-id。\n' > "$S/design.md"
