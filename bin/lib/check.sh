@@ -321,12 +321,12 @@ check_subs() { # <主殼目錄>：印缺項，一行一個；沒有 subs/ 或全
       # REMOVED / RENAMED 段的 Requirement 只有 Reason、Migration 或 FROM／TO，沒有 Scenario，不查；```區塊是範例，整段不看（同 check_gherkin）
       awk -v p="$rel/${spec#"$s"/}" '
         function flush() { if (req != "" && !scen) printf "%s: Requirement「%s」沒有 #### Scenario:\n", p, req; req = "" }
-        /^```/ { fence = !fence; next }
+        /^```/ { fence = !fence; fenceat = FNR; next }
         fence { next }
         /^## / { flush(); skip = ($0 ~ /^## (REMOVED|RENAMED) /); next }
         /^### Requirement:/ { flush(); if (skip) next; req = $0; sub(/^### Requirement: */, "", req); scen = 0; next }
         /^#### Scenario:/ { scen = 1 }
-        END { flush() }
+        END { flush(); if (fence) printf "%s: 第 %d 行的 ``` 沒有收尾，之後整段沒檢查\n", p, fenceat }
       ' "$spec"
     done
     if [ -f "$s/tasks.md" ]; then

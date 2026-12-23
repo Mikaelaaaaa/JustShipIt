@@ -78,6 +78,13 @@ S="$(mk_main fencedremoved)"; printf '## ADDED Requirements\n\n```\n## REMOVED R
 out="$(chk fencedremoved)" && fail "程式碼區塊後沒 Scenario 的 Requirement 要非零"
 printf '%s' "$out" | grep -qF 'Requirement「After」沒有 #### Scenario:' || fail "要指出 After: $out"
 ! printf '%s' "$out" | grep -qF 'Requirement「Example」' || fail "程式碼區塊裡的 Example 不該報: $out"
+# ``` 沒收尾（design D7）：讀到檔尾要報，句子同 check_gherkin；主殼是 when-then，check_gherkin 不會替它報
+S="$(mk_main unclosedfence)"; printf '## ADDED Requirements\n\n### Requirement: Fine\nz SHALL w\n\n#### Scenario: ok\n- **WHEN** a\n- **THEN** b\n\n```\n### Requirement: Swallowed\nz SHALL w\n' > "$S/specs/cap/spec.md"
+out="$(chk unclosedfence)" && fail "子殼 spec 的程式碼區塊沒收尾要非零"
+printf '%s' "$out" | grep -qF 'subs/a/specs/cap/spec.md: 第 10 行的 ``` 沒有收尾，之後整段沒檢查' || fail "要報沒收尾的程式碼區塊與行號: $out"
+S="$(mk_main closedfence)"; printf '## ADDED Requirements\n\n### Requirement: Fine\nz SHALL w\n\n#### Scenario: ok\n- **WHEN** a\n- **THEN** b\n\n```\nexample\n```\n' > "$S/specs/cap/spec.md"
+out="$(chk closedfence)" || fail "收尾完整的程式碼區塊不該報: $out"
+! printf '%s' "$out" | grep -qF '沒有收尾' || fail "收尾完整的程式碼區塊不該報沒收尾: $out"
 
 # --- Scenario：D-id 對不到 ---
 S="$(mk_main badd)"; printf '引用主殼 D1、D12，還有 ADD12 不是 D-id。\n' > "$S/design.md"
