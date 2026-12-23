@@ -1407,7 +1407,7 @@ rm -f "$MEMO" "$DISP"
 
 # --- drive pid 被別的程序用了：命令列不是這張卡的 drive 就重派 ---
 use_fakes ps
-sleep 30 & live=$!
+sleep 600 & live=$!   # :1535 kill 掉；要活過這段所有輪，機器忙時 30 秒不夠
 reused() { # <命令列> <重派：0 或 1> <原因片段，空字串是不檢查>
   export OPSX_TEST_PS_CMD="$1"
   cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'
@@ -3248,6 +3248,15 @@ hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 0 "第 2 次之�
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 1 0 0 "原因換成衝突：從 0 算"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 紅 10 分鐘內剛叫過：先等 agent"
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
+# relaunch 中 hand_back 不送指令也不記次數（反例）：條目 2 分鐘前開始 relaunch，當成已交回，不通知
+printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"$(ago 2)\"\}}" > "$DISP"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中：不送 /babysit、不通知、不開 gate"
+assert_eq "$(jq -r '."demo/m" // "none"' "$ATT")" none "relaunch 中不記交回次數：$(cat "$ATT")"
+# relaunching_at 是壞值：分不出在不在 relaunch，不送指令，照舊通知人 MR 卡住，log 記 ??
+printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"x\"\}}" > "$DISP"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 0 1 0 "relaunching_at 壞值：不送 /babysit，通知人"
+grep -F '?? demo/m' "$LOG" | grep -qF relaunching_at || fail "log 要有 ?? demo/m 含 relaunching_at：$(cat "$LOG")"
+printf '{"demo/m":%s}' "$DN" > "$DISP"
 rm -f "$MG" "$ATT"
 
 # --- 等 agent 修（design D18、D24、D25）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:pr（把要改的列轉成 task 的是 pr）；
@@ -4168,7 +4177,7 @@ rl_disp 2; RL_AT="$(jq -r '."demo/ra".relaunching_at' "$DISP")"
 printf '{"_stuck":{"demo/ra":"%s"}}' "$(ago 15)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(ecount '^opsx (stop|dispatch) ra ')" 0 "等協調者滿時限但在 relaunch 中不重開：$(cat "$OPSX_FAKE_LOG")"
-grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '等協調者' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含等協調者與 relaunching_at：$(cat "$LOG")"
+grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '這輪不動 pane' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含這輪不動 pane 與 relaunching_at：$(cat "$LOG")"
 assert_eq "$(memo_get _revived demo/ra)" "" "略過不算重開：$(cat "$MEMO")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 

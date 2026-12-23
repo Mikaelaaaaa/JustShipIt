@@ -1126,6 +1126,13 @@ class Round:
         if (reason not in attempts.FIXABLE + (LOGIC_FIX,) or not d or not c["mr"] or d.get("mode") == "interactive" or session_scope(c)
                 or d.get("drive_pid") is not None or c["agent_status"] not in ("idle", "done")):
             return False
+        # relaunch 的空窗裡 drive_pid 已清、agent 閒著，送出去的指令會被 /exit 吃掉，還白用一次 attempts
+        try:
+            if self.relaunching(c):
+                return True
+        except DispatchFieldError as e:
+            self.bad_dispatch(c, e)
+            return False
         key, head = card_key(c), c["mr"]["head_sha"]
         last = attempts.last_at(self.state, key, head)
         if last and self.now - last < datetime.timedelta(minutes=REDISPATCH_MINUTES):
@@ -1545,11 +1552,6 @@ class Round:
         self.notify(c, "bad-dispatch", "%s/%s=%s" % (e.key, e.field, json.dumps(e.value, ensure_ascii=False)), "dispatch.json 欄位不合", one_line(str(e)))
 
     def redispatch(self, c, top, why):
-        # relaunch 的空窗裡 claude 已經 /exit，看起來就是 agent 不在；這時收掉 pane 會打斷 relaunch
-        busy = self.relaunching(c)
-        if busy:
-            self.log("-- %s %s，但 %s 從 %s 起在 relaunch，不重派" % (card_key(c), why, busy[0], busy[1]))
-            return
         if self.slot_full(c, why):
             return
         if c["dispatch"].get("feature"):
@@ -1880,8 +1882,6 @@ class Round:
         if key in self.args_checked:
             return
         self.args_checked.add(key)
-        if self.relaunching(c):
-            return
         # launch_args 用根條目的 herdr 名（單卡是 slug，session 是 feature 名）與 mode 命名 settings 檔；fan-out 會把父卡的 drive 轉成子卡的 autopilot。
         # 根條目不在 dispatch.json 時（session 條目已被拿掉），用卡自己的條目
         name = key.split("/", 1)[1].lstrip("@")
@@ -3129,6 +3129,11 @@ def one_round(state, dry):
             r.handed_off(c, repo_paths[c["repo"]])
             continue
         try:
+            # relaunch 的空窗裡 claude 已經 /exit、drive_pid 已清，看起來像 agent 不在、沒有 drive；這時動 pane 會打斷 relaunch
+            busy = r.relaunching(c)
+            if busy:
+                r.log("-- %s %s 從 %s 起在 relaunch，這輪不動 pane" % (card_key(c), busy[0], busy[1]))
+                continue
             dead = drive_dead(card_key(c), c["slug"], c["dispatch"])
             if c["agent_status"] == "unknown":
                 r.redispatch(c, repo_paths[c["repo"]], "agent 不在 herdr 裡（pane %s）" % c["dispatch"].get("pane"))

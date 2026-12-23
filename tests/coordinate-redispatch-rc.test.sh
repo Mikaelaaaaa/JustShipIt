@@ -177,6 +177,43 @@ cards '[{"slug":"u","section":"進行中","hold":null,"stage":"grill","dispatch"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch u ')" 0 "grill 站在工作不重開：$(cat "$OPSX_FAKE_LOG")"
 
+# --- relaunch 中的 pane 這一輪不動（revive-relaunch-in-flight）---
+rl_u() { printf '{"demo/u":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"relaunching_at":"%s"}}' "$(ago "$1")" > "$DISP"; }
+# relaunch 中 revive 不 relaunch 也不補 drive（反例）：grill 站閒了 15 分鐘、沒有 drive，條目 2 分鐘前開始 relaunch
+rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"; rl_u 2
+RL_AT="$(jq -r '."demo/u".relaunching_at' "$DISP")"
+cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx relaunch u ') $(count '^opsx drive u ')" "0 0" "relaunch 中不 relaunch、不補 drive：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count 'relaunch 失敗')" 0 "relaunch 中不通知 relaunch 失敗：$(cat "$OPSX_FAKE_LOG")"
+grep -F ' -- ' "$LOG" | grep 'demo/u' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含 demo/u 與 relaunching_at：$(cat "$LOG")"
+# relaunch 中 apply 以後的卡也不補 drive（反例）：apply、等協調者，條目 1 分鐘前開始 relaunch
+rm -f "$MEMO" "$R/openspec/changes/u/gates.md"; rl_u 1
+cards '[{"slug":"u","section":"等待中","hold":"等協調者","stage":"apply","dispatch":'"$D"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx drive u ')" 0 "relaunch 中 apply 的卡不補 drive：$(cat "$OPSX_FAKE_LOG")"
+[ ! -f "$R/openspec/changes/u/gates.md" ] || fail "relaunch 中不開 drive-down gate：$(cat "$R/openspec/changes/u/gates.md")"
+# relaunch 標記過期照常 revive（Scenario Outline，正例＋反例）：drive 已收工，只看 relaunch
+rl_revive() { # <站> <分鐘前> <relaunch 次數> <說明>
+  rm -f "$MEMO"; printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"; rl_u "$2"
+  cards '[{"slug":"u","section":"待指派","hold":null,"stage":"'"$1"'","dispatch":'"$DE"',"agent_status":"idle"}]'
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx relaunch u ')" "$3" "$4：$(cat "$OPSX_FAKE_LOG")"
+}
+rl_revive explore 2 0 "標記 2 分鐘前，不 relaunch"
+rl_revive grill 11 1 "標記 11 分鐘前，照常 relaunch"
+rl_revive propose 9 0 "標記 9 分鐘前仍算 relaunch 中"
+rl_revive propose 10 1 "標記滿 10 分鐘當殘留，照常 relaunch"
+# relaunch 結束後卡住計時照舊累計（正例）：relaunch 中那輪不重設 _stuck，標記清掉的下一輪滿 10 分鐘就 relaunch
+rm -f "$MEMO"; S8="$(ago 11)"; printf '{"_stuck":{"demo/u":"%s"}}' "$S8" > "$MEMO"; rl_u 3
+cards '[{"slug":"u","section":"待指派","hold":null,"stage":"grill","dispatch":'"$DE"',"agent_status":"idle"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx relaunch u ') $(memo_get _stuck demo/u)" "0 $S8" "relaunch 中不 relaunch、計時不重設：$(cat "$MEMO")"
+printf '{"demo/u":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null}}' > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx relaunch u ')" 1 "標記清掉後照舊累計的計時滿了就 relaunch：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$DISP"
+
 # 補 drive 也算這輪派數（R6.1，D5）：7 張沒 drive 的進行中卡同一輪只補 MAX_DISPATCH（6）張，剩下的下輪
 mkcard d1 d2 d3 d4 d5 d6 d7; rm -f "$MEMO"
 cards "$(jq -nc --argjson d "$D" '[range(1;8) | {slug: "d\(.)", section: "進行中", dispatch: ($d | .pane = "w1:q\(.)"), agent_status: "working"}]')"
