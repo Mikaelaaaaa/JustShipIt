@@ -88,11 +88,11 @@ GRANTED=0; MERGE_GATED=0
 GRANTED_ACTIONS=()   # 這條指令已查過、有授權的 action；「這次」授權查一次就用掉，逐段涵蓋只看這份清單，不再問授權
 allow() { jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",permissionDecisionReason:"opsx 授權閘門：有授權"}}'; exit 0; }
 
-level2() { # <action> <label>
+level2() { # <action> <label> [<擋下時多說的一句>]
   local rc=0
   has_grant "$repo" "$slug" "$1" || rc=$?
   case "$rc" in 0) GRANTED=1; GRANTED_ACTIONS+=("$1"); return 0 ;; 3) ;; *) deny "$PY_FAIL" ;; esac
-  deny "opsx 授權閘門：「$2」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: $1。$GATE_MSG"
+  deny "opsx 授權閘門：「$2」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: $1。${3:-}$GATE_MSG"
 }
 
 # 第二級的樣式：整串逐條查授權與逐段查涵蓋共用同一組
@@ -164,6 +164,9 @@ def skeleton(*opts):
 
 NET = ("curl", "wget", "http", "https")
 RUNNERS = ("xargs", "find", "watch", "parallel", "eval", "sh", "bash", "zsh", "dash", "ssh")
+# 這幾個的參數常只是搜尋字或檔名：擋下時多印一行記號，訊息說怎麼改寫（記號以 # 開頭，跟真正的段對不上）
+ARG_RUNNERS = ("xargs", "find", "watch", "parallel")
+ARG_HINT = "#arg-runner"
 # 帶 -c／-e 跑內嵌程式碼的直譯器：程式碼在骨架裡是空引號，看不到要叫什麼，只能看整條原文有沒有網路指令字
 INTERP = re.compile(r"(python[0-9.]*|node|nodejs|perl|ruby|php|deno|bun)")
 INLINE = re.compile(r"-[A-Za-z]*[ce]|--eval|--print|-p")
@@ -251,9 +254,16 @@ if len(a) == len(b):
 segs, msegs = cs.split_text(sk, cs.SPLIT_SUBST), cs.split_text(merged, cs.SPLIT_SUBST)
 if len(segs) != len(msegs):
     msegs = segs
+def arg_runner(segment):
+    words = cs.command_words(segment.split())
+    words = words[cs.run_command_index(words):]
+    return bool(words) and words[0].rsplit("/", 1)[-1] in ARG_RUNNERS
+
 for seg, m in zip(segs, msegs):
     if external(m):
         print(seg)
+        if arg_runner(m):
+            print(ARG_HINT)
 PY
 )" || deny "opsx 授權閘門：分不出指令裡哪段呼叫外部網址（${OPSX_PY} 執行失敗），先擋下"
     fi
@@ -261,6 +271,11 @@ PY
   [ -n "$URL_SEGS" ] || return 1
   [ $# = 0 ] && return 0
   printf '%s\n' "$URL_SEGS" | grep -qxF -- "$1"
+}
+# find、xargs、watch、parallel 參數裡的網路指令字照擋（寧可多擋），擋下時告訴 agent 不提網路指令名的寫法
+url_hint() {
+  printf '%s\n' "$URL_SEGS" | grep -qxF -- '#arg-runner' || return 0
+  printf '%s' "find、xargs、watch、parallel 後面的字有 curl、wget、http 或 https，就算只是搜尋字或檔名也當外部呼叫。不是要連網的話改寫成不提這些字的寫法，例如 find . -name 'cur[l]'、grep -l 'wge[t]'，或把那段拆成單獨一條不經這幾個指令的指令。"
 }
 UNCOVERED=""; UNCOVERED_ACTION=""
 WRITE_GRANTED=()   # bash_write_checks 查過授權、放行的寫檔目標；小指令的重導向與 cp、mv、tee 的目標都在這裡才算涵蓋
@@ -623,14 +638,14 @@ if [ "$tool" = "Bash" ]; then
   printf '%s' "$sk" | grep -qE "$RE_DELETE" && level2 delete "刪檔（rm -r/-f）"
   printf '%s' "$sk" | grep -qE "$RE_INSTALL" && level2 install "裝套件"
   printf '%s' "$sk" | grep -qE "$RE_REBASE" && level2 rebase "git rebase"
-  url_external_segment && level2 external "呼叫外部 API"
+  url_external_segment && level2 external "呼叫外部 API" "$(url_hint)"
   # 寫檔目標：Edit / Write 查的 env 與 test-path，改用 Bash 寫（重導向、tee、cp、mv、git mv）也一樣要查。先用骨架裡有沒有這些字眼擋掉大多數指令，不白起 python
   if printf '%s' "$sk" | grep -qE '>|tee|(cp|mv|sed)[[:space:]]'; then bash_write_checks; fi
   # 一段有授權不能替整串放行：串起來的指令每一段都要有授權、屬於不用授權的小指令、或在 dispatch 給這個 agent 的 settings allow 裡
   if [ "$GRANTED" = 1 ]; then
     [ "$MERGE_GATED" = 1 ] && allow
     if first_uncovered_segment; then
-      [ -z "$UNCOVERED_ACTION" ] || deny "opsx 授權閘門：指令裡有一段「${UNCOVERED}」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: ${UNCOVERED_ACTION}。$GATE_MSG"
+      [ -z "$UNCOVERED_ACTION" ] || deny "opsx 授權閘門：指令裡有一段「${UNCOVERED}」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: ${UNCOVERED_ACTION}。$([ "$UNCOVERED_ACTION" = external ] && url_hint)$GATE_MSG"
       deny "opsx 授權閘門：這條指令有一段不在這個 agent 的 settings allow 裡：「${UNCOVERED}」。把它拆成單獨一條指令；它需要授權的話，$GATE_MSG"
     fi
     allow
