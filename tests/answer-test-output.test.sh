@@ -141,7 +141,16 @@ done <<'EOF'
 用 `pytest` 跑 `pytest tests/test_a.py::test_one` 把輸出貼回|.|1 passed|-
 `pytest` tests/test_a.py::x|.|1 passed|-
 先跑 `pytest tests/test_a.py`，失敗時只跑 `pytest tests/test_a.py::test_one`|.|1 passed|-
+跑 `pytest tests/test_a.py` 或 `pytest tests`|..|2 passed|-
 EOF
+# 好幾條指令（不帶 ::）只記總數，原因要說是好幾條指令（D12）
+gates '跑 `pytest tests/test_a.py` 或 `pytest tests`'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py ..                 [100%%]\n\n======= 2 passed in 0.01s =======\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：好幾條指令"
+printf '%s' "$err" | grep -q '好幾條測試指令' || fail "stderr 要說好幾條測試指令：$err"
+# 建議裡的 :: 不在 pytest 指令裡（IPv6 位址）不算挑案例，照寫每檔紀錄
+gates '跑 `TEST_HOST=[::1]:5532 pnpm vitest run a.test.ts`'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：IPv6 建議"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["a.test.ts"] != null')" true "vitest 建議帶 [::1] 照寫 a.test.ts：$err"
 
 # ---------- 開 gate 之後內容變了，貼回的輸出測的不是現在的內容：不寫，stderr 與送給 agent 的話都說明，答案照寫 ----------
 gates; opened

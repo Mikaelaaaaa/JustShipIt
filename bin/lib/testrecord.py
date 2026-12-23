@@ -197,7 +197,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             return None
         if m.group(1) in VITEST_FAILED and not c["failed"]:
             c["failed"] = 1
-        c["passed"] = int(m.group(3)) - c["skipped"] - c["failed"]
+        c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
         add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
     return files, totals, 0, 0
 
@@ -253,8 +253,6 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
     if totals is None:
         return None
     files = {}
-    if picks_cases(args):
-        return files, totals, 0, 0
     # 一個檔的進度字元太多時 pytest 會換行，接續行只有進度字元、沒有檔名，算給緊接在上面的檔；
     # 同一個檔也可能在好幾行帶著檔名出現，加總
     current, module_skipped = None, 0
@@ -446,7 +444,7 @@ def suggested_command(text: str) -> tuple:
         return "", "gate 的建議裡取不到測試指令，看不出貼回的輸出跑了哪些檔"
     if len(found) > 1:
         return "", "gate 的建議裡有好幾條測試指令，看不出貼回的是哪一條的輸出"
-    if "::" in text:
+    if "::" in text and command_kind(found[0])[0] == "pytest":
         return found[0], "gate 的建議帶 ::，只挑了案例跑"
     return found[0], ""
 
@@ -490,9 +488,11 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             return NOT_RECOGNISED
     # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
     files, totals, unattributed, unlisted = parsed
+    # 檔行的失敗符號（vitest ❯／×）可能是總數沒算到的失敗，也算這次有失敗
+    failed_seen = totals["failed"] > 0 or any(c["failed"] for c in files.values())
     # 只記總數的紀錄看不出跑的範圍，不能讓檔變綠；但輸出有失敗時列到的檔照寫成紅，不讓同內容較舊的綠繼續算數
     if uncounted:
-        if totals["failed"]:
+        if failed_seen:
             outcome = "failed"
         else:
             files = {}
@@ -504,7 +504,7 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         summed = {k: sum(c[k] for c in files.values()) for k in totals}
         summed["skipped"] += unattributed + unlisted
         # 失敗的執行對不上也照寫：run_failed 讓列到的檔都算紅，蓋掉同內容較舊的綠紀錄
-        if summed != totals and outcome != "failed" and totals["failed"] == 0:
+        if summed != totals and outcome != "failed" and not failed_seen:
             print("opsx test-record: 每檔加總 %d 個案例（%s），總數 %d 個（%s），對不上（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
                   % (sum(summed.values()), breakdown(summed), sum(totals.values()), breakdown(totals), cmd), file=sys.stderr)
             return NOT_RECOGNISED

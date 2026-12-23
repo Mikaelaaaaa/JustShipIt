@@ -365,15 +365,41 @@ hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/nul
 assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" green "前提：a.test.ts 綠"
 opsx test-record add --source answer --card demo-card --repo "$R" --cmd '請在沙盒外跑 ring3，把輸出貼回' < "$F/vitest-fail.txt" 2>"$FX/err" || fail "取不到指令的失敗輸出要照寫：$(cat "$FX/err")"
 assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "取不到指令的失敗輸出讓 a.test.ts 判紅"
+# 失敗輸出裡另一個通過的檔：自己沒有失敗，靠整次執行以失敗結束判紅
+printf ' ❯ a.test.ts (1 test | 1 failed) 4ms\n ✓ src/other.test.ts (2 tests) 1ms\n\n      Tests  1 failed | 2 passed (3)\n' > "$FX/answer-two.txt"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd '請在沙盒外跑 ring3，把輸出貼回' < "$FX/answer-two.txt" 2>"$FX/err" || fail "取不到指令的兩檔失敗輸出要照寫：$(cat "$FX/err")"
+assert_eq "$(verdict demo-card --repo "$R" src/other.test.ts | cut -f2,3)" "red	整次執行以失敗結束" "失敗輸出裡通過的檔也判紅"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "取不到指令的失敗輸出帶 run_failed"
 
-# ---------- vitest 檔行的符號是 ❯ 或 ×：那個檔失敗了，括號裡沒寫失敗數也不能判綠 ----------
+# ---------- pytest 用 :: 挑案例跑：失敗時列到的檔照寫成紅，通過時只記總數 ----------
+printf 'tests/test_a.py .                  [100%%]\n\n======= 1 passed in 0.01s =======\n' > "$FX/a-pass.txt"
+printf 'tests/test_a.py F                  [100%%]\n\n======= 1 failed in 0.01s =======\n' > "$FX/a-pick-fail.txt"
+hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/a-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" green "前提：tests/test_a.py 綠"
+hook "$R" PostToolUseFailure 'pytest tests/test_a.py::test_one' "$FX/a-pick-fail.txt" >/dev/null || fail "hook 報錯：挑案例失敗"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "hook 挑案例跑失敗讓整檔判紅"
+hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/a-pass.txt" >/dev/null || fail "hook 報錯"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd '跑 `pytest tests/test_a.py::test_one` 把輸出貼回' < "$FX/a-pick-fail.txt" 2>"$FX/err" || fail "answer 挑案例失敗要照寫：$(cat "$FX/err")"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "answer 挑案例跑失敗讓整檔判紅"
+
+# ---------- vitest 檔行的符號是 ❯ 或 ×：那個檔失敗了，括號裡沒寫失敗數也寫成紅 ----------
 printf ' ❯  TS  a.test-d.ts (2 tests) 4ms\n\n Type Errors  1 failed\n      Tests  2 passed (2)\n' > "$FX/vitest-ts-fail.txt"
-n="$(lines "$J")"
-rc=0; opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test-d.ts' < "$FX/vitest-ts-fail.txt" 2>"$FX/err" || rc=$?
-assert_eq "$rc" 3 "失敗符號的檔 answer 不寫綠"
-assert_eq "$(lines "$J")" "$n" "失敗符號的檔 answer 不寫紀錄"
+printf ' ✓  TS  a.test-d.ts (2 tests) 4ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-ts-pass.txt"
+while IFS='|' read -r cmd; do
+  hook "$R" PostToolUse 'pnpm vitest run a.test-d.ts' "$FX/vitest-ts-pass.txt" >/dev/null || fail "hook 報錯"
+  opsx test-record add --source answer --card demo-card --repo "$R" --cmd "$cmd" < "$FX/vitest-ts-fail.txt" 2>"$FX/err" || fail "失敗符號的檔 answer 要寫紅：$cmd → $(cat "$FX/err")"
+  assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2)" red "失敗符號的檔 answer 判紅：$cmd"
+done <<'EOF'
+pnpm vitest run a.test-d.ts
+請在沙盒外跑型別檢查，把輸出貼回
+EOF
 hook "$R" PostToolUseFailure 'pnpm vitest run a.test-d.ts' "$FX/vitest-ts-fail.txt" >/dev/null || fail "hook 報錯：失敗符號"
 assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2,3)" "red	failed 1" "失敗符號的檔判紅"
+# 載入失敗的檔印 (0 test)：passed 不能是負數
+printf ' ✓ a.test.ts (1 test) 1ms\n ❯ src/other.test.ts (0 test)\n\n      Tests  1 passed (1)\n' > "$FX/vitest-zero.txt"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-zero.txt" 2>"$FX/err" || fail "(0 test) 的失敗要照寫：$(cat "$FX/err")"
+assert_eq "$(tail -n 1 "$J" | counts '.files["src/other.test.ts"]')" "0 0 1" "(0 test) 的檔 passed 0、failed 1"
+assert_eq "$(verdict demo-card --repo "$R" src/other.test.ts | cut -f2)" red "(0 test) 的檔判紅"
 
 # ---------- 失敗的執行對不上也要寫紅：不能讓同內容較舊的綠紀錄繼續算數 ----------
 hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
