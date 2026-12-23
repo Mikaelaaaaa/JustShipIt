@@ -10,11 +10,14 @@ R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
 # 紀錄裡的檔要存在才寫得進去：fixture 輸出提到的檔都要真的在
 V="packages/db/src/queries/__tests__"
-mkdir -p "$R/src" "$R/tests" "$R/$V"
+mkdir -p "$R/src" "$R/tests/slow" "$R/$V"
 printf 'echo a\n' > "$R/src/a.sh"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
 printf 'def test_b():\n    pass\n' > "$R/tests/test_b.py"
+# 選項的值是存在的資料夾，才看得出它不會把範圍縮成那個資料夾
+printf 'def test_s():\n    pass\n' > "$R/tests/slow/test_s.py"
 printf 'exit 0\n' > "$R/tests/hooks.test.sh"
+printf 'exit 0\n' > "$R/tests/fine.test.sh"
 printf 'test("a", () => {})\n' > "$R/a.test.ts"
 printf 'test("b", () => {})\n' > "$R/b.test.ts"
 printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
@@ -87,7 +90,17 @@ pytest|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 pytest -k slow tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 pytest -c pyproject.toml|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 pnpm vitest run --config vitest.config.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pytest --ignore tests/slow|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest --cov src|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pnpm vitest run ./a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pnpm vitest run A.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pnpm vitest run a.test.ts:12|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 EOF
+# 絕對路徑的篩選字換成相對 worktree 根再比對
+n="$(lines "$J")"
+hook "$R" PostToolUse "pnpm vitest run $R/a.test.ts" "$F/vitest-pass.txt" >/dev/null || fail "hook 退出非 0：絕對路徑"
+assert_eq "$(lines "$J")" "$((n + 1))" "絕對路徑的篩選字也要寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "絕對路徑時 a.test.ts 的計數"
 # vitest-queue 改寫時用 printf %q（反斜線跳脫空白），一樣認得
 n="$(lines "$J")"
 hook "$R" PostToolUse 'opsx vitest-queue pnpm\ vitest\ run\ a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 退出非 0：%q 形式"
@@ -134,6 +147,9 @@ pnpm vitest run --reporter=dot a.test.ts|vitest-dot-fake.txt|src/never2.test.ts
 pytest -q -s tests/test_a.py|pytest-qs-fake-b.txt|tests/test_b.py
 pnpm vitest run --reporter=dot a.test.ts|vitest-dot-fake-b.txt|b.test.ts
 pytest -q -s|pytest-qs-fake.txt|tests/test_never.py
+pnpm vitest run --reporter=dot|vitest-dot-fake.txt|src/never2.test.ts
+bash tests/run.sh|runsh-fake-never.txt|never
+bash tests/run.sh hooks|runsh-fake-fine.txt|fine
 EOF
 # hook 把原因原樣交給 agent，不叫它前景重跑同一條指令
 n="$(lines "$J")"
@@ -157,20 +173,33 @@ hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" "$FX/nois
 assert_eq "$(lines "$J")" "$((n + 1))" "stderr 有雜訊照寫"
 assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "stderr 有雜訊時 a.test.ts 的計數"
 
-# ---------- vitest 印好幾行 Tests 時總數加總（monorepo 的 pnpm test）----------
-printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n ✓ b.test.ts (2 tests) 2ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice.txt"
-opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice.txt" || fail "兩段 vitest 結果要寫得出紀錄"
-assert_eq "$(tail -n 1 "$J" | counts .totals)" "5 0 0" "兩行 Tests 加總"
-assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "a.test.ts 的計數"
-assert_eq "$(tail -n 1 "$J" | counts '.files["b.test.ts"]')" "2 0 0" "b.test.ts 的計數"
-# 第二段只有 Tests 行、沒有每檔一行：加總後的總數 5 跟每檔加總 3 對不上
-printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice-short.txt"
+# ---------- vitest 的總數只取最後一行讀得出數字的 Tests：真總結行永遠最後印 ----------
+# 測試印出 Tests 開頭的句子：前面的被真總結行蓋掉，後面的（teardown）跳過
+printf 'Tests for user module start\n' > "$FX/vitest-sentence.txt"
+cat "$F/vitest-pass.txt" >> "$FX/vitest-sentence.txt"
+printf 'Tests done, cleaning up\n' >> "$FX/vitest-sentence.txt"
 n="$(lines "$J")"
-rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice-short.txt" 2>"$FX/err" || rc=$?
-assert_eq "$rc" 3 "加總後對不上 add 退出 3"
-assert_grep '每檔加總 3' "$FX/err"
-assert_grep '總數 5' "$FX/err"
-assert_eq "$(lines "$J")" "$n" "加總後對不上不寫紀錄"
+opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/vitest-sentence.txt" || fail "Tests 開頭的句子不能讓輸出變成認不得"
+assert_eq "$(lines "$J")" "$((n + 1))" "Tests 開頭的句子照寫"
+assert_eq "$(tail -n 1 "$J" | counts .totals)" "3 0 0" "總數是真總結行"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "a.test.ts 的計數"
+# 測試用 console.log 在 stdout 印一對假檔行與假 Tests 行：總數是最後的真總結行 3，每檔加總 7
+printf 'stdout | a.test.ts > one\n ✓ b.test.ts (4 tests)\n      Tests  4 passed (4)\n' > "$FX/vitest-fake-pair.txt"
+cat "$F/vitest-pass.txt" >> "$FX/vitest-fake-pair.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-fake-pair.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "假檔行加假 Tests 行 add 退出 3"
+assert_grep '每檔加總 7' "$FX/err"
+assert_grep '總數 3' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "假檔行加假 Tests 行不寫紀錄"
+# monorepo 一條指令印兩段結果：已知缺口，對不上、不寫紀錄
+printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n ✓ b.test.ts (2 tests) 2ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "兩段結果 add 退出 3"
+assert_grep '每檔加總 5' "$FX/err"
+assert_grep '總數 2' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "兩段結果不寫紀錄"
 
 # ---------- 輸出讀不出任何檔，不寫紀錄（hook 與 answer 兩個來源）----------
 n="$(lines "$J")"

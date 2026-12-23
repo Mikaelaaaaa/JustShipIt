@@ -161,7 +161,7 @@ def parse_counts(parts: list, words: dict, ignored: set) -> dict | None:
 
 
 def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
-    # monorepo 的 pnpm test 每個 package 印一行 Tests：每檔的行加總，總數也要加總才對得上
+    # 真總結行永遠印在所有測試輸出之後：取最後一行讀得出數字的 Tests，測試自己印的假 Tests 行蓋不掉它
     totals = None
     for line in output.splitlines():
         m = VITEST_TESTS.match(line)
@@ -169,9 +169,8 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             continue
         body = VITEST_TOTAL_SUFFIX.sub("", m.group(1))
         c = zero() if body == "no tests" else parse_counts(body.split("|"), VITEST_WORDS, set())
-        if c is None:
-            return None
-        totals = c if totals is None else {k: totals[k] + c[k] for k in c}
+        if c is not None:
+            totals = c
     if totals is None:
         return None
     files = {}
@@ -267,21 +266,35 @@ def under(key: str, root: str) -> bool:
 
 # 每種格式一個：給指令參數，回「紀錄裡這個檔存在、且在這次指令的範圍內」的判斷。
 # 範圍猜不準時一律往放寬的方向猜，合法的跑法不能被擋。
+PYTEST_PATH_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
+                          "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config"}
+
+
 def pytest_in_scope(args: list, cwd: str, wt: str):
-    # 設定檔（-c pyproject.toml）也是存在的路徑，只認 .py 檔與資料夾
-    roots = [rel(a, cwd, wt) for a in args
-             if os.path.isdir(os.path.join(cwd, a)) or (a.endswith(".py") and os.path.isfile(os.path.join(cwd, a)))]
+    # 設定檔（-c pyproject.toml）也是存在的路徑，只認 .py 檔與資料夾；
+    # 值是路徑的選項（--ignore tests/slow）後面那個不算，不然範圍會縮成那個資料夾
+    roots = [rel(a, cwd, wt) for prev, a in zip([""] + args, args)
+             if prev not in PYTEST_PATH_VALUE_OPTS
+             and (os.path.isdir(os.path.join(cwd, a)) or (a.endswith(".py") and os.path.isfile(os.path.join(cwd, a))))]
     roots = roots or [rel(".", cwd, wt)]
     return lambda k: os.path.isfile(os.path.join(wt, k)) and any(under(k, r) for r in roots)
 
 
 def vitest_in_scope(args: list, cwd: str, wt: str):
     # 緊跟在不帶 = 的選項後面的可能是選項的值（--config vitest.config.ts），不當篩選字
-    filters = [a for prev, a in zip([""] + args, args)
+    filters = [vitest_filter(a, cwd, wt) for prev, a in zip([""] + args, args)
                if not a.startswith("-") and ("." in a or "/" in a) and not (prev.startswith("-") and "=" not in prev)]
     base = rel(".", cwd, wt)
     return lambda k: (os.path.isfile(os.path.join(wt, k)) and under(k, base)
-                      and (not filters or any(f in k for f in filters)))
+                      and (not filters or any(f in k.lower() for f in filters)))
+
+
+def vitest_filter(a: str, cwd: str, wt: str) -> str:
+    # vitest 認得 a.test.ts:12、./a.test.ts、絕對路徑，比對不分大小寫：換成跟紀錄的鍵同一種寫法
+    a = re.sub(r":\d+$", "", a)
+    if a.startswith(".") or os.path.isabs(a):
+        a = rel(a, cwd, wt)
+    return a.lower()
 
 
 def runsh_in_scope(args: list, cwd: str, wt: str):
