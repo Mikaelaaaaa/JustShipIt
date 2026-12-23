@@ -1,0 +1,5 @@
+START hooks
+PASS hooks (1s)
+PASS never (1s)
+----
+pass=2 fail=0

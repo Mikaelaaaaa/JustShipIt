@@ -1,0 +1,14 @@
+ RUN  v3.2.4 /Users/dev/code/demo
+
+
+ ✓ src/never2.test.ts (2 tests)
+stdout | src/a.test.ts > one
+
+ ✓ src/never.test.ts (0 tests)
+
+··
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  10:51:49
+   Duration  319ms (transform 59ms, setup 0ms, collect 55ms, tests 5ms, environment 0ms, prepare 113ms)

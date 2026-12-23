@@ -8,9 +8,13 @@ PY="$(cat "$OPSX_STATE_DIR/python")"
 
 R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
-mkdir -p "$R/tests"
+# 紀錄裡的檔要存在才寫得進去：fixture 輸出提到的檔都要真的在
+V="packages/db/src/queries/__tests__"
+mkdir -p "$R/tests" "$R/$V"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
-git -C "$R" add tests
+printf 'test("a", () => {})\n' > "$R/a.test.ts"
+printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
+git -C "$R" add tests a.test.ts packages
 git -C "$R" commit -qm tests
 mk_change "$R" demo-card
 C="$R/openspec/changes/demo-card"
@@ -87,6 +91,14 @@ err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-q.txt")" 2>&1
 assert_eq "$(lines "$J")" "$n" "只有總數不寫紀錄"
 printf '%s' "$err" | grep -q '輸出沒有每檔結果' || fail "stderr 要說沒有每檔結果：$err"
 grep -q '輸出沒有每檔結果' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有每檔結果：$(cat "$OPSX_FAKE_LOG")"
+# 貼回的輸出裡有不存在的檔（測試印出的假檔行）：不寫，原因交給 stderr 與 agent
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-qs-fake.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：假檔行"
+assert_eq "$(lines "$J")" "$n" "不存在的檔不寫紀錄"
+printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄' || fail "stderr 要說沒寫成紀錄：$err"
+printf '%s' "$err" | grep -qF 'tests/test_never.py' || fail "stderr 要寫出不存在的檔：$err"
+grep -qF 'tests/test_never.py' "$OPSX_FAKE_LOG" || fail "agent 要知道哪個檔不存在：$(cat "$OPSX_FAKE_LOG")"
 # needs: run 但不是在講測試（push）：答案沒有測試輸出是正常的，不提
 cat > "$C/gates.md" <<'EOF'
 ## push-run

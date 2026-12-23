@@ -14,10 +14,15 @@ has() { reason "$1" | grep -qF -- "$2"; }
 # 真的 opsx repo 用 .git/info/exclude 排除 openspec/，fixture 照做：勾 tasks.md 不改指紋
 R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
-mkdir -p "$R/src" "$R/tests"
+mkdir -p "$R/src" "$R/tests" "$R/herdr-board/tests" "$R/packages/db/src" "$R/apps/web/lib"
 printf 'echo a\n' > "$R/src/a.sh"
 printf 'echo run\n' > "$R/tests/run.sh"
-git -C "$R" add src tests
+# 紀錄裡的檔要存在才寫得進去：下面寫紀錄用到的檔都要真的在
+for f in tests/a.test.sh tests/b.test.sh tests/hooks.test.sh tests/s.test.sh herdr-board/tests/test_server.py \
+  tests/test_a.py tests/foo_test.py packages/db/src/kb.test.ts apps/web/lib/format.spec.ts; do
+  printf 'x\n' > "$R/$f"
+done
+git -C "$R" add src tests herdr-board packages apps
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf 'prs:\n  - name: demo-card\n    status: in-progress\n' > "$R/openspec/workplan.yaml"
@@ -31,7 +36,8 @@ rec() { # <卡> <PASS|FAIL> <名>…：tests/run.sh 的輸出寫成一筆紀錄
     out="${out}${st} ${n} (1s)"$'\n'
     if [ "$st" = PASS ]; then p=$((p + 1)); else f=$((f + 1)); fi
   done
-  printf '%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh ${*:3}" >/dev/null || fail "add 失敗：$*"
+  # run.sh 只認第一個參數當篩選字，好幾個檔一起跑就是不帶篩選字
+  printf '%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
 }
 set_result() { # <名> <green|red|missing>
   case "$2" in
