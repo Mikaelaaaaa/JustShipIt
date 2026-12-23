@@ -33,8 +33,10 @@ ANSWER_HEAD = "協調者代跑："
 # 程式分不出 skip 是缺 env 還是刻意 it.skip（oneshot-load-limits D3、D8）
 SKIP_NOTE = "有 %s 個案例 skip，代跑沒驗到它們，這次不算通過"
 SKIPPED = re.compile(r"(\d+) skipped")
-# 卡住的子程序一直占著鎖，這個 gate 就永遠不再代跑；從拿到 vitest 鎖才算
+# 卡住的子程序一直占著全機器的代跑槽，整台機器都不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
+# 作答也占著槽：opsx answer 等 gates.md 的鎖沒有逾時，卡住時在這裡停掉
+ANSWER_TIMEOUT = int(os.environ.get("OPSX_MECHRUN_ANSWER_TIMEOUT", "60"))
 
 
 def run_bounded(cmd, timeout, input=None, merge=False, **kw):
@@ -197,9 +199,9 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         return 0
     text = summary(cmd, rc, out)
     try:
-        a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        arc, why = a.returncode, " ".join((a.stderr or a.stdout).split())[:200]
+        arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
+                                      ANSWER_TIMEOUT)
+        why = " ".join((aerr or aout).split())[:200] if arc is not None else "opsx answer 逾時 %d 秒，已停掉" % ANSWER_TIMEOUT
     except OSError as e:
         arc, why = None, str(e)
     if arc != 0:

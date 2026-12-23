@@ -336,18 +336,18 @@ echo "$out" | grep -qF '已寫入，p 的 pane 已歸 c1、c2，沒有送進 age
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
 
 # --- 兩個角色同時答同一題只寫進一個（驗收：oneshot-load-limits specs/coordinator-one-shot「兩個角色同時答同一題只寫進一個」，反例）---
-# 重讀 status 到寫完之間沒有鎖時，兩個都讀到 open、兩個都寫；跑幾次讓空窗有機會撞上
+# 甲讀完 gates.md 停 2 秒才寫；乙在這段時間裡起。沒有鎖時乙一定也讀到 open、兩個都寫；有鎖時乙一定等甲寫完
 mk_change "$R" race; Q="$R/openspec/changes/race"
-for i in $(seq 12); do
-  printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n選項: 甲 | 乙\n' > "$Q/gates.md"
-  opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!
-  opsx answer race --gate g2 --by coordinator -- "協調者判斷：乙。依據：y" > "$FX/race-b.out" 2>&1 & pb=$!
-  ra=0; rb=0; wait "$pa" || ra=$?; wait "$pb" || rb=$?
-  assert_eq "$(grep -c '^answer: ' "$Q/gates.md")" 1 "[第 $i 次] g2 只能有一行 answer: $(cat "$Q/gates.md")"
-  grep -qE '^answer: 協調者判斷：(甲|乙)。' "$Q/gates.md" || fail "[第 $i 次] 答案要是甲或乙: $(cat "$Q/gates.md")"
-  [ $((ra == 0)) -ne $((rb == 0)) ] || fail "[第 $i 次] 要一個 0 一個非 0，拿到 $ra 與 $rb: $(cat "$FX/race-a.out" "$FX/race-b.out")"
-  cat "$FX/race-a.out" "$FX/race-b.out" | grep -q '不是 open' || fail "[第 $i 次] 被拒的要說不是 open: $(cat "$FX/race-a.out" "$FX/race-b.out")"
-done
+printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n選項: 甲 | 乙\n' > "$Q/gates.md"
+OPSX_TEST_ANSWER_READ_DELAY=2 opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!
+sleep 0.5
+opsx answer race --gate g2 --by coordinator -- "協調者判斷：乙。依據：y" > "$FX/race-b.out" 2>&1 & pb=$!
+ra=0; rb=0; wait "$pa" || ra=$?; wait "$pb" || rb=$?
+assert_eq "$ra" 0 "先讀的甲要寫進去: $(cat "$FX/race-a.out")"
+[ "$rb" -ne 0 ] || fail "後到的乙要被拒: $(cat "$FX/race-b.out") $(cat "$Q/gates.md")"
+grep -q '不是 open' "$FX/race-b.out" || fail "乙被拒要說不是 open: $(cat "$FX/race-b.out")"
+assert_eq "$(grep -c '^answer: ' "$Q/gates.md")" 1 "g2 只能有一行 answer: $(cat "$Q/gates.md")"
+assert_grep '^answer: 協調者判斷：甲。' "$Q/gates.md"
 # 不同題同時作答都寫得進去（正例）
 printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n\n## g3\ntype: decision\nstatus: open\n問題: 放哪\n' > "$Q/gates.md"
 opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!

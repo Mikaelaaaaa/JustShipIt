@@ -187,6 +187,34 @@ done <<'ROWS'
 2|1|1
 ROWS
 
+# ========== 跨 repo 也只有一個代跑槽（R3.2，反例）：每個 repo 一個槽時這裡會起兩支 ==========
+many_gates 1
+R2="$(mk_repo other)"; X="$R2/openspec/changes/x"; mkdir -p "$X" "$FX/wt-x"; printf -- '- [ ] 1.1 x\n' > "$X/tasks.md"
+printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run x.test.ts\n' > "$X/gates.md"
+"$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_TEST_COLLECT_JSON" "$DISP" "$R2" "$(cd "$FX/wt-x" && pwd -P)" <<'PY'
+import json, sys
+path, disp, other, wt = sys.argv[1:5]
+data = json.load(open(path))
+data["repo_paths"]["other"] = other
+data["cards"].append(dict(data["cards"][0], repo="other", slug="x", path=other + "/openspec/changes/x"))
+json.dump(data, open(path, "w"), ensure_ascii=False)
+d = json.load(open(disp))
+d["other/x"] = dict(d["demo/a"], pane="w2:p1", worktree=wt)
+json.dump(d, open(disp, "w"))
+PY
+: > "$FX/pnpm-hold"
+round || fail "[跨 repo] rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" 1 "[跨 repo] 兩個 repo 各一題也只起一支：$(cat "$LOG")"
+assert_eq "$(grep -c '還有代跑在跑' "$LOG")" 1 "[跨 repo] 另一個 repo 的題留到下一輪：$(cat "$LOG")"
+wait_for "$FX/pnpm.calls" . || fail "[跨 repo] fake pnpm 沒被叫：$(cat "$LOG")"
+sleep 0.5
+assert_eq "$(calls)" 1 "[跨 repo] fake pnpm 同時只跑一支"
+rm -f "$FX/pnpm-hold"
+n_ans=0
+until [ "$(cat "$R"/openspec/changes/a/gates.md "$X/gates.md" | grep -c '^status: answered')" -ge 1 ] || [ "$n_ans" -ge 200 ]; do sleep 0.1; n_ans=$((n_ans + 1)); done
+wait_unlocked
+rm -rf "$R2"
+
 # ========== 子程序結束後下一輪起下一題（正例）==========
 many_gates 2
 round || fail "第一輪 rc：$(cat "$FX/out")"
@@ -312,6 +340,26 @@ round || fail "換指令 rc：$(cat "$FX/out")"
 grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "換了指令要照常代跑：$(cat "$LOG")"
 wait_for "$LOG" '代跑完答不進去' || fail "換指令後的子程序要跑完：$(cat "$LOG")"
 export OPSX_TEST_REAL="answer vitest-queue"; unset OPSX_TEST_FAIL_answer
+rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
+
+# ========== opsx answer 卡住：逾時後放掉代跑槽（R3.1，反例）==========
+# 全機器一個槽，卡住的 opsx answer 不能擋住整台機器的代跑
+mkdir -p "$FX/hangbin"
+cat > "$FX/hangbin/opsx" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = answer ] && sleep 60
+exec "$(command -v opsx)" "\$@"
+EOF
+chmod +x "$FX/hangbin/opsx"
+saved_path="$PATH"; export PATH="$FX/hangbin:$PATH" OPSX_MECHRUN_ANSWER_TIMEOUT=2
+run_gate "pnpm vitest run a.test.ts"
+round || fail "answer 卡住 rc：$(cat "$FX/out")"
+wait_for "$LOG" 'g1 代跑完答不進去' || fail "opsx answer 卡住要逾時、照答不進去處理：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+grep -q 'g1 代跑完答不進去.*逾時' "$LOG" || fail "log 要寫 opsx answer 逾時：$(cat "$LOG")"
+wait_unlocked
+"$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, sys
+fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$OPSX_STATE_DIR/mechrun/slot.lock" || fail "逾時後代跑槽要放掉"
+export PATH="$saved_path"; unset OPSX_MECHRUN_ANSWER_TIMEOUT
 rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
 # ========== 頻道死掉一輪內答完（正例）／改回桌面通知要紅（反例）==========

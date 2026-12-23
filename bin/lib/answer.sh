@@ -48,7 +48,7 @@ opsx_answer() {
   local result
   result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
-import fcntl, os, re, sys, tomllib
+import fcntl, os, re, sys, time, tomllib
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, cardtasks, gatetype, grantactions, jsonfile, mcpgrant, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
@@ -68,6 +68,8 @@ gates_path = os.path.join(d, "gates.md")
 gates_lock = safefile.open_lock(gates_path + ".lock")
 fcntl.flock(gates_lock, fcntl.LOCK_EX)
 src = open(gates_path, encoding="utf-8").read()
+# 只給測試用：讀完停幾秒，讓另一個作答一定在這次寫入前來（tests/answer.test.sh 雙答）
+time.sleep(float(e.get("OPSX_TEST_ANSWER_READ_DELAY") or 0))
 parts = re.split(r"(?m)^(?=## )", src)
 def field_of(section, name):
     m = re.search(r"(?m)^%s:\s*(.*)$" % name, section); return m.group(1).strip() if m else ""
