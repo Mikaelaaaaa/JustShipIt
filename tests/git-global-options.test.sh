@@ -277,3 +277,13 @@ for c in "grep -rn \"git\" --include=*.sh ." "grep -rn git --include='*.sh' ." "
   out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "只是提到 git 不擋（${c}）: $(reason "$out")"
 done
 out="$(sd 'git --shallow-file x push origin feat')"; assert_eq "$(decision "$out")" deny "陌生全域選項夾在 push 前要擋"
+# watch、parallel、find -exec／-execdir／-ok 帶起的 git 也是會跑的 git，陌生全域選項照擋（使用者 2026-12-23 題 7A）
+for c in 'watch -n 2 git --made-up x p' 'watch git --made-up x p' 'parallel git --made-up x p ::: a' \
+  'find . -exec git --made-up x p \;' 'find . -execdir git --made-up x p {} +' 'find . -ok git --made-up x p \;'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "包裝指令帶起的 git 夾陌生全域選項要擋（${c}）"
+  reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
+done
+# 反例：git 只是 find、parallel 的參數，不是被跑的指令
+for c in 'find ~/code -name git -prune' 'parallel echo git --made-up ::: a' 'watch -n 2 ls git --made-up'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "git 不是被跑的指令不擋（${c}）: $(reason "$out")"
+done

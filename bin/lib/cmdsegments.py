@@ -36,8 +36,8 @@
     cmdsegments.py gitcalls stdin 一條原始指令（不是骨架：自己跑 cmd-skeleton.pl --subshells --shell-only，直譯器的字串要讀原文），
                             把它讀成每個簡單指令一筆字列（simple_commands），每行印一筆，欄位以 \\x1f 分隔：
                             call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
-                            gopts、git 與子命令之間第一個 git 手冊沒列的全域選項：只給真的會跑的 git（命令字是 git，或後面有
-                            push、commit、add）；只是當參數提到 git 的（grep -rn git --include=…）不給；
+                            gopts、git 與子命令之間第一個 git 手冊沒列的全域選項：只給真的會跑的 git（命令字是 git，包括
+                            xargs、watch、parallel 與 find -exec／-execdir／-ok／-okdir 帶起的，或後面有 push、commit、add）；只是當參數提到 git 的（grep -rn git --include=…）不給；
                             unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、引號字串、萬用字元）；
                             stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin 也算，
                             shell 前面有 timeout、stdbuf 這類包裝指令也算）；
@@ -1438,8 +1438,10 @@ GIT_FLAGS = ("--version", "--help", "--exec-path", "--html-path", "--man-path", 
              "--bare", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "--no-advice",
              "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs")
 GIT_SHORT_FLAG = re.compile(r"-[A-Za-z]")
-# xargs 也把後面的字當指令跑。只在這裡算包裝指令：grant gate 的 RUNNERS 對 xargs 要看後面每個字，不能跳過
-GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs"}
+# xargs、watch、parallel 也把後面的字當指令跑。只在這裡算包裝指令：grant gate 的 RUNNERS 對 xargs 要看後面每個字，不能跳過
+GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs", "watch", "parallel"}
+# find 這幾個動作後面接的是它要跑的指令
+FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
 
 
 def unknown_global_option(options: list[str]) -> str:
@@ -1480,7 +1482,8 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
                 rows.append(("unreadable", sub))
             rows.append(("call", sub, " ".join(rest)))
             unknown = unknown_global_option(words[i + 1:len(words) - len(rest) - (1 if sub else 0)])
-            if unknown and (i == run_command_index(words, GIT_RUN_WRAPPERS) or {sub, *rest} & {"push", "commit", "add"}):
+            runs = i == run_command_index(words, GIT_RUN_WRAPPERS) or (i > 0 and words[i - 1] in FIND_EXEC)
+            if unknown and (runs or {sub, *rest} & {"push", "commit", "add"}):
                 rows.append(("gopts", unknown))
     return rows
 
