@@ -40,6 +40,21 @@ check; assert_eq "$?" 0 "沒有 delta specs：$(cat "$ERR")"; assert_eq "$(cat "
 rm -rf "$C"; mkdir -p "$C/specs/newcap"; printf '## ADDED Requirements\n\n### Requirement: N\n\n#### Scenario: A\n' > "$C/specs/newcap/spec.md"
 check; assert_eq "$?" 0 "只有 ADDED 的新 capability：$(cat "$ERR")"
 
+# --- 子 change 的 delta spec 也比（spec-card-archive-mechanisms/subs/check-scenario-drop）---
+sub_delta() { rm -rf "$C"; mkdir -p "$C/subs/sub1/specs/cap"; printf '%b' "$1" > "$C/subs/sub1/specs/cap/spec.md"; }
+# 正例：子 change 的 MODIFIED 少了 scenario
+main_spec "$MAIN_R"
+sub_delta '## MODIFIED Requirements\n\n### Requirement: R\nR 的新內容\n\n#### Scenario: A\n- **WHEN** a\n'
+check; assert_eq "$?" 1 "子 change 少 scenario 退出 1：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" '"R" 少了 scenario "B"' "子 change 少 scenario 印一行"
+# 主殼 specs/ 是子殼規格的聯集（propose 複製過去）：同一行只印一次
+mkdir -p "$C/specs/cap"; cp "$C/subs/sub1/specs/cap/spec.md" "$C/specs/cap/spec.md"
+check; assert_eq "$(cat "$OUT")" '"R" 少了 scenario "B"' "主殼與子殼同一份規格只印一次"
+# 反例：子 change 沒少
+sub_delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n- **WHEN** a\n\n#### Scenario: B\n- **WHEN** b\n'
+check; assert_eq "$?" 0 "子 change 沒少退出 0：$(cat "$OUT")$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "" "子 change 沒少不印"
+
 # --- MODIFIED 的 requirement 在主規格找不到：印出來、退出 1 ---
 main_spec "$MAIN_R"
 delta '## MODIFIED Requirements\n\n### Requirement: 沒這條\n\n#### Scenario: A\n'

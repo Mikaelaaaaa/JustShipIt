@@ -92,7 +92,10 @@ def check(top: str, slug: str) -> tuple:
     if not os.path.isdir(card):
         raise Unreadable("沒有這張卡：%s" % card)
     dropped, unmatched = [], []
-    for delta in sorted(glob.glob(os.path.join(glob.escape(card), "specs", "*", "spec.md"))):
+    # 有子 change 的卡，規格寫在 subs/<子>/specs/
+    deltas = glob.glob(os.path.join(glob.escape(card), "specs", "*", "spec.md"))
+    deltas += glob.glob(os.path.join(glob.escape(card), "subs", "*", "specs", "*", "spec.md"))
+    for delta in sorted(deltas):
         text = read(delta)
         modified = requirements(text, "MODIFIED")
         if not modified:
@@ -106,7 +109,8 @@ def check(top: str, slug: str) -> tuple:
                 unmatched.append('"%s" 在主規格 %s 找不到，沒比 scenario' % (name, cap))
                 continue
             dropped += ['"%s" 少了 scenario "%s"' % (name, s) for s in main[was] if s not in scenarios]
-    return dropped, unmatched
+    # 主殼 specs/ 是子殼規格的聯集（propose 複製過去），同一行只留第一次
+    return list(dict.fromkeys(dropped)), list(dict.fromkeys(unmatched))
 
 
 def missing(top: str, slug: str) -> list:

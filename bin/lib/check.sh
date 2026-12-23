@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx check <slug> [--repo <path>]：不給 --repo 看目前目錄的 repo。檢查 openspec/changes/<slug>/subs/ 底下每個子殼齊不齊（openspec CLI 只管主殼，子殼靠這支），
-# explore.md 的 ## 步驟 九行齊不齊、有沒有 ## 會改的檔案，task 有沒有超過上限，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法。
+# explore.md 的 ## 步驟 九行齊不齊、有沒有 ## 會改的檔案，task 有沒有超過上限，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法；歸檔時會掉的 scenario 照印但不算缺項。
 # 一個缺項一行「subs/<子>/<檔>: <缺什麼>」或「explore.md 步驟 <號> <名>: <缺什麼>」，有缺項退出 1。只用 bash 與 awk：Stop hook 直接 source 它，不能依賴 python。
 # 驗收：openspec/changes/split-plan/specs/subchange-propose/spec.md「opsx check 檢查子殼」；board-actions「agent 開的卡要帶事實欄位」。
 
@@ -16,6 +16,12 @@ opsx_check() {
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
   local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
+  # 歸檔時會掉的 scenario 只印不擋（propose 補回或在 design.md 寫明為什麼刪）；比對跑不成算缺項。
+  # 只在這裡叫：Stop hook source 這個檔但不跑 opsx_check，不能依賴 python
+  local scen rc=0
+  scen="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/scenariocheck.py" "$top" "$slug" 2>&1)" || rc=$?
+  [ "$rc" -ne 2 ] || out="${out:+$out$'\n'}$scen"
+  [ "$rc" -ne 1 ] || printf '%s\n' "$scen"
   [ -z "$cand" ] || printf '%s\n' "$cand"
   [ -z "$out$gherkin" ] && return 0
   [ -z "$out" ] || printf '%s\n' "$out"

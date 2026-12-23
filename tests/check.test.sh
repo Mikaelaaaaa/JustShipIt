@@ -653,4 +653,24 @@ printf '## 背景\n\nx\n\n## 決策\n\n- D5 用 A\n  - 理由：x\n- D6 用 B\n 
 rc=0; out="$(cd "$B" && opsx check nodec 2>&1)" || rc=$?
 assert_eq "$rc" 1 "沒有決定段時 D5 缺依據要非零: $out"
 assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D5: 缺依據' "沒有決定段時整份找 D，只報 D5: $out"
+
+# --- 會掉的 scenario：驗收 openspec/changes/spec-card-archive-mechanisms/subs/check-scenario-drop/specs/archive-scenario-drop-check/spec.md「opsx check 提早印出會掉的 scenario」 ---
+SC="$(mk_repo scen)"
+SD="$SC/openspec/changes/sc"; mkdir -p "$SD/specs/cap" "$SC/openspec/specs/cap"
+printf 'schema: opsx\nkind: dev\nspec_format: when-then\n' > "$SD/.openspec.yaml"
+printf '## Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n\n#### Scenario: b\n- **WHEN** b\n' > "$SC/openspec/specs/cap/spec.md"
+# 正例：MODIFIED 少了 b，只印不擋
+printf '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n' > "$SD/specs/cap/spec.md"
+rc=0; out="$(cd "$SC" && opsx check sc 2>&1)" || rc=$?
+assert_eq "$rc" 0 "少了 scenario 只印不算缺項: $out"
+assert_eq "$out" '"R" 少了 scenario "b"' "印出會掉的 scenario"
+# 反例：都保留時不多印
+printf '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n\n#### Scenario: b\n- **WHEN** b\n' > "$SD/specs/cap/spec.md"
+out="$(cd "$SC" && opsx check sc 2>&1)" || fail "沒少 scenario 要回 0: $out"
+case "$out" in *"少了 scenario"*) fail "沒少不該印: $out" ;; esac
+# 反例：delta spec 讀不了，印原因並算缺項
+printf '\377\n' > "$SD/specs/cap/spec.md"
+rc=0; out="$(cd "$SC" && opsx check sc 2>&1)" || rc=$?
+assert_eq "$rc" 1 "比對跑不成算缺項: $out"
+case "$out" in *"specs/cap/spec.md"*"讀不了"*) ;; *) fail "要印讀不了的原因: $out" ;; esac
 echo ok
