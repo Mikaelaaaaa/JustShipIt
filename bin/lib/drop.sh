@@ -92,7 +92,8 @@ closing_archives() { # <top> <slug>：這個卡名的歸檔目錄，一行一個
 }
 
 closing_argv() { # <top> <slug> <decisions.tsv 的文字> <證據>：設 CLOSING_ARGV，先記一列再歸檔
-  CLOSING_ARGV=(bash -c 'bash "$1/bin/opsx" log "$2" 你 已決定 "$3" "$5" --repo "$4" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2'
+  # 「你」的列由 opsx 自己寫：opsx log 子命令拒收這個 who，所以直接呼叫 log_row
+  CLOSING_ARGV=(bash -c 'source "$1/bin/lib/common.sh" && source "$1/bin/lib/python.sh" && opsx_python_load && source "$1/bin/lib/log.sh" && log_row "$4/openspec/changes/$2" 你 已決定 "$3" "$5" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2'
     opsx-close "$OPSX_ROOT" "$2" "$3" "$1" "$4")
 }
 

@@ -260,7 +260,7 @@ printf '#!/usr/bin/env bash\necho "Validation failed. Please fix the errors befo
 # --- decisions.tsv 唯讀，記錄寫不進去 ---
 export OPSX_TEST_NOW="2026-11-06 17:10"
 R1="$(opsx new --name ro-log --repo "$A" -- 記錄寫不進去)"
-opsx log "$R1" 你 已決定 先記一列 x --repo "$A" >/dev/null
+opsx log "$R1" claude 已決定 先記一列 x --repo "$A" >/dev/null
 keep "$R1"; chmod 444 "$CH/$R1/decisions.tsv"
 drop_fails "$R1" "decisions.tsv 唯讀" decisions.tsv
 chmod 644 "$CH/$R1/decisions.tsv"; restored "$R1" "decisions.tsv 唯讀"
@@ -268,7 +268,7 @@ chmod 644 "$CH/$R1/decisions.tsv"; restored "$R1" "decisions.tsv 唯讀"
 # --- openspec archive 退出 1 ---
 export OPSX_TEST_NOW="2026-11-06 17:11"
 R2="$(opsx new --name archive-fails --repo "$A" -- 歸檔失敗)"
-opsx log "$R2" 你 已決定 先記一列 x --repo "$A" >/dev/null
+opsx log "$R2" claude 已決定 先記一列 x --repo "$A" >/dev/null
 keep "$R2"
 PATH="$FX/archfailbin:$PATH" drop_fails "$R2" "openspec 退出 1" 'openspec 壞了'
 restored "$R2" "openspec 退出 1"
@@ -327,7 +327,7 @@ restored "$OT" "尾巴相同"
 # --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
 export OPSX_TEST_NOW="2026-11-06 17:15"
 S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
-rm -f "$CH/$S/decisions.tsv"; opsx log "$S" 你 已決定 先記一列 x --repo "$A" >/dev/null
+rm -f "$CH/$S/decisions.tsv"; opsx log "$S" claude 已決定 先記一列 x --repo "$A" >/dev/null
 assert_rc 0 opsx drop "$S" --repo "$A" -- 不要了
 assert_grep '^outcome: declined$' "$CH/archive/$TODAY-$S/.openspec.yaml"
 assert_grep '^## 捨棄理由$' "$CH/archive/$TODAY-$S/inbox.md"

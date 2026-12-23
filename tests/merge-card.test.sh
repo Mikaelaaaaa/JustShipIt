@@ -39,6 +39,25 @@ assert_rc 0 opsx merge-card "$M" --into "$Y" --repo "$A"
 assert_eq "$(last_evidence "$CH/$Y/inbox.md")" "- 併進：a/$M · source: me"
 archived "$M" >/dev/null
 
+# --- 來源卡的使用者裁示跟著併過去，原時間不變；其他列不搬（open-tasks-hidden-by-mr D7）---
+export OPSX_TEST_NOW="2026-11-10 09:03"; RS="$(opsx new --name has-ruling --repo "$A" -- 有裁示的)"; TG="$(opsx new --name ruling-target --repo "$A" -- 收裁示的)"
+TD="$CH/$TG/decisions.tsv"
+printf '2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\tg1\n2026-11-09T10:05:00+08:00\tclaude\t驗證\t跑過測試\t\n' >> "$CH/$RS/decisions.tsv"
+assert_rc 0 opsx merge-card "$RS" --into "$TG" --repo "$A"
+assert_eq "$(tail -1 "$TD")" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\tg1' "裁示列排在併入那一列之後、原時間不變"
+tail -2 "$TD" | head -1 | grep -q $'\t你\t已決定\t併進：a/'"$RS"$'\t' || fail "併入那一列在裁示列前面：$(tail -2 "$TD")"
+assert_not_grep '跑過測試' "$TD"
+# 來源只有 claude 的列：目標只多出併入那一列
+export OPSX_TEST_NOW="2026-11-10 09:04"; NR="$(opsx new --name no-ruling --repo "$A" -- 沒裁示的)"
+printf '2026-11-09T11:00:00+08:00\tclaude\t已決定\tagent 的決定\t\n' >> "$CH/$NR/decisions.tsv"
+n_before="$(wc -l < "$TD" | tr -d ' ')"
+assert_rc 0 opsx merge-card "$NR" --into "$TG" --repo "$A"
+assert_eq "$(wc -l < "$TD" | tr -d ' ')" "$((n_before + 1))" "沒有裁示時只多併入那一列"
+assert_not_grep 'agent 的決定' "$TD"
+# 收裁示的卡再併進 Y：裁示跟著一路帶過去；後面的案例只留 Y 一張卡
+assert_rc 0 opsx merge-card "$TG" --into "$Y" --repo "$A"
+assert_grep $'\t你\t已決定\t不改 log.sh\tg1$' "$CH/$Y/decisions.tsv"
+
 # --- 目標證據段是空的（opsx new 剛建）：證據行接在標題後的空行之後 ---
 export OPSX_TEST_NOW="2026-11-10 09:05"; E="$(opsx new --name empty-target --repo "$A" -- 空證據的目標)"
 export OPSX_TEST_NOW="2026-11-10 09:06"; F="$(opsx new --name into-empty --repo "$A" -- 併進空證據)"

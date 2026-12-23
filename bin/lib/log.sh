@@ -43,6 +43,9 @@ opsx_log() {
     case "$1" in --repo) top="$2"; shift 2 ;; *) args+=("$1"); shift ;; esac
   done
   [ "${#args[@]}" -ge 4 ] && [ "${#args[@]}" -le 5 ] || die "log: 用法 opsx log <slug> <who> <tag> <文字> [證據]"
+  # 協調者把 who 是「你」的列當成使用者裁示；這兩個值只由 opsx 自己的子命令（answer、dispatch、merge-card…）透過 log_row 寫
+  local who; who="$(printf '%s' "${args[1]}" | tr -d '[:space:]')"
+  case "$who" in 你|系統) die "log: who 不能是「${who}」：那是使用者或 opsx 自己寫的列，用你自己的名字（claude、codex、coordinator）" ;; esac
   case "${args[0]}" in --*|*--) die "log: slug「${args[0]}」的 -- 前後都要有名字（<主>--<子>）" ;; esac
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "log: 不在 git repo 裡，或給 --repo"

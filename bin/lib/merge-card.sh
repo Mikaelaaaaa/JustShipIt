@@ -45,7 +45,10 @@ opsx_merge-card() {
   [ -z "$files" ] || die "merge-card: 來源 $src 的 attachments/ 有附件，附件隨來源歸檔，併進去拆不回來，兩張卡都沒動：${files}"
   closing_ready merge-card "$top" "$src"
 
-  local rc=0 left
+  # 來源的使用者裁示要跟到目標：協調者答目標卡的 gate 時只讀目標的 decisions.tsv。進度與指派列屬於來源自己，不搬。
+  # 歸檔會把來源整個搬走，所以先讀出來
+  local rc=0 left rulings=""
+  [ ! -f "$ch/$src/decisions.tsv" ] || rulings="$(awk -F'\t' '$2 == "你" && $3 == "已決定"' "$ch/$src/decisions.tsv")"
   closing_argv "$top" "$src" "併到 $repo/$into" merged-into
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cardmerge.py" "$top" "$src" "$into" "$(now_iso)" "${flags#,}" -- "${CLOSING_ARGV[@]}" || rc=$?
   case "$rc" in
@@ -57,5 +60,6 @@ opsx_merge-card() {
   esac
   closing_done merge-card "$repo" "$src"
   log_row "$ch/$into" 你 已決定 "併進：$repo/$src"
+  [ -z "$rulings" ] || printf '%s\n' "$rulings" | opsx_append "$ch/$into/decisions.tsv" || die "merge-card: 來源的使用者裁示寫不進 $ch/$into/decisions.tsv"
   say "merge-card: $repo/$src 已併進 $repo/$into"
 }
