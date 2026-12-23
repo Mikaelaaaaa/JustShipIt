@@ -384,7 +384,19 @@ ADD_ARGS=$(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALL
 while IFS= read -r word; do
   [[ -z "$word" ]] || ADD_ARGS+=$'\n'"$(awk -F$'\x1f' -v w="$word" '$1 == "call" && $2 == w {print $3}' <<< "$GIT_CALLS")"
 done <<< "$ALIAS_ADD_WORDS"
+# An exclude pathspec (:!.env, :^.env, :(exclude).env) keeps a file out of the add. The skeleton turns a quoted value
+# with ( ) or a blank into '' or "", so such a placeholder counts as an exclude only when every quoted value the
+# skeleton empties out is one.
+is_exclude_pathspec() { [[ "$1" =~ ^:(\!|\^|\([^\)]*exclude[^\)]*\)) ]]; }
+QUOTED_EXCLUDES=1
+while IFS= read -r q; do
+  q="${q:1:${#q}-2}"
+  [[ "$q" =~ [[:space:]\|\&\;\<\>\(\)\$\`] ]] || continue
+  is_exclude_pathspec "$q" || QUOTED_EXCLUDES=0
+done < <(grep -oE "'[^']*'|\"[^\"]*\"" <<< "$COMMAND" || true)
 while IFS= read -r path; do
+  is_exclude_pathspec "$path" && continue
+  [[ ( "$path" == "''" || "$path" == '""' ) && "$QUOTED_EXCLUDES" == 1 ]] && continue
   if [[ -n "$path" ]] && env_path_held "$path" "$COMMAND"; then
     UNREADABLE_NOTE=""
     is_env_file "$path" || UNREADABLE_NOTE=" The path cannot be read (a wildcard, quotes, a variable or a command substitution) and the command mentions env, so write the literal file name."

@@ -47,13 +47,28 @@ for c in 'git add src/*.ts' 'git add "$f"' 'git add "docs/my notes.md"'; do
 done
 
 # Scenario: 讀不全但提到 env 的寫檔目標要 env 授權
-for c in 'cp /tmp/x "$ENV_FILE"' 'cp /tmp/x "$DIR/.env"'; do
+# 沒加引號的變數與 $(…) 跟加了引號的同一條規則
+for c in 'cp /tmp/x "$ENV_FILE"' 'cp /tmp/x "$DIR/.env"' 'cp /tmp/x $ENV_FILE' 'echo k > $ENV_FILE' 'echo k >> ${ENV_FILE}' \
+  'cp /tmp/x $(echo .env)' 'cp /tmp/x .env$SUFFIX'; do
   out="$(gg "$c")"
   assert_eq "$(decision "$out")" deny "讀不全又提到 env 的寫檔目標要擋（${c}）: $(reason "$out")"
 done
 
 # Scenario: 讀不全但沒提 env 的寫檔目標不因 env 擋下
-out="$(gg 'cp /tmp/x "$OUT"')"; assert_eq "$out" "" "沒提 env 的讀不全目標不因 env 擋下: $(reason "$out")"
+for c in 'cp /tmp/x "$OUT"' 'cp /tmp/x $OUT' 'echo k > $LOG' 'cp /tmp/x $(mktemp)'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "沒提 env 的讀不全目標不因 env 擋下（${c}）: $(reason "$out")"
+done
+
+# Scenario: git add 的排除 pathspec 不是要加進去的檔
+for c in "git add . ':(exclude).env'" "git add . ':!.env'" "git add . ':^.env'" 'git add . :!.env' "git add -A -- ':(top,exclude).env.local'"; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" allow "排除 pathspec 要放行（${c}）: $(reason "$out")"
+done
+# 排除 pathspec 旁邊另有讀不全又提到 env 的路徑，照舊擋
+for c in "git add ':(top).env'" "git add ':(exclude)a.txt' \"\$ENV_FILE\""; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" deny "不是排除的讀不全 env 路徑要擋（${c}）: $(reason "$out")"
+done
 
 # Scenario: 別名加入 env 檔（Background：alias.aa=add、alias.ae=add .env）
 git -C "$FEAT" config alias.aa add

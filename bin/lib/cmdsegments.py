@@ -38,7 +38,7 @@
                             call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
                             gopts、git 與子命令之間第一個 git 手冊沒列的全域選項：只給真的會跑的 git（命令字是 git，包括
                             xargs、watch、parallel 與 find -exec／-execdir／-ok／-okdir 帶起的，或後面有 push、commit、add）；只是當參數提到 git 的（grep -rn git --include=…）不給；
-                            命令字是展開文字裡看得到 git 字的 ${…}、$(…)（${G:-git}、$(echo git)）也給，這種只印 gopts、不印 call；
+                            命令字是展開出來就是 git 的 ${…}、$(…)（${G:-git}、$(echo git)，見 EXPANDED_GIT）也給，這種只印 gopts、不印 call；
                             unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、程序替換、引號字串、萬用字元）；
                             stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin、<(…) 也算，
                             shell 前面有 timeout、stdbuf 這類包裝指令也算）；
@@ -1457,9 +1457,10 @@ GIT_SHORT_FLAG = re.compile(r"-[A-Za-z]")
 GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs", "watch", "parallel"}
 # find 這幾個動作後面接的是它要跑的指令
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
-# 命令字是 ${…} 或 $(…)、展開文字裡看得到 git 字（${G:-git}、$(echo git)）；G=git; $G 要追賦值，不認。
-# git 前面的 - 只在 ${G:-git} 這種運算子裡算分界，lazy-git 不算
-EXPANDED_GIT = re.compile(r"\$[({].*(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)git(?![A-Za-z0-9_-]).*[)}]", re.S)
+# 命令字是展開、展開出來的就是 git：${G:-git}、${G:=git}（預設值可帶路徑）、$(echo git)、$(command -v git)、$(which git)。
+# $(git var GIT_EDITOR) 這種裡面跑 git 子指令的，展開出來是別的程式，不算；G=git; $G 要追賦值，不認
+EXPANDED_GIT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](?:[^{}\s]*/)?git\}"
+                          r"|\$\(\s*(?:echo|command\s+-v|which)\s+(?:[^()\s]*/)?git\s*\)")
 
 
 def unknown_global_option(options: list[str]) -> str:

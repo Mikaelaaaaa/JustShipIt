@@ -248,12 +248,13 @@ for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x
 done
 # 驗收：openspec/changes/env-file-path-gaps/specs/git-global-options/spec.md
 # Scenario: 看得到 git 的展開命令字帶陌生選項擋下
-for c in '${G:-git} --made-up x p' '$(echo git) --made-up x p' '${GIT:-/usr/bin/git} --made-up x p'; do
+for c in '${G:-git} --made-up x p' '$(echo git) --made-up x p' '${GIT:-/usr/bin/git} --made-up x p' '${G:=git} --made-up x p' '$(command -v git) --made-up x p' '$(which git) --made-up x p'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "看得到 git 的展開命令字帶陌生選項要擋（${c}）: $(reason "$out")"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done
 # Scenario: 展開命令字不帶陌生選項或看不到 git 時放行
-for c in '${G:-git} status' 'G=git; $G --made-up x p' '$(echo ls) --made-up x'; do
+# 展開裡跑 git 子指令（$(git var …)）的結果是別的程式，不是 git
+for c in '${G:-git} status' 'G=git; $G --made-up x p' '$(echo ls) --made-up x' '$(git var GIT_EDITOR) --wait notes.txt' '$(git config core.editor) --wait x'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "展開命令字沒有陌生選項或看不到 git 要放行（${c}）: $(reason "$out")"
 done
 # #366 為了擋包裝指令把搜尋字也一起擋；改用 gitcalls 後包裝指令照上面擋下，只是搜尋字的 git 放行（opsx-runtime-fixes 守衛段）
