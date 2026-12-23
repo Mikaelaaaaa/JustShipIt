@@ -1,7 +1,7 @@
 """判斷型待辦交一次性 claude -p：prompt 由程式放齊判斷材料，背景跑完把用量記進 log，出錯或沒作答就把 gate 轉給使用者。
 
 一次只有一個一次性：coordinate 拿到 oneshot.lock 才起子程序，把鎖的 fd 交給子程序帶著跑到處理完結果；
-子程序死了 kernel 放掉鎖，下一輪 judge 待辦還在就再起。長駐協調者在 working 時 coordinate 不起（主 change design D8）。
+子程序死了 kernel 放掉鎖，下一輪 judge 待辦還在就再起。長駐協調者在 working 時照起，雙答由 opsx answer 的鎖擋（oneshot-load-limits D6、D7）。
 用法：oneshot.py run <state>（coordinate 起的子程序）｜ oneshot.py measure <情境目錄>（scripts/measure-one-shot.sh）
 """
 import fcntl
@@ -148,11 +148,14 @@ def question(top, row):
 
 
 def prompt(top, rows, skipped=None):
-    """rows：[(todo 項, gate 所在目錄, 卡目錄, 使用者裁示)]。每題一段（question），最後是原則檔全文。
-    給了 skipped（list）時，組不出的題不放進 prompt，(row, 例外) 加進 skipped；沒給就照丟例外。
+    """rows：[(todo 項, gate 所在目錄, 卡目錄, 使用者裁示)]。回 (prompt, 放進去的 rows)，每題一段（question），最後是原則檔全文。
+    照 rows 順序最多放 MAX_TURNS // 2 題：每題最多兩步（讀檔、作答），放多了輪數用完整批轉人（oneshot-load-limits D1）；之後的 rows 不讀、留給下一個一次性。
+    給了 skipped（list）時，組不出的題不放進 prompt、不佔名額，(row, 例外) 加進 skipped；沒給就照丟例外。
     一題也組不出時回 None。原則檔讀不到一律丟例外：那不是哪一題的問題。"""
     blocks = []
     for row in rows:
+        if len(blocks) >= MAX_TURNS // 2:
+            break
         try:
             blocks.append((row, question(top, row)))
         except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -168,7 +171,7 @@ def prompt(top, rows, skipped=None):
     for name in PRINCIPLES:
         with open(os.path.join(PRINCIPLES_DIR, name + ".md"), encoding="utf-8") as f:
             out += ["", "### %s" % name, f.read().rstrip("\n")]
-    return "\n".join(out) + "\n"
+    return "\n".join(out) + "\n", [row for row, _ in blocks]
 
 
 def busy(state):
@@ -306,7 +309,7 @@ def measure(scenarios):
             for i in items:
                 card_dir = os.path.join(changes, split_label(i[0])[0])
                 rows.append((i, dirs[i[0]], card_dir, ruling_note(dirs[i[0]], card_dir, i[1])))
-            p = subprocess.run(argv(top, stream=True), input=prompt(top, rows), cwd=top, capture_output=True, text=True, errors="replace")
+            p = subprocess.run(argv(top, stream=True), input=prompt(top, rows)[0], cwd=top, capture_output=True, text=True, errors="replace")
             for i in items:
                 print("%s %s：%s" % (i[0], i[1], gate_field(dirs[i[0]], i[1], "answer") or "沒答"), file=sys.stderr, flush=True)
         line, steps = stream_steps(p.stdout)

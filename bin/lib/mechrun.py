@@ -2,7 +2,8 @@
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
-一個 gate 一個鎖檔：coordinate 拿到鎖才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
+全機器一個代跑槽（SLOT）：coordinate 拿到槽才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
+每支代跑都要排同一把 vitest 鎖，同時起多支也只是在鎖上排隊，所以一次只起一支（oneshot-load-limits D2）。
 子程序經 opsx vitest-queue 取機器共用的 vitest 鎖，作答前重讀 gate：跑的期間被別人答掉就不覆寫。
 """
 import datetime
@@ -24,8 +25,11 @@ import mechshape  # noqa: E402
 import vitestqueue  # noqa: E402
 
 LOCK_DIR = "mechrun"
+SLOT = "slot.lock"
 OUT = "mechrun.out"
 ANSWER_HEAD = "協調者代跑："
+# exit 0 但案例全 skip 是假綠燈：代跑環境不給 ring3 要的 env，靠 repo 的路徑規則擋不齊（oneshot-load-limits D3）
+SKIP_NOTE = "有案例 skip（代跑環境沒有這些案例要的 env，例如 TEST_DATABASE_URL），這次不算通過"
 # 卡住的子程序一直占著鎖，這個 gate 就永遠不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
 
@@ -45,13 +49,16 @@ def run_bounded(cmd, timeout, input=None, merge=False, **kw):
 
 
 def summary(cmd, rc, output):
-    """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>；輸出尾段：<最後 3 行>。沒有的段不寫。"""
+    """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>；輸出尾段：<最後 3 行>；
+    Tests 行有 skipped 時最後加 SKIP_NOTE。沒有的段不寫。"""
     lines = [s.strip() for s in output.splitlines()]
     parts = ["%s%s → %s" % (ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % TIMEOUT)]
+    tests = None
     for head in ("Test Files ", "Tests "):
         hit = next((s for s in lines if s.startswith(head)), None)
         if hit:
             parts.append(hit)
+            tests = hit if head == "Tests " else tests
     reds = []
     for s in lines:
         if s.startswith("FAIL "):
@@ -65,6 +72,8 @@ def summary(cmd, rc, output):
     tail = [s for s in lines if s][-3:]
     if tail and (rc in (126, 127) or not any(s.startswith("Test Files ") for s in lines)):
         parts.append("輸出尾段：" + " / ".join(tail)[-300:])
+    if tests and "skipped" in tests:
+        parts.append(SKIP_NOTE)
     return "；".join(parts)
 
 
@@ -127,11 +136,10 @@ failed_mark = mechshape.failed_mark
 
 
 def start(state, top, slug, sub, gate, worktree, label, cmd):
-    """這個 gate 沒有子程序在跑就起一個（不等它）回 True；已有在跑的回 False。"""
+    """沒有任何代跑子程序在跑就起一個（不等它）回 True；已有在跑的（哪個 gate 都算）回 False。"""
     d = os.path.join(state, LOCK_DIR)
     os.makedirs(d, exist_ok=True)
-    name = hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-    with safefile.open_lock(os.path.join(d, name + ".lock")) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
+    with safefile.open_lock(os.path.join(d, SLOT)) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

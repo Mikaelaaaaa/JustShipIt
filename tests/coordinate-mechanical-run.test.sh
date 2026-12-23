@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # coordinate 自己跑白名單形狀的 run 待辦：argv 比對、在卡的 worktree 背景跑、跑完照實 opsx answer；不在白名單的照舊交協調者 session。
-# 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md
+# 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md、
+# openspec/changes/oneshot-load-limits/specs/coordinate-mechanical-run/spec.md（全機器一個代跑槽、skip 加註）
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
 # fake opsx 把這兩個子命令交給真的 opsx：gates.md 真的被答、vitest 鎖真的拿
@@ -148,6 +149,60 @@ rm -f "$FX/pnpm-hold"
 wait_for "$A/gates.md" '^status: answered' || fail "放行後要作答：$(cat "$LOG")"
 assert_eq "$(calls)" 1 "放行後 fake pnpm 仍只被叫過一次"
 
+# many_gates <張數>：卡 a、b、c 的前 <張數> 張各一題可代跑的 g1，各有自己的 worktree
+many_gates() {
+  local s json="" disp="" i=0
+  wait_unlocked
+  rm -f "$FX/pnpm.calls" "$FX/pnpm-hold"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
+  for s in a b c; do
+    i=$((i + 1)); [ "$i" -le "$1" ] || break
+    mkcard "$s"; mkdir -p "$FX/wt-$s"
+    printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run %s.test.ts\n' "$s" > "$R/openspec/changes/$s/gates.md"
+    json="$json${json:+,}{\"slug\":\"$s\",\"section\":\"等待中\",\"dispatch\":$D,\"agent_status\":\"idle\"}"
+    disp="$disp${disp:+,}\"demo/$s\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w1:p$i\",\"drive_pid\":null,\"worktree\":\"$(cd "$FX/wt-$s" && pwd -P)\"}"
+  done
+  cards "[$json]"; printf '{%s}' "$disp" > "$DISP"
+}
+answered_n() { cat "$R"/openspec/changes/[abc]/gates.md 2>/dev/null | grep -c '^status: answered'; }
+
+# ========== 全機器同時一個代跑子程序（Scenario Outline，正例＋反例）==========
+# 可代跑|起了|留下
+while IFS='|' read -r n want left; do
+  many_gates "$n"; : > "$FX/pnpm-hold"
+  round || fail "[$n 題] rc：$(cat "$FX/out")"
+  assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" "$want" "[$n 題] 這輪起的代跑子程序數：$(cat "$LOG")"
+  assert_eq "$(grep -c '還有代跑在跑' "$LOG")" "$left" "[$n 題] 留下的題數：$(cat "$LOG")"
+  [ "$want" = 0 ] || wait_for "$FX/pnpm.calls" . || fail "[$n 題] fake pnpm 沒被叫：$(cat "$LOG")"
+  sleep 0.5
+  assert_eq "$(calls)" "$want" "[$n 題] fake pnpm 同時只跑一支"
+  rm -f "$FX/pnpm-hold"
+  n_ans=0
+  until [ "$(answered_n)" -ge "$want" ] || [ "$n_ans" -ge 200 ]; do sleep 0.1; n_ans=$((n_ans + 1)); done
+  wait_unlocked
+  rm -rf "$R/openspec/changes/b" "$R/openspec/changes/c"
+done <<'ROWS'
+1|1|0
+3|1|2
+0|0|0
+2|1|1
+ROWS
+
+# ========== 子程序結束後下一輪起下一題（正例）==========
+many_gates 2
+round || fail "第一輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" 1 "第一輪只代跑一題：$(cat "$LOG")"
+first="$(sed -n 's/.*ok   代跑 \(demo\/[ab]\) g1.*/\1/p' "$LOG")"
+n=0; until [ "$(answered_n)" -ge 1 ] || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+wait_unlocked
+round || fail "第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" 1 "第二輪代跑另一題：$(cat "$LOG")"
+grep -q "ok   代跑 ${first} g1" "$LOG" && fail "第二輪要代跑另一題，不是 ${first}：$(cat "$LOG")"
+n=0; until [ "$(answered_n)" -ge 2 ] || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "$(answered_n)" 2 "兩題最後都 answered"
+wait_unlocked
+rm -rf "$R/openspec/changes/b" "$R/openspec/changes/c"
+printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
+
 # ========== 綠與紅都照實作答（Scenario Outline，正例）==========
 # exit|輸出（/ 分行）|答案片段
 while IFS='|' read -r rc out want; do
@@ -161,6 +216,27 @@ done <<'ROWS'
 0|Test Files  1 passed (1) / Tests  3 passed (3)|exit 0；Test Files  1 passed (1)；Tests  3 passed (3)
 1|Test Files  1 failed (1) / Tests  1 failed (3) / FAIL a.test.ts > 匯出 > 空集合|exit 1；Test Files  1 failed (1)；Tests  1 failed (3)；紅例：匯出 > 空集合
 127|pnpm: command not found|exit 127；輸出尾段：pnpm: command not found
+ROWS
+
+# ========== 有 skip 的答案加註不算通過（Scenario Outline，正例＋反例）==========
+# exit@輸出（/ 分行）@加註：輸出裡有 |，欄位用 @ 分
+while IFS='@' read -r rc out want; do
+  run_gate "pnpm vitest run a.test.ts"
+  printf '%s' "$rc" > "$FX/pnpm-rc"
+  printf '%s\n' "${out// \/ /$'\n'}" > "$FX/pnpm-out"
+  round || fail "[$out] rc：$(cat "$FX/out")"
+  wait_for "$A/gates.md" '^status: answered' || fail "[$out] 要作答：$(cat "$LOG")"
+  if [ "$want" = 含 ]; then
+    case "$(answer_of)" in *'有案例 skip（代跑環境沒有這些案例要的 env，例如 TEST_DATABASE_URL），這次不算通過') ;; *) fail "[$out] 答案最後要加註不算通過：$(answer_of)" ;; esac
+  else
+    case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 不能加註：$(answer_of)" ;; esac
+  fi
+done <<'ROWS'
+0@Test Files  1 skipped (1) / Tests  4 skipped (4)@含
+0@Test Files  1 passed (1) / Tests  3 passed (3)@不含
+0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@含
+1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@含
+0@Found 0 errors@不含
 ROWS
 
 # ========== 跑的期間被答掉不覆寫（反例）==========

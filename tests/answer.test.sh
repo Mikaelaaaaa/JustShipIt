@@ -334,4 +334,27 @@ out="$(opsx answer p --sub s --gate g1 照建議 2>&1)"; assert_eq "$?" 0 "已�
 assert_grep '^answer: 照建議$' "$S2/gates.md"
 echo "$out" | grep -qF '已寫入，p 的 pane 已歸 c1、c2，沒有送進 agent' || fail "要列出兩張子卡: $out"
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
+
+# --- 兩個角色同時答同一題只寫進一個（驗收：oneshot-load-limits specs/coordinator-one-shot「兩個角色同時答同一題只寫進一個」，反例）---
+# 重讀 status 到寫完之間沒有鎖時，兩個都讀到 open、兩個都寫；跑幾次讓空窗有機會撞上
+mk_change "$R" race; Q="$R/openspec/changes/race"
+for i in $(seq 12); do
+  printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n選項: 甲 | 乙\n' > "$Q/gates.md"
+  opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!
+  opsx answer race --gate g2 --by coordinator -- "協調者判斷：乙。依據：y" > "$FX/race-b.out" 2>&1 & pb=$!
+  ra=0; rb=0; wait "$pa" || ra=$?; wait "$pb" || rb=$?
+  assert_eq "$(grep -c '^answer: ' "$Q/gates.md")" 1 "[第 $i 次] g2 只能有一行 answer: $(cat "$Q/gates.md")"
+  grep -qE '^answer: 協調者判斷：(甲|乙)。' "$Q/gates.md" || fail "[第 $i 次] 答案要是甲或乙: $(cat "$Q/gates.md")"
+  [ $((ra == 0)) -ne $((rb == 0)) ] || fail "[第 $i 次] 要一個 0 一個非 0，拿到 $ra 與 $rb: $(cat "$FX/race-a.out" "$FX/race-b.out")"
+  cat "$FX/race-a.out" "$FX/race-b.out" | grep -q '不是 open' || fail "[第 $i 次] 被拒的要說不是 open: $(cat "$FX/race-a.out" "$FX/race-b.out")"
+done
+# 不同題同時作答都寫得進去（正例）
+printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n\n## g3\ntype: decision\nstatus: open\n問題: 放哪\n' > "$Q/gates.md"
+opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!
+opsx answer race --gate g3 --by coordinator -- "協調者判斷：乙。依據：y" > "$FX/race-b.out" 2>&1 & pb=$!
+wait "$pa" || fail "g2 要答得進去: $(cat "$FX/race-a.out")"
+wait "$pb" || fail "g3 要答得進去: $(cat "$FX/race-b.out")"
+awk '/^## g2/{f=1} /^## g3/{f=0} f' "$Q/gates.md" | grep -q '^answer: 協調者判斷：甲。' || fail "g2 的答案要在: $(cat "$Q/gates.md")"
+awk '/^## g3/{f=1} f' "$Q/gates.md" | grep -q '^answer: 協調者判斷：乙。' || fail "g3 的答案要在: $(cat "$Q/gates.md")"
+assert_eq "$(grep -c '^status: answered' "$Q/gates.md")" 2 "g2 與 g3 都要 answered: $(cat "$Q/gates.md")"
 echo ok

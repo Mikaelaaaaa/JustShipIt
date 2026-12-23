@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 判斷型待辦交一次性 claude -p：playbook 夠短、起的條件、prompt 帶齊判斷材料與點名的規格段、不送頻道、出錯或沒作答就轉使用者。
-# 驗收：openspec/changes/coordinator-channel-down-visible/subs/one-shot-judge-wake/specs/coordinator-one-shot/spec.md
+# 驗收：openspec/changes/coordinator-channel-down-visible/subs/one-shot-judge-wake/specs/coordinator-one-shot/spec.md、
+# openspec/changes/oneshot-load-limits/specs/coordinator-one-shot/spec.md（題數上限、協調者 working 照起）
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
 PLAYBOOK="$OPSX_ROOT/skills/lead/references/one-shot.md"
@@ -66,12 +67,74 @@ done <<'ROWS'
 1|idle|沒在跑|1
 3|idle|沒在跑|1
 0|idle|沒在跑|0
-1|working|沒在跑|0
+1|working|沒在跑|1
 1|idle|已在跑|0
 1|不在|沒在跑|1
 1|讀不懂|沒在跑|1
+0|working|沒在跑|0
 ROWS
 coord 不在
+
+# ========== 一次最多放輪數上限一半的題（Scenario Outline，正例＋反例）==========
+# 上限|待辦|放入。輪數上限是常數，這裡直接改模組上的值，照 coordinate 的方式組 prompt
+while IFS='|' read -r max n want; do
+  judges "$n"
+  "$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_ROOT/bin/lib" "$R" "$A" "$max" "$n" "$want" <<'PY' || fail "[$max $n] 放入題數不對"
+import sys
+sys.path.insert(0, sys.argv[1]); import oneshot
+top, a, oneshot.MAX_TURNS, n, want = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
+rows = [(("demo/a", "g%d" % i, "judge", "問題 %d" % i), a, a, "") for i in range(1, n + 1)]
+text, taken = oneshot.prompt(top, rows, [])
+assert text.startswith("這輪要判斷的 gate 有 %d 題" % want), text[:80]
+assert text.count("\n## 第 ") == want, text.count("\n## 第 ")
+# 照 todo 順序取前面的題
+assert [r[0][1] for r in taken] == ["g%d" % i for i in range(1, want + 1)], taken
+PY
+done <<'ROWS'
+8|3|3
+8|10|4
+8|4|4
+8|5|4
+9|10|4
+ROWS
+# 組不出的題不佔名額：第 1 題組不出，放第 2–5 題
+judges 6
+"$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_ROOT/bin/lib" "$R" "$A" <<'PY' || fail "組不出的題不能佔名額"
+import sys
+sys.path.insert(0, sys.argv[1]); import oneshot
+top, a = sys.argv[2], sys.argv[3]
+rows = [(("demo/a", "g%d" % i, "judge", "問題 %d" % i), a, a, "") for i in range(1, 7)]
+rows[0] = (("demo/a", "g9", "judge", "沒有這題"), a, a, "")
+skipped = []
+text, taken = oneshot.prompt(top, rows, skipped)
+assert [r[0][1] for r, _ in skipped] == ["g9"], skipped
+assert [r[0][1] for r in taken] == ["g2", "g3", "g4", "g5"], taken
+PY
+
+# ========== 放不下的題下一個一次性再處理（反例）==========
+# 上限 8、6 題：fake claude 把 prompt 裡的每一題都答掉就結束
+judges 6; coord 不在; reset_claude; : > "$FX/answer.log"
+cat > "$C/answer" <<EOF
+n=\$(grep -c . "$C/calls")
+for g in \$(sed -n 's/^## 第 [0-9]* 題 demo\/a \(g[0-9]*\)\$/\1/p' "$C/stdin.\$n"); do
+  bash "$OPSX_ROOT/bin/opsx" answer a --gate "\$g" --by coordinator --repo "$R" -- "協調者判斷：用 A。依據：ponytail" >> "$FX/answer.log" 2>&1
+done
+EOF
+round || fail "6 題第一輪 rc：$(cat "$FX/out")"
+wait_for "$LOG" '一次性結束' || fail "第一個一次性要結束：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/oneshot.out")"
+wait_unlocked
+grep -q '^這輪要判斷的 gate 有 4 題' "$C/stdin.1" || fail "第一個一次性放 4 題：$(head -1 "$C/stdin.1")"
+assert_eq "$(sed -n 's/^## 第 [0-9]* 題 demo\/a //p' "$C/stdin.1" | tr '\n' ' ')" "g1 g2 g3 g4 " "第一個一次性放前 4 題"
+assert_not_grep '^by: user' "$A/gates.md"
+assert_eq "$(count 'gate g[56] ')" 0 "沒放進去的題不通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^status: answered' "$A/gates.md")" 4 "第一個一次性答掉 4 題：$(cat "$FX/answer.log")"
+round || fail "6 題第二輪 rc：$(cat "$FX/out")"
+wait_for "$LOG" '一次性結束' || fail "第二個一次性要結束：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/oneshot.out")"
+wait_unlocked
+assert_eq "$(sed -n 's/^## 第 [0-9]* 題 demo\/a //p' "$C/stdin.2" | tr '\n' ' ')" "g5 g6 " "第二個一次性放後 2 題"
+assert_eq "$(grep -c '^status: answered' "$A/gates.md")" 6 "6 題都答掉：$(cat "$FX/answer.log")"
+assert_not_grep '^by: user' "$A/gates.md"
+rm -f "$C/answer"
 
 # ========== prompt 帶齊判斷材料（正例）==========
 mkdir -p "$R/docs"; printf '# 規格\n## 欄位\n用 A。\n' > "$R/docs/spec.md"
