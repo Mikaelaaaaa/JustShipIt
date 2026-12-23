@@ -148,7 +148,9 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     [ -f "$f" ] && files+=("$f")
   done
   [ ${#files[@]} -gt 0 ] || return 0
-  awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" '
+  local hasdec=0
+  ! grep -qE '^## (Decisions|決定)[[:space:]]*$' "$1/design.md" 2>/dev/null || hasdec=1
+  awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" -v hasdec="$hasdec" '
     BEGIN { n = split(names, nm, "|") }
     # 看第一個「依據：」；原則檔名外面的反引號、粗體星號不算字。規格要接含 / 或 .md 的路徑，或「」括起的段名
     function named(s,   i) {
@@ -186,7 +188,7 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     # 或在 pane 打字送出（誰欄記成你，答案以「協調者判斷：」開頭）。兩種都認
     FNR == 1 { flushd(); flushg(); flushf(); file = substr(FILENAME, length(base) + 1); dir = file; sub(/[^\/]*$/, "", dir)
                tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/); if (!tsv && !gates) dfile = file
-               design = (file == "design.md"); indec = !design }
+               design = (file == "design.md"); indec = !design || !hasdec }
     # 比對用正規式不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等（「你」== 「協調者」）
     tsv { nf = split($0, col, "\t"); if (col[2] ~ /^協調者$/) bycoord[dir, col[nf]] = 1
           # 協調者在 pane 回 AskUserQuestion 後 opsx log 記的列（lead 職責 2）：沒有 gate，以列號指名
@@ -199,8 +201,9 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }
     gates { next }
-    # design.md 只有 ## Decisions（中文寫 ## 決定）段是決定，Context、Risks 裡提到 D 的散文行不算
-    design && /^## / { flushd(); indec = ($0 ~ /^## (Decisions|決定)[ \t\r]*$/); next }
+    # design.md 有 ## Decisions（中文寫 ## 決定）段時只有那段是決定，Context、Risks 裡提到 D 的散文行不算；
+    # 沒有這兩種標題時整份找 D，寫在別的標題底下的決定照樣查依據
+    design && hasdec && /^## / { flushd(); indec = ($0 ~ /^## (Decisions|決定)[ \t\r]*$/); next }
     indec && /^(- |### )D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
     /^#+ / { flushd(); next }
     # 「- D」的依據行縮排在它底下；「### D」標題底下的依據行從行首寫

@@ -647,4 +647,10 @@ printf '## 背景\n\n- D4 背景提到\n  - 理由：x\n\n## 決定\n\n- D4 用 
 rc=0; out="$(cd "$B" && opsx check zhdec 2>&1)" || rc=$?
 assert_eq "$rc" 1 "## 決定 段的 D4 缺依據要非零: $out"
 assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D4: 缺依據' "## 決定 段的 D4 照報一行: $out"
+# 沒有 Decisions／決定段（標題寫「決策」）時整份找 D（使用者 2026-12-23 1A）：D5 缺依據照報（正例），有依據的 D6 不報（反例）
+ND="$(mk_basis nodec 2026-12-09)"
+printf '## 背景\n\nx\n\n## 決策\n\n- D5 用 A\n  - 理由：x\n- D6 用 B\n  - 依據：ponytail——x\n' > "$ND/design.md"
+rc=0; out="$(cd "$B" && opsx check nodec 2>&1)" || rc=$?
+assert_eq "$rc" 1 "沒有決定段時 D5 缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D5: 缺依據' "沒有決定段時整份找 D，只報 D5: $out"
 echo ok
