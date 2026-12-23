@@ -570,6 +570,7 @@ assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "gate 開著不再開�
 assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
 assert_eq "$(count '^notification show \[demo/g\] ')" 0 "第二輪不重送"
 # 答「刻意拿掉」：照樣歸檔；答別的（說補回了但 delta 還是少）：不歸檔
+# 驗收：specs/archive-scenario-drop-check/spec.md「答別的而 delta 仍少時不歸檔（反例）」「答刻意拿掉時照樣歸檔（正例）」
 sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta\n' >> "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^openspec archive')" 0 "答了補回但還少，不歸檔：$(cat "$OPSX_FAKE_LOG")"
@@ -583,6 +584,7 @@ assert_eq "$(count '^notification show \[demo/g\] ')" 0 "-r2 開著不再通知"
 sed -i '' '1,/^answer: /s/^answer: .*/answer: 刻意拿掉：照樣歸檔/' "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_eq "$(grep -cE '^## scenario-drop-' "$GATES_G")" 2 "答刻意拿掉：照樣歸檔，不開下一輪：$(cat "$GATES_G")"
 # 沒少就照常歸檔（反例）
 scn_clean; scn_fx "A B"; cards "[$G]"
 round || fail "rc: $(cat "$FX/out")"
