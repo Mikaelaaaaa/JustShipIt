@@ -220,7 +220,7 @@ STEP1="$FX/step1"; section "Step 1:" > "$STEP1"; [ -s "$STEP1" ] || fail "sectio
 assert_fixed 'git fetch <remote> main' "$STEP1"
 # deps-met-by-open-mr：reviewer 的 diff、檔案、commit 清單與範圍內判定用 opsx map-range 的範圍，跟邏輯表同一個；不再寫死 main...HEAD
 assert_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
-for k in 'git diff <range>' 'git diff --name-only <range>' 'git log --oneline <range>'; do assert_fixed "$k" "$STEP1"; done
+for k in 'git diff --output=<scratch>/review-<slug>-diff.txt <range>' 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <range>' 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <range>'; do assert_fixed "$k" "$STEP1"; done
 assert_fixed '產表失敗' "$STEP1"
 for f in "$STEP1" "$STEP3"; do grep -qF 'main...HEAD' "$f" && fail "reviewer diff 與範圍判定段不能寫死 main...HEAD：$(grep -F 'main...HEAD' "$f")"; done
 assert_fixed 'git diff --name-only <remote>/main...HEAD' "$CONT"
@@ -228,7 +228,8 @@ for f in "$SK" "$CONT"; do
   for k in 'git diff main...HEAD' 'git diff --name-only main...HEAD' 'git log --oneline main...HEAD' 'git diff -U0 main...HEAD'; do assert_not_fixed "$k" "$f"; done
 done
 # Scenario：改到既有檔；reviewer 自己跑 git show
-assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git show <remote>/main:<path>` and puts those paths in every brief; a file the base does not have is listed as new.' "$STEP2"
+assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git diff -U999999 --output=<scratch>/base-<n>.diff <remote>/main -- <path>`' "$STEP2"
+assert_fixed 'and puts those paths in every brief; a file the base does not have is listed as new.' "$STEP2"
 assert_fixed 'A reviewer does not fetch the base side itself: the sandbox does not allow it.' "$STEP2"
 # Scenario：只動 openspec/ 的卡；finding 落在別的檔
 assert_fixed 'When the card'"'"'s PR in `openspec/workplan.yaml` has `mr: none`, the diff is the `openspec/` files tasks.md names: hand their full text to every reviewer in place of the three files above.' "$STEP1"
