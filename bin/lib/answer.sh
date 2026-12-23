@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] [--cmd <指令> --output-file <檔> [--run-dir <目錄>] [--failed]] <text…>：回一個 gate。
+# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] [--cmd <指令> --output-file <檔> [--run-dir <目錄>] [--failed] | --unrecorded <原因>] <text…>：回一個 gate。
 # --cmd 與 --output-file 一起給時，needs: run gate 的測試紀錄從輸出檔照指令解析，不解析答案文字；--failed 表示指令以非 0 結束。
 # --run-dir 是測試實際跑的目錄：不是卡的 worktree 時不寫紀錄，指紋才不會記在沒跑過的內容上。不是 needs: run 的 gate 帶輸出檔就不作答（design D6）。
+# --unrecorded <原因>：協調者存不了代跑的輸出，答案照寫，原因照實送給 agent，不叫它貼回輸出（design D7）。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
@@ -17,12 +18,13 @@
 source "$OPSX_ROOT/bin/lib/route.sh"
 
 opsx_answer() {
-  local slug="" sub="" gate="" grant="" top="" by="" text=() run_cmd="" run_out="" run_given="" run_dir="" run_failed=""
+  local slug="" sub="" gate="" grant="" top="" by="" text=() run_cmd="" run_out="" run_given="" run_dir="" run_failed="" run_unrec=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --cmd) [ $# -ge 2 ] || die "answer: --cmd 要接指令"; run_cmd="$2"; run_given=1; shift 2 ;;
       --output-file) [ $# -ge 2 ] || die "answer: --output-file 要接檔案"; run_out="$2"; run_given=1; shift 2 ;;
       --run-dir) [ $# -ge 2 ] || die "answer: --run-dir 要接目錄"; run_dir="$2"; shift 2 ;;
+      --unrecorded) [ $# -ge 2 ] && [ -n "$2" ] || die "answer: --unrecorded 要接原因"; run_unrec="$2"; shift 2 ;;
       --failed) run_failed=1; shift ;;
       --sub) sub="$2"; shift 2 ;;
       --by) by="$2"; shift 2 ;;
@@ -35,6 +37,7 @@ opsx_answer() {
     esac
   done
   [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--cmd <指令> --output-file <檔> [--run-dir <目錄>] [--failed]] <text…>"
+  [ -z "$run_unrec" ] || [ -z "$run_given$run_dir$run_failed" ] || die "answer: --unrecorded 不跟 --cmd、--output-file、--run-dir、--failed 一起給"
   if [ -n "$run_given" ]; then
     [ -n "$run_out" ] && [ -n "$run_cmd" ] || die "answer: --output-file 與 --cmd 要一起給，都不能是空的"
     [ -f "$run_out" ] && [ -r "$run_out" ] || die "answer: 讀不到 --output-file $run_out"
@@ -242,7 +245,11 @@ PY
   needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"
   opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
-  if [ "${needs_run%% *}" = needs-run ]; then
+  if [ "${needs_run%% *}" = needs-run ] && [ -n "$run_unrec" ]; then
+    # 協調者那邊存輸出失敗（design D7）：不解析答案文字，原因照實說，不叫 agent 貼回它手上沒有的輸出
+    unrecorded="協調者存不了代跑的輸出，沒寫成測試紀錄：$run_unrec"
+    printf 'answer: %s\n' "$unrecorded" >&2
+  elif [ "${needs_run%% *}" = needs-run ]; then
     unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$run_out" "$run_cmd" "$run_failed" "$run_dir")"
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
@@ -297,7 +304,7 @@ answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> 
   fi
   # 子殼的代跑題在主卡 worktree 跑，子殼的紀錄卻認子殼自己的 worktree：兩邊內容不同，不寫
   if [ -n "${10:-}" ] && [ "$(cd "${10}" && pwd -P)" != "$(cd "$wt" && pwd -P)" ]; then
-    printf '測試跑在 %s，不是卡的 worktree %s，代跑的輸出沒寫成測試紀錄' "${10}" "$wt"
+    printf '測試跑在 %s，不是卡的 worktree %s，代跑的輸出沒寫成測試紀錄；要算數就在 %s 自己跑一次' "${10}" "$wt" "$wt"
     return 0
   fi
   if [ -n "${7:-}" ]; then

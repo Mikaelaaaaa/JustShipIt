@@ -107,7 +107,7 @@ def profile_text(worktree, state, home, tmpdir):
         "(allow ipc-posix-shm* ipc-posix-sem*)",
         "(allow pseudo-tty)",
         "(allow file-read*)",
-        "(deny file-read* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in [os.path.join(home, s) for s in SECRETS] + [state]),
+        "(deny file-read* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in [os.path.join(home, s) for s in SECRETS] + [state, authz.protected_dir(state)]),
         "(allow file-write* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in (worktree, tmpdir)),
         "(allow file-write* file-ioctl %s)" % " ".join('(literal "%s")' % d for d in DEVICES),
         "(allow mach-lookup %s)" % " ".join('(global-name "%s")' % s for s in MACH_SERVICES),
@@ -194,13 +194,17 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
     record = []
     argv = mechshape.command(cmd) or []
     if any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
-        path = os.path.join(authz.protected_dir(state), LOCK_DIR, gate_name(label, gate) + ".out")
+        protected = authz.protected_dir(state)
+        path = os.path.join(protected, LOCK_DIR, gate_name(label, gate) + ".out")
         try:
+            # makedirs 的 mode 只套最後一層：根目錄先建，第一次由這裡建時才也是 0700
+            os.makedirs(protected, mode=0o700, exist_ok=True)
             os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
             safefile.write_atomic(path, out)
             record = ["--cmd", cmd, "--output-file", path, "--run-dir", worktree, *(["--failed"] if rc != 0 else [])]
         except OSError as e:
             log(state, "?? %s gate %s 輸出沒交給紀錄，照常作答：%s" % (label, gate, e))
+            record = ["--unrecorded", str(e)]
     try:
         a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, *record, "--", text],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True)

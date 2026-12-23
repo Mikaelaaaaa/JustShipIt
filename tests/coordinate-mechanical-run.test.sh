@@ -14,7 +14,6 @@ WT="$(cd "$FX" && pwd -P)/wt-a"
 printf 'test("a", () => {})\n' > "$WT/a.test.ts"
 "$REAL_GIT" -C "$WT" add a.test.ts
 "$REAL_GIT" -C "$WT" commit -qm a
-export OPSX_TEST_REAL_GIT="$REAL_GIT"
 J="$OPSX_STATE_DIR-protected/test-runs/demo/a.jsonl"
 records() { if [ -f "$J" ]; then grep -c . "$J"; else echo 0; fi; }
 # opened：照 agent 寫 gates.md 的路走 gate-timestamp hook，補 opened_at、記開 gate 時的指紋
@@ -97,7 +96,7 @@ wait_for "$A/gates.md" '^status: answered' || fail "沙盒裡跑完要作答：$
 grep -q -- '^-f .*\.sb pnpm vitest run a\.test\.ts$' "$FX/sbx.calls" || fail "要經 sandbox-exec -f <profile> 跑：$(cat "$FX/sbx.calls" 2>&1)"
 SD="$(cd "$OPSX_STATE_DIR" && pwd -P)"
 # 跟 agent pane 同級（design D16）：預設全擋，只放行跑 node／pnpm 要的；擋讀清單至少等於 agent pane 的憑證清單
-for s in '(deny default)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$SD\")" '(deny network*)' '(remote ip "localhost:*")' \
+for s in '(deny default)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$SD\")" "(subpath \"$SD-protected\")" '(deny network*)' '(remote ip "localhost:*")' \
   "(subpath \"$HOME/.ssh\")" "(subpath \"$HOME/.aws\")" "(subpath \"$HOME/.config/gcloud\")" "(subpath \"$HOME/.azure\")" \
   "(subpath \"$HOME/.gnupg\")" "(subpath \"$HOME/.okta\")" "(subpath \"$HOME/.vault-token\")" "(subpath \"$HOME/.terraform.d\")" \
   "(subpath \"$HOME/.terraformrc\")" "(subpath \"$HOME/.claude/.credentials.json\")" "(subpath \"$HOME/.config/gh\")" \
@@ -184,7 +183,17 @@ ROWS
 # ========== 代跑 vitest 把完整輸出與指令交給 opsx answer 寫每檔紀錄（Scenario Outline，正例）==========
 # answer_call：最後一次 opsx answer 的整行（fake opsx 記下參數後交給真的 opsx）
 answer_call() { grep '^opsx answer a --gate g1 ' "$OPSX_FAKE_LOG" | tail -n 1; }
-export OPSX_TEST_REAL_GIT_UNDER="$WT"
+# 寫紀錄之外的段落 fake git 照舊不走真 git（worktree list 是空的）
+assert_eq "$(git -C "$R" worktree list)" "" "寫紀錄那段之外 worktree list 不走真 git"
+export OPSX_TEST_REAL_GIT="$REAL_GIT" OPSX_TEST_REAL_GIT_UNDER="$WT"
+# 受保護目錄由代跑第一次建時，根目錄與 mechrun 都只有自己讀得到
+rm -rf "$OPSX_STATE_DIR-protected"
+run_gate "pnpm vitest run a.test.ts"
+round || fail "建受保護目錄 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "建受保護目錄要作答：$(cat "$LOG")"
+wait_unlocked
+assert_eq "$(stat -f %Lp "$OPSX_STATE_DIR-protected")" 700 "受保護目錄的根是 700"
+assert_eq "$(stat -f %Lp "$OPSX_STATE_DIR-protected/mechrun")" 700 "受保護目錄的 mechrun 是 700"
 # 指令,exit,每檔行,要不要 --failed,a.test.ts 的判定
 while IFS=',' read -r cmd rc line failed want; do
   run_gate "$cmd"; opened; : > "$OPSX_FAKE_LOG"
@@ -253,7 +262,10 @@ round || fail "寫檔失敗 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "寫檔失敗也要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 wait_unlocked
 case "$(answer_call)" in *--output-file*) fail "寫檔失敗就不帶 --output-file：$(answer_call)" ;; esac
+case "$(answer_call)" in *" --unrecorded "*) ;; *) fail "寫檔失敗要帶 --unrecorded 原因：$(answer_call)" ;; esac
 grep -q '輸出沒交給紀錄' "$LOG" || fail "log 要記輸出沒交給紀錄：$(cat "$LOG")"
+grep -q '協調者存不了代跑的輸出' "$OPSX_FAKE_LOG" || fail "agent 要知道是協調者存輸出失敗：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep '貼回完整的測試輸出' "$OPSX_FAKE_LOG"
 ! ls "$OPSX_STATE_DIR"/mechrun/*.failed >/dev/null 2>&1 || fail "寫檔失敗不能記號"
 rm -f "$OPSX_STATE_DIR-protected/mechrun"
 
@@ -266,7 +278,7 @@ wait_unlocked
 call="$(answer_call)"
 case "$call" in *--output-file*|*--cmd*|*--failed*|*--run-dir*) fail "型別檢查不帶 --cmd、--output-file、--failed、--run-dir：$call" ;; esac
 assert_eq "$(records)" "$n" "型別檢查不寫紀錄"
-unset OPSX_TEST_REAL_GIT_UNDER
+unset OPSX_TEST_REAL_GIT OPSX_TEST_REAL_GIT_UNDER
 
 # ========== 跑的期間被答掉不覆寫（反例）==========
 run_gate "pnpm vitest run a.test.ts"

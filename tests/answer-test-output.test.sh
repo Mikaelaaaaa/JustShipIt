@@ -134,12 +134,22 @@ while IFS='|' read -r dir want; do
   err="$(opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" --run-dir "$dir" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：--run-dir $dir"
   assert_eq "$(lines "$J")" "$((n + want))" "--run-dir $dir 的紀錄筆數"
   [ "$want" = 1 ] || printf '%s' "$err" | grep -qF '不是卡的 worktree' || fail "--run-dir 不同要說明：$err"
+  [ "$want" = 1 ] || printf '%s' "$err" | grep -qF "在 $R 自己跑一次" || fail "--run-dir 不同要說在卡的 worktree 自己跑一次：$err"
   assert_grep '^status: answered' "$C/gates.md"
 done <<EOF
 $R|1
 $OTHER|0
 EOF
 git -C "$R" worktree remove --force "$OTHER"
+# 協調者存不了代跑的輸出（--unrecorded）：不寫紀錄，送給 agent 的話說原因，不叫它貼回輸出（design D7）
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run --unrecorded 'No space left on device' -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：--unrecorded"
+assert_eq "$(lines "$J")" "$n" "--unrecorded 不寫紀錄"
+printf '%s' "$err" | grep -qF '協調者存不了代跑的輸出，沒寫成測試紀錄：No space left on device' || fail "stderr 要說協調者存輸出失敗：$err"
+grep -qF '協調者存不了代跑的輸出' "$OPSX_FAKE_LOG" || fail "agent 要知道協調者存輸出失敗：$(cat "$OPSX_FAKE_LOG")"
+! printf '%s' "$err" | grep -q '貼回完整的測試輸出' || fail "--unrecorded 不能叫人貼回輸出：$err"
+assert_grep '^status: answered' "$C/gates.md"
 # 帶了輸出檔就只解析輸出檔，答案文字裡的測試輸出不算
 gates; opened
 printf 'No test files found, exiting with code 1\n' > "$FX/vitest-none-only.txt"
