@@ -100,6 +100,8 @@ SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
 # 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
 SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
+# 比對沒跑成的題答這個選項，就等人自己收尾，不再開下一輪
+SCENARIO_SELF_ARCHIVE = "自己跑 /opsx-workflow:archive"
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
 STALE_WAIT_SECONDS = 7200
 STALE_WAIT_REASONS = ("等背景工作", "等背景 subagent")
@@ -474,9 +476,13 @@ class Round:
             lines = scenariocheck.missing(top, c["slug"])
         except scenariocheck.Unreadable as e:
             self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
-            gate_id, _ = self.scenario_gate_round(gates_path, SCENARIO_FAILED_GATE)
+            gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_FAILED_GATE, SCENARIO_SELF_ARCHIVE)
+            if status == "ok":
+                # 人選了自己收尾：不再開下一輪、不通知，只留 log
+                self.log("-- %s gate %s 答了自己跑 /opsx-workflow:archive，等人收尾，不再開題" % (key, gate_id))
+                return False
             self.open_scenario_gate(c, top, gate_id, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
-                                    "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | 自己跑 /opsx-workflow:archive %s 收尾" % c["slug"])
+                                    "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
             return False
         if not lines:
             return True
