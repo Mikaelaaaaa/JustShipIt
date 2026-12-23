@@ -64,7 +64,7 @@ Do this on the card's branch before writing any test or code for it. Run `opsx d
 
 ### 3. Load the playbook for the kind
 
-`Read references/playbooks/<kind>.md` (dev, bug-fix, refactoring, perf, hillclimb or eval for experiment; ops and chore have no file, use the table below) and `Read ../tdd/SKILL.md`. Put the playbook's steps into TodoWrite verbatim, interleaved with the skeleton below; a step you will not do stays in the list as `skip: <reason>`. The board reads progress from `status.json`, not from the todo, so call `opsx status apply <n>/<total> "<label>" --change <name>` as you move.
+`Read references/playbooks/<kind>.md` (dev, bug-fix, refactoring, perf, hillclimb or eval for experiment; ops and chore have no file, use the table below) and `Read ../tdd/SKILL.md`. Put the playbook's steps into TodoWrite verbatim, interleaved with the skeleton below; a step you will not do stays in the list as `skip: <reason>`. When the session has no TodoWrite, keep the list in your reply as `../../references/harness-claude-code.md` says, and end your last reply with every `skip: <reason>`. The board reads progress from `status.json`, not from the todo, so call `opsx status apply <n>/<total> "<label>" --change <name>` as you move.
 
 | kind | playbook | what it adds on top of the skeleton | done when |
 |---|---|---|---|

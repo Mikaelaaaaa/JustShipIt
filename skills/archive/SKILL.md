@@ -10,7 +10,7 @@ compatibility: Requires openspec CLI.
 
 # /archive
 
-**Steps in TodoWrite.** First action after loading: put this skill's steps into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted.
+**Steps in TodoWrite.** First action after loading: put this skill's steps into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted. When the session has no TodoWrite, keep the list in your reply as `../../references/harness-claude-code.md` says, and end your last reply with every `skip: <reason>`.
 
 Archive a completed change.
 
@@ -88,7 +88,7 @@ When the list is not empty, interactive mode asks whether to add the scenarios b
 
 ### 4b. Check the branch for commits pushed after the merge
 
-Run `opsx late <name>`. Exit 0 (`none` or `acked <sha>`): continue. Exit 1 (`late <N> <sha> <branch>` and one line per commit): those commits are on the remote branch but not in main, since the PR merged without them. Show the output and stop: do not archive, do not touch the workplan. Exit 2: it could not tell (the message names the missing field); show it and stop. A card with no MR yet has nothing merged, so skip this step.
+Run `opsx late <name>`. Exit 0 (`none` or `acked <sha>`): continue. Exit 1 (`late <N> <sha> <branch>` and one line per commit): those commits are on the remote branch but not in main, since the PR merged without them. Show the output and stop: do not archive, do not touch the workplan. Exit 2: it could not tell (the message names the missing field), usually because the sandbox cannot reach the forge. Write a `type: decision` gate with `needs: run` and `by: coordinator` whose 建議 is the full command `opsx late <name>`, and stop: do not archive, do not touch the workplan. When the coordinator pastes the result back, handle exit 0 and exit 1 as above; when it is exit 2 again, write a new gate without `by: coordinator`, for the user, and stop. A card with no MR yet has nothing merged, so skip this step.
 
 ### 5. Perform the archive
 

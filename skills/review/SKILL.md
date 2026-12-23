@@ -15,7 +15,7 @@ compatibility: Spawns three Agent subagents (A and B on claude-sonnet-5-5, C on 
 
 # /review
 
-**Steps in TodoWrite.** First action after loading: put this skill's steps into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted.
+**Steps in TodoWrite.** First action after loading: put this skill's steps into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted. When the session has no TodoWrite, keep the list in your reply as `../../references/harness-claude-code.md` says, and end your last reply with every `skip: <reason>`.
 
 Three readers who do not share context, one lead who decides. The report they leave is what `/opsx-workflow:pr` and the board build on.
 
