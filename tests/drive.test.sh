@@ -91,6 +91,28 @@ assert_grep '^agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wa
 assert_eq "$(sed -n 3p "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "gate 回完要先等 agent settle 再送 prompt"
 unset OPSX_TEST_ON_WAIT
 
+# --- 引述使用者裁示的 gate（holds: no、沒有建議）：不等人，直接送下一站；gate 留著給人看 ---
+: > "$OPSX_FAKE_LOG"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"
+printf '## ruling\ntype: decision\nstatus: open\nholds: no\n問題: 使用者裁示「不改 X」還要維持嗎？\n預設: 照裁示\n' > "$C/gates.md"
+out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ ruling gate: $out"
+assert_eq "$(sed -n 2p "$OPSX_FAKE_LOG")" "agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wait" "引述裁示的 gate 不讓 drive 停"
+assert_not_grep '--until working' "$OPSX_FAKE_LOG"
+assert_grep '^status: open$' "$C/gates.md"
+
+# --- 同樣的 gate 帶了建議：是一般 gate，照舊等人 ---
+: > "$OPSX_FAKE_LOG"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"
+printf '## ruling\ntype: decision\nstatus: open\nholds: no\n建議: 照做\n' > "$C/gates.md"
+cat > "$FX/on_wait.sh" <<EOF
+case "\$*" in *"--until working"*) printf '## ruling\nstatus: answered\n' > "$C/gates.md" ;; esac
+EOF
+export OPSX_TEST_ON_WAIT="$FX/on_wait.sh"
+out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ advised holds gate: $out"
+assert_eq "$(sed -n 2p "$OPSX_FAKE_LOG")" "agent wait retry-backoff --until working --timeout 0" "有建議的 gate 照舊讓 drive 停"
+unset OPSX_TEST_ON_WAIT
+rm -f "$C/gates.md"
+
 # --- needs: run 的 gate 不經 hook 寫進來（codex、Bash）：drive 等答覆前記下內容指紋，opsx answer 才比得出內容變了沒；子殼沒有 worktree 只說一聲 ---
 GJ="$OPSX_STATE_DIR-protected/test-runs/Acmecorp-CS/retry-backoff.gates.jsonl"
 [ ! -e "$GJ" ] || fail "沒有 needs: run 的 gate 不記"

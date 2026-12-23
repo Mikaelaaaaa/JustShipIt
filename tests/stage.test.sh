@@ -63,6 +63,7 @@ card mr-approved dev; mr_report mr-approved "$(mapline mr-approved)" "$ON"
 card mr-approved-open dev; tasks_open mr-approved-open; mr_report mr-approved-open "$(mapline mr-approved-open)" "${ON:0:7}"
 card mr-open dev; tasks_open mr-open; mr_report mr-open "$(mapline mr-open)" ""
 card mr-nomap dev; mr_report mr-nomap "" ""
+card mr-nomap-open dev; tasks_open mr-nomap-open; mr_report mr-nomap-open "" "" nomsg
 card mr-mapgone dev; mr_report mr-mapgone "$(mapline mr-mapgone)" ""; rm "$C/mr-mapgone/logic-map.md"
 card mr-mapgone-ok dev; mr_report mr-mapgone-ok "$(mapline mr-mapgone-ok)" "$ON"; rm "$C/mr-mapgone-ok/logic-map.md"
 card mr-mapfail dev; mr_report mr-mapfail "產表失敗：fetch 失敗" ""
@@ -158,7 +159,7 @@ review-green|review · review-green · perf · skills/review/SKILL.md · skills/
 pr-ready|pr · pr-ready · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md
 pr-notasks|pr · pr-notasks · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md
 apply-back|apply · apply-back · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（review 退回了 task，先做完）
-babysit-gl|pr · babysit-gl · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+babysit-gl|apply · babysit-gl · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
 babysit-gh|pr · babysit-gh · chore · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
 mr-wait|wait · mr-wait · dev · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve mr-wait --sha <審的版本>，這一站不做事
 mr-nomsg|pr · mr-nomsg · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，給使用者審的訊息還沒寫）
@@ -167,6 +168,7 @@ mr-approved|babysit · mr-approved · dev · skills/babysit/SKILL.md（使用者
 mr-approved-open|apply · mr-approved-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
 mr-open|apply · mr-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
 mr-nomap|pr · mr-nomap · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）
+mr-nomap-open|apply · mr-nomap-open · dev · skills/apply/SKILL.md · skills/apply/references/playbooks/dev.md · skills/tdd/SKILL.md（MR 已開，先把 task 做完）
 mr-mapgone|pr · mr-mapgone · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，logic-map.md 不見了，要重產）
 mr-mapgone-ok|babysit · mr-mapgone-ok · dev · skills/babysit/SKILL.md（使用者審過了，做到可以合併）
 mr-mapfail|pr · mr-mapfail · dev · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）

@@ -219,16 +219,30 @@ st_open_gates_blocking() {
   printf '%s' "$n"
 }
 st_gates_file_blocking() { st_gates_file_count "$1" blocking; } # <gates.md>
-# <gates.md> <all|blocking>：open gate 數，blocking 不算只問接站的。
+# 讓 drive 停下的 open gate 數：引述使用者裁示的 gate（holds: no 而且沒有 建議:）不算，它照裁示的預設往下走。主殼加每個子殼
+st_open_gates_drive() {
+  local f n=0
+  for f in "$1/gates.md" "$1"/subs/*/gates.md; do
+    [ -f "$f" ] || continue
+    n=$((n + $(st_gates_file_count "$f" drive)))
+  done
+  printf '%s' "$n"
+}
+# <gates.md> <all|blocking|drive>：open gate 數，blocking 不算只問接站的，drive 不算引述裁示的。
 # 帶 blocks-from: apply 的（dispatch 開的 install-deps）在同目錄還沒有 tasks.md 時不算：explore／grill／propose 用不到依賴。gateowed.py 的 gates_in_force 同一條
 st_gates_file_count() {
   local early=0
   [ -f "${1%/*}/tasks.md" ] || early=1
   # 以位元組比對：寫到一半的 gates.md 結尾切在中文字中間時，UTF-8 locale 的 awk 會失敗
   LC_ALL=C awk -v mode="$2" -v early="$early" '
-    function flush() { if (open && !(early && later) && (mode == "all" || !ask || appr)) n++; open = 0; ask = 0; appr = 0; later = 0 }
+    function flush() {
+      if (open && !(early && later) && (mode == "all" || (mode == "blocking" && (!ask || appr)) || (mode == "drive" && !(holdsno && !advice)))) n++
+      open = 0; ask = 0; appr = 0; later = 0; holdsno = 0; advice = 0
+    }
     /^## / { flush() }
     /^status:[ \t]*open[ \t]*$/ { open = 1 }
+    /^holds:[ \t]*no[ \t]*$/ { holdsno = 1 }
+    /^建議:/ { advice = 1 }
     /^blocks-from:[ \t]*apply[ \t]*$/ { later = 1 }
     /^type:[ \t]*approval[ \t]*$/ { appr = 1 }   # 核准只有人能答，不管問法
     /^(## |問題:).*要不要(接|派|繼續)([ ]*\/|[ ]*下一|\?|？|：|$)/ { ask = 1 }
@@ -332,8 +346,8 @@ stage_of() { # <top> <slug> [session 的 worktree]
   if st_workplan_merged "$top" "$slug"; then printf 'archive · %s · %s · skills/archive/SKILL.md\n' "$slug" "$kind"; return; fi
   if [ -f "$d/report.md" ]; then
     if st_mr_in_report "$d"; then
-      if ! st_map_ready "$d" "$slug"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）\n' "$slug" "$kind"
-      elif [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（MR 已開，先把 task 做完）\n' "$slug" "$kind" "$reads"
+      if [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（MR 已開，先把 task 做完）\n' "$slug" "$kind" "$reads"
+      elif ! st_map_ready "$d" "$slug"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，邏輯表還沒產好）\n' "$slug" "$kind"
       elif st_approved "$top" "$slug" "$d"; then printf 'babysit · %s · %s · skills/babysit/SKILL.md（使用者審過了，做到可以合併）\n' "$slug" "$kind"
       elif ! st_map_openable "$d"; then printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，logic-map.md 不見了，要重產）\n' "$slug" "$kind"
       elif st_handed_over "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s --sha <審的版本>，這一站不做事\n' "$slug" "$kind" "$slug"
