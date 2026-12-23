@@ -80,6 +80,13 @@ done <<'EOF'
 ring3-run|跑過了，綠
 ring3-run|ring3 不在本機跑，交給 GitLab CI
 EOF
+# 貼回的是測試輸出、但只有總數沒有每檔結果：不寫，送給 agent 的話要說怎麼重跑，不能說成沒有測試輸出
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-q.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：pytest -q"
+assert_eq "$(lines "$J")" "$n" "只有總數不寫紀錄"
+printf '%s' "$err" | grep -q '輸出沒有每檔結果' || fail "stderr 要說沒有每檔結果：$err"
+grep -q '輸出沒有每檔結果' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有每檔結果：$(cat "$OPSX_FAKE_LOG")"
 # needs: run 但不是在講測試（push）：答案沒有測試輸出是正常的，不提
 cat > "$C/gates.md" <<'EOF'
 ## push-run

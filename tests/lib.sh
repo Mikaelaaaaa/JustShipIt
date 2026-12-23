@@ -107,7 +107,7 @@ mk_change() { # mk_change <repo-dir> <slug>
 # 紀錄綁在當下的工作樹指紋上，所以 openspec/ 照真的 opsx repo 排除；之後改 openspec/ 以外的檔，紀錄就不算了。
 # 第三個參數給 FAIL 就寫紅紀錄：同一個檔最新的那筆算數，紅蓋掉先前的綠
 green_records() { # green_records <repo-dir> <slug> [PASS|FAIL]
-  local r="$1" slug="$2" result="${3:-PASS}" d f out="" py
+  local r="$1" slug="$2" result="${3:-PASS}" d f out="" py n=0
   grep -qx 'openspec/' "$r/.git/info/exclude" || printf 'openspec/\n' >> "$r/.git/info/exclude"
   case "$slug" in *--*) d="$r/openspec/changes/${slug%%--*}/subs/${slug#*--}" ;; *) d="$r/openspec/changes/$slug" ;; esac
   py="$(cat "$OPSX_STATE_DIR/python")"
@@ -115,9 +115,12 @@ green_records() { # green_records <repo-dir> <slug> [PASS|FAIL]
     [ -n "$f" ] || continue
     case "$f" in *.test.sh) f="${f##*/}"; f="${f%.test.sh}" ;; esac
     out="${out}${result} ${f} (1s)"$'\n'
+    n=$((n + 1))
   done <<< "$("$py" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" all)"
   [ -n "$out" ] || return 0
-  printf '%s----\npass=1 fail=0\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook --card "$slug" --repo "$r" --cmd 'bash tests/run.sh x' \
+  # test-record add 會比對每檔加總與總結行，總結行要跟寫出的行數一致
+  if [ "$result" = FAIL ]; then out="${out}----"$'\n'"pass=0 fail=$n"; else out="${out}----"$'\n'"pass=$n fail=0"; fi
+  printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook --card "$slug" --repo "$r" --cmd 'bash tests/run.sh x' \
     || fail "green_records: $slug 的綠紀錄寫不進去"
 }
 # 使用者審過這張卡的 MR：卡有自己的分支，report.md 的 MR 網址後面接 審過（分支的 HEAD）與 審後（MR head）兩行。repo 的 .git 可以是空目錄
