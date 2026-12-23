@@ -150,6 +150,12 @@ hook "$R" PostToolUse 'pnpm vitest run' "$F/vitest-pass.txt" "$FX/fake-stderr.tx
 assert_eq "$(lines "$J")" "$((n + 1))" "stdout 的真結果照寫"
 assert_eq "$(tail -n 1 "$J" | counts .totals)" "3 0 0" "總數只從 stdout 取"
 assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["a.test.ts"]' "stderr 的假檔行不算"
+# stderr 只有測試自己印的雜訊：stdout 的結果照寫
+printf 'stderr | a.test.ts > a\nboom\n' > "$FX/noise-stderr.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" "$FX/noise-stderr.txt" >/dev/null || fail "stderr 有雜訊 hook 不能報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "stderr 有雜訊照寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "stderr 有雜訊時 a.test.ts 的計數"
 
 # ---------- vitest 印好幾行 Tests 時總數加總（monorepo 的 pnpm test）----------
 printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n ✓ b.test.ts (2 tests) 2ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice.txt"
@@ -157,6 +163,14 @@ opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vites
 assert_eq "$(tail -n 1 "$J" | counts .totals)" "5 0 0" "兩行 Tests 加總"
 assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "a.test.ts 的計數"
 assert_eq "$(tail -n 1 "$J" | counts '.files["b.test.ts"]')" "2 0 0" "b.test.ts 的計數"
+# 第二段只有 Tests 行、沒有每檔一行：加總後的總數 5 跟每檔加總 3 對不上
+printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice-short.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice-short.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "加總後對不上 add 退出 3"
+assert_grep '每檔加總 3' "$FX/err"
+assert_grep '總數 5' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "加總後對不上不寫紀錄"
 
 # ---------- 輸出讀不出任何檔，不寫紀錄（hook 與 answer 兩個來源）----------
 n="$(lines "$J")"
