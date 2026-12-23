@@ -62,8 +62,11 @@ awk '/^Only when the transcript cannot be used/{on=1} on' "$S1" > "$FBR"
 [ -s "$FBR" ] || fail "§1 要有「Only when the transcript cannot be used」開頭的退路段"
 FB="$FX/fallback"; CARD="$FX/fallback-card"; NOCARD="$FX/fallback-nocard"
 awk -v RS= 'NR==1' "$FBR" > "$FB"
-awk -v RS= '/^When this pane works a card/' "$FBR" > "$CARD"
-awk -v RS= '/^Without a card/' "$FBR" > "$NOCARD"
+split_branches() { # <退路段> <有卡段輸出> <沒卡段輸出>
+  awk -v RS= '/^When this pane works a card/' "$1" > "$2"
+  awk -v RS= '/^Without a card/' "$1" > "$3"
+}
+split_branches "$FBR" "$CARD" "$NOCARD"
 [ -s "$CARD" ] || fail "退路要有「When this pane works a card」開頭的有卡段"
 [ -s "$NOCARD" ] || fail "退路要有「Without a card」開頭的沒卡段"
 assert_grep 'no candidate matches' "$FB"
@@ -92,7 +95,13 @@ branches_ok() {
     && ! grep -qF '摘要來源：卡的' "$2" && ! grep -qF '找不到卡的紀錄' "$2"
 }
 branches_ok "$CARD" "$NOCARD" || fail "有卡段要交卡檔、用卡的標籤；沒卡段只有自述標籤"
-branches_ok "$NOCARD" "$CARD" && fail "有卡段與沒卡段對調後仍過，斷言分不出兩條分支"
+# 把退路段的有卡、沒卡兩段開頭對調成副本，用同一套切段與斷言跑，要失敗（R2.2）
+SWAP="$FX/fallback-swapped"
+sed -e 's/^When this pane works a card/@@NOCARD@@/' -e 's/^Without a card/When this pane works a card/' -e 's/^@@NOCARD@@/Without a card/' "$FBR" > "$SWAP"
+cmp -s "$FBR" "$SWAP" && fail "對調副本跟原退路段一樣，沒對調到"
+split_branches "$SWAP" "$FX/swap-card" "$FX/swap-nocard"
+[ -s "$FX/swap-card" ] && [ -s "$FX/swap-nocard" ] || fail "對調副本切不出兩段"
+branches_ok "$FX/swap-card" "$FX/swap-nocard" && fail "有卡段與沒卡段對調後仍過，斷言分不出兩條分支"
 # 驗收：卡的紀錄檔有缺時只交存在的（Scenario Outline）（D2）
 # 四份都在：四個檔都列在標籤可填的清單裡
 assert_grep 'pass only those that exist' "$CARD"
@@ -114,12 +123,24 @@ for lens in judgment divergent tooling; do
   TPL="$OPSX_ROOT/skills/reflect/references/$lens-reviewer.md"
   assert_grep 'When the digest below opens with `摘要來源：卡的`, <ABSOLUTE_PATH> lists the card'"'"'s record files instead of a transcript' "$TPL"
   assert_grep 'Read each file in parts with `offset` and `limit`' "$TPL"
-  assert_grep 'a skill also counts as used when the card'"'"'s `decisions.tsv`, `gates.md` or `tasks.md` names it' "$TPL"
+  # 只認紀錄寫明跑過的，只被提到的與併入項原文不算（D7，gate logic-map-undecided-r2 1A）
+  assert_grep 'a skill also counts as used when the card'"'"'s records show it ran: a stage row in `decisions.tsv` or a checked item in `tasks.md`' "$TPL"
+  assert_grep 'A skill the records only mention does not count' "$TPL"
+  assert_grep 'a `decisions.tsv` row whose actor is `系統` and whose text starts with `併入`' "$TPL"
+  assert_not_grep 'names it' "$TPL"
 done
 SYN="$OPSX_ROOT/skills/reflect/references/synthesizer.md"
 grep -F 'Skill-was-used' "$SYN" > "$FX/syn-used"
-assert_grep 'When the input opens with `摘要來源：卡的`' "$FX/syn-used"
+# synthesizer 看標籤的位置跟 §3 放標籤的位置是同一個（R2.1）
+where=$(grep -oF 'right above `Reviewer outputs:`' "$S3" | head -1)
+[ -n "$where" ] || fail "§3 要寫明標籤放在 Reviewer outputs: 正上方"
+assert_grep "When the line $where starts with \`摘要來源：卡的\`" "$FX/syn-used"
+assert_not_grep 'input opens with' "$FX/syn-used"
 assert_grep 'counts as invoked' "$FX/syn-used"
+assert_grep 'records show it ran' "$FX/syn-used"
+assert_grep 'only mention' "$FX/syn-used"
+assert_grep '`併入`' "$FX/syn-used"
+assert_not_grep 'names, or' "$FX/syn-used"
 
 # 抽取指令真的能跑：留文字、tool_use 名稱與截短的 tool_result，content 缺漏也不中止
 long=$(printf '%0600d' 0)
