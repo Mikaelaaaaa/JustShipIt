@@ -46,7 +46,7 @@ has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail 
 has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
 # --- 骨架耗時對長度是線性的（hook 逾時等於放行）：2n 的最短 CPU 時間 < n 的 3 倍 + 0.2 秒 ---
 # 量的是骨架程序的 CPU 時間，不含排程等待，機器忙不忙判定都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
-# 驗收：openspec/changes/skeleton-ratio-flaky/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/ratio-spec-sync/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
 for kind in heredoc dollar arith distinct; do
   got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || fail "skeleton-ratio.pl ${kind} 沒跑完"
   case "$got" in
@@ -54,9 +54,9 @@ for kind in heredoc dollar arith distinct; do
     *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
-# sys 時間二次方成長、user 時間很少的骨架要判成 slow：比例腳本只算 user 時這支會判成 ok
-# 放在 user 為主的二次方骨架前面，量法退回只算 user 時先由這條報錯
-# 驗收：openspec/changes/skeleton-ratio-cpu-gaps/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
+# sys 時間二次方成長、user 時間很少的骨架要判成 slow：比例腳本只算 user 時這支會判成 ok，sys 算兩次時由 n 秒數區間報錯
+# 後面那支空轉的二次方骨架每圈呼叫 times，sys 約佔 43%，它靠 n 秒數下限 0.5 抓只算 user 或只算 sys
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/ratio-spec-sync/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
 # 讀失敗就 die：停止條件只看 sys 時間，讀不到時會在 user 時間裡空轉不停
 # user 時間超過目標的 25% 也 die：平台把讀 /dev/zero 記成 user 時，只算 user 的量法也會判 slow，這條就分不出來了
 cat > "$FX/sys-quad-skeleton.pl" <<'EOF'
@@ -72,6 +72,8 @@ print $in;
 EOF
 got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sys-quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對 sys 二次方骨架沒跑完"
 case "$got" in *" slow both") ;; *) fail "sys 時間二次方成長的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+# 實測 n 那次約 0.64 秒；sys 算兩次時約 1.25，判定照樣是 slow，只有秒數分得出來
+perl -e 'exit !($ARGV[0] >= 0.5 && $ARGV[0] <= 1.0)' "${got%% *}" || fail "sys 二次方骨架 n 那次的 CPU 秒數要在 0.5 到 1.0 之間，量法把 sys 算兩次或只算 user 時會落在外面：${got}"
 # 反例：耗時隨長度二次方成長的骨架要判成 slow
 # 空轉到自己的 CPU 時間到 0.6 ×（長度 / 16000）² 秒為止，不寫死次數：機器多快 n 那次都約 0.6 秒，+ 0.2 的寬限蓋不掉 4 倍
 cat > "$FX/quad-skeleton.pl" <<'EOF'
