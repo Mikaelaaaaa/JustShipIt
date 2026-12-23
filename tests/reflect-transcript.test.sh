@@ -93,7 +93,7 @@ assert_rc 2 opsx transcript-extract c d --repo "$R"
 RS="$OPSX_ROOT/skills/reflect/SKILL.md"
 assert_fixed() { grep -qF -- "$1" "$2" || fail "'$1' not in $2"; }
 assert_not_fixed() { ! grep -qF -- "$1" "$2" || fail "'$1' should not be in $2"; }
-assert_fixed "run \`opsx transcript-extract <slug> --prompt '<first line of the opening prompt>'\` as its own Bash command" "$RS"
+assert_fixed "run \`opsx transcript-extract <card slug> --prompt '<first line of the opening prompt>'\` as its own Bash command" "$RS"
 assert_fixed 'Read the file at the path it prints' "$RS"
 assert_not_fixed 'Inside autopilot the extraction command is denied' "$RS"
 assert_not_fixed '## reflect-extract' "$RS"
