@@ -60,6 +60,20 @@ out="$(chk noscen)" && fail "Requirement 沒有 Scenario 要非零"
 printf '%s' "$out" | grep 'subs/a/specs/cap/spec.md: ' | grep -q 'Lonely' || fail "要指出 Lonely: $out"
 ! printf '%s' "$out" | grep -q 'R1' || fail "R1 有 Scenario 不該報: $out"
 
+# --- Scenario：子殼 REMOVED 與 RENAMED 段的 Requirement 不要 Scenario（Scenario Outline，正例）兩列 ---
+S="$(mk_main removed)"; printf '## REMOVED Requirements\n\n### Requirement: Old\n**Reason**: x\n**Migration**: y\n' > "$S/specs/cap/spec.md"
+out="$(chk removed)" || fail "子殼 spec 只有 REMOVED 段要回 0: $out"
+! printf '%s' "$out" | grep -qF '沒有 #### Scenario:' || fail "REMOVED 段不該報缺 Scenario: $out"
+S="$(mk_main renamed)"; printf '## RENAMED Requirements\n\n### Requirement: Old\n- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n' > "$S/specs/cap/spec.md"
+out="$(chk renamed)" || fail "子殼 spec 只有 RENAMED 段要回 0: $out"
+! printf '%s' "$out" | grep -qF '沒有 #### Scenario:' || fail "RENAMED 段不該報缺 Scenario: $out"
+
+# --- Scenario：REMOVED 段後面的 ADDED Requirement 照查（反例）---
+S="$(mk_main removedthenadded)"; printf '## REMOVED Requirements\n\n### Requirement: Old\n**Reason**: x\n\n## ADDED Requirements\n\n### Requirement: New\nz SHALL w\n' > "$S/specs/cap/spec.md"
+out="$(chk removedthenadded)" && fail "REMOVED 段後接沒 Scenario 的 ADDED 要非零"
+printf '%s' "$out" | grep 'subs/a/specs/cap/spec.md: ' | grep -qF 'Requirement「New」沒有 #### Scenario:' || fail "要指出 New: $out"
+! printf '%s' "$out" | grep -qF 'Requirement「Old」' || fail "REMOVED 段的 Old 不該報: $out"
+
 # --- Scenario：D-id 對不到 ---
 S="$(mk_main badd)"; printf '引用主殼 D1、D12，還有 ADD12 不是 D-id。\n' > "$S/design.md"
 out="$(chk badd)" && fail "D-id 對不到要非零"
