@@ -65,12 +65,12 @@ def _session_line(s: dict) -> str:
 
 
 def _waiting_subs(card: dict, sessions: list[dict]) -> list[str]:
-    """跟網頁 subWaiting 同一個判斷：主卡還沒歸檔、自己不在待處理時，它在 session 裡有 waiting 的子 change。"""
+    """跟網頁 subWaiting 同一個判斷：主卡還沒歸檔、自己不在待處理時，它在 session 裡有要你答的子 change（collect 的 needs_you）。"""
     if card.get("archived") or not card.get("session") or card.get("section") == "待處理":
         return []
     s = next((s for s in sessions if "%s/%s" % (s["repo"], s["feature"]) == card["session"]), None)
     m = s and next((m for m in s["mains"] if m["slug"] == card["slug"]), None)
-    return [x["slug"] for x in m["subs"] if x["waiting"]] if m else []
+    return [x["slug"] for x in m["subs"] if x.get("needs_you")] if m else []
 
 
 def refreshed(prev: dict, new: dict) -> dict:

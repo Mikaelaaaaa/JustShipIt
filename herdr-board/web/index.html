@@ -1109,7 +1109,7 @@ function inboxBody(list){
 function subWaiting(c,sessions){
   if(!c.session||c.section==='待處理')return [];
   const s=sessions.find(s=>s.repo+'/'+s.feature===c.session);const m=s&&s.mains.find(m=>m.slug===c.slug);
-  return m?m.subs.filter(x=>x.waiting).map(x=>x.slug):[];
+  return m?m.subs.filter(x=>x.needs_you).map(x=>x.slug):[];
 }
 function subWaitingHtml(cards,sessions){
   const rows=cards.map(c=>[c,subWaiting(c,sessions)]).filter(x=>x[1].length).map(([c,subs])=>`<a class="row" href="${cardHref(c)}">${esc(c.title||c.slug)} · ${esc(subs.join('、'))}</a>`);

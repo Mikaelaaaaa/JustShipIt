@@ -231,8 +231,10 @@ assert.ok(html.includes("if(a==='archive'){archiveCard(c);return;}"), '點擊接
 // collect 在子 change 有 waiting 時只把 session 放進待處理，主 change 卡留在自己的欄；看板的待處理欄要列出它，點進細節頁從樹上回
 const sw = new Function('esc', 'cardHref', cut('子 change 等你') + ';return {subWaiting, subWaitingHtml};')(esc, c => '#card/' + c.repo + '/' + c.slug);
 const sess = [{repo: 'a', feature: 'fb', mains: [
-  {slug: 'bt', subs: [{slug: 'as', waiting: {type: '等待決定'}}, {slug: 'ct', waiting: null}]},
-  {slug: 'bu', subs: [{slug: 'cu', waiting: null}]}]}];
+  {slug: 'bt', subs: [{slug: 'as', waiting: {type: '等待決定'}, needs_you: true}, {slug: 'ct', waiting: null, needs_you: false},
+    {slug: 'dt', waiting: {type: '等待決定'}, needs_you: false}]},
+  {slug: 'bu', subs: [{slug: 'cu', waiting: null, needs_you: false}]}]}];
+// 使用者 2026-12-23 題 2A：跟 collect 一致看 needs_you；dt 有開著的題但協調者在處理，不列
 const bt = {repo: 'a', slug: 'bt', title: 'BT', session: 'a/fb', section: '進行中'};
 assert.deepStrictEqual(sw.subWaiting(bt, sess), ['as'], '主 change 底下等你的子 change');
 assert.deepStrictEqual(sw.subWaiting({repo: 'a', slug: 'bu', session: 'a/fb', section: '進行中'}, sess), [], '子 change 都沒在等：不列');

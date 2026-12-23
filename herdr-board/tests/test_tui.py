@@ -214,14 +214,17 @@ class CardFeatureLineTest(unittest.TestCase):
         self.assertTrue(lb.startswith("▲ card-agent-handoff  "), lb)
 
 
-def sub_of(slug, waiting):
+def sub_of(slug, waiting, needs_you=None):
     return {"slug": slug, "status": "pending", "stage": "apply", "worker": None, "open_gates": [],
-            "waiting": {"type": "等待決定", "question": "?"} if waiting else None}
+            "waiting": {"type": "等待決定", "question": "?"} if waiting else None,
+            "needs_you": waiting if needs_you is None else needs_you}
 
 
-def main_of(slug, subs_waiting=(), subs_idle=()):
+def main_of(slug, subs_waiting=(), subs_idle=(), subs_coord=()):
+    # subs_coord：有開著的題但協調者在處理（collect 的 needs_you 是 False）的子 change
     return {"slug": slug, "pr_status": "pending", "stage": "apply", "section": None, "dispatch": None, "agent_status": None,
-            "open_gates": [], "waiting": None, "subs": [sub_of(s, True) for s in subs_waiting] + [sub_of(s, False) for s in subs_idle]}
+            "open_gates": [], "waiting": None, "subs": [sub_of(s, True) for s in subs_waiting] + [sub_of(s, False) for s in subs_idle]
+            + [sub_of(s, True, needs_you=False) for s in subs_coord]}
 
 
 class SessionMainRowsTest(unittest.TestCase):
@@ -288,6 +291,14 @@ class SubWaitingRowTest(unittest.TestCase):
     def test_no_sub_waiting(self):
         data = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_idle=("s1",))])])
         self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(data, done_open=True, inbox_open=True)))
+
+    def test_sub_waiting_follows_needs_you(self):
+        # 使用者 2026-12-23 題 2A：跟 collect 一致看 needs_you；協調者在處理的題（waiting 有、needs_you 沒有）不列
+        data = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_waiting=("s1",), subs_coord=("s2",))])])
+        self.assertEqual([r["text"] for r in tm.rows(data, done_open=False) if r["kind"] == "subwait"],
+                         ["子 change 等你 · bt · s1"])
+        only_coord = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_coord=("s2",))])])
+        self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(only_coord, done_open=True, inbox_open=True)))
 
 
 class WidthTest(unittest.TestCase):
