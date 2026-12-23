@@ -105,6 +105,8 @@ pnpm vitest run A.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 pnpm vitest run a.test.ts:12|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 pytest -m e2e|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 pytest --cache-dir .pytest_cache|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pnpm exec vitest run a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+opsx vitest-queue 'pnpm exec vitest run a.test.ts'|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 EOF
 # 檔名有大寫、篩選字小寫：比對兩邊都不分大小寫
 sed 's/ a\.test\.ts/ src\/UserCard.test.ts/' "$F/vitest-pass.txt" > "$FX/vitest-usercard.txt"
@@ -298,6 +300,13 @@ assert_grep '不是測試指令' "$FX/err"
 assert_not_grep 'diff' "$FX/git.log"
 assert_not_grep 'ls-files' "$FX/git.log"
 assert_eq "$(lines "$J")" "$n" "add 給非測試指令不寫"
+# pnpm exec 只認後面接 vitest 的
+for c in 'pnpm exec tsc --noEmit' 'pnpm exec vitest-other run a.test.ts'; do
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$c" < "$F/vitest-pass.txt" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 3 "add 給 $c 退出 3"
+  assert_grep '不是測試指令' "$FX/err"
+done
+assert_eq "$(lines "$J")" "$n" "pnpm exec 接別的程式不寫"
 # 有 shell 運算子（管線、重導、串接）的不算：輸出可能被濾掉、目錄可能換掉
 n="$(lines "$J")"
 # 沒記到要當下告訴 agent，不能讓它以為測試記到了，到 commit 才被擋（design D35）

@@ -124,6 +124,8 @@ def command_kind(cmd: str) -> tuple | None:
         toks = toks[1:]
     if toks[:2] in (["pnpm", "vitest"], ["pnpm", "test"]):
         return "vitest", toks[2:]
+    if toks[:3] == ["pnpm", "exec", "vitest"]:
+        return "vitest", toks[3:]
     if toks[:2] == ["bash", "tests/run.sh"]:
         return "runsh", toks[2:]
     for prefix in PYTEST_PREFIXES:
