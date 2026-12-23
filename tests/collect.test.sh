@@ -416,6 +416,14 @@ J="$(collect9)"
 [ -e "$DONE9" ] || fail "沒快取時要同步等 glab：collect 回來時假 glab 還沒結束"
 assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" new222 "沒快取時是這次抓到的"
 assert_eq "$(q "$(cat "$CACHE9")" head_sha)" new222 "沒快取時同步寫入快取"
+# 快取檔在讀年齡的當下被刪掉：假 stat 對快取檔照 macOS 碰到不在的檔那樣失敗（-f 讀不到、-c 是不認得的選項），collect 照跑完、結束碼 0
+STATBIN="$FX/vanish-stat"; mkdir -p "$STATBIN"
+printf '#!/usr/bin/env bash\ncase "$*" in *"/cache/mr-"*) case "$1" in -c) echo "stat: illegal option -- c" >&2 ;; *) echo "stat: $3: stat: No such file or directory" >&2 ;; esac; exit 1 ;; esac\nexec /usr/bin/stat "$@"\n' > "$STATBIN/stat"; chmod +x "$STATBIN/stat"
+: > "$GO9"
+J="$(PATH="$STATBIN:$SLOW2:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_TEST_GLAB_JSON="$FX/glab-new.json" OPSX_TEST_GLAB_JSON_BY_IID= opsx collect --root "$R9" 2>"$FX/collect-vanish.err")"
+assert_eq "$?" 0 "快取檔讀不到年齡時 collect 照跑：$(cat "$FX/collect-vanish.err")"
+assert_not_grep 'illegal option' "$FX/collect-vanish.err"
+assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" new222 "讀不到快取年齡時當成沒有快取，重新查"
 
 # ---------- 卡的等級與目前 milestone（workplan-priority/priority-board，specs/board-collect「卡的等級」「目前 milestone」） ----------
 R8="$FX/code8"; mkdir -p "$R8/p/.git" "$R8/q/.git" "$R8/w/.git"

@@ -327,6 +327,35 @@ j="$(PATH="$FX/noperl:$PATH" OPSX_MR_TIMEOUT=1 mr_json "$C")"
 field "$j" error | grep -q 'perl' || fail "找不到 perl 要點名: $(field "$j" error)"
 field "$j" error | grep -q '沒登入' && fail "找不到 perl 不該說沒登入: $(field "$j" error)"
 
+# --- 快取檔或 lock 在讀年齡的當下不在：當成沒有快取，不印 stat 的錯誤（mr-age-stat-fallback）---
+printf 'x\n' > "$FX/aged60"; aged 60 "$FX/aged60"
+a="$(mr_age "$FX/aged60")"; [ "$a" -ge 60 ] && [ "$a" -le 62 ] || fail "60 秒前寫的檔年齡要約 60，實際 $a"
+a="$(mr_age "$FX/no-such-file" 2>"$FX/age.err")" && fail "檔不在時 mr_age 要回非 0"
+assert_eq "$a" "" "檔不在時 mr_age 什麼都不印"
+assert_eq "$(cat "$FX/age.err")" "" "檔不在時不印 stat 的錯誤"
+# 快取檔不在：重新查 MR，stderr 沒有 stat 的錯誤
+rm -f "$CACHE"; : > "$OPSX_FAKE_LOG"; printf '%s' "$GREEN" > "$OPSX_TEST_GLAB_JSON"
+j="$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" 2>"$FX/json.err")"
+assert_eq "$(field "$j" state)" ready "沒有快取時照查：$j"
+assert_eq "$(cat "$FX/json.err")" "" "沒有快取時不印錯誤"
+# lock 在拿 lock 失敗後、讀年齡前被別的行程刪掉：重新拿 lock，不失敗
+wait_unlock "$CACHE.lock"; stale_cache; mkdir "$CACHE.lock"
+( mkdir() { if [ ! -f "$FX/mkdir-once" ]; then : > "$FX/mkdir-once"; command rmdir "$CACHE.lock"; return 1; fi; command mkdir "$@"; }
+  OPSX_MR_CACHE_TTL=60 mr_refresh_bg "$C" "$CACHE" ) 2>"$FX/lock.err" || fail "lock 消失時 mr_refresh_bg 要成功"
+wait_unlock "$CACHE.lock"
+assert_eq "$(cat "$FX/lock.err")" "" "lock 消失時不印 stat 的錯誤"
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "lock 消失後要重新拿 lock 重抓"
+
+# --- gh／glab 失敗時錯誤訊息帶它的 stderr 第一行；成功時 stderr 照舊是空的（opsx-tool-gaps）---
+printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[]}' > "$OPSX_TEST_GH_JSON"
+j="$(OPSX_TEST_VIEW_FAIL='x509: certificate signed by unknown authority' OPSX_MR_CACHE_TTL=0 mr_json "$C2")"
+field "$j" error | grep -qF 'x509: certificate signed by unknown authority' || fail "gh 失敗要印它的 stderr：$j"
+j="$(OPSX_TEST_VIEW_FAIL='401 Unauthorized' OPSX_MR_CACHE_TTL=0 mr_json "$C")"
+field "$j" error | grep -qF '401 Unauthorized' || fail "glab 失敗要印它的 stderr：$j"
+j="$(OPSX_TEST_VIEW_STDERR='A new release of gh is available' OPSX_MR_CACHE_TTL=0 mr_json "$C2" 2>"$FX/gh.err")"
+assert_eq "$(field "$j" error)" null "gh 成功時沒有 error：$j"
+assert_eq "$(cat "$FX/gh.err")" "" "gh 成功時 stderr 是空的"
+
 # --- drive 仍能用 mr_state（它改成 source mr.sh）---
 grep -q 'bin/lib/mr.sh' "$OPSX_ROOT/bin/lib/drive.sh" || fail "drive.sh 要 source mr.sh，不自己留一份 mr_state"
 ! grep -q '^mr_state()' "$OPSX_ROOT/bin/lib/drive.sh" || fail "drive.sh 裡不該再定義 mr_state"

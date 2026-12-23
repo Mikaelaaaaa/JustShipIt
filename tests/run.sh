@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 跑 tests/*.test.sh。每個測試檔自己開 fixture，寫在 $TMPDIR，不碰 plugin 目錄。
-# 用法：bash tests/run.sh [pattern ...]：每個參數都是過濾字，檔名含任一個就跑，沒給參數跑全部
+# 用法：bash tests/run.sh [pattern ...]：每個參數都是過濾字，檔名含任一個就跑，沒給參數跑全部。
+# 以 .test.sh 結尾的參數是完整檔名，只跑那一個檔；對不到檔時以非 0 結束，免得一個檔都沒跑卻看起來全過
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export OPSX_ROOT="$(cd "$HERE/.." && pwd)"
@@ -13,10 +14,18 @@ trap 'rm -rf "$SHIM"' EXIT
 picked() { # <檔名>：沒給過濾字，或檔名含任一個過濾字
   [ $# -gt 1 ] || return 0
   local name="$1" f; shift
-  for f in "$@"; do case "$name" in *"$f"*) return 0 ;; esac; done
+  for f in "$@"; do
+    case "$f" in
+      *.test.sh) [ "$name" != "$f" ] || return 0 ;;
+      *) case "$name" in *"$f"*) return 0 ;; esac ;;
+    esac
+  done
   return 1
 }
-pass=0; fail=0; skip=0
+pass=0; fail=0; skip=0; missing=0
+for f in "$@"; do
+  case "$f" in *.test.sh) [ -f "$HERE/$f" ] || { echo "MISSING $f：tests/ 沒有這個檔"; missing=$((missing+1)); } ;; esac
+done
 report() { # <名> <退出碼> <起始秒數> <輸出>：退出碼 77 是測試檔自己說這次沒跑（缺環境），不算通過也不算失敗
   local secs=$((SECONDS-$3))
   case "$2" in
@@ -41,4 +50,4 @@ for t in "$OPSX_ROOT"/herdr-board/tests/test_*.py; do
   out="$(cd "$OPSX_ROOT" && python3 -I "$t" 2>&1)"; report "$name" $? "$t0" "$out"
 done
 echo "----"; echo "pass=$pass fail=$fail skip=$skip"
-[ $fail -eq 0 ]
+[ $fail -eq 0 ] && [ $missing -eq 0 ]

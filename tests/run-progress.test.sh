@@ -45,3 +45,16 @@ assert_eq "$(ran reap)" "reap "
 assert_eq "$(ran reap drop)" "drop reap " "兩個過濾字各跑命中的檔"
 assert_eq "$(ran reap reap)" "reap " "重複的過濾字只跑一次"
 assert_eq "$(ran)" "drop other reap " "沒給參數跑全部"
+
+# 以 .test.sh 結尾的參數只跑檔名完全相同的檔；完整檔名對不到任何檔時以非 0 結束（open-tasks-hidden-by-mr D6）
+E="$FX/exact/tests"; mkdir -p "$E"
+cp "$OPSX_ROOT/tests/run.sh" "$E/run.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$E/log.test.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$E/log-api.test.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$E/collect-log.test.sh"
+eran() { bash "$E/run.sh" "$@" 2>&1 | sed -n 's/^START //p' | sort | tr '\n' ' '; }
+assert_eq "$(eran log.test.sh)" "log " "完整檔名只跑那一個"
+assert_eq "$(eran log)" "collect-log log log-api " "其他參數照舊子字串比對"
+assert_eq "$(eran log.test.sh log-api)" "log log-api " "完整檔名與子字串可以混用"
+bash "$E/run.sh" nope.test.sh > "$FX/nope.out" 2>&1 && fail "完整檔名對不到檔時要以非 0 結束：$(cat "$FX/nope.out")"
+assert_eq "$(sed -n 's/^START //p' "$FX/nope.out")" "" "對不到時不跑任何檔"

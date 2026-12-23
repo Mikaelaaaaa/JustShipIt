@@ -70,11 +70,9 @@ $missing
     if [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
       # 插件的 artifacts-specs.yaml 沒有禁用模糊詞那行時 check_gherkin 會 die。Stop hook 的 exit 2 是擋停且不受 MAX_BLOCKS 限制，
       # agent 會停不下來，所以用 1：Claude Code 只顯示 stderr，照樣放行
-      missing="$(check_gherkin "$d")" || exit 1
+      missing="$(spec_format_msg "$d" "$slug" "改好 spec 再停。")" || exit 1
       if [ -n "$missing" ]; then
-        printf '%s' "apply|opsx：${slug} 的 spec 不合 Gherkin 寫法（opsx check ${slug}）：
-$missing
-改好 spec 再停。"
+        printf '%s' "apply|$missing"
         return 0
       fi
       # tasks.md 是 agent 寫的，併入發生在它讀完 inbox.md 之後、寫完 tasks.md 之前就會被漏掉；這裡補查

@@ -6,7 +6,7 @@
 # slug 是 <主>--<子>（subagent 的子殼分支）或給了 --sub 時寫子殼 changes/<主>/subs/<子>/status.json。
 # worker 是誰在做：子殼分支是 subagent-<子>，其他是 session；--worker 覆寫。
 
-OPSX_PHASES="explore grill propose apply review pr archive"
+OPSX_PHASES="explore grill propose apply review pr babysit archive"
 
 # 沒給 --change 時寫哪張卡，規則同 hooks/_lib.sh 的 card_slug：分支第二段對得到卡就用它；
 # 對不到而所在 worktree 的根是 <top>/.claude/worktrees/<名>、<名> 是卡，就用 <名>。
@@ -76,8 +76,9 @@ opsx_status() {
   local n="${step%/*}" t="${step#*/}"
   [ "$n" -le "$t" ] 2>/dev/null || die "status: step $n 大於 total $t"
   case "$tests" in ""|green|red|unknown) ;; *) die "status: --tests 只收 green|red，收到 $tests" ;; esac
+  # 同一站沿用上次的測試結果；換了站，上一站的結果不算這一站的
   if [ -z "$tests" ] && [ -f "$file" ]; then
-    tests="$("$OPSX_PY" -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("tests","unknown"))' "$file")"
+    tests="$("$OPSX_PY" -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("tests","unknown") if d.get("phase")==sys.argv[2] else "unknown")' "$file" "$phase")"
   fi
   [ -n "$tests" ] || tests=unknown
 
