@@ -106,9 +106,17 @@ sub code_mask {
     my $n = length $s;
     my $mask = '1' x $n;
     my $i = 0;
+    # whether the character before $i, as the shell reads it, ends a word: bash drops \<newline> before it reads #,
+    # and an escaped blank or operator is part of the word, so x\<newline>#y and a\ #b keep their #
+    my $word_start = 1;
     while ($i < $n) {
         my $c = substr $s, $i, 1;
-        if ($c eq '\\') { substr($mask, $i + 1, 1) = '0' if $i + 1 < $n; $i += 2; next }
+        if ($c eq '\\') {
+            substr($mask, $i + 1, 1) = '0' if $i + 1 < $n;
+            $word_start = 0 unless substr($s, $i + 1, 1) eq "\n";
+            $i += 2;
+            next;
+        }
         my ($end, $mark) = (undef, '0');
         if ($c eq '$' && substr($s, $i + 1, 1) eq $SQ) {
             $end = $i + 2;
@@ -117,14 +125,16 @@ sub code_mask {
             $end = index $s, $SQ, $i + 1;
         } elsif ($c eq '"') {
             $end = skip_dq($s, $i);
-        } elsif ($c eq '#' && ($i == 0 || substr($s, $i - 1, 1) =~ /[\s;&|()]/)) {
+        } elsif ($c eq '#' && $word_start) {
             ($end, $mark) = (index($s, "\n", $i), 'c');
         } else {
+            $word_start = $c =~ /[\s;&|()]/;
             $i++;
             next;
         }
         $end = $n - 1 if $end < 0 || $end >= $n;    # 沒結尾的引號或註解一路到尾
         substr($mask, $i, $end - $i + 1) = $mark x ($end - $i + 1);
+        $word_start = $mark eq 'c';    # a comment ends at its newline; a quote ends inside a word
         $i = $end + 1;
     }
     return $mask;

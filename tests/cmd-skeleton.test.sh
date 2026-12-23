@@ -246,6 +246,20 @@ for row in "cp a 'x[1]'|cp a x_1]" 'cp a "x*"|cp a x_' 'cp a x\[1]|cp a x_1]' 'c
   $'ls # (git push)\nls x|ls \nls x'; do
   assert_eq "$(shell_only "${row%%|*}")" "${row#*|}" "--shell-only：${row%%|*}"
 done
+
+# --- # 只在 shell 拼好的字開頭才開註解：續行拿掉後、跳脫字元之後的 # 留在字裡 ---
+# 驗收：openspec/changes/skeleton-continuation-hash/specs/skeleton-comment-start/spec.md「續行或跳脫空白後的 # 留在字裡」
+for row in $'git -C x\\\n#y status a|git -C x#y status a' 'echo a\ #b; git status|echo a\ #b; git status' \
+  $'echo y\\\n\\\n#d e|echo y#d e' 'echo a\;#b; git status|echo a\;#b; git status'; do
+  assert_eq "$(shell_only "${row%%|*}")" "${row#*|}" "--shell-only 續行與跳脫後的 #：${row%%|*}"
+done
+# 驗收：同上 spec「真的註解照舊丟掉」
+for cmd in 'echo x #c status' $'true # it\'s\n' $'echo x \\\n#c status' $'echo a;\\\n#b status' $'\\\n#x status'; do
+  word=status
+  case "$cmd" in *"it's"*) word="it's" ;; esac
+  case "$(shell_only "$cmd")" in *"$word"*) fail "--shell-only 真的註解要丟掉：$cmd → $(shell_only "$cmd")" ;; esac
+done
+
 case "$(shell_only $'python3 - <<\'EOF\'\nprint(a & b)\nEOF\nls')" in *'&'*) fail "--shell-only：python 的 heredoc 本體要丟掉" ;; esac
 case "$(shell_only $'bash <<\'EOF\'\ngit push x\nEOF')" in *'git push x'*) ;; *) fail "--shell-only：bash 的 heredoc 本體要留著" ;; esac
 echo "cmd-skeleton ok"
