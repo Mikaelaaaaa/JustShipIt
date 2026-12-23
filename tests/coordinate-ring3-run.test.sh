@@ -235,7 +235,7 @@ L60="$(printf 'k%.0s' $(seq 1 59))x"; L60b="$(printf 'k%.0s' $(seq 1 59))y"
 n1="$(db_name "$L60")"; n2="$(db_name "$L60b")"
 sha="$(printf '%s' "$L60" | shasum -a 1 | cut -c1-8)"
 case "$n1" in app_*"$sha"*_test) ;; *) fail "60 字元卡名的庫名要以設定的前綴 app_ 開頭、_test 結尾、含 sha1 前 8 碼：$n1" ;; esac
-[ "${#n1}" -le 63 ] || fail "庫名不能超過 63 bytes：$n1（${#n1}）"
+[ "${#n1}" -le 63 ] || fail "庫名不能超過 63 bytes：${n1}（${#n1}）"
 [ "$n1" != "$n2" ] || fail "只差最後一個字的兩張卡不能撞庫：$n1"
 
 # ========== 同時只跑一張卡（正例）／ring3 不擋一般 vitest（正例）／一輪不等 ring3 跑完（反例）==========
