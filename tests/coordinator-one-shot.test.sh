@@ -134,6 +134,40 @@ wait_unlocked
 assert_eq "$(sed -n 's/^## 第 [0-9]* 題 demo\/a //p' "$C/stdin.2" | tr '\n' ' ')" "g5 g6 " "第二個一次性放後 2 題"
 assert_eq "$(grep -c '^status: answered' "$A/gates.md")" 6 "6 題都答掉：$(cat "$FX/answer.log")"
 assert_not_grep '^by: user' "$A/gates.md"
+
+# ========== 多個 repo 輪流（R2.1，反例）：題多的 repo 不能讓別的 repo 一直等 ==========
+# demo 的卡 a 有 6 題、other 的卡 x 有 1 題；第二個一次性要輪到 other
+R2="$(mk_repo other)"; X="$R2/openspec/changes/x"; mkdir -p "$X"; printf -- '- [ ] 1.1 x\n' > "$X/tasks.md"
+gate gx 別的 repo 的題 > "$X/gates.md"
+judges 6
+"$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_TEST_COLLECT_JSON" "$R2" <<'PY'
+import json, sys
+path, other = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["repo_paths"]["other"] = other
+x = dict(data["cards"][0], repo="other", slug="x", path=other + "/openspec/changes/x", waiting=None)
+data["cards"].append(x)
+json.dump(data, open(path, "w"), ensure_ascii=False)
+PY
+rm -f "$MEMO"; reset_claude; : > "$FX/answer.log"
+cat > "$C/answer" <<EOF
+n=\$(grep -c . "$C/calls")
+top=\$(sed -n 's/^這輪要判斷的 gate 有 [0-9]* 題，照 playbook 逐題判斷。repo 主 checkout：//p' "$C/stdin.\$n")
+sed -n 's/^## 第 [0-9]* 題 [^/]*\/\([^ ]*\) \(g[0-9a-z]*\)\$/\1 \2/p' "$C/stdin.\$n" > "$C/todo.\$n"
+while read -r slug g; do
+  bash "$OPSX_ROOT/bin/opsx" answer "\$slug" --gate "\$g" --by coordinator --repo "\$top" -- "協調者判斷：用 A。依據：ponytail" >> "$FX/answer.log" 2>&1
+done < "$C/todo.\$n"
+EOF
+for i in 1 2 3; do
+  round || fail "輪替第 $i 輪 rc：$(cat "$FX/out")"
+  wait_for "$LOG" '一次性結束' || fail "第 $i 個一次性要結束：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/oneshot.out")"
+  wait_unlocked
+done
+assert_eq "$(sed -n 's/^## 第 [0-9]* 題 //p' "$C/stdin.1" | tr '\n' ' ')" "demo/a g1 demo/a g2 demo/a g3 demo/a g4 " "第一個一次性是 demo 的前 4 題"
+assert_eq "$(sed -n 's/^## 第 [0-9]* 題 //p' "$C/stdin.2" | tr '\n' ' ')" "other/x gx " "第二個一次性要輪到 other"
+assert_eq "$(sed -n 's/^## 第 [0-9]* 題 //p' "$C/stdin.3" | tr '\n' ' ')" "demo/a g5 demo/a g6 " "第三個一次性回到 demo 剩下的 2 題"
+grep -q '^status: answered' "$X/gates.md" || fail "other 的題要答掉：$(cat "$FX/answer.log")"
+cards '[{"slug":"a","section":"等待中"}]'
 rm -f "$C/answer"
 
 # ========== prompt 帶齊判斷材料（正例）==========

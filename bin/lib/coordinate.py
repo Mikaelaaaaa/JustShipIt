@@ -911,13 +911,16 @@ class Round:
 
     def wake_one_shot(self, items, data):
         """judge 待辦交一次性 claude -p（oneshot），長駐協調者在不在忙都起：兩邊答同一題時 opsx answer 的鎖只讓一個寫進去（oneshot-load-limits D6、D7）。
-        已有一次性在跑就不起。一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout；別的 repo 等它結束後的那輪。
-        一個一次性最多放 oneshot.prompt 的題數上限，其餘留在待辦等下一個（oneshot-load-limits D1）。
+        已有一次性在跑就不起。一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout。
+        一個一次性最多放 oneshot.prompt 的題數上限，其餘留在待辦等下一個（oneshot-load-limits D1）；
+        repo 照 memo 的 _oneshot_repo 輪流，上一個起過的 repo 排到最後，題多的 repo 才不會讓別的 repo 一直等。
         一題組不出 prompt 時跳過那題、加 by: user 並通知，其他題照常交（D23）。"""
         judge = [i for i in items if i[2] == "judge"]
         if not judge:
             return
-        repo = judge[0][0].split("/")[0]
+        repos = list(dict.fromkeys(i[0].split("/")[0] for i in judge))
+        last = self.memo.get("_oneshot_repo")
+        repo = next((r for r in repos[repos.index(last) + 1:]), repos[0]) if last in repos else repos[0]
         mine = [i for i in judge if i[0].split("/")[0] == repo]
         gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
         if not self.dry and oneshot.busy(self.state):
@@ -949,6 +952,7 @@ class Round:
         if self.dry:
             self.log("DRY 起一次性判斷 %s" % gates)
         elif oneshot.start(self.state, top, text, [(i[0], shells[i[0]], i[1]) for i in mine]):
+            self.memo["_oneshot_repo"] = repo
             self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
         else:
             self.log("-- 一次性還在跑，不重起：%s" % gates)
