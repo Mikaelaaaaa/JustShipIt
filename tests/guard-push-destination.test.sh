@@ -193,4 +193,34 @@ for c in 'git push origin feat >|/dev/null' 'git push origin >|/dev/null feat' '
   'git push origin feat 2>|"$TMPDIR/push.log"'; do
   expect_allow "$D" "$c"
 done
+
+# Requirement: 帶子模組的 push 擋下（design D14）
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「子模組 push 寫法」「在子模組裡單獨 push」
+SUBMODULE_HINT='git -C <submodule> push'
+for row in 'none|git push --recurse-submodules=on-demand origin feat/x' 'none|git push --recurse-submodules=only origin feat/x' \
+  'none|git -c push.recurseSubmodules=on-demand push origin feat/x' 'none|git -c push.recurseSubmodules=only push origin feat/x' \
+  'none|git push --recurse-submodules on-demand origin feat' 'none|git push --recurse=only origin feat' \
+  'none|git push --recurse-submodules=no --recurse-submodules=on-demand origin feat' \
+  'push.recurseSubmodules=on-demand|git push origin feat' 'push.recurseSubmodules=only|git push origin feat' \
+  'submodule.recurse=true|git push origin feat' 'push.recurseSubmodules=check|git push --recurse-submodules=only origin feat' \
+  'alias.ps=push --recurse-submodules=on-demand|git ps origin feat' \
+  'push.recurseSubmodules=no,submodule.recurse=true|git push origin feat' 'push.recurseSubmodules=check,submodule.recurse=true|git push origin feat' \
+  'submodule.recurse=2|git push origin feat' 'submodule.recurse=On|git push origin feat'; do
+  expect_deny "$(fresh_repo "${row%%|*}")" "${row#*|}" "$SUBMODULE_HINT"
+done
+for row in 'none|git push --recurse-submodules=no origin feat/x' 'none|git push --recurse-submodules=check origin feat/x' \
+  'push.recurseSubmodules=on-demand|git push --recurse-submodules=no origin feat' \
+  'push.recurseSubmodules=on-demand|git push --recurse-submodules=check origin feat' \
+  'push.recurseSubmodules=check|git push origin feat' 'submodule.recurse=true,push.recurseSubmodules=no|git push origin feat' \
+  'submodule.recurse=true,push.recurseSubmodules=check|git push origin feat' \
+  'submodule.recurse=false|git push origin feat' 'submodule.recurse=0|git push origin feat' 'submodule.recurse=off|git push origin feat'; do
+  expect_allow "$(fresh_repo "${row%%|*}")" "${row#*|}"
+done
+# 子模組 sub 停在 feat/x，在子模組裡單獨 push 照它自己的分支檢查
+SUPER="$(fresh_repo none)"; SUBSRC="$(mk_repo p/subsrc)"
+git -C "$SUPER" -c protocol.file.allow=always submodule add -q "$SUBSRC" sub 2>/dev/null
+git -C "$SUPER/sub" checkout -q -b feat/x
+expect_allow "$SUPER" 'git -C sub push origin feat/x'
+git -C "$SUPER/sub" checkout -q -B main
+expect_deny "$SUPER" 'git -C sub push origin HEAD' 'main/master'
 echo "guard-push-destination ok"

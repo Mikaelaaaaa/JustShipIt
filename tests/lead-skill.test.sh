@@ -79,6 +79,13 @@ for s in 'AskUserQuestion' 'recommended option first' '(Recommended)' '最多 4 
   'sketch' 'cards' '沒裝' 'enabledPlugins' 'opsx init --global' 'user settings' 'card pane'; do
   case "$ASK" in *"$s"*) ;; *) fail "怎麼問 gate 段缺：$s" ;; esac
 done
+# lead-grant-option-to-flag（specs/skill-text-fixes「lead skill 寫了對應」「一般選項照原文送」）：授權級選項轉成 --grant
+ORIG="$(printf '%s\n' "$ASK" | grep -F 'Pass the chosen option to `opsx answer` as 原文')"
+for s in 'Pass the chosen option to `opsx answer` as 原文: the option text without the `(Recommended)` label.' \
+  'When the chosen option is a grant level (this time, this card or this repo, whether it reads 「這張卡」 or `--grant card`), send `opsx answer <卡> --gate <id> --grant <this|card|repo> 准` instead' \
+  'Every option that is not a grant level is still passed as 原文.'; do
+  case "$ORIG" in *"$s"*) ;; *) fail "回 gate 的規則缺：$s — $ORIG" ;; esac
+done
 # init 合併 coordinator-settings.json，手加的 enabledPlugins 會留著（specs/opsx-lead「不再叫人重加 enabledPlugins」）
 case "$ASK" in *'add it again'*|*'drops'*) fail "怎麼問 gate 段不能再叫人重加 enabledPlugins" ;; esac
 # needs: run 的 gate 不進跳卡、給指令

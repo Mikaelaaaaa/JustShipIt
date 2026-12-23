@@ -200,6 +200,11 @@ assert_eq "$(q "$(opsx collect --root "$ROOT")" coordinator_stale)" false "最�
 printf '%s -- 開始一輪\n' "$(ago_log 1)" > "$OPSX_STATE_DIR/coordinator.log"
 assert_eq "$(q "$(opsx collect --root "$ROOT")" coordinator_stale)" true "有 log 但沒有結束列"
 mv "$OPSX_STATE_DIR/coordinator.log" "$FX/coordinator-done.log"
+# ---------- dispatch-paused（使用者 2026-12-23 題 9A）：<state>/dispatch-paused 在時 dispatch_paused 是 true，給看板顯示「暫停派新卡」 ----------
+assert_eq "$(q "$J7" dispatch_paused)" false "沒有 dispatch-paused 檔是 false"
+: > "$OPSX_STATE_DIR/dispatch-paused"
+assert_eq "$(q "$(opsx collect --root "$ROOT")" dispatch_paused)" true "有 dispatch-paused 檔是 true"
+mv "$OPSX_STATE_DIR/dispatch-paused" "$FX/dispatch-paused-done"
 # ---------- shortcut 快照 debt.json（debt-board-count）：沒有檔是 {}；有就帶出每筆的 file、line、limit、trigger；壞掉記 errors ----------
 assert_eq "$(q "$J7" debt)" '{}' "沒有 debt.json 時 debt 是空物件"
 printf '{"a":[{"file":"x.py","line":3,"comment":"單 worker, 量大再拆","limit":"單 worker","trigger":"量大再拆"},{"file":"y.py","line":9,"limit":"上限","trigger":""}],"b":[{"file":"z.py","line":1,"limit":"l","trigger":"t"}]}' > "$OPSX_STATE_DIR/debt.json"
@@ -886,7 +891,7 @@ done
 # 1.2 樹：mains 依 PR 順序；有卡的主 change 跟卡同值；沒資料夾的 merged PR 是 archive；subs 依 changes 順序
 F="$(sess "$J" s fb)"
 assert_eq "$(q "$F" mains.0.slug) $(q "$F" mains.0.pr_status) $(q "$F" mains.0.stage) $(q "$F" mains.0.section)" "m1 merged archive 已完成"
-assert_eq "$(q "$F" mains.0.subs.0)" '{"open_gates": [], "slug": "a1", "stage": null, "status": "done", "waiting": null, "worker": null}'
+assert_eq "$(q "$F" mains.0.subs.0)" '{"needs_you": false, "open_gates": [], "slug": "a1", "stage": null, "status": "done", "waiting": null, "worker": null}'
 assert_eq "$(printf '%s' "$F" | python3 -I -c 'import json,sys;print([s["slug"] for s in json.load(sys.stdin)["mains"][1]["subs"]])')" "['ct', 'as', 'ui']"
 assert_eq "$(printf '%s\n%s' "$F" "$(card "$J" s bt)" | python3 -I -c 'import json,sys
 m,c=[json.loads(l) for l in sys.stdin.read().split("\n")]; m=m["mains"][1]
@@ -1270,6 +1275,26 @@ printf '## s1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 一？\n建�
 printf '## g1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 哪個？\n建議: 用 A\n' "$(ago_iso 25)" > "$RZ/z/openspec/changes/z-solo/gates.md"
 J="$(opsx collect --root "$RZ" --state "$SZ")"; assert_eq "$?" 0 "轉出題總數 collect rc: $J"
 assert_eq "$(q "$(card "$J" z z-solo)" section)" "待處理" "轉給使用者的題不算進判斷題總數：總數 2、寬限 20 分鐘，開了 25 分鐘的題回待處理（design D35）"
+
+# ---------- 子 change 的判斷題跟主 change 一樣有寬限，寬限內 session 不進待處理 ----------
+# 驗收：opsx-runtime-fixes specs/collect-chain-workplan/spec.md「剛開的子 change 判斷題（正例）」「過了寬限（反例）」
+RG="$FX/code-sub-grace"; SG="$FX/state-sub-grace"; mkdir -p "$RG/g/.git" "$SG"; ROOT="$RG"
+D=$(mkcard g g-main); printf '## 1\n\n- [ ] 1.1 a\n' > "$D/tasks.md"; mkdir -p "$D/subs/gs"
+printf 'features:\n  - name: fg\n    prs:\n      - name: g-main\n        status: in-progress\n        changes:\n          - name: gs\n            status: in-progress\n' > "$RG/g/openspec/workplan.yaml"
+printf '{"g/g-main":{"pane":"g1","mode":"autopilot"}}' > "$SG/dispatch.json"
+printf '## s1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 一？\n建議: A\n' "$(ago_iso 2)" > "$D/subs/gs/gates.md"
+J="$(opsx collect --root "$RG" --state "$SG")"; assert_eq "$?" 0 "子 change 寬限 collect rc: $J"
+assert_eq "$(q "$(sess "$J" g fg)" mains.0.subs.0.waiting.gate_id)" s1 "fixture 真的有子 change 的 open gate：$J"
+[ "$(q "$(sess "$J" g fg)" section)" != "待處理" ] || fail "子 change 的判斷題開了 2 分鐘，在寬限內，session 不進待處理：$(sess "$J" g fg)"
+assert_eq "$(q "$(sess "$J" g fg)" mains.0.subs.0.needs_you)" false
+printf '## s1\ntype: decision\nstatus: open\nopened_at: %s\n問題: 一？\n建議: A\n' "$(ago_iso 600)" > "$D/subs/gs/gates.md"
+J="$(opsx collect --root "$RG" --state "$SG")"; assert_eq "$?" 0 "子 change 過寬限 collect rc: $J"
+assert_eq "$(q "$(sess "$J" g fg)" section)" "待處理" "子 change 的判斷題開了 600 分鐘，過了寬限，session 進待處理"
+assert_eq "$(q "$(sess "$J" g fg)" mains.0.subs.0.needs_you)" true
+# 協調者剛收下（memo 記的鍵是 <repo>/<主卡>/<子 change>/gate/<id>）：寬限從收下起算
+printf '{"_notified":{"g/g-main/gs/gate/s1":"%s"}}' "$(ago_iso 1)" > "$SG/coordinator-memo.json"
+J="$(opsx collect --root "$RG" --state "$SG")"; assert_eq "$?" 0 "子 change 收下 collect rc: $J"
+[ "$(q "$(sess "$J" g fg)" section)" != "待處理" ] || fail "子 change 的判斷題協調者 1 分鐘前才收下，寬限從收下起算，session 不進待處理"
 
 # ---------- 等 agent 接手與最後動靜（subs/waiting-hold-owner specs/board-wait-reason「等待中的卡都有原因」） ----------
 # 其他列（等 b 合併、等 CI、等背景工作、pane 不在、pipeline failed）由上面的 y2、collect-waits-on-section、collect-section-split 釘住

@@ -38,13 +38,17 @@ MR_ANCHOR = re.compile(
     re.IGNORECASE)
 # 把 main 合進這張卡自己的分支、解合併衝突的說法（git merge --abort、merge gitlab/main、合併衝突）是本地同步，不是合併 MR。
 # 光寫的 merge main 常是「把 MR 合進 main」，所以要有 git 或 remote 前綴才剝
-BRANCH_SYNC = re.compile(
-    r"git merge --(abort|continue)|git merge (--[a-z-]+ )*([a-z0-9_-]+/)?(main|master)(?![a-z0-9_-])"
+MAIN_INTO_BRANCH = (
+    r"git merge (--[a-z-]+ )*([a-z0-9_-]+/)?(main|master)(?![a-z0-9_-])"
     r"|merge (--[a-z-]+ )*[a-z0-9_-]+/(main|master)(?![a-z0-9_-])"
-    r"|(合併|merge) ?衝突|merge conflicts?|把 ?([a-z0-9_-]+/)?(main|master) ?(合併|併|合)進",
+    r"|把 ?([a-z0-9_-]+/)?(main|master) ?(合併|併|合)進")
+BRANCH_SYNC = re.compile(
+    r"git merge --(abort|continue)|" + MAIN_INTO_BRANCH + r"|(合併|merge) ?衝突|merge conflicts?",
     re.IGNORECASE)
 # 合併字旁邊有授權字（要授權合併嗎、Ready to merge?）是在問要不要合併，沒有 MR 錨點也交人
 MERGE_AUTH = re.compile(r"授權|允許|可以|同意|批准|(?<![a-z])(ready|now|should)(?![a-z])", re.IGNORECASE)
+# 本地同步的片段（把 main 併進分支、合併衝突、merge conflict）剝掉後，剩下的合併字加授權字（「git merge origin/main 有衝突，可以合併嗎」、
+# 「合併衝突解完，可以合併嗎」）仍是問合併授權，交人；剝完沒有合併字的（「有合併衝突，可以直接解嗎」）是在問怎麼解衝突
 # 第三級動作（部署、動 prod、強推、刪資料、打 tag、改 CI、secrets）、花錢與對外發話。單獨的 CI 不算：「等 CI 綠」是操作題，不是改 CI。
 # 英文字詞只有右字界，不比中更長的英文字（secretary、process.env、動 circuit），但 camelCase 的 clientSecret、redeploy 照比中
 LEVEL3 = re.compile(
@@ -80,6 +84,11 @@ STUCK_GATE = re.compile(r"drive-[a-z]+-[0-9]+|卡在接 /[a-z]+( #[0-9]+)?|stale
 def is_mr_merge(text):
     rest = BRANCH_SYNC.sub(" ", text)
     return bool(MR_MERGE.search(text) or (MERGE_WORD.search(rest) and MR_ANCHOR.search(rest)))
+
+
+def asks_merge_auth(text):
+    rest = BRANCH_SYNC.sub(" ", text)
+    return bool(MERGE_WORD.search(rest) and MERGE_AUTH.search(rest))
 
 
 def chosen_option(recommended, options):
@@ -147,7 +156,7 @@ def decide(w):
     rec = w.get("recommended") or ""
     picked = chosen_option(rec, w.get("options") or []) + " " + item_choices(rec, w.get("items") or [])
     decision_text = " ".join((q, pick or "", picked))
-    if is_mr_merge(decision_text) or (MERGE_WORD.search(decision_text) and MERGE_AUTH.search(decision_text)):
+    if is_mr_merge(decision_text) or asks_merge_auth(decision_text):
         return ("human", "merge")
     if LEVEL3.search(" ".join((q, rec, picked))):
         return ("human", "level3")

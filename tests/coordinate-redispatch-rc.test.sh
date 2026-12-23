@@ -222,6 +222,24 @@ assert_eq "$(fails_n c1)" 2 "次數記成 2：$(cat "$MEMO")"
 assert_eq "$(count "$LIMITN") $(count "$FAILN")" "1 0" "到上限通知要人看一次、不再通知派不出去：$(cat "$OPSX_FAKE_LOG")"
 c1_round "$(fail_memo c1 30 2)" '又失敗'
 assert_eq "$(count '^opsx dispatch c1 ') $(count "$LIMITN")" "0 0" "到上限停派、不再通知：$(cat "$OPSX_FAKE_LOG")"
+grep -qF -- '-- demo/c1 派了 2 次都失敗，不再派，等人處理' "$LOG" || fail "到上限要記派卡失敗到上限：$(cat "$LOG")"
+# 派卡失敗上限有自己的常數（specs/coordinate-runtime-edges「派卡失敗上限有自己的常數」）：重開上限改成 1，失敗 1 次的卡照樣重派
+python3 -I - "$OPSX_ROOT/bin/lib" "$OPSX_STATE_DIR" <<'PY' || fail "改重開上限不能改到派卡失敗上限"
+import datetime, sys
+sys.path.insert(0, sys.argv[1])
+import coordinate
+coordinate.REVIVE_LIMIT = 1
+r = coordinate.Round(sys.argv[2], True)
+r.dispatch_file = {}
+r.memo = {"_dispatch_fails": {"demo/c1": 1}, "_fail_start": {},
+          "_redispatch_failed": {"demo/c1": (r.now - datetime.timedelta(minutes=12)).isoformat(timespec="seconds")}}
+got = r.redispatch_failed("demo/c1")
+assert got is None, "失敗 1 次、重開上限 1：要照樣重派，得到 %r" % got
+r.memo["_dispatch_fails"]["demo/c1"] = coordinate.DISPATCH_FAIL_LIMIT
+got = r.redispatch_failed("demo/c1")
+assert got == "派了 %d 次都失敗" % coordinate.DISPATCH_FAIL_LIMIT, got
+assert r.failed_line("demo/c1", got).endswith("不再派，等人處理"), r.failed_line("demo/c1", got)
+PY
 # 到上限後人在看板重派過（條目的 started_at 跟失敗時記下的不同）：歸零，協調者照常重派（R6.3）
 c1_round "$(fail_memo c1 30 1)" '又失敗'
 assert_eq "$(fails_n c1) $(jq -r '._fail_start | has("demo/c1")' "$MEMO")" "2 true" "到上限時記下條目的 started_at：$(cat "$MEMO")"

@@ -57,6 +57,14 @@ assert.strictEqual(agentViewClick(target(null)), false, '點到側欄以外交�
 assert.strictEqual(clickCtx.applied, 1);
 assert.ok(/agentViewClick\(e\)\)return;\s*if\(filterClick\(e\)\)return;/.test(html), '全域點擊先走側欄，再走篩選');
 
+// specs/board-tui-fixes「沒記 agent 的卡」：有派工條目、沒記 agent，篩選與圖示都當 Claude
+const noAgent = {...card('a', 'blank', null), dispatch: {pane: 'w1:p3'}};
+assert.deepStrictEqual(shown(roundTrip(pick('claude')), [noAgent]), ['blank'], 'Claude 視圖列出沒記 agent 的派工卡');
+assert.deepStrictEqual(shown(roundTrip(pick('codex')), [noAgent]), [], 'Codex 視圖不列');
+assert.deepStrictEqual(shown({...emptyF(), agent: ['none']}, [noAgent]), [], '有派工條目就不算沒派');
+const botAgent = new Function(fn('bot').replace(/\n  const col=[\s\S]*$/, '\n  return agent;}') + ';return bot;')();
+assert.strictEqual(botAgent(noAgent), 'claude', '圖示也是 Claude');
+
 // Scenario Codex 視圖沒有符合的卡：只有 Claude 與未指派卡
 const noCodex = [card('a', 'cl', 'claude'), card('b', 'none', null)];
 assert.deepStrictEqual(shown(roundTrip(pick('codex')), noCodex), [], 'Codex 視圖一張卡都沒有');

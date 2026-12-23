@@ -146,3 +146,12 @@ assert_not_fixed 'in the same run, 刪掉' "$FX/s1b"
 assert_fixed 'When report.md already has an MR URL, read the MR'"'"'s state again right before the push, as Where you are says: `opened` pushes and updates the description by step 4b; `merged` opens a new MR by step 4 with `--title`; `closed` or `locked` writes the gate Where you are names and stops without pushing; a state that cannot be read stops without pushing.' "$FX/s4"
 assert_fixed 'If it is closed or locked (`CLOSED`, `closed` or `locked`), someone closed it on purpose: push nothing and open no MR; write a `type: decision` gate that names the MR and its state and asks whether to reopen it or open a new MR, and stop.' "$SK"
 assert_not_fixed '`merged`, `closed` or `locked` opens a new MR' "$SK"
+
+# --- data-migration-ring3-gate ①（specs/skill-text-fixes「pr skill 與 dev playbook 寫了」，design D15）：開 MR 前的步驟寫唯讀計數 ---
+grep -E '^1d\. ' "$SK" > "$FX/s1d"; [ -s "$FX/s1d" ] || fail "skills/pr/SKILL.md 沒有步 1d"
+assert_fixed 'A migration with a RAISE guard check, or one that deletes or updates existing rows, needs dev／prod 唯讀計數 before the MR opens' "$FX/s1d"
+assert_fixed 'without both counts the MR does not open: write a `type: decision` gate with `needs: run`' "$FX/s1d"
+# 反例：只加欄位、不碰既有資料的 migration 不用計數
+assert_fixed 'A migration that only adds a column or a table and touches no existing data needs no count.' "$FX/s1d"
+# 在 push 開 MR 的步 4 之前
+[ "$(grep -nE '^1d\. ' "$SK" | cut -d: -f1)" -lt "$(grep -nE '^4\. ' "$SK" | cut -d: -f1)" ] || fail "步 1d 要在步 4 之前"

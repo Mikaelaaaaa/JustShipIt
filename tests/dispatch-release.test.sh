@@ -126,11 +126,10 @@ out="$(opsx dispatch rel-card --agent claude --mode interactive --kind dev 2>&1)
 [ "$rc" -ne 0 ] || fail "pane 還沒收時要拒絕: $out"
 case "$out" in *reap*) ;; *) fail "拒絕要說等 reap 收 pane: $out" ;; esac
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不碰 herdr"
-# 反例：只有 reaped_at、沒有 released_at、不是 stopped，照舊當成已派出
+# 只有 reaped_at、沒有 released_at：pane 已被 reap 收掉，條目不算活的，可以再派，派完清掉 reaped_at（design D11）
 printf '{"Acmecorp-CS/rel-card":{"mode":"autopilot","pane":"w1:p1","agent":"claude","drive_pid":null,"reaped_at":"%s"}}' "$R_AT" > "$DISP"
-out="$(opsx dispatch rel-card --agent claude --mode interactive --kind dev 2>&1)"; rc=$?
-[ "$rc" -ne 0 ] || fail "沒有 released_at 的 reaped 條目要拒絕: $out"
-assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不碰 herdr"
+out="$(opsx dispatch rel-card --agent claude --mode interactive --kind dev 2>&1)" || fail "只有 reaped_at 的條目要能重派: $out"
+python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1]))["Acmecorp-CS/rel-card"]; assert "reaped_at" not in e, e' "$DISP" || fail "重派要清掉 reaped_at：$(cat "$DISP")"
 printf '{"Acmecorp-CS/rel-card":{"mode":"autopilot","pane":"w1:p1","agent":"claude","drive_pid":null,"released_at":"%s","reaped_at":"%s"}}' "$R_AT" "$R_AT" > "$DISP"
 out="$(opsx dispatch rel-card --agent claude --mode interactive --kind dev 2>&1)" || fail "收掉後要能重派: $out"
 python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1]))["Acmecorp-CS/rel-card"]; assert not ({"released_at","reaped_at","pane_closed_at"} & set(e)), e' "$DISP" || fail "重派要清掉三個欄位：$(cat "$DISP")"

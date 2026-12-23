@@ -113,12 +113,16 @@ for (const n of [150, 200]) {
   const ev = [
     { ts: '2026-11-06T15:00:00+08:00', repo: 'a', slug: 'x', who: 'claude', tag: '替你決定', text: 'pick-b', evidence: '', source: 'decisions' },
     { ts: '2026-11-06T14:00:00+08:00', repo: 'a', slug: 'x', who: '', tag: '其他', text: 'legacy-row', evidence: '', source: 'decisions' },
+    { ts: '2026-11-06T13:00:00+08:00', repo: 'a', slug: 'x', who: 'claude', tag: '自動採用', text: 'auto-pick', evidence: '', source: 'decisions' },
+    { ts: '2026-11-06T12:00:00+08:00', repo: 'a', slug: 'x', who: 'claude', tag: '已決定', text: 'plain-call', evidence: '', source: 'decisions' },
   ];
   const t = load({ events: ev, errors: [] });
   t.setLogFilter('agent');
   assert.strictEqual(t.F.ev, 'agent');
   const h = t.renderLog();
   assert.ok(h.includes('pick-b') && !h.includes('legacy-row'), '只剩替你決定');
+  // agent 沒問人就定下的「自動採用」也算替你做的決定（design D28）；一般的已決定不算
+  assert.ok(h.includes('auto-pick') && !h.includes('plain-call'), '自動採用也列，已決定不列');
   t.setLogFilter('all');
   const old = t.renderLog().split('<div class="ev">').find(x => x.includes('legacy-row'));
   assert.ok(old.includes('>—<') && old.includes('>其他<') && old.includes('舊格式的列'), '舊列：誰是 —、標籤其他、照原文：' + old);

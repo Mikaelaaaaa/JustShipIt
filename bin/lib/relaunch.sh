@@ -140,7 +140,7 @@ PY
   if [ -n "$drive_pid" ]; then
     local state=0; drive_pid_state "$drive_pid" "$repo" "$slug" || state=$?
     case "$state" in
-      0) kill "$drive_pid" || die "relaunch: drive pid $drive_pid kill 不掉，沒送任何鍵"
+      0) kill -USR1 "$drive_pid" || die "relaunch: drive pid $drive_pid kill 不掉，沒送任何鍵"
          say "relaunch: drive pid $drive_pid 已 kill" ;;
       2) say "relaunch: pid $drive_pid 還活著但不是 $slug 的 drive（${DRIVE_PID_CMD}），不 kill" ;;
     esac
@@ -195,7 +195,7 @@ ${screen}"
 # <repo/slug、repo/@feature 或 repo/<父卡>> set|clear|clear-pending|set-account|unset-drive:<pid>：寫或清 dispatch.json 條目的 relaunching_at；clear-pending 清 answer 記的 relaunch_pending；
 # set-account 把條目的 account 換成目前帳號，讀不到就拿掉；
 # set 兼當鎖：十分鐘內已有標記就拒絕（同一個 pane 的兩次 relaunch 會交錯送鍵），更舊的當成被 kill 的 relaunch 留下的殘留。
-# unset-drive 清掉被 kill 的 drive 的 pid（被 kill 的 drive 跑不到自己的 unregister），pid 已經換人就不動
+# unset-drive 清掉被停的 drive 的 pid：drive 的 USR1 trap 自己會清，這裡不等它結束就先清，pid 已經換人就不動
 relaunch_mark() {
   OPSX_KEY="$1" OPSX_OP="$2" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import datetime, os, sys

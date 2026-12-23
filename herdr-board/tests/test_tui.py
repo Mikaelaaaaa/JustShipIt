@@ -137,6 +137,23 @@ class RowsTest(unittest.TestCase):
         self.assertIn("apply 3/6 · 寫測試", line)
         self.assertNotIn("停住：", line)
 
+    def test_card_line_names_gate_without_question(self):
+        # specs/board-tui-fixes「TUI 詳情寫出在等什麼」：gate 沒有題目也沒有 action 時，詳情不能只剩「等待決定：」
+        bare = dict(card("s6", "待處理", pane="p1", waiting={"type": "等待決定", "gate_id": "card-agent-handoff"}))
+        self.assertIn("s6  等待決定：card-agent-handoff  ", tm._line(bare))
+        asked = dict(bare, waiting={"type": "等待決定", "gate_id": "cache-where", "question": "快取放哪"})
+        self.assertIn("等待決定：cache-where 快取放哪", tm._line(asked), "有題目時 gate id 在題目前")
+        self.assertIn("等待授權：push?", tm._line(dict(bare, waiting={"type": "等待授權", "question": "push?"})), "沒有 gate id 的等待照舊")
+
+    def test_card_line_stopped_reason_before_stage(self):
+        # 窄 pane 先看到停住原因，站名與進度排在後面
+        stopped = {"reason": "r", "at": "2026-11-16T10:05:00+08:00"}
+        c = dict(card("s7", "進行中", pane="p1", status={"phase": "review", "step": "2", "total": "5", "label": "x"}),
+                 stopped=stopped, agent_status="idle")
+        self.assertTrue(tm._line(c).startswith("s7  停住：r 11/16 10:05 · review 2/5 · x  "), tm._line(c))
+        bare = dict(card("s8", "待指派"), stopped=stopped, agent_status=None)
+        self.assertTrue(tm._line(bare).startswith("s8  停住：r 11/16 10:05 · 階段 apply  "), tm._line(bare))
+
 
 SESSION = {"repo": "a", "feature": "fb", "section": "進行中", "main_done": 1, "main_total": 2, "sub_done": 5, "sub_total": 7,
            "current": {"slug": "bt", "stage": "review"},
@@ -197,14 +214,17 @@ class CardFeatureLineTest(unittest.TestCase):
         self.assertTrue(lb.startswith("▲ card-agent-handoff  "), lb)
 
 
-def sub_of(slug, waiting):
+def sub_of(slug, waiting, needs_you=None):
     return {"slug": slug, "status": "pending", "stage": "apply", "worker": None, "open_gates": [],
-            "waiting": {"type": "等待決定", "question": "?"} if waiting else None}
+            "waiting": {"type": "等待決定", "question": "?"} if waiting else None,
+            "needs_you": waiting if needs_you is None else needs_you}
 
 
-def main_of(slug, subs_waiting=(), subs_idle=()):
+def main_of(slug, subs_waiting=(), subs_idle=(), subs_coord=()):
+    # subs_coord：有開著的題但協調者在處理（collect 的 needs_you 是 False）的子 change
     return {"slug": slug, "pr_status": "pending", "stage": "apply", "section": None, "dispatch": None, "agent_status": None,
-            "open_gates": [], "waiting": None, "subs": [sub_of(s, True) for s in subs_waiting] + [sub_of(s, False) for s in subs_idle]}
+            "open_gates": [], "waiting": None, "subs": [sub_of(s, True) for s in subs_waiting] + [sub_of(s, False) for s in subs_idle]
+            + [sub_of(s, True, needs_you=False) for s in subs_coord]}
 
 
 class SessionMainRowsTest(unittest.TestCase):
@@ -260,9 +280,25 @@ class SubWaitingRowTest(unittest.TestCase):
         _, body = section_rows(rows, "待處理")
         self.assertEqual([(r["kind"], r["card"]["slug"]) for r in body], [("card", "bt")])
 
+    def test_archived_main_gets_no_sub_waiting_row(self):
+        # specs/board-tui-fixes「子 change 等待數不算已歸檔的卡」：跟網頁 liveCards 一樣，只看還沒歸檔的卡
+        data = dict(self.data("已完成"), cards=[dict(card("bt", "已完成"), session="a/fb", archived=True)])
+        self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(data, done_open=True, inbox_open=True)))
+        merged = dict(self.data("已完成"), cards=[dict(card("bt", "已完成"), session="a/fb", archived=False)])
+        self.assertEqual([r["text"] for r in tm.rows(merged, done_open=False) if r["kind"] == "subwait"],
+                         ["子 change 等你 · bt · s1、s2"], "合併了還沒歸檔的主卡照列")
+
     def test_no_sub_waiting(self):
         data = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_idle=("s1",))])])
         self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(data, done_open=True, inbox_open=True)))
+
+    def test_sub_waiting_follows_needs_you(self):
+        # 使用者 2026-12-23 題 2A：跟 collect 一致看 needs_you；協調者在處理的題（waiting 有、needs_you 沒有）不列
+        data = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_waiting=("s1",), subs_coord=("s2",))])])
+        self.assertEqual([r["text"] for r in tm.rows(data, done_open=False) if r["kind"] == "subwait"],
+                         ["子 change 等你 · bt · s1"])
+        only_coord = dict(self.data("進行中"), sessions=[dict(SESSION, mains=[main_of("bt", subs_coord=("s2",))])])
+        self.assertFalse(any(r["kind"] == "subwait" for r in tm.rows(only_coord, done_open=True, inbox_open=True)))
 
 
 class WidthTest(unittest.TestCase):
@@ -307,9 +343,12 @@ class CursorTest(unittest.TestCase):
         self.assertEqual(rows[cur.index]["card"]["slug"], "ready1")
         self.assertIsNone(tm.enter(rows[cur.index]), "沒派出的卡 Enter 不做事")
 
-    def test_enter_on_card_keeps_slug_even_with_herdr_name(self):
-        c = dict(card("fb", "進行中", pane="p3"), dispatch={"pane": "p3", "agent": "claude", "herdr_name": "other"})
-        self.assertEqual(tm.enter({"kind": "card", "card": c}), ["herdr", "agent", "focus", "fb"])
+    def test_enter_on_card_uses_herdr_name_else_slug(self):
+        # specs/board-tui-fixes「TUI Enter 用 herdr_name 聚焦」：沒有 session 的卡也照派工條目的 herdr_name
+        named = dict(card("c", "進行中", pane="p3"), dispatch={"pane": "p3", "agent": "claude", "herdr_name": "f"})
+        self.assertEqual(tm.enter({"kind": "card", "card": named}), ["herdr", "agent", "focus", "f"])
+        bare = dict(card("c", "進行中", pane="p3"), dispatch={"pane": "p3", "agent": "claude"})
+        self.assertEqual(tm.enter({"kind": "card", "card": bare}), ["herdr", "agent", "focus", "c"])
 
     def test_enter_on_session_main_uses_herdr_name_else_slug(self):
         # agent-runtime「看板的 herdr 呼叫」邊界場景：帶 session 的主卡行用 herdr_name，沒有就用 slug

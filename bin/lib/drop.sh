@@ -53,6 +53,9 @@ opsx_drop() {
       left="$(closing_left "$top" "$slug")"
       [ -n "$left" ] || die "drop: 記 decisions.tsv 或 openspec archive $slug 失敗，或歸檔後卡還在（上面是原因）；$d 已還原成捨棄前的樣子"
       die "drop: openspec archive $slug 沒把卡搬走（上面是原因）；drop 寫的 .openspec.yaml、inbox.md、decisions.tsv 已還原，但歸檔區留有副本；歸檔指令可能已刪掉卡目錄裡的其他檔，先把 $d 缺的檔從副本搬回來，再手動刪副本，不刪的話今天再捨棄會撞名：${left}" ;;
+    4)
+      closing_done drop "$repo" "$slug"
+      die "drop: $repo/$slug 已捨棄並歸檔，但 workplan 沒拿掉它（上面是原因）；手動把它的 PR 與別張卡 depends-on 裡的它刪掉，不然依賴它的卡會一直等" ;;
     *) die "drop: 沒有捨棄 $repo/${slug}（上面是原因）" ;;
   esac
   closing_done drop "$repo" "$slug"

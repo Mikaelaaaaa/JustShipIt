@@ -6,7 +6,8 @@
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
-#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， coordinator_unreachable（coordinate 判定事件送不進協調者 session）， coordinator_unreachable_since（判定送不到的開始時間，送得到時 null）， coordinator_session_up（斷線時協調者 session 還開著；沒斷線時 false），unmatched_agents[], errors[{source,message}],
+#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， coordinator_unreachable（coordinate 判定事件送不進協調者 session）， coordinator_unreachable_since（判定送不到的開始時間，送得到時 null）， coordinator_session_up（斷線時協調者 session 還開著；沒斷線時 false），
+#       dispatch_paused（<state>/dispatch-paused 在時 true：協調者不派新卡，看板顯示「暫停派新卡」）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch,
@@ -17,7 +18,7 @@
 #        merged[{id, when, source, text, kind_of_work, type 或 area, evidence?}]（inbox.md 的 ## 併入： 段，依檔案順序；已歸檔的卡是 []）,
 #        logic_map（卡目錄 logic-map.md 的全文，已歸檔的卡也讀；沒有檔時 null，讀不了時 null 並記一筆 errors）,
 #        stopped{reason, at}（<state>/stop-said/<repo>-<slug> 的兩行，Stop hook 最後一次放行的原因與時間；沒有、不到兩行、讀不了、已歸檔時 null）,
-#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 使用者往後排 | 等協調者；其他欄 null）,
+#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等 agent 修（邏輯表只剩要改的列）| 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
 #        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
@@ -368,7 +369,11 @@ def waiting_of(card, gates, agent_status):
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
     # 依賴沒合只擋合併，不把要人決定的事藏起來
     own = {b for b in blockers or [] if not mergeready.is_dep_blocker(b)}
-    if {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX} & own and own <= REPORT_ONLY and agent_status in ("idle", "done"):
+    report_only = own <= REPORT_ONLY and agent_status in ("idle", "done")
+    # 要改的列是程式還要修，該動手的是 agent；旁邊有要人決定的項目時才標給人
+    for_human = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP} & own
+    card["agent_fix"] = report_only and not for_human and mergeready.UNHANDLED_FIX in own
+    if for_human and report_only:
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
                 "default_if_unanswered": "MR 不合併", "confirmed": None, "mode": card["mode"]}
@@ -420,6 +425,7 @@ def hold_of(card, waiting, agent_status, stopped, answered):
     mark = waiting and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
     if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
+    if card.get("agent_fix"): return "等 agent 修"
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
     # 停住時間比回答新，是 agent 接手後又停了，答案不再是它在等的事
@@ -542,18 +548,25 @@ def sub_stage(d, status):
     if not os.path.exists(os.path.join(d, "tasks.md")): return "propose"
     return "apply" if re.search(r"^\s*- \[ \]", read(os.path.join(d, "tasks.md")), re.M) else "done"
 
-def sub_node(main_dir, ch, mode, mcp_card):
-    d = os.path.join(main_dir, "subs", ch["name"])
+def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
+    d = os.path.join(repo_paths[repo], "openspec", "changes", main_slug, "subs", ch["name"])
     status_path = os.path.join(d, "status.json")
     status = load_json(status_path, None)
     if status is not None and not isinstance(status, dict):   # 跟 JSON 壞掉同樣處理：記 errors、站點改由檔推，不讓一個檔毀掉整份
         errors.append({"source": status_path, "message": "status.json 要是 object：%r" % (status,)}); status = None
     gates_path = os.path.join(d, "gates.md")
     gates = gateowed.parse_gates(read(gates_path))
+    opened = {g["id"]: opened_at_of(g, gates_path, now_dt) for g in gates if g.get("status", "").strip() == "open"}
+    # 協調者記子 change gate 的鍵是 <repo>/<主卡>/<子 change>/gate/<id>，slug 照這個寫，收下時間與桌面通知才對得上
+    card = {"repo": repo, "slug": "%s/%s" % (main_slug, ch["name"]), "mr": None, "mode": mode, "mcp_card": mcp_card}
+    waiting = waiting_of(card, gates, None)
+    plan = plans.get(repo)
+    prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
-            "open_gates": [{"id": g["id"], "opened_at": opened_at_of(g, gates_path, now_dt)} for g in gates if g.get("status") == "open"],
-            "waiting": waiting_of({"mr": None, "mode": mode, "mcp_card": mcp_card}, gates, None)}
+            "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
+            "waiting": waiting,
+            "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))
@@ -563,9 +576,9 @@ def main_node(repo, pr, by_key):
         merged = pr.get("status") == "merged"
         vals = {"stage": "archive" if merged else None, "section": "已完成" if merged else None,
                 "dispatch": None, "agent_status": None, "open_gates": [], "waiting": None}
-    main_dir = os.path.join(repo_paths[repo], "openspec", "changes", pr["name"])
+    mode, mcp_card = gateowed.mode_of(dispatch, plans, repo, pr["name"]), mcp_card_of("%s/%s" % (repo, pr["name"]))
     return {"slug": pr["name"], "pr_status": pr.get("status"), **vals,
-            "subs": [sub_node(main_dir, ch, gateowed.mode_of(dispatch, plans, repo, pr["name"]), mcp_card_of("%s/%s" % (repo, pr["name"]))) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
+            "subs": [sub_node(repo, pr["name"], ch, mode, mcp_card, vals["dispatch"] is not None) for ch in wp_list(pr, "changes", "PR %s" % pr["name"])]}
 
 def counted_subs(repo, m, by_key):
     """算進子 change 數的 changes[]：PR 的殼有 subs/ 時全算；殼在但沒有 subs/ 是平放的 change，不算；
@@ -584,7 +597,7 @@ def session_of(repo, f, by_key):
     cur = next((m for m in mains if m["pr_status"] != "merged"), None)
     live = [m for m in mains if m["section"] != "已完成"]
     if not live: section = "已完成"
-    elif any(s["waiting"] for s in subs): section = "待處理"
+    elif any(s["needs_you"] for s in subs): section = "待處理"
     # 沒有卡、還沒合併的主 change：workplan 排了但還沒建卡，算待指派
     else: section = min((m["section"] or "待指派" for m in live), key=order.__getitem__)
     return {"repo": repo, "feature": f["name"], "section": section,
@@ -789,7 +802,8 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
 reported = {e["source"] for e in errors}
 errors.extend({"source": p, "message": m} for p, m in unreadable.items() if p not in reported)
-print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "coordinator_unreachable": coordinator_unreachable_since is not None, "coordinator_unreachable_since": coordinator_unreachable_since, "coordinator_session_up": coordinator_session_up, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
+print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "coordinator_unreachable": coordinator_unreachable_since is not None, "coordinator_unreachable_since": coordinator_unreachable_since, "coordinator_session_up": coordinator_session_up,
+                  "dispatch_paused": os.path.exists(os.path.join(state, "dispatch-paused")), "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
                   "progress": progress, "legacy": legacy, "worktrees_skipped": worktrees}, ensure_ascii=False))
 PY
 }

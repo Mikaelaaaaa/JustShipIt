@@ -973,7 +973,8 @@ function scopeHas(f,scopes,repo){
   return (s?s.workspace:null)===f.ws;
 }
 /* you：卡在不在等你由呼叫端判斷（看板用 waitsOnYou，含子 change 在等的主卡），跟等你數同一個判斷 */
-const facetOf=(c,you)=>({repo:c.repo,prio:c.priority?c.priority.level:'',kind:c.kind,agent:c.dispatch&&c.dispatch.agent||'none',you:!!you,pc:c.progress_class||null,text:(c.title+' '+c.slug).toLowerCase()});
+/* 有派工條目但沒記 agent 的卡跟 bot() 一樣當 claude，篩選與圖示才對得上 */
+const facetOf=(c,you)=>({repo:c.repo,prio:c.priority?c.priority.level:'',kind:c.kind,agent:c.dispatch?c.dispatch.agent||'claude':'none',you:!!you,pc:c.progress_class||null,text:(c.title+' '+c.slug).toLowerCase()});
 function matchF(f,x,scopes){
   if(!scopeHas(f,scopes,x.repo))return false;
   for(const k of FILTER_KEYS)if(f[k].length&&!f[k].includes(x[k]))return false;
@@ -1021,6 +1022,11 @@ function removeChip(f,k,v){
 }
 /* 側欄視圖只換 agent 條件；value 空字串是「全部」 */
 const agentView=(f,value)=>({...f,agent:value?[value]:[]});
+/* 不是卡的列也照 agent 篩選：待分類與技術債沒有派工算 none；沒對到卡的 agent 照 herdr 回報的種類，沒有種類的只在不篩 agent 時列 */
+function looseItems(f,d){
+  const pass=agent=>!f.agent.length||f.agent.includes(agent);
+  return {unfiled:pass('none')?d.unfiled||[]:[],debt:pass('none')?d.debt||{}:{},unmatched:(d.unmatched_agents||[]).filter(a=>pass(a.agent))};
+}
 /* 篩選 end */
 let F=emptyF();let panelOpen=false;
 const known=()=>({repos:Object.keys(data.repo_paths||{}),wss:data.scopes.map(s=>s.workspace||''),kinds:Object.keys(KIND),pcs:Object.keys(PROGRESS_LABEL)});
@@ -1094,17 +1100,17 @@ function syncTitle(ls){
   return '上次同步 '+(ls?(la==='剛剛'?la:la+'前')+' · 新建 '+ls.created+' · 更新 '+ls.updated+(ls.errors?' · 錯誤 '+ls.errors+'：'+ls.first_error:''):'還沒跑過')+' · GitLab · GitHub · shortcut';
 }
 function inboxBody(list){
-  const U=data.unfiled||[];
+  const {unfiled:U,debt}=looseItems(F,data);
   const groups=[['待分類','選一個 repo 才建殼',U.map(rowUnfiled)],...INBOX_GROUPS.map(g=>[g[0],g[1],list.filter(c=>inboxGroup(c)===g[0]).map(rowInbox)]),['其他','inbox.md 沒有認得的 source',list.filter(c=>inboxGroup(c)==='其他').map(rowInbox)]];
-  const dt=debtTotal(data.debt);
-  return groups.filter(g=>g[2].length).map(([n,sub,rows])=>foldHtml('收件匣|'+n,n,sub,rows.length,'',rows.join(''),collapsed)).join('')+(dt?foldHtml('收件匣|技術債','技術債','shortcut: 註解，不開卡',dt,'',debtRows(data.debt,ui.debtRepo),collapsed):'');
+  const dt=debtTotal(debt);
+  return groups.filter(g=>g[2].length).map(([n,sub,rows])=>foldHtml('收件匣|'+n,n,sub,rows.length,'',rows.join(''),collapsed)).join('')+(dt?foldHtml('收件匣|技術債','技術債','shortcut: 註解，不開卡',dt,'',debtRows(debt,ui.debtRepo),collapsed):'');
 }
 /* 子 change 等你 start */
 /* collect 只把 session 放進待處理，主 change 卡留在自己的欄；這裡把等人的子 change 列進待處理欄，回答在細節頁的 session 樹上 */
 function subWaiting(c,sessions){
   if(!c.session||c.section==='待處理')return [];
   const s=sessions.find(s=>s.repo+'/'+s.feature===c.session);const m=s&&s.mains.find(m=>m.slug===c.slug);
-  return m?m.subs.filter(x=>x.waiting).map(x=>x.slug):[];
+  return m?m.subs.filter(x=>x.needs_you).map(x=>x.slug):[];
 }
 function subWaitingHtml(cards,sessions){
   const rows=cards.map(c=>[c,subWaiting(c,sessions)]).filter(x=>x[1].length).map(([c,subs])=>`<a class="row" href="${cardHref(c)}">${esc(c.title||c.slug)} · ${esc(subs.join('、'))}</a>`);
@@ -1122,7 +1128,7 @@ function colExtra(name,cards){
 }
 /* 看板最底下的其他 pane：沒對到卡的 agent 只在範圍全部、沒篩進度時列；孤兒不屬於任何範圍，範圍篩選不影響 */
 function strayLists(){
-  const un=F.scope==='all'&&!F.pc?(data.unmatched_agents||[]).filter(a=>!a.orphan&&!a.coordinator):[];
+  const un=F.scope==='all'&&!F.pc?looseItems(F,data).unmatched.filter(a=>!a.orphan&&!a.coordinator):[];
   const orph=F.pc?[]:data.orphans||[];
   return [un,orph];
 }
@@ -1130,14 +1136,14 @@ function pageBoard(){
   const cards=fCards().map(c=>pendApply(c,key(c),live.pending));
   const cols=SECTIONS.map(s=>{
     const list=sortCards(cards.filter(c=>c.section===s.name));
-    const n=list.length+(s.name==='收件匣'?(data.unfiled||[]).length:0);
+    const n=list.length+(s.name==='收件匣'?looseItems(F,data).unfiled.length:0);
     const body=s.name==='收件匣'?inboxBody(list):!list.length?'':shouldGroup(s.name,list.length)?groupCards(list).map(g=>groupHtml(s.name,g,ROW[s.name],collapsed)).join(''):list.map(ROW[s.name]).join('');
     const extra=colExtra(s.name,cards);
     return `<section class="colm" style="--c:${s.c}" data-section="${esc(s.name)}" id="col-${esc(s.name)}"><header><h2>${esc(s.name)}</h2><span class="pill${s.name==='待處理'&&n?' solid':''}">${n}</span></header><div class="cards">${body||(extra?'':`<div class="empty">${chipItems(F,'board',LAB).length?'沒有符合篩選的卡':'沒有卡'}</div>`)}${extra}</div></section>`;
   }).join('');
   const dc=ui.drawer&&byKey(ui.drawer);
   const [un,orph]=strayLists();
-  return `${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
+  return `${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
 }
 /* 範圍選到單一 repo 時多一行長期授權（grants.toml） */
 function repoGrantsHtml(){
@@ -1330,7 +1336,9 @@ function pageArchived(){
 /* ---------- 紀錄 tab：opsx timeline，開紀錄頁才拉 ---------- */
 const LOG_FILTERS=[['all','全部'],['you','你回的'],['agent','替你做的決定'],['merge','指派與合併']];
 const MERGE_TAGS=['已指派','已停止','已合併'];
-const TAG_BADGE={'已合併':'ok','已允許':'ok','已決定':'ok','替你決定':'data','已指派':'accent','已停止':'line','同步':'line','驗證':'ok','其他':'line'};
+/* agent 沒問人就定下的：替你決定，與照建議採用的自動採用 */
+const AGENT_TAGS=['替你決定','自動採用'];
+const TAG_BADGE={'已合併':'ok','已允許':'ok','已決定':'ok','替你決定':'data','自動採用':'data','已指派':'accent','已停止':'line','同步':'line','驗證':'ok','其他':'line'};
 const LOG_PAGE=200;
 ui.logLimit=LOG_PAGE;
 function logMore(){ui.logLimit+=LOG_PAGE;}
@@ -1340,7 +1348,7 @@ let logQuery=null;
 function syncLogLimit(query){if(query!==logQuery){logQuery=query;ui.logLimit=LOG_PAGE;}}
 function evKeep(e){
   const f=F.ev;
-  return f==='all'||(f==='you'&&e.who==='你')||(f==='agent'&&e.tag==='替你決定')||(f==='merge'&&MERGE_TAGS.includes(e.tag));
+  return f==='all'||(f==='you'&&e.who==='你')||(f==='agent'&&AGENT_TAGS.includes(e.tag))||(f==='merge'&&MERGE_TAGS.includes(e.tag));
 }
 const dayOf=ts=>{if(!ts)return '時間不明';const d=new Date(ts);return isNaN(d)?'時間不明':d.toLocaleDateString('sv');};
 const hhmm=ts=>{if(!ts)return '';const d=new Date(ts);return isNaN(d)?'':d.toTimeString().slice(0,5);};
@@ -1380,7 +1388,7 @@ function bannerItems(events,cards,lastSeen){
     const k=e.repo+'/'+e.slug;
     if(e.source==='sync'){if(e.new>0)items.push({text:`同步 ${e.evidence}：${e.new} 張新卡`});continue;}
     if(e.who==='你')continue;
-    if(e.tag==='替你決定')items.push({key:k,text:`${e.slug}：${e.who} 替你決定「${e.text}」`});
+    if(e.tag==='替你決定'||e.tag==='自動採用')items.push({key:k,text:`${e.slug}：${e.who} ${e.tag}「${e.text}」`});
     else if(e.tag==='已合併'){merged.add(k);items.push({key:k,text:`${e.slug} 已合併`});}
     else if(e.tag==='已指派'&&e.who==='系統')items.push({key:k,text:`${e.slug} 自動派出：${e.text}`});
   }
@@ -1408,6 +1416,10 @@ function coordinatorUnreachableHtml(d){
   const s=String(d.coordinator_unreachable_since);
   const fix=d.coordinator_session_up?'它的 session 還開著。關掉它的 pane，再跑 opsx lead':'協調者 session 不在，跑 opsx lead';
   return d.coordinator_unreachable?`<div class="banner down" role="alert"><span class="t">協調者斷線</span>從 ${s.slice(0,10)} ${s.slice(11,16)} 起事件送不進協調者 session，待辦沒人處理。${fix}</div>`:'';
+}
+/* 暫停派卡跟協調者停了一樣不能關：<state>/dispatch-paused 在的期間待指派的卡都不會被派 */
+function dispatchPausedHtml(d){
+  return d.dispatch_paused?`<div class="banner stale" role="status"><span class="t">暫停派新卡</span>dispatch-paused 在：協調者不派新卡、不補收件匣；重派死掉的卡、gate 通知照常。刪掉狀態目錄的 dispatch-paused 就恢復</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';

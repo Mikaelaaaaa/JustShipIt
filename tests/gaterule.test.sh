@@ -305,6 +305,19 @@ assert_eq "$(decide '{"question": "下一步？", "recommended": "merge main-fix
 # 授權題問 merge main 是一般授權（正例）；代跑題含 merge main 仍交人（反例）
 assert_eq "$(decide '{"type": "等待授權", "action": "push", "question": "push 前要先 merge gitlab/main 嗎"}')" "('human', 'approval')" "授權題問 merge main 是一般授權"
 assert_eq "$(decide '{"needs": "run", "by": "coordinator", "recommended": "git merge origin/main"}')" "('human', 'run')" "代跑題含 merge main 仍交人"
+# 併 main 解衝突的題交協調者：合併字＋授權字也先剝掉把 main 併進分支的片段（Scenario Outline，正例＋反例）
+assert_eq "$(decide '{"question": "把 gitlab/main 合併進分支解衝突可以嗎", "recommended": "要"}')" "('coordinator', 'judge')" "併 main 授權：把 gitlab/main 合併進分支"
+assert_eq "$(decide '{"question": "git merge origin/main 有衝突，可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權邊界：git merge origin/main 有衝突，剝完仍是可以合併嗎"
+assert_eq "$(decide '{"question": "MR !12 可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權反例：MR !12 可以合併嗎"
+assert_eq "$(decide '{"question": "把 main 併進分支後，可以合併 MR 嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權邊界：剝掉同步片段後仍在問合併 MR"
+assert_eq "$(decide '{"question": "merge gitlab/main 之後 Ready to merge?", "recommended": "yes"}')" "('human', 'merge')" "併 main 授權邊界：剝完仍是 Ready to merge"
+# 只講衝突、沒有把 main 併進分支的片段：剩下的合併字＋授權字仍交人
+assert_eq "$(decide '{"question": "合併衝突解完，可以合併嗎", "recommended": "要"}')" "('human', 'merge')" "併 main 授權反例：只有合併衝突不算同步片段"
+# 併 main 解衝突的題剝掉「合併衝突」後只剩授權字，不是在問合併（design D7，R3.1）
+assert_eq "$(decide '{"question": "把 gitlab/main 合併進分支，有合併衝突，可以直接解嗎", "recommended": "解"}')" "('coordinator', 'judge')" "併 main 解衝突：剝完沒有合併字"
+assert_eq "$(decide '{"question": "git merge origin/main 後有 merge conflict，可以我來解嗎", "recommended": "解"}')" "('coordinator', 'judge')" "併 main 解 merge conflict：剝完沒有合併字"
+# 沒有授權字的同步題不受影響（反例）
+assert_eq "$(decide '{"question": "git merge origin/main 衝突在 a.py", "recommended": "要"}')" "('coordinator', 'judge')" "併 main 沒授權字：衝突在 a.py"
 # 要人動手只看建議與題目，沒建議時選項裡的字不算（Scenario Outline，正例＋反例）；結果不依 repo 而不同
 assert_eq "$(decide '{"question": "要不要寫 log", "options": ["加記錄", "不加"]}')" "('human', 'no-rec')" "選項含「錄」不算要人動手"
 assert_eq "$(decide '{"question": "選哪個", "options": ["照你說的", "B"]}')" "('human', 'no-rec')" "選項含「你」不算要人動手"

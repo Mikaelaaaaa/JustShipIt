@@ -666,7 +666,7 @@ def restore(card_dir: str, kept: dict) -> None:
 
 
 def drop(card_dir: str, reason: str, argv: list) -> int:
-    """在卡鎖內重查併入段、寫 outcome 與捨棄理由、歸檔，到 argv 結束才放鎖。回傳同 close_card。"""
+    """在卡鎖內重查併入段、寫 outcome 與捨棄理由、歸檔，到 argv 結束才放鎖；歸檔成功才從 workplan 拿掉。回傳同 close_card。"""
     inbox = os.path.join(card_dir, "inbox.md")
     with safefile.CardLock(card_dir):
         if os.path.exists(inbox):
@@ -676,7 +676,16 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
             ids = sorted(merged_ids(text))
             if ids:
                 raise ValueError("還有併入的項目（%s），先用 opsx split-out 拆出來再捨棄" % " ".join(ids))
-        return close_card(card_dir, "outcome: declined\n", "\n## 捨棄理由\n\n%s\n" % reason, argv)
+        rc = close_card(card_dir, "outcome: declined\n", "\n## 捨棄理由\n\n%s\n" % reason, argv)
+        if rc == 0:
+            # 卡已經歸檔收不回來；workplan 改不了要回非 0，留著的條目會讓依賴它的卡一直等，呼叫端得看得到
+            top, slug = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(card_dir)))), os.path.basename(os.path.abspath(card_dir))
+            try:
+                workplanwrite.drop_card(top, slug)
+            except (ValueError, OSError) as e:
+                print("drop: %s 已捨棄，但 workplan 沒拿掉它：%s" % (slug, e), file=sys.stderr)
+                return 4
+        return rc
 
 
 def close_card(card_dir: str, outcome: str, why: str, argv: list) -> int:

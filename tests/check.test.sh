@@ -27,6 +27,13 @@ mkdir -p "$R/openspec/changes/plain"; printf 'schema: opsx\n' > "$R/openspec/cha
 out="$(chk plain)" || fail "沒有 subs/ 回 0: $out"
 assert_rc 2 opsx check nope
 assert_rc 2 opsx check
+# --repo：在別的目錄帶 --repo（正例）檢查那個 repo 的卡；卡不在 --repo 指的 repo（反例）報沒有這張卡
+out="$(cd "$FX" && opsx check ok --repo "$R" 2>&1)" || fail "在 repo 外帶 --repo 檢查完整子殼要回 0: $out"
+out="$(cd "$FX" && opsx check --repo "$R" nofiles-later 2>&1)"; assert_eq $? 2 "--repo 放前面也認，沒這張卡退出 2: $out"
+out="$(cd "$FX" && opsx check zzz --repo "$R" 2>&1)"; assert_eq $? 2 "--repo 的 repo 沒有 zzz 要退出 2: $out"
+printf '%s' "$out" | grep -qF "沒有這張卡：$R/openspec/changes/zzz" || fail "要說 --repo 的 repo 沒有這張卡: $out"
+assert_rc 2 opsx check ok --repo
+assert_rc 2 opsx check ok nope
 
 # --- Scenario：缺 specs ---
 S="$(mk_main nospec)"; rm -r "$S/specs"
@@ -113,6 +120,20 @@ printf 'schema: opsx\ncreated: 2026-11-05\n' > "$R/openspec/changes/steps-none/.
 out="$(chk steps-none)" || fail "舊卡沒有 ## 步驟 要回 0: $out"
 printf 'schema: opsx\n' > "$R/openspec/changes/steps-none/.openspec.yaml"
 out="$(chk steps-none)" || fail "沒有 created: 的卡沒有 ## 步驟 要回 0: $out"
+
+# 另一個中文標題（反例）：macOS awk 的字串 == 走 locale 排序，「## 你」可能判成等於「## 步驟」；
+# 強制 UTF-8 locale 跑，## 你 段裡的步驟行不能補上 ## 步驟 段缺的那一步
+mk_explore steps-cjk 1 x
+{ printf '## 你\n\n- 1 讀卡：done\n\n'; cat "$R/openspec/changes/steps-cjk/explore.md"; } > "$FX/steps-cjk.md"
+mv "$FX/steps-cjk.md" "$R/openspec/changes/steps-cjk/explore.md"
+out="$(LC_ALL=en_US.UTF-8 chk steps-cjk)" && fail "## 你 段的步驟行不算，缺 1 讀卡要非零"
+printf '%s' "$out" | grep -q '步驟 1 讀卡: 缺紀錄' || fail "要指出缺 1 讀卡: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -c '^explore.md 步驟')" 1 "只缺 1 讀卡一行: $out"
+# 步驟段完整（正例）：同樣的 locale 下九行齊不印缺行；標題尾端空白照認
+mk_explore steps-cjk-ok
+{ printf '## 你\n\n- x\n\n'; sed 's/^## 步驟$/## 步驟 /' "$R/openspec/changes/steps-cjk-ok/explore.md"; } > "$FX/steps-cjk-ok.md"
+mv "$FX/steps-cjk-ok.md" "$R/openspec/changes/steps-cjk-ok/explore.md"
+out="$(LC_ALL=en_US.UTF-8 chk steps-cjk-ok)" || fail "九行齊全要回 0: $out"
 
 # --- 影響範圍寫 skip 時，對 diff 的檔案 grep 別處引用，印 Must-fix 候選（驗收：node-steps-gates/specs/node-step-gates/spec.md「skip 影響範圍對照 diff」） ---
 B="$(mk_repo blast)"; git -C "$B" branch -M main
@@ -611,4 +632,25 @@ printf '## Decisions\n\n- D1 用 A\n  - 理由：x\n' > "$O/design.md"
 printf '%s\n' '## g3' 'type: decision' 'status: answered' 'answer: 協調者代決，照建議：用 A' 'answered_at: 2026-12-09T10:00:00+08:00' > "$O/gates.md"
 out="$(cd "$B" && opsx check ob 2>&1)" || fail "舊卡不追溯: $out"
 ! grep -q 'check_basis' "$H/openspec-stop-gate.sh" || fail "Stop hook 不呼叫 check_basis"
+# 只數 design.md ## Decisions 段的 D：散文裡的 D（反例）不報第二個缺依據；Decisions 段的 D 缺依據（正例）照報
+PD="$(mk_basis prose 2026-12-09)"
+printf '## Context\n\n- D3 在 context 提到\n\n## Decisions\n\n- D3 用 A\n  - 依據：ponytail——x\n\n## Risks\n\n- D3 那條的風險\n' > "$PD/design.md"
+out="$(cd "$B" && opsx check prose 2>&1)" || fail "散文裡的 D 不算決定，D3 有依據要回 0: $out"
+MD="$(mk_basis missing 2026-12-09)"
+printf '## Decisions\n\n- D3 用 A\n  - 理由：x\n\n## Risks\n\n- D3 那條的風險\n  - 依據：ponytail——不是 D3 的依據\n' > "$MD/design.md"
+rc=0; out="$(cd "$B" && opsx check missing 2>&1)" || rc=$?
+assert_eq "$rc" 1 "Decisions 段的 D3 缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D3: 缺依據' "只報 Decisions 段的 D3 一行: $out"
+# 中文標題「## 決定」也是 Decisions 段（design D21）：底下的 D 缺依據照報（正例）；別的中文標題底下的 D 不算（反例）
+ZD="$(mk_basis zhdec 2026-12-09)"
+printf '## 背景\n\n- D4 背景提到\n  - 理由：x\n\n## 決定\n\n- D4 用 A\n  - 理由：x\n' > "$ZD/design.md"
+rc=0; out="$(cd "$B" && opsx check zhdec 2>&1)" || rc=$?
+assert_eq "$rc" 1 "## 決定 段的 D4 缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D4: 缺依據' "## 決定 段的 D4 照報一行: $out"
+# 沒有 Decisions／決定段（標題寫「決策」）時整份找 D（使用者 2026-12-23 1A）：D5 缺依據照報（正例），有依據的 D6 不報（反例）
+ND="$(mk_basis nodec 2026-12-09)"
+printf '## 背景\n\nx\n\n## 決策\n\n- D5 用 A\n  - 理由：x\n- D6 用 B\n  - 依據：ponytail——x\n' > "$ND/design.md"
+rc=0; out="$(cd "$B" && opsx check nodec 2>&1)" || rc=$?
+assert_eq "$rc" 1 "沒有決定段時 D5 缺依據要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D5: 缺依據' "沒有決定段時整份找 D，只報 D5: $out"
 echo ok

@@ -342,4 +342,67 @@ before="$(snap)"
 err="$(opsx drop "$H" --repo "$A" -- 不要了 2>&1 >/dev/null)" && fail "半形冒號的併入段要擋住捨棄"
 case "$err" in *全形*) ;; *) fail "stderr 要叫人改成全形冒號：$err" ;; esac
 assert_eq "$(snap)" "$before" "半形冒號：卡不動"; assert_dir "$CH/$H"
+
+# ========== 捨棄時從 workplan 拿掉，依賴它的 depends-on 一併改掉 ==========
+# 驗收：opsx-runtime-fixes specs/collect-chain-workplan/spec.md「捨棄 workplan 裡的卡（正例）」「不在 workplan 的卡（反例）」
+W="$(mk_opsx_repo w)"
+WX="$(opsx new --name wx --repo "$W" -- 要捨棄的)"; WQ="$(opsx new --name wq --repo "$W" -- 不在 workplan)"
+printf '%s\n' 'features:' '  - name: fw' '    prs:' '      - name: wx' '        branch: feat/wx/m' '        status: pending' '        changes:' '          - name: wx' '            status: pending' \
+  '      - name: wy  # 註解留著' '        branch: feat/wy/m' '        status: pending' '        depends-on: [wx, wz]' '        changes:' '          - name: wy' '            status: pending' \
+  '      - name: wz' '        branch: feat/wz/m' '        status: pending' '        depends-on:' '          - wx' '        changes:' '          - name: wz' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WX" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop workplan 裡的卡：$out"
+wp() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain
+fs = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml").get("features") or []
+print(" ".join("%s:%s" % (p["name"], ",".join(p.get("depends-on") or [])) for f in fs for p in f.get("prs") or []))' "$OPSX_ROOT/bin/lib" "$W"; }
+assert_eq "$(wp)" "wy:wz wz:" "workplan 沒有 wx，wy、wz 的 depends-on 沒有 wx"
+assert_grep '- name: wy  # 註解留著' "$W/openspec/workplan.yaml"
+# 捨棄的卡有還沒合的依賴（design D27）：依賴它的卡接手 wa（pending），已合的 wm 不接、已有的 wc 不重複
+WD="$(opsx new --name wd --repo "$W" -- 中間那張)"
+cp "$W/openspec/workplan.yaml" "$W/wp-keep.yaml"
+printf '%s\n' 'features:' '  - name: fd' '    prs:' '      - name: wa' '        branch: feat/wa/m' '        status: pending' '        changes:' '          - name: wa' '            status: pending' \
+  '      - name: wm' '        branch: feat/wm/m' '        status: merged' '        changes:' '          - name: wm' '            status: done' \
+  '      - name: wc' '        branch: feat/wc/m' '        status: pending' '        changes:' '          - name: wc' '            status: pending' \
+  '      - name: wd' '        branch: feat/wd/m' '        status: pending' '        depends-on: [wa, wm, wc]' '        changes:' '          - name: wd' '            status: pending' \
+  '      - name: wb' '        branch: feat/wb/m' '        status: pending' '        depends-on: [wd, wc]' '        changes:' '          - name: wb' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WD" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 有依賴的卡：$out"
+assert_eq "$(wp)" "wa: wm: wc: wb:wa,wc" "wb 不再等 wd，接手 wd 還沒合的 wa，不接已合的 wm，wc 不重複"
+# 依賴寫在被捨棄卡所屬的 feature 上（design D27）：依賴它的卡也要接手
+WE="$(opsx new --name we --repo "$W" -- feature 層有依賴)"
+printf '%s\n' 'features:' '  - name: ff' '    prs:' '      - name: wg' '        branch: feat/wg/m' '        status: pending' '        changes:' '          - name: wg' '            status: pending' \
+  '  - name: fe' '    depends-on: [wg]' '    prs:' '      - name: we' '        branch: feat/we/m' '        status: pending' '        changes:' '          - name: we' '            status: pending' \
+  '  - name: fh' '    prs:' '      - name: wh' '        branch: feat/wh/m' '        status: pending' '        depends-on: [we]' '        changes:' '          - name: wh' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WE" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop feature 層有依賴的卡：$out"
+assert_eq "$(wp)" "wg: wh:wg" "wh 不再等 we，接手 we 所屬 feature 還沒合的 wg"
+# 捨棄的是 PR 底下的子 change（design D27）：同 PR 依賴它的子 change 接手它還沒做完的兄弟依賴 wt，做完的 wu 不接
+WR="$(opsx new --name wr --repo "$W" -- 子 change 中間那個)"
+printf '%s\n' 'features:' '  - name: fk' '    prs:' '      - name: wk' '        branch: feat/wk/m' '        status: pending' '        changes:' \
+  '          - name: wt' '            status: pending' '          - name: wu' '            status: done' \
+  '          - name: wr' '            status: pending' '            depends-on: [wt, wu]' \
+  '          - name: ws' '            status: pending' '            depends-on: [wr]' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$WR" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 子 change：$out"
+wc_deps() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import chain
+fs = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml").get("features") or []
+print(" ".join("%s:%s" % (c["name"], ",".join(c.get("depends-on") or [])) for f in fs for p in f.get("prs") or [] for c in p.get("changes") or []))' "$OPSX_ROOT/bin/lib" "$W"; }
+assert_eq "$(wc_deps)" "wt: wu: ws:wt" "ws 不再等 wr，接手 wr 還沒做完的 wt，不接做完的 wu"
+# 別支 PR 依賴被捨棄的子 change（使用者 2026-12-23 R02→A）：改等子 change 所屬的 PR 合併，不是什麼都不等
+XB="$(opsx new --name xb --repo "$W" -- 別支 PR 依賴的子 change)"
+printf '%s\n' 'features:' '  - name: fx' '    prs:' '      - name: xp' '        branch: feat/xp/m' '        status: pending' '        changes:' \
+  '          - name: xa' '            status: pending' '          - name: xb' '            status: pending' \
+  '      - name: xq' '        branch: feat/xq/m' '        status: pending' '        depends-on: [xb]' '        changes:' '          - name: xq' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$XB" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 別支 PR 依賴的子 change：$out"
+assert_eq "$(wp)" "xp: xq:xp" "xq 不再等 xb，改等 xb 所屬的 PR xp 合併"
+mv "$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
+before="$(shasum "$W/openspec/workplan.yaml")"
+out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"
+assert_eq "$(shasum "$W/openspec/workplan.yaml")" "$before" "不在 workplan 的卡：workplan 不變"
+assert_no_file "$W/openspec/changes/$WQ"
+# workplan 拿不掉（design D22）：卡照樣捨棄，但指令回非 0、stderr 點名 workplan，協調者看得到
+WV="$(opsx new --name wv --repo "$W" -- workplan 壞了)"
+# workplan.yaml 是資料夾：讀它就 OSError（壞掉的 YAML 讀成空的，drop_card 只會回「不在 workplan」）
+rm -f "$W/openspec/workplan.yaml"; mkdir "$W/openspec/workplan.yaml"
+rc=0; out="$(opsx drop "$WV" --repo "$W" -- 不要了 2>&1)" || rc=$?
+[ "$rc" -ne 0 ] || fail "workplan 拿不掉要回非 0：$out"
+assert_no_file "$W/openspec/changes/$WV"
+case "$out" in *"已捨棄並歸檔，但 workplan 沒拿掉"*) ;; *) fail "要說已歸檔、workplan 沒拿掉：$out" ;; esac
+case "$out" in *"沒有捨棄"*) fail "卡已歸檔，不能報沒有捨棄：$out" ;; esac
 echo ok

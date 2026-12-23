@@ -379,4 +379,22 @@ has 'Before checking off a sub-shell task whose sub-change deleted, renamed or r
 # --- specs/apply-static-guards：產生的 .ts ---
 has 'a `.ts` file a generator owns by the signals of skeleton step 4' "$TA"
 has 'the extension alone never makes a `.ts` file generated' "$TA"
+
+# --- apply-review-fix-evidence（specs/skill-text-fixes「apply skill 寫了四條」Examples 每一列）---
+BACK="$FX/review-back"; section "When review sent tasks back" > "$BACK"; [ -s "$BACK" ] || fail "section missing: When review sent tasks back"
+has 'A fix that only adds a test, because the code already looked right, still has to show the test can fail: 暫時改壞被守的那行, run the test, put the first lines of its red output in the commit body, then restore the line.' "$BACK"
+has 'A red that a delegate reports counts only after you run it again yourself.' "$BACK"
+has 'do not rewrite its text: 原文劃掉 with `~~…~~`, add a new task under the same group for what is right, and record the reversal and its evidence with `opsx log <slug> <your agent name> 已決定 "<what changed and why>" "<evidence>"`.' "$BACK"
+grep -E '^\| 12 \|' "$SK" > "$FX/apply12"
+has 'Then list 改到的每個既有斷言或 fixture, each with the rule it guarded before this change, so a loosened rule is not reported as routine upkeep.' "$FX/apply12"
+has 'A subagent that stopped at a usage limit before it reported is the one exception: SendMessage 接著做 with that same subagent, and do not call `/opsx-workflow:apply` again or spawn another one, unless its worktree has been removed.' "$SUBS"
+# 反例：沒被用量上限停住的 subagent，後續仍交新的 subagent
+has 'A follow-up for a finished sub-change goes to a new subagent on that branch, not a resumed one.' "$SUBS"
+
+# --- data-migration-ring3-gate ①（specs/skill-text-fixes「pr skill 與 dev playbook 寫了」，design D15）---
+DEV="$OPSX_ROOT/skills/apply/references/playbooks/dev.md"
+assert_file "$DEV"
+has 'A migration with a RAISE guard check, or one that deletes or updates existing rows, needs dev／prod 唯讀計數 before the MR opens' "$DEV"
+has 'without both counts the MR does not open: write a `type: decision` gate with `needs: run`' "$DEV"
+has 'A migration that only adds a column or a table and touches no existing data needs no count.' "$DEV"
 echo ok

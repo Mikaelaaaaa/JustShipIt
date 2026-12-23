@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# opsx check <slug>：檢查 openspec/changes/<slug>/subs/ 底下每個子殼齊不齊（openspec CLI 只管主殼，子殼靠這支），
+# opsx check <slug> [--repo <path>]：不給 --repo 看目前目錄的 repo。檢查 openspec/changes/<slug>/subs/ 底下每個子殼齊不齊（openspec CLI 只管主殼，子殼靠這支），
 # explore.md 的 ## 步驟 九行齊不齊、有沒有 ## 會改的檔案，task 有沒有超過上限，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法。
 # 一個缺項一行「subs/<子>/<檔>: <缺什麼>」或「explore.md 步驟 <號> <名>: <缺什麼>」，有缺項退出 1。只用 bash 與 awk：Stop hook 直接 source 它，不能依賴 python。
 # 驗收：openspec/changes/split-plan/specs/subchange-propose/spec.md「opsx check 檢查子殼」；board-actions「agent 開的卡要帶事實欄位」。
 
 opsx_check() {
-  [ $# -eq 1 ] || die "check: 用法 opsx check <slug>"
-  local top; top="$(git_toplevel)"
-  [ -n "$top" ] || die "check: 不在 git repo 裡"
-  local dir="$top/openspec/changes/$1"
+  local top="" args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in --repo) [ $# -ge 2 ] || die "check: --repo 要接路徑"; top="$2"; shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  [ "${#args[@]}" -eq 1 ] || die "check: 用法 opsx check <slug> [--repo <path>]"
+  [ -n "$top" ] || top="$(git_toplevel)"
+  [ -n "$top" ] || die "check: 不在 git repo 裡，或給 --repo"
+  local slug="${args[0]}" dir="$top/openspec/changes/${args[0]}"
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
-  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$1"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
   [ -z "$cand" ] || printf '%s\n' "$cand"
   [ -z "$out$gherkin" ] && return 0
@@ -144,7 +148,9 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     [ -f "$f" ] && files+=("$f")
   done
   [ ${#files[@]} -gt 0 ] || return 0
-  awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" '
+  local hasdec=0
+  ! grep -qE '^## (Decisions|決定)[[:space:]]*$' "$1/design.md" 2>/dev/null || hasdec=1
+  awk -v names="${names#|}" -v since="$BASIS_SINCE" -v base="$1/" -v hasdec="$hasdec" '
     BEGIN { n = split(names, nm, "|") }
     # 看第一個「依據：」；原則檔名外面的反引號、粗體星號不算字。規格要接含 / 或 .md 的路徑，或「」括起的段名
     function named(s,   i) {
@@ -181,7 +187,8 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     # 協調者答的 gate 有兩種送法：opsx answer --by coordinator（decisions.tsv 誰欄是協調者、末欄是 gate id），
     # 或在 pane 打字送出（誰欄記成你，答案以「協調者判斷：」開頭）。兩種都認
     FNR == 1 { flushd(); flushg(); flushf(); file = substr(FILENAME, length(base) + 1); dir = file; sub(/[^\/]*$/, "", dir)
-               tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/); if (!tsv && !gates) dfile = file }
+               tsv = (file ~ /decisions\.tsv$/); gates = (file ~ /gates\.md$/); if (!tsv && !gates) dfile = file
+               design = (file == "design.md"); indec = !design || !hasdec }
     # 比對用正規式不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等（「你」== 「協調者」）
     tsv { nf = split($0, col, "\t"); if (col[2] ~ /^協調者$/) bycoord[dir, col[nf]] = 1
           # 協調者在 pane 回 AskUserQuestion 後 opsx log 記的列（lead 職責 2）：沒有 gate，以列號指名
@@ -194,7 +201,10 @@ check_basis() { # <卡目錄>：一個缺項一行「<檔> <D 或 gate id>: <缺
     gates && /^answer:/ { ans = $0; sub(/^answer:[ \t]*/, "", ans); next }
     gates && /^answered_at:/ { at = $0; sub(/^answered_at:[ \t]*/, "", at); next }
     gates { next }
-    /^(- |### )D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
+    # design.md 有 ## Decisions（中文寫 ## 決定）段時只有那段是決定，Context、Risks 裡提到 D 的散文行不算；
+    # 沒有這兩種標題時整份找 D，寫在別的標題底下的決定照樣查依據
+    design && hasdec && /^## / { flushd(); indec = ($0 ~ /^## (Decisions|決定)[ \t\r]*$/); next }
+    indec && /^(- |### )D[0-9]+/ { flushd(); seen = 1; match($0, /D[0-9]+/); d = substr($0, RSTART, RLENGTH); basis = 0; ok = 0; next }
     /^#+ / { flushd(); next }
     # 「- D」的依據行縮排在它底下；「### D」標題底下的依據行從行首寫
     d != "" && /^[ \t]*- 依據[：:]/ { basis = 1; if (named($0)) ok = 1 }
@@ -255,7 +265,8 @@ check_explore() { # <卡目錄>：explore.md 不存在什麼都不印；存在�
   ' "$1/explore.md"
   awk '
     BEGIN { n = split("讀卡|how|影響範圍|why|prototype|查資料|對照 code|待決|unslop", names, "|") }
-    /^## / { on = ($0 == "## 步驟"); next }
+    # 用正規式不用 ==：macOS awk 的 == 走 locale 排序，「## 你」會被判成等於「## 步驟」
+    /^## / { on = ($0 ~ /^## 步驟[ \t\r]*$/); next }
     on && /^- [0-9] / {
       num = substr($0, 3, 1); prefix = "- " num " " names[num]
       if (index($0, prefix) != 1) next

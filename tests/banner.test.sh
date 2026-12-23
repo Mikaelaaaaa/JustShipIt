@@ -25,7 +25,10 @@ const check = (name, events, cards, want) =>
 
 check('替你做的決定進 banner', [ev('claude', '替你決定', '選 B')], [],
   [{key: 'r/x', text: 'x：claude 替你決定「選 B」'}]);
-check('你自己的動作不進 banner', [ev('你', '已指派', 'claude'), ev('你', '已允許', 'push')], [], []);
+check('自動採用的決定也進 banner（design D28）', [ev('claude', '自動採用', '選 A')], [],
+  [{key: 'r/x', text: 'x：claude 自動採用「選 A」'}]);
+check('一般的已決定不進 banner', [ev('claude', '已決定', '照做')], [], []);
+check('你自己的動作不進 banner',[ev('你', '已指派', 'claude'), ev('你', '已允許', 'push')], [], []);
 check('你自己的合併與決定不進 banner', [ev('你', '已合併', 'abc'), ev('你', '替你決定', '選 B')], [], []);
 check('空同步不進 banner', [{ts: T, source: 'sync', new: 0, evidence: 'debt'}], [], []);
 check('有新卡的同步進 banner', [{ts: T, source: 'sync', new: 2, evidence: 'debt'}], [],
@@ -65,7 +68,15 @@ assert.ok(stale45.includes('超過 45 分鐘'), `banner 顯示 collect 給的分
 assert.ok(!stale45.includes('30'), `banner 不寫死 30：${stale45}`);
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: false}), '', '沒停不出 banner');
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒有 coordinator_stale 值不出 banner');
-assert.ok(html.includes('${coordinatorStaleHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
+assert.ok(html.includes('${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
+// dispatch-paused 在時（使用者 2026-12-23 題 9A）：collect 標 dispatch_paused，看板顯示「暫停派新卡」，沒有關閉鈕
+const dispatchPausedHtml = new Function(html.slice(s, e) + ';return dispatchPausedHtml;')();
+const dp = dispatchPausedHtml({dispatch_paused: true});
+assert.ok(dp.includes('暫停派新卡'), `dispatch_paused 時要有 banner：${dp}`);
+assert.ok(!dp.includes('banner-close'), `暫停派新卡的 banner 不能關：${dp}`);
+assert.strictEqual(dispatchPausedHtml({dispatch_paused: false}), '', '沒暫停不出 banner');
+assert.strictEqual(dispatchPausedHtml({}), '', '沒有 dispatch_paused 值不出 banner');
+assert.ok(html.includes('${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}'), '首頁要放暫停派新卡的 banner');
 
 // 協調者斷線（coordinator-reachability「看板顯示協調者斷線」）：collect 標 coordinator_unreachable 才出紅 banner，寫開始時間
 const coordinatorUnreachableHtml = new Function(html.slice(s, e) + ';return coordinatorUnreachableHtml;')();

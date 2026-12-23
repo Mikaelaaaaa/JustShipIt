@@ -223,6 +223,8 @@ git -C "$R" worktree add -q -b 'fix/m/u' "$FX/wt-main"
 printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/s.test.sh\n' > "$R/openspec/changes/m/subs/s/tasks.md"
 out="$(cg "git -C $FX/wt-sub commit -m x")"; assert_eq "$(decision "$out")" deny "commit: 子殼 branch、測試沒有紀錄要擋: $(reason "$out")"
 reason "$out" | grep -qF 'tests/s.test.sh' || fail "commit: 子殼 deny 要列出沒紀錄的測試檔: $(reason "$out")"
+# 紀錄裡的檔要存在才寫得進去
+mkdir -p "$FX/wt-sub/tests"; printf 'exit 0\n' > "$FX/wt-sub/tests/s.test.sh"
 printf 'PASS s (1s)\npass=1 fail=0\n' | opsx test-record add --source answer --card m--s --repo "$FX/wt-sub" --cmd 'bash tests/run.sh s' >/dev/null || fail "commit: 子殼紀錄寫不進去"
 out="$(cg "git -C $FX/wt-sub commit -m x")"; assert_eq "$(decision "$out")" allow "commit: 子殼 branch、tasks.md 全未勾但測試綠要放行: $(reason "$out")"
 rm "$R/openspec/changes/m/subs/s/tasks.md"
@@ -249,6 +251,7 @@ printf '## 1. x\n\n- [ ] 1.1 s1\n' > "$C/tasks.md"
 git -C "$R" checkout -q -b feat/eval-core--s1/mikaela
 out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" deny "commit: 子殼全未勾、測試沒有紀錄要擋"
 reason "$out" | grep -qF 'tests/s1.test.sh' || fail "commit: 子殼 deny 要列出沒紀錄的測試檔: $(reason "$out")"
+mkdir -p "$R/tests"; printf 'exit 0\n' > "$R/tests/s1.test.sh"
 printf 'PASS s1 (1s)\npass=1 fail=0\n' | opsx test-record add --source answer --card eval-core--s1 --repo "$R" --cmd 'bash tests/run.sh s1' >/dev/null || fail "commit: 子殼紀錄寫不進去"
 out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: 子殼全未勾、測試綠放行: $(reason "$out")"
 printf '## 1. x\n\n- [x] 1.1 s1\n' > "$C/tasks.md"; rm "$C/subs/s1/tasks.md"
@@ -257,6 +260,7 @@ reason "$out" | grep -q 'subs/s1' || fail "commit: 子殼的 deny 要寫子殼�
 printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/subs/s1/tasks.md"; printf '## 1. x\n\n- [ ] 1.1 s1\n' > "$C/tasks.md"
 out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: 子殼有勾放行（主殼全未勾）"
 printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [ ] 1.2 b\n' > "$C/tasks.md"; rm -rf "$C/subs"
+rm -f "$R/tests/s1.test.sh"
 git -C "$R" checkout -q feat/eval-core/mikaela
 
 # ---------- grant gate ----------
@@ -1072,6 +1076,16 @@ out="$(sd 'cd /private/tmp/claude-502/x && git commit -m "Generated with Claude"
 out="$(sd 'git commit -m x --trailer "Co-authored-by: Claude"')"; assert_eq "$(decision "$out")" deny "guard: --trailer"
 out="$(sd 'git commit -m x --author="Claude <a@b.c>"')"; assert_eq "$(decision "$out")" deny "guard: --author"
 out="$(sd 'GIT_AUTHOR_NAME=Claude git commit -m x')"; assert_eq "$(decision "$out")" deny "guard: GIT_AUTHOR_NAME"
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「-c 設成 Claude」「-c 設成真人」
+for c in 'git -c user.name=Claude commit -m x' 'git -c user.email=noreply@anthropic.com commit -m x' 'git -c user.name="Claude Bot" commit -m x' \
+  'git -c User.Name=claude commit -m x' "git -C $R -c user.name=Claude commit -m x" 'git -c author.name=Claude commit -m x' \
+  'git -c committer.email=x@anthropic.com commit -m x'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "guard: -c 的作者是 Claude 要擋（${c}）"
+  reason "$out" | grep -qF 'AI attribution' || fail "guard: 理由要是署名（${c}）: $(reason "$out")"
+done
+for c in 'git -c user.name="Mikaela Lin" commit -m x' 'git -c user.email=mika@example.com commit -m x' 'git -c core.quotepath=off commit -m "fix: claude-x path"'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "guard: -c 的作者是真人要放行（${c}）: $(reason "$out")"
+done
 out="$(sd 'git commit --mes "Co-Authored-By: Claude"')"; assert_eq "$(decision "$out")" deny "guard: 長旗標縮寫"
 out="$(sd 'git commit --author ";" -m "Co-Authored-By: Claude"')"; assert_eq "$(decision "$out")" deny "guard: 引號內的分隔字元"
 out="$(sd 'bash -c "git add a && git commit -m '"'"'Co-Authored-By: Claude'"'"'"')"; assert_eq "$(decision "$out")" deny "guard: bash -c"

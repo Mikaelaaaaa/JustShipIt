@@ -161,15 +161,20 @@ def parse_counts(parts: list, words: dict, ignored: set) -> dict | None:
 
 
 def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
+    # 真總結行永遠印在所有測試輸出之後：取最後一行讀得出數字的 Tests，測試自己印的假 Tests 行蓋不掉它
     totals = None
     for line in output.splitlines():
         m = VITEST_TESTS.match(line)
-        if m is not None:
-            body = VITEST_TOTAL_SUFFIX.sub("", m.group(1))
-            totals = zero() if body == "no tests" else parse_counts(body.split("|"), VITEST_WORDS, set())
+        if m is None:
+            continue
+        body = VITEST_TOTAL_SUFFIX.sub("", m.group(1))
+        c = zero() if body == "no tests" else parse_counts(body.split("|"), VITEST_WORDS, set())
+        if c is not None:
+            totals = c
     if totals is None:
         return None
     files = {}
+    listing = []
     for line in output.splitlines():
         m = VITEST_FILE.match(line)
         if m is None:
@@ -178,8 +183,23 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         if c is None:
             return None
         c["passed"] = int(m.group(2)) - c["skipped"] - c["failed"]
-        add_counts(files, rel(m.group(1), cwd, wt), c)
+        add_counts(files, vitest_key(m.group(1), cwd, wt, listing), c)
     return files, totals, 0, 0
+
+
+def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
+    # vitest 印的路徑相對 project 的 root（root: apps/web 印 components/x.test.tsx）：
+    # 相對 cwd 找不到時，換成 cwd 底下結尾相同的唯一一個檔；零個或兩個以上照原樣，交給存在性檢查擋
+    k = rel(printed, cwd, wt)
+    if os.path.isfile(os.path.join(wt, k)):
+        return k
+    if not listing:
+        out = git(wt, "ls-files", "-z", "--cached", "--others", "--exclude-standard").decode("utf-8", "replace")
+        listing.append([p for p in out.split("\0") if p])
+    suffix = "/" + os.path.normpath(printed)
+    base = rel(".", cwd, wt)
+    hits = [p for p in listing[0] if p.endswith(suffix) and under(p, base)]
+    return hits[0] if len(hits) == 1 else k
 
 
 def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
@@ -253,6 +273,56 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
 
 
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
+
+
+def under(key: str, root: str) -> bool:
+    r = os.path.relpath(key, root)
+    return r != ".." and not r.startswith("../")
+
+
+# 每種格式一個：給指令參數，回「紀錄裡這個檔存在、且在這次指令的範圍內」的判斷。
+# 範圍猜不準時一律往放寬的方向猜，合法的跑法不能被擋。
+PYTEST_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
+                     "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config",
+                     "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--tb", "-n", "--durations"}
+
+
+def pytest_in_scope(args: list, cwd: str, wt: str):
+    # 設定檔（-c pyproject.toml）也是存在的路徑，只認 .py 檔與資料夾；
+    # 帶值選項（--ignore tests/slow、-m e2e）後面那個剛好是資料夾也不算，不然範圍會縮成那個資料夾
+    roots = [rel(a, cwd, wt) for prev, a in zip([""] + args, args)
+             if prev not in PYTEST_VALUE_OPTS
+             and (os.path.isdir(os.path.join(cwd, a)) or (a.endswith(".py") and os.path.isfile(os.path.join(cwd, a))))]
+    roots = roots or [rel(".", cwd, wt)]
+    return lambda k: os.path.isfile(os.path.join(wt, k)) and any(under(k, r) for r in roots)
+
+
+def vitest_in_scope(args: list, cwd: str, wt: str):
+    # 緊跟在不帶 = 的選項後面的可能是選項的值（--config vitest.config.ts），不當篩選字
+    filters = [vitest_filter(a, cwd, wt) for prev, a in zip([""] + args, args)
+               if not a.startswith("-") and ("." in a or "/" in a) and not (prev.startswith("-") and "=" not in prev)]
+    base = rel(".", cwd, wt)
+    return lambda k: (os.path.isfile(os.path.join(wt, k)) and under(k, base)
+                      and (not filters or any(f in k.lower() for f in filters)))
+
+
+def vitest_filter(a: str, cwd: str, wt: str) -> str:
+    # vitest 認得 a.test.ts:12、./a.test.ts、絕對路徑，比對不分大小寫：換成跟紀錄的鍵同一種寫法
+    a = re.sub(r":\d+$", "", a)
+    # .integration.test 這種點開頭的是子字串，不是路徑
+    if a.startswith(("./", "../")) or os.path.isabs(a):
+        a = rel(a, cwd, wt)
+    return a.lower()
+
+
+def runsh_in_scope(args: list, cwd: str, wt: str):
+    # run.sh 跑的是 cwd 的 tests/*.test.sh 與 herdr-board/tests/test_*.py，篩選字比對含副檔名的檔名
+    f = args[0] if args else ""
+    return lambda k: any(f in os.path.basename(p) and os.path.isfile(p)
+                         for p in (os.path.join(cwd, "tests", k + ".test.sh"), os.path.join(cwd, RUNSH_PY_DIR, k + ".py")))
+
+
+IN_SCOPE = {"vitest": vitest_in_scope, "runsh": runsh_in_scope, "pytest": pytest_in_scope}
 
 
 def git(cwd: str, *args: str, env: dict | None = None) -> bytes:
@@ -356,8 +426,12 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         # 人貼回的輸出沒有指令：照總結行認格式，先認到的算；不知道是不是 pytest，:: 不能當成挑案例跑
         picked = False
         wt = worktree_top(cwd)
-        parsed = next((p for p in (PARSERS[k](output, [], cwd, wt) for k in ("vitest", "runsh", "pytest")) if p is not None), None)
-        if parsed is None:
+        for fmt in ("vitest", "runsh", "pytest"):
+            parsed = PARSERS[fmt](output, [], cwd, wt)
+            if parsed is not None:
+                kind = (fmt, [])
+                break
+        else:
             print("opsx test-record: 貼回的答案裡沒有認得的測試輸出，不寫紀錄", file=sys.stderr)
             return NOT_RECOGNISED
     else:
@@ -390,6 +464,14 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             return NOT_RECOGNISED
         if summed != totals:
             outcome = "failed"
+    # 真行不在或被切斷時，假檔行補上的數字對照擋不住，要看檔本身；失敗的執行列到的檔一律判紅，假檔讓不出綠，照寫
+    if outcome != "failed":
+        in_scope = IN_SCOPE[kind[0]](kind[1], cwd, wt)
+        bad = [f for f in files if not in_scope(f)]
+        if bad:
+            print("opsx test-record: 紀錄裡的檔 %s 不存在或不在這次指令的範圍內（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
+                  % ("、".join(bad), cmd), file=sys.stderr)
+            return NOT_RECOGNISED
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
     for c in files.values():
         c["skipped"] += unattributed

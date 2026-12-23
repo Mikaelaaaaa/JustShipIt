@@ -111,6 +111,20 @@ for t in Write Edit; do
   out="$(wr "$t" "$SR/secrets/a.yaml")"; assert_eq "$(decision "$out")" deny "${t}：symlink 的 secrets 要當第三級擋: $(reason "$out")"
 done
 out="$(gg "printf x > $SR/secrets/a.yaml")"; assert_eq "$(decision "$out")" deny "Bash：symlink 的 secrets 要當第三級擋: $(reason "$out")"
+# 反過來：名字不含 secrets 的 symlink 指到 secrets/，照真實路徑比，一樣是第三級
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/grant-gate-hosts/spec.md「經 symlink 刪 secrets」「經 symlink 寫 secrets」「一般檔案」
+ln -s secrets "$R/s"; ln -s secrets/prod.yaml "$R/p.yaml"; mkdir -p "$R/build"
+for t in Write Edit; do
+  for f in "$R/s/prod.yaml" "$R/s/new/x.yaml" "$R/p.yaml"; do
+    out="$(wr "$t" "$f")"; assert_eq "$(decision "$out")" deny "${t}：經 symlink 寫 secrets（${f}）要當第三級擋: $(reason "$out")"
+    reason "$out" | grep -qF '改 CI / secrets' || fail "${t} ${f} 要說是第三級改 CI / secrets: $(reason "$out")"
+  done
+done
+out="$(gg 'printf x > s/prod.yaml')"; assert_eq "$(decision "$out")" deny "Bash：經 symlink 寫 secrets 要當第三級擋: $(reason "$out")"
+export OPSX_CARD=eval-core
+out="$(gg 'rm s/prod.yaml')"; [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] || fail "經 symlink 刪 secrets 不能明說放行"
+out="$(gg 'rm build/out.txt')"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" allow "一般檔案的 rm 照舊放行: $(reason "$out")"
+unset OPSX_CARD
 
 # 驗收：openspec/changes/guard-escape-fixes/specs/grant-gate-segments/spec.md
 # 重導向不算參數、跳脫要還原；macOS 的 cp、mv、tee 在第一個檔名之後不認選項，以 - 開頭的字也是檔名

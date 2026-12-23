@@ -19,6 +19,12 @@ try: d=json.load(open(p))
 except FileNotFoundError: d={}
 d[sys.argv[2]]=json.loads(sys.argv[3]);json.dump(d,open(p,"w"))' "$J" "$1" "$2"
 }
+# <relaunch 的輸出>：等它在背景起的 drive 結束。drive 結束前還會寫 dispatch.json，不等它，那次寫入會蓋掉下一步 put_entry 放的條目
+wait_drive() {
+  local dp="${1##*drive 跑起來了（pid }" n=0; dp="${dp%%）*}"
+  case "$dp" in ''|*[!0-9]*) fail "relaunch 的訊息裡讀不到 drive pid：$1" ;; esac
+  while kill -0 "$dp" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || fail "drive pid $dp 30 秒內沒結束"; sleep 0.1; done
+}
 no_keys_sent() { # <訊息>：herdr 沒收到任何送鍵或啟動
   ! grep -qE '^(pane send-keys|pane send-text|agent start|agent prompt)' "$OPSX_FAKE_LOG" || fail "$1：$(cat "$OPSX_FAKE_LOG")"
 }
@@ -93,6 +99,7 @@ mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
 printf '[ "$4" = esc ] && cp "%s" "%s"\nexit 0\n' "$J" "$FX/at-esc.json" > "$FX/on-keys.sh"
 export OPSX_TEST_ON_SEND_KEYS="$FX/on-keys.sh"
 out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "relaunch rc: $out"
+wait_drive "$out"
 START="agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID --model claude-sonnet-5-5 --permission-mode dontAsk --settings $OPSX_STATE_DIR/settings/Acmecorp-CS-retry-backoff-autopilot.json --add-dir $R/openspec --add-dir $OPSX_STATE_DIR"
 assert_eq "$(grep -vE '^(pane read)' "$OPSX_FAKE_LOG")" "agent list
 pane send-keys w1:pE esc
@@ -122,6 +129,7 @@ acct_row() {
   else printf '{"oauthAccount":{"accountUuid":"%s"}}' "$2" > "$CLAUDE_CONFIG_DIR/.claude.json"; fi
   mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
   out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "帳號 $1/$2 relaunch rc: $out"
+  wait_drive "$out"
   if [ "$3" = yes ]; then assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG"
   else
     assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --model " "$OPSX_FAKE_LOG"
@@ -140,12 +148,14 @@ acct_row acct-a none no "判斷不出帳號.*開新 session" none
 acct_row none acct-a no "判斷不出帳號.*開新 session" acct-a
 mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
 out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "第二次 relaunch rc: $out"
+wait_drive "$out"
 assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --resume $SID " "$OPSX_FAKE_LOG"
 # 開新 session 那條路的 resume 是空陣列：macOS 內建 bash 3.2 配 set -u 也不能中止
 if [ -x /bin/bash ]; then
   put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed 's/,"account":"acct-a"//')"
   mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"; : > "$OPSX_FAKE_LOG"
   out="$(/bin/bash "$OPSX_ROOT/bin/opsx" relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "/bin/bash 開新 session rc: $out"
+  wait_drive "$out"
   assert_grep "^agent start retry-backoff --kind claude --pane w1:pE -- --model " "$OPSX_FAKE_LOG"
 fi
 printf '{"oauthAccount":{"accountUuid":"acct-a"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
@@ -218,7 +228,8 @@ mk_agents "$OPSX_TEST_HERDR_AGENTS" w1:pE idle "$SID"
 # --- drive 先停、後起：條目的 drive_pid 是活著的行程 ---
 # 行程不掛在測試 shell 底下，被 kill 後才不會留成 zombie（zombie 對 kill -0 還是成功）
 # fd 全部導走：不然它握著 run.sh 收輸出的 pipe，測試失敗時要等它睡完
-( sleep 300 < /dev/null > /dev/null 2>&1 & echo $! > "$FX/old-drive.pid" )
+# 它記下收到哪個訊號：relaunch 要送 USR1（drive 當成 relaunch 停），不送 TERM（drive 當成人手動停，協調者就不補 drive）
+( bash -c 'trap "echo USR1 > \"$1\"; exit 0" USR1; trap "echo TERM > \"$1\"; exit 0" TERM; while :; do sleep 1 & wait $!; done' _ "$FX/old-drive.sig" < /dev/null > /dev/null 2>&1 & echo $! > "$FX/old-drive.pid" )
 OLD="$(cat "$FX/old-drive.pid")"
 trap 'kill "$OLD" 2>/dev/null; rm -rf "$FX"' EXIT
 kill -0 "$OLD" || fail "fixture 的 drive 行程沒起來"
@@ -237,6 +248,7 @@ export OPSX_TEST_ON_SEND_KEYS="$FX/on-keys.sh"; : > "$OPSX_FAKE_LOG"
 out="$(opsx relaunch retry-backoff 2>&1)"; assert_eq "$?" 0 "relaunch with drive: $out"
 unset OPSX_TEST_ON_SEND_KEYS
 assert_eq "$(cat "$FX/drive-at-esc")" dead "送 esc 之前 drive 要已經被 kill"
+assert_eq "$(cat "$FX/old-drive.sig" 2>/dev/null)" USR1 "relaunch 停 drive 要送 USR1，不記人手動停"
 n=0; until grep -q '跑滿 0 輪' "$DL" 2>/dev/null; do n=$((n+1)); [ $n -lt 50 ] || fail "relaunch 成功後要在背景起 drive：$(cat "$DL" 2>&1)"; sleep 0.1; done
 python3 -I -c 'import json,sys;e=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert e["drive_pid"]!=int(sys.argv[2]),e' "$J" "$OLD" || fail "被 kill 的 drive pid 不能留在條目上"
 # pid 被別的行程重用：command 不是這張卡的 drive 就不 kill（spec 的 Scenario Outline 四列），relaunch 照樣接回 session 並起 drive
@@ -252,10 +264,7 @@ for row in "bash /x/bin/opsx drive retry-backoff --repo $R|dead" "bash /x/bin/op
   assert_eq "$got" "$want" "command「${row%|*}」"
   [ "$want" = dead ] || case "$out" in *"$ROWPID"*) ;; *) fail "不 kill 時訊息要含 pid $ROWPID: $out" ;; esac
   assert_grep '^agent start retry-backoff ' "$OPSX_FAKE_LOG"
-  # 這列起的 drive 寫完 dispatch.json 才結束；不等它，它最後那次寫入會蓋掉下一列 put_entry 放的 drive_pid
-  dp="${out##*drive 跑起來了（pid }"; dp="${dp%%）*}"
-  case "$dp" in ''|*[!0-9]*) fail "relaunch 的訊息裡讀不到 drive pid：$out" ;; esac
-  n=0; while kill -0 "$dp" 2>/dev/null; do n=$((n+1)); [ $n -lt 300 ] || fail "drive pid $dp 30 秒內沒結束"; sleep 0.1; done
+  wait_drive "$out"
 done
 export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive retry-backoff --repo $R"
 # interactive 單卡：不起 drive

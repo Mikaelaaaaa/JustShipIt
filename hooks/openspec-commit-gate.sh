@@ -13,7 +13,9 @@ sk="$(cmd_skeleton "$cmd")" || deny "opsx commit 閘門：perl 執行失敗，�
 git_word='(^|[^[:alnum:]_./-])(\\|[^[:space:];&|()`$]*/)?git'
 tok='(\\.|[^[:space:]\\])+'
 valued='-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--exec-path|--attr-source'
-opt="(${valued})[[:space:]]+${tok}|--[a-z][a-z-]*(=${tok})?|-[A-Za-z]"
+# git 與子命令之間也可以夾重導向（git >/dev/null commit）；骨架已在重導向兩邊補空白，fd 數字與 >& 的目標緊貼運算子
+redir="([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(&>>?|>>|>\||>&|<<<|<&|<>|>|<)[[:space:]]*${tok}"
+opt="(${valued})[[:space:]]+${tok}|--[a-z][a-z-]*(=${tok})?|-[A-Za-z]|${redir}"
 commit_re="${git_word}(([[:space:]]+(${opt}))*)[[:space:]]+commit([[:space:];&|)]|\$)"
 # git 設定的鍵不分大小寫；include.path 與 includeIf.<條件>.path 讀進另一份設定檔，檔裡可以有別名，一樣當別名寫入
 alias_key='([Aa][Ll][Ii][Aa][Ss]\.|[Ii][Nn][Cc][Ll][Uu][Dd][Ee]([Ii][Ff]\.[^[:space:];&|]*)?\.[Pp][Aa][Tt][Hh])'
@@ -31,10 +33,11 @@ readonly_re='(^|[[:space:]])--(get|get-all|get-regexp|unset|unset-all|list)([[:s
 # 賦值只在命令位置算：export 這類設定指令不用管後面有沒有 git，前綴賦值與 env 要在同一個指令裡接著 git
 cfg_name='GIT_CONFIG_(COUNT|PARAMETERS|GLOBAL|SYSTEM|KEY_[0-9]+|VALUE_[0-9]+)'
 cfg_re="${cfg_name}\+?="
-# export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔或行尾
-cfg_arg_re="${cfg_name}([=+[:space:];&|)]|\$)"
+# export 這類指令的參數可以只寫名字：名字後面接 =、+=、空白、指令分隔、重導向或行尾
+cfg_arg_re="${cfg_name}([=+[:space:];&|)<>]|\$)"
 nv_re='[A-Za-z_][A-Za-z0-9_]*\+?=[^[:space:];&|]*[[:space:]]+'
-pre_re="(^|[;&|({]|"$'\n'")[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|${cmd_pre})*"
+# 前綴賦值之後仍是命令位置：x=1 export GIT_CONFIG_COUNT 照樣匯出
+pre_re="(^|[;&|({]|"$'\n'")[[:space:]]*((then|do|else|elif|if|while|until|time|!)[[:space:]]+|${cmd_pre}|${nv_re})*"
 env_alias_re="(${git_word}([[:space:]]+[^;&|]*)?[[:space:]]--config-env([[:space:]=]|\$))"
 env_alias_re+="|(${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*(${nv_re})*${cfg_re})"
 # env 的選項可以帶值（env -u HOME），env 與賦值之間不逐個解析
@@ -48,8 +51,32 @@ fi
 [[ "$sk" =~ $env_alias_re ]] && is_alias=1
 # 裸名匯出（export GIT_CONFIG_COUNT）要整條指令有 git 才算，跟 hooks/_git-re.sh 的 GIT_INJECT_EXPORT 一致
 bare_export_re="${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[:space:];&|]+[[:space:]]+)*${cfg_arg_re}"
-[[ "$sk" =~ $bare_export_re && "$sk" =~ ${git_word}([[:space:];\&|\)]|\$) ]] && is_alias=1
-m0=''; opts=''
+# git 字後面接空白、指令分隔、重導向、反引號或行尾才是 git 指令（/tmp/gitcfg、git-lfs 不算）
+git_cmd_re="${git_word}([[:space:];&|)<>\`]|\$)"
+[[ "$sk" =~ $bare_export_re && "$sk" =~ $git_cmd_re ]] && is_alias=1
+alias_is_commit() { # <子命令>：git 設定裡這個名字的別名展開是 commit；別名可以接到另一個別名，最多追 5 層
+  local name="$1" v _k w i
+  for _k in 1 2 3 4 5; do
+    v="$(git -C "$(hook_cwd)" config --get "alias.${name}" 2>/dev/null)" || return 1
+    if [ "${v:0:1}" = '!' ]; then
+      [[ "$v" =~ (^|[^[:alnum:]_-])commit([^[:alnum:]_-]|$) ]]; return
+    fi
+    # 值可以先寫全域選項（-C 目錄 commit）：跳過選項與吃值選項的值，第一個不是選項的字才是子命令
+    read -r -a w <<< "$v"
+    name=''; i=0
+    while [ "$i" -lt "${#w[@]}" ]; do
+      case "${w[$i]}" in
+        -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source|--super-prefix) i=$((i + 2)) ;;
+        -*) i=$((i + 1)) ;;
+        *) name="${w[$i]}"; break ;;
+      esac
+    done
+    [ -n "$name" ] || return 1
+    [ "$name" = commit ] && return 0
+  done
+  return 1
+}
+m0=''; opts=''; alias_commit=0
 if [[ "$sk" =~ $commit_re ]]; then
   m0="${BASH_REMATCH[0]}"; opts="${BASH_REMATCH[3]}"
 elif [[ "$sk" =~ $alias_re ]]; then
@@ -57,8 +84,16 @@ elif [[ "$sk" =~ $alias_re ]]; then
   # 一次性別名的作用 repo 也照 git 的 -C、--git-dir 算：從這個 git 起，取到子命令之前的全域選項
   pre="${sk%%"$m0"*}"; from="${sk:${#pre}}"
   [[ "$from" =~ ^${git_word}(([[:space:]]+(${opt}))*) ]] && opts="${BASH_REMATCH[3]}"
-elif [ "$is_alias" != 1 ]; then
-  exit 0
+else
+  # 設定裡既有的別名（alias.ci=commit）：骨架裡沒有 commit，照 session 所在目錄讀得到的設定展開
+  sub_re="${git_word}(([[:space:]]+(${opt}))*)[[:space:]]+([[:alnum:]][[:alnum:]_.-]*)([[:space:];&|)<>]|\$)"
+  rest_a="$sk"
+  while [[ "$rest_a" =~ $sub_re ]]; do
+    m="${BASH_REMATCH[0]}"; o="${BASH_REMATCH[3]}"; s="${BASH_REMATCH[${#BASH_REMATCH[@]} - 2]}"
+    rest_a="${rest_a#*"$m"}"
+    if alias_is_commit "$s"; then m0="$m"; opts="$o"; alias_commit=1; break; fi
+  done
+  [ "$alias_commit" = 1 ] || [ "$is_alias" = 1 ] || exit 0
 fi
 
 # commit 實際作用的目錄決定對卡，不是 session cwd；hook_cwd 認 OPSX_CWD
@@ -89,11 +124,12 @@ unset OPSX_CWD
 bad_dirs=''
 before=" ${sk%%"$m0"*}"
 # commit 前面的 cd 與 pushd 照順序疊起來（cd a && cd b 的 b 是相對 a）
-# 只認命令開頭的 cd（echo cd x 的 cd 是參數），前面可以有 NAME=值；-P -L -e -@ -- 略過；cd 本身在第 6 組，目錄在第 11 組
+# 只認命令開頭的 cd、chdir（zsh）、pushd（echo cd x 的 cd 是參數），前面可以有 NAME=值；bash 的 -P -L -e -@、zsh 的 -q -s 與 -- 略過；
+# cd 本身在第 6 組，目錄在第 11 組
 # ( 不算命令開頭：子程序裡的 cd 不改外層目錄，由 sub_cd 擋
 dtok='(\\.|[^[:space:];&|)<>\\])+'
 asg="[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+|then[[:space:]]+|do[[:space:]]+|else[[:space:]]+|elif[[:space:]]+|if[[:space:]]+|while[[:space:]]+|until[[:space:]]+|![[:space:]]+|time[[:space:]]+|${cmd_pre}"
-cd_re="(^|[;&|{)]|"$'\n'")[[:space:]]*(${asg})*(cd|pushd)(([[:space:]]+-[PLe@]+)*([[:space:]]+--)?)([[:space:]]+(${dtok}))?([[:space:];&|)<>]|\$)"
+cd_re="(^|[;&|{)]|"$'\n'")[[:space:]]*(${asg})*(cd|chdir|pushd)(([[:space:]]+-[PLeqs@]+)*([[:space:]]+--)?)([[:space:]]+(${dtok}))?([[:space:];&|)<>]|\$)"
 cd_dirs=()
 rest_cd="$before"
 while [[ "$rest_cd" =~ $cd_re ]]; do
@@ -130,7 +166,7 @@ done
 # 所以看原文第一個不在引號裡的 commit 之前那段：echo "git -c alias.x" 這類引號裡的字樣不是指令，不能把範圍截短；
 # commit 訊息與 heredoc 本文在 commit 之後，不受影響。全部比中都在引號裡（bash -c "… git commit"）就看第一個
 sub_re='(\(|`|(^|[^[:alnum:]_])(ba|z|k|da)?sh([[:space:]]+-[[:alnum:]]+)*[[:space:]]+-[[:alnum:]]*c|eval[[:space:]])'
-cd_word_re='(^|[^[:alnum:]_.-])(cd|pushd)([[:space:]]|$)'
+cd_word_re='(^|[^[:alnum:]_.-])(cd|chdir|pushd)([[:space:]]|$)'
 # 原文寫 git "commit" 或 -c "alias.ci=commit" 時對不上，改在去掉引號字元的原文上找
 raw="$cmd"
 [[ "$raw" =~ $find_re ]] || raw="${cmd//[\"\']/}"
@@ -145,11 +181,13 @@ if [[ "$raw" =~ $find_re ]]; then
     seen="$seen$pre$m"; rest_raw="${rest_raw#*"$m"}"
   done
 fi
+# 既有別名的 commit 在原文裡沒有 commit 字樣可找，改看骨架（子程序的內容攤平在外層，sh -c 與 cd 的字樣都還在）
+[ "$alias_commit" = 1 ] && [ -z "$raw_m" ] && raw_before="$before"
 sub_cd=0
 [[ "$raw_before" =~ $sub_re && "$raw_before" =~ $cd_word_re ]] && sub_cd=1
 # 管線裡與背景（單一 &）的 cd 在子程序執行，不改後面 commit 的目錄；先把 2>&1 的 & 去掉
-pipe_cd_re='(^|[^|])\|[[:space:]]*(cd|pushd)([[:space:]]|$)'
-bg_cd_re='(^|[;&|{]|'$'\n'')[[:space:]]*(cd|pushd)[[:space:]][^;&|]*(\|([^|]|$)|&([^&>]|$))'
+pipe_cd_re='(^|[^|])\|[[:space:]]*(cd|chdir|pushd)([[:space:]]|$)'
+bg_cd_re='(^|[;&|{]|'$'\n'')[[:space:]]*(cd|chdir|pushd)[[:space:]][^;&|]*(\|([^|]|$)|&([^&>]|$))'
 before_s="${before//>&/>}"
 if [[ "$before_s" =~ $pipe_cd_re || "$before_s" =~ $bg_cd_re ]]; then
   bad_dirs="$bad_dirs 'cd'（在管線或背景裡執行，不改後面 commit 的目錄）"
@@ -177,6 +215,7 @@ while [ -n "${rest//[[:space:]]/}" ]; do
   elif [[ "$rest" =~ ^[[:space:]]+(${valued})[[:space:]]+${tok} ]]; then :
   elif [[ "$rest" =~ ^[[:space:]]+--[a-z][a-z-]*(=${tok})? ]]; then :
   elif [[ "$rest" =~ ^[[:space:]]+-[A-Za-z] ]]; then :
+  elif [[ "$rest" =~ ^[[:space:]]+${redir} ]]; then :
   else break; fi
   rest="${rest:${#BASH_REMATCH[0]}}"
 done

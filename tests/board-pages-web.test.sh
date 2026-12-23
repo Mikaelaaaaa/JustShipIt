@@ -201,7 +201,7 @@ assert.ok(!/color:var\(--danger\)|class="[^"]*err/.test(unOnly + orphOnly), '其
 assert.ok(fn('strayLists').includes('!a.orphan&&!a.coordinator'), '協調者不進其他 pane 區塊');
 assert.ok(fn('pageBoard').includes('${strayHtml(un,orph)}') && !fn('colExtra').includes('unmatched_agents'), '其他 pane 在看板最底下，不在進行中欄');
 // Scenario 欄的卡數：欄標題的數字是欄內卡數（收件匣另加待分類）
-assert.ok(fn('pageBoard').includes("const n=list.length+(s.name==='收件匣'?(data.unfiled||[]).length:0);"), '欄的卡數');
+assert.ok(fn('pageBoard').includes("const n=list.length+(s.name==='收件匣'?looseItems(F,data).unfiled.length:0);"), '欄的卡數（待分類照 agent 篩選數）');
 // 頂列的全域動作
 for (const t of ['id="new-open"', 'data-act="sync">立即同步', 'data-act="reap-all"']) assert.ok(html.includes(t), '頂列要有 ' + t);
 
@@ -231,8 +231,10 @@ assert.ok(html.includes("if(a==='archive'){archiveCard(c);return;}"), '點擊接
 // collect 在子 change 有 waiting 時只把 session 放進待處理，主 change 卡留在自己的欄；看板的待處理欄要列出它，點進細節頁從樹上回
 const sw = new Function('esc', 'cardHref', cut('子 change 等你') + ';return {subWaiting, subWaitingHtml};')(esc, c => '#card/' + c.repo + '/' + c.slug);
 const sess = [{repo: 'a', feature: 'fb', mains: [
-  {slug: 'bt', subs: [{slug: 'as', waiting: {type: '等待決定'}}, {slug: 'ct', waiting: null}]},
-  {slug: 'bu', subs: [{slug: 'cu', waiting: null}]}]}];
+  {slug: 'bt', subs: [{slug: 'as', waiting: {type: '等待決定'}, needs_you: true}, {slug: 'ct', waiting: null, needs_you: false},
+    {slug: 'dt', waiting: {type: '等待決定'}, needs_you: false}]},
+  {slug: 'bu', subs: [{slug: 'cu', waiting: null, needs_you: false}]}]}];
+// 使用者 2026-12-23 題 2A：跟 collect 一致看 needs_you；dt 有開著的題但協調者在處理，不列
 const bt = {repo: 'a', slug: 'bt', title: 'BT', session: 'a/fb', section: '進行中'};
 assert.deepStrictEqual(sw.subWaiting(bt, sess), ['as'], '主 change 底下等你的子 change');
 assert.deepStrictEqual(sw.subWaiting({repo: 'a', slug: 'bu', session: 'a/fb', section: '進行中'}, sess), [], '子 change 都沒在等：不列');
