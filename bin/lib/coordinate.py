@@ -878,7 +878,9 @@ class Round:
 
     def run_mechanical(self, items, repo_paths):
         """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
-        跑完由子程序作答。這輪不等；全機器已有代跑子程序在跑就不再起（mechrun.start）。不代跑的題由 gate_human 照一般代跑題交協調者。"""
+        跑完由子程序作答。這輪不等；這輪所有可代跑的題交給同一支子程序一題接一題跑，全機器已有代跑子程序在跑就這輪都不起（mechrun.start）。
+        不代跑的題由 gate_human 照一般代跑題交協調者。"""
+        jobs = []
         for label, gate, kind, rec in items:
             if kind != "run":
                 continue
@@ -903,11 +905,19 @@ class Round:
             cmd = shlex.join(argv)
             if self.dry:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
-            elif mechrun.start(self.state, repo_paths[repo], slug, sub, gate, wt, label, cmd):
-                self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
             else:
-                # 還是 coordinate 自己會跑的題（mech_handled），不算斷線件數、不進停線待辦（D25、D34）
-                self.log("-- 代跑 %s %s：還有代跑在跑，下一輪再起" % (label, gate))
+                jobs.append((repo_paths[repo], slug, sub, gate, wt, label, cmd))
+        if not jobs:
+            return
+        if mechrun.start(self.state, jobs):
+            top, slug, sub, gate, wt, label, cmd = jobs[0]
+            self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
+            for _, _, _, gate, wt, label, cmd in jobs[1:]:
+                self.log("ok   代跑排隊 %s %s：接在 %s 後面跑：%s（%s）" % (label, gate, jobs[0][5], cmd, wt))
+        else:
+            # 還是 coordinate 自己會跑的題（mech_handled），不算斷線件數、不進停線待辦（D25、D34）
+            for _, _, _, gate, _, label, _ in jobs:
+                self.log("-- 代跑 %s %s：還有代跑在跑，等它跑完的下一輪再起" % (label, gate))
 
     def wake_one_shot(self, items, data):
         """judge 待辦交一次性 claude -p（oneshot），長駐協調者在不在忙都起：兩邊答同一題時 opsx answer 的鎖只讓一個寫進去（oneshot-load-limits D6、D7）。

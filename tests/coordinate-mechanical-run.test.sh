@@ -11,12 +11,16 @@ A="$R/openspec/changes/a"
 WT="$(cd "$FX" && pwd -P)/wt-a"; mkdir -p "$WT"
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
-# fake pnpm：記 cwd 與參數；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束
+# fake pnpm：記 cwd 與參數；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束。
+# 同時有兩支在跑時記一行到 $FX/pnpm.overlap（mkdir 是原子的）
 mkdir -p "$FX/pnpmbin"
 cat > "$FX/pnpmbin/pnpm" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s\n' "\$(pwd -P)" "\$*" >> "$FX/pnpm.calls"
+mkdir "$FX/pnpm.running" 2>/dev/null || echo overlap >> "$FX/pnpm.overlap"
 n=0; while [ -f "$FX/pnpm-hold" ] && [ \$n -lt 300 ]; do sleep 0.1; n=\$((n + 1)); done
+sleep 0.2
+rmdir "$FX/pnpm.running" 2>/dev/null
 echo ended >> "$FX/pnpm.ended"
 [ ! -f "$FX/pnpm-out" ] || cat "$FX/pnpm-out"
 exit "\$(cat "$FX/pnpm-rc")"
@@ -149,12 +153,12 @@ rm -f "$FX/pnpm-hold"
 wait_for "$A/gates.md" '^status: answered' || fail "放行後要作答：$(cat "$LOG")"
 assert_eq "$(calls)" 1 "放行後 fake pnpm 仍只被叫過一次"
 
-# many_gates <張數>：卡 a、b、c 的前 <張數> 張各一題可代跑的 g1，各有自己的 worktree
+# many_gates <張數>：卡 a 到 f 的前 <張數> 張各一題可代跑的 g1，各有自己的 worktree
 many_gates() {
   local s json="" disp="" i=0
   wait_unlocked
-  rm -f "$FX/pnpm.calls" "$FX/pnpm-hold"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
-  for s in a b c; do
+  rm -rf "$FX/pnpm.calls" "$FX/pnpm-hold" "$FX/pnpm.overlap" "$FX/pnpm.running"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
+  for s in a b c d e f; do
     i=$((i + 1)); [ "$i" -le "$1" ] || break
     mkcard "$s"; mkdir -p "$FX/wt-$s"
     printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run %s.test.ts\n' "$s" > "$R/openspec/changes/$s/gates.md"
@@ -163,32 +167,50 @@ many_gates() {
   done
   cards "[$json]"; printf '{%s}' "$disp" > "$DISP"
 }
-answered_n() { cat "$R"/openspec/changes/[abc]/gates.md 2>/dev/null | grep -c '^status: answered'; }
+answered_n() { cat "$R"/openspec/changes/[a-f]/gates.md 2>/dev/null | grep -c '^status: answered'; }
+drop_cards() { rm -rf "$R/openspec/changes/b" "$R/openspec/changes/c" "$R/openspec/changes/d" "$R/openspec/changes/e" "$R/openspec/changes/f"; }
 
-# ========== 全機器同時一個代跑子程序（Scenario Outline，正例＋反例）==========
-# 可代跑|起了|留下
-while IFS='|' read -r n want left; do
+# ========== 全機器同時一個代跑子程序，同一輪的題排在它後面（Scenario Outline，正例＋反例）==========
+# 可代跑|起了|排在後面|留到下一輪
+while IFS='|' read -r n want queued left; do
   many_gates "$n"; : > "$FX/pnpm-hold"
   round || fail "[$n 題] rc：$(cat "$FX/out")"
   assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" "$want" "[$n 題] 這輪起的代跑子程序數：$(cat "$LOG")"
-  assert_eq "$(grep -c '還有代跑在跑' "$LOG")" "$left" "[$n 題] 留下的題數：$(cat "$LOG")"
+  assert_eq "$(grep -c 'ok   代跑排隊 ' "$LOG")" "$queued" "[$n 題] 排在同一支後面的題數：$(cat "$LOG")"
+  assert_eq "$(grep -c '還有代跑在跑' "$LOG")" "$left" "[$n 題] 留到下一輪的題數：$(cat "$LOG")"
   [ "$want" = 0 ] || wait_for "$FX/pnpm.calls" . || fail "[$n 題] fake pnpm 沒被叫：$(cat "$LOG")"
   sleep 0.5
   assert_eq "$(calls)" "$want" "[$n 題] fake pnpm 同時只跑一支"
   rm -f "$FX/pnpm-hold"
   n_ans=0
-  until [ "$(answered_n)" -ge "$want" ] || [ "$n_ans" -ge 200 ]; do sleep 0.1; n_ans=$((n_ans + 1)); done
+  until [ "$(answered_n)" -ge "$n" ] || [ "$n_ans" -ge 200 ]; do sleep 0.1; n_ans=$((n_ans + 1)); done
+  # 0 題時卡 a 的 gates.md 是上一段留下的，不算
+  [ "$n" = 0 ] || assert_eq "$(answered_n)" "$n" "[$n 題] 不再跑一輪也全部作答：$(cat "$LOG")"
+  [ ! -f "$FX/pnpm.overlap" ] || fail "[$n 題] 不能有兩支同時跑"
   wait_unlocked
-  rm -rf "$R/openspec/changes/b" "$R/openspec/changes/c"
+  drop_cards
 done <<'ROWS'
-1|1|0
-3|1|2
-0|0|0
-2|1|1
+1|1|0|0
+3|1|2|0
+0|0|0|0
+2|1|1|0
 ROWS
 
-# ========== 跨 repo 也只有一個代跑槽（R3.2，反例）：每個 repo 一個槽時這裡會起兩支 ==========
+# ========== 6 題同一輪連跑完，不跨輪（使用者裁示 D2，正例）==========
+many_gates 6
+round || fail "[6 題] rc：$(cat "$FX/out")"
+n=0; until [ "$(answered_n)" -ge 6 ] || [ "$n" -ge 300 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "$(answered_n)" 6 "[6 題] 一輪內 6 題都作答：$(cat "$LOG")"
+assert_eq "$(calls)" 6 "[6 題] fake pnpm 叫 6 次"
+[ ! -f "$FX/pnpm.overlap" ] || fail "[6 題] 一次只跑一支"
+wait_unlocked
+drop_cards
+
+# ========== 跨 repo 也只有一個代跑槽（R3.2，反例）：上一輪起的代跑還在跑，另一個 repo 的題不起；每個 repo 一個槽時這裡會起第二支 ==========
 many_gates 1
+: > "$FX/pnpm-hold"
+round || fail "[跨 repo] 第一輪 rc：$(cat "$FX/out")"
+wait_for "$FX/pnpm.calls" . || fail "[跨 repo] fake pnpm 沒被叫：$(cat "$LOG")"
 R2="$(mk_repo other)"; X="$R2/openspec/changes/x"; mkdir -p "$X" "$FX/wt-x"; printf -- '- [ ] 1.1 x\n' > "$X/tasks.md"
 printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run x.test.ts\n' > "$X/gates.md"
 "$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_TEST_COLLECT_JSON" "$DISP" "$R2" "$(cd "$FX/wt-x" && pwd -P)" <<'PY'
@@ -202,33 +224,15 @@ d = json.load(open(disp))
 d["other/x"] = dict(d["demo/a"], pane="w2:p1", worktree=wt)
 json.dump(d, open(disp, "w"))
 PY
-: > "$FX/pnpm-hold"
-round || fail "[跨 repo] rc：$(cat "$FX/out")"
-assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" 1 "[跨 repo] 兩個 repo 各一題也只起一支：$(cat "$LOG")"
-assert_eq "$(grep -c '還有代跑在跑' "$LOG")" 1 "[跨 repo] 另一個 repo 的題留到下一輪：$(cat "$LOG")"
-wait_for "$FX/pnpm.calls" . || fail "[跨 repo] fake pnpm 沒被叫：$(cat "$LOG")"
+round || fail "[跨 repo] 第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'ok   代跑' "$LOG")" 0 "[跨 repo] 上一輪的代跑還在跑，另一個 repo 的題不起也不排：$(cat "$LOG")"
+assert_eq "$(grep -c '還有代跑在跑' "$LOG")" 2 "[跨 repo] 兩個 repo 的題都等槽放掉：$(cat "$LOG")"
 sleep 0.5
 assert_eq "$(calls)" 1 "[跨 repo] fake pnpm 同時只跑一支"
 rm -f "$FX/pnpm-hold"
-n_ans=0
-until [ "$(cat "$R"/openspec/changes/a/gates.md "$X/gates.md" | grep -c '^status: answered')" -ge 1 ] || [ "$n_ans" -ge 200 ]; do sleep 0.1; n_ans=$((n_ans + 1)); done
+wait_for "$A/gates.md" '^status: answered' || fail "[跨 repo] 放行後要作答：$(cat "$LOG")"
 wait_unlocked
 rm -rf "$R2"
-
-# ========== 子程序結束後下一輪起下一題（正例）==========
-many_gates 2
-round || fail "第一輪 rc：$(cat "$FX/out")"
-assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" 1 "第一輪只代跑一題：$(cat "$LOG")"
-first="$(sed -n 's/.*ok   代跑 \(demo\/[ab]\) g1.*/\1/p' "$LOG")"
-n=0; until [ "$(answered_n)" -ge 1 ] || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
-wait_unlocked
-round || fail "第二輪 rc：$(cat "$FX/out")"
-assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" 1 "第二輪代跑另一題：$(cat "$LOG")"
-grep -q "ok   代跑 ${first} g1" "$LOG" && fail "第二輪要代跑另一題，不是 ${first}：$(cat "$LOG")"
-n=0; until [ "$(answered_n)" -ge 2 ] || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
-assert_eq "$(answered_n)" 2 "兩題最後都 answered"
-wait_unlocked
-rm -rf "$R/openspec/changes/b" "$R/openspec/changes/c"
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
 # ========== 綠與紅都照實作答（Scenario Outline，正例）==========

@@ -3,12 +3,14 @@
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
 全機器一個代跑槽（SLOT）：coordinate 拿到槽才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
-每支代跑都要排同一把 vitest 鎖，同時起多支也只是在鎖上排隊，所以一次只起一支（oneshot-load-limits D2）。
+每支代跑都要排同一把 vitest 鎖，同時起多支也只是在鎖上排隊，所以一次只跑一題；同一輪的題全交給這支子程序，
+一題跑完接著跑下一題，不等下一輪 coordinate（oneshot-load-limits D2）。
 子程序經 opsx vitest-queue 取機器共用的 vitest 鎖，作答前重讀 gate：跑的期間被別人答掉就不覆寫。
 """
 import datetime
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -141,8 +143,9 @@ def write_profile(state, label, gate, worktree):
 failed_mark = mechshape.failed_mark
 
 
-def start(state, top, slug, sub, gate, worktree, label, cmd):
-    """沒有任何代跑子程序在跑就起一個（不等它）回 True；已有在跑的（哪個 gate 都算）回 False。"""
+def start(state, jobs):
+    """jobs 是 [(top, slug, sub, gate, worktree, label, cmd), …]。沒有任何代跑子程序在跑就起一個（不等它），
+    由它照順序一題跑完接著跑下一題，回 True；已有在跑的（哪個 gate 都算）回 False。"""
     d = os.path.join(state, LOCK_DIR)
     os.makedirs(d, exist_ok=True)
     with safefile.open_lock(os.path.join(d, SLOT)) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
@@ -150,9 +153,26 @@ def start(state, top, slug, sub, gate, worktree, label, cmd):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
-        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "run", state, top, slug, sub, gate, worktree, label, cmd],
+        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "queue", state, json.dumps([list(j) for j in jobs])],
                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, pass_fds=(lock.fileno(),))
     return True
+
+
+def run_queue(state, jobs):
+    """一題一題跑，前一題跑完（或放棄）就跑下一題，不等下一輪 coordinate（oneshot-load-limits D2）。
+    排隊的期間被別人答掉、卡被刪掉的題跳過；一題出例外不擋後面的題。"""
+    rc = 0
+    for top, slug, sub, gate, worktree, label, cmd in jobs:
+        try:
+            status = gate_status(top, slug, sub, gate)
+            if status != "open":
+                log(state, "-- %s gate %s 排隊時已答，不代跑（status: %s）：%s" % (label, gate, status, cmd))
+                continue
+            rc |= run(state, top, slug, sub, gate, worktree, label, cmd)
+        except Exception as e:
+            log(state, "?? %s gate %s 代跑出錯，跳到下一題：%s" % (label, gate, e))
+            rc = 1
+    return rc
 
 
 def gate_status(top, slug, sub, gate):
@@ -211,6 +231,6 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 10 or sys.argv[1] != "run":
-        sys.exit("usage: mechrun.py run <state> <top> <slug> <sub 或空字串> <gate> <worktree> <label> <指令>")
-    sys.exit(run(*sys.argv[2:]))
+    if len(sys.argv) != 4 or sys.argv[1] != "queue":
+        sys.exit("usage: mechrun.py queue <state> <JSON：[[top, slug, sub 或空字串, gate, worktree, label, 指令], …]>")
+    sys.exit(run_queue(sys.argv[2], json.loads(sys.argv[3])))
