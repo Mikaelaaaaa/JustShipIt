@@ -436,22 +436,15 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   [[ "$FOUND" == 1 ]] || deny "git commit: cannot find the git commit segment in the command, so the checks cannot tell which repo it acts on. Split the command up."
   [[ -z "${STAGED_DIFF//$'\n'/}${UNSTAGED_DIFF//$'\n'/}" ]] && exit 0
 
-  PATTERNS=(
-    "AWS Access Key:::AKIA[0-9A-Z]{16}"
-    "OpenAI API Key:::sk-proj-[A-Za-z0-9_-]{80,}"
-    "HuggingFace Token:::hf_[A-Za-z0-9]{34,}"
-    "Slack Bot/User Token:::xox[bp]-[0-9]{10,}-[0-9A-Za-z-]{20,}"
-    "Slack Webhook:::https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+"
-    "GitHub PAT:::gh[ps]_[A-Za-z0-9]{36}"
-    "GitHub PAT (fine-grained):::github_pat_[A-Za-z0-9_]{82}"
-    "Google API Key:::AIza[0-9A-Za-z_-]{35}"
-    "Stripe Secret Key:::[sr]k_live_[0-9a-zA-Z]{24,}"
-    "Anthropic API Key:::sk-ant-[A-Za-z0-9_-]{80,}"
-    "Private Key Header:::-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"
-    "Hardcoded Password:::(password|passwd|pwd)\s*[=:]\s*['\"][^'\"]{8,}"
-    "Hardcoded Secret/Token:::(secret|api_secret|token|api_token)\s*[=:]\s*['\"][^'\"]{8,}"
-    "Database URL:::(postgres|mysql|mongodb|redis)://[^\s'\"]{10,}"
-  )
+  # The transcript extraction (bin/lib/transcript-filter.jq) redacts with the same file, so there is one list to keep.
+  PATTERN_FILE="$(dirname "${BASH_SOURCE[0]}")/secret-patterns.txt"
+  PATTERNS=()
+  if [[ -r "$PATTERN_FILE" ]]; then
+    while IFS= read -r entry || [[ -n "$entry" ]]; do
+      [[ -n "$entry" ]] && PATTERNS+=("$entry")
+    done < "$PATTERN_FILE"
+  fi
+  [[ ${#PATTERNS[@]} -gt 0 ]] || deny "cannot read the credential patterns in $PATTERN_FILE, so the staged diff cannot be scanned for secrets. Restore hooks/secret-patterns.txt."
 
   FINDINGS=()
   COUNT=0

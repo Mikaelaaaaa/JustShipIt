@@ -96,4 +96,52 @@ assert_fixed "run \`opsx transcript-extract <slug> --prompt '<first line of the 
 assert_fixed 'Read the file at the path it prints' "$RS"
 assert_not_fixed 'Inside autopilot the extraction command is denied' "$RS"
 assert_not_fixed '## reflect-extract' "$RS"
+
+# --- 抽出檔遮掉密鑰（transcript-redact Scenario Outline）：樣本用拼接產生，這個檔被 commit 掃描時才不會被擋 ---
+# 驗收：openspec/changes/runtime-fixes-followups/subs/transcript-redact/specs/transcript-redact/spec.md
+q='"'; rep() { printf "%${2}s" "" | tr ' ' "$1"; }
+mk_change "$R" sec
+SWT="$FX/sec-wt"; mkdir -p "$SWT"
+SPROJ="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$SWT" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$SPROJ"
+jq --arg wt "$SWT" '. + {"Acmecorp-AI/sec":{"worktree":$wt,"mode":"autopilot"}}' "$OPSX_STATE_DIR/dispatch.json" > "$FX/d.json"
+mv "$FX/d.json" "$OPSX_STATE_DIR/dispatch.json"
+tool() { jq -nc --arg c "$1" '{type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input:{command:$c}}]}}'; }
+LATE="ghp_$(rep b 36)"
+SECRETS=("AKIA""ABCDEFGHIJKLMNOP" "ghp_$(rep a 36)" "sk-ant-$(rep a 80)" "postgres:""//user:pw@host:5432/db"
+  "password = ${q}hunter2hunter2${q}" "-----BEGIN OPENSSH ""PRIVATE KEY-----")
+HF="hf_$(rep c 34)"
+{
+  printf '%s\n' '{"type":"user","message":{"content":"抽密鑰"}}'
+  for s in "${SECRETS[@]}"; do tool "run $s now"; done
+  # tostring 後 {"command":" 佔 12 字，ghp_ 從第 390 字開始，跨過 400 字截斷點
+  tool "$(rep x 378)$LATE"
+  jq -nc --arg c "token is $HF" '{type:"user",message:{content:[{type:"tool_result",content:$c}]}}'
+} > "$SPROJ/s.jsonl"
+sout="$(cd "$R" && opsx transcript-extract sec 2>"$FX/err")" || fail "有密鑰的 transcript 要回 0: $(cat "$FX/err")"
+for s in "${SECRETS[@]}" "$HF"; do
+  grep -qF -- "$s" "$sout" && fail "抽出檔不能含密鑰樣本 ${s}：$(cat "$sout")"
+done
+grep -qF 'ghp_b' "$sout" && fail "跨過截斷點的密鑰前半段不能漏出：$(cat "$sout")"
+assert_eq "$(jq -r 'select(.c | contains("[REDACTED]")) | .c' "$sout" | grep -c '^\[')" 8 "八則都要遮成 [REDACTED]：$(cat "$sout")"
+assert_grep '\[tool\] Bash' "$sout"; assert_grep '\[result\] token is \[REDACTED\]' "$sout"
+
+# --- 沒有密鑰的內容不變（反例）：上面「有 transcript」那段的逐列比對沒有 [REDACTED] ---
+assert_not_grep 'REDACTED' "$out"
+
+# --- 讀不到 pattern 檔時不寫出未遮的檔（反例）---
+mkdir -p "$FX/root"; cp -R "$OPSX_ROOT/bin" "$OPSX_ROOT/hooks" "$FX/root/"; rm "$FX/root/hooks/secret-patterns.txt"
+rm -f "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
+rc=0; (cd "$R" && OPSX_ROOT="$FX/root" bash "$FX/root/bin/opsx" transcript-extract sec) > "$FX/out" 2> "$FX/err" || rc=$?
+[ "$rc" -ne 0 ] || fail "讀不到 pattern 檔要非零：$(cat "$FX/out")"
+assert_grep 'secret-patterns.txt' "$FX/err"
+[ ! -s "$FX/out" ] || fail "讀不到 pattern 檔不印路徑: $(cat "$FX/out")"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl.tmp"
+
+# --- 兩條抽取路徑用同一份 filter（正例）：reflect 沒卡路徑引用同一個 filter 檔與 pattern 檔，不再內嵌 jq ---
+assert_fixed '-f "<opsx root>/bin/lib/transcript-filter.jq"' "$RS"
+assert_fixed '--rawfile pats "<opsx root>/hooks/secret-patterns.txt"' "$RS"
+assert_not_fixed 'elif .type=="tool_use"' "$RS"
+assert_fixed '-f "$OPSX_ROOT/bin/lib/transcript-filter.jq"' "$OPSX_ROOT/bin/lib/transcript-extract.sh"
+assert_fixed '--rawfile pats "$OPSX_ROOT/hooks/secret-patterns.txt"' "$OPSX_ROOT/bin/lib/transcript-extract.sh"
 echo ok

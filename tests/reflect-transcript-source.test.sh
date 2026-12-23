@@ -34,7 +34,7 @@ assert_grep 'autopilot：' "$S1"
 assert_grep '! sh ~/.local/state/opsx/reflect-extract.sh' "$S1"
 assert_not_grep 'hand the user the same command as' "$S1"
 # 所有 placeholder 都要填（D19）
-assert_grep 'filling in every placeholder (`<path>`, `<session>` and `<absolute tmp dir>`)' "$S1"
+assert_grep 'filling in every placeholder (`<opsx root>`, `<path>`, `<session>` and `<absolute tmp dir>`)' "$S1"
 assert_not_grep 'placeholders filled in' "$S1"
 # 沒卡時等使用者回覆，跑完讀抽出的檔
 assert_grep 'Stop and wait for the user to say whether they ran it' "$S1"
@@ -75,8 +75,10 @@ cat > "$T" <<EOF
 {"type":"user"}
 {"type":"system","subtype":"x"}
 EOF
-cmd=$(grep -o "jq -c -R '[^']*'" "$S1" | head -1)
-[ -n "$cmd" ] || fail "§1 找不到 jq -c -R '…' 指令"
+# 抽取指令引用共用的 filter 與 pattern 檔（transcript-redact），<opsx root> 換成這份 plugin 的根目錄來跑
+cmd=$(grep '^jq -c -R --rawfile pats ' "$S1" | head -1 | sed 's/ "<path>".*//')
+[ -n "$cmd" ] || fail "§1 找不到 jq -c -R --rawfile pats … 指令"
+cmd="${cmd//<opsx root>/$OPSX_ROOT}"
 out="$FX/out.jsonl"
 eval "$cmd \"\$T\"" > "$out" || fail "抽取指令跑不起來：$cmd"
 assert_eq "$(wc -l < "$out" | tr -d ' ')" "3" "留 hello、hi＋tool_use、截短的 tool_result 三行"

@@ -44,11 +44,10 @@ opsx_transcript-extract() {
   done
   [ -n "$newest" ] || die "transcript-extract: 找不到 $repo/$slug 的 transcript：$proj 底下沒有 .jsonl"
   [ -z "$matched" ] || newest="$matched"
+  [ -r "$OPSX_ROOT/hooks/secret-patterns.txt" ] || die "transcript-extract: 讀不到 $OPSX_ROOT/hooks/secret-patterns.txt，遮不了密鑰，不寫出抽出檔"
   mkdir -p "$OPSX_STATE_DIR/transcripts"
   out="$OPSX_STATE_DIR/transcripts/$repo-$slug.jsonl"
-  # 留文字、工具名與前 400 字的輸入、工具結果的前 300 字，夠看出用了哪個 skill、有沒有出錯；thinking 常比對話本身長，丟掉。
-  # 不是合法 JSON 的行（被砍掉的 session 留下的半行）略過
-  jq -c -R 'fromjson? | select(.type=="user" or .type=="assistant") | {t: .type, c: ((.message.content // "") | if type=="string" then . else ([.[] | if .type=="text" then .text elif .type=="tool_use" then "[tool] \(.name) \(.input | tostring | .[0:400])" elif .type=="tool_result" then "[result\(if .is_error then " error" else "" end)] \(.content | tostring | .[0:300])" else empty end] | join("\n")) end)} | select(.c != "")' \
+  jq -c -R --rawfile pats "$OPSX_ROOT/hooks/secret-patterns.txt" -f "$OPSX_ROOT/bin/lib/transcript-filter.jq" \
     "$newest" > "$out.tmp" || die "transcript-extract: jq 抽不出 $newest"
   mv "$out.tmp" "$out"
   printf '%s\n' "$out"
