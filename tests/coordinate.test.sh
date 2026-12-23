@@ -3272,6 +3272,29 @@ fixw '"idle"' '{}' 0 1 "互動模式交不回：通知一次" '{"mode":"interact
 fixround '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
 assert_eq "$(cantfix)" 0 "同一個 head 交不回只通知一次：$(cat "$OPSX_FAKE_LOG")"
 fixw '"idle"' '{}' 0 1 "有 drive 交不回：通知一次" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":4242}'
+# 等 agent 修叫滿上限開 gate（logic-fix-hand-back Scenario Outline）
+fixg() { # <agent_status JSON> <叫過幾次> <幾分鐘前> <送 pr 次數> <gate 數> <說明>
+  rm -f "$MEMO" "$MG"; printf '{}' > "$ATT"
+  [ "$2" -eq 0 ] || hb '邏輯表要改' "$2" "$3" > "$ATT"   # 叫過 0 次就是沒有紀錄，不帶上次時間
+  fixround "$1" "$DN"
+  assert_eq "$(prd) $(stuck_gates)" "$4 $5" "$6：$(cat "$OPSX_FAKE_LOG")"
+}
+fixg '"idle"' 0 0 1 0 "等 agent 修、叫過 0 次：送 pr"
+fixg '"idle"' 1 11 1 0 "等 agent 修、叫過 1 次、11 分鐘前：送 pr"
+fixg '"idle"' 2 11 0 1 "等 agent 修、叫滿 2 次：開 gate"
+grep -q '^問題: .*邏輯表要改' "$MG" || fail "gate 要寫卡在邏輯表要改：$(cat "$MG")"
+fixg '"done"' 2 11 0 1 "等 agent 修、done 叫滿 2 次：開 gate"
+fixg '"idle"' 2 5 0 0 "等 agent 修、第 2 次之後 10 分鐘內：先等 agent"
+fixg '"working"' 2 11 0 0 "等 agent 修、agent 在做：不動"
+# gate 開著時不再送也不再開
+fixg '"idle"' 2 11 0 1 "叫滿開 gate"
+fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates) $(cantfix)" "0 1 0" "等 agent 修 gate 開著：不送、不開第二題、不通知交不回：$(cat "$OPSX_FAKE_LOG")"
+# 答我來處理就不再叫、答再試從 0 算
+printf 'status: answered\nanswer: 我來處理\n' >> "$MG"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "0 1" "等 agent 修答我來處理：不再送 pr：$(cat "$OPSX_FAKE_LOG")"
+perl -pi -e 's/^answer: .*/answer: 再試 2 次/' "$MG"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "1 1" "等 agent 修答再試：從 0 算，送 pr 一次：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---
