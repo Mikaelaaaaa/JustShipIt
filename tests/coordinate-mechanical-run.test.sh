@@ -346,8 +346,8 @@ wait_for "$LOG" '代跑完答不進去' || fail "換指令後的子程序要跑�
 export OPSX_TEST_REAL="answer vitest-queue"; unset OPSX_TEST_FAIL_answer
 rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
-# ========== opsx answer 卡住：逾時後放掉代跑槽（R3.1，反例）==========
-# 全機器一個槽，卡住的 opsx answer 不能擋住整台機器的代跑
+# ========== opsx answer 卡住：逾時後放掉代跑槽，下一輪重跑（R3.1、D11，反例）==========
+# 全機器一個槽，卡住的 opsx answer 不能擋住整台機器的代跑；逾時是 gates.md 鎖被占著的暫時狀況，不寫失敗記號、不通知
 mkdir -p "$FX/hangbin"
 cat > "$FX/hangbin/opsx" <<EOF
 #!/usr/bin/env bash
@@ -358,12 +358,18 @@ chmod +x "$FX/hangbin/opsx"
 saved_path="$PATH"; export PATH="$FX/hangbin:$PATH" OPSX_MECHRUN_ANSWER_TIMEOUT=2
 run_gate "pnpm vitest run a.test.ts"
 round || fail "answer 卡住 rc：$(cat "$FX/out")"
-wait_for "$LOG" 'g1 代跑完答不進去' || fail "opsx answer 卡住要逾時、照答不進去處理：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
-grep -q 'g1 代跑完答不進去.*逾時' "$LOG" || fail "log 要寫 opsx answer 逾時：$(cat "$LOG")"
+wait_for "$LOG" 'g1 作答逾時' || fail "opsx answer 卡住要逾時、記 log：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 wait_unlocked
 "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, sys
 fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$OPSX_STATE_DIR/mechrun/slot.lock" || fail "逾時後代跑槽要放掉"
+assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.failed' | grep -c .)" 0 "作答逾時不寫失敗記號"
+assert_eq "$(count '^notification show .*g1')" 0 "作答逾時不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -q '^status: open' "$A/gates.md" || fail "作答逾時 gate 還是 open：$(cat "$A/gates.md")"
+# 下一輪 opsx answer 正常了：照常代跑並作答
 export PATH="$saved_path"; unset OPSX_MECHRUN_ANSWER_TIMEOUT
+round || fail "逾時後下一輪 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "逾時後下一輪要重跑：$(cat "$LOG")"
+wait_for "$A/gates.md" '^status: answered' || fail "重跑後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
 # ========== 頻道死掉一輪內答完（正例）／改回桌面通知要紅（反例）==========

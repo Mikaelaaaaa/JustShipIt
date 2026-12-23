@@ -309,9 +309,13 @@ def measure(scenarios):
             for i in items:
                 card_dir = os.path.join(changes, split_label(i[0])[0])
                 rows.append((i, dirs[i[0]], card_dir, ruling_note(dirs[i[0]], card_dir, i[1])))
-            p = subprocess.run(argv(top, stream=True), input=prompt(top, rows)[0], cwd=top, capture_output=True, text=True, errors="replace")
+            text, taken = prompt(top, rows)
+            p = subprocess.run(argv(top, stream=True), input=text, cwd=top, capture_output=True, text=True, errors="replace")
+            # 超過題數上限的題沒交給一次性，印成「沒答」會看起來像漏答（D10）
+            sent = {row[0][:2] for row in taken}
             for i in items:
-                print("%s %s：%s" % (i[0], i[1], gate_field(dirs[i[0]], i[1], "answer") or "沒答"), file=sys.stderr, flush=True)
+                got = (gate_field(dirs[i[0]], i[1], "answer") or "沒答") if i[:2] in sent else "沒放進這次"
+                print("%s %s：%s" % (i[0], i[1], got), file=sys.stderr, flush=True)
         line, steps = stream_steps(p.stdout)
         if steps:
             print("%s 步驟：%s" % (name, "｜".join(steps)), file=sys.stderr, flush=True)

@@ -221,7 +221,11 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
     try:
         arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
                                       ANSWER_TIMEOUT)
-        why = " ".join((aerr or aout).split())[:200] if arc is not None else "opsx answer 逾時 %d 秒，已停掉" % ANSWER_TIMEOUT
+        why = " ".join((aerr or aout).split())[:200]
+        if arc is None:
+            # gates.md 的鎖被別人占著是暫時的：不寫失敗記號、不通知，下一輪 gate 還 open 就重跑（D11）
+            log(state, "?? %s gate %s 作答逾時 %d 秒，已停掉，下一輪重跑：%s" % (label, gate, ANSWER_TIMEOUT, cmd))
+            return 1
     except OSError as e:
         arc, why = None, str(e)
     if arc != 0:
