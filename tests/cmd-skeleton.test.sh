@@ -309,14 +309,31 @@ done
 # --- # 只在 shell 拼好的字開頭才開註解：續行拿掉後、跳脫字元之後的 # 留在字裡 ---
 # 驗收：openspec/changes/skeleton-continuation-hash/specs/skeleton-comment-start/spec.md「續行或跳脫空白後的 # 留在字裡」
 for row in $'git -C x\\\n#y status a|git -C x#y status a' 'echo a\ #b; git status|echo a\ #b; git status' \
-  $'echo y\\\n\\\n#d e|echo y#d e' 'echo a\;#b; git status|echo a\;#b; git status'; do
+  $'echo y\\\n\\\n#d e|echo y#d e' 'echo a\;#b; git status|echo a\;#b; git status' \
+  $'echo \'a\'\\\n#b status|echo a#b status' $'echo "a"\\\n#b status|echo a#b status'; do
   assert_eq "$(shell_only "${row%%|*}")" "${row#*|}" "--shell-only 續行與跳脫後的 #：${row%%|*}"
 done
+# 算術與參數展開裡的 # 不開註解，沒有結尾時一路到輸入結尾；${x:-"a}"#b}、${x:-${y}#b} 照 bash 實跑：# 留在字裡
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/comment-start-contexts/specs/skeleton-comment-start/spec.md「算術與參數展開裡的 # 留在字裡」
+for row in '(( #1 )); git status|0; git status' 'echo ${x:-a #b}; git status|echo ${x:-a #b}; git status' \
+  '(( 2>#1 )); git status|0; git status' 'for (( i=0; i<#1; i++ )); do :; done; git status|for 0; do :; done; git status' \
+  'echo ${x:-(#b}; git status|echo ${x:-(#b}; git status' 'echo ${x/>#a/Z}; git status|echo ${x/ > #a/Z}; git status' \
+  'echo ${x:-a #b|echo ${x:-a #b' 'echo `#x`; git status|echo `#x`; git status' \
+  'echo $(( #1 )); git status|echo 0; git status' 'echo ${x:-"a}"#b}; git status|echo ${x:-a}#b}; git status' \
+  'echo ${x:-${y}#b}; git status|echo ${x:-${y}#b}; git status'; do
+  assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 算術與參數展開裡的 #：${row%|*}"
+done
 # 驗收：同上 spec「真的註解照舊丟掉」
-for cmd in 'echo x #c status' $'true # it\'s\n' $'echo x \\\n#c status' $'echo a;\\\n#b status' $'\\\n#x status'; do
-  word=status
-  case "$cmd" in *"it's"*) word="it's" ;; esac
-  case "$(shell_only "$cmd")" in *"$word"*) fail "--shell-only 真的註解要丟掉：$cmd → $(shell_only "$cmd")" ;; esac
+# 註解丟掉之後留下的空白與換行不算：比對去掉結尾空白後的整段骨架
+trimmed() { local s; s="$(shell_only "$1")"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+for row in 'echo x #c status|echo x' $'true # it\'s\n|true' $'echo x \\\n#c status|echo x' $'echo a;\\\n#b status|echo a;' \
+  $'\\\n#x status|' '(( 1 )) #x; git status|0'; do
+  assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 真的註解要丟掉：${row%|*}"
+done
+# 轉向符號之後的 # 跟 bash 一樣開註解
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/comment-start-contexts/specs/skeleton-comment-start/spec.md「轉向符號後的 # 開註解」
+for row in 'echo a >#b; git status|echo a >' 'cat <#b; git status|cat <' 'echo a 2>#b; git status|echo a 2>'; do
+  assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 轉向符號後的 #：${row%|*}"
 done
 
 case "$(shell_only $'python3 - <<\'EOF\'\nprint(a & b)\nEOF\nls')" in *'&'*) fail "--shell-only：python 的 heredoc 本體要丟掉" ;; esac

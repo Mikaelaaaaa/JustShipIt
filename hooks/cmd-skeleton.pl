@@ -109,6 +109,11 @@ sub code_mask {
     # whether the character before $i, as the shell reads it, ends a word: bash drops \<newline> before it reads #,
     # and an escaped blank or operator is part of the word, so x\<newline>#y and a\ #b keep their #
     my $word_start = 1;
+    # The arithmetic and parameter expansions still open at $i, innermost last: 'a' for ((…)) and $((…)), 'p' for a
+    # parenthesis inside arithmetic, 'b' for ${…}. Bash never opens a comment inside them, and one that is never
+    # closed runs to the end of the input.
+    # shortcut: every (( in command position counts as arithmetic, so a # inside ((cmd) #x) stays text and blocks more; tell ((…)) from two subshells by its words if a real command needs that comment
+    my @open;
     while ($i < $n) {
         my $c = substr $s, $i, 1;
         if ($c eq '\\') {
@@ -125,10 +130,33 @@ sub code_mask {
             $end = index $s, $SQ, $i + 1;
         } elsif ($c eq '"') {
             $end = skip_dq($s, $i);
-        } elsif ($c eq '#' && $word_start) {
+        } elsif ($c eq '#' && $word_start && !@open) {
             ($end, $mark) = (index($s, "\n", $i), 'c');
         } else {
-            $word_start = $c =~ /[\s;&|()]/;
+            my $top = @open ? $open[-1] : '';
+            my $in_arith = $top eq 'a' || $top eq 'p';
+            if ($c eq '$' && substr($s, $i + 1, 1) eq '{') {
+                push @open, 'b';
+                ($word_start, $i) = (0, $i + 2);
+                next;
+            }
+            if (($c eq '$' && substr($s, $i + 1, 2) eq '((') || ($c eq '(' && !$in_arith && $word_start && substr($s, $i + 1, 1) eq '(')) {
+                push @open, 'a';
+                ($word_start, $i) = (0, $i + ($c eq '$' ? 3 : 2));
+                next;
+            }
+            if ($in_arith && $c eq '(') {
+                push @open, 'p';
+            } elsif ($top eq 'p' && $c eq ')') {
+                pop @open;
+            } elsif ($top eq 'a' && $c eq ')' && substr($s, $i + 1, 1) eq ')') {
+                pop @open;
+                ($word_start, $i) = (1, $i + 2);
+                next;
+            } elsif ($top eq 'b' && $c eq '}') {
+                pop @open;
+            }
+            $word_start = $c =~ /[\s;&|()<>]/;
             $i++;
             next;
         }

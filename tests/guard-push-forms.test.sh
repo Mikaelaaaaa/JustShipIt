@@ -49,4 +49,11 @@ mkdir -p "$FEAT/x#y"
 expect_deny $'git -C x\\\n#y push origin main' 'Do not push directly to main/master'
 expect_allow $'git status \\\n# push origin main'
 
+# Scenario: 算術或參數展開裡的 # 不讓推 main 繞過檢查；算術之後真的註解裡的 push 不被擋
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/comment-start-contexts/specs/skeleton-comment-start/spec.md
+for c in '(( #1 )); git push origin main' 'echo ${x:-a #b}; git push origin main'; do
+  expect_deny "$c" 'git push origin main'
+done
+expect_allow '(( 1 )) #x; git push origin main'
+
 echo "guard-push-forms ok"
