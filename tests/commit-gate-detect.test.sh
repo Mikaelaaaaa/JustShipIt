@@ -389,4 +389,28 @@ done
 out="$(cgin "$R" 'export GIT_CONFIG_COUNT=1')"; assert_eq "$(decision "$out")" deny "沒有 git 字的 = 寫法照擋: $(reason "$out")"
 git -C "$R" config --remove-section alias
 git -C "$R" worktree remove --force "$FX/wt"
+
+# 驗收：openspec/changes/guard-target-repo-gaps/subs/gate-command-reading/specs/gate-command-reading/spec.md
+# 既有別名照 -C、--git-dir 指到的 repo 讀：session 的 S 與目標 O 各自有卡、tasks 都沒勾
+S="$(mk_repo sess)"; mk_change "$S" sess-card
+O="$(mk_repo other)"; mk_change "$O" other-card
+printf 'prs:\n  - name: sess-card\n    status: in-progress\n' > "$S/openspec/workplan.yaml"
+printf 'prs:\n  - name: other-card\n    status: in-progress\n' > "$O/openspec/workplan.yaml"
+printf '## 1. x\n\n- [ ] 1.1 a\n' > "$S/openspec/changes/sess-card/tasks.md"
+printf '## 1. x\n\n- [ ] 1.1 a\n' > "$O/openspec/changes/other-card/tasks.md"
+git -C "$O" config alias.ci commit
+for c in "git -C $O ci -m x" "git --git-dir=$O/.git ci -m x"; do
+  out="$(cgin "$S" "$c")"; assert_eq "$(decision "$out")" deny "目標 repo 的別名是 commit 要擋：${c}｜$(reason "$out")"
+  reason "$out" | grep -q '還沒有任何勾' || fail "deny 要說 tasks 沒勾（${c}）: $(reason "$out")"
+done
+git -C "$O" config alias.ci '!git commit'
+out="$(cgin "$S" "git -C $O ci -m x")"; assert_eq "$(decision "$out")" deny "目標 repo 的 shell 別名是 commit 要擋: $(reason "$out")"
+git -C "$O" config --remove-section alias
+out="$(cgin "$S" 'git -C "$D" ci -m x')"; assert_eq "$(decision "$out")" deny "目標目錄是變數，讀不出就當 commit: $(reason "$out")"
+reason "$out" | grep -q '讀不出' || fail "deny 要說目錄讀不出: $(reason "$out")"
+git -C "$S" config alias.ci commit
+git -C "$O" config alias.ci status
+for c in "git -C $O ci" "git -C $O st"; do
+  out="$(cgin "$S" "$c")"; assert_eq "$out" "" "目標 repo 的別名不是 commit 不出聲：${c}"
+done
 echo "commit-gate-detect ok"

@@ -1442,6 +1442,8 @@ GIT_SHORT_FLAG = re.compile(r"-[A-Za-z]")
 GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs", "watch", "parallel"}
 # find 這幾個動作後面接的是它要跑的指令
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
+# 收 --名=值 寫法的吃值選項；-C、-c 只收下一個字當值
+GIT_EQ_VALUED = frozenset(GIT_VALUED) - {"-C", "-c"} | {"--list-cmds"}
 
 
 def unknown_global_option(options: list[str]) -> str:
@@ -1454,7 +1456,7 @@ def unknown_global_option(options: list[str]) -> str:
             i += 2
             continue
         if not (word in GIT_FLAGS or GIT_SHORT_FLAG.fullmatch(word)
-                or ("=" in word and (name in GIT_VALUED[2:] or name == "--list-cmds"))):
+                or ("=" in word and name in GIT_EQ_VALUED)):
             return word
         i += 1
     return ""

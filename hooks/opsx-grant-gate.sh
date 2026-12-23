@@ -188,7 +188,18 @@ REDIRECT = {
     "curl": {"-x", "--proxy", "--preproxy", "--resolve", "--connect-to", "-K", "--config", "--socks4", "--socks4a", "--socks5",
              "--socks5-hostname", "--url-query"},
     "wget": {"-e", "--execute", "-i", "--input-file", "-B", "--base", "--config"},
+    "http": {"--proxy"},
+    "https": {"--proxy"},
 }
+SHELLS = ("sh", "bash", "zsh", "dash")
+
+def hidden_code(words):
+    """words[0] 跑的程式碼在骨架裡看不到：shell 帶 -c 或沒有腳本檔（從管線讀），直譯器帶內嵌程式碼選項"""
+    name, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if name in SHELLS:
+        return (any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w) for w in args)
+                or not any(not w.startswith("-") for w in args))
+    return bool(INTERP.fullmatch(name)) and any(INLINE.fullmatch(w) for w in args)
 
 def local_url(word):
     m = re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/?#]*)(?:[/?#].*)?", word)
@@ -199,13 +210,13 @@ def external(segment):
     words = cs.command_words(segment.split())
     words = words[cs.run_command_index(words):]
     name = words[0].rsplit("/", 1)[-1] if words else ""
+    # 寧可多擋：看不到的程式碼（sh -c 的字串、管線進 shell、find -exec perl -e）只要同一條指令別處提到網路指令字就算外部
+    if words and any(hidden_code(words[i:]) for i in range(len(words) if name in RUNNERS else 1)):
+        return bool(RAW_NET.search(os.environ["OPSX_CMD"]))
     # 這些指令把後面的字當指令跑（find 的 -exec／-ok、sh -c 的字串、ssh 遠端指令）：後面任一字是網路指令就算外部呼叫。
     # 寧可多擋：find -name curl 這種只是當參數提到的也擋，要放行改寫成不提網路指令名的寫法
     if name in RUNNERS:
         return any(w.strip("'\"").rsplit("/", 1)[-1] in NET for w in words[1:])
-    # 寧可多擋：同一條指令別段提到網路指令字，這段的內嵌程式碼也算外部
-    if INTERP.fullmatch(name) and any(INLINE.fullmatch(w) for w in words[1:]):
-        return bool(RAW_NET.search(os.environ["OPSX_CMD"]))
     if name not in NET:
         return False
     valued, redirect = VALUED.get(name, set()), REDIRECT.get(name, set())
