@@ -1287,11 +1287,16 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch s1 ')" 0 "dispatch-paused 在：待指派的卡不派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx dispatch i5 ')" 0 "dispatch-paused 在：不補收件匣：$(cat "$OPSX_FAKE_LOG")"
 assert_grep "^opsx dispatch u --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+# 每輪記一行（使用者 2026-12-23 題 9A）：暫停期間每輪都看得到為什麼沒派
+assert_eq "$(grep -c 'dispatch-paused 在，暫停派新卡' "$LOG")" 1 "暫停那輪記一行：$(cat "$LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c 'dispatch-paused 在，暫停派新卡' "$LOG")" 1 "下一輪再記一行：$(cat "$LOG")"
 rm -f "$OPSX_STATE_DIR/dispatch-paused" "$MEMO"
-# 不在（反例）：待指派的卡照派
+# 不在（反例）：待指派的卡照派，不記暫停
 cards "$PAUSED_CARDS"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch s1 --agent claude " "$OPSX_FAKE_LOG"
+assert_eq "$(grep -c 'dispatch-paused 在，暫停派新卡' "$LOG")" 0 "不在時不記暫停：$(cat "$LOG")"
 rm -f "$MEMO"
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
 

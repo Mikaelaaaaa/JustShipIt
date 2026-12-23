@@ -200,6 +200,11 @@ assert_eq "$(q "$(opsx collect --root "$ROOT")" coordinator_stale)" false "最�
 printf '%s -- 開始一輪\n' "$(ago_log 1)" > "$OPSX_STATE_DIR/coordinator.log"
 assert_eq "$(q "$(opsx collect --root "$ROOT")" coordinator_stale)" true "有 log 但沒有結束列"
 mv "$OPSX_STATE_DIR/coordinator.log" "$FX/coordinator-done.log"
+# ---------- dispatch-paused（使用者 2026-12-23 題 9A）：<state>/dispatch-paused 在時 dispatch_paused 是 true，給看板顯示「暫停派新卡」 ----------
+assert_eq "$(q "$J7" dispatch_paused)" false "沒有 dispatch-paused 檔是 false"
+: > "$OPSX_STATE_DIR/dispatch-paused"
+assert_eq "$(q "$(opsx collect --root "$ROOT")" dispatch_paused)" true "有 dispatch-paused 檔是 true"
+mv "$OPSX_STATE_DIR/dispatch-paused" "$FX/dispatch-paused-done"
 # ---------- shortcut 快照 debt.json（debt-board-count）：沒有檔是 {}；有就帶出每筆的 file、line、limit、trigger；壞掉記 errors ----------
 assert_eq "$(q "$J7" debt)" '{}' "沒有 debt.json 時 debt 是空物件"
 printf '{"a":[{"file":"x.py","line":3,"comment":"單 worker, 量大再拆","limit":"單 worker","trigger":"量大再拆"},{"file":"y.py","line":9,"limit":"上限","trigger":""}],"b":[{"file":"z.py","line":1,"limit":"l","trigger":"t"}]}' > "$OPSX_STATE_DIR/debt.json"

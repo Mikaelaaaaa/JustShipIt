@@ -1142,7 +1142,7 @@ function pageBoard(){
   }).join('');
   const dc=ui.drawer&&byKey(ui.drawer);
   const [un,orph]=strayLists();
-  return `${coordinatorStaleHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
+  return `${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
 }
 /* 範圍選到單一 repo 時多一行長期授權（grants.toml） */
 function repoGrantsHtml(){
@@ -1408,6 +1408,10 @@ function bannerItems(events,cards,lastSeen){
 /* 協調者停了不能關：停著的時候沒有人答 gate、補派卡；看板走 HTTP，herdr 掛了也看得到 */
 function coordinatorStaleHtml(d){
   return d.coordinator_stale?`<div class="banner stale" role="alert"><span class="t">協調者停了</span>coordinate 超過 ${d.coordinator_stale_minutes} 分鐘沒跑完一輪：沒有人照建議答 gate、補派卡。看 coordinator.log 與 launchd 排程（opsx init --global 裝的）</div>`:'';
+}
+/* 暫停派卡跟協調者停了一樣不能關：<state>/dispatch-paused 在的期間待指派的卡都不會被派 */
+function dispatchPausedHtml(d){
+  return d.dispatch_paused?`<div class="banner stale" role="status"><span class="t">暫停派新卡</span>dispatch-paused 在：協調者不派新卡、不補收件匣；重派死掉的卡、gate 通知照常。刪掉狀態目錄的 dispatch-paused 就恢復</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';

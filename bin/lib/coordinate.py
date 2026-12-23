@@ -2870,8 +2870,11 @@ def one_round(state, dry):
                     r.revive(c, repo_paths[c["repo"]])
         except DispatchFieldError as e:
             r.bad_dispatch(c, e)
-    # <state>/dispatch-paused 在時不派新卡、不補收件匣；重派死掉的卡、gate 通知照常
-    if not paused and not os.path.exists(os.path.join(r.state, "dispatch-paused")):
+    # <state>/dispatch-paused 在時不派新卡、不補收件匣；重派死掉的卡、gate 通知照常。每輪記一行，看 log 就知道為什麼沒派
+    pause_file = os.path.join(r.state, "dispatch-paused")
+    if os.path.exists(pause_file):
+        r.log("-- dispatch-paused 在，暫停派新卡（刪 %s 恢復）" % pause_file)
+    elif not paused:
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
     # 用量上限暫停時照樣比對：通知不佔 pane
     r.notify_todo(cards)
