@@ -61,6 +61,9 @@ allow=["Read","Edit","Write","Glob","Grep","Bash(git status:*)","Bash(git diff:*
        "Bash(pnpm test:*)","Bash(pnpm vitest:*)","Bash(TEST_DATABASE_URL=* pnpm vitest:*)","Bash(TEST_DATABASE_URL=* pnpm test:*)","Bash(pnpm build:*)","Bash(pnpm lint:*)","Bash(pnpm typecheck:*)","Bash(npx vitest:*)","Bash(pytest:*)","Bash(uv run:*)","Bash(ruff:*)","Bash(go test:*)",
        "Bash(openspec:*)","Bash(opsx:*)","Bash(ls:*)","Bash(cat:*)","Bash(grep:*)","Bash(rg:*)","Bash(find:*)","Bash(node:*)","Bash(python3:*)",
        "Bash(jq:*)","Bash(head:*)","Bash(tail:*)","Bash(wc:*)","Bash(sed -n:*)","Bash(diff:*)","Bash(sort:*)","Bash(bash tests/:*)","Bash(bash tests/*)","Bash(tests/run.sh:*)","Bash(herdr agent:*)","Bash(herdr pane read:*)","Bash(orca status:*)","Bash(orca repo list:*)","Bash(orca repo add:*)","Bash(orca repo set:*)","Bash(orca worktree list:*)","Bash(orca tab create:*)","Bash(orca terminal read:*)",
+       # Orca 引擎用的子指令，逐條放：不放 Bash(orca:*)，也不放 terminal switch、orchestration gate-*／task-*、computer、browser
+       "Bash(orca terminal create:*)","Bash(orca terminal send:*)","Bash(orca terminal list:*)","Bash(orca terminal wait:*)","Bash(orca terminal close:*)",
+       "Bash(orca orchestration worker-start:*)","Bash(orca orchestration worker-list:*)","Bash(orca orchestration worker-stop:*)","Bash(orca orchestration ask:*)","Bash(orca orchestration reply:*)","Bash(orca orchestration check:*)","Bash(orca orchestration send:*)",
        "Bash(git show:*)","Bash(git branch:*)","Bash(git rev-parse:*)","Bash(git fetch:*)","Bash(git merge-base:*)","Bash(git merge:*)","Bash(git remote:*)","Bash(mkdir:*)",
        # rm 不放字首：形狀嚴格的普通 rm 由 hooks/opsx-grant-gate.sh 明說放行，其他寫法照 dontAsk 拒
        "Bash(chmod +x:*)","Bash(git switch:*)","Bash(bash evals/prepare-run.sh:*)",
