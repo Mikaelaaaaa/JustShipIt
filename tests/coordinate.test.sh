@@ -3883,6 +3883,32 @@ round || fail "via 繞圈也要跑完這一輪：$(cat "$FX/out")"
 assert_grep '^opsx stop ra ' "$OPSX_FAKE_LOG"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
+# 等協調者滿時限但在 relaunch 中不重開（反例）：autopilot 單卡、apply、進行中、hold 等協調者、agent idle、沒有 open gate，
+# _stuck 15 分鐘前起算。對照：同一份設定沒有標記時 revive 照常重開
+RS='{"slug":"ra","stage":"apply","section":"進行中","hold":"等協調者","dispatch":'"$D"',"agent_status":"idle"}'
+rl_disp ""; printf '{"_stuck":{"demo/ra":"%s"}}' "$(ago 15)" > "$MEMO"; cards "[$RS]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(ecount '^opsx (stop|dispatch) ra ')" 2 "沒有標記時等協調者滿 15 分鐘照常重開：$(cat "$OPSX_FAKE_LOG")"
+[ -n "$(memo_get _revived demo/ra)" ] || fail "照常重開要記 _revived：$(cat "$MEMO")"
+rm -f "$MEMO"
+# 條目 2 分鐘前開始 relaunch：不 stop、不 dispatch，log 一行 -- 含 relaunching_at，重開次數沒有增加
+rl_disp 2; RL_AT="$(jq -r '."demo/ra".relaunching_at' "$DISP")"
+printf '{"_stuck":{"demo/ra":"%s"}}' "$(ago 15)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(ecount '^opsx (stop|dispatch) ra ')" 0 "等協調者滿時限但在 relaunch 中不重開：$(cat "$OPSX_FAKE_LOG")"
+grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '等協調者' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含等協調者與 relaunching_at：$(cat "$LOG")"
+assert_eq "$(memo_get _revived demo/ra)" "" "略過不算重開：$(cat "$MEMO")"
+rm -f "$MEMO"; printf '{}' > "$DISP"
+
+# fan-out 父卡在 relaunch 中，子卡不重派（反例）：子卡 c via p、自己沒有標記，父卡 p 的條目 1 分鐘前開始 relaunch，c 的 agent 不在 herdr
+printf '{"demo/c":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"via":"p"},"demo/p":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"relaunching_at":"%s"}}' "$(ago 1)" > "$DISP"
+P_AT="$(jq -r '."demo/p".relaunching_at' "$DISP")"
+cards '[{"slug":"c","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"via":"p"},"agent_status":"unknown"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(ecount '^opsx (stop|dispatch) c ')" 0 "父卡在 relaunch 中不重派子卡：$(cat "$OPSX_FAKE_LOG")"
+grep -F ' -- ' "$LOG" | grep 'demo/c ' | grep 'demo/p' | grep -qF -- "$P_AT" || fail "log 要有 -- 行含 demo/p 的 relaunching_at：$(cat "$LOG")"
+rm -f "$MEMO"; printf '{}' > "$DISP"; ra unknown
+
 # dispatch.json 的條目不是物件（dispatch-entry-shape）：這輪不跑、退出非零，log 點名 key 與型別，不帶 traceback
 for pair in '["x"]|list' '"x"|str' '3|int' 'null|NoneType'; do
   v="${pair%|*}"; t="${pair#*|}"

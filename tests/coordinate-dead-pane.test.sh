@@ -70,6 +70,13 @@ assert_eq "$(count '^agent prompt c1 繼續$')" 0 "login changed 不送繼續：
 screen dead-empty-prompt.txt; idle_memo 10
 expect_redispatch "停在空提示滿 10 分鐘" "停在空提示"
 assert_eq "$(memo_get _empty_prompt demo/c1)" "" "重派後空提示計時歸零：$(cat "$MEMO")"
+# 畫面看得出 pane 死掉但在 relaunch 中不重派（反例）：同上停在空提示滿 10 分鐘，c1 的條目 2 分鐘前開始 relaunch
+RL_AT="$(ago 2)"
+ER='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","drive_pid":null,"relaunching_at":"'"$RL_AT"'"}'
+printf '{"demo/c1":%s}' "$ER" > "$DISP"; idle_memo 10
+expect_still "停在空提示滿 10 分鐘但 c1 在 relaunch 中"
+grep -F ' -- ' "$LOG" | grep 'demo/c1' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含 demo/c1 與 relaunching_at：$(cat "$LOG")"
+printf '{"demo/c1":%s}' "$E" > "$DISP"
 
 printf '⏺ x\n%s\n' "$STOP" > "$AR"; printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 10)" > "$MEMO"
 expect_redispatch "送繼續滿 10 分鐘仍停住" "繼續後仍停住"
