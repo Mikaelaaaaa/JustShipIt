@@ -450,6 +450,16 @@ def suggested_command(text: str) -> tuple:
     return found[0], ""
 
 
+def guess_format(output: str, cwd: str) -> tuple | None:
+    """不知道是哪條指令的輸出：照總結行認格式，先認到的算，回 ((格式, []), 解析結果)；都認不得回 None。"""
+    wt = worktree_top(cwd)
+    for fmt in ("vitest", "runsh", "pytest"):
+        parsed = PARSERS[fmt](output, [], cwd, wt)
+        if parsed is not None:
+            return (fmt, []), parsed
+    return None
+
+
 def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, gate_id: str, opened_at: str, outcome: str, output: str) -> int:
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
@@ -459,16 +469,12 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if source == "answer":
         cmd, uncounted = suggested_command(cmd)
     if source == "answer" and not cmd:
-        # 不知道跑了哪些檔：照總結行認格式，先認到的算
         wt = worktree_top(cwd)
-        for fmt in ("vitest", "runsh", "pytest"):
-            parsed = PARSERS[fmt](output, [], cwd, wt)
-            if parsed is not None:
-                kind = (fmt, [])
-                break
-        else:
+        guessed = guess_format(output, cwd)
+        if guessed is None:
             print("opsx test-record: 貼回的答案裡沒有認得的測試輸出，不寫紀錄", file=sys.stderr)
             return NOT_RECOGNISED
+        kind, parsed = guessed
     else:
         kind = command_kind(cmd)
         if kind is None:
@@ -484,6 +490,12 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             parsed = parse_pytest(output, kind[1], cwd, wt, trust_args=source == "hook")
         else:
             parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
+        # 人貼回的不一定是建議那條指令的輸出：格式對不上時照總結行認，只記總數（D15）
+        if parsed is None and source == "answer":
+            guessed = guess_format(output, cwd)
+            if guessed is not None:
+                kind, parsed = guessed
+                uncounted = "貼回的輸出不是 gate 建議那條指令（%s）的格式，看不出跑了哪些檔" % cmd
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED

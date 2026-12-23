@@ -151,6 +151,17 @@ printf '%s' "$err" | grep -q '好幾條測試指令' || fail "stderr 要說好�
 gates '跑 `TEST_HOST=[::1]:5532 pnpm vitest run a.test.ts`'; opened
 err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：IPv6 建議"
 assert_eq "$(tail -n 1 "$J" | jq -r '.files["a.test.ts"] != null')" true "vitest 建議帶 [::1] 照寫 a.test.ts：$err"
+# 貼回的輸出不是建議指令的格式：照總結行認格式，只記總數並說明；有失敗時列到的檔寫紅（D15）
+gates '跑 `pytest tests/test_a.py`'; opened
+n="$(lines "$J")"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：格式不同"
+assert_eq "$(lines "$J")" "$((n + 1))" "格式不同的貼回照寫一筆：$err"
+assert_eq "$(tail -n 1 "$J" | jq '.files | length')" 0 "格式不同的通過貼回不寫每檔紀錄"
+printf '%s' "$err" | grep -q '格式' || fail "stderr 要說格式不同：$err"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+gates '跑 `pytest tests/test_a.py`'; opened
+opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-fail.txt")" >/dev/null 2>&1 || fail "answer 退出非 0：格式不同且失敗"
+assert_eq "$(opsx test-record verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "格式不同的失敗貼回讓 a.test.ts 判紅"
 
 # ---------- 開 gate 之後內容變了，貼回的輸出測的不是現在的內容：不寫，stderr 與送給 agent 的話都說明，答案照寫 ----------
 gates; opened
