@@ -293,13 +293,31 @@ done <<'EOF'
 test_subok.py uu.|1 passed, 2 subtests passed in 0.00s|1|0
 test_subok.py u-.|1 passed, 1 skipped, 1 subtests passed in 0.00s|1|1
 test_subok.py y.|1 passed, 1 xfailed in 0.00s|1|1
+test_subok.py -.|1 passed, 1 subtests skipped in 0.00s|1|1
 EOF
-# 認不得的進度字元：那行不算任何檔，沒有每檔結果，不寫
-printf 'test_a.py .Q\n\n======= 2 passed in 0.01s =======\n' > "$FX/badchar.txt"
+# 總結行的 subtests failed 也認得：失敗的執行照寫（design D11）
+printf 'test_subok.py F                    [100%%]\n\n======= 1 failed, 1 subtests failed in 0.01s =======\n' > "$FX/subfailed.txt"
 n="$(lines "$J")"
-rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest' < "$FX/badchar.txt" 2>"$FX/err" || rc=$?
+hook "$R" PostToolUseFailure 'pytest test_subok.py' "$FX/subfailed.txt" >/dev/null || fail "subtests failed hook 報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "總結行有 subtests failed 也要寫紀錄"
+assert_eq "$(verdict demo-card --repo "$R" test_subok.py | cut -f2)" red "subtests failed 的檔判紅"
+# pytest 9.0.3 實跑的 subtests 輸出（預設 verbosity 與 -q），subtest 失敗都判紅
+while IFS='|' read -r cmd fx; do
+  n="$(lines "$J")"
+  hook "$R" PostToolUseFailure "$cmd" "$F/$fx" >/dev/null || fail "hook 報錯：$fx"
+  assert_eq "$(lines "$J")" "$((n + 1))" "實跑輸出要寫紀錄：$fx"
+  assert_eq "$(verdict demo-card --repo "$R" test_sub.py | cut -f2)" red "實跑 subtest 失敗判紅：$fx"
+done <<'EOF'
+pytest test_sub.py|pytest-subtests-default.txt
+pytest -q test_sub.py|pytest-subtests-q.txt
+EOF
+# 認不得的進度字元：那行不算任何檔，加總對得上也不能讓檔變綠。跑的是資料夾，-q 的「只有一個檔就算給它」不適用
+printf 'tests/test_a.py .Q\n\n======= 1 passed in 0.01s =======\n' > "$FX/badchar.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests' < "$FX/badchar.txt" 2>"$FX/err" || rc=$?
 assert_eq "$rc" 3 "認不得的進度字元退出 3"
 assert_eq "$(lines "$J")" "$n" "認不得的進度字元不寫紀錄"
+[ "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" != green ] || fail "認不得的進度字元不能讓 tests/test_a.py 變綠"
 
 # ---------- 沒有每檔結果的紀錄照寫、退出 0，hook 告訴 agent 不算任何檔（D4）----------
 printf 'tests/test_a.py .                  [100%%]\n\n======= 1 passed in 0.01s =======\n' > "$FX/one-file.txt"
@@ -338,6 +356,24 @@ n="$(lines "$J")"
 opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/answer-red.txt" 2>"$FX/err" || fail "failed > 0 對不上要照寫：$(cat "$FX/err")"
 assert_eq "$(lines "$J")" "$((n + 1))" "answer 來源 failed > 0 對不上照寫"
 assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "answer 來源 failed > 0 列到的檔判紅"
+# 假檔行列到的檔自己沒有失敗，靠整次執行以失敗結束判紅
+assert_eq "$(verdict demo-card --repo "$R" src/other.test.ts | cut -f2,3)" "red	整次執行以失敗結束" "假檔行列到的檔也判紅"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "對不上的失敗執行帶 run_failed"
+
+# ---------- answer 取不到指令、輸出有失敗：列到的檔照寫成紅，不讓較舊的綠繼續算數 ----------
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" green "前提：a.test.ts 綠"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd '請在沙盒外跑 ring3，把輸出貼回' < "$F/vitest-fail.txt" 2>"$FX/err" || fail "取不到指令的失敗輸出要照寫：$(cat "$FX/err")"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "取不到指令的失敗輸出讓 a.test.ts 判紅"
+
+# ---------- vitest 檔行的符號是 ❯ 或 ×：那個檔失敗了，括號裡沒寫失敗數也不能判綠 ----------
+printf ' ❯  TS  a.test-d.ts (2 tests) 4ms\n\n Type Errors  1 failed\n      Tests  2 passed (2)\n' > "$FX/vitest-ts-fail.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test-d.ts' < "$FX/vitest-ts-fail.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "失敗符號的檔 answer 不寫綠"
+assert_eq "$(lines "$J")" "$n" "失敗符號的檔 answer 不寫紀錄"
+hook "$R" PostToolUseFailure 'pnpm vitest run a.test-d.ts' "$FX/vitest-ts-fail.txt" >/dev/null || fail "hook 報錯：失敗符號"
+assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2,3)" "red	failed 1" "失敗符號的檔判紅"
 
 # ---------- 失敗的執行對不上也要寫紅：不能讓同內容較舊的綠紀錄繼續算數 ----------
 hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
