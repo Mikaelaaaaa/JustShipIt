@@ -2295,17 +2295,19 @@ class Round:
         owner = self.session_feature_of(top, repo, slug)
         if owner is None or human_stopped(self.dispatch_file.get("%s/@%s" % (repo, owner)), None):
             return owner
-        return owner if slug in self.session_takes(top, repo, owner) else None
+        pr = pr_of(self.workplan(top), slug)
+        return owner if pr is not None and pr.get("branch") in self.session_takes(top, repo, owner) else None
 
     def session_takes(self, top, repo, feature):
-        """feature 的 session 會接的卡：feature_plan 列到的卡；feature 被活著的單卡擋住時一張都不接。每輪每個 feature 算一次。"""
+        """feature 的 session 會接的 PR 分支：feature_plan 列到的主 change 的分支；feature 被活著的單卡擋住時一條都不接。
+        用分支比不用卡名比：同一個 PR 的其他卡跟主 change 共用分支，session 接了主 change 就會依序做到它們。每輪每個 feature 算一次。"""
         if (top, feature) not in self.takes:
             try:
                 plan = chain.feature_plan(top, feature)
             except SystemExit:
                 plan = []
             single, _ = self.feature_members(repo, feature, plan)
-            self.takes[(top, feature)] = set() if self.single_live(repo, single) else {p[0] for p in plan}
+            self.takes[(top, feature)] = set() if self.single_live(repo, single) else {p[1] for p in plan}
         return self.takes[(top, feature)]
 
     def single_live(self, repo, single):

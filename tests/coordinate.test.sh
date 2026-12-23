@@ -2037,6 +2037,26 @@ round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch m4" "$OPSX_FAKE_LOG"
 grep -q 'demo/m4 屬於 feature g，由那個 session 做' "$LOG" || fail "session 會接的 m4 要記由 session 做：$(cat "$LOG")"
 rm -f "$MEMO"
+# 反例：PR m4 底下第二張卡 w4 跟 m4 同一條分支，session 接 m4 就會做到 w4，不單卡派
+auto_wp merged
+cat >> "$R/openspec/workplan.yaml" <<'EOF'
+      - name: m4
+        branch: feat/m4/u
+        status: pending
+        depends-on: []
+        changes:
+          - name: m4
+            status: pending
+          - name: w4
+            status: pending
+EOF
+mkcard w4
+cards '[{"slug":"m4"},{"slug":"w4"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch w4" "$OPSX_FAKE_LOG"
+grep -q 'demo/w4 屬於 feature g，由那個 session 做' "$LOG" || fail "同 PR 的 w4 要記由 session 做：$(cat "$LOG")"
+rm -rf "$R/openspec/changes/w4"; rm -f "$MEMO"
+m4_wp pending ""
 # 反例：人停的 session 底下，沒有 tasks.md 的卡照舊等
 rm "$R/openspec/changes/m4/tasks.md"
 printf '{"demo/@g":{%s,"mode":"stopped","stopped_by":"human","stopped_at":"2026-11-07T11:00:00+08:00"},"demo/m4":%s}' "$AUTO_G" "$CSTOP" > "$DISP"
