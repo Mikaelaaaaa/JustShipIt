@@ -384,6 +384,13 @@ wc_deps() { python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); impor
 fs = chain.load_workplan(sys.argv[2] + "/openspec/workplan.yaml").get("features") or []
 print(" ".join("%s:%s" % (c["name"], ",".join(c.get("depends-on") or [])) for f in fs for p in f.get("prs") or [] for c in p.get("changes") or []))' "$OPSX_ROOT/bin/lib" "$W"; }
 assert_eq "$(wc_deps)" "wt: wu: ws:wt" "ws 不再等 wr，接手 wr 還沒做完的 wt，不接做完的 wu"
+# 別支 PR 依賴被捨棄的子 change（使用者 2026-12-23 R02→A）：改等子 change 所屬的 PR 合併，不是什麼都不等
+XB="$(opsx new --name xb --repo "$W" -- 別支 PR 依賴的子 change)"
+printf '%s\n' 'features:' '  - name: fx' '    prs:' '      - name: xp' '        branch: feat/xp/m' '        status: pending' '        changes:' \
+  '          - name: xa' '            status: pending' '          - name: xb' '            status: pending' \
+  '      - name: xq' '        branch: feat/xq/m' '        status: pending' '        depends-on: [xb]' '        changes:' '          - name: xq' '            status: pending' > "$W/openspec/workplan.yaml"
+out="$(opsx drop "$XB" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 別支 PR 依賴的子 change：$out"
+assert_eq "$(wp)" "xp: xq:xp" "xq 不再等 xb，改等 xb 所屬的 PR xp 合併"
 mv "$W/wp-keep.yaml" "$W/openspec/workplan.yaml"
 before="$(shasum "$W/openspec/workplan.yaml")"
 out="$(opsx drop "$WQ" --repo "$W" -- 不要了 2>&1)"; assert_eq "$?" 0 "drop 不在 workplan 的卡照樣成功：$out"

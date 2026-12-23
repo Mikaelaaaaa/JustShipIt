@@ -351,6 +351,9 @@ def _folded(text: str, src: str, into, plan: dict, inherit=None) -> str:
         finished = {c.get("name") for c in kids if c.get("status") in ("done", "skipped")}
         sibs = [d for d in own.get("depends-on") or [] if d != src and d not in finished] or None
     (whole, names), lines = _gone(prs, src, into), text.split("\n")
+    # 捨棄的子 change 所屬 PR 還在時，PR 外依賴它的改等那支 PR 合併：它的兄弟與上游都還在那支 PR 裡（使用者 2026-12-23 R02→A）
+    if into is None and mine is not None and not whole:
+        to = [mine["name"]]
     walk = lambda: [(f, _children(lines, f, "feature") or []) for f in _items(lines, _header(lines, "features", 0, len(lines), 0))]
     if mine is not None:
         feature, pr = next((f, p) for f, ps in walk() for p in ps if p[3] == mine["name"])
