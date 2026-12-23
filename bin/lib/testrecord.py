@@ -266,15 +266,16 @@ def under(key: str, root: str) -> bool:
 
 # 每種格式一個：給指令參數，回「紀錄裡這個檔存在、且在這次指令的範圍內」的判斷。
 # 範圍猜不準時一律往放寬的方向猜，合法的跑法不能被擋。
-PYTEST_PATH_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
-                          "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config"}
+PYTEST_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
+                     "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config",
+                     "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--tb", "-n", "--durations"}
 
 
 def pytest_in_scope(args: list, cwd: str, wt: str):
     # 設定檔（-c pyproject.toml）也是存在的路徑，只認 .py 檔與資料夾；
-    # 值是路徑的選項（--ignore tests/slow）後面那個不算，不然範圍會縮成那個資料夾
+    # 帶值選項（--ignore tests/slow、-m e2e）後面那個剛好是資料夾也不算，不然範圍會縮成那個資料夾
     roots = [rel(a, cwd, wt) for prev, a in zip([""] + args, args)
-             if prev not in PYTEST_PATH_VALUE_OPTS
+             if prev not in PYTEST_VALUE_OPTS
              and (os.path.isdir(os.path.join(cwd, a)) or (a.endswith(".py") and os.path.isfile(os.path.join(cwd, a))))]
     roots = roots or [rel(".", cwd, wt)]
     return lambda k: os.path.isfile(os.path.join(wt, k)) and any(under(k, r) for r in roots)
@@ -292,7 +293,8 @@ def vitest_in_scope(args: list, cwd: str, wt: str):
 def vitest_filter(a: str, cwd: str, wt: str) -> str:
     # vitest 認得 a.test.ts:12、./a.test.ts、絕對路徑，比對不分大小寫：換成跟紀錄的鍵同一種寫法
     a = re.sub(r":\d+$", "", a)
-    if a.startswith(".") or os.path.isabs(a):
+    # .integration.test 這種點開頭的是子字串，不是路徑
+    if a.startswith(("./", "../")) or os.path.isabs(a):
         a = rel(a, cwd, wt)
     return a.lower()
 

@@ -20,6 +20,9 @@ printf 'exit 0\n' > "$R/tests/hooks.test.sh"
 printf 'exit 0\n' > "$R/tests/fine.test.sh"
 printf 'test("a", () => {})\n' > "$R/a.test.ts"
 printf 'test("b", () => {})\n' > "$R/b.test.ts"
+printf 'test("u", () => {})\n' > "$R/src/UserCard.test.ts"
+# 帶值選項的值剛好是存在的資料夾（-m e2e、--cache-dir .pytest_cache）
+mkdir -p "$R/e2e" "$R/.pytest_cache"
 printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
 # 選項帶的設定檔真的存在，才看得出它不會被當成路徑參數縮小範圍
 printf '[tool.pytest.ini_options]\n' > "$R/pyproject.toml"
@@ -95,7 +98,21 @@ pytest --cov src|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 pnpm vitest run ./a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 pnpm vitest run A.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 pnpm vitest run a.test.ts:12|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pytest -m e2e|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest --cache-dir .pytest_cache|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 EOF
+# 檔名有大寫、篩選字小寫：比對兩邊都不分大小寫
+sed 's/ a\.test\.ts/ src\/UserCard.test.ts/' "$F/vitest-pass.txt" > "$FX/vitest-usercard.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run usercard.test.ts' "$FX/vitest-usercard.txt" >/dev/null || fail "hook 退出非 0：大寫檔名"
+assert_eq "$(lines "$J")" "$((n + 1))" "大寫檔名、小寫篩選字也要寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["src/UserCard.test.ts"]')" "3 0 0" "src/UserCard.test.ts 的計數"
+# 從子資料夾跑、點開頭但不是 ./ 的篩選字：照原樣比對子字串，不換算成路徑
+sed 's#packages/db/##' "$F/vitest-skipped.txt" > "$FX/vitest-skipped-sub.txt"
+n="$(lines "$J")"
+hook "$R/packages/db" PostToolUse 'pnpm vitest run .integration.test' "$FX/vitest-skipped-sub.txt" >/dev/null || fail "hook 退出非 0：子資料夾的點開頭篩選字"
+assert_eq "$(lines "$J")" "$((n + 1))" "子資料夾的點開頭篩選字也要寫"
+assert_eq "$(tail -n 1 "$J" | counts ".files[\"$V/record-visibility.integration.test.ts\"]")" "0 5 0" "子資料夾跑時 record-visibility 的計數"
 # 絕對路徑的篩選字換成相對 worktree 根再比對
 n="$(lines "$J")"
 hook "$R" PostToolUse "pnpm vitest run $R/a.test.ts" "$F/vitest-pass.txt" >/dev/null || fail "hook 退出非 0：絕對路徑"
