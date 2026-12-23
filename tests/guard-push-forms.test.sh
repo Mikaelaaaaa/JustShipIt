@@ -43,4 +43,10 @@ for c in 'git push -u origin feat' 'git push origin feat' 'git push --repo=origi
   expect_allow "$c"
 done
 
+# Scenario: 續行後的 # 不讓推 main 繞過檢查；續行後真的註解裡的 push 不被擋
+# 驗收：openspec/changes/skeleton-continuation-hash/specs/skeleton-comment-start/spec.md
+mkdir -p "$FEAT/x#y"
+expect_deny $'git -C x\\\n#y push origin main' 'Do not push directly to main/master'
+expect_allow $'git status \\\n# push origin main'
+
 echo "guard-push-forms ok"
