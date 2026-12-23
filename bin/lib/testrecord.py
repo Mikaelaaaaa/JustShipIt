@@ -195,8 +195,9 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         c = parse_counts([p for p in m.group(4).split("|") if p.strip()], VITEST_WORDS, set())
         if c is None:
             return None
+        # 檔本身失敗、括號裡卻沒寫失敗數時，看不出哪幾個案例沒過，整個檔都算失敗；0 個案例也至少算 1 個，檔才會判紅（design D13）
         if m.group(1) in VITEST_FAILED and not c["failed"]:
-            c["failed"] = 1
+            c["failed"] = max(1, int(m.group(3)) - c["skipped"])
         c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
         add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
     return files, totals, 0, 0

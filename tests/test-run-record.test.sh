@@ -394,7 +394,9 @@ pnpm vitest run a.test-d.ts
 請在沙盒外跑型別檢查，把輸出貼回
 EOF
 hook "$R" PostToolUseFailure 'pnpm vitest run a.test-d.ts' "$FX/vitest-ts-fail.txt" >/dev/null || fail "hook 報錯：失敗符號"
-assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2,3)" "red	failed 1" "失敗符號的檔判紅"
+# 括號裡沒寫失敗數時，那個檔的案例全部算失敗（design D13）
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test-d.ts"]')" "0 0 2" "失敗符號的檔案例全部算失敗"
+assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2,3)" "red	failed 2" "失敗符號的檔判紅"
 # 載入失敗的檔印 (0 test)：passed 不能是負數
 printf ' ✓ a.test.ts (1 test) 1ms\n ❯ src/other.test.ts (0 test)\n\n      Tests  1 passed (1)\n' > "$FX/vitest-zero.txt"
 opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-zero.txt" 2>"$FX/err" || fail "(0 test) 的失敗要照寫：$(cat "$FX/err")"
