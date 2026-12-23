@@ -492,6 +492,7 @@ class Round:
             return True
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
         if status is None:
+            self.supersede_scenario_gates(gates_path, gate_id)
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
         return False
@@ -509,6 +510,25 @@ class Round:
                 return gate_id, "ok"
             n += 1
             gate_id = "%s-r%d" % (base, n)
+
+    def supersede_scenario_gates(self, gates_path, new_id):
+        """少掉的情境清單變了、要開 new_id 這題前，把還開著的舊 scenario-drop 題標成被取代並關掉，看板上只剩新題等人答。"""
+        if self.dry or not os.path.exists(gates_path):
+            return
+        with open(gates_path, encoding="utf-8") as f:
+            parts = re.split(r"(?m)^(?=## )", f.read())
+        now, changed = self.now.isoformat(timespec="seconds"), False
+        for i, part in enumerate(parts):
+            gid = part.split("\n", 1)[0][3:].strip()
+            if not gid.startswith(SCENARIO_DROP_GATE) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
+                continue
+            body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
+            tail = len(body) - len(body.rstrip("\n"))
+            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
+            self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
+            changed = True
+        if changed:
+            safefile.write_atomic(gates_path, "".join(parts))
 
     def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""

@@ -606,6 +606,16 @@ assert_eq "$(grep -c '^## scenario-check-failed-r2$' "$GATES_G")" 0 "答自己�
 assert_eq "$(count '^notification show \[demo/g\] ')" 0 "答自己跑 archive 後不通知"
 assert_eq "$(count '^openspec archive')" 0 "答自己跑 archive 後協調者也不歸檔"
 grep -- '--' "$LOG" | grep g | grep -q '自己跑' || fail "要記一行 log 說等人自己跑 archive：$(cat "$LOG")"
+# 少掉的情境清單變了（使用者 2026-12-23 題 3A）：舊題標成被取代、關掉，再開新題（正例）；清單沒變不動舊題（反例在上面「gate 開著不再開」）
+scn_clean; scn_fx A; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+scn_fx ""
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 2 "清單變了要開新題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^status: open$' "$GATES_G")" 1 "只剩新題開著：$(cat "$GATES_G")"
+assert_grep '^answer: 被取代：少掉的情境清單變了，改看 scenario-drop-' "$GATES_G"
+assert_eq "$(grep -A3 '^status: open$' "$GATES_G" | grep -c 'scenario "A"')" 1 "開著的是新清單那題：$(cat "$GATES_G")"
+assert_eq "$(count '^openspec archive')" 0 "清單變了照樣不歸檔"
 # --dry：照樣不歸檔，不寫 gates.md
 scn_clean; scn_fx A; cards "[$G]"
 round --dry || fail "rc: $(cat "$FX/out")"
