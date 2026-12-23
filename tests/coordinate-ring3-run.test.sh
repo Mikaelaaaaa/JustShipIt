@@ -339,6 +339,15 @@ round || fail "認不出紅的檔 rc：$(cat "$FX/out")"
 wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "要作答：$(cat "$LOG")"
 wait_ring3_idle
 assert_eq "$(reds_of demo/kb-a a.integration.test.ts)$(reds_of demo/kb-a b.integration.test.ts)" 11 "認不出哪個檔紅時兩個檔各 +1"
+# 逾時也一樣（D22）：vitest 卡住超過 ring3 的時限，被停掉、沒印結果
+reset_fakes; rm -f "$REDS"; : > "$FX/ring3-hold"; export OPSX_MECHRUN_TIMEOUT=2
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts b.integration.test.ts"
+: > "$FX/ring3-hold"
+round || fail "逾時 rc：$(cat "$FX/out")"
+wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "逾時要作答：$(cat "$LOG")"
+unset OPSX_MECHRUN_TIMEOUT; rm -f "$FX/ring3-hold"
+wait_ring3_idle
+assert_eq "$(reds_of demo/kb-a a.integration.test.ts)$(reds_of demo/kb-a b.integration.test.ts)" 11 "逾時時兩個檔各 +1"
 
 # ========== gate 在跑的期間被答掉，這次紅不計（反例，D19）==========
 reset_fakes; rm -f "$REDS"; printf '1' > "$FX/pnpm-rc"; : > "$FX/ring3-hold"
@@ -385,6 +394,18 @@ export OPSX_SANDBOX_EXEC="$SBX_SAVED"
 assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "找不到 sandbox-exec 不起子程序"
 assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
 assert_grep '找不到 sandbox-exec' "$R/openspec/changes/kb-a/gates.md"
+# 作答前起不來（角色密碼檔寫不進）：記號、下一輪交使用者，不每輪重起
+reset_fakes; rm -f "$REDS"
+mv "$OPSX_STATE_DIR/ring3/pw" "$FX/pw.saved"; : > "$OPSX_STATE_DIR/ring3/pw"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+round || fail "起不來 rc：$(cat "$FX/out")"
+wait_ring3_idle
+[ -f "$MARK" ] || fail "起不來要留記號：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out" 2>&1)"
+round || fail "起不來下一輪 rc：$(cat "$FX/out")"
+sleep 1
+assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "起不來不跑 migrate、建庫與測試"
+assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
+rm -f "$MARK" "$OPSX_STATE_DIR/ring3/pw"; mv "$FX/pw.saved" "$OPSX_STATE_DIR/ring3/pw"
 
 # ========== 歸檔刪庫（正例）／別張卡的庫不動（反例）==========
 reset_fakes; rm -f "$REDS"
@@ -429,8 +450,13 @@ wait_ring3_idle
 seed_reds '{"demo/kb-a":{"a.integration.test.ts":2},"demo/kb-ab":{"a.integration.test.ts":1}}'
 rm -f "$FX/node.calls"
 archive_kb_a; cards '[]'
+# 密碼檔刪不掉（這裡換成一個目錄）：寫一行 log，照常清掉登記與紅燈次數，這輪不中斷
+rm -f "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"; mkdir "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"
 round || fail "歸檔刪庫 rc：$(cat "$FX/out")"
 assert_eq "$(cat "$FX/node.calls")" "drop|app_kb_a_test" "只刪 kb-a 自己的庫"
+grep -q 'kb-a .*密碼檔.*刪不掉' "$LOG" || fail "密碼檔刪不掉要寫一行 log：$(cat "$LOG")"
+grep -q 'kb-a"' "$OPSX_STATE_DIR/ring3/dbs.json" && fail "密碼檔刪不掉也要清登記：$(cat "$OPSX_STATE_DIR/ring3/dbs.json")"
+rmdir "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"
 [ ! -f "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test" ] || fail "刪庫時一併刪角色密碼檔"
 [ -f "$OPSX_STATE_DIR/ring3/pw/app_kb_ab_test" ] || fail "kb-ab 的角色密碼檔不動"
 assert_eq "$(reds_of demo/kb-a a.integration.test.ts)" 0 "kb-a 的紅燈次數清掉"

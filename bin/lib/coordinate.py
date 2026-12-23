@@ -936,7 +936,7 @@ class Round:
             if mechshape.sandbox() is None:
                 why = "找不到 sandbox-exec"
             elif os.path.exists(mechshape.failed_mark(self.state, label, gate, shlex.join(list(mechshape.RING3) + files))):
-                why = "上次跑完答不進去"
+                why = "上次代跑起不來或跑完答不進去"
             elif over:
                 why = "%s 紅了 %d 次" % (over, ring3.RED_LIMIT)
             else:

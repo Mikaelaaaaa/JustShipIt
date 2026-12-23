@@ -287,11 +287,15 @@ def run(state, top, slug, sub, gate, worktree, label, files_text):
         mechrun.log(state, "?? %s gate %s ring3 不跑：%s" % (label, gate, why or "找不到 sandbox-exec"))
         return 1
     db = db_name(prefix_of(base), slug)
-    pw = role_password(state, db)
+    # 作答前起不來（state 寫不進）照 mechrun.run 記號、通知：不然 gate 還 open、鎖已放，下一輪又重起
+    try:
+        pw = role_password(state, db)
+        profile = mechrun.write_profile(state, label, gate, worktree)
+        # 先登記再建：建到一半失敗時，歸檔照樣刪得到已建的角色與庫
+        jsonfile.update(path(state, "dbs.json"), functools.partial(_register, "%s/%s" % (label.split("/")[0], slug), db, top))
+    except OSError as e:
+        return mechrun.give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
     url = card_url(base, db, pw)
-    profile = mechrun.write_profile(state, label, gate, worktree)
-    # 先登記再建：建到一半失敗時，歸檔照樣刪得到已建的角色與庫
-    jsonfile.update(path(state, "dbs.json"), functools.partial(_register, "%s/%s" % (label.split("/")[0], slug), db, top))
     rc, out = db_op("create", db, base, worktree, sbx, profile, pw)
     if rc != 0:
         return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("建庫 %s" % db, rc, out, db_timeout()), base, url))
@@ -346,6 +350,9 @@ def drop_archived(state, archived, log):
             os.remove(path(state, os.path.join("pw", rec["db"])))
         except FileNotFoundError:
             pass
+        except OSError as e:
+            # 庫與角色已刪，密碼檔只是殘檔：不能讓它擋住這一輪其餘的事
+            log("?? %s 已歸檔，角色密碼檔 %s 刪不掉：%s" % (key, rec["db"], e.strerror or e))
         jsonfile.update(path(state, "dbs.json"), functools.partial(_forget_exact, key))
         jsonfile.update(path(state, "reds.json"), functools.partial(_forget, key))
         log("ok   %s 已歸檔，刪掉測試庫 %s、它的角色與紅燈次數" % (key, rec["db"]))
