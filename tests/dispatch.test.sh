@@ -98,6 +98,20 @@ echo "$out" | grep -q 'acmecorp-ai · w1:tB · w1:pE' || fail "要說它在哪: 
 echo "$out" | grep -q 'opsx stop retry-backoff' || fail "要說怎麼換人: $out"
 assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不碰 herdr"
 
+# --- 條目被 reap 收掉（只有 reaped_at，mode 還是 autopilot）：pane 已經關了，同名卡可以再派，派完清掉 reaped_at ---
+mkdir -p "$R/openspec/changes/reaped-card"; printf 'schema: opsx\nkind: chore\n' > "$R/openspec/changes/reaped-card/.openspec.yaml"
+python3 -I -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));d["Acmecorp-CS/reaped-card"]={"mode":"autopilot","pane":"w1:pOLD","drive_pid":None,"reaped_at":"2026-12-18T09:00:00+08:00"};d["Other-Repo/reaped-card"]={"mode":"autopilot","pane":"w9:pOLD","reaped_at":"2026-12-18T09:00:00+08:00"};json.dump(d,open(p,"w"))' "$OPSX_STATE_DIR/dispatch.json"
+: > "$OPSX_FAKE_LOG"
+out="$(opsx dispatch reaped-card --agent claude --mode interactive 2>&1)"; assert_eq "$?" 0 "被 reap 收掉的條目不擋重派: $out"
+case "$out" in *已經派出去*|*還在跑*) fail "被 reap 收掉的條目不能說已經派著: $out" ;; esac
+assert_grep '^agent start reaped-card ' "$OPSX_FAKE_LOG"
+assert_eq "$(jq -r '."Acmecorp-CS/reaped-card" | [.mode, .pane, (has("reaped_at") | tostring)] | join(" ")' "$OPSX_STATE_DIR/dispatch.json")" "interactive w1:pE false" "重派後條目是新的 pane、沒有 reaped_at"
+# 反例：同一張卡現在沒有 reaped_at、沒標停，照舊拒派
+: > "$OPSX_FAKE_LOG"
+out="$(opsx dispatch reaped-card --agent claude --mode interactive 2>&1)"; [ $? -eq 2 ] || fail "還活著的條目要拒派: $out"
+echo "$out" | grep -q '已經派出去' || fail "還活著的條目要說已經派出去: $out"
+assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "拒絕時不碰 herdr"
+
 # --- agent start 回 agent_pane_busy（shell 還沒到 prompt）：同一個 pane 重試；一直 busy 就關 tab ---
 export OPSX_DISPATCH_RETRY_SLEEP=0
 mkdir -p "$R/openspec/changes/busy-card"; printf 'schema: opsx\n' > "$R/openspec/changes/busy-card/.openspec.yaml"
@@ -998,13 +1012,40 @@ WR="$(mk_repo Wt-Ro)"; mkdir -p "$WR/openspec/changes/c" "$WR/.git/worktrees"
 printf 'schema: opsx\ncreated: 2026-11-05\nkind: chore\n' > "$WR/openspec/changes/c/.openspec.yaml"
 printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$WR/openspec/changes/c/explore.md"
 chmod 555 "$WR/.git/worktrees"; : > "$OPSX_FAKE_LOG"
-out="$(cd "$WR" && opsx dispatch c --agent claude --mode interactive --kind chore 2>"$FX/wt.err")"; rc=$?
+out="$(cd "$FX" && opsx dispatch c --agent codex --mode interactive --kind chore --repo "$WR" 2>"$FX/wt.err")"; rc=$?
 chmod 755 "$WR/.git/worktrees"
 [ "$rc" -ne 0 ] || fail "worktree add 失敗要退出非零：$out $(cat "$FX/wt.err")"
 assert_grep 'git worktree add 失敗' "$FX/wt.err"
 assert_grep '到一般 terminal 跑' "$FX/wt.err"
 # 協調者單獨下就在沙盒外（排除 opsx dispatch *）：先指向單獨下 --queue，仍失敗才到一般 terminal
 assert_grep '單獨.*opsx dispatch c --queue.*到一般 terminal 跑' "$FX/wt.err"
+assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
+# 兩條重下指令都帶回原本給的選項；沒給的 --model 不憑空補上
+assert_grep "單獨下 opsx dispatch c --queue --agent codex --mode interactive --kind chore --repo ${WR}（" "$FX/wt.err"
+assert_grep "到一般 terminal 跑 opsx dispatch c --agent codex --mode interactive --kind chore --repo ${WR}\$" "$FX/wt.err"
+assert_not_grep '--model' "$FX/wt.err"
+# 用 --feature 派失敗：重下指令寫 --feature，不把 feature 名當卡名
+cat > "$WR/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: wf
+    depends-on: []
+    prs:
+      - name: c
+        branch: chore/c/mikaela
+        status: pending
+        depends-on: []
+        changes:
+          - name: c
+            status: pending
+EOF
+printf -- '- [ ] 1.1 x\n' > "$WR/openspec/changes/c/tasks.md"
+chmod 555 "$WR/.git/worktrees"; : > "$OPSX_FAKE_LOG"
+out="$(cd "$WR" && opsx dispatch --feature wf --agent claude --mode autopilot 2>"$FX/wt.err")"; rc=$?
+chmod 755 "$WR/.git/worktrees"
+[ "$rc" -ne 0 ] || fail "--feature 的 worktree add 失敗要退出非零：$out $(cat "$FX/wt.err")"
+assert_grep "單獨下 opsx dispatch --feature wf --queue --agent claude --mode autopilot（" "$FX/wt.err"
+assert_grep "到一般 terminal 跑 opsx dispatch --feature wf --agent claude --mode autopilot\$" "$FX/wt.err"
+assert_not_grep 'opsx dispatch wf' "$FX/wt.err"
 assert_not_grep '^tab create\|^agent start' "$OPSX_FAKE_LOG"
 
 # --- 派工記下開 session 的帳號：讀得到就記，讀不到不記也不擋 ---

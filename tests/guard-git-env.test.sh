@@ -266,4 +266,16 @@ for c in 'git push origin feat' 'git commit -m x && echo done' 'git push origin 
   'git commit -m x 3<&0' 'git commit -m x && echo $((5 & 3))' $'git commit -m x && python3 - <<\'EOF\'\nprint(a & b)\nEOF'; do
   expect_allow "$FEATR" "$c"
 done
+
+# HOME、XDG_CONFIG_HOME 換掉 git 讀的全域設定，推送與署名檢查照樣做
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「換 HOME 推 main」「換 HOME 推功能分支」
+for row in 'HOME=/tmp/x git push origin main|main/master' 'XDG_CONFIG_HOME=/tmp/x git push origin main|main/master' \
+  'env HOME=/tmp/x git push origin HEAD:main|main/master' 'HOME=/tmp/x git push -f origin feat|Force push' \
+  'HOME=/tmp/x git commit -m x --author="Claude <a@b.c>"|AI attribution'; do
+  expect_deny "$FEATR" "${row%|*}" "${row##*|}"
+done
+expect_deny "$MAINR" 'HOME=/tmp/x git push origin HEAD' 'main/master'
+for c in 'HOME=/tmp/x git push origin feat/x' 'XDG_CONFIG_HOME=/tmp/x git push origin feat/x' 'HOME=/tmp/x git commit -m x'; do
+  expect_allow "$FEATR" "$c"
+done
 echo "guard-git-env ok"

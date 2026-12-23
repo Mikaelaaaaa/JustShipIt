@@ -246,13 +246,10 @@ for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "不認得的全域長選項要擋（${c}）"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done
-# 驗收：openspec/changes/guard-wrapper-valued-options/specs/git-global-options/spec.md「git 當搜尋字時理由提示改寫」
+# #366 為了擋包裝指令把搜尋字也一起擋；改用 gitcalls 後包裝指令照上面擋下，只是搜尋字的 git 放行（opsx-runtime-fixes 守衛段）
 for c in 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev' 'grep -rn "git" --include=*.sh hooks'; do
-  out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "git 後面接陌生長選項，不論位置都擋（${c}）"
+  out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "git 只是搜尋字或套件名，後面的長選項不是 git 的（${c}）: $(reason "$out")"
 done
-out="$(in_repo "$FEATR" 'grep -rn git --include=*.sh hooks')"
-reason "$out" | grep -qF -- '--include' || fail "理由要點名 --include: $(reason "$out")"
-reason "$out" | grep -qF 'move the options before it' || fail "理由要提示把選項移到 git 前面: $(reason "$out")"
 # 同一份 spec「git 手冊列出的全域長選項照常放行」
 for c in 'git --no-pager push origin feat' "git --git-dir=$FEATR/.git --work-tree $FEATR push origin feat" \
   'git --literal-pathspecs --no-optional-locks commit -m "fix: x"' 'git --namespace ns push origin feat' 'git --version' 'git --exec-path' \
@@ -261,4 +258,32 @@ for c in 'git --no-pager push origin feat' "git --git-dir=$FEATR/.git --work-tre
   'git --no-lazy-fetch log' 'git --no-advice log' 'git --glob-pathspecs log' 'git --noglob-pathspecs log' 'git --icase-pathspecs log' \
   'nice -n 5 git --no-pager log' 'grep -rn --include=*.sh git hooks'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "手冊列出的全域長選項要放行（${c}）: $(reason "$out")"
+done
+
+# bash 的 pushd 不認 -P、-L（zsh 認）：換不換目錄看是哪個 shell，之後 ; 接的 git 不能只照 pushd 的目錄檢查
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「pushd -P」「pushd 不帶旗標」
+for c in "pushd -P $FEATR; git push origin HEAD" "pushd -L $FEATR; git push origin HEAD" "pushd -P -- $FEATR; git push origin HEAD" \
+  $'pushd -P '"$FEATR"$'\ngit push origin HEAD'; do
+  out="$(in_repo "$MAINR" "$c")"; assert_eq "$(decision "$out")" deny "pushd 帶 bash 不認的旗標要照原目錄擋（${c}）: $(reason "$out")"
+done
+# 反過來從 feature 分支 pushd -P 進停在 main 的 repo：zsh 會換過去推 main
+out="$(in_repo "$FEATR" "pushd -P $MAINR; git push origin HEAD")"; assert_eq "$(decision "$out")" deny "zsh 換過去的 main 也要擋: $(reason "$out")"
+for c in "pushd $FEATR; git push origin HEAD" "pushd $FEATR && git push origin HEAD" "pushd -P $FEATR && git push origin HEAD"; do
+  out="$(in_repo "$MAINR" "$c")"; assert_eq "$(decision "$out")" allow "pushd 換到 feature repo 要照新目錄放行（${c}）: $(reason "$out")"
+done
+
+# 陌生全域選項只看真正的 git 呼叫（cmdsegments.py gitcalls）：只是提到 git 的指令不擋，加引號也一樣；git 前面夾陌生選項再 push 照擋
+for c in "grep -rn \"git\" --include=*.sh ." "grep -rn git --include='*.sh' ." "rg git --glob '*.sh'" "apt-get install git --yes" "du -sh ~/code/git --max-depth=1"; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "只是提到 git 不擋（${c}）: $(reason "$out")"
+done
+out="$(sd 'git --shallow-file x push origin feat')"; assert_eq "$(decision "$out")" deny "陌生全域選項夾在 push 前要擋"
+# watch、parallel、find -exec／-execdir／-ok 帶起的 git 也是會跑的 git，陌生全域選項照擋（使用者 2026-12-23 題 7A）
+for c in 'watch -n 2 git --made-up x p' 'watch git --made-up x p' 'parallel git --made-up x p ::: a' \
+  'find . -exec git --made-up x p \;' 'find . -execdir git --made-up x p {} +' 'find . -ok git --made-up x p \;'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "包裝指令帶起的 git 夾陌生全域選項要擋（${c}）"
+  reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
+done
+# 反例：git 只是 find、parallel 的參數，不是被跑的指令
+for c in 'find ~/code -name git -prune' 'parallel echo git --made-up ::: a' 'watch -n 2 ls git --made-up'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "git 不是被跑的指令不擋（${c}）: $(reason "$out")"
 done

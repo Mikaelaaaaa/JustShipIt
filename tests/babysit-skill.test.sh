@@ -248,6 +248,16 @@ assert_fixed 'Then, only when the first line under `## MR` is an open MR, run st
 assert_fixed 'and list the type errors main also has in the reply' "$FX/b5"
 assert_fixed 'Without CI, a full-suite file that is red on `<remote>/main` too and that this branch did not change does not block the push: open a card for it, or reuse one, the way step 6b does. A red file this branch changed, or one that does not exist on `<remote>/main`, is always this card'"'"'s failure.' "$FX/b5"
 assert_fixed 'without CI, no test command found the way apply finds it' "$FX/b5"
+# babysit-prepush-main-red ②（specs/skill-text-fixes「沒有 CI 跑全套」「head 變了要重跑」）：步 5 跑完全套寫全套行，6b 同一個 head 不重跑
+assert_fixed 'Without CI, once the full suite has finished, write its result as the `全套：` line under `## MR` in the shape step 6b writes it, with the first 7 characters of the head it ran on, replacing any earlier `全套：` line, so step 6b does not run the suite again on the same head.' "$FX/b5"
+assert_fixed 'A `全套：` line that step 5 wrote is read the same way.' "$STEP6B"
+# 反例：head 不同照樣跑
+assert_fixed 'Otherwise (no such line, a different sha, a `running` line, or a failure of this card'"'"'s own) run the whole suite on the MR head.' "$STEP6B"
+python3 -I - "$STEP6B" <<'PY' || fail "6b 的步 5 全套行那句要在「Otherwise」之前"
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+sys.exit(0 if t.index("A `全套：` line that step 5 wrote") < t.index("Otherwise (no such line") else 1)
+PY
 
 # --- deps-met-by-open-mr：疊在別張還沒合的 MR 上時不設 auto-merge ---
 AM="$FX/step8c"; awk '/^8c\. /{on=1} /^(9|8d)\. /{on=0} on' "$SK" > "$AM"; [ -s "$AM" ] || fail "skills/babysit/SKILL.md 沒有 8c"

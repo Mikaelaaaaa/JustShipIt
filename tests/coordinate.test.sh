@@ -258,6 +258,84 @@ grep -qF '?? demo/cy1 依賴成環：cy1 → cy2 → cy1，改 workplan' "$LOG" 
 ! grep '⏳' "$LOG" | grep -q cy1 || fail "成環不記等 merged：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
 
+# --- session 代管的卡也查依賴成環（specs/coordinate-runtime-edges「session 代管的卡也查依賴成環」）---
+# sf_wp <sb 的 depends-on>：feature sf 有兩個 P1 的 PR，由 session 代管；sa depends-on sb
+sf_wp() {
+  cp "$WP0" "$R/openspec/workplan.yaml"
+  cat >> "$R/openspec/workplan.yaml" <<EOF
+  - name: sf
+    prs:
+      - name: sa
+        branch: feat/sa/m
+        status: pending
+        depends-on: [sb]
+        changes:
+          - name: sa
+            status: pending
+      - name: sb
+        branch: feat/sb/m
+        status: pending
+        depends-on: [$1]
+        changes:
+          - name: sb
+            status: pending
+EOF
+}
+mkcard sa sb
+sf_wp sa; cards '[{"slug":"sa"},{"slug":"sb"}]'
+round || fail "rc: $(cat "$FX/out")"
+grep -qF '?? demo/sa 依賴成環：sa → sb → sa，改 workplan' "$LOG" || fail "session 卡成環要記下環上的 sa 與 sb：$(cat "$LOG")"
+assert_eq "$(count '^opsx dispatch')" 0 "成環不派：$(cat "$OPSX_FAKE_LOG")"
+sf_wp ""; cards '[{"slug":"sa"},{"slug":"sb"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep '依賴成環' "$LOG"
+rm -rf "$R/openspec/changes/sa" "$R/openspec/changes/sb"; rm -f "$MEMO"
+
+# --- 開 feature session 前報出依賴成環（specs/coordinate-runtime-edges「開 feature session 前報出依賴成環」）---
+# xy_wp <feature y 的 depends-on>：feature x depends-on PR y1；兩個 feature 各一個 PR
+xy_wp() {
+  cp "$WP0" "$R/openspec/workplan.yaml"
+  cat >> "$R/openspec/workplan.yaml" <<EOF
+  - name: x
+    depends-on: [y1]
+    prs:
+      - name: x1
+        branch: feat/x1/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: x1
+            status: pending
+  - name: y
+    depends-on: [$1]
+    prs:
+      - name: y1
+        branch: feat/y1/m
+        status: pending
+        depends-on: []
+        changes:
+          - name: y1
+            status: pending
+EOF
+}
+mkcard x1 y1
+xy_wp x1; cards '[]'
+round || fail "rc: $(cat "$FX/out")"
+grep '依賴成環' "$LOG" | grep 'feature x' | grep -q 'y' || fail "兩個 feature 互相依賴要記依賴成環與 x、y：$(cat "$LOG")"
+assert_not_grep '等 y1 merged 才開 session' "$LOG"
+assert_eq "$(count '^opsx dispatch')" 0 "成環不開 session：$(cat "$OPSX_FAKE_LOG")"
+# 成環要通知使用者一次（design D26），同一個環下一輪不再通知
+assert_eq "$(count '^notification show .*依賴成環')" 1 "feature 依賴成環通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^notification show .*依賴成環')" 0 "同一個環不再通知：$(cat "$OPSX_FAKE_LOG")"
+# 單向依賴照舊等合併（反例）
+xy_wp ""; cards '[]'
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '等 y1 merged' "$LOG"
+assert_not_grep '依賴成環' "$LOG"
+rm -rf "$R/openspec/changes/x1" "$R/openspec/changes/y1"; rm -f "$MEMO"
+cp "$WP0" "$R/openspec/workplan.yaml"
+
 # --- 派卡：一輪最多六張，參數照卡 ---
 mkcard s1 s2 s3 s4 s5 s6 s7 s8
 cards '[{"slug":"s1"},{"slug":"s2"},{"slug":"s3"},{"slug":"s4"},{"slug":"s5"},{"slug":"s6"},{"slug":"s7"},{"slug":"s8","kind":"bug-fix"}]'
@@ -464,6 +542,108 @@ OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round --dry || fail "rc: $(cat "$
 assert_grep 'DRY opsx late g' "$FX/out"
 assert_eq "$(count '^notification show')" 0 "dry 不通知"
 assert_no_file "$MEMO"
+
+# --- 收尾前比對 scenario（specs/archive-scenario-drop-check「協調者代收尾前先比對 scenario」）---
+# scn_fx <delta 的 MODIFIED "R" 有哪些 scenario，空白分隔>：主規格 cap 的 "R" 有 A、B；卡 g 的 delta 只改 "R"
+scn_fx() {
+  mkdir -p "$R/openspec/specs/cap" "$R/openspec/changes/g/specs/cap"
+  printf '## Requirements\n\n### Requirement: R\n\n#### Scenario: A\n- **WHEN** a\n\n#### Scenario: B\n- **WHEN** b\n' > "$R/openspec/specs/cap/spec.md"
+  { printf '## MODIFIED Requirements\n\n### Requirement: R\n'; local s; for s in $1; do printf '\n#### Scenario: %s\n- **WHEN** x\n' "$s"; done; } > "$R/openspec/changes/g/specs/cap/spec.md"
+}
+GATES_G="$R/openspec/changes/g/gates.md"
+scn_clean() { rm -rf "$R/openspec/specs/cap" "$R/openspec/changes/g/specs"; rm -f "$GATES_G" "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; }
+# 少 scenario 時不歸檔並開 gate（正例）
+scn_clean; scn_fx A; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "少 scenario 不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_file "$GATES_G"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "開一個 scenario-drop gate：$(cat "$GATES_G")"
+assert_grep '^type: decision$' "$GATES_G"
+assert_grep '^status: open$' "$GATES_G"
+assert_grep '"R" 少了 scenario "B"' "$GATES_G"
+assert_not_grep '^建議:' "$GATES_G"
+assert_eq "$(count '^notification show \[demo/g\] ')" 1 "開 gate 那輪通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep g | grep -q '少了 scenario' || fail "要記 ?? 含少的 scenario：$(cat "$LOG")"
+# 下一輪：gate 還開著，不再開、不再通知、照樣不歸檔
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "gate 開著不再開：$(cat "$GATES_G")"
+assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
+assert_eq "$(count '^notification show \[demo/g\] ')" 0 "第二輪不重送"
+# 答「刻意拿掉」：照樣歸檔；答別的（說補回了但 delta 還是少）：不歸檔
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive')" 0 "答了補回但還少，不歸檔：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'scenario' || fail "答了補回但還少要記 ??：$(cat "$LOG")"
+# 答了補回但還少（design D17）：用新 id 再開一題並通知一次，不只寫 log
+assert_eq "$(grep -cE '^## scenario-drop-[0-9a-f]+-r2$' "$GATES_G")" 1 "答了仍少要開 -r2：$(cat "$GATES_G")"
+assert_eq "$(count '^notification show \[demo/g\] ')" 1 "再開那輪通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^## scenario-drop-' "$GATES_G")" 2 "-r2 開著不再開：$(cat "$GATES_G")"
+assert_eq "$(count '^notification show \[demo/g\] ')" 0 "-r2 開著不再通知"
+sed -i '' '1,/^answer: /s/^answer: .*/answer: 刻意拿掉：照樣歸檔/' "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+# 沒少就照常歸檔（反例）
+scn_clean; scn_fx "A B"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_no_file "$GATES_G"
+# 讀不了規格時不歸檔（反例）：主規格不見，gate 寫比對沒跑成
+scn_clean; scn_fx A; rm -f "$R/openspec/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "讀不了規格不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## scenario-check-failed$' "$GATES_G")" 1 "開一個比對沒跑成的 gate：$(cat "$GATES_G")"
+assert_grep '比對沒跑成' "$GATES_G"
+assert_grep 'openspec/specs/cap/spec.md' "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-check-failed$' "$GATES_G")" 1 "沒跑成的 gate 不重開"
+assert_eq "$(count '^openspec archive')" 0 "還是讀不了就不歸檔"
+# 答過了還是讀不了（design D17）：開 -r2
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 修好了\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-check-failed-r2$' "$GATES_G")" 1 "答過仍讀不了要開 -r2：$(cat "$GATES_G")"
+# 答「自己跑 /opsx-workflow:archive」後仍讀不了（使用者 2026-12-23 題 6A）：不再開 -r2、不通知，只寫 log
+scn_clean; scn_fx A; rm -f "$R/openspec/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 自己跑 /opsx-workflow:archive g 收尾\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-check-failed-r2$' "$GATES_G")" 0 "答自己跑 archive 後不開 -r2：$(cat "$GATES_G")"
+assert_eq "$(count '^notification show \[demo/g\] ')" 0 "答自己跑 archive 後不通知"
+assert_eq "$(count '^openspec archive')" 0 "答自己跑 archive 後協調者也不歸檔"
+grep -- '--' "$LOG" | grep g | grep -q '自己跑' || fail "要記一行 log 說等人自己跑 archive：$(cat "$LOG")"
+# 少掉的情境清單變了（使用者 2026-12-23 題 3A）：舊題標成被取代、關掉，再開新題（正例）；清單沒變不動舊題（反例在上面「gate 開著不再開」）
+scn_clean; scn_fx A; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+scn_fx ""
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 2 "清單變了要開新題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^status: open$' "$GATES_G")" 1 "只剩新題開著：$(cat "$GATES_G")"
+assert_grep '^answer: 被取代：少掉的情境清單變了，改看 scenario-drop-' "$GATES_G"
+assert_eq "$(grep -A3 '^status: open$' "$GATES_G" | grep -c 'scenario "A"')" 1 "開著的是新清單那題：$(cat "$GATES_G")"
+assert_eq "$(count '^openspec archive')" 0 "清單變了照樣不歸檔"
+# 主規格找不到同名需求（含改名沒寫 RENAMED）另開「需求名稱對不上」那題，不放進少掉的情境那題（使用者 2026-12-23 題 4A）
+scn_clean; scn_fx "A B"; printf '\n### Requirement: Q\n\n#### Scenario: X\n- **WHEN** x\n' >> "$R/openspec/changes/g/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive')" 0 "名稱對不上不歸檔：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 0 "名稱對不上不開少掉情境的題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "開一題名稱對不上：$(cat "$GATES_G")"
+assert_grep '需求名稱對不上' "$GATES_G"
+assert_grep '"Q" 在主規格 cap 找不到' "$GATES_G"
+assert_eq "$(count '^notification show \[demo/g\] ')" 1 "開題那輪通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "開著不再開：$(cat "$GATES_G")"
+# 同時少情境又對不上：兩題各開一題（正例）
+scn_clean; scn_fx A; printf '\n### Requirement: Q\n\n#### Scenario: X\n- **WHEN** x\n' >> "$R/openspec/changes/g/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "少情境照開一題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "名稱對不上另開一題：$(cat "$GATES_G")"
+assert_eq "$(grep -A3 '^## scenario-drop-' "$GATES_G" | grep -c '"Q"')" 0 "少情境那題不提 Q：$(cat "$GATES_G")"
+# --dry：照樣不歸檔，不寫 gates.md
+scn_clean; scn_fx A; cards "[$G]"
+round --dry || fail "rc: $(cat "$FX/out")"
+assert_not_grep 'DRY openspec archive' "$FX/out"
+assert_no_file "$GATES_G"
+scn_clean; cards "[$G]"
 
 # --- 收尾：agent 還在就交給它自己 /archive ---
 cards "[$(merged g "$(ago 10)" "$D" '"idle"')]"
@@ -1140,6 +1320,28 @@ got="$(grep -E '^opsx (stop|dispatch)' "$OPSX_FAKE_LOG")"
 assert_eq "$got" "opsx stop u --repo $R --by coordinate
 opsx dispatch u --agent claude --mode autopilot --kind dev --repo $R" "重派順序"
 grep '!!' "$LOG" | grep -q u || fail "重派要記 !!"
+
+# --- dispatch-paused 在時不派新卡、不補收件匣，重派死掉的卡照做（specs/pane-env「dispatch-paused 在時不派新卡」）---
+mkdir -p "$R/openspec/changes/i5"; rm -f "$MEMO"
+PAUSED_CARDS='[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"},{"slug":"s1"},{"slug":"i5","section":"收件匣","stage":"explore"}]'
+: > "$OPSX_STATE_DIR/dispatch-paused"
+cards "$PAUSED_CARDS"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch s1 ')" 0 "dispatch-paused 在：待指派的卡不派：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^opsx dispatch i5 ')" 0 "dispatch-paused 在：不補收件匣：$(cat "$OPSX_FAKE_LOG")"
+assert_grep "^opsx dispatch u --agent claude --mode autopilot --kind dev --repo $R\$" "$OPSX_FAKE_LOG"
+# 每輪記一行（使用者 2026-12-23 題 9A）：暫停期間每輪都看得到為什麼沒派
+assert_eq "$(grep -c 'dispatch-paused 在，暫停派新卡' "$LOG")" 1 "暫停那輪記一行：$(cat "$LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c 'dispatch-paused 在，暫停派新卡' "$LOG")" 1 "下一輪再記一行：$(cat "$LOG")"
+rm -f "$OPSX_STATE_DIR/dispatch-paused" "$MEMO"
+# 不在（反例）：待指派的卡照派，不記暫停
+cards "$PAUSED_CARDS"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch s1 --agent claude " "$OPSX_FAKE_LOG"
+assert_eq "$(grep -c 'dispatch-paused 在，暫停派新卡' "$LOG")" 0 "不在時不記暫停：$(cat "$LOG")"
+rm -f "$MEMO"
+cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"unknown"}]'
 
 # --- 十分鐘內不重派兩次 ---
 printf '{"_redispatched":{"demo/u":"%s"}}' "$(ago 5)" > "$MEMO"
@@ -2112,6 +2314,36 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^notification show')" 0 "null 且未滿 30 分鐘不通知"
 rm -f "$MEMO"; printf 'ok\n' > "$AR"
 
+# 起算點取較早的那個（specs/coordinate-runtime-edges「用量上限過期通知的起算點有上限」，Scenario Outline 每列一個）
+# stale_row <記下的重置時刻：進入暫停後幾分鐘，none 是讀不出> <現在是進入暫停後幾分鐘> <送|不送>
+stale_row() {
+  local resets=null
+  [ "$1" = none ] || resets="\"$(ahead $(( $1 - $2 )))\""
+  rm -f "$MEMO"; printf '%s\n' "$LIMIT_MSG" > "$AR"
+  printf '{"_usage_limit":{"seen_at":"%s","resets_at":%s}}' "$(ago "$2")" "$resets" > "$MEMO"
+  cards "[$(idle r1),{\"slug\":\"q1\"}]"
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch')" 0 "重置 $1、經過 $2 分鐘仍顯示上限：照暫停"
+  if [ "$3" = 送 ]; then want=1; else want=0; fi
+  assert_eq "$(count '^notification show \[usage-limit\] 重置時刻過了仍暫停')" "$want" "重置 $1、經過 $2 分鐘：$3：$(cat "$OPSX_FAKE_LOG")"
+}
+# 一般場景
+stale_row 120 151 送
+stale_row 120 130 不送
+stale_row 4320 331 送
+stale_row none 31 送
+# 邊界場景
+stale_row 4320 329 不送
+stale_row 300 331 送
+# 畫面不再顯示上限就恢復，不送過期通知（反例）
+rm -f "$MEMO"; printf 'ok\n' > "$AR"
+printf '{"_usage_limit":{"seen_at":"%s","resets_at":"%s","panes":["w1:p1"]}}' "$(ago 360)" "$(ahead $((4320 - 360)))" > "$MEMO"
+cards "[$(idle r1),{\"slug\":\"q1\"}]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch q1 ')" 1 "畫面不再顯示上限就恢復派卡：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '重置時刻過了仍暫停')" 0 "恢復時不送過期通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO"; printf 'ok\n' > "$AR"
+
 # --- 同時上限：工作中的 pane 數（<state>/max-working，沒有這個檔是 8）。驗收：specs/dispatch-concurrency/spec.md ---
 MW="$OPSX_STATE_DIR/max-working"; rm -f "$MW"; rm -f "$MEMO"; printf '{}' > "$DISP"
 export OPSX_TEST_HERDR_AGENTS="$FX/cap-agents.json"
@@ -3018,6 +3250,30 @@ hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
 rm -f "$MG" "$ATT"
 
+# --- 等 agent 修（design D18、D24、D25）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:pr（把要改的列轉成 task 的是 pr）；
+# agent 在做、剛叫過都不送；交不回 pane（互動模式、有 drive）就通知使用者一次 ---
+prd() { count '^agent prompt m /opsx-workflow:pr m$'; }
+applied() { count '^agent prompt m /opsx-workflow:apply m$'; }
+cantfix() { count '\[demo/m\] 等 agent 修但交不回 pane'; }
+fixround() { # <agent_status JSON> <dispatch JSON>
+  cards '[{"slug":"m","section":"等待中","hold":"等 agent 修","stage":"babysit","dispatch":'"$2"',"agent_status":'"$1"',"mr":'"$(mrj ready absent)"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+}
+fixw() { # <agent_status JSON> <次數紀錄 JSON> <送 pr 次數> <通知次數> <說明> [dispatch JSON]
+  rm -f "$MEMO" "$MG"; printf '%s' "$2" > "$ATT"
+  fixround "$1" "${6:-$DN}"
+  assert_eq "$(prd) $(applied) $(babysat) $(cantfix)" "$3 0 0 $4" "$5：$(cat "$OPSX_FAKE_LOG")"
+}
+fixw '"idle"' '{}' 1 0 "等 agent 修、idle、沒叫過：送 /opsx-workflow:pr"
+fixw '"done"' '{}' 1 0 "等 agent 修、done：送 /opsx-workflow:pr"
+fixw '"working"' '{}' 0 0 "等 agent 修、agent 在做：不送不通知"
+fixw '"idle"' "$(hb '邏輯表要改' 1 3)" 0 0 "剛叫過 10 分鐘內：不送不通知"
+fixw '"idle"' '{}' 0 1 "互動模式交不回：通知一次" '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+fixround '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+assert_eq "$(cantfix)" 0 "同一個 head 交不回只通知一次：$(cat "$OPSX_FAKE_LOG")"
+fixw '"idle"' '{}' 0 1 "有 drive 交不回：通知一次" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":4242}'
+rm -f "$MG" "$ATT"
+
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---
 WREV='"waiting":{"type":"等你審","action":"approve","gate_id":null,"needs":null,"question":"看完按「審過了」","recommended":null,"options":["審過了"]}'
 wrev() { # <agent_status JSON> <mr JSON>
@@ -3257,6 +3513,18 @@ assert_eq "$(jq -r '."demo/x9"' "$DISP")" null "別的 feature 不寫條目"
 assert_eq "$(jq -r '."demo/m3".mode' "$DISP")" stopped "歸檔的 m3 條目標 stopped"
 assert_eq "$(jq -r '."demo/@g".mode' "$DISP")" autopilot "還有 m4，session 不關"
 assert_no_file "$OPSX_STATE_DIR/herdr-queue/demo-m4.tsv"
+
+# session 成員收尾前也比對 scenario：少了就不歸檔、不叫醒下一個、條目不標 stopped，開 gate
+wake_wp pending; wake_disp autopilot; rm -f "$MEMO"
+mkdir -p "$R/openspec/specs/cap" "$R/openspec/changes/m3/specs/cap"
+printf '## Requirements\n\n### Requirement: R\n\n#### Scenario: A\n\n#### Scenario: B\n' > "$R/openspec/specs/cap/spec.md"
+printf '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n' > "$R/openspec/changes/m3/specs/cap/spec.md"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive m3')" 0 "成員少 scenario 不歸檔：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep '^agent prompt g' "$OPSX_FAKE_LOG"
+assert_eq "$(jq -r '."demo/m3".mode' "$DISP")" autopilot "不歸檔的成員條目不標 stopped"
+assert_grep '"R" 少了 scenario "B"' "$R/openspec/changes/m3/gates.md"
+rm -rf "$R/openspec/specs/cap" "$R/openspec/changes/m3/specs" "$R/openspec/changes/m3/gates.md"
 
 # --dry：不寫 dispatch.json、不送 herdr
 wake_wp pending; wake_disp autopilot; cp "$DISP" "$FX/disp-before.json"

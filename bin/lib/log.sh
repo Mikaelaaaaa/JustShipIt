@@ -3,7 +3,8 @@
 # opsx log --sync <source> <新卡數> <文字>：在 <state>/sync.log 追加一列 ts · source · 新卡數 · 文字。
 # 別的子命令 source 這檔後用 log_row 寫列，格式只在這裡。specs/opsx-log/spec.md。
 
-OPSX_TAGS="已允許 已決定 替你決定 已指派 已停止 已合併 同步 驗證"
+# 自動採用是 agent 沒問人就採用建議，替你決定是代人做了決定：兩種要分得開
+OPSX_TAGS="已允許 已決定 替你決定 自動採用 已指派 已停止 已合併 同步 驗證"
 export OPSX_TAGS
 
 log_cell() { printf '%s' "$1" | tr '\t\n\r' '   '; }

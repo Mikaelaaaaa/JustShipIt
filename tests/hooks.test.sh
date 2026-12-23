@@ -1072,6 +1072,16 @@ out="$(sd 'cd /private/tmp/claude-502/x && git commit -m "Generated with Claude"
 out="$(sd 'git commit -m x --trailer "Co-authored-by: Claude"')"; assert_eq "$(decision "$out")" deny "guard: --trailer"
 out="$(sd 'git commit -m x --author="Claude <a@b.c>"')"; assert_eq "$(decision "$out")" deny "guard: --author"
 out="$(sd 'GIT_AUTHOR_NAME=Claude git commit -m x')"; assert_eq "$(decision "$out")" deny "guard: GIT_AUTHOR_NAME"
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「-c 設成 Claude」「-c 設成真人」
+for c in 'git -c user.name=Claude commit -m x' 'git -c user.email=noreply@anthropic.com commit -m x' 'git -c user.name="Claude Bot" commit -m x' \
+  'git -c User.Name=claude commit -m x' "git -C $R -c user.name=Claude commit -m x" 'git -c author.name=Claude commit -m x' \
+  'git -c committer.email=x@anthropic.com commit -m x'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" deny "guard: -c 的作者是 Claude 要擋（${c}）"
+  reason "$out" | grep -qF 'AI attribution' || fail "guard: 理由要是署名（${c}）: $(reason "$out")"
+done
+for c in 'git -c user.name="Mikaela Lin" commit -m x' 'git -c user.email=mika@example.com commit -m x' 'git -c core.quotepath=off commit -m "fix: claude-x path"'; do
+  out="$(sd "$c")"; assert_eq "$(decision "$out")" allow "guard: -c 的作者是真人要放行（${c}）: $(reason "$out")"
+done
 out="$(sd 'git commit --mes "Co-Authored-By: Claude"')"; assert_eq "$(decision "$out")" deny "guard: 長旗標縮寫"
 out="$(sd 'git commit --author ";" -m "Co-Authored-By: Claude"')"; assert_eq "$(decision "$out")" deny "guard: 引號內的分隔字元"
 out="$(sd 'bash -c "git add a && git commit -m '"'"'Co-Authored-By: Claude'"'"'"')"; assert_eq "$(decision "$out")" deny "guard: bash -c"

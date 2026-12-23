@@ -212,8 +212,10 @@ assert_fixed 'A rule in `openspec/rules.md` that contradicts a ruling is not set
 assert_not_fixed 'The same holds when a rule in `openspec/rules.md` contradicts a ruling' "$FX/read"
 assert_fixed 'When you cannot tell which came later, do not write a D for that branch yet: ask it the same way, with no `(Recommended)` and no `建議:`, and in autopilot the gate'"'"'s `預設:` line says 等使用者選.' "$FX/read"
 # Scenario：autopilot 自動採用一題／用自動採用當 tag
-assert_fixed 'log it with `opsx log <slug> <your agent name> 替你決定 "自動採用：<what you picked and why>" "<evidence>"`' "$FX/auto"
-assert_fixed '`自動採用` is not a tag' "$FX/auto"
+assert_fixed 'log it with `opsx log <slug> <your agent name> 自動採用 "<what you picked and why>" "<evidence>"`' "$FX/auto"
+assert_not_fixed '`自動採用` is not a tag' "$FX/auto"
+grep -E '^OPSX_TAGS=' "$OPSX_ROOT/bin/lib/log.sh" > "$FX/tags-auto"
+assert_fixed ' 自動採用 ' "$FX/tags-auto"
 assert_not_fixed 'and log one line in decisions.tsv' "$FX/auto"
 grep -E '^OPSX_TAGS=' "$OPSX_ROOT/bin/lib/log.sh" > "$FX/tags"
 assert_fixed ' 替你決定 ' "$FX/tags"

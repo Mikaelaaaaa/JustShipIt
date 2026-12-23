@@ -50,4 +50,19 @@ for c in 'git subtree push --prefix=sub origin main' 'git send-pack ../repo.git 
 done
 # Scenario: subtree 的其他子命令不擋
 expect_allow 'git subtree split --prefix=sub'
+
+# 強推旗標只認 -f、--force 與含 f 的短旗標組合；-o 黏著的值裡的 f 不算（security-guard 與授權閘門各判一次）
+# 驗收：openspec/changes/opsx-runtime-fixes/specs/security-guard-gaps/spec.md「強推判斷」「不帶旗標」
+for row in 'git push -ofoo origin feat/x|否' 'git push -o ci.skip origin feat/x|否' 'git push -f origin feat/x|是' 'git push --force origin feat/x|是' \
+  'git push -fu origin feat/x|是' 'git push -uf origin feat/x|是' 'git push origin feat/x|否' 'git push -uofoo origin feat/x|否' 'git push -o fix origin feat/x|否'; do
+  c="${row%|*}"
+  if [ "${row#*|}" = 是 ]; then
+    expect_deny "$c" 'Force push'
+    out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "授權閘門要判成強推（${c}）: $(reason "$out")"
+    reason "$out" | grep -qF 'force-push' || fail "授權閘門要說是 force-push（${c}）: $(reason "$out")"
+  else
+    expect_allow "$c"
+    out="$(gg "$c")"; reason "$out" | grep -qF 'force-push' && fail "授權閘門不能判成強推（${c}）: $(reason "$out")"
+  fi
+done
 echo "guard-push-allowlist ok"

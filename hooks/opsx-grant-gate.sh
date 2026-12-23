@@ -88,11 +88,11 @@ GRANTED=0; MERGE_GATED=0
 GRANTED_ACTIONS=()   # 這條指令已查過、有授權的 action；「這次」授權查一次就用掉，逐段涵蓋只看這份清單，不再問授權
 allow() { jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",permissionDecisionReason:"opsx 授權閘門：有授權"}}'; exit 0; }
 
-level2() { # <action> <label>
+level2() { # <action> <label> [<擋下時多說的一句>]
   local rc=0
   has_grant "$repo" "$slug" "$1" || rc=$?
   case "$rc" in 0) GRANTED=1; GRANTED_ACTIONS+=("$1"); return 0 ;; 3) ;; *) deny "$PY_FAIL" ;; esac
-  deny "opsx 授權閘門：「$2」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: $1。$GATE_MSG"
+  deny "opsx 授權閘門：「$2」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: $1。${3:-}$GATE_MSG"
 }
 
 # 第二級的樣式：整串逐條查授權與逐段查涵蓋共用同一組
@@ -105,15 +105,8 @@ RE_MIGRATE='db:migrate|drizzle-kit (migrate|push)|alembic upgrade'
 RE_DELETE="${CMD_START}rm\\s+-(r|f|rf|fr)\\b"
 RE_INSTALL='(pnpm (add|install|i)\b|npm (install|i|ci)\b|uv (add|sync)|pip install|yarn add|brew install)'
 RE_REBASE="${CMD_START}git\\s+rebase(\\s|;|&|\\||\$)"
-RE_EXTERNAL='(curl|wget|http)\s+'
-RE_LOCAL='localhost|127\.0\.0\.1'
-
-# 這段文字落在任何第二級類別（授權在整串逐條查過了，走到這裡的都有）
-l2_text_matches() { # <段>
-  printf '%s' "$1" | grep -qE "$RE_PUSH|$RE_MR|$RE_MIGRATE|$RE_DELETE|$RE_INSTALL|$RE_REBASE" && return 0
-  printf '%s' "$1" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$1" | grep -qE "$RE_LOCAL" && return 0
-  return 1
-}
+# 指令裡沒有這些字就不可能有外部呼叫，不用起 python 逐段看
+RE_NET_WORD='(^|[^A-Za-z0-9_.-])(curl|wget|https?)([^A-Za-z0-9_.-]|$)'
 
 # dispatch 給這個 agent 的 settings 的 Bash allow 樣式（bin/lib/launch.sh write_settings 寫的），要用到才讀
 ALLOW_LOADED=0; ALLOW_PATTERNS=()
@@ -147,19 +140,142 @@ action_granted() { # <action>：整串逐條查授權時已放行的 action
   for a in ${GRANTED_ACTIONS[@]+"${GRANTED_ACTIONS[@]}"}; do [ "$a" = "$1" ] && return 0; done
   return 1
 }
-# 骨架把含 | & ; < > ( ) 的引號值換成空引號，帶查詢字串的 URL 連 localhost 一起不見。所以外部呼叫另外照保留引號內容的骨架
-# 逐段判斷：那裡有一段呼叫網路又不是 localhost 或 127.0.0.1，才算有外部呼叫
-URL_CHECKED=0; URL_EXTERNAL=0
-url_external_segment() {
+# 外部呼叫逐段判斷：命令字（去掉 NAME=值、sudo、env、timeout 等包裝後）是 curl、wget、http(ie)，而且不是每個網址參數的主機都是
+# localhost 或 127.0.0.1，那段才是外部呼叫。只在參數或別的指令裡出現的這些字不算。
+# 段照 first_uncovered_segment 同一份骨架切，印出來的段文字才對得上；骨架把含 | & ; < > ( ) 的引號值換成空引號，帶查詢字串的
+# URL 會跟著不見，所以這種空引號照 --keep-operators 骨架同位置的字補回來（運算子換成 _，主機部分不受影響）。
+# 對不上位置、讀不出來（變數、命令替換、空白的引號值）的參數不是本機網址，那段就算外部。
+URL_CHECKED=0; URL_SEGS=""
+url_external_segment() { # [<段>]：給段時問那段，沒給時問整條指令有沒有外部呼叫
   if [ "$URL_CHECKED" = 0 ]; then
-    local segs s
     URL_CHECKED=1
-    segs="$(printf '%s' "$sk_url" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)" || deny "opsx 授權閘門：拆不開指令的段（${OPSX_PY} cmdsegments.py split 失敗），先擋下"
-    while IFS= read -r s; do
-      if printf '%s' "$s" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$s" | grep -qE "$RE_LOCAL"; then URL_EXTERNAL=1; fi
-    done <<< "$segs"
+    # 原文也要看：骨架把 python3 -c "…" 這類內嵌程式碼的引號值清空，網路指令字只在原文裡
+    if printf '%s %s' "$sk_url" "$cmd" | grep -qE "$RE_NET_WORD"; then
+      URL_SEGS="$(OPSX_CMD="$cmd" OPSX_LIB="$OPSX_ROOT/bin/lib" OPSX_SKEL="$OPSX_ROOT/hooks/cmd-skeleton.pl" "$OPSX_PY" -I - <<'PY'
+import os, re, subprocess, sys
+sys.path.insert(0, os.environ["OPSX_LIB"])
+import cmdsegments as cs
+
+def skeleton(*opts):
+    p = subprocess.run(["perl", os.environ["OPSX_SKEL"], *opts], input=os.environ["OPSX_CMD"], capture_output=True, text=True)
+    if p.returncode:
+        sys.exit("cmd-skeleton.pl: " + p.stderr.strip())
+    return p.stdout
+
+NET = ("curl", "wget", "http", "https")
+RUNNERS = ("xargs", "find", "watch", "parallel", "eval", "sh", "bash", "zsh", "dash", "ssh")
+# 這幾個的參數常只是搜尋字或檔名：擋下時多印一行記號，訊息說怎麼改寫（記號以 # 開頭，跟真正的段對不上）
+ARG_RUNNERS = ("xargs", "find", "watch", "parallel")
+ARG_HINT = "#arg-runner"
+# 帶 -c／-e 跑內嵌程式碼的直譯器：程式碼在骨架裡是空引號，看不到要叫什麼，只能看整條原文有沒有網路指令字
+INTERP = re.compile(r"(python[0-9.]*|node|nodejs|perl|ruby|php|deno|bun)")
+INLINE = re.compile(r"-[A-Za-z]*[ce]|--eval|--print|-p")
+RAW_NET = re.compile(r"(^|[^A-Za-z0-9_.-])(curl|wget|https?)([^A-Za-z0-9_.-]|$)")
+# 吃一個值、值不是目的地的選項
+VALUED = {
+    "curl": {"-o", "--output", "-d", "--data", "--data-binary", "--data-raw", "--data-ascii", "--data-urlencode", "-H", "--header",
+             "-T", "--upload-file", "-u", "--user", "-F", "--form", "-b", "--cookie", "-c", "--cookie-jar", "-D", "--dump-header",
+             "-w", "--write-out", "-X", "--request", "-A", "--user-agent", "-e", "--referer", "-m", "--max-time", "--connect-timeout",
+             "--retry", "--retry-delay", "--retry-max-time", "--cacert", "--cert", "-E", "--key", "-r", "--range", "-z", "--time-cond",
+             "--output-dir", "-Y", "--speed-limit", "-y", "--speed-time", "--limit-rate", "--json"},
+    "wget": {"-O", "--output-document", "-o", "--output-file", "-a", "--append-output", "-P", "--directory-prefix", "-t", "--tries",
+             "-T", "--timeout", "-U", "--user-agent", "--header", "--user", "--password", "--post-data", "--post-file", "--body-data",
+             "--body-file", "--method", "-w", "--wait", "-l", "--level", "-Q", "--quota", "--limit-rate", "--ca-certificate",
+             "--certificate", "--private-key", "--referer"},
+}
+# 改寫目的地或從別處讀網址的選項：有就算外部
+REDIRECT = {
+    "curl": {"-x", "--proxy", "--preproxy", "--resolve", "--connect-to", "-K", "--config", "--socks4", "--socks4a", "--socks5",
+             "--socks5-hostname", "--url-query"},
+    "wget": {"-e", "--execute", "-i", "--input-file", "-B", "--base", "--config"},
+}
+
+def local_url(word):
+    m = re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/?#]*)(?:[/?#].*)?", word)
+    host = m.group(1).rsplit("@", 1)[-1] if m else ""
+    return re.sub(r":[0-9]*$", "", host).lower() in ("localhost", "127.0.0.1")
+
+def external(segment):
+    words = cs.command_words(segment.split())
+    words = words[cs.run_command_index(words):]
+    name = words[0].rsplit("/", 1)[-1] if words else ""
+    # 這些指令把後面的字當指令跑（find 的 -exec／-ok、sh -c 的字串、ssh 遠端指令）：後面任一字是網路指令就算外部呼叫。
+    # 寧可多擋：find -name curl 這種只是當參數提到的也擋，要放行改寫成不提網路指令名的寫法
+    if name in RUNNERS:
+        return any(w.strip("'\"").rsplit("/", 1)[-1] in NET for w in words[1:])
+    # 寧可多擋：同一條指令別段提到網路指令字，這段的內嵌程式碼也算外部
+    if INTERP.fullmatch(name) and any(INLINE.fullmatch(w) for w in words[1:]):
+        return bool(RAW_NET.search(os.environ["OPSX_CMD"]))
+    if name not in NET:
+        return False
+    valued, redirect = VALUED.get(name, set()), REDIRECT.get(name, set())
+    urls, rest = [], words[1:]
+    while rest:
+        word, rest = rest[0], rest[1:]
+        if word == "--":
+            urls += rest
+            break
+        if word.startswith("--"):
+            opt, eq, value = word.partition("=")
+            if opt in redirect:
+                return True
+            if opt == "--url":
+                if not eq:
+                    value, rest = (rest[0], rest[1:]) if rest else ("", rest)
+                urls.append(value)
+            elif not eq and opt in valued:
+                rest = rest[1:]
+        elif word.startswith("-") and word != "-":
+            for k, ch in enumerate(word[1:], 1):
+                if "-" + ch in redirect:
+                    return True
+                if "-" + ch in valued:
+                    if k == len(word) - 1:
+                        rest = rest[1:]
+                    break
+        else:
+            urls.append(word)
+    if name in ("http", "https"):
+        # httpie：網址前可以有方法，網址後是要送的欄位與標頭；:3000/x 是本機的簡寫
+        urls = [u for u in urls if not re.fullmatch(r"[A-Z]+", u)][:1]
+        urls = ["localhost" + u if u.startswith(":") else u for u in urls]
+    # 沒寫網址（curl --version、wget --help）不連線，不算外部（使用者 2026-12-23 R05→A）；從設定檔或 stdin 讀網址的選項在上面 REDIRECT 已算外部
+    return bool(urls) and not all(local_url(u) for u in urls)
+
+sk, keep = skeleton(), skeleton("--keep-operators")
+a, b = re.split(r"(\s+)", sk), re.split(r"(\s+)", keep)
+merged = sk
+if len(a) == len(b):
+    out = []
+    for x, y in zip(a, b):
+        y = re.sub(r"[|&;<>()]", "_", y)
+        out.append(y if x in ('""', "''") and re.fullmatch(r"[^\s\"'$`\\]+", y) else x)
+    merged = "".join(out)
+segs, msegs = cs.split_text(sk, cs.SPLIT_SUBST), cs.split_text(merged, cs.SPLIT_SUBST)
+if len(segs) != len(msegs):
+    msegs = segs
+def arg_runner(segment):
+    words = cs.command_words(segment.split())
+    words = words[cs.run_command_index(words):]
+    return bool(words) and words[0].rsplit("/", 1)[-1] in ARG_RUNNERS
+
+for seg, m in zip(segs, msegs):
+    if external(m):
+        print(seg)
+        if arg_runner(m):
+            print(ARG_HINT)
+PY
+)" || deny "opsx 授權閘門：分不出指令裡哪段呼叫外部網址（${OPSX_PY} 執行失敗），先擋下"
+    fi
   fi
-  [ "$URL_EXTERNAL" = 1 ]
+  [ -n "$URL_SEGS" ] || return 1
+  [ $# = 0 ] && return 0
+  printf '%s\n' "$URL_SEGS" | grep -qxF -- "$1"
+}
+# find、xargs、watch、parallel 參數裡的網路指令字照擋（寧可多擋），擋下時告訴 agent 不提網路指令名的寫法
+url_hint() {
+  printf '%s\n' "$URL_SEGS" | grep -qxF -- '#arg-runner' || return 0
+  printf '%s' "find、xargs、watch、parallel 後面的字有 curl、wget、http 或 https，就算只是搜尋字或檔名也當外部呼叫。不是要連網的話改寫成不提這些字的寫法，例如 find . -name 'cur[l]'、grep -l 'wge[t]'，或把那段拆成單獨一條不經這幾個指令的指令。"
 }
 UNCOVERED=""; UNCOVERED_ACTION=""
 WRITE_GRANTED=()   # bash_write_checks 查過授權、放行的寫檔目標；小指令的重導向與 cp、mv、tee 的目標都在這裡才算涵蓋
@@ -180,7 +296,7 @@ first_uncovered_segment() {
       matched=1
       if ! action_granted "${L2_ACTIONS[$i]}"; then UNCOVERED="$seg"; UNCOVERED_ACTION="${L2_ACTIONS[$i]}"; return 0; fi
     done
-    if printf '%s' "$seg" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$seg" | grep -qE "$RE_LOCAL" && url_external_segment; then
+    if url_external_segment "$seg"; then
       matched=1
       if ! action_granted external; then UNCOVERED="$seg"; UNCOVERED_ACTION=external; return 0; fi
     fi
@@ -255,6 +371,20 @@ repo_rel() { # <絕對路徑>
   done
   printf '%s' "$p"
 }
+# 解開 symlink 後的路徑：檔案本身是 symlink 先跟到底，再把最近一層存在的目錄換成 pwd -P。解不開時印原路徑
+real_path() { # <絕對路徑>：相對路徑照原樣印（底下一層層往上找目錄的迴圈要靠開頭的 / 才停得下來）
+  local p="$1" t d rest="" n=0
+  case "$p" in /*) ;; *) printf '%s' "$1"; return ;; esac
+  while [ -L "$p" ] && [ "$n" -lt 40 ]; do
+    t="$(readlink "$p")" || break
+    case "$t" in /*) p="$t" ;; *) p="${p%/*}/$t" ;; esac
+    n=$((n + 1))
+  done
+  d="$p"
+  while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d#"${d%/*}"}$rest"; d="${d%/*}"; done
+  d="$(cd -P "${d:-/}" 2>/dev/null && pwd -P)" || { printf '%s' "$1"; return; }
+  printf '%s%s' "${d%/}" "$rest"
+}
 resolve_dots() { # <絕對路徑>：只照字串去掉 . 與 ..，不碰檔案系統。呼叫前已排除萬用字元，展開 $1 不會比對檔名
   local IFS=/ part out=()
   for part in $1; do
@@ -319,10 +449,17 @@ bash_state_write_checks() {
   done <<< "$targets"
   return 0
 }
-is_secrets_path() { # <絕對路徑>：先看整條路徑，對上了才找 repo 根，不對的寫入不多跑 git
+secrets_text() { # <絕對路徑>：先看整條路徑，對上了才找 repo 根，不對的寫入不多跑 git
   case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) ;; *) return 1 ;; esac
   case "$(repo_rel "$1" | tr '[:upper:]' '[:lower:]')" in *secrets*|*.sops.*|sops/*|*/sops/*) return 0 ;; esac
   return 1
+}
+# 字面路徑與真實路徑各比一次：字面的 secrets/ 是指向別處的 symlink 要擋，名字不含 secrets 的 symlink 指進 secrets/ 也要擋
+is_secrets_path() { # <絕對路徑>
+  local real
+  secrets_text "$1" && return 0
+  real="$(real_path "$1")"
+  [ "$real" != "$1" ] && secrets_text "$real"
 }
 is_ci_path() { # <路徑>：Edit／Write 與 Bash 寫檔共用；APFS 預設不分大小寫。deploy.gitlab-ci.yml 這種被引入的設定檔也算
   case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in *.gitlab-ci.yml|.github/workflows|*/.github/workflows|.github/workflows/*|*/.github/workflows/*) return 0 ;; esac
@@ -451,7 +588,8 @@ if [ "$tool" = "Bash" ]; then
   l3n="$(cmd_l3norm "$cmd")" || deny "opsx 授權閘門：perl 執行失敗，讀不到指令內容，先擋下。確認 perl 可用"
   l3n="${l3n}"$'\n'"$(cmd_l3norm "$cmd" --keep-space)" || deny "opsx 授權閘門：perl 執行失敗，讀不到指令內容，先擋下。確認 perl 可用"
   push_args="${GIT_PUSH}([[:space:]][^;&|]*)?[[:space:]]"
-  printf '%s' "$l3n" | grep -qE "${push_args}(--force[^[:space:]]*|--mirror|-[a-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)" && level3 "force-push"
+  # 短選項組合裡 o 之後的字是 -o 的值（-ofoo），不是旗標
+  printf '%s' "$l3n" | grep -qE "${push_args}(--force[^[:space:]]*|--mirror|-[a-np-zA-Z]*f[a-zA-Z]*|\\+[^[:space:]]+)([[:space:]]|\$)" && level3 "force-push"
   # 能執行程式的設定鍵列不完，git 與 push 之間有 -c / --config-env / --exec-path，或同一段 git 前面有 GIT_CONFIG_*、GIT_EXEC_PATH，就一律當第三級
   push_inj="git([[:space:]]+(${GIT_GOPT}))*[[:space:]]+(-c|--config-env|--exec-path)([[:space:]]+|=)${GIT_TOK}([[:space:]]+(${GIT_GOPT}))*[[:space:]]+push([[:space:]]|\$)"
   if printf '%s' "$l3n" | grep -qE "$push_inj" || printf '%s' "$l3n" | grep -qE "(GIT_CONFIG_[A-Z0-9_]*|GIT_EXEC_PATH)=[^;&|]*${GIT_PUSH}([[:space:]]|\$)"; then
@@ -500,14 +638,14 @@ if [ "$tool" = "Bash" ]; then
   printf '%s' "$sk" | grep -qE "$RE_DELETE" && level2 delete "刪檔（rm -r/-f）"
   printf '%s' "$sk" | grep -qE "$RE_INSTALL" && level2 install "裝套件"
   printf '%s' "$sk" | grep -qE "$RE_REBASE" && level2 rebase "git rebase"
-  printf '%s' "$sk_url" | grep -qE "$RE_EXTERNAL" && ! printf '%s' "$sk_url" | grep -qE "$RE_LOCAL" && level2 external "呼叫外部 API"
+  url_external_segment && level2 external "呼叫外部 API" "$(url_hint)"
   # 寫檔目標：Edit / Write 查的 env 與 test-path，改用 Bash 寫（重導向、tee、cp、mv、git mv）也一樣要查。先用骨架裡有沒有這些字眼擋掉大多數指令，不白起 python
   if printf '%s' "$sk" | grep -qE '>|tee|(cp|mv|sed)[[:space:]]'; then bash_write_checks; fi
   # 一段有授權不能替整串放行：串起來的指令每一段都要有授權、屬於不用授權的小指令、或在 dispatch 給這個 agent 的 settings allow 裡
   if [ "$GRANTED" = 1 ]; then
     [ "$MERGE_GATED" = 1 ] && allow
     if first_uncovered_segment; then
-      [ -z "$UNCOVERED_ACTION" ] || deny "opsx 授權閘門：指令裡有一段「${UNCOVERED}」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: ${UNCOVERED_ACTION}。$GATE_MSG"
+      [ -z "$UNCOVERED_ACTION" ] || deny "opsx 授權閘門：指令裡有一段「${UNCOVERED}」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: ${UNCOVERED_ACTION}。$([ "$UNCOVERED_ACTION" = external ] && url_hint)$GATE_MSG"
       deny "opsx 授權閘門：這條指令有一段不在這個 agent 的 settings allow 裡：「${UNCOVERED}」。把它拆成單獨一條指令；它需要授權的話，$GATE_MSG"
     fi
     allow

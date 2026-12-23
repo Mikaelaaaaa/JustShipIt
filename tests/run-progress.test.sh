@@ -32,3 +32,16 @@ assert_eq "$(grep -A1 '^FAIL c-bad' "$OUT" | tail -1)" "    boom-line"
 # 總結行與退出碼
 assert_eq "$(grep '^pass=' "$OUT")" "pass=2 fail=1 skip=0"
 [ "$rc" -ne 0 ] || fail "有失敗時退出碼要非 0"
+
+# 每個參數都是過濾字，任一個命中就跑，同一檔只跑一次
+# 驗收：opsx-runtime-fixes specs/opsx-cli-fixes/spec.md「多個過濾字」「沒給參數跑全部」
+F="$FX/filters/tests"; mkdir -p "$F"
+cp "$OPSX_ROOT/tests/run.sh" "$F/run.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$F/reap.test.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$F/drop.test.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$F/other.test.sh"
+ran() { bash "$F/run.sh" "$@" 2>&1 | sed -n 's/^START //p' | sort | tr '\n' ' '; }
+assert_eq "$(ran reap)" "reap "
+assert_eq "$(ran reap drop)" "drop reap " "兩個過濾字各跑命中的檔"
+assert_eq "$(ran reap reap)" "reap " "重複的過濾字只跑一次"
+assert_eq "$(ran)" "drop other reap " "沒給參數跑全部"

@@ -10,7 +10,7 @@ launch_args() { # <agent> <model> <mode> <repo> <herdr 名> <主 repo>
   if [ "$agent" = claude ]; then
     LAUNCH_ARGS+=(--model "$model")
     local settings="$OPSX_STATE_DIR/settings/$repo-$name-$mode.json"; ensure_dir "$(dirname "$settings")"
-    write_settings "$settings" "$repo" "$top/openspec" "$mode" "$name"
+    write_settings "$settings" "$repo" "$top/openspec" "$mode" "$name" || return 1
     if [ "$mode" != interactive ]; then LAUNCH_ARGS+=(--permission-mode dontAsk); fi   # dontAsk：不在 allow 的直接拒絕不跳框；跳框會讓 herdr 判 blocked，drive 送不進下一句
     LAUNCH_ARGS+=(--settings "$settings")
     # Claude Code 的沙盒只准寫 working directories；卡的檔在主 repo 的 openspec/（worktree 裡沒有），hook 消耗 once 與 status 鏡像寫 state dir。
@@ -89,6 +89,33 @@ except FileNotFoundError: g={}
 if g.get("push"): allow.append("Bash(git push:*)")
 if g.get("mr"): allow+=["Bash(glab mr create:*)","Bash(glab mr update:*)","Bash(glab mr note create:*)","Bash(glab mr note list:*)","Bash(gh pr create:*)","Bash(gh pr edit:*)","Bash(glab issue note:*)","Bash(glab issue comment:*)","Bash(gh issue comment:*)"]   # gh pr comment 與 glab api 不進 allow：規則放行形狀之外的寫法（-R other/repo、merge?x=/notes/1）
 if g.get("migrate"): allow+=["Bash(pnpm db:migrate:*)","Bash(pnpm --filter * run db:migrate:*)","Bash(alembic upgrade:*)"]
+# pane-env/<repo>-<卡>.json：這張卡自己的測試庫 env 與多放行的指令（協調者寫，讓 pane 自己跑 tsc 與 ring3）
+# state dir 是 pane 自己寫得進的地方，所以這個檔不能拿來加任意放行、改卡的身分，或換掉沙盒外 hook 跑的程式（PATH、BASH_ENV）：
+# env 只收 PANE_ENV 裡的鍵，allow 只收 PANE_ALLOW 裡的
+PANE_ALLOW=("Bash(pnpm tsc:*)","Bash(pnpm typecheck:*)","Bash(pnpm test:*)","Bash(pnpm vitest:*)","Bash(pytest:*)")
+PANE_ENV=("TEST_DATABASE_URL","DATABASE_URL","TEST_REDIS_URL","REDIS_URL")
+pe=os.path.join(sd,"pane-env",f"{repo}-{os.environ['OPSX_NAME']}.json")
+try:
+    extra=json.load(open(pe))
+except FileNotFoundError: extra={}
+except (OSError,ValueError) as e: raise SystemExit(f"pane-env 檔 {pe} 讀不了：{e}")
+if not (isinstance(extra,dict) and isinstance(extra.get("env",{}),dict) and isinstance(extra.get("allow",[]),list)):
+    raise SystemExit(f"pane-env 檔 {pe} 要是 {{\"env\": {{…}}, \"allow\": […]}}")
+# 連線值只收本機與 _test 庫：pane 寫得進這個檔，不能拿它把測試指到正式庫。主機照 libpq 真的會連的那台算，
+# 所以帳密段裡的 127.0.0.1@ 不算，query 的 host／hostaddr 與多主機寫法不收。原因只寫鍵，值裡有密碼
+def pane_env_reject(k,v):
+    try: u=urllib.parse.urlsplit(v); host=u.hostname
+    except ValueError: return "不是網址"
+    if host not in ("127.0.0.1","localhost"): return "主機不是 127.0.0.1 或 localhost"
+    if {"host","hostaddr"}&{q.lower() for q in urllib.parse.parse_qs(u.query)}: return "query 另指了主機"
+    if "REDIS" not in k and not u.path.lstrip("/").endswith("_test"): return "庫名不是 _test 結尾"
+    return ""
+for k,v in extra.get("env",{}).items():
+    if k not in PANE_ENV: continue
+    why=pane_env_reject(k,str(v))
+    if why: print(f"pane-env 檔 {pe} 的 {k} 沒帶進 pane：{why}",file=sys.stderr)
+    else: env[k]=str(v)
+allow+=[a for a in extra.get("allow",[]) if a in PANE_ALLOW and a not in allow]
 settings={"env":env,"permissions":{"allow":allow,"deny":deny,"additionalDirectories":dirs}}
 # dontAsk 下沒列進 allowedDomains 的網域一律被沙盒拒絕。git 在沙盒內連主機；
 # glab 是 Go，沙盒內驗不過 TLS 憑證（gh 撞過 x509 -26276），放沙盒外跑，能不能跑仍由 allow 與 grant hook 決定

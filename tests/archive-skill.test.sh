@@ -17,14 +17,27 @@ a="$(grep -nF 'outcome: declined' "$S3" | head -1 | cut -d: -f1)"
 [ -n "$a" ] || fail "步驟 3 的捨棄路徑要寫 outcome: declined"
 # MODIFIED 漏掉的 scenario 先列出等確認（me-20261120-1138-2，specs/archive-scenario-drop-check）
 S4="$FX/s4"; sec "### 4. Assess delta spec sync state" > "$S4"; [ -s "$S4" ] || fail "archive 少步驟 4"
-grep -qF 'For each requirement under `## MODIFIED Requirements`, compare its `#### Scenario:` titles with those of the requirement of the same name in the main spec. A scenario the main spec has and the delta lacks is dropped at sync, because MODIFIED replaces the whole requirement: list each one as `<requirement> 少了 scenario <title>` in the combined summary.' "$S4" || fail "步驟 4 要逐條比對 MODIFIED 的 scenario 並列出漏掉的"
+grep -qF 'A scenario the main spec has and the delta lacks is dropped at sync, because MODIFIED replaces the whole requirement' "$S4" || fail "步驟 4 要說明 MODIFIED 漏掉的 scenario 同步時會丟掉"
 grep -qF 'When the list is not empty, interactive mode asks whether to add the scenarios back to the delta or drop them on purpose before any sync option; autopilot writes a `type: decision` gate with the list and stops. When it is empty, the prompt options below stay as they are.' "$S4" || fail "步驟 4 要寫漏 scenario 時 interactive 先問、autopilot 開 gate，沒漏照舊"
 # autopilot 怎麼判斷要寫明，不然 autopilot 會停在沒人回的 AskUserQuestion（design D15）
 grep -qF 'You are in autopilot when the card'"'"'s dispatch mode is `autopilot` (the opsx router line in your context says so) or AskUserQuestion is not available to you.' "$S4" || fail "步驟 4 要寫明怎麼判斷 autopilot"
-# 主規格找不到同名需求（例如先 RENAMED）也要列進清單，不默默跳過（design D11）
-grep -qF 'A MODIFIED requirement with no requirement of the same name in the main spec (renamed in the same delta, say) is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario` in the same list.' "$S4" || fail "步驟 4 要列出主規格找不到同名的 MODIFIED 需求"
 # 選加回由 agent 自己補回 delta 再重比，沒有「少了 scenario」行才出同步選項（design D17、D21）
 grep -qF 'When the user picks adding them back, add each listed scenario back to its MODIFIED requirement in the delta yourself, run this step'"'"'s comparison again, and offer the sync options only when no `少了 scenario` line is left.' "$S4" || fail "步驟 4 要寫加回由 agent 補回 delta、重比、沒有少了 scenario 才出同步選項"
 # 選故意丟掉就照常給同步選項，不停在步驟 4（design D20）
 grep -qF 'When the user picks dropping them on purpose, offer the sync options below as usual.' "$S4" || fail "步驟 4 要寫選故意丟掉就照常給同步選項"
+
+# 比對改跑 opsx scenario-check，照 RENAMED 對應，不再手比（specs/archive-scenario-drop-check「archive skill 用子指令比」，design D12）
+grep -qF 'run `opsx scenario-check <name>` as its own Bash command. It compares the `#### Scenario:` titles of each requirement under `## MODIFIED Requirements` with the requirement of the same name in the main spec, after following the FROM and TO pairs of `## RENAMED Requirements`, and prints one line for each scenario the delta drops.' "$S4" || fail "步驟 4 要改跑 opsx scenario-check 並說明它照 RENAMED 對應"
+grep -qF 'List every line it prints in the combined summary as it is.' "$S4" || fail "步驟 4 要照 scenario-check 的輸出列少掉的 scenario"
+grep -qF 'A non-zero exit with no line on stdout means the comparison did not run: do not sync or archive; autopilot writes a `type: decision` gate with its stderr and stops, and interactive mode shows the stderr and stops.' "$S4" || fail "步驟 4 要寫 scenario-check 跑不成時怎麼辦"
+grep -qF 'compare its `#### Scenario:` titles with those of the requirement of the same name' "$S4" && fail "步驟 4 不能再叫 agent 自己逐條比 scenario"
+grep -qF 'is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario`' "$S4" && fail "步驟 4 不能再把改名的需求當成沒比"
+
+# forge 呼叫各自一個 Bash 指令（specs/skill-text-fixes「archive skill 寫了這句」）
+S0="$FX/s0"; sec "### 0. Workplan Health Check" > "$S0"; [ -s "$S0" ] || fail "archive 少步驟 0"
+grep -qF 'Run each `glab` and `gh` call as 自成一個 Bash 指令, never chained with `cd … &&`, `;`, `|` or `$(…)`: the sandbox exclusions are the patterns `glab mr *` and `gh pr *`, and a chained command does not match them, stays inside the sandbox and fails with `x509 … OSStatus -26276`.' "$S0" || fail "步驟 0 要寫 gh／glab 呼叫各自一個 Bash 指令"
+# 反例：pr 與 babysit 原有的同一句不動
+grep -qF 'Run every `opsx mr-update`, `glab` and `gh` call here, in step 4b and in step 5 as its own Bash command, never chained with `;`, `&&`, `||`, `|`, `$(…)` or a trailing `echo exit=$?`' "$OPSX_ROOT/skills/pr/SKILL.md" || fail "pr skill 的同一句要還在"
+grep -qF 'Run each `glab` call as its own Bash command, never chained with `;`, `&&`, `||`, `|` or `$(…)`' "$OPSX_ROOT/skills/babysit/SKILL.md" || fail "babysit skill 的 glab 那句要還在"
+grep -qF 'Run each `gh` call as its own Bash command, never chained with `;`, `&&`, `||`, `|`, `$(…)` or a trailing `echo exit=$?`' "$OPSX_ROOT/skills/babysit/SKILL.md" || fail "babysit skill 的 gh 那句要還在"
 echo ok

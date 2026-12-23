@@ -18,4 +18,6 @@
 
 Code-coupled work (one feature, one migration) goes to a single owner with the checkpoint inline. That owner fans out internally after the blocking phase. Parent-level fan-out is for slices that produce independent artifacts (audits, cross-subsystem investigations, competing experiments). Rewrite the checkpoint at phase boundaries. Spawn a fresh owner rather than chaining interrupts.
 
+A migration with a RAISE guard check, or one that deletes or updates existing rows, needs dev／prod 唯讀計數 before the MR opens: a read-only count, on dev and on prod, of the rows the guard checks or the migration deletes or updates, because tests on an empty test database cannot show what real data does. Get them while you still have the migration in hand, since `/opsx-workflow:pr` step 1d checks for them; without both counts the MR does not open: write a `type: decision` gate with `needs: run` whose 建議 is each count query and the environment it runs against, naming the connection only by its variable. A migration that only adds a column or a table and touches no existing data needs no count.
+
 **Reply:** what you built, what you chose and why, the throughput checkpoint, open decisions. Tables for design alternatives.

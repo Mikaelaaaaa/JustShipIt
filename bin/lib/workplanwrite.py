@@ -1,6 +1,6 @@
 """workplan.yaml 的寫入端：在 `features:`、某 feature 的 `prs:`、某 PR 的 `changes:` 尾端加一項。
 只插入新行，原有的行逐字不變（註解、引號、排版都留著）；寫完用 chain.load_workplan 讀回驗證。
-fold_card 是例外：併卡時拿掉來源的 PR、改寫依賴它的 depends-on，其他行照樣不動。
+fold_card 與 drop_card 是例外：併卡或捨棄時拿掉來源的 PR、改寫依賴它的 depends-on，其他行照樣不動。
 寫入期間持 WorkplanLock，coordinate.mark_merged 改 status 時持同一把。
 
 用法：
@@ -266,13 +266,15 @@ def _dep_list(lines: list, item: tuple):
     return i, rows[-1] + 1 if rows else i + 1, [chain._scalar(bare(lines[r].strip()[2:])) for r in rows], rows
 
 
-def _redirect(lines: list, item: tuple, names: set, to: str, own: set):
-    """item 的 depends-on 裡 names 換成 to，回 (起, 迄, 新行)；to 已經在清單裡或是 own（自己）就只拿掉。沒提到 names 回 None。"""
+def _redirect(lines: list, item: tuple, names: set, to, own: set):
+    """item 的 depends-on 裡 names 換成 to（一個名字，或一串名字），回 (起, 迄, 新行)；to 是 None、已經在清單裡或是 own（自己）就只拿掉。
+    沒提到 names 回 None。"""
     got = _dep_list(lines, item)
     if got is None or not names & set(got[2]):
         return None
     start, end, old, rows = got
-    new = list(dict.fromkeys(v for v in (to if d in names else d for d in old) if v not in own))
+    tos = to if isinstance(to, list) else [to]
+    new = list(dict.fromkeys(v for d in old for v in (tos if d in names else [d]) if v is not None and v not in own))
     head, ind = lines[start], " " * (item[2] + 2)
     if rows is None or not new:
         raw = "\n".join(lines[start:end])
@@ -281,7 +283,12 @@ def _redirect(lines: list, item: tuple, names: set, to: str, own: set):
         return start, end, ["%sdepends-on: [%s]%s" % (ind, ", ".join(q + v + q for v in new), note.group(0) if note else "")]
     line_of = {}
     for v, r in zip(old, rows):
-        line_of.setdefault(to if v in names else v, lines[r].replace(v, to, 1) if v in names else lines[r])
+        if v not in names:
+            line_of.setdefault(v, lines[r])
+        else:
+            for t in tos:
+                if t is not None:
+                    line_of.setdefault(t, lines[r].replace(v, t, 1))
     return start, end, [head] + [line_of[v] for v in new]
 
 
@@ -328,12 +335,25 @@ def still_waiting(top: str, card: str, names: list) -> list:
     return [n for n in names if n in own or n in now]
 
 
-def _folded(text: str, src: str, into: str, plan: dict) -> str:
-    """workplan 全文拿掉 src 的 PR（PR 底下還有別的 change 就只拿掉它那一個），依賴它的改成依賴 into。"""
+def _folded(text: str, src: str, into, plan: dict, inherit=None) -> str:
+    """workplan 全文拿掉 src 的 PR（PR 底下還有別的 change 就只拿掉它那一個），依賴它的改成依賴 into；into 是 None 時只拿掉依賴。
+    inherit 給了（捨棄時 src 還沒合的依賴）就讓依賴 src 的 PR 與 feature 改依賴這些名字。"""
     prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
     mine, theirs = chain.find_pr(prs, src), chain.find_pr(prs, into)
     to = theirs["name"] if theirs is not None else into
+    if inherit:
+        to = list(inherit)
+    # 捨棄的是子 change 時，同 PR 依賴它的兄弟改等它還沒做完的兄弟依賴；PR 層的依賴兄弟已經透過 PR 在等，不寫進子 change
+    sibs = None
+    if into is None and mine is not None:
+        kids = mine.get("changes") or []
+        own = next((c for c in kids if c.get("name") == src), {})
+        finished = {c.get("name") for c in kids if c.get("status") in ("done", "skipped")}
+        sibs = [d for d in own.get("depends-on") or [] if d != src and d not in finished] or None
     (whole, names), lines = _gone(prs, src, into), text.split("\n")
+    # 捨棄的子 change 所屬 PR 還在時，PR 外依賴它的改等那支 PR 合併：它的兄弟與上游都還在那支 PR 裡（使用者 2026-12-23 R02→A）
+    if into is None and mine is not None and not whole:
+        to = [mine["name"]]
     walk = lambda: [(f, _children(lines, f, "feature") or []) for f in _items(lines, _header(lines, "features", 0, len(lines), 0))]
     if mine is not None:
         feature, pr = next((f, p) for f, ps in walk() for p in ps if p[3] == mine["name"])
@@ -354,7 +374,8 @@ def _folded(text: str, src: str, into: str, plan: dict) -> str:
         edits.append(_redirect(lines, f, names, to, {p[3] for p in ps}))
         for p in ps:
             edits.append(_redirect(lines, p, names, to, {p[3]}))
-            edits += [_redirect(lines, c, names, into, {c[3]}) for c in _children(lines, p, "PR") or []]
+            kid_to = into if into is not None else (sibs if mine is not None and p[3] == mine["name"] else to)
+            edits += [_redirect(lines, c, names, kid_to, {c[3]}) for c in _children(lines, p, "PR") or []]
     for start, end, new in sorted((e for e in edits if e), reverse=True):
         lines[start:end] = new
     return "\n".join(lines)
@@ -391,6 +412,29 @@ def fold_card(top: str, src: str, into: str, dry: bool = False) -> list:
             safefile.write_atomic(path, new)
         have = {into, src, *chain.card_deps(now, got, into)}
         return [d for d in chain.card_deps(prs, features, src) if d not in have and not chain.dep_met(top, prs, d)]
+
+
+def drop_card(top: str, src: str) -> bool:
+    """捨棄 src：workplan 拿掉它的 PR（同 _folded），依賴 src 的改成依賴 src 還沒合的依賴（含所屬 feature 上的），沒有就直接拿掉。
+    不然依賴 src 的卡會在 src 的依賴合進來之前就被派出去。不在 workplan 回 False、不寫；改完讀不回或還留著 src 就 raise，不寫。"""
+    path = os.path.join(top, "openspec", "workplan.yaml")
+    if not os.path.exists(path):
+        return False
+    with WorkplanLock(top):
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        plan = chain.load_workplan(path)
+        prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
+        inherit = [d for d in chain.card_deps(prs, plan.get("features") or [], src) if chain.dep_state(top, prs, d) == "open"]
+        new = _folded(old, src, None, plan, inherit)
+        if new == old:
+            return False
+        got = _parsed(new).get("features") or []
+        now = [p for f in got for p in f.get("prs") or []]
+        if chain.find_pr(now, src) is not None or any(src in (x.get("depends-on") or []) for x in got + now + [c for p in now for c in p.get("changes") or []]):
+            raise WorkplanError("%s 裡的 %s 改不乾淨，沒寫；手動把它的 PR 拿掉、依賴它的 depends-on 刪掉它" % (path, src))
+        safefile.write_atomic(path, new)
+        return True
 
 
 def placement(features: list, level: str, parent: str, orphan_milestone):

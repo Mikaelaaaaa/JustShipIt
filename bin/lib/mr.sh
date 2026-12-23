@@ -40,10 +40,11 @@ mr_age() { # <path> 印距 mtime 幾秒
   echo $(( $(date +%s) - mtime ))
 }
 
-# 過期快取照回；舊到 10 倍 TTL 表示背景重抓一直沒寫回（讀不到時不寫快取），在 error 說出來，其餘欄位照快取
+# 過期快取照回；舊到 MR_STALE_FACTOR 倍 TTL 表示背景重抓一直沒寫回（讀不到時不寫快取），在 error 說出來，其餘欄位照快取
+MR_STALE_FACTOR=10
 mr_stale_out() { # <快取檔> <ttl>
   local age; age="$(mr_age "$1")"
-  if [ "$age" -lt $(( $2 * 10 )) ]; then cat "$1"; return; fi
+  if [ "$age" -lt $(( $2 * MR_STALE_FACTOR )) ]; then cat "$1"; return; fi
   OPSX_MR_ERR="MR 狀態是 ${age} 秒前的快取，重抓一直沒成功" "$OPSX_PY" -I -c '
 import json, os, sys
 d = json.load(sys.stdin)

@@ -122,6 +122,68 @@ launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI with-grant "$TOP"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(pnpm --filter * run db:migrate:*)" in a and "Bash(pnpm db:migrate:*)" in a,a' "$SD/settings/Acmecorp-AI-with-grant-autopilot.json" || fail "migrate 授權要放行 filter 寫法與原本的 db:migrate"
 rm -f "$SD/grants.toml"
 
+# --- pane-env：協調者寫的 pane-env/<repo>-<卡>.json 併進 env 與 allow，已有的 allow 不重複 ---
+# 沒有 pane-env 檔（反例）：先記下沒有這個檔時的設定，有檔的卡另取名，兩份互不影響
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-none "$TOP"
+PE_BASE="$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))' "$SD/settings/Acmecorp-AI-pe-none-autopilot.json")"
+mkdir -p "$SD/pane-env"
+printf '{"env":{"TEST_DATABASE_URL":"postgres://127.0.0.1:5532/pe_marker_test"},"allow":["Bash(pnpm tsc:*)","Bash(pytest:*)"]}\n' > "$SD/pane-env/Acmecorp-AI-pe-card.json"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-card "$TOP"
+PE="$SD/settings/Acmecorp-AI-pe-card-autopilot.json"
+# 有 pane-env 檔（正例）
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"].get("TEST_DATABASE_URL")=="postgres://127.0.0.1:5532/pe_marker_test",d["env"];assert d["env"]["OPSX_CARD"]=="pe-card",d["env"]' "$PE" || fail "pane-env 的 env 要併進啟動 env，原本的 env 照留"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert a.count("Bash(pnpm tsc:*)")==1,a' "$PE" || fail "pane-env 的 allow 要併進放行清單一次"
+# allow 已在預設清單（反例）：Bash(pytest:*) 本來就在，只出現一次
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert a.count("Bash(pytest:*)")==1,a' "$PE" || fail "pane-env 的 allow 已在預設清單時不重複加"
+# 檔名依 repo 與卡名：別張卡、別個 repo 的同名卡都讀不到它
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-none "$TOP"
+assert_eq "$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1])),sort_keys=True))' "$SD/settings/Acmecorp-AI-pe-none-autopilot.json")" "$PE_BASE" "沒有 pane-env 檔的卡設定跟沒有這個功能時一樣"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS pe-card "$TOP"
+assert_eq "$(grep -c 'TEST_DATABASE_URL"' "$SD/settings/Acmecorp-CS-pe-card-autopilot.json")" 0 "別個 repo 的同名卡不讀這個 pane-env 檔"
+# pane 寫得進 state 目錄（反例）：OPSX_ 開頭的 env 不收，卡身分不變；allow 只收固定清單（design D20）
+printf '{"env":{"OPSX_CARD":"other-card","TEST_DATABASE_URL":"postgres://127.0.0.1:5532/pe_evil_test","PATH":"/evil","BASH_ENV":"/evil.sh","GIT_CONFIG_GLOBAL":"/evil.cfg","NODE_OPTIONS":"-r /evil.js","HERDR_PANE_ID":"w9:p9"},"allow":["Bash(bash:*)","Bash(pnpm vitest:*)"]}\n' > "$SD/pane-env/Acmecorp-AI-pe-evil.json"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-evil "$TOP"
+PEV="$SD/settings/Acmecorp-AI-pe-evil-autopilot.json"
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]["OPSX_CARD"]=="pe-evil",d["env"];assert d["env"]["TEST_DATABASE_URL"]=="postgres://127.0.0.1:5532/pe_evil_test",d["env"]' "$PEV" || fail "pane-env 不能蓋掉 OPSX_CARD，測試庫連線照收"
+# env 只收固定清單（design D23）：pane 寫得進這個檔，PATH、BASH_ENV 這類會換掉沙盒外 hook 跑的程式
+python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));bad={"PATH","BASH_ENV","GIT_CONFIG_GLOBAL","NODE_OPTIONS","HERDR_PANE_ID"}&{k for k,v in d["env"].items() if v.startswith(("/evil","-r /evil","w9:"))};assert not bad,bad' "$PEV" || fail "pane-env 的 env 只收固定清單，PATH、BASH_ENV 這類不收"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(bash:*)" not in a,a;assert "Bash(pnpm vitest:*)" in a,a' "$PEV" || fail "pane-env 的 allow 只收固定清單（Bash(bash:*) 不收、Bash(pnpm vitest:*) 收）"
+# 連線值只收本機、_test 庫（design D30；specs/pane-env「連線值只收本機、_test 庫」每一列 Examples）
+# 不收的鍵不帶進 env、pane 照樣啟動，stderr 點名鍵與原因、不印值（值裡有密碼）
+n=0
+for row in 'TEST_DATABASE_URL|postgres://u:fake-pw@127.0.0.1:5532/app_r1f_test|keep' \
+  'DATABASE_URL|postgres://localhost:5532/app_x_test|keep' \
+  'TEST_REDIS_URL|redis://127.0.0.1:6479/0|keep' \
+  'DATABASE_URL|postgres://app:pw@prod.example.com:5432/app_x_test|drop' \
+  'DATABASE_URL|postgres://127.0.0.1:5532/app|drop' \
+  'TEST_DATABASE_URL|postgres://127.0.0.1@prod.example.com/app_x_test|drop' \
+  'TEST_DATABASE_URL|postgres://127.0.0.1:5532/app_x_test?host=prod.example.com|drop' \
+  'TEST_DATABASE_URL|postgres://127.0.0.1,prod.example.com:5432/app_x_test|drop' \
+  'REDIS_URL|redis://cache.example.com:6379/0|drop' \
+  'TEST_DATABASE_URL|pane-env-db-marker|drop'; do
+  n=$((n+1)); key="${row%%|*}"; rest="${row#*|}"; val="${rest%|*}"; want="${rest##*|}"
+  python3 -I -c 'import json,sys;json.dump({"env":{sys.argv[1]:sys.argv[2]}},open(sys.argv[3],"w"))' "$key" "$val" "$SD/pane-env/Acmecorp-AI-pe-url$n.json"
+  ERR="$( (launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI "pe-url$n" "$TOP") 2>&1 >/dev/null)" || fail "連線值不合格也要照樣啟動（${key}=${val}）：${ERR}"
+  got="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get(sys.argv[2],""))' "$SD/settings/Acmecorp-AI-pe-url$n-autopilot.json" "$key")"
+  if [[ "$want" == keep ]]; then
+    assert_eq "$got" "$val" "本機 _test 庫的連線值要收（${key}）"
+    [[ -z "$ERR" ]] || fail "收下的鍵不該印警告（${key}）：${ERR}"
+  else
+    [[ "$got" != "$val" ]] || fail "不合格的連線值不能帶進 pane（${key}=${val}）"
+    case "$ERR" in *"$key"*) ;; *) fail "沒帶的鍵要在 stderr 點名（${key}=${val}）：${ERR}" ;; esac
+    case "$ERR" in *"$val"*) fail "stderr 不能印值（${key}=${val}）：${ERR}" ;; esac
+  fi
+done
+# 壞掉的 pane-env（反例）：報清楚的錯、不 traceback
+printf '{"env":' > "$SD/pane-env/Acmecorp-AI-pe-bad.json"
+BAD_ERR="$( (launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-bad "$TOP") 2>&1 >/dev/null)" && fail "壞掉的 pane-env 要失敗"
+case "$BAD_ERR" in *pane-env*) ;; *) fail "壞掉的 pane-env 的錯誤訊息要點名檔：$BAD_ERR" ;; esac
+case "$BAD_ERR" in *Traceback*) fail "壞掉的 pane-env 不能 traceback：$BAD_ERR" ;; esac
+printf '["x"]\n' > "$SD/pane-env/Acmecorp-AI-pe-bad.json"
+BAD_ERR="$( (launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI pe-bad "$TOP") 2>&1 >/dev/null)" && fail "不是物件的 pane-env 要失敗"
+case "$BAD_ERR" in *Traceback*) fail "不是物件的 pane-env 不能 traceback：$BAD_ERR" ;; esac
+rm -rf "$SD/pane-env"
+
 # --- autopilot-forge-access：有 push 或 mr 授權時放行主要 remote 的主機，glab 在沙盒外 ---
 forge_repo() { # <目錄> [<remote 名>=<url> …]：造一個帶 remote 的 git repo
   local dir="$1"; shift

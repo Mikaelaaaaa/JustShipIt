@@ -434,9 +434,20 @@ sub skeleton {
                 next;
             }
         }
-        # '2'>f、\2>f、'{x}'>f：有一部分加了引號或跳脫的數字或 {名字} 是參數，不是 fd；印成 2 >f，去掉引號後意思才一樣
-        if (($c eq '<' || $c eq '>') && substr($out, -256) =~ /(?<![^\s;&|()])(\d+|\{\w+\})\z/ && $lit_end >= length($out) - length($1)) {
-            $out .= ' ';
+        # 重導向兩邊補空白：git>/dev/null 的 git、GIT_CONFIG_PARAMETERS>/dev/null 的名字要單獨成字，後面的 hook 才比得到字尾。
+        # 緊貼在前面、沒加引號的 fd（2>、{fd}>）屬於運算子；'2'>f、\2>f 有一部分加了引號或跳脫，是參數不是 fd，要分開，去掉引號後意思才一樣。
+        # >& <& 後面接的是 fd，不分開；<( >( 是程序替換、<< 是 heredoc 或位移，不動
+        if (substr($mask, $i, 1) eq '1' && $prev !~ ($c eq '&' ? qr/[&|]/ : qr/</) && substr($s, $i, 3) =~ /\A(&>>?|>>|>\||>&|<<<|<&|<>|>|<)/) {
+            my $op = $1;
+            my $next = substr $s, $i + length $op, 1;
+            unless ($next eq '(' || ($op eq '<' && $next eq '<')) {
+                my $fd = $c ne '&' && substr($out, -256) =~ /(?<![^\s;&|()])(\d+|\{\w+\})\z/ && $lit_end < length($out) - length($1);
+                $out .= ' ' unless $fd || $out eq '' || $out =~ /\s\z/;
+                $out .= $op;
+                $i += length $op;
+                $out .= ' ' unless $op =~ /&\z/ || $i >= $n || substr($s, $i, 1) =~ /\s/;
+                next;
+            }
         }
         $out .= $c;
         $i++;
