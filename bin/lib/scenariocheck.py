@@ -86,11 +86,12 @@ def renames(lines: list) -> dict:
     return out
 
 
-def missing(top: str, slug: str) -> list:
+def check(top: str, slug: str) -> tuple:
+    """回 (少掉的 scenario, 主規格找不到同名需求)：兩種是不同的題，後者多半是改名沒寫 RENAMED。"""
     card = os.path.join(top, "openspec", "changes", slug)
     if not os.path.isdir(card):
         raise Unreadable("沒有這張卡：%s" % card)
-    lines = []
+    dropped, unmatched = [], []
     for delta in sorted(glob.glob(os.path.join(glob.escape(card), "specs", "*", "spec.md"))):
         text = read(delta)
         modified = requirements(text, "MODIFIED")
@@ -102,10 +103,16 @@ def missing(top: str, slug: str) -> list:
         for name, scenarios in modified.items():
             was = old_name.get(name, name)
             if was not in main:
-                lines.append('"%s" 在主規格 %s 找不到，沒比 scenario' % (name, cap))
+                unmatched.append('"%s" 在主規格 %s 找不到，沒比 scenario' % (name, cap))
                 continue
-            lines += ['"%s" 少了 scenario "%s"' % (name, s) for s in main[was] if s not in scenarios]
-    return lines
+            dropped += ['"%s" 少了 scenario "%s"' % (name, s) for s in main[was] if s not in scenarios]
+    return dropped, unmatched
+
+
+def missing(top: str, slug: str) -> list:
+    """子指令印的全部：少掉的 scenario 加上找不到的需求。"""
+    dropped, unmatched = check(top, slug)
+    return dropped + unmatched
 
 
 def main() -> None:

@@ -98,6 +98,7 @@ ARCHIVE_GRACE_MINUTES = 30
 # 收尾前 scenario 比對開的題：少了 scenario 的題 id 是這個前綴加上少掉清單的摘要（清單變了算新的一題），讀不了規格的題只有一個
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
+SCENARIO_NAME_GATE = "scenario-name-"
 # 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
 SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
 # 比對沒跑成的題答這個選項，就等人自己收尾，不再開下一輪
@@ -473,7 +474,7 @@ class Round:
         key = card_key(c)
         gates_path = os.path.join(top, "openspec", "changes", c["slug"], "gates.md")
         try:
-            lines = scenariocheck.missing(top, c["slug"])
+            lines, unmatched = scenariocheck.check(top, c["slug"])
         except scenariocheck.Unreadable as e:
             self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
             gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_FAILED_GATE, SCENARIO_SELF_ARCHIVE)
@@ -484,17 +485,35 @@ class Round:
             self.open_scenario_gate(c, top, gate_id, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
                                     "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
             return False
+        named = self.names_matched(c, top, gates_path, unmatched)
         if not lines:
-            return True
+            return named
         gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8], SCENARIO_DROP_OK)
         if status == "ok":
-            self.log("-- %s delta 少了 scenario，gate %s 答了刻意拿掉，照樣歸檔：%s" % (key, gate_id, "；".join(lines)))
-            return True
+            self.log("-- %s delta 少了 scenario，gate %s 答了刻意拿掉：%s" % (key, gate_id, "；".join(lines)))
+            return named
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
         if status is None:
             self.supersede_scenario_gates(gates_path, gate_id)
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
+        return False
+
+    def names_matched(self, c, top, gates_path, unmatched):
+        """delta 的 MODIFIED 需求在主規格找不到同名的（多半是改名沒寫 RENAMED）：跟少掉的情境分開，另開「需求名稱對不上」一題。
+        回 True 才算這部分可以歸檔；清單一變換新題號，答過、清單沒變卻還對不上就開下一輪；答自己跑 archive 的不再開。"""
+        if not unmatched:
+            return True
+        key = card_key(c)
+        base = SCENARIO_NAME_GATE + hashlib.sha1("\n".join(unmatched).encode("utf-8")).hexdigest()[:8]
+        gate_id, status = self.scenario_gate_round(gates_path, base, SCENARIO_SELF_ARCHIVE)
+        if status == "ok":
+            self.log("-- %s gate %s 答了自己跑 /opsx-workflow:archive，等人收尾，不再開題" % (key, gate_id))
+            return False
+        self.log("?? %s 需求名稱對不上，不歸檔：%s" % (key, "；".join(unmatched)))
+        if status is None:
+            self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔前，delta spec 的 MODIFIED 需求在主規格找不到同名的（需求名稱對不上，多半是改名沒寫 RENAMED），這幾條沒比 scenario，要怎麼處理？" % c["slug"],
+                                    "；".join(unmatched), "已在 delta 補 RENAMED 或改回主規格的名字，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
         return False
 
     @staticmethod

@@ -616,6 +616,23 @@ assert_eq "$(grep -c '^status: open$' "$GATES_G")" 1 "只剩新題開著：$(cat
 assert_grep '^answer: 被取代：少掉的情境清單變了，改看 scenario-drop-' "$GATES_G"
 assert_eq "$(grep -A3 '^status: open$' "$GATES_G" | grep -c 'scenario "A"')" 1 "開著的是新清單那題：$(cat "$GATES_G")"
 assert_eq "$(count '^openspec archive')" 0 "清單變了照樣不歸檔"
+# 主規格找不到同名需求（含改名沒寫 RENAMED）另開「需求名稱對不上」那題，不放進少掉的情境那題（使用者 2026-12-23 題 4A）
+scn_clean; scn_fx "A B"; printf '\n### Requirement: Q\n\n#### Scenario: X\n- **WHEN** x\n' >> "$R/openspec/changes/g/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive')" 0 "名稱對不上不歸檔：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 0 "名稱對不上不開少掉情境的題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "開一題名稱對不上：$(cat "$GATES_G")"
+assert_grep '需求名稱對不上' "$GATES_G"
+assert_grep '"Q" 在主規格 cap 找不到' "$GATES_G"
+assert_eq "$(count '^notification show \[demo/g\] ')" 1 "開題那輪通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "開著不再開：$(cat "$GATES_G")"
+# 同時少情境又對不上：兩題各開一題（正例）
+scn_clean; scn_fx A; printf '\n### Requirement: Q\n\n#### Scenario: X\n- **WHEN** x\n' >> "$R/openspec/changes/g/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "少情境照開一題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "名稱對不上另開一題：$(cat "$GATES_G")"
+assert_eq "$(grep -A3 '^## scenario-drop-' "$GATES_G" | grep -c '"Q"')" 0 "少情境那題不提 Q：$(cat "$GATES_G")"
 # --dry：照樣不歸檔，不寫 gates.md
 scn_clean; scn_fx A; cards "[$G]"
 round --dry || fail "rc: $(cat "$FX/out")"
