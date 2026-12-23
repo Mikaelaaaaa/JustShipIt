@@ -78,6 +78,20 @@ codex plugin add opsx-workflow@opsx-workflow
   - 每日同步：`opsx init --global` 裝 launchd job `com.opsx.sync`（`~/Library/LaunchAgents/com.opsx.sync.plist`），每天 09:00 跑 `opsx sync`，輸出在 `~/.local/state/opsx/sync.out`。
 - 紀錄 tab 在 `board-log` 那張卡（`openspec/workplan.yaml`）。
 
+## 資料庫測試（ring3）自動跑
+
+卡寫 `needs: run`、`by: coordinator`、建議 `pnpm vitest run --project ring3 <檔…>` 的 gate 時，`opsx coordinate` 在背景跑，不用人代跑。要先放一個設定檔：
+
+```sh
+printf '%s\n' 'postgres://<帳號>:<密碼>@127.0.0.1:5532/<x>_test' > ~/.local/state/opsx/ring3.conf
+chmod 600 ~/.local/state/opsx/ring3.conf
+```
+
+- 只收 host 是 `127.0.0.1` 或 `localhost`、連的庫名以 `_test` 結尾的 URL。沒有這個檔或不符時，coordinate 不跑，把 gate 交給你。
+- 每張卡用自己的庫 `<x>_<卡名>_test`（前綴取設定裡的庫名）：沒有就建，每次跑前在卡的 worktree 跑 `pnpm db:migrate`。卡歸檔後 coordinate 刪掉這個庫。
+- 同一時間只跑一張卡，子程序用 `nice` 降低優先權。`memory_pressure -Q` 的剩餘記憶體低於 10% 時這輪不跑，看板標「排隊：記憶體不足」，正在跑的標「程式在跑」。
+- 同一張卡的同一個測試檔紅 3 次後不再自動跑，gate 交給你。
+
 # 附錄：舊版 README 的其餘內容
 
 以下從舊版 README 原文搬來（Skills、Agents、Hooks、流程圖、Autopilot、Install、Structure、Dependencies），沒有改字。Hooks 表是舊版的清單，現在實際掛哪些 hook 以 `hooks/hooks.json` 為準。相依另外要有 openspec CLI（`npm i -g @fission-ai/openspec`），看板與派工要 herdr。

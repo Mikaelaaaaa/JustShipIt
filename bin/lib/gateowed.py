@@ -1,6 +1,6 @@
 """gates.md 的解析與「歸協調者的 gate」清單；collect 與協調者的 Stop hook（hooks/opsx-coordinator-stop.sh）共用。
 哪題歸協調者只認 gaterule.decide：開著、判給協調者判斷的題，加上卡有活著派工條目的代跑題。人停掉的卡不算，
-coordinate 會自己代跑的題（mechshape.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在、沒有答不進去的記號）也不算。
+coordinate 會自己代跑的題（mechshape.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在、沒有答不進去的記號）與自己接手的 ring3 題（mechshape.auto_ring3）也不算。
 
 命令列：gateowed.py <code root> <state dir>，每個歸協調者的代跑題印一行 `<repo>/<slug> <gate id>`，判斷題由一次性 claude 答、不列；
 讀不到判斷要的資料時原因寫 stderr、以 2 結束。specs/coordinator-stop-gate/spec.md。
@@ -182,7 +182,8 @@ def owed(cards, dispatch, parked, plans, state):
                     continue
                 verdict = gaterule.decide(gate_waiting(card, g))
                 # coordinate 會自己代跑的題（D5、D16、D19、D21）不歸協調者 session
-                if verdict == RUN and mechshape.runnable(g.get("建議"), worktree, state, label, g["id"]) is not None:
+                if verdict == RUN and (mechshape.runnable(g.get("建議"), worktree, state, label, g["id"]) is not None
+                                       or mechshape.auto_ring3(g.get("建議"), worktree) is not None):
                     continue
                 if verdict == JUDGE or (verdict == RUN and dispatched):
                     out.append((repo, slug, g["id"], verdict))

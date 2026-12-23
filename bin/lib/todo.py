@@ -52,11 +52,13 @@ def items(data):
 
 
 def for_coordinator(data, state):
-    """items 去掉 coordinate 會自己代跑的白名單題（mechshape.runnable 成立），跟協調者的 Stop hook 用同一個判斷（D29）。
+    """items 去掉 coordinate 會自己代跑的白名單題（mechshape.runnable 成立）與自己接手的 ring3 題，跟協調者的 Stop hook 用同一個判斷（D29）。
     coordinate 自己用 items：它要從裡面挑出代跑的題。子 change 的題看主卡的 worktree。"""
     worktree = {"%s/%s" % (c["repo"], c["slug"]): (c["dispatch"] or {}).get("worktree") for c in data["cards"]}
-    return [i for i in items(data)
-            if i[2] != "run" or mechshape.runnable(i[3], worktree.get("/".join(i[0].split("/")[:2])), state, i[0], i[1]) is None]
+    def mine(i):
+        wt = worktree.get("/".join(i[0].split("/")[:2]))
+        return mechshape.runnable(i[3], wt, state, i[0], i[1]) is not None or mechshape.auto_ring3(i[3], wt) is not None
+    return [i for i in items(data) if i[2] != "run" or not mine(i)]
 
 
 def main(argv):

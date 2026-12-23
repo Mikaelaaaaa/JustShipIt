@@ -766,6 +766,31 @@ assert_eq "$(q "$(card "$J" r6 t-runby)" section)" 待處理 "coordinate 停的�
 printf '{"r6/t-runby":{"pane":"w1:p2","mode":"stopped","stopped_by":"human","worktree":"%s/.claude/worktrees/b"}}' "$O7" > "$OPSX_STATE_DIR/dispatch.json"
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-runby.json" opsx collect --root "$R7")"; assert_eq "$?" 0 "人停的代跑卡 collect: $J"
 assert_eq "$(q "$(card "$J" r6 t-runby)" section) $(q "$(card "$J" r6 t-runby)" hold)" "等待中 使用者往後排" "人停的卡，代跑題也不進待處理"
+# ring3 的看板標示（db-tests-auto-run「看板標示」Scenario Outline）：coordinate 寫的 <state>/ring3/status.json 決定標示，
+# 程式在跑與排隊不進待處理；紅 3 次或設定不符時 coordinate 拿掉 by: coordinator，交使用者的題進待處理
+R3Q='## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n'
+gcard t-r3 "$R3Q"
+printf '{"r6/t-r3":{"pane":"w1:p2","mode":"autopilot","worktree":"%s/.claude/worktrees/b"}}' "$O7" > "$OPSX_STATE_DIR/dispatch.json"
+mkdir -p "$OPSX_STATE_DIR/ring3"
+# 狀態|標示|區
+while IFS='|' read -r mark want_hold want_section; do
+  printf '{"r6/t-r3\\tg1": "%s"}\n' "$mark" > "$OPSX_STATE_DIR/ring3/status.json"
+  J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-runby.json" opsx collect --root "$R7")"; assert_eq "$?" 0 "ring3 [$mark] collect: $J"
+  assert_eq "$(q "$(card "$J" r6 t-r3)" section) $(q "$(card "$J" r6 t-r3)" hold)" "$want_section $want_hold" "ring3 [$mark]"
+done <<'ROWS'
+程式在跑|程式在跑|等待中
+排隊：記憶體不足|排隊：記憶體不足|等待中
+ROWS
+# 標示只認還開著、還交 coordinate 跑的那個 gate：status.json 留著舊標示也不蓋掉交給使用者的題
+while IFS='|' read -r why; do
+  gcard t-r3 "## g1\ntype: decision\nneeds: run\nstatus: open\n問題: （coordinate 不自動跑：${why}）跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n"
+  J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-runby.json" opsx collect --root "$R7")"; assert_eq "$?" 0 "ring3 交使用者 collect: $J"
+  assert_eq "$(q "$(card "$J" r6 t-r3)" section) $(q "$(card "$J" r6 t-r3)" waiting.type)" "待處理 等待決定" "ring3 交使用者：$why"
+done <<'ROWS'
+a.integration.test.ts 紅了 3 次
+沒有 ring3.conf
+ROWS
+rm -rf "$R7/r6/openspec/changes/t-r3" "$OPSX_STATE_DIR/ring3"
 export HERDR_ENV=""
 printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
 

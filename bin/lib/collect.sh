@@ -125,6 +125,7 @@ import chain
 import coordq
 import gateowed
 import gaterule
+import mechshape
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
@@ -164,6 +165,8 @@ dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
 parked = memo.get("_parked", {})
+# coordinate 這輪給自己接手的 ring3 題的標示（程式在跑、排隊），鍵是 <repo>/<slug>[/<子>]\t<gate>（bin/lib/ring3.py）
+ring3_marks = load_json(os.path.join(state, "ring3", "status.json"), {}) or {}
 # coordinate 送不到協調者、只發了桌面通知叫人回的鍵（值帶 coordinate.DESKTOP_ONLY 的前綴 "desktop "）
 desktop_only = {k for k, v in memo.get("_notified", {}).items() if str(v).startswith("desktop ")}
 # 其餘的值是協調者經 channel 收下的時間：判斷題的寬限從這裡起算（design D28）
@@ -413,6 +416,9 @@ DEFERRED = "使用者往後排"
 def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
+    # 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
+    mark = waiting and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
+    if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"

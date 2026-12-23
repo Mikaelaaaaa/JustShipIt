@@ -453,4 +453,10 @@ case "$BOARD" in *'Block ① covers every card whose `needs_you` is true, whatev
 
 # coordinator-no-idle-stop D4：回報的數字與結論附證據來源
 grep -qF 'Every number and every conclusion in a report names the command or file it came from, next to it.' "$F" || fail "Report format 要寫數字與結論附證據來源"
+
+# db-tests-auto-run：ring3 由 coordinate 自動跑，協調者不再自己 migrate、帶 TEST_DATABASE_URL 跑；交回來的是使用者的題
+grep -qF 'A 建議 `pnpm vitest run --project ring3 <files…>` is coordinate'"'"'s too (duty 13)' "$F" || fail "職責 2 要寫 ring3 形狀歸 coordinate"
+grep -qF 'coordinate runs it itself: it creates or reuses the card'"'"'s own local `_test` database, migrates it, and runs only those files with `--maxWorkers=1` under `nice`' "$F" || fail "第 13 條要寫 coordinate 自動跑 ring3"
+grep -qF 'list it in block ① for the user' "$F" || fail "第 13 條要寫 coordinate 交回的 ring3 題列給使用者"
+! grep -qF 'migrate a local test DB and run only the files its tasks.md names (`TEST_DATABASE_URL=' "$F" || fail "第 13 條不能再叫協調者自己帶 TEST_DATABASE_URL 跑 ring3"
 echo ok

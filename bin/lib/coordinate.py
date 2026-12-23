@@ -34,6 +34,7 @@ import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
 import reap  # noqa: E402
+import ring3  # noqa: E402
 import rulings  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
@@ -878,7 +879,9 @@ class Round:
 
     def run_mechanical(self, items, repo_paths):
         """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
-        跑完由子程序作答。這輪不等；同一個 gate 已有子程序在跑就不再起。不代跑的題由 gate_human 照一般代跑題交協調者。"""
+        跑完由子程序作答。這輪不等；同一個 gate 已有子程序在跑就不再起。不代跑的題由 gate_human 照一般代跑題交協調者。
+        ring3 形狀的題走 run_ring3，看板讀的標示寫進 <state>/ring3/status.json。"""
+        marks = {}
         for label, gate, kind, rec in items:
             if kind != "run":
                 continue
@@ -888,6 +891,10 @@ class Round:
             if not entry or entry.get("mode") == "stopped":
                 continue
             wt = entry.get("worktree")
+            files = mechshape.auto_ring3(rec, wt)
+            if files is not None:
+                self.run_ring3(label, gate, files, repo_paths[repo], slug, sub, wt, marks)
+                continue
             argv = mechrun.runnable(rec, wt, self.state, label, gate)
             if argv is None:
                 if mechshape.command(rec) is not None:
@@ -907,6 +914,44 @@ class Round:
                 self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
             else:
                 self.log("-- 代跑 %s %s 還在跑，不重起" % (label, gate))
+        if not self.dry:
+            os.makedirs(ring3.path(self.state, ""), exist_ok=True)
+            safefile.write_atomic(ring3.path(self.state, "status.json"), json.dumps(marks, ensure_ascii=False) + "\n")
+
+    def run_ring3(self, label, gate, files, top, slug, sub, wt, marks):
+        """設定不是本機測試庫、或有檔已紅 3 次：拿掉 by: coordinator 交使用者。記憶體低於門檻或別張卡在跑：這輪不起，gate 留著。
+        其餘拿 ring3 鎖起背景子程序（ring3.run），這輪不等。marks 收這個 gate 在看板上的標示。"""
+        base, why = ring3.base_url(self.state)
+        over = ring3.over_limit(self.state, label, files) if base else None
+        if base is None or over:
+            why = why if base is None else "%s 紅了 %d 次" % (over, ring3.RED_LIMIT)
+            gates_md = os.path.join(top, "openspec", "changes", slug, *(["subs", sub] if sub else []), "gates.md")
+            if self.dry:
+                self.log("DRY ring3 %s gate %s 交使用者：%s" % (label, gate, why))
+                return
+            try:
+                ring3.hand_to_user(gates_md, gate, why)
+            except OSError as e:
+                self.log("?? %s gate %s ring3 不自動跑，但 gates.md 改不了：%s" % (label, gate, e))
+                return
+            self.log("?? %s gate %s ring3 不自動跑，交使用者：%s" % (label, gate, why))
+            return
+        self.mech_handled.add((label, gate))
+        pct, floor = ring3.free_percent(), ring3.mem_floor()
+        if pct is None or pct < floor:
+            marks["%s\t%s" % (label, gate)] = ring3.QUEUED_MEM
+            self.log("-- %s gate %s %s（剩 %s，門檻 %d%%），下一輪再看" % (label, gate, ring3.QUEUED_MEM, "讀不到" if pct is None else "%d%%" % pct, floor))
+            return
+        if self.dry:
+            self.log("DRY ring3 %s %s：%s" % (label, gate, " ".join(files)))
+            return
+        busy = ring3.start(self.state, top, slug, sub, gate, wt, label, files)
+        if busy is None or busy == "%s\t%s" % (label, gate):
+            marks["%s\t%s" % (label, gate)] = ring3.RUNNING
+            self.log(("ok   ring3 代跑 %s %s：%s（%s）" if busy is None else "-- ring3 %s %s 還在跑，不重起：%s（%s）") % (label, gate, " ".join(files), wt))
+        else:
+            marks["%s\t%s" % (label, gate)] = ring3.QUEUED_LOCK
+            self.log("-- %s gate %s %s（%s）" % (label, gate, ring3.QUEUED_LOCK, busy.replace("\t", " ") or "鎖在別人手上"))
 
     def wake_one_shot(self, items, data):
         """judge 待辦交一次性 claude -p（oneshot）：長駐協調者在 working 時不起，免得兩邊答同一題；已有一次性在跑也不起。
@@ -1309,6 +1354,9 @@ class Round:
         wt = (self.dispatch_file.get("/".join(label.split("/")[:2])) or {}).get("worktree")
         if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, label, w["gate_id"]) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
+            return
+        if verdict == ("coordinator", "run") and mechshape.auto_ring3(w.get("recommended"), wt) is not None:
+            self.log("-- %s gate %s 是 ring3，coordinate 自動跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
             return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
         line, why = GATE_HUMAN["coordinator-" + verdict[1] if verdict[0] == "coordinator" else verdict[1]]
@@ -2892,6 +2940,8 @@ def one_round(state, dry):
     repo_paths = data["repo_paths"]
     items = r.log_coordinator_todo(data)
     r.run_mechanical(items, repo_paths)
+    if not r.dry:
+        ring3.drop_archived(state, chain.is_archived, r.log)
     r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
