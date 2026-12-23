@@ -103,24 +103,32 @@ mk_change() { # mk_change <repo-dir> <slug>
   printf 'schema: opsx\ncreated: 2026-11-05\n' > "$1/openspec/changes/$2/.openspec.yaml"
   git -C "$1" checkout -q -b "feat/$2/mikaela" 2>/dev/null || git -C "$1" checkout -q "feat/$2/mikaela"
 }
-# 卡的 tasks.md 列的每個測試檔寫一筆綠紀錄（跟 hook 寫的一樣，經 opsx test-record add），給要讓卡算「測試綠」的 fixture 用。
+# 卡的 tasks.md 列的每個測試檔寫一筆綠紀錄，給要讓卡算「測試綠」的 fixture 用。
+# 它代替一次真的測試執行，fixture repo 裡沒有那些測試檔，所以不經 opsx test-record add（add 會擋不存在的檔），
+# 直接用 testrecord.py 的寫入口接一筆跟 hook 寫的同格式的紀錄。
 # 紀錄綁在當下的工作樹指紋上，所以 openspec/ 照真的 opsx repo 排除；之後改 openspec/ 以外的檔，紀錄就不算了。
 # 第三個參數給 FAIL 就寫紅紀錄：同一個檔最新的那筆算數，紅蓋掉先前的綠
 green_records() { # green_records <repo-dir> <slug> [PASS|FAIL]
-  local r="$1" slug="$2" result="${3:-PASS}" d f out="" py n=0
+  local r="$1" slug="$2" result="${3:-PASS}" d py files
   grep -qx 'openspec/' "$r/.git/info/exclude" || printf 'openspec/\n' >> "$r/.git/info/exclude"
   case "$slug" in *--*) d="$r/openspec/changes/${slug%%--*}/subs/${slug#*--}" ;; *) d="$r/openspec/changes/$slug" ;; esac
   py="$(cat "$OPSX_STATE_DIR/python")"
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    case "$f" in *.test.sh) f="${f##*/}"; f="${f%.test.sh}" ;; esac
-    out="${out}${result} ${f} (1s)"$'\n'
-    n=$((n + 1))
-  done <<< "$("$py" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" all)"
-  [ -n "$out" ] || return 0
-  # test-record add 會比對每檔加總與總結行，總結行要跟寫出的行數一致
-  if [ "$result" = FAIL ]; then out="${out}----"$'\n'"pass=0 fail=$n"; else out="${out}----"$'\n'"pass=$n fail=0"; fi
-  printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook --card "$slug" --repo "$r" --cmd 'bash tests/run.sh x' \
+  files="$("$py" -I "$OPSX_ROOT/bin/lib/taskfiles.py" "$d/tasks.md" all)"
+  [ -n "$files" ] || return 0
+  "$py" -I -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import testrecord as t
+cwd, card, result = sys.argv[2:5]
+# 紀錄放在主 checkout 名下，跟 opsx test-record 的 git_toplevel 同一套：git common dir 的上一層
+top = os.path.realpath(os.path.dirname(t.git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").decode("utf-8").strip()))
+# tests/run.sh 的紀錄裡 <名>.test.sh 只記 <名>
+keys = [f.rsplit("/", 1)[-1][:-len(".test.sh")] if f.endswith(".test.sh") else f for f in sys.argv[5:]]
+c = {"passed": 0, "skipped": 0, "failed": 1} if result == "FAIL" else {"passed": 1, "skipped": 0, "failed": 0}
+totals = {k: v * len(keys) for k, v in c.items()}
+rec = {"at": t.now_iso(), "source": "hook", "cmd": "bash tests/run.sh", "fingerprint": t.fingerprint(t.worktree_top(cwd)),
+       "files": {k: dict(c) for k in keys}, "totals": totals}
+t.append_record(t.store_path(top, card), rec)' "$OPSX_ROOT/bin/lib" "$r" "$slug" "$result" $files \
     || fail "green_records: $slug 的綠紀錄寫不進去"
 }
 # 使用者審過這張卡的 MR：卡有自己的分支，report.md 的 MR 網址後面接 審過（分支的 HEAD）與 審後（MR head）兩行。repo 的 .git 可以是空目錄

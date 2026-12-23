@@ -8,27 +8,38 @@ PY="$(cat "$OPSX_STATE_DIR/python")"
 # 真的 opsx repo 用 .git/info/exclude 排除 openspec/，fixture 照做
 R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
-mkdir -p "$R/src" "$R/tests"
+# 紀錄裡的檔要存在才寫得進去：fixture 輸出提到的檔都要真的在
+V="packages/db/src/queries/__tests__"
+mkdir -p "$R/src" "$R/tests" "$R/$V"
 printf 'echo a\n' > "$R/src/a.sh"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
-git -C "$R" add src tests
+printf 'def test_b():\n    pass\n' > "$R/tests/test_b.py"
+printf 'exit 0\n' > "$R/tests/hooks.test.sh"
+printf 'test("a", () => {})\n' > "$R/a.test.ts"
+printf 'test("b", () => {})\n' > "$R/b.test.ts"
+printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
+# 選項帶的設定檔真的存在，才看得出它不會被當成路徑參數縮小範圍
+printf '[tool.pytest.ini_options]\n' > "$R/pyproject.toml"
+printf 'export default {}\n' > "$R/vitest.config.ts"
+git -C "$R" add src tests packages a.test.ts b.test.ts pyproject.toml vitest.config.ts
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
 STORE="$OPSX_STATE_DIR-protected/test-runs/demo"
 J="$STORE/demo-card.jsonl"
 
-payload() { # <cwd> <event> <command> <輸出檔>：PostToolUse 的輸出在 tool_response，PostToolUseFailure 的在 error（第一行 Exit code N）
+payload() { # <cwd> <event> <command> <輸出檔> [<stderr 檔>]：PostToolUse 的輸出在 tool_response，PostToolUseFailure 的在 error（第一行 Exit code N）
   "$PY" -I -c '
 import json, sys
 cwd, event, cmd, path = sys.argv[1:5]
 out = open(path, encoding="utf-8").read()
+err = open(sys.argv[5], encoding="utf-8").read() if len(sys.argv) > 5 else ""
 d = {"session_id": "s1", "cwd": cwd, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": cmd}}
 if event == "PostToolUseFailure":
     d["error"] = "Exit code 1\n" + out
     d["is_interrupt"] = False
 else:
-    d["tool_response"] = {"stdout": out, "stderr": "", "interrupted": False, "isImage": False}
+    d["tool_response"] = {"stdout": out, "stderr": err, "interrupted": False, "isImage": False}
 print(json.dumps(d))' "$@"
 }
 hook() { payload "$@" | bash "$OPSX_ROOT/hooks/test-run-record.sh"; }
@@ -59,7 +70,7 @@ while IFS='|' read -r cmd fx event want file fwant; do
   fi
 done <<'EOF'
 pnpm vitest run a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
-pnpm vitest run --project ring3 r.integration.test.ts|vitest-skipped.txt|PostToolUse|0 5 0|packages/db/src/queries/__tests__/record-visibility.integration.test.ts|0 5 0
+pnpm vitest run --project ring3 record-visibility.integration.test.ts|vitest-skipped.txt|PostToolUse|0 5 0|packages/db/src/queries/__tests__/record-visibility.integration.test.ts|0 5 0
 bash tests/run.sh hooks|runsh-pass.txt|PostToolUse|1 0 0|hooks|1 0 0
 pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 uv run pytest -q tests/test_a.py|pytest-q.txt|PostToolUse|4 0 0|tests/test_a.py|4 0 0
@@ -71,6 +82,11 @@ bash tests/run.sh nomatch|runsh-none.txt|PostToolUse|0 0 0|-|-
 pytest tests/test_a.py tests/test_b.py|pytest-wrapped.txt|PostToolUse|12 0 0|tests/test_a.py|10 0 0
 pytest tests|pytest-modskip.txt|PostToolUse|3 1 0|tests/test_a.py|3 0 0
 pytest tests|pytest-rerun.txt|PostToolUse|3 0 0|tests/test_b.py|1 0 0
+pytest tests|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest -k slow tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest -c pyproject.toml|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pnpm vitest run --config vitest.config.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 EOF
 # vitest-queue 改寫時用 printf %q（反斜線跳脫空白），一樣認得
 n="$(lines "$J")"
@@ -102,6 +118,45 @@ assert_eq "$(lines "$J")" "$n" "hook 遇到加總對不上也不寫"
 printf 'tests/test_a.py ..                 [ 50%%]\ntests/test_b.py ..                 [100%%]\n\n======= 4 passed, 3 deselected in 0.02s =======\n' > "$FX/desel2.txt"
 opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/test_b.py -m "not db"' < "$FX/desel2.txt" || fail "兩個檔加 deselected 要寫得出紀錄"
 assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_b.py"]')" "2 3 0" "deselected 照舊加到每個檔"
+
+# ---------- 紀錄裡有不存在或範圍外的檔，不寫紀錄：真行不在時，假檔行補上的數字對照擋不住 ----------
+while IFS='|' read -r cmd fx file; do
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 3 "範圍外或不存在的檔 add 退出 3：$cmd $fx"
+  grep -qF "$file" "$FX/err" || fail "訊息要寫出 $file：$cmd $fx → $(cat "$FX/err")"
+  assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
+  assert_eq "$(lines "$J")" "$n" "範圍外或不存在的檔不寫紀錄：$cmd $fx"
+done <<'EOF'
+pytest -q -s tests/test_a.py|pytest-qs-fake.txt|tests/test_never.py
+pytest -s tests/test_a.py|pytest-s-fake.txt|tests/test_never.py
+pnpm vitest run --reporter=dot a.test.ts|vitest-dot-fake.txt|src/never2.test.ts
+pytest -q -s tests/test_a.py|pytest-qs-fake-b.txt|tests/test_b.py
+pnpm vitest run --reporter=dot a.test.ts|vitest-dot-fake-b.txt|b.test.ts
+pytest -q -s|pytest-qs-fake.txt|tests/test_never.py
+EOF
+# hook 把原因原樣交給 agent，不叫它前景重跑同一條指令
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py' "$F/pytest-qs-fake.txt")" || fail "範圍外 hook 不能報錯"
+printf '%s' "$out" | grep -qF 'tests/test_never.py' || fail "hook 要把檔名告訴 agent：$out"
+printf '%s' "$out" | grep -q '不存在或不在這次指令的範圍內' || fail "hook 要把原因告訴 agent：$out"
+! printf '%s' "$out" | grep -q '要前景單獨跑同一條測試指令' || fail "範圍外不是重跑能解的：$out"
+assert_eq "$(lines "$J")" "$n" "hook 遇到範圍外的檔也不寫"
+
+# ---------- hook 只讀 stdout：stderr 的假檔行與假總結行不算 ----------
+printf ' ✓ b.test.ts (5 tests)\n      Tests  8 passed (8)\n' > "$FX/fake-stderr.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run' "$F/vitest-pass.txt" "$FX/fake-stderr.txt" >/dev/null || fail "stderr 有假行 hook 不能報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "stdout 的真結果照寫"
+assert_eq "$(tail -n 1 "$J" | counts .totals)" "3 0 0" "總數只從 stdout 取"
+assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["a.test.ts"]' "stderr 的假檔行不算"
+
+# ---------- vitest 印好幾行 Tests 時總數加總（monorepo 的 pnpm test）----------
+printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n ✓ b.test.ts (2 tests) 2ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice.txt"
+opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice.txt" || fail "兩段 vitest 結果要寫得出紀錄"
+assert_eq "$(tail -n 1 "$J" | counts .totals)" "5 0 0" "兩行 Tests 加總"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "a.test.ts 的計數"
+assert_eq "$(tail -n 1 "$J" | counts '.files["b.test.ts"]')" "2 0 0" "b.test.ts 的計數"
 
 # ---------- 輸出讀不出任何檔，不寫紀錄（hook 與 answer 兩個來源）----------
 n="$(lines "$J")"
@@ -355,6 +410,8 @@ rc=0; bash "$FX/runner/tests/run.sh" > "$FX/runsh-skip.txt" 2>&1 || rc=$?
 grep -qE '^SKIP skipped \([0-9]+s\)$' "$FX/runsh-skip.txt" || missed="$missed"$'\n'"  run.sh 要印 SKIP skipped：$(cat "$FX/runsh-skip.txt")"
 grep -q '^    no database$' "$FX/runsh-skip.txt" || missed="$missed"$'\n'"  跳過的原因要印出來"
 [ "$(tail -n 1 "$FX/runsh-skip.txt")" = "pass=1 fail=0 skip=1" ] || missed="$missed"$'\n'"  總結行要有 skip 數：$(tail -n 1 "$FX/runsh-skip.txt")"
+# 紀錄寫在 $R 上，run.sh 的檔名要在 $R/tests 底下找得到
+cp "$FX/runner/tests/skipped.test.sh" "$FX/runner/tests/fine.test.sh" "$R/tests/"
 add_r 'bash tests/run.sh' "$FX/runsh-skip.txt"
 expect "run.sh 跳過" tests/skipped.test.sh "red skipped 1"
 expect "run.sh 通過" tests/fine.test.sh "green passed 1"

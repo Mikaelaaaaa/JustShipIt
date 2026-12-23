@@ -10,6 +10,11 @@ export CLAUDE_PLUGIN_ROOT="$OPSX_ROOT"
 F="$OPSX_ROOT/tests/fixtures/test-run-record"
 R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
+# 紀錄裡的檔要存在才寫得進去
+mkdir -p "$R/tests"
+printf 'exit 0\n' > "$R/tests/a.test.sh"
+git -C "$R" add tests
+git -C "$R" commit -qm tests
 C="$R/openspec/changes/demo-card"; mk_change "$R" demo-card
 printf 'schema: opsx\nkind: dev\n' > "$C/.openspec.yaml"
 printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R\n  - 測試：tests/a.test.sh\n' > "$C/tasks.md"
