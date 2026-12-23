@@ -173,7 +173,7 @@ while IFS='|' read -r cmd fx file; do
   n="$(lines "$J")"
   rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$F/$fx" 2>"$FX/err" || rc=$?
   assert_eq "$rc" 3 "範圍外或不存在的檔 add 退出 3：$cmd $fx"
-  grep -qF "$file" "$FX/err" || fail "訊息要寫出 $file：$cmd $fx → $(cat "$FX/err")"
+  grep -qF "$file" "$FX/err" || fail "訊息要寫出 ${file}：$cmd $fx → $(cat "$FX/err")"
   assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
   assert_eq "$(lines "$J")" "$n" "範圍外或不存在的檔不寫紀錄：$cmd $fx"
 done <<'EOF'
