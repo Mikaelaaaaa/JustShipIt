@@ -87,10 +87,12 @@ printf '%s\n' 'postgres://<帳號>:<密碼>@127.0.0.1:5532/<x>_test' > ~/.local/
 chmod 600 ~/.local/state/opsx/ring3.conf
 ```
 
-- 只收 host 是 `127.0.0.1` 或 `localhost`、連的庫名以 `_test` 結尾的 URL。沒有這個檔或不符時，coordinate 不跑，把 gate 交給你。
-- 每張卡用自己的庫 `<x>_<卡名>_test`（前綴取設定裡的庫名）：沒有就建，每次跑前在卡的 worktree 跑 `pnpm db:migrate`。卡歸檔後 coordinate 刪掉這個庫。
-- 同一時間只跑一張卡，子程序用 `nice` 降低優先權。`memory_pressure -Q` 的剩餘記憶體低於 10% 時這輪不跑，看板標「排隊：記憶體不足」，正在跑的標「程式在跑」。
-- 同一張卡的同一個測試檔紅 3 次後不再自動跑，gate 交給你。
+- 只收 host 是 `127.0.0.1` 或 `localhost`、連的庫名以 `_test` 結尾、不帶 `?` 或 `#` 參數的 URL。沒有這個檔、讀不了或不符時，coordinate 不跑，把 gate 交給你。
+- 這組帳號要能建角色與建庫（`CREATEROLE`、`CREATEDB`，或 superuser），只用來建庫、刪庫。
+- 每張卡用自己的庫 `<x>_<卡名>_test`（前綴取設定裡的庫名），庫的 owner 是同名的角色：`LOGIN`、不是 superuser、不能建庫，密碼隨機產生，存在 `~/.local/state/opsx/ring3/pw/`（600）。設定庫裝過的 extension 先由設定的帳號在卡的庫裝好。每次跑前在卡的 worktree 跑 `pnpm db:migrate`。migrate 與測試只拿這個角色，拿不到設定裡的帳號。卡歸檔後 coordinate 刪掉這個庫與角色。
+- 同一時間只跑一張卡，子程序用 `nice` 降低優先權。`memory_pressure -Q` 的剩餘記憶體低於 10% 時這輪不跑，看板標「排隊：記憶體不足」，正在跑的標「程式在跑」。讀不到剩餘記憶體時 gate 交給你。
+- 同一張卡的同一個測試檔紅 3 次後不再自動跑，gate 交給你。逾時、或測試沒印出哪個檔紅就結束，建議裡每個檔各算一次。
+- 找不到 `sandbox-exec`、或上次跑完答案寫不進 gate 時，gate 也交給你。
 
 # 附錄：舊版 README 的其餘內容
 

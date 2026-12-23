@@ -20,21 +20,26 @@ disp
 CONF="$OPSX_STATE_DIR/ring3.conf"
 REDS="$OPSX_STATE_DIR/ring3/reds.json"
 
-# fake pnpm：每次記一行 <cwd>|<參數>|TEST_DATABASE_URL 的庫名|DATABASE_URL 的庫名|nice 值。
-# db:migrate 以 $FX/migrate-rc 結束；ring3 的 vitest 在 $FX/ring3-hold 在時等它消失（最多 30 秒），印 $FX/pnpm-out、以 $FX/pnpm-rc 結束
+# fake pnpm：每次記一行 <cwd>|<參數>|TEST_DATABASE_URL 的庫名|DATABASE_URL 的庫名|nice 值|連線帳號。
+# db:migrate 以 $FX/migrate-rc 結束（$FX/migrate-echo 在時把 DATABASE_URL 印出來）；
+# ring3 的 vitest 在 $FX/ring3-hold 在時等它消失（最多 30 秒），印 $FX/pnpm-out、以 $FX/pnpm-rc 結束
 mkdir -p "$FX/pnpmbin"
 cat > "$FX/pnpmbin/pnpm" <<EOF
 #!/usr/bin/env bash
-printf '%s|%s|%s|%s|%s\n' "\$(pwd -P)" "\$*" "\${TEST_DATABASE_URL##*/}" "\${DATABASE_URL##*/}" "\$("$PY" -I -c 'import os; print(os.getpriority(os.PRIO_PROCESS, 0))')" >> "$FX/pnpm.calls"
-if [ "\$1" = db:migrate ]; then [ ! -f "$FX/migrate-out" ] || cat "$FX/migrate-out"; exit "\$(cat "$FX/migrate-rc")"; fi
+u="\${TEST_DATABASE_URL:-\$DATABASE_URL}"; u="\${u#*://}"
+printf '%s|%s|%s|%s|%s|%s\n' "\$(pwd -P)" "\$*" "\${TEST_DATABASE_URL##*/}" "\${DATABASE_URL##*/}" "\$("$PY" -I -c 'import os; print(os.getpriority(os.PRIO_PROCESS, 0))')" "\${u%%:*}" >> "$FX/pnpm.calls"
+if [ "\$1" = db:migrate ]; then [ ! -f "$FX/migrate-echo" ] || printf 'connect %s failed\n' "\$DATABASE_URL"; [ ! -f "$FX/migrate-out" ] || cat "$FX/migrate-out"; exit "\$(cat "$FX/migrate-rc")"; fi
 case "\$*" in *ring3*) n=0; while [ -f "$FX/ring3-hold" ] && [ \$n -lt 300 ]; do sleep 0.1; n=\$((n + 1)); done ;; esac
 [ ! -f "$FX/pnpm-out" ] || cat "$FX/pnpm-out"
 exit "\$(cat "$FX/pnpm-rc")"
 EOF
-# fake node：建庫與刪庫經它（真的走卡的 repo 裡 packages/db 的 postgres 套件），記 <動作>|<庫名>，以 $FX/node-rc 結束
+# fake node：建庫與刪庫經它（真的走卡的 repo 裡 packages/db 的 postgres 套件），記 <動作>|<庫名>，以 $FX/node-rc 結束；
+# 建庫時另記角色密碼有沒有給（node.pw）；$FX/node-sleep 在時先睡那麼多秒
 cat > "$FX/pnpmbin/node" <<EOF
 #!/usr/bin/env bash
+[ ! -f "$FX/node-sleep" ] || sleep "\$(cat "$FX/node-sleep")"
 printf '%s|%s\n' "\$OPSX_RING3_DB_OP" "\$OPSX_RING3_DB_NAME" >> "$FX/node.calls"
+[ "\$OPSX_RING3_DB_OP" != create ] || printf '%s\n' "\${#OPSX_RING3_ROLE_PW}" > "$FX/node.pw"
 exit "\$(cat "$FX/node-rc")"
 EOF
 # fake memory_pressure -Q：印 $FX/mem 的百分比；$FX/mem 不在就像讀不到
@@ -47,7 +52,7 @@ chmod +x "$FX/pnpmbin/pnpm" "$FX/pnpmbin/node" "$FX/pnpmbin/memory_pressure"
 export PATH="$FX/pnpmbin:$PATH" OPSX_MEMORY_PRESSURE="$FX/pnpmbin/memory_pressure" OPSX_RING3_MEM_FLOOR=25
 
 reset_fakes() {
-  rm -f "$FX/pnpm.calls" "$FX/node.calls" "$FX/ring3-hold"
+  rm -f "$FX/pnpm.calls" "$FX/node.calls" "$FX/node.pw" "$FX/ring3-hold" "$FX/node-sleep" "$FX/migrate-echo"
   printf '0' > "$FX/pnpm-rc"; printf '0' > "$FX/migrate-rc"; printf '0' > "$FX/node-rc"; printf '39' > "$FX/mem"
   printf 'Test Files  1 passed (1)\nTests  1 passed (1)\n' > "$FX/pnpm-out"
   printf 'postgres://u:p@127.0.0.1:5532/app_test\n' > "$CONF"
@@ -116,6 +121,12 @@ assert_eq "$(cat "$FX/node.calls")" "create|app_kb_a_test" "先建庫（沒有�
 assert_eq "$(cut -d'|' -f2,4 "$FX/pnpm.calls" | head -n 1)" "db:migrate|app_kb_a_test" "migrate 在 vitest 前、DATABASE_URL 指向卡的庫"
 assert_eq "$(cut -d'|' -f1 "$FX/pnpm.calls" | sort -u)" "$(wt kb-a)" "migrate 與 vitest 都在卡的 worktree 跑"
 grep -q '|vitest run .*|app_kb_a_test|' "$FX/pnpm.calls" || fail "vitest 的 TEST_DATABASE_URL 指向卡的庫：$(cat "$FX/pnpm.calls")"
+# 每張卡一個角色（D20）：migrate 與 vitest 拿卡自己的角色，不是 ring3.conf 那組 u；密碼存 state 目錄 600
+assert_eq "$(cut -d'|' -f6 "$FX/pnpm.calls" | sort -u)" app_kb_a_test "migrate 與 vitest 只拿卡的角色"
+assert_eq "$(cat "$FX/node.pw")" 32 "建庫時把 32 字元的角色密碼交給 node"
+PWF="$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"
+[ -f "$PWF" ] || fail "角色密碼要存在 $PWF"
+assert_eq "$(stat -f %Lp "$PWF")" 600 "角色密碼檔權限 600"
 # 子程序降低優先權（正例）：pnpm 的 nice 比 coordinate（這支測試）高。
 # agent 的沙盒不准 setpriority，真的 nice 調不動：這時換一支 fake nice，只驗 pnpm 是經 nice -n 10 起的
 mine="$("$PY" -I -c 'import os; print(os.getpriority(os.PRIO_PROCESS, 0))')"
@@ -142,7 +153,7 @@ assert text.startswith("協調者代跑：pnpm vitest run --project ring3 a.inte
 
 # ========== migrate 失敗不跑測試也不計紅（反例）==========
 reset_fakes; rm -f "$REDS"; printf '1' > "$FX/migrate-rc"; printf '1' > "$FX/pnpm-rc"
-printf 'FAIL a.integration.test.ts > x\nTest Files  1 failed (1)\nTests  1 failed (1)\n' > "$FX/pnpm-out"
+printf ' FAIL  |ring3| a.integration.test.ts > x\nTest Files  1 failed (1)\nTests  1 failed (1)\n' > "$FX/pnpm-out"
 run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
 round || fail "migrate 失敗 rc：$(cat "$FX/out")"
 wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "migrate 失敗要照實作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out" 2>&1)"
@@ -156,14 +167,27 @@ round || fail "建庫失敗 rc：$(cat "$FX/out")"
 wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "建庫失敗要照實作答：$(cat "$LOG")"
 case "$(answer_of kb-a)" in *app_kb_a_test*"exit 1"*) ;; *) fail "答案要寫建庫失敗：$(answer_of kb-a)" ;; esac
 assert_eq "$(calls "$FX/pnpm.calls")" 0 "建庫失敗不跑 migrate 與 vitest"
+# 建庫逾時：答案寫建庫這一步實際的逾時秒數，不寫整支 ring3 的（D18）
+reset_fakes; printf '3' > "$FX/node-sleep"; export OPSX_RING3_DB_TIMEOUT=1
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+round || fail "建庫逾時 rc：$(cat "$FX/out")"
+wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "建庫逾時要作答：$(cat "$LOG")"
+case "$(answer_of kb-a)" in *"逾時 1 秒"*) ;; *) fail "答案要寫逾時 1 秒：$(answer_of kb-a)" ;; esac
+unset OPSX_RING3_DB_TIMEOUT
 
 # ========== 設定判定（Scenario Outline，正例＋反例）==========
 # 設定|是否執行
 while IFS='|' read -r conf want; do
   reset_fakes; rm -f "$REDS"
-  if [ "$conf" = 沒有設定檔 ]; then rm -f "$CONF"; else printf '%s\n' "$conf" > "$CONF"; fi
+  case "$conf" in
+    沒有設定檔) rm -f "$CONF" ;;
+    不是UTF-8) printf '\377\376postgres\n' > "$CONF" ;;
+    讀不了) printf 'postgres://u:p@127.0.0.1:5532/app_test\n' > "$CONF"; chmod 000 "$CONF" ;;
+    *) printf '%s\n' "$conf" > "$CONF" ;;
+  esac
   run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
   round || fail "[$conf] rc：$(cat "$FX/out")"
+  [ ! -f "$CONF" ] || chmod 600 "$CONF"
   if [ "$want" = 執行 ]; then
     wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "[$conf] 跑完要作答：$(cat "$LOG")"
     assert_eq "$(vitest_calls)" 1 "[$conf] vitest 叫一次"
@@ -181,6 +205,10 @@ postgres://u:p@localhost:5532/app_test|執行
 postgres://u:p@10.0.0.5:5432/app_test|不執行
 postgres://u:p@127.0.0.1.evil.com:5432/app_test|不執行
 postgres://u:p@127.0.0.1:5532/app|不執行
+postgres://u:p@127.0.0.1:5532/app_test?host=db.example|不執行
+postgres://u:p@127.0.0.1:5532/app_test#x|不執行
+不是UTF-8|不執行
+讀不了|不執行
 ROWS
 
 # ========== 連線字串不外流（反例）==========
@@ -192,6 +220,14 @@ wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "要作
 assert_not_grep secret "$R/openspec/changes/kb-a/gates.md"
 assert_not_grep secret "$LOG"
 rm -f "$FX/migrate-out"
+# 卡的角色密碼也不外流：migrate 把自己拿到的 URL 印出來
+reset_fakes; printf '1' > "$FX/migrate-rc"; : > "$FX/migrate-echo"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+round || fail "角色密碼不外流 rc：$(cat "$FX/out")"
+wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "要作答：$(cat "$LOG")"
+assert_not_grep "$(cat "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test")" "$R/openspec/changes/kb-a/gates.md"
+assert_not_grep "$(cat "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test")" "$LOG"
+grep -q 'connect postgres://\*\*\*@' "$R/openspec/changes/kb-a/gates.md" || fail "答案裡的卡 URL 帳密要換成 ***：$(answer_of kb-a)"
 
 # ========== 庫名由卡名算出（Scenario Outline，正例＋邊界）==========
 assert_eq "$(db_name kb-a)" app_kb_a_test "kb-a 的庫名"
@@ -235,6 +271,11 @@ while IFS='|' read -r mem want; do
   round || fail "[記憶體 $mem] rc：$(cat "$FX/out")"
   if [ "$want" = 執行 ]; then
     wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "[記憶體 $mem] 要跑：$(cat "$LOG")"
+  elif [ "$want" = 交使用者 ]; then
+    sleep 1
+    assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "[記憶體 $mem] 不起子程序"
+    assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
+    assert_grep '讀不到剩餘記憶體' "$R/openspec/changes/kb-a/gates.md"
   else
     sleep 1
     assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "[記憶體 $mem] 不起子程序"
@@ -247,7 +288,7 @@ done <<'ROWS'
 10|不執行
 25|執行
 24|不執行
-讀不到|不執行
+讀不到|交使用者
 ROWS
 
 # ========== 紅燈次數（Scenario Outline，正例＋反例）==========
@@ -274,7 +315,8 @@ ROWS
 
 # ========== 同檔不同案例紅都算這個檔（正例）／綠的檔不計紅（反例）==========
 reset_fakes; rm -f "$REDS"; printf '1' > "$FX/pnpm-rc"
-printf ' FAIL  a.integration.test.ts > 匯出 > 空集合\nTest Files  1 failed | 1 passed (2)\nTests  1 failed | 3 passed (4)\n' > "$FX/pnpm-out"
+# vitest --project 的真實格式：FAIL 行帶 |ring3| 前綴；a 的每檔那行沒有 failed 數（beforeAll 失敗時案例記成 skipped）
+printf ' ❯ |ring3| a.integration.test.ts (2 tests | 2 skipped)\n ✓ |ring3| b.integration.test.ts (2 tests)\n FAIL  |ring3| a.integration.test.ts > 匯出 > 空集合 [ a.integration.test.ts ]\nTest Files  1 failed | 1 passed (2)\nTests  2 passed | 2 skipped (4)\n' > "$FX/pnpm-out"
 run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts b.integration.test.ts"
 round || fail "第一次紅 rc：$(cat "$FX/out")"
 wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "第一次紅要作答：$(cat "$LOG")"
@@ -282,12 +324,67 @@ wait_ring3_idle
 assert_eq "$(reds_of demo/kb-a a.integration.test.ts)" 1 "a 紅一次"
 assert_eq "$(reds_of demo/kb-a b.integration.test.ts)" 0 "b 綠，不計紅"
 printf '1' > "$FX/pnpm-rc"
-printf ' FAIL  a.integration.test.ts > 匯出 > 權限\nTest Files  1 failed (1)\nTests  1 failed | 1 passed (2)\n' > "$FX/pnpm-out"
+printf ' FAIL  |ring3| a.integration.test.ts > 匯出 > 權限\nTest Files  1 failed (1)\nTests  1 failed | 1 passed (2)\n' > "$FX/pnpm-out"
 run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
 round || fail "第二次紅 rc：$(cat "$FX/out")"
 wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "第二次紅要作答：$(cat "$LOG")"
 wait_ring3_idle
 assert_eq "$(reds_of demo/kb-a a.integration.test.ts)" 2 "同檔換個案例紅也算這個檔"
+
+# ========== 認不出哪個檔紅時，建議裡每個檔各計一次（正例）==========
+# vitest 沒印任何結果就以 1 結束（No test files found、連不上庫就退出）
+reset_fakes; rm -f "$REDS"; printf '1' > "$FX/pnpm-rc"; printf 'No test files found, exiting with code 1\n' > "$FX/pnpm-out"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts b.integration.test.ts"
+round || fail "認不出紅的檔 rc：$(cat "$FX/out")"
+wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "要作答：$(cat "$LOG")"
+wait_ring3_idle
+assert_eq "$(reds_of demo/kb-a a.integration.test.ts)$(reds_of demo/kb-a b.integration.test.ts)" 11 "認不出哪個檔紅時兩個檔各 +1"
+
+# ========== gate 在跑的期間被答掉，這次紅不計（反例，D19）==========
+reset_fakes; rm -f "$REDS"; printf '1' > "$FX/pnpm-rc"; : > "$FX/ring3-hold"
+printf ' FAIL  |ring3| a.integration.test.ts > x\nTest Files  1 failed (1)\nTests  1 failed (1)\n' > "$FX/pnpm-out"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+: > "$FX/ring3-hold"
+round || fail "跑中被答 rc：$(cat "$FX/out")"
+wait_for "$FX/pnpm.calls" 'vitest run' || fail "vitest 要起：$(cat "$LOG")"
+sed -i '' 's/^status: open$/status: answered/' "$R/openspec/changes/kb-a/gates.md"
+rm -f "$FX/ring3-hold"
+wait_ring3_idle
+assert_eq "$(reds_of demo/kb-a a.integration.test.ts)" 0 "答案沒貼回的紅不計"
+
+# ========== 正在跑的 gate 先認出來（正例）：記憶體掉到門檻下、紅燈到 3 都不改它的標示、不交使用者 ==========
+reset_fakes; rm -f "$REDS"; : > "$FX/ring3-hold"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+: > "$FX/ring3-hold"
+round || fail "起跑 rc：$(cat "$FX/out")"
+wait_for "$FX/pnpm.calls" 'vitest run' || fail "vitest 要起：$(cat "$LOG")"
+printf '5' > "$FX/mem"; seed_reds '{"demo/kb-a":{"a.integration.test.ts":3}}'
+round || fail "跑中再一輪 rc：$(cat "$FX/out")"
+grep -q '程式在跑' "$OPSX_STATE_DIR/ring3/status.json" || fail "在跑的 gate 標程式在跑：$(cat "$OPSX_STATE_DIR/ring3/status.json")"
+grep -q '^by: coordinator' "$R/openspec/changes/kb-a/gates.md" || fail "在跑的 gate 不交使用者：$(cat "$R/openspec/changes/kb-a/gates.md")"
+rm -f "$FX/ring3-hold"
+wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "放行後要作答：$(cat "$LOG")"
+
+# ========== 上次答不進去、找不到 sandbox-exec：交使用者，不起子程序（D17）==========
+reset_fakes; rm -f "$REDS"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+MARK="$("$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import mechshape; print(mechshape.failed_mark(sys.argv[2], "demo/kb-a", "r1", "pnpm vitest run --project ring3 a.integration.test.ts"))' "$OPSX_ROOT/bin/lib" "$OPSX_STATE_DIR")"
+mkdir -p "$(dirname "$MARK")"; printf 'rc 1\n' > "$MARK"
+round || fail "答不進去 rc：$(cat "$FX/out")"
+sleep 1
+assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "上次答不進去不再跑"
+assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
+assert_grep '答不進去' "$R/openspec/changes/kb-a/gates.md"
+rm -f "$MARK"
+reset_fakes
+SBX_SAVED="$OPSX_SANDBOX_EXEC"; export OPSX_SANDBOX_EXEC="$FX/no-such-sandbox-exec"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+round || fail "沒有沙盒 rc：$(cat "$FX/out")"
+sleep 1
+export OPSX_SANDBOX_EXEC="$SBX_SAVED"
+assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "找不到 sandbox-exec 不起子程序"
+assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
+assert_grep '找不到 sandbox-exec' "$R/openspec/changes/kb-a/gates.md"
 
 # ========== 歸檔刪庫（正例）／別張卡的庫不動（反例）==========
 reset_fakes; rm -f "$REDS"
@@ -314,10 +411,28 @@ done <<'ROWS'
 postgres://u:p@10.0.0.5:5432/app_test
 沒有設定檔
 ROWS
-printf 'postgres://u:p@127.0.0.1:5532/app_test\n' > "$CONF"; rm -f "$FX/node.calls"
+printf 'postgres://u:p@127.0.0.1:5532/app_test\n' > "$CONF"
+# 卡的 ring3 還在跑時歸檔：這輪不刪，下一輪再刪
+rm -f "$FX/pnpm.calls"; : > "$FX/ring3-hold"
+gate_of kb-a r2 "pnpm vitest run --project ring3 a.integration.test.ts"
+cards "[$(waiting_json kb-a r2 "pnpm vitest run --project ring3 a.integration.test.ts")]"
+round || fail "kb-a 再跑 rc：$(cat "$FX/out")"
+wait_for "$FX/pnpm.calls" 'vitest run' || fail "kb-a 的 vitest 要起：$(cat "$LOG")"
+rm -f "$FX/node.calls"
+archive_kb_a; cards '[]'
+round || fail "跑中歸檔 rc：$(cat "$FX/out")"
+assert_eq "$(calls "$FX/node.calls")" 0 "在跑的卡不刪庫"
+grep -q 'kb-a .*還在跑' "$LOG" || fail "跑中不刪要寫一行 log：$(cat "$LOG")"
+unarchive_kb_a; rm -f "$FX/ring3-hold"
+wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "放行後 kb-a 要作答：$(cat "$LOG")"
+wait_ring3_idle
+seed_reds '{"demo/kb-a":{"a.integration.test.ts":2},"demo/kb-ab":{"a.integration.test.ts":1}}'
+rm -f "$FX/node.calls"
 archive_kb_a; cards '[]'
 round || fail "歸檔刪庫 rc：$(cat "$FX/out")"
 assert_eq "$(cat "$FX/node.calls")" "drop|app_kb_a_test" "只刪 kb-a 自己的庫"
+[ ! -f "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test" ] || fail "刪庫時一併刪角色密碼檔"
+[ -f "$OPSX_STATE_DIR/ring3/pw/app_kb_ab_test" ] || fail "kb-ab 的角色密碼檔不動"
 assert_eq "$(reds_of demo/kb-a a.integration.test.ts)" 0 "kb-a 的紅燈次數清掉"
 assert_eq "$(reds_of demo/kb-ab a.integration.test.ts)" 1 "kb-ab 的紅燈次數不動"
 # 刪過就不再刪

@@ -2,8 +2,9 @@
 規格 openspec/changes/db-tests-auto-run/specs/coordinate-ring3-run/spec.md。
 
 狀態都在 <state>/ring3/：reds.json（「卡、測試檔」的紅燈次數）、dbs.json（建過的庫，歸檔時刪）、
-status.json（看板讀的標示）、running（拿著 ring3 鎖的 gate）。這些檔只有 coordinate 與它起的子程序寫。
-連線字串只從 <state>/ring3.conf 讀、只放進子程序的 env，答案與 log 先經 scrub。
+status.json（看板讀的標示）、running（拿著 ring3 鎖的 gate）、pw/<庫名>（卡的角色密碼，600）。這些檔只有 coordinate 與它起的子程序寫。
+ring3.conf 的帳號只用來建庫、刪庫；migrate 與測試跑的是 agent 寫的程式，只拿卡自己的角色（跟庫同名、只擁有這個庫，D20）。
+連線字串只放進子程序的 env，答案與 log 先經 scrub。
 卡的庫名前綴取設定裡那個庫的名字去掉 _test（設定 <x>_test，卡的庫是 <x>_<卡名>_test），程式裡不寫死任何專案名。
 指令形狀寫死成唯一有 ring3 的那個 repo 的（D12）：建庫經 packages/db 的 postgres 套件，migrate 是 pnpm db:migrate。
 """
@@ -12,6 +13,7 @@ import functools
 import hashlib
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -37,22 +39,34 @@ MEM_FLOOR = 10
 MEM_LINE = re.compile(r"System-wide memory free percentage:\s*(\d+)\s*%")
 RUNNING, QUEUED_MEM, QUEUED_LOCK = "程式在跑", "排隊：記憶體不足", "排隊：等另一張卡跑完"
 NICE = ("nice", "-n", "10")
+FAIL_LINE = re.compile(r"^\s*FAIL\s+(?:\|[^|]+\|\s+)?(\S+)")
+# 卡的角色跟庫同名：沒有就建，有就把密碼改成 state 裡存的那組；庫的 owner 是它。
+# 卡的庫先由管理帳號裝好設定庫已有的 extension：vector 這類要 superuser 才能裝，卡的角色裝不了
 DB_JS = r"""
 const r = require("module").createRequire(process.env.OPSX_RING3_PKG);
 const pg = r("postgres");
-const sql = (pg.default || pg)(process.env.OPSX_RING3_BASE_URL, { max: 1 });
+const open = (db) => (pg.default || pg)(process.env.OPSX_RING3_BASE_URL, { max: 1, database: db, onnotice: () => {} });
 (async () => {
-  const n = process.env.OPSX_RING3_DB_NAME;
+  const n = process.env.OPSX_RING3_DB_NAME, pw = process.env.OPSX_RING3_ROLE_PW || "";
   if (!/^[a-z][a-z0-9_]*_test$/.test(n)) throw new Error("not a test database name: " + n);
+  const sql = open(undefined);
   if (process.env.OPSX_RING3_DB_OP === "drop") {
     await sql.unsafe("drop database if exists " + n + " with (force)");
+    await sql.unsafe("drop role if exists " + n);
     console.log("dropped " + n);
-  } else {
-    const have = await sql`select 1 from pg_database where datname = ${n}`;
-    if (!have.length) await sql.unsafe("create database " + n);
-    console.log((have.length ? "kept " : "created ") + n);
+    return sql.end();
   }
+  if (!/^[0-9a-f]{32}$/.test(pw)) throw new Error("role password is not 32 hex characters");
+  const role = await sql`select 1 from pg_roles where rolname = ${n}`;
+  await sql.unsafe((role.length ? "alter role " : "create role ") + n + " with login nosuperuser nocreatedb nocreaterole password '" + pw + "'");
+  const have = await sql`select 1 from pg_database where datname = ${n}`;
+  await sql.unsafe(have.length ? "alter database " + n + " owner to " + n : "create database " + n + " owner " + n);
+  const exts = await sql`select extname from pg_extension where extname <> 'plpgsql'`;
   await sql.end();
+  const card = open(n);
+  for (const e of exts) await card.unsafe('create extension if not exists "' + e.extname.replace(/"/g, "") + '"');
+  await card.end();
+  console.log((have.length ? "kept " : "created ") + n);
 })().catch((e) => { console.error(e.message); process.exit(1); });
 """
 
@@ -83,6 +97,8 @@ def base_url(state):
             url = next((s.strip() for s in f if s.strip()), "")
     except FileNotFoundError:
         return None, "沒有 %s" % CONF
+    except (OSError, UnicodeDecodeError) as e:
+        return None, "%s 讀不了（%s）" % (CONF, e.strerror if isinstance(e, OSError) else "不是 UTF-8")
     try:
         u = urllib.parse.urlsplit(url)
         host = u.hostname
@@ -92,20 +108,48 @@ def base_url(state):
         return None, "%s 不是 postgres URL" % CONF
     if host not in LOCAL_HOSTS:
         return None, "%s 的 host 不是本機（%s）" % (CONF, host or "空的")
+    # ?host= 這類連線參數會蓋掉 URL 上看到的 host（D21）
+    if u.query or u.fragment or "?" in url or "#" in url:
+        return None, "%s 不能帶 ? 或 # 之後的參數" % CONF
     if not DB_NAME.match(u.path.lstrip("/")):
         return None, "%s 連的庫名不是小寫英數加 _test 結尾" % CONF
     return url, None
 
 
-def card_url(base, db):
-    return urllib.parse.urlunsplit(urllib.parse.urlsplit(base)._replace(path="/" + db))
-
-
-def scrub(text, base):
-    """拿掉連線字串裡的帳密：URL 裡 @ 前面的 userinfo 換成 ***。只換整段 <帳號>:<密碼>@，短密碼才不會把輸出裡同樣的字母也換掉。"""
+def card_url(base, db, pw):
+    """卡的角色連卡的庫：帳號、庫名都是 db，密碼是 pw；host 與 port 照設定。"""
     u = urllib.parse.urlsplit(base)
-    userinfo = u.netloc.rpartition("@")[0]
-    return text.replace(userinfo + "@", "***@") if userinfo else text
+    return urllib.parse.urlunsplit(u._replace(netloc="%s:%s@%s" % (db, pw, u.netloc.rpartition("@")[2]), path="/" + db))
+
+
+def role_password(state, db):
+    """卡的角色密碼：存在 <state>/ring3/pw/<db>（600），沒有就產一組 32 字元 hex。"""
+    p = path(state, os.path.join("pw", db))
+    try:
+        with open(p, encoding="utf-8") as f:
+            pw = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{32}", pw):
+            return pw
+    except FileNotFoundError:
+        pass
+    os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+    pw = secrets.token_hex(16)
+    safefile.write_atomic(p, pw + "\n")
+    os.chmod(p, 0o600)
+    return pw
+
+
+def scrub(text, *urls):
+    """拿掉連線字串裡的帳密：每個 URL 的 <帳號>:<密碼>@ 換成 ***@，密碼單獨出現也換。
+    不單獨換很短的密碼，免得輸出裡同樣的字母也被換掉；卡的角色密碼是 32 字元。"""
+    for url in urls:
+        u = urllib.parse.urlsplit(url)
+        userinfo = u.netloc.rpartition("@")[0]
+        if userinfo:
+            text = text.replace(userinfo + "@", "***@")
+        if u.password and len(u.password) >= 8:
+            text = text.replace(u.password, "***")
+    return text
 
 
 def free_percent():
@@ -141,12 +185,12 @@ def _forget(key, d):
 
 
 def red_files(output, files, worktree):
-    """這次紅了的檔，只算建議裡的檔：FAIL 行的檔，加上每檔結果有 failed 的檔。"""
+    """這次紅了的檔，只算建議裡的檔：FAIL 行的檔（`--project` 時前面有 |ring3|），加上每檔結果有 failed 的檔。"""
     hit = set()
     for line in output.splitlines():
-        s = line.strip()
-        if s.startswith("FAIL "):
-            hit.add(os.path.normpath(s[len("FAIL "):].split(" > ", 1)[0].strip()))
+        m = FAIL_LINE.match(line)
+        if m:
+            hit.add(os.path.normpath(m.group(1)))
     parsed = testrecord.parse_vitest(output, [], worktree, worktree)
     if parsed is not None:
         hit |= {os.path.normpath(f) for f, c in parsed[0].items() if c["failed"]}
@@ -170,6 +214,24 @@ def hand_to_user(gates_md, gate, why):
             safefile.write_atomic(gates_md, "".join(parts))
             return True
     return False
+
+
+def holder(state):
+    """拿著 ring3 鎖的「label\tgate」；沒人拿著回 None，拿著但讀不到是誰回空字串。"""
+    p = os.path.join(str(state), LOCK)
+    if not os.path.exists(p):
+        return None
+    with open(p, "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return None
+        except BlockingIOError:
+            pass
+    try:
+        with open(path(state, "running"), encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
 
 
 def start(state, top, slug, sub, gate, worktree, label, files):
@@ -197,18 +259,22 @@ def _step(argv, timeout, worktree, env):
         return 127, str(e), ""
 
 
-def _failed(cmd, rc, out):
+def _failed(cmd, rc, out, timeout):
     tail = " / ".join([s.strip() for s in out.splitlines() if s.strip()][-5:])[-400:]
-    return "%s%s → %s%s" % (mechrun.ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % mechrun.TIMEOUT,
+    return "%s%s → %s%s" % (mechrun.ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % timeout,
                             "；輸出尾段：" + tail if tail else "")
 
 
-def db_op(op, db, base, top, sbx, profile):
-    """在 top（卡的 worktree 或 repo）以 packages/db 的 postgres 套件建庫或刪庫，回 (rc, 輸出)。"""
+def db_timeout():
+    return int(os.environ.get("OPSX_RING3_DB_TIMEOUT", "120"))
+
+
+def db_op(op, db, base, top, sbx, profile, pw=""):
+    """在 top（卡的 worktree 或 repo）以 packages/db 的 postgres 套件建庫與角色或刪掉它們，回 (rc, 輸出)。"""
     env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "TEST_DATABASE_URL")}
-    env.update(OPSX_RING3_DB_OP=op, OPSX_RING3_DB_NAME=db, OPSX_RING3_BASE_URL=base,
+    env.update(OPSX_RING3_DB_OP=op, OPSX_RING3_DB_NAME=db, OPSX_RING3_BASE_URL=base, OPSX_RING3_ROLE_PW=pw,
                OPSX_RING3_PKG=os.path.join(top, "packages", "db", "package.json"))
-    rc, out, _ = _step([sbx, "-f", profile, "node", "-e", DB_JS], 120, top, env)
+    rc, out, _ = _step([sbx, "-f", profile, "node", "-e", DB_JS], db_timeout(), top, env)
     return rc, out
 
 
@@ -221,22 +287,33 @@ def run(state, top, slug, sub, gate, worktree, label, files_text):
         mechrun.log(state, "?? %s gate %s ring3 不跑：%s" % (label, gate, why or "找不到 sandbox-exec"))
         return 1
     db = db_name(prefix_of(base), slug)
+    pw = role_password(state, db)
+    url = card_url(base, db, pw)
     profile = mechrun.write_profile(state, label, gate, worktree)
-    rc, out = db_op("create", db, base, worktree, sbx, profile)
-    if rc != 0:
-        return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("建庫 %s" % db, rc, out), base))
+    # 先登記再建：建到一半失敗時，歸檔照樣刪得到已建的角色與庫
     jsonfile.update(path(state, "dbs.json"), functools.partial(_register, "%s/%s" % (label.split("/")[0], slug), db, top))
+    rc, out = db_op("create", db, base, worktree, sbx, profile, pw)
+    if rc != 0:
+        return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("建庫 %s" % db, rc, out, db_timeout()), base, url))
     env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "TEST_DATABASE_URL")}
-    url = card_url(base, db)
     rc, out, _ = _step([sbx, "-f", profile, "pnpm", "db:migrate"], mechrun.TIMEOUT, worktree, {**env, "DATABASE_URL": url})
     if rc != 0:
-        return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("pnpm db:migrate", rc, out), base))
+        return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("pnpm db:migrate", rc, out, mechrun.TIMEOUT), base, url))
     argv = list(mechshape.RING3) + ["--maxWorkers=1"] + files
     rc, out, _ = _step([sbx, "-f", profile] + argv, mechrun.TIMEOUT, worktree, {**env, "TEST_DATABASE_URL": url})
     red = red_files(out, files, worktree)
-    if red:
+    # 沒綠又認不出哪個檔（逾時、No test files found、還沒印結果就退出）：每個建議檔各算一次，卡住的檔才不會無限重跑
+    if rc != 0 and not red:
+        red = [os.path.normpath(f) for f in files]
+    try:
+        was_open = mechrun.gate_status(top, slug, sub, gate) == "open"
+    except OSError:
+        was_open = False
+    arc = mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(answer_text(cmd, rc, out), base, url))
+    # 只計貼回去的紅（D19）：跑的期間被答掉、或答不進去，agent 沒看到這次結果
+    if red and was_open and arc == 0:
         jsonfile.update(path(state, "reds.json"), functools.partial(_bump, label, red))
-    return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(answer_text(cmd, rc, out), base))
+    return arc
 
 
 def _register(key, db, top, d):
@@ -245,11 +322,15 @@ def _register(key, db, top, d):
 
 def drop_archived(state, archived, log):
     """archived(top, slug) 說已歸檔的卡：名稱等於算出的庫名、設定是本機、_test 結尾三條都成立才刪庫，刪掉後清它的紅燈次數。
-    任一條不成立寫一行 log 不刪，下一輪再看。"""
+    任一條不成立寫一行 log 不刪，下一輪再看。卡的 ring3 還在跑時也不刪：with (force) 會斷掉正在用的連線。"""
     dbs = jsonfile.load(path(state, "dbs.json"))
     for key, rec in sorted(dbs.items()):
         repo, slug = key.split("/", 1)
         if not archived(rec["top"], slug):
+            continue
+        running = (holder(state) or "").split("\t")[0]
+        if running == key or running.startswith(key + "/"):
+            log("-- %s 已歸檔，它的 ring3 還在跑，測試庫 %s 下一輪再刪" % (key, rec["db"]))
             continue
         base, why = base_url(state)
         sbx = mechshape.sandbox()
@@ -261,9 +342,13 @@ def drop_archived(state, archived, log):
         if rc != 0:
             log("?? %s 已歸檔，刪測試庫 %s 失敗（exit %s），下一輪再刪：%s" % (key, rec["db"], rc, scrub(" ".join(out.split())[-200:], base)))
             continue
+        try:
+            os.remove(path(state, os.path.join("pw", rec["db"])))
+        except FileNotFoundError:
+            pass
         jsonfile.update(path(state, "dbs.json"), functools.partial(_forget_exact, key))
         jsonfile.update(path(state, "reds.json"), functools.partial(_forget, key))
-        log("ok   %s 已歸檔，刪掉測試庫 %s 與紅燈次數" % (key, rec["db"]))
+        log("ok   %s 已歸檔，刪掉測試庫 %s、它的角色與紅燈次數" % (key, rec["db"]))
 
 
 def _forget_exact(key, d):

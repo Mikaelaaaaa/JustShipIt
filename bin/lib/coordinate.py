@@ -919,12 +919,31 @@ class Round:
             safefile.write_atomic(ring3.path(self.state, "status.json"), json.dumps(marks, ensure_ascii=False) + "\n")
 
     def run_ring3(self, label, gate, files, top, slug, sub, wt, marks):
-        """設定不是本機測試庫、或有檔已紅 3 次：拿掉 by: coordinator 交使用者。記憶體低於門檻或別張卡在跑：這輪不起，gate 留著。
-        其餘拿 ring3 鎖起背景子程序（ring3.run），這輪不等。marks 收這個 gate 在看板上的標示。"""
+        """這個 gate 正在跑：標程式在跑，其餘都不看（它跑完自己作答）。
+        設定不是本機測試庫、找不到 sandbox-exec、上次跑完答不進去、有檔已紅 3 次、讀不到剩餘記憶體：拿掉 by: coordinator 交使用者。
+        記憶體低於門檻或別張卡在跑：這輪不起，gate 留著。其餘拿 ring3 鎖起背景子程序（ring3.run），這輪不等。
+        marks 收這個 gate 在看板上的標示。"""
+        me = "%s\t%s" % (label, gate)
+        self.mech_handled.add((label, gate))
+        if ring3.holder(self.state) == me:
+            marks[me] = ring3.RUNNING
+            self.log("-- ring3 %s %s 還在跑，不重起：%s（%s）" % (label, gate, " ".join(files), wt))
+            return
         base, why = ring3.base_url(self.state)
-        over = ring3.over_limit(self.state, label, files) if base else None
-        if base is None or over:
-            why = why if base is None else "%s 紅了 %d 次" % (over, ring3.RED_LIMIT)
+        pct = None
+        if base is not None:
+            over = ring3.over_limit(self.state, label, files)
+            if mechshape.sandbox() is None:
+                why = "找不到 sandbox-exec"
+            elif os.path.exists(mechshape.failed_mark(self.state, label, gate, shlex.join(list(mechshape.RING3) + files))):
+                why = "上次跑完答不進去"
+            elif over:
+                why = "%s 紅了 %d 次" % (over, ring3.RED_LIMIT)
+            else:
+                pct = ring3.free_percent()
+                why = "讀不到剩餘記憶體（memory_pressure -Q）" if pct is None else None
+        if why:
+            self.mech_handled.discard((label, gate))
             gates_md = os.path.join(top, "openspec", "changes", slug, *(["subs", sub] if sub else []), "gates.md")
             if self.dry:
                 self.log("DRY ring3 %s gate %s 交使用者：%s" % (label, gate, why))
@@ -936,21 +955,20 @@ class Round:
                 return
             self.log("?? %s gate %s ring3 不自動跑，交使用者：%s" % (label, gate, why))
             return
-        self.mech_handled.add((label, gate))
-        pct, floor = ring3.free_percent(), ring3.mem_floor()
-        if pct is None or pct < floor:
-            marks["%s\t%s" % (label, gate)] = ring3.QUEUED_MEM
-            self.log("-- %s gate %s %s（剩 %s，門檻 %d%%），下一輪再看" % (label, gate, ring3.QUEUED_MEM, "讀不到" if pct is None else "%d%%" % pct, floor))
+        floor = ring3.mem_floor()
+        if pct < floor:
+            marks[me] = ring3.QUEUED_MEM
+            self.log("-- %s gate %s %s（剩 %d%%，門檻 %d%%），下一輪再看" % (label, gate, ring3.QUEUED_MEM, pct, floor))
             return
         if self.dry:
             self.log("DRY ring3 %s %s：%s" % (label, gate, " ".join(files)))
             return
         busy = ring3.start(self.state, top, slug, sub, gate, wt, label, files)
-        if busy is None or busy == "%s\t%s" % (label, gate):
-            marks["%s\t%s" % (label, gate)] = ring3.RUNNING
+        if busy is None or busy == me:
+            marks[me] = ring3.RUNNING
             self.log(("ok   ring3 代跑 %s %s：%s（%s）" if busy is None else "-- ring3 %s %s 還在跑，不重起：%s（%s）") % (label, gate, " ".join(files), wt))
         else:
-            marks["%s\t%s" % (label, gate)] = ring3.QUEUED_LOCK
+            marks[me] = ring3.QUEUED_LOCK
             self.log("-- %s gate %s %s（%s）" % (label, gate, ring3.QUEUED_LOCK, busy.replace("\t", " ") or "鎖在別人手上"))
 
     def wake_one_shot(self, items, data):
