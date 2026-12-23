@@ -158,7 +158,8 @@ for row in 'curl http://localhost:3000/x|allow' 'curl https://example.com/x|deny
   'curl https://localhost.example.com/x|deny' 'curl http://localhost@example.com/x|deny' 'curl http://localhost:1 https://example.com|deny' \
   'curl $URL|deny' 'curl http://localhost:1/$(cat x)|deny' 'wget -qO- https://example.com|deny' 'curl -x http://example.com http://localhost:3000|deny' \
   'curl --resolve localhost:80:1.2.3.4 http://localhost/|deny' 'curl -K urls.cfg|deny' 'xargs curl < urls.txt|deny' "bash -c 'curl https://example.com'|deny" \
-  'sudo curl https://example.com|deny' 'A=1 /usr/bin/curl https://example.com|deny' 'http POST https://example.com/x|deny' 'curl|deny' \
+  'sudo curl https://example.com|deny' 'A=1 /usr/bin/curl https://example.com|deny' 'http POST https://example.com/x|deny' 'curl|allow' \
+  'curl --version|allow' 'wget --help|allow' 'http --version|allow' 'curl -o out.json|allow' 'find . -name curl|deny' \
   'find . -exec curl https://example.com \;|deny' 'find . -maxdepth 0 -execdir wget https://example.com \;|deny' 'find . -ok curl https://example.com \;|deny' \
   'watch curl https://example.com|deny' 'watch -n 5 curl https://example.com|deny' 'parallel curl ::: https://example.com|deny' \
   'eval curl https://example.com|deny' "sh -c 'curl https://example.com'|deny" 'ssh host curl https://example.com|deny' \

@@ -236,7 +236,8 @@ def external(segment):
         # httpie：網址前可以有方法，網址後是要送的欄位與標頭；:3000/x 是本機的簡寫
         urls = [u for u in urls if not re.fullmatch(r"[A-Z]+", u)][:1]
         urls = ["localhost" + u if u.startswith(":") else u for u in urls]
-    return not urls or not all(local_url(u) for u in urls)
+    # 沒寫網址（curl --version、wget --help）不連線，不算外部（使用者 2026-12-23 R05→A）；從設定檔或 stdin 讀網址的選項在上面 REDIRECT 已算外部
+    return bool(urls) and not all(local_url(u) for u in urls)
 
 sk, keep = skeleton(), skeleton("--keep-operators")
 a, b = re.split(r"(\s+)", sk), re.split(r"(\s+)", keep)
