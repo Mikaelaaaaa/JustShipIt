@@ -7,7 +7,7 @@
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
 <cwd> 是指令跑的目錄：指紋取它所在的 worktree，輸出裡的相對路徑從它算。卡是 slug，子殼是 <主>--<子>。
-紀錄只追加在 <OPSX_STATE_DIR>-protected/test-runs/<repo>/<卡>.jsonl；卡資料夾的 test-runs.json 是寫入時順手重寫的顯示用摘要，判定不讀。
+紀錄只追加在 <OPSX_STATE_DIR>-protected/test-runs/<repo>/<卡>.jsonl。
 開 gate 時的指紋在同一個資料夾的 <卡>.gates.jsonl。
 """
 from __future__ import annotations
@@ -51,13 +51,18 @@ RUNSH_WORDS = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}
 RUNSH_PY_DIR = "herdr-board/tests"
 
 PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
-PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExX]+)\s*(?:\[\s*\d+%\])?$")
+PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXR]+)\s*(?:\[\s*\d+%\])?$")
+PYTEST_CONT = re.compile(r"^([.sFExXR]+)\s*(?:\[\s*\d+%\])?$")
+# import 時就整個模組 skip 的檔只在 collected 行留下數字，沒有進度字元
+PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
+PYTEST_MODULE_SKIPPED = re.compile(r"(\d+) skipped")
 # xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
                 "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped"}
 PYTEST_IGNORED = {"warning", "warnings", "rerun", "reruns"}
 PYTEST_DESELECTED = re.compile(r"(\d+) deselected")
-PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped"}
+# R 是 pytest-rerunfailures 重跑前的記號，最後的結果字元跟在後面，R 本身不算案例
+PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped", "R": None}
 
 
 def zero() -> dict:
@@ -174,7 +179,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             return None
         c["passed"] = int(m.group(2)) - c["skipped"] - c["failed"]
         add_counts(files, rel(m.group(1), cwd, wt), c)
-    return files, totals
+    return files, totals, 0, 0
 
 
 def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
@@ -191,7 +196,12 @@ def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             add_counts(files, m.group(2), {**zero(), RUNSH_WORDS[m.group(1)]: 1})
     if totals is None:
         return None
-    return files, totals
+    return files, totals, 0, 0
+
+
+def picks_cases(args: list) -> bool:
+    """pytest 參數帶 :: 是只挑檔裡的幾個案例跑，不代表整個檔。"""
+    return any("::" in a for a in args)
 
 
 def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
@@ -207,28 +217,39 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
     if totals is None:
         return None
     files = {}
-    if any("::" in a for a in args):
-        return files, totals    # 只挑檔裡的幾個案例跑，不代表整個檔
-    # 檔名一行太長時 pytest 會換行、重印檔名，所以同一個檔可能出現好幾行，加總
+    if picks_cases(args):
+        return files, totals, 0, 0
+    # 一個檔的進度字元太多時 pytest 會換行，接續行只有進度字元、沒有檔名，算給緊接在上面的檔；
+    # 同一個檔也可能在好幾行帶著檔名出現，加總
+    current, module_skipped = None, 0
     for line in output.splitlines():
+        m = PYTEST_COLLECTED.match(line)
+        if m is not None:
+            s = PYTEST_MODULE_SKIPPED.search(m.group(1))
+            module_skipped = int(s.group(1)) if s else 0
         m = PYTEST_FILE.match(line)
-        if m is None:
-            continue
+        if m is not None:
+            current, chars = rel(m.group(1), cwd, wt), m.group(2)
+        else:
+            m = PYTEST_CONT.match(line)
+            if m is None or current is None:
+                # -q 的進度行前面沒有檔行，不屬於任何檔
+                current = None
+                continue
+            chars = m.group(1)
         c = zero()
-        for ch in m.group(2):
-            c[PYTEST_CHARS[ch]] += 1
-        add_counts(files, rel(m.group(1), cwd, wt), c)
+        for ch in chars:
+            if PYTEST_CHARS[ch] is not None:
+                c[PYTEST_CHARS[ch]] += 1
+        add_counts(files, current, c)
     if files:
-        # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
         m = PYTEST_DESELECTED.search(body)
-        for c in files.values():
-            c["skipped"] += int(m.group(1)) if m else 0
-        return files, totals
+        return files, totals, int(m.group(1)) if m else 0, module_skipped
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
-    return files, totals
+    return files, totals, 0, 0
 
 
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
@@ -287,8 +308,8 @@ def load_records(path: str) -> list:
     return records
 
 
-def append_record(path: str, rec: dict) -> list:
-    """在受保護位置的 jsonl 接一行，回全部的紀錄。"""
+def append_record(path: str, rec: dict) -> None:
+    """在受保護位置的 jsonl 接一行。"""
     protected = authz.protected_dir(os.environ["OPSX_STATE_DIR"])
     try:
         os.makedirs(protected, mode=0o700, exist_ok=True)
@@ -297,7 +318,6 @@ def append_record(path: str, rec: dict) -> list:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with safefile.open_append(path) as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            return load_records(path)
     except PermissionError as e:
         raise SystemExit("opsx: 受保護位置 %s 寫不進去（%s）；這個動作要在沙盒外跑（hook 或 opsx answer），不能在 agent 的沙盒裡跑" % (protected, e)) from e
 
@@ -333,7 +353,8 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
     if source == "answer" and not cmd:
-        # 人貼回的輸出沒有指令：照總結行認格式，先認到的算
+        # 人貼回的輸出沒有指令：照總結行認格式，先認到的算；不知道是不是 pytest，:: 不能當成挑案例跑
+        picked = False
         wt = worktree_top(cwd)
         parsed = next((p for p in (PARSERS[k](output, [], cwd, wt) for k in ("vitest", "runsh", "pytest")) if p is not None), None)
         if parsed is None:
@@ -347,12 +368,31 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
                 return NOT_RECOGNISED
             print("opsx test-record: 不是測試指令，不寫紀錄：%s" % cmd, file=sys.stderr)
             return NOT_RECOGNISED
+        picked = kind[0] == "pytest" and picks_cases(kind[1])
         wt = worktree_top(cwd)
         parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
-    files, totals = parsed
+    # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
+    files, totals, unattributed, unlisted = parsed
+    # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑的 pytest 本來就只記總數
+    if not files and sum(totals.values()) > 0 and not picked:
+        print("opsx test-record: 輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
+        return NOT_RECOGNISED
+    if files:
+        summed = {k: sum(c[k] for c in files.values()) for k in totals}
+        summed["skipped"] += unattributed + unlisted
+        # 失敗的執行對不上也照寫：run_failed 讓列到的檔都算紅，蓋掉同內容較舊的綠紀錄
+        if summed != totals and outcome != "failed" and totals["failed"] == 0:
+            print("opsx test-record: 每檔加總 %d 個案例，總數 %d 個，對不上（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
+                  % (sum(summed.values()), sum(totals.values()), cmd), file=sys.stderr)
+            return NOT_RECOGNISED
+        if summed != totals:
+            outcome = "failed"
+    # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
+    for c in files.values():
+        c["skipped"] += unattributed
     fp = fingerprint(wt)
     if gate_id:
         was = opened_fingerprint(gates_path(main_top, card), gate_id, opened_at)
@@ -363,8 +403,7 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     rec = {"at": now_iso(), "source": source, "cmd": cmd, "fingerprint": fp, "files": files, "totals": totals}
     if outcome == "failed":
         rec["run_failed"] = True
-    runs = append_record(store_path(main_top, card), rec)
-    safefile.write_atomic(os.path.join(card_dir, "test-runs.json"), json.dumps({"card": card, "runs": runs}, ensure_ascii=False, indent=1) + "\n")
+    append_record(store_path(main_top, card), rec)
     return 0
 
 

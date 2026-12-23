@@ -242,7 +242,7 @@ out="$(cg 'cat > n.md <<'"'EOF'"'
 git commit -m x
 EOF')"; assert_eq "$out" "" "commit: 寫檔 heredoc 內提到 git commit 不觸發"
 # 子殼分支 <主>--<子>：看子殼的 tasks.md，不看主殼
-# 真的 opsx repo 排除 openspec/：寫紀錄時順手重寫的 test-runs.json 不能改到指紋
+# 真的 opsx repo 排除 openspec/：卡資料夾裡的檔改了也不能改到指紋
 printf 'openspec/\n' >> "$R/.git/info/exclude"
 mkdir -p "$C/subs/s1"; printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/s1.test.sh\n' > "$C/subs/s1/tasks.md"
 printf '## 1. x\n\n- [ ] 1.1 s1\n' > "$C/tasks.md"
