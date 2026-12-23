@@ -48,7 +48,7 @@ fi
 while IFS=$'\x1f' read -r kind name _; do
   case "$kind" in
     unreadable) deny "git: cannot read the subcommand $name (a variable, command substitution, quoted text or wildcard), so the push, add and commit checks cannot tell what this git command does. Write the subcommand literally (git push, git add, git commit, git status …) and run that git command on its own." ;;
-    stdin-shell) deny "$name: it reads the commands it runs from a pipe, a <<< string or -s, which the checks cannot read. Write the commands to a file and run the file (download a script to a file before you run it), or run them directly." ;;
+    stdin-shell) deny "$name: it reads the commands it runs from a pipe, a <<< string, -s or a <(…) process substitution, which the checks cannot read. Write the commands to a file and run the file (download a script to a file before you run it), or run them directly." ;;
     braces) deny "cannot read the command: $name, so the git checks cannot tell which words it runs. Write the words out, or use fewer {…} groups in one word." ;;
     interpreter) deny "$name: its -c, -e, -p or -E string or its heredoc calls git push, commit or add, which the checks cannot follow, so run the git command directly, as its own command." ;;
   esac
@@ -63,7 +63,8 @@ CWD="${CWD:-$PWD}"   # same rule as hook_cwd in hooks/_lib.sh
 
 # GIT_TARGETS: the repo each `git push` / `git commit` segment acts on, one
 # "<subcommand>US<word>US<expansion>US<dir>US<git-dir>US<git env vars>US<takes work tree>US<work tree>US<after other>US<segment>" line per
-# segment (US is \x1f), where <word> is the subcommand as written, an alias name when an alias points at push or commit,
+# segment (US is \x1f), plus an add row for an alias that points at add, where <word> is the subcommand as written, an
+# alias name when an alias points at push, commit or add,
 # and <expansion> is what the alias runs ("git push --force", or "!git push origin HEAD:main" for a shell alias; empty when
 # it is no alias): the cd, pushd and -C before it pile up from the session cwd. An empty dir means the hook cannot work it
 # out, and such a segment is denied rather than checked against the cwd. "takes work tree" is 1 when the commit picks up
@@ -258,6 +259,8 @@ deny_background() { # <subcommand> <segment>
 ALIAS_PUSH=0
 ALIAS_COMMIT=0
 ALIAS_COMMIT_TEXT=""
+ALIAS_ADD_WORDS=""
+ALIAS_CALLS=""
 GIT_SUBS=$(awk '{print $1}' <<< "$GIT_SUB_LINES" | grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*$' || true)
 if [[ -n "$GIT_SUBS" ]]; then
   BUILTINS=$(git --list-cmds=builtins) || deny "git: git --list-cmds=builtins failed, cannot tell a git alias from a builtin command."
@@ -269,6 +272,7 @@ if [[ -n "$GIT_SUBS" ]]; then
     load_git_targets "$ALIAS_SUB"
     ALIAS_TEXT=""
     while IFS=$'\x1f' read -r sub word expansion _; do
+      if [[ "$sub" == add && "$word" != add ]]; then ALIAS_ADD_WORDS="${ALIAS_ADD_WORDS}"$'\n'"${word}"; fi
       if [[ "$sub" == push && "$word" != push ]]; then ALIAS_PUSH=1; fi
       if [[ "$sub" == commit && "$word" != commit ]]; then ALIAS_COMMIT=1; ALIAS_COMMIT_TEXT="${ALIAS_COMMIT_TEXT}"$'\n'"${expansion#!}"; fi
       ALIAS_TEXT="${ALIAS_TEXT}"$'\n'"${expansion#!}"
@@ -374,12 +378,19 @@ fi
 
 # ── Block git add of env files ──
 # Each word git add itself gets is judged on its own: (. ./.env; npm test) after it just reads the file, and an
-# .env.example next to it lets nothing else through.
+# .env.example next to it lets nothing else through. An add alias gets the words after its name on the command line
+# (git aa .env) and the words in its value (alias.ae = add .env).
+ADD_ARGS=$(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS"$'\n'"$ALIAS_CALLS")
+while IFS= read -r word; do
+  [[ -z "$word" ]] || ADD_ARGS+=$'\n'"$(awk -F$'\x1f' -v w="$word" '$1 == "call" && $2 == w {print $3}' <<< "$GIT_CALLS")"
+done <<< "$ALIAS_ADD_WORDS"
 while IFS= read -r path; do
-  if [[ -n "$path" ]] && is_env_file "$path"; then
-    deny "Adding env files is blocked ($path; .env, .env.<anything> and *.env are env files). Only .env.example files should be committed."
+  if [[ -n "$path" ]] && env_path_held "$path" "$COMMAND"; then
+    UNREADABLE_NOTE=""
+    is_env_file "$path" || UNREADABLE_NOTE=" The path cannot be read (a wildcard, quotes, a variable or a command substitution) and the command mentions env, so write the literal file name."
+    deny "Adding env files is blocked ($path; .env, .env.<anything> and *.env are env files). Only .env.example files should be committed.${UNREADABLE_NOTE}"
   fi
-done < <(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALLS" | tr ' ' '\n')
+done < <(tr ' ' '\n' <<< "$ADD_ARGS")
 
 # ── Block commits with AI attribution ──
 if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then

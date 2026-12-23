@@ -548,7 +548,7 @@ bash_write_checks() {
     # 檔名整個被引號包住（骨架把含 $ 或空白的字串換成 ""）：原文提到 env 或測試檔的樣子就當成讀不到，不放行
     case "$name" in
       *\"*|*\'*)
-        if printf '%s' "$cmd" | grep -qE '\.env|\.test\.|\.spec\.|_test\.|test_[A-Za-z0-9_]*\.py'; then
+        if env_path_held "$name" "$cmd" || printf '%s' "$cmd" | grep -qE '\.test\.|\.spec\.|_test\.|test_[A-Za-z0-9_]*\.py'; then
           deny "opsx 授權閘門：Bash 寫的目標被引號或變數包住，讀不到實際檔名，而指令提到 env 或測試檔，分不出是不是要授權的寫入，先擋下。改用不含變數的字面路徑"
         fi
         continue ;;

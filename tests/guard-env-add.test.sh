@@ -31,6 +31,60 @@ done
 out="$(gg 'cp /tmp/x app/.env.example')"; assert_eq "$out" "" ".env.example 不需要 env 授權"
 out="$(gg 'cp /tmp/x app/environment.ts')"; assert_eq "$out" "" "environment.ts 不是 env 檔"
 
+# 驗收：openspec/changes/env-file-path-gaps/specs/guard-env-add/spec.md
+# Scenario: 讀不全但提到 env 的 git add 路徑擋下
+for c in 'git add .env*' "git add ':(top).env'" 'git add "$PWD/.env"' 'git add $(echo .env)' 'git add "$ENV_FILE"' \
+  'git add "my file.env"' 'git add app/*.ENV'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" deny "讀不全又提到 env 要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'Only .env.example' || fail "理由要說只有 .env.example 放行（${c}）: $(reason "$out")"
+done
+
+# Scenario: 讀不全但沒提 env 的 git add 路徑放行
+for c in 'git add src/*.ts' 'git add "$f"' 'git add "docs/my notes.md"'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" allow "沒提 env 要放行（${c}）: $(reason "$out")"
+done
+
+# Scenario: 讀不全但提到 env 的寫檔目標要 env 授權
+for c in 'cp /tmp/x "$ENV_FILE"' 'cp /tmp/x "$DIR/.env"'; do
+  out="$(gg "$c")"
+  assert_eq "$(decision "$out")" deny "讀不全又提到 env 的寫檔目標要擋（${c}）: $(reason "$out")"
+done
+
+# Scenario: 讀不全但沒提 env 的寫檔目標不因 env 擋下
+out="$(gg 'cp /tmp/x "$OUT"')"; assert_eq "$out" "" "沒提 env 的讀不全目標不因 env 擋下: $(reason "$out")"
+
+# Scenario: 別名加入 env 檔（Background：alias.aa=add、alias.ae=add .env）
+git -C "$FEAT" config alias.aa add
+git -C "$FEAT" config alias.ae 'add .env'
+for c in 'git aa .env' 'git aa app/.env.production' 'git ae'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" deny "別名加入 env 檔要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'Only .env.example' || fail "理由要說只有 .env.example 放行（${c}）: $(reason "$out")"
+done
+
+# Scenario: 別名加入一般檔案放行
+for c in 'git aa README.md' 'git aa app/.env.example'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" allow "別名加入一般檔案要放行（${c}）: $(reason "$out")"
+done
+
+# Scenario: 寫進目錄的 env 檔要授權或擋下
+for row in 'cp config/.env.prod dist|action: env' 'mv .env.local dist|action: env' 'cp .env.prod backup.txt|action: env' \
+  'cp config/.env* dist/|萬用字元' 'cp config/*.ENV dist/|萬用字元'; do
+  c="${row%|*}"; want="${row##*|}"
+  out="$(gg "$c")"
+  assert_eq "$(decision "$out")" deny "寫進目錄的 env 檔要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF -- "$want" || fail "理由要含 ${want}（${c}）: $(reason "$out")"
+done
+
+# Scenario: 寫進目錄的一般檔照常放行
+for c in 'cp src/*.txt out/' 'cp README.md docs' 'cp .env.example dist'; do
+  out="$(gg "$c")"
+  assert_eq "$out" "" "寫進目錄的一般檔不因 env 或萬用字元擋下（${c}）: $(reason "$out")"
+done
+
 # 兩支 hook 讀同一份規則：規則只寫在 hooks/_env-file.sh
 grep -q '_env-file.sh' "$H/security-guard.sh" || fail "security-guard 要讀 hooks/_env-file.sh"
 grep -q '_env-file.sh' "$H/opsx-grant-gate.sh" || fail "opsx-grant-gate 要讀 hooks/_env-file.sh"

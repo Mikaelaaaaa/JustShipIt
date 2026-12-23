@@ -246,6 +246,16 @@ for c in 'git --made-up HEAD push origin HEAD:main' 'git --made-up=x commit -m x
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "不認得的全域長選項要擋（${c}）"
   reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
 done
+# 驗收：openspec/changes/env-file-path-gaps/specs/git-global-options/spec.md
+# Scenario: 看得到 git 的展開命令字帶陌生選項擋下
+for c in '${G:-git} --made-up x p' '$(echo git) --made-up x p' '${GIT:-/usr/bin/git} --made-up x p'; do
+  out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" deny "看得到 git 的展開命令字帶陌生選項要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF -- '--made-up' || fail "理由要點名選項（${c}）: $(reason "$out")"
+done
+# Scenario: 展開命令字不帶陌生選項或看不到 git 時放行
+for c in '${G:-git} status' 'G=git; $G --made-up x p' '$(echo ls) --made-up x'; do
+  out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "展開命令字沒有陌生選項或看不到 git 要放行（${c}）: $(reason "$out")"
+done
 # #366 為了擋包裝指令把搜尋字也一起擋；改用 gitcalls 後包裝指令照上面擋下，只是搜尋字的 git 放行（opsx-runtime-fixes 守衛段）
 for c in 'grep -rn git --include=*.sh hooks' 'rg git --type sh' 'npm install git --save-dev' 'grep -rn "git" --include=*.sh hooks'; do
   out="$(in_repo "$FEATR" "$c")"; assert_eq "$(decision "$out")" allow "git 只是搜尋字或套件名，後面的長選項不是 git 的（${c}）: $(reason "$out")"
