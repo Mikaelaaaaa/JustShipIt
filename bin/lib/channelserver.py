@@ -2,7 +2,7 @@
 
 stdio 上一行一則 JSON-RPC。單向 channel：不提供 tool，也不提供 permission relay。
 送件端協議：一個連線一行 `<token> <事件>`，回 `ok` 或 `error: <原因>`。
-用法：channelserver.py <連線檔路徑>
+用法：channelserver.py <連線檔路徑>；channelserver.py watch <claude 的 pid> 是 server 自己起的看守程序
 規則：openspec/changes/board-driven-automation/subs/channel-server/specs/coordinator-channel/spec.md
 """
 import hmac
@@ -10,8 +10,10 @@ import json
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import threading
+import time
 
 NAME = "opsx-coordinator"
 MAX_EVENT = 65536
@@ -19,6 +21,8 @@ MAX_EVENT = 65536
 MAX_LINE = 32 + 1 + MAX_EVENT + 1 + 1
 READ_TIMEOUT = 2
 PROBE_TIMEOUT = 2
+# server 結束後等幾秒再看 claude 還在不在：session 正常關掉時 claude 比 server 晚一點走
+GRACE = float(os.environ.get("OPSX_CHANNEL_GRACE", "5"))
 EMPTY = "error: 事件是空的"
 INSTRUCTIONS = (
     'Events from opsx arrive as <channel source="%s">. Each one is a single event line about a card '
@@ -132,7 +136,29 @@ def answer_request(msg):
                    "error": {"code": -32601, "message": "method not found: %s" % method}})
 
 
+def start_watcher():
+    """起看守程序，它的 stdin 是 pipe 的讀端。寫端只有這個 server 開著：server 不管怎麼結束（含 SIGKILL），kernel 都會關掉它，看守就讀到結尾。"""
+    r, _ = os.pipe()
+    subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "watch", str(os.getppid())],
+                     stdin=r, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    os.close(r)
+
+
+def watch(claude_pid):
+    """server 結束而 claude 還在，就是頻道斷了（/login 換帳號會這樣）：叫 coordinate 馬上跑一輪，由它探測、發斷線通知。"""
+    sys.stdin.buffer.read()
+    time.sleep(GRACE)
+    try:
+        os.kill(claude_pid, 0)
+    except ProcessLookupError:
+        return 0
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return subprocess.run(["bash", os.path.join(root, "bin", "opsx"), "coordinate", "--kick"]).returncode
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "watch":
+        sys.exit(watch(int(argv[2])))
     if len(argv) != 2:
         sys.exit("用法：channelserver.py <連線檔路徑>")
     path = argv[1]
@@ -143,6 +169,7 @@ def main(argv):
     srv.listen(8)
     token = secrets.token_hex(16)
     write_conn_file(path, srv.getsockname()[1], token)
+    start_watcher()
     threading.Thread(target=accept_loop, args=(srv, token), daemon=True).start()
     for raw in sys.stdin.buffer:
         try:

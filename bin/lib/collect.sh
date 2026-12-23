@@ -6,10 +6,11 @@
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
-#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， unmatched_agents[], errors[{source,message}],
+#       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， coordinator_unreachable（coordinate 判定事件送不進協調者 session）， coordinator_unreachable_since（判定送不到的開始時間，送得到時 null）， coordinator_session_up（斷線時協調者 session 還開著；沒斷線時 false），unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
-# 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch, status, agent_status, mr,
+# 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch,
+#        mode（gaterule 看的派工模式，同 waiting.mode：條目的 mode，停掉的取停之前的；卡沒條目時看所屬 feature 的 session 條目；沒派出或已放掉是 null）, status, agent_status, mr,
 #        source, upstream, stale, priority{level, reason, overridden}（已歸檔或算不出來時 null）,
 #        dedup_checked（inbox frontmatter 的判過重複記號，opsx dedup 寫；沒有或空值時 null）,
 #        notes[{at, text}]（inbox.md ## 派工指示，舊的在前）,
@@ -167,6 +168,10 @@ parked = memo.get("_parked", {})
 desktop_only = {k for k, v in memo.get("_notified", {}).items() if str(v).startswith("desktop ")}
 # 其餘的值是協調者經 channel 收下的時間：判斷題的寬限從這裡起算（design D28）
 received = {k: str(v) for k, v in memo.get("_notified", {}).items() if k not in desktop_only}
+# coordinate 判定協調者送不到時記開始時間（coordinate.watch_reachability），送得到時沒有這個鍵
+coordinator_unreachable_since = memo.get("_unreachable")
+# 斷線時協調者 session 還開著嗎：看板 banner 照這個換說法（design D39）
+coordinator_session_up = bool(memo.get("_unreachable_up"))
 
 # 等級跟 opsx priority 同一個計算，一個 repo 算一次（依賴繼承要看整個 repo）。workplan 壞了：那個 repo 的卡都沒有等級
 # workplan 壞了的 repo plans 為 None：進度照沒設 current milestone 算
@@ -441,7 +446,7 @@ now_dt = datetime.datetime.fromisoformat(now)
 # 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算，子 change 的題也排在同一個佇列（design D24、D33）。
 # 判斷題的處置只看 gate 與派工模式，用不到 agent 狀態；子 change 的模式跟主卡
 live_cards = [tuple(l.split("\t")[:3]) for l in read(os.path.join(work, "cards.tsv")).split("\n") if l and l.split("\t")[3] != "true"]
-judge_total = sum(1 for o in gateowed.owed(live_cards, dispatch, parked, plans) if o[3] == gateowed.JUDGE)
+judge_total = sum(1 for o in gateowed.owed(live_cards, dispatch, parked, plans, state) if o[3] == gateowed.JUDGE)
 for line in read(os.path.join(work, "cards.tsv")).split("\n"):
     if not line: continue
     repo_, slug_, dir_, archived_, stage_, mrfile, no_mr_ = line.split("\t")
@@ -503,7 +508,7 @@ for line in read(os.path.join(work, "cards.tsv")).split("\n"):
         "stage": c["stage"], "section": section, "hold": hold, "needs_you": needs_you, "archived": c["archived"],
         "since": frontmatter(inbox, "found") or (re.search(r"^created:\s*(\S+)", read(os.path.join(d, ".openspec.yaml")), re.M) or [None, None])[1],
         "waiting": waiting, "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-        "dispatch": disp, "status": status, "last_moved_at": last_moved_of(status_at_of(status, status_path), stopped, answered),
+        "dispatch": disp, "mode": c["mode"], "status": status, "last_moved_at": last_moved_of(status_at_of(status, status_path), stopped, answered),
         "agent_status": agent_status, "mr": c["mr"],
         "grants_repo": grants.get(c["repo"]), "path": d,
         "source": frontmatter(inbox, "source"), "upstream": frontmatter(inbox, "upstream"), "stale": frontmatter(inbox, "stale") == "true",
@@ -778,7 +783,7 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
 reported = {e["source"] for e in errors}
 errors.extend({"source": p, "message": m} for p, m in unreadable.items() if p not in reported)
-print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
+print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "coordinator_unreachable": coordinator_unreachable_since is not None, "coordinator_unreachable_since": coordinator_unreachable_since, "coordinator_session_up": coordinator_session_up, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
                   "progress": progress, "legacy": legacy, "worktrees_skipped": worktrees}, ensure_ascii=False))
 PY
 }

@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# 交協調者判斷的 gate：通知附上同卡 decisions.tsv 裡內容重疊的使用者裁示，同主題較晚的覆蓋較早的。
+# 交一次性判斷的 gate：prompt 附上同卡 decisions.tsv 裡內容重疊的使用者裁示，同主題較晚的覆蓋較早的。
 # 驗收：openspec/changes/gate-attach-user-rulings/specs/gate-user-rulings/spec.md
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
-CHAN="$OPSX_STATE_DIR/coordinator-channel.json"
-fake_channel "$FX/chan.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
-up_round() { cp "$FX/chan.json" "$CHAN"; OPSX_TEST_COORDINATOR_UP=1 round; }
-down_round() { rm -f "$CHAN"; round; }
-notes() { count '^notification show'; }
+C="$OPSX_FAKE_CLAUDE_DIR"; rm -f "$C/hold"
+printf '{}' > "$DISP"
 
 # 使用者裁示的範本：證據卡 k-r1-followups 第 46 到 49 行的內容，換成借書系統，記成使用者自己答的「你」列
 R46='R02 維持（館員管理者只認 library_admin，櫃台人員與 site_admin 不算）；R03 A：遷移刪掉個人書架裡給社團的舊分享，筆數寫進部署報告'
@@ -217,93 +214,76 @@ A：照舊
 assert_eq "$(pick "$ASKED" g0 "$(row 10:00:00 你 已決定 '春夏秋冬東')")" "1 覆蓋 -" "沒縮排的「A：照舊」之後的第 2 題仍算一題"
 assert_eq "$(pick "$ASKED" g0 "$(row 10:00:00 你 已決定 '子丑寅卯辰巳')")" "" "只跟「已確認」編號列重疊的裁示不附"
 
-# ---------- 接上 coordinate：送給協調者的那一行 ----------
-J='{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"lm-r3","mode":null,"question":"邏輯表重建後有兩列待決定，請逐列回答","recommended":"照推薦","options":["1B 2A","其他"]}'
+# ---------- 接上 coordinate：交給一次性的 prompt ----------
+# ask <卡名>：跑一輪、等一次性結束，prompt 在 $P。一次性沒作答會把 gate 標 by: user，所以每次先寫回 gates.md
+P="$C/stdin.1"
+ask() {
+  local n=0
+  rm -f "$C"/calls "$C"/stdin.*
+  cards '[{"slug":"'"$1"'","section":"等待中"}]'
+  round || fail "rc: $(cat "$FX/out")"
+  until grep -q '一次性結束' "$LOG" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+  [ -f "$P" ] || fail "一次性沒被起：$(cat "$LOG")"
+}
 A1="$R/openspec/changes/a1"; mkcard a1
+
+# 邏輯表題附上使用者先前的裁示（正例），整列不截斷（D1）：第 1 行超過 100 字，結尾也要在
 printf '%s' "$GATE" > "$A1/gates.md"
 row 10:51:25 你 已決定 "$R46" > "$A1/decisions.tsv"
-
-# 邏輯表題附上使用者先前的裁示（正例）：派出去的卡
-rm -f "$MEMO"; cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":'"$J"'}]'
-up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行 2026-12-10T10:51:25\+08:00 你：R02 維持')" 1 "channel 行要附第 1 行：$(cat "$OPSX_FAKE_LOG")"
-# 整列附上不截斷（D1）：第 1 行超過 100 字，結尾也要送到
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行.*筆數寫進部署報告')" 1 "裁示要整列附上：$(cat "$OPSX_FAKE_LOG")"
+ask a1
+assert_grep '^使用者裁示：第 1 行 2026-12-10T10:51:25+08:00 你：R02 維持.*筆數寫進部署報告$' "$P"
 
 # 這題自己先前的答案不附（D2）：同一張卡的 tsv 有答 lm-r3 的「你」列
+printf '%s' "$GATE" > "$A1/gates.md"
 row 12:00:00 你 已決定 "$LIB" lm-r3 >> "$A1/decisions.tsv"
-rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行')" 1 "第 1 行照附：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '第 2 行')" 0 "這題自己的答案不附：$(cat "$OPSX_FAKE_LOG")"
-
-# 沒派出的卡也附
-rm -f "$MEMO"; cards '[{"slug":"a1","section":"待指派","waiting":'"$J"'}]'
-up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行')" 1 "沒派出的卡也附：$(cat "$OPSX_FAKE_LOG")"
+ask a1
+assert_grep '^使用者裁示：第 1 行' "$P"
+assert_not_grep '^使用者裁示：.*第 2 行' "$P"
 
 # 沒有內容重疊就不附（反例）
-J9='{"type":"等待決定","needs":null,"waits_on":null,"gate_id":"g9","mode":null,"question":"ring3 測試要在哪個庫重跑？","recommended":"乾淨庫","options":["乾淨庫","共用庫"]}'
-printf '%s' "$OTHER" >> "$A1/gates.md"
-rm -f "$MEMO"; cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":'"$J9"'}]'
-up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate g9 要協調者判斷')" 1 "無關的題照送：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '使用者裁示')" 0 "無關的題不附：$(cat "$OPSX_FAKE_LOG")"
-
-# 桌面通知不附裁示（反例）：協調者不在
-rm -f "$MEMO"; cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":'"$J"'}]'
-down_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(notes)" 1 "協調者不在要發桌面通知：$(cat "$OPSX_FAKE_LOG")"
-assert_grep '^notification show \[demo/a1\] gate lm-r3 協調者不在，這題要你回 --body 看板：邏輯表重建後有兩列待決定，請逐列回答' "$OPSX_FAKE_LOG"
-assert_eq "$(count '使用者裁示')" 0 "桌面通知不附：$(cat "$OPSX_FAKE_LOG")"
-
-# 代跑題不附（反例）
-JR='{"type":"等待決定","needs":"run","by":"coordinator","waits_on":null,"gate_id":"lm-r3","mode":null,"question":"邏輯表重建後有兩列待決定，請逐列回答","recommended":"bash tests/run.sh x","options":[]}'
-rm -f "$MEMO"; cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":'"$JR"'}]'
-up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 ')" 1 "代跑題照送：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '使用者裁示')" 0 "代跑題不附：$(cat "$OPSX_FAKE_LOG")"
+printf '%s' "$OTHER" > "$A1/gates.md"
+ask a1
+assert_grep '^todo：demo/a1	g9	judge' "$P"
+assert_not_grep '^使用者裁示：' "$P"
 
 # 沒有 decisions.tsv 就是沒有裁示（正例）
-rm -f "$A1/decisions.tsv" "$MEMO"; cards '[{"slug":"a1","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":'"$J"'}]'
-up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷')" 1 "沒有 decisions.tsv 照送：$(cat "$OPSX_FAKE_LOG")"
-assert_eq "$(count '使用者裁示')" 0 "沒有 decisions.tsv 不附：$(cat "$OPSX_FAKE_LOG")"
+printf '%s' "$GATE" > "$A1/gates.md"; rm -f "$A1/decisions.tsv"
+ask a1
+assert_grep '^todo：demo/a1	lm-r3	judge' "$P"
+assert_not_grep '^使用者裁示：' "$P"
 assert_not_grep '使用者裁示' "$LOG"
 
-# decisions.tsv 讀不了照樣送（反例）：不是 UTF-8
-printf '\xff\xfe\xfd\n' > "$A1/decisions.tsv"
-rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/a1\] gate lm-r3 要協調者判斷.*使用者裁示：讀不到（')" 1 "讀不了照送並註明：$(cat "$OPSX_FAKE_LOG")"
+# decisions.tsv 讀不了照樣交（反例）：不是 UTF-8
+printf '%s' "$GATE" > "$A1/gates.md"; printf '\xff\xfe\xfd\n' > "$A1/decisions.tsv"
+ask a1
+assert_grep '^使用者裁示：讀不到（' "$P"
 grep -qF '?? demo/a1 gate lm-r3 的使用者裁示讀不到' "$LOG" || fail "讀不了要記 ?? 點名卡：$(cat "$LOG")"
 
 # 子 change 的判斷題也比主 change 的裁示（正例）：裁示只在主 change，題在子 change
-M="$R/openspec/changes/m1"; mkdir -p "$M/subs/s1"
+M="$R/openspec/changes/m1"; S1="$M/subs/s1"; mkdir -p "$S1"
 row 10:51:25 你 已決定 "$R46" > "$M/decisions.tsv"
-printf '%s' "$GATE" > "$M/subs/s1/gates.md"
-rm -f "$MEMO"; cards '[]'
-"$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_TEST_COLLECT_JSON" "$J" <<'PY'
-import json, sys
-path, w = sys.argv[1], json.loads(sys.argv[2])
-data = json.load(open(path, encoding="utf-8"))
-data["sessions"] = [{"repo": "demo", "mains": [{"slug": "m1", "subs": [{"slug": "s1", "waiting": w}]}]}]
-json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False)
-PY
-up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：主 change 第 1 行')" 1 "子 change 要附主 change 的裁示：$(cat "$OPSX_FAKE_LOG")"
+printf '%s' "$GATE" > "$S1/gates.md"
+ask m1
+assert_grep '^使用者裁示：主 change 第 1 行' "$P"
 
 # 主 change 同名 gate 的使用者答案照附（D2 只跳過被比對的 gate 自己）：子 change 的 lm-r3 不是主 change 的 lm-r3
+printf '%s' "$GATE" > "$S1/gates.md"
 row 11:00:00 你 已決定 "$LIB" lm-r3 >> "$M/decisions.tsv"
-rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：主 change 第 2 行')" 1 "主 change 同名 gate 的答案要附：$(cat "$OPSX_FAKE_LOG")"
+ask m1
+assert_grep '^使用者裁示：.*主 change 第 2 行' "$P"
 
 # 子、主兩份裁示合在一起照時間判斷覆蓋（gate logic-map-undecided-r2 1A）：哪一份的較晚就附哪一筆，註明覆蓋另一份的哪一行
-S1="$M/subs/s1"
+printf '%s' "$GATE" > "$S1/gates.md"
 row 10:00:00 你 已決定 "$LIB" > "$S1/decisions.tsv"
 row 11:00:00 你 已決定 "改成$LIB" > "$M/decisions.tsv"
-rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：主 change 第 1 行 2026-12-10T11:00:00\+08:00 你：.*（覆蓋第 1 行）$')" 1 "主 change 較晚：只附主 change 那筆：$(cat "$OPSX_FAKE_LOG")"
+ask m1
+assert_grep '^使用者裁示：主 change 第 1 行 2026-12-10T11:00:00+08:00 你：.*（覆蓋第 1 行）$' "$P"
+printf '%s' "$GATE" > "$S1/gates.md"
 row 12:00:00 你 已決定 "$LIB" > "$S1/decisions.tsv"
-rm -f "$MEMO"; up_round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^channel t1 \[demo/m1/s1\] gate lm-r3 要協調者判斷.*使用者裁示：第 1 行 2026-12-10T12:00:00\+08:00 你：.*（覆蓋主 change 第 1 行）$')" 1 "子 change 較晚：只附子 change 那筆：$(cat "$OPSX_FAKE_LOG")"
+ask m1
+assert_grep '^使用者裁示：第 1 行 2026-12-10T12:00:00+08:00 你：.*（覆蓋主 change 第 1 行）$' "$P"
+
+# playbook 要寫裁示答得出時怎麼答，不然附了也沒人用
+assert_grep '依使用者裁示：<裁示原文>（decisions.tsv <時間>）' "$OPSX_ROOT/skills/lead/references/one-shot.md"
 
 echo "PASS coordinate-user-rulings"

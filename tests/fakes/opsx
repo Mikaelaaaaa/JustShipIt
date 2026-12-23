@@ -2,7 +2,9 @@
 # 假 opsx（coordinate 測試用）：每個呼叫記成一行「opsx <參數>」到 $OPSX_FAKE_LOG。
 # collect 印 $OPSX_TEST_COLLECT_JSON 的內容；$OPSX_TEST_ON_COLLECT 有值時先用 bash 跑那支腳本（讓測試睡一下、或在一輪中途插一件事）。
 # 其他子命令在 $OPSX_TEST_FAIL_<子命令> 有值時把它印到 stderr 並退出 1；只對一張卡失敗用 $OPSX_TEST_FAIL_<子命令>_<第一個參數>（參數要是合法變數名字元）。
+# $OPSX_TEST_REAL 列出的子命令（空格分隔）記完照樣交給真的 opsx 跑。
 printf 'opsx %s\n' "$*" >> "${OPSX_FAKE_LOG:?}"
+case " ${OPSX_TEST_REAL:-} " in *" $1 "*) exec bash "$OPSX_ROOT/bin/opsx" "$@" ;; esac
 case "$1" in
   collect) [ -n "${OPSX_TEST_ON_COLLECT:-}" ] && bash "$OPSX_TEST_ON_COLLECT"
            cat "${OPSX_TEST_COLLECT_JSON:?}" ;;

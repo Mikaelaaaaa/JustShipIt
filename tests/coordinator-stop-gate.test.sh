@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 協調者的 Stop 檢查（hooks/opsx-coordinator-stop.sh）：還有開著、歸協調者的 gate 時擋停，列出 <repo>/<slug> <gate id>。
+# 協調者的 Stop 檢查（hooks/opsx-coordinator-stop.sh）：還有開著的代跑題時擋停，列出 <repo>/<slug> <gate id>；判斷題由一次性 claude 答，不擋。
 # 驗收：openspec/changes/coordinator-no-idle-stop/specs/coordinator-stop-gate/spec.md
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 H="$OPSX_ROOT/hooks"
@@ -31,8 +31,10 @@ fresh() { # 只留一張空卡 card-a，清掉計數與停住紀錄
 }
 dispatched() { # <autopilot|interactive|none>
   if [ "$1" = none ]; then printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
-  else printf '{"demo/card-a":{"mode":"%s","pane":"w1:p1","agent":"claude"}}' "$1" > "$OPSX_STATE_DIR/dispatch.json"; fi
+  else printf '{"demo/card-a":{"mode":"%s","pane":"w1:p1","agent":"claude","worktree":"%s"}}' "$1" "$R" > "$OPSX_STATE_DIR/dispatch.json"; fi
 }
+# coordinate 只在有 sandbox-exec 時代跑（design D16）；測試用一個一定在的執行檔頂替
+export OPSX_SANDBOX_EXEC=/usr/bin/true
 gate() { # <檔> <id> <type> <status> <其餘欄位，printf %b 展開>
   printf '## %s\ntype: %s\nstatus: %s\n問題: 要怎麼做？\n%b' "$2" "$3" "$4" "$5" > "$1"
 }
@@ -51,35 +53,48 @@ JUDGE_REC='選項: 照 A 做 (Recommended) | 照 B 做\n建議: 照 A 做\n'
 RUN_REC='needs: run\nby: coordinator\n建議: git push origin feat/x\n'
 
 # --- 一般場景 ---
-row "autopilot 判斷題" autopilot decision open "$JUDGE_REC" block
+row "autopilot 判斷題交一次性" autopilot decision open "$JUDGE_REC" allow
 row "autopilot 代跑題" autopilot decision open "$RUN_REC" block
-row "答完的題" autopilot decision answered "$JUDGE_REC" allow
+row "答完的題" autopilot decision answered "$RUN_REC" allow
 row "approval" autopilot approval open 'action: push\n建議: 授權 push\n' allow
 # --- 邊界場景 ---
-row "已轉給使用者" autopilot decision open "${JUDGE_REC}by: user\n" allow
-row "沒派出的判斷題" none decision open "$JUDGE_REC" block
+row "已轉給使用者" autopilot decision open 'needs: run\nby: user\n建議: git push origin feat/x\n' allow
+row "沒派出的判斷題" none decision open "$JUDGE_REC" allow
 row "沒派出的代跑題" none decision open "$RUN_REC" allow
 row "沒有建議" autopilot decision open '' allow
 row "互動模式" interactive decision open "$JUDGE_REC" allow
 row "等別張卡" autopilot decision open "${JUDGE_REC}waits-on: card-b\n" allow
+# coordinate 自己代跑的白名單測試指令不歸協調者 session（design D5）
+row "白名單代跑題" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' allow
+# 沒有 sandbox-exec 時 coordinate 不代跑，這題照舊歸協調者（design D16）
+OPSX_SANDBOX_EXEC="$FX/no-sandbox-exec"
+row "白名單代跑題但沒有沙盒" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' block
+OPSX_SANDBOX_EXEC=/usr/bin/true
+# 代跑完答不進去（有 .failed 記號）的白名單題，coordinate 不再跑，照一般代跑題歸協調者（design D21）
+MARK="$("$(cat "$OPSX_STATE_DIR/python")" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import mechshape
+print(mechshape.failed_mark(sys.argv[2], "demo/card-a", "g1", "pnpm vitest run a.test.ts"))' "$OPSX_ROOT/bin/lib" "$OPSX_STATE_DIR")"
+mkdir -p "$(dirname "$MARK")"; : > "$MARK"
+row "白名單代跑題但上次答不進去" autopilot decision open 'needs: run\nby: coordinator\n建議: pnpm vitest run a.test.ts\n' block
+rm -f "$MARK"
 
-# --- 子 change 的判斷題也擋停 ---
-fresh; dispatched autopilot; mkdir -p "$C/subs/sub-1"; gate "$C/subs/sub-1/gates.md" g2 decision open "$JUDGE_REC"
-out="$(stop coord)"; assert_eq "$(decision "$out")" block "子 change 的判斷題要擋: $out"
+# --- 子 change 的代跑題也擋停 ---
+fresh; dispatched autopilot; mkdir -p "$C/subs/sub-1"; gate "$C/subs/sub-1/gates.md" g2 decision open "$RUN_REC"
+out="$(stop coord)"; assert_eq "$(decision "$out")" block "子 change 的代跑題要擋: $out"
 reason "$out" | grep -qF 'demo/card-a g2' || fail "子 change 擋停訊息要列 demo/card-a g2: $out"
 
 # --- 已歸檔、人按了停止的卡不擋 ---
 fresh; dispatched autopilot
+printf '{"demo/2026-12-01-card-z":{"mode":"autopilot","pane":"w1:p1","agent":"claude"}}' > "$OPSX_STATE_DIR/dispatch.json"
 mkdir -p "$R/openspec/changes/archive/2026-12-01-card-z"
 printf 'schema: opsx\n' > "$R/openspec/changes/archive/2026-12-01-card-z/.openspec.yaml"
-gate "$R/openspec/changes/archive/2026-12-01-card-z/gates.md" g1 decision open "$JUDGE_REC"
+gate "$R/openspec/changes/archive/2026-12-01-card-z/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "已歸檔的卡不擋: $out"
 fresh; printf '{"demo/card-a":{"mode":"stopped","stopped_by":"human","stopped_mode":"autopilot","pane":"w1:p1"}}' > "$OPSX_STATE_DIR/dispatch.json"
-gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+gate "$C/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "人按了停止的卡不擋: $out"
 
 # --- 只檢查協調者 session ---
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "協調者 session 要檢查: $out"
 printf 'not toml [[[' > "$OPSX_STATE_DIR/sources.toml"
 out="$(stop someone-else)"
@@ -89,7 +104,7 @@ assert_eq "$(cat "$ERR")" "" "非協調者 session stderr 要空"
 printf '[[source]]\npath = "%s"\n' "$R" > "$OPSX_STATE_DIR/sources.toml"
 
 # --- 同一組 gate 連續擋三次後放行 ---
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "第 1 次擋"
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "第 2 次擋"
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "第 3 次擋"
@@ -99,43 +114,44 @@ assert_eq "$(sed -n 2p "$SAID" | cut -c1-4)" "$(date +%Y)" "停住紀錄第二�
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "放行後計數歸零，下一次照擋"
 
 # --- gate 組合改變就重新計數 ---
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; out="$(stop coord)"; out="$(stop coord)"
 mkdir -p "$R/openspec/changes/card-b"; printf 'schema: opsx\n' > "$R/openspec/changes/card-b/.openspec.yaml"
-gate "$R/openspec/changes/card-b/gates.md" g3 decision open "$JUDGE_REC"
+gate "$R/openspec/changes/card-b/gates.md" g3 decision open "$RUN_REC"
+printf '{"demo/card-a":{"mode":"autopilot","pane":"w1:p1","agent":"claude"},"demo/card-b":{"mode":"autopilot","pane":"w1:p2","agent":"claude"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "組合變了要重新計數、照擋: $out"
 reason "$out" | grep -qF 'demo/card-a g1' || fail "要同時列 demo/card-a g1: $out"
 reason "$out" | grep -qF 'demo/card-b g3' || fail "要同時列 demo/card-b g3: $out"
 
 # --- 沒有歸協調者的 gate 時放行、計數清掉 ---
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; assert_file "$CHAIN"
-gate "$C/gates.md" g1 decision answered "$JUDGE_REC"
+gate "$C/gates.md" g1 decision answered "$RUN_REC"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "沒有歸協調者的 gate 要放行: $out"
 assert_no_file "$CHAIN"; assert_eq "$(cat "$ERR")" "" "放行時 stderr 要空"
 
 # --- 讀取錯誤時放行 ---
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 printf 'not json' > "$J"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "身分檔壞了要放行: $out"
 assert_eq "$(rc)" 1 "身分檔壞了退出 1"
 grep -qF 'coordinator.json' "$ERR" || fail "stderr 要提 coordinator.json: $(cat "$ERR")"
 
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 chmod 000 "$C/gates.md"
 out="$(stop coord)"; chmod 644 "$C/gates.md"
 assert_eq "$(decision "$out")" allow "gates.md 讀不了要放行: $out"
 assert_eq "$(rc)" 1 "gates.md 讀不了退出 1"
 grep -qF 'card-a' "$ERR" || fail "stderr 要提 card-a: $(cat "$ERR")"
 
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 chmod 000 "$C/.openspec.yaml"
 out="$(stop coord)"; chmod 644 "$C/.openspec.yaml"
 assert_eq "$(decision "$out")" allow ".openspec.yaml 讀不了要放行: $out"
 grep -qF 'card-a' "$ERR" || fail "stderr 要提 card-a: $(cat "$ERR")"
 grep -qF 'Traceback' "$ERR" && fail "stderr 不印 traceback: $(cat "$ERR")"
 
-fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+fresh; dispatched autopilot; gate "$C/gates.md" g1 decision open "$RUN_REC"
 rm -f "$J"
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "沒有身分檔要放行: $out"
 assert_eq "$(rc)" 0 "沒開過協調者退出 0"
@@ -155,7 +171,7 @@ fresh; dispatched autopilot
 out="$(stop coord)"; assert_eq "$(decision "$out")" allow "同名 repo 放行: $out"
 assert_eq "$(rc)" 1 "同名 repo 退出 1（Claude Code 才顯示 stderr）"
 grep -qF 'twin' "$ERR" || fail "stderr 要提 twin: $(cat "$ERR")"
-gate "$C/gates.md" g1 decision open "$JUDGE_REC"
+gate "$C/gates.md" g1 decision open "$RUN_REC"
 out="$(stop coord)"; assert_eq "$(decision "$out")" block "其餘 repo 照查、照擋: $out"
 reason "$out" | grep -qF 'demo/card-a g1' || fail "擋停訊息要列 demo/card-a g1: $out"
 grep -qF 'twin' "$ERR" || fail "擋停時 stderr 也要提 twin: $(cat "$ERR")"

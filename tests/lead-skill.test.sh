@@ -149,6 +149,12 @@ MR17="$(printf '%s\n' "$DUTIES" | grep -F '17. **Mergeable report.**')"
 case "$MR17" in *'Never set auto-merge on your own'*) ;; *) fail "職責 17 要寫協調者不自己發起設 auto-merge：$MR17" ;; esac
 FG="$(printf '%s\n' "$DUTIES" | grep -F '2. **Judge the decision gates')"
 case "$FG" in *'`by: coordinator`'*) ;; *) fail "duty 2 開頭要寫明代跑結果是例外：$FG" ;; esac
+# 白名單形狀的 run gate 由 coordinate 自己跑、照實作答，協調者不跑；其他照舊由協調者 session 跑（coordinate-runs-mechanical-gates）
+case "$FG" in *'answers no gate itself, except a run gate whose 建議 has a whitelisted shape'*) ;; *) fail "duty 2 開頭要寫 coordinate 只答白名單 run gate：$FG" ;; esac
+for s in '`pnpm vitest run <files…>`' '`pnpm exec vitest run <files…>`' '`pnpm exec tsc --noEmit [-p <path>]`' '`pnpm typecheck:budget`' \
+  'coordinate runs and answers it itself' 'green or red, so do not run it' 'Any other gate with both `needs: run` and `by: coordinator` is yours to run'; do
+  case "$RUN" in *"$s"*) ;; *) fail "代跑段缺白名單例外：$s" ;; esac
+done
 # 跳卡回來後重讀 open gate：只問能進跳卡的（不是 needs: run、不是 waits-on），子 change 的 gate 也讀、用 --sub 回
 RR="$(printf '%s\n' "$ASK" | grep -F 'status: open')"
 for s in 'needs: run' 'waits-on' 'subs/' '--sub'; do
@@ -254,6 +260,16 @@ for s in 'No patrol of your own' 'You act on events and on the user'"'"'s messag
   'Before each report, read `coordinator_stale` from the board data as `## 讀看板與 CI` says' 'list 協調者停了 in block ①'; do
   case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
 done
+# 被叫醒先跑 opsx todo，判斷型待辦交一次性 claude（coordinator-one-shot「長駐協調者被叫醒先看待辦」）
+for s in 'When an event or the user wakes you, run `opsx todo` first' \
+  'A `judge` line is handled by the one-shot `claude -p` that `opsx coordinate` starts' 'do not answer it yourself'; do
+  case "$D19" in *"$s"*) ;; *) fail "職責 19 缺：$s — $D19" ;; esac
+done
+# 叫醒時不讀整份看板（反例）
+case "$D19" in *'/api/collect'*) fail "職責 19 不能叫醒時讀整份 /api/collect — $D19" ;; esac
+# 一次性沒有 token 上限，只有出錯或沒作答才轉使用者（design D9）
+case "$D19" in *'token limit'*) fail "職責 19 不能再提 token 上限 — $D19" ;; esac
+case "$D19" in *'When the one-shot errors or leaves a gate open, coordinate adds `by: user`'*) ;; *) fail "職責 19 要寫一次性出錯或沒作答才轉使用者 — $D19" ;; esac
 # 事件照舊處理：職責 1 收事件還在
 duty 1 | grep -qF 'Take in events' || fail "職責 1 收事件要保留"
 for s in 'opsx merge' 'glab mr merge' 'gh pr merge' 'CronCreate' 'herdr pane send-keys' 'herdr agent prompt' 'opsx relaunch'; do
@@ -348,10 +364,11 @@ for k in 'For each `照建議代答，沒有判斷` line it prints, judge that g
   'Judge every other gate, even when the spec says nothing'; do
   case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
 done
-# ④ 列協調者自己答掉的題；coordinate 現在會送「要協調者判斷」事件
-for k in 'List every gate you answered in block ④' '要協調者判斷'; do
-  case "$D2" in *"$k"*) ;; *) fail "職責 2 缺 [$k]" ;; esac
-done
+# ④ 列協調者自己答掉的題
+case "$D2" in *'List every gate you answered in block ④'*) ;; *) fail "職責 2 缺 [List every gate you answered in block ④]" ;; esac
+# 有建議的 decision gate 交一次性 claude -p，不交長駐協調者，跟職責 19 一致（coordinator-channel-down-visible D40、D8）
+case "$D2" in *'It hands each decision gate that has a recommendation'*'to the one-shot `claude -p` (duty 19), not to you'*) ;; *) fail "職責 2 要寫有建議的 decision gate 交一次性" ;; esac
+case "$D2" in *'It hands you each decision gate'*) fail "職責 2 不能再寫交給長駐協調者" ;; esac
 case "$D2" in *"lists what it answered in block ④"*) fail "職責 2 不能寫成 opsx coordinate 自己列 ④" ;; esac
 # 轉 gate 前比對已定規則；規則答得出照規則回、推不出照舊轉；使用者講出規則就寫入（board-column-owners D1，settled-rules-list）
 for k in 'Before you judge a handed gate or put a gate in block ①, read that repo'"'"'s `openspec/rules.md` in the main checkout' \
@@ -415,8 +432,8 @@ grep -qF 'file:///<絕對路徑>' "$F" && fail "lead 的連結範本不能有四
 duty 2 | grep -qF 'Judge and answer an AskUserQuestion a card'"'"'s pane asks, on an interactive card as well, the same way as a handed gate; only a pure product preference goes to the user.' || fail "職責 2 要寫協調者判斷並回 pane 的 AskUserQuestion"
 duty 2 | grep -qF 'then record the completed answer with `opsx log <card> coordinator 已決定 "補依據 <gate id> <題目> → 協調者判斷：<選擇>。依據：<依據>" --repo <top>`' || fail "職責 2 補依據後要記一列帶依據的紀錄"
 # coordinator-no-idle-stop D3、D11：職責 2 寫明歸協調者的 gate 開著時 Stop 會被擋、怎麼清掉；職責 19 不變
-duty 2 | grep -qF 'While a gate that is yours stays open (a judge gate, or a `by: coordinator` run on a dispatched card), the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
-duty 2 | grep -qF 'Answering it, running it, adding `by: user` to it or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
+duty 2 | grep -qF 'While a `by: coordinator` run on a dispatched card stays open, the Stop hook keeps you from ending your turn and lists each one as `<repo>/<slug> <gate id>`.' || fail "職責 2 要寫歸協調者的 gate 開著時 Stop 會被擋"
+duty 2 | grep -qF 'Running and answering it, or deleting its `by: coordinator` line clears it from that list.' || fail "職責 2 要寫怎麼清掉擋停清單"
 duty 19 | grep -qF '**No patrol of your own.**' || fail "職責 19 不自己巡要留著"
 # 使用者審（map-once-at-mr specs/user-review-stage、skill-chain）：先寫裁示再核准，只憑使用者的話核准；審過前不修 MR；表不重產
 D20="$(printf '%s\n' "$DUTIES" | awk '/^20\. /{on=1} on&&/^(21\. |## )/{exit} on')"

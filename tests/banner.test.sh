@@ -67,6 +67,20 @@ assert.strictEqual(coordinatorStaleHtml({coordinator_stale: false}), '', '沒停
 assert.strictEqual(coordinatorStaleHtml({coordinator_stale: null}), '', '沒有 coordinator_stale 值不出 banner');
 assert.ok(html.includes('${coordinatorStaleHtml(data)}${renderBanner()}'), '首頁要放協調者停了的 banner');
 
+// 協調者斷線（coordinator-reachability「看板顯示協調者斷線」）：collect 標 coordinator_unreachable 才出紅 banner，寫開始時間
+const coordinatorUnreachableHtml = new Function(html.slice(s, e) + ';return coordinatorUnreachableHtml;')();
+const down = coordinatorUnreachableHtml({coordinator_unreachable: true, coordinator_unreachable_since: '2026-12-10T11:53:00+08:00'});
+assert.ok(down.includes('協調者斷線') && down.includes('11:53'), `斷線要有 banner 與開始時間：${down}`);
+assert.ok(down.includes('class="banner down"'), `斷線 banner 是紅的：${down}`);
+assert.strictEqual(coordinatorUnreachableHtml({coordinator_unreachable: false, coordinator_unreachable_since: null}), '', '沒斷線不出 banner');
+// 說法跟桌面通知一樣分兩種：session 還開著才叫人關 pane（design D39）
+const up = coordinatorUnreachableHtml({coordinator_unreachable: true, coordinator_unreachable_since: '2026-12-10T11:53:00+08:00', coordinator_session_up: true});
+assert.ok(up.includes('關掉它的 pane') && up.includes('opsx lead'), `session 還開著要叫人關 pane 再跑：${up}`);
+const gone = coordinatorUnreachableHtml({coordinator_unreachable: true, coordinator_unreachable_since: '2026-12-10T11:53:00+08:00', coordinator_session_up: false});
+assert.ok(!gone.includes('關掉它的 pane') && gone.includes('opsx lead'), `session 不在只叫人跑 opsx lead：${gone}`);
+assert.ok(html.includes('${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}'), '斷線 banner 放在首頁最上方');
+assert.ok(/\.banner\.down\{[^}]*var\(--danger\)/.test(html), '斷線 banner 用 --danger 紅');
+
 // renderBanner 組 banner 時傳哪些卡：首頁範圍篩選不能把卡擋在 banner 外（last-seen 是全域的）
 const RSTART = 'function renderBanner', REND = 'async function closeBanner';
 const rs = html.indexOf(RSTART), re = html.indexOf(REND);
