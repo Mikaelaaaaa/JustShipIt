@@ -2,7 +2,7 @@
 # Stop：branch 對到的卡，agent 要停時依 stage_name 看下一站。要擋就 block 並說原因：
 #   有等人答的 open gate（會擋的 gate 扣掉「卡在接」）時每一站都放行；dispatch 條目有 released_at（opsx release 放掉）時也放行。其餘：
 #   有 tasks.md 且沒有會擋的 open gate 時主殼或子殼 spec 不合 Gherkin 寫法；apply 站 tasks.md 仍有 - [ ]、status.json tests 不是 green、有 commit 但 review 沒跑
-#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目；
+#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、mr: none 卡「確認: content:<雜湊>」跟點名的 openspec 檔現在的內容對不上、report.md 的「待修（範圍內）」還有項目；
 #   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
 #   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
 #   wait 站（等你審：MR 與邏輯表都好了、使用者還沒審過）一律放行；
@@ -43,7 +43,7 @@ confirmed_covers_head() { # <確認的 sha> <HEAD sha>
 
 # 印要擋的原因；空字串表示放行。
 stop_reason() { # <dir> <slug> <stage>
-  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha why
+  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha why content_hash
   # 等人答的 gate、背景的 subagent 與 reviewer 是合法的等待，事實欄位的檢查排在它們後面
   if [ "$(st_open_gates_blocking "$d")" -eq 0 ] && ! st_subagent_running "$d" && ! st_review_running "$d"; then
     missing="$(check_facts "$d")"
@@ -126,6 +126,13 @@ $missing
       && [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
       printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
       return 0
+    fi
+    # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：確認行記的是點名檔的內容雜湊，不看 commit 時間
+    if [ "${confirmed#content:}" != "$confirmed" ] && st_no_mr_done "$(repo_top)" "$slug"; then
+      if ! content_hash="$(st_content_hash "$(repo_top)" "$d")" || [ "content:$content_hash" != "$confirmed" ]; then
+        printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過或讀不到，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
+        return 0
+      fi
     fi
     if awk '/^### 待修（範圍內）/{on=1; next} /^#/{on=0} on && /^- /{f=1} END{exit !f}' "$d/report.md"; then
       printf '%s' "apply|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目。invoke /opsx-workflow:apply ${slug} 修掉（tasks.md 的 R 群組），不要問要不要接。"

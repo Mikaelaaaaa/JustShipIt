@@ -288,6 +288,21 @@ st_no_mr_why() { # <top> <slug>
   return 1
 }
 st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
+# mr: none 卡 review 確認的內容雜湊（印不帶 content: 的雜湊）。openspec/ 不在 git 裡、HEAD 不會動，只能看檔的內容。
+# 檔是 tasks.md 出現的每個 openspec/… 路徑（相對 <top>），去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。
+# 路徑結尾的 . 不算進去（句尾標點）；目錄不算（說明文字常提 openspec/changes/）。沒點名任何檔、或有一個讀不到：回 1 不印，Stop hook 當作沒涵蓋。
+# opsx content-hash 與 Stop hook 都呼叫這一份，review 寫的跟 hook 算的才會一樣。
+st_content_hash() { # <top> <card dir>
+  local p h lines=""
+  [ -f "$2/tasks.md" ] || return 1
+  while IFS= read -r p; do
+    [ -d "$1/$p" ] && continue
+    h="$(git hash-object --no-filters "$1/$p" 2>/dev/null)" || return 1
+    lines+="$p"$'\t'"$h"$'\n'
+  done < <(grep -oE 'openspec/[A-Za-z0-9._/@+-]*[A-Za-z0-9_@+-]' "$2/tasks.md" | awk '!seen[$0]++')
+  [ -n "$lines" ] || return 1
+  printf '%s' "$lines" | git hash-object --stdin
+}
 # 這一站能不能送 /opsx-workflow:<stage> 給 agent：一般各站可以；archive 只有沒 MR、還沒歸檔的卡可以，workplan 已 merged 的卡沒東西要送
 st_sendable_stage() { # <top> <slug> <stage>
   case "$3" in

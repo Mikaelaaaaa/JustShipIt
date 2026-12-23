@@ -125,6 +125,8 @@ In this step review changes no code: it touches only `tasks.md`, `report.md`, `g
   - Another bug you notice, one this fix did not cause: write it under `### 確認時看到的其他 bug` with its file:line. Add no task and do not hold the MR for it. It goes into the message the user reviews, and they decide.
 
   When nothing is left under `待修（範圍內）`, write one line `確認: <sha>` (the current HEAD) in report.md, replacing an earlier one, and continue to `/opsx-workflow:pr <slug>`. Write it also when the review sent nothing back but HEAD has moved since: read those commits' diff first. The Stop hook asks for review until that line covers HEAD. While an item is still open, write no such line.
+
+  On a card whose PR in `openspec/workplan.yaml` has `mr: none`, nothing is committed (openspec/ is not in git), so HEAD says nothing about what was reviewed. Write `確認: content:<hash>` instead, the exact line `opsx content-hash <slug> --repo <top>` prints, run as its own Bash call after the last edit to those files. The hash covers every `openspec/…` file path that appears in tasks.md (directories are skipped), deduplicated, in order of appearance, relative to the repo top that holds `openspec/`: one line per file, its path, a tab and its `git hash-object` output, and `git hash-object` of the whole list. That is the same set of files this review read as the diff. The Stop hook recomputes it with the same function and asks for review again when it differs or any named file cannot be read; when the command exits 1, fix tasks.md's paths or the missing file instead of writing a line by hand.
 - **Base-merge confirm pass** (the branch merged the base branch, `origin/main` or the forge's main, after the last review round, and the merge commit is the only thing new): this does not count as a round, and not as a confirmation of any item. Re-read only the merge commit's conflict resolutions and the diff of the files the change touches, run the change's tests, then write one line `確認: <sha>` (the current HEAD) in report.md. The Stop hook treats `確認: <sha>` as covering HEAD when no ordinary commit of the branch itself (first-parent, merge commits excluded) lies between `<sha>` and HEAD, so the merge does not send the card back to review. The merged side must already be on a remote-tracking branch (`git branch -r --contains <second parent>`); a local side branch merged in carries unreviewed work and needs the confirm pass to read its whole diff, like any commit the branch adds after the merge.
 
 If a hook or safety check blocks any action here, follow `../../references/harness-claude-code.md`; do not reword the command to get past it. The suite is the test agent's job inside apply; review does not run a fix cycle.
@@ -156,7 +158,7 @@ If a hook or safety check blocks any action here, follow `../../references/harne
 ### 確認時看到的其他 bug
 - <file:line> <會發生什麼>   <!-- 只有確認 pass 寫；沒有就不寫這一段 -->
 
-確認: <sha>   <!-- 只有確認 pass 寫 -->
+確認: <sha>   <!-- 只有確認 pass 寫；workplan mr: none 的卡寫 opsx content-hash 印的 確認: content:<hash> -->
 
 ## 測試
 <test agent 最後一次的摘要：N passed，lint 狀態>
