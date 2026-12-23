@@ -1966,6 +1966,87 @@ auto_wp merged
 rm -rf "$R/openspec/changes/n1" "$R/openspec/changes/n2" "$R/openspec/changes/n3" "$R/openspec/changes/n4" "$R/openspec/changes/n5" "$R/openspec/changes/n6" "$R/openspec/changes/m6"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
+# session-dispatch「session 不接的卡照單卡派」：g 代管，但 session 只接有 tasks.md、change 沒做完、依賴滿足的主 change；
+# 不接的卡不能記「由那個 session 做」然後永遠不派
+m4_wp() { # <t4 的 status> <m4 的 depends-on>
+  auto_wp merged
+  cat >> "$R/openspec/workplan.yaml" <<EOF
+      - name: m4
+        branch: feat/m4/u
+        status: pending
+        depends-on: [$2]
+        changes:
+          - name: t4
+            status: $1
+  - name: h
+    depends-on: []
+    prs:
+      - name: m5
+        branch: feat/m5/u
+        status: pending
+        depends-on: []
+        changes:
+          - name: t5
+            status: pending
+EOF
+}
+CSTOP='{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p4","drive_pid":null}'
+LIVE3='"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u"}'
+STOP_NOTE="$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"
+solo() { # <期望 opsx dispatch m4 張數> <說明>
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch m4 ')" "$1" "$2：$(cat "$OPSX_FAKE_LOG")"
+  assert_not_grep "demo/m4 屬於 feature g" "$LOG"
+  rm -f "$MEMO"
+}
+mkdir -p "$R/openspec/changes/m4"
+m4_wp pending ""
+# 協調者停下等重派、還沒有 tasks.md（停在 explore）
+printf '{"demo/m4":%s}' "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"explore"}]'
+solo 1 "協調者停下、沒有 tasks.md 的 m4 照單卡派"
+# 討論卡、還沒有 tasks.md
+printf '{}' > "$DISP"
+cards '[{"slug":"m4","stage":"explore","section":"收件匣","notes":[{"text":"'"$STOP_NOTE"'"}]}]'
+solo 1 "沒有 tasks.md 的討論卡 m4 照單卡派"
+# 邊界：session 活著也只接有 tasks.md 的卡
+printf '{"demo/@g":{%s,"mode":"autopilot"},"demo/m4":%s}' "$AUTO_G" "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"explore"}]'
+solo 1 "session 活著、沒有 tasks.md 的 m4 照單卡派"
+# 邊界：有 tasks.md、change 都做完
+mkcard m4
+m4_wp done ""
+printf '{"demo/m4":%s}' "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"review"}]'
+solo 1 "change 都做完的 m4 照單卡派"
+# feature 被活著的單卡 m3 擋住：m4 有 tasks.md、能開工，也照單卡派
+m4_wp pending ""
+printf '{%s}' "$LIVE3" > "$DISP"
+cards '[{"slug":"m4"}]'
+solo 1 "g 被單卡 m3 擋住，m4 照單卡派"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+# 反例：依賴 m5 沒合，記等 m5，不記由 session 做
+m4_wp pending m5
+printf '{}' > "$DISP"
+solo 0 "依賴 m5 沒合的 m4 不派"
+grep '⏳' "$LOG" | grep 'demo/m4' | grep -q 'm5' || fail "m4 要記等 m5 merged：$(cat "$LOG")"
+# 反例：session 會接的卡不單卡派
+m4_wp pending ""
+printf '{"demo/@g":{%s,"mode":"autopilot"}}' "$AUTO_G" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m4" "$OPSX_FAKE_LOG"
+grep -q 'demo/m4 屬於 feature g，由那個 session 做' "$LOG" || fail "session 會接的 m4 要記由 session 做：$(cat "$LOG")"
+rm -f "$MEMO"
+# 反例：人停的 session 底下，沒有 tasks.md 的卡照舊等
+rm "$R/openspec/changes/m4/tasks.md"
+printf '{"demo/@g":{%s,"mode":"stopped","stopped_by":"human","stopped_at":"2026-11-07T11:00:00+08:00"},"demo/m4":%s}' "$AUTO_G" "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"explore"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m4" "$OPSX_FAKE_LOG"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+auto_wp merged
+rm -rf "$R/openspec/changes/m4"; rm -f "$MEMO"; printf '{}' > "$DISP"; cards '[{"slug":"m3"}]'
+
 # 根 feature r（沒有 depends-on 欄位）有兩個 PR：由 session 代管，r1、r2 不單卡派
 root_wp() { # <r1 的 status>
   cat > "$R/openspec/workplan.yaml" <<EOF

@@ -82,7 +82,7 @@ rm -f "$R/openspec/workplan.yaml"
 
 # ========== dispatch_new 不會派的待指派卡不算存量：活 session 的 feature 卡、放掉但 pane 還沒收的卡 ==========
 reset
-printf 'created: 2026-11-07\n\nfeatures:\n  - name: fx\n    prs:\n      - name: sa\n        status: pending\n        depends-on: []\n        changes:\n          - name: sa\n            status: pending\n      - name: sb\n        status: pending\n        depends-on: []\n        changes:\n          - name: sb\n            status: pending\n' > "$R/openspec/workplan.yaml"
+printf 'created: 2026-11-07\n\nfeatures:\n  - name: fx\n    prs:\n      - name: sa\n        branch: feat/sa/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: sa\n            status: pending\n      - name: sb\n        branch: feat/sb/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: sb\n            status: pending\n' > "$R/openspec/workplan.yaml"
 printf '{"demo/@fx":{"mode":"autopilot","agent":"claude","pane":"w1:s1","drive_pid":null},"demo/rr":{"mode":"autopilot","agent":"claude","pane":"w1:r1","drive_pid":null,"worktree":"%s","released_at":"2026-11-22T10:00:00+08:00"}}' "$FX" > "$DISP"
 printf '{"id":"cli:agent:list","result":{"agents":[{"pane_id":"w1:s1","agent_status":"working","cwd":"%s"},{"pane_id":"w1:r1","agent_status":"idle","cwd":"%s"}],"type":"agent_list"}}' "$FX" "$FX" > "$FX/agents.json"
 cards "[$(ready sa sb rr),$(inboxes ia ib)]"
