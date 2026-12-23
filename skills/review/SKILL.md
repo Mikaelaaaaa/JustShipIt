@@ -100,6 +100,8 @@ Read `../interrogate/references/lead-judgment.md`. Merge: same file:line from tw
 
 Evidence you cannot verify downgrades the finding one level, so an unverifiable finding in scope goes to Consider, not back to apply.
 
+A finding that a guard hook lets a command through (a bypass of `hooks/*grant-gate*`, `hooks/security-guard.sh` or the command splitting in `bin/lib/cmdsegments.py`) is reproduced before it is bucketed: run `opsx probe-hook <hook file name> --cwd <the card's worktree> -- <the command>`, which hands the command to that hook as one Bash PreToolUse and prints `allow` or `deny：<reason>` without running it, and copy its output into the finding's evidence. When this session's own guard blocks the `opsx probe-hook` call itself, the block is the verdict: the guard denies that command, and its block message is the evidence. A probe that exits 2 (the hook is missing, outside `hooks/`, or broken) proves nothing either way, so the finding stays unverified.
+
 A reviewer's `UNCHECKED:` lines go into no bucket: copy them under `### 沒查完` in report.md, and never write those parts up as checked and clean.
 
 Find every change in the diff to a number a guard test pins: a count, a ceiling or an allowlist entry, such as a census going from 78 to 79. Such a change is not folded into Act on as a routine fix: list each one under `## 守門數字` in report.md.
