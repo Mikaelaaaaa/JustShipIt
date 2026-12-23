@@ -44,19 +44,54 @@ has_commit "$(printf 'x=$((1)); cat <<EOF\ngit commit -m x\nEOF')" && fail "算�
 has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail "引號內的 << 之後的真 heredoc 本體要去掉"
 # --- R1.1：$'…\'…' 裡的 \' 是字面引號，<<EOF 還在字串裡，後一行的 commit 仍在骨架 ---
 has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
-# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：每個 CPU 都忙的時候，2n 的最短耗時 < n 的 3 倍 + 0.2 秒 ---
-# 比例斷言不看絕對秒數，機器忙不忙都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
-burners=()
-cpus="$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
-for _ in $(seq "$cpus"); do yes > /dev/null 2>&1 & burners+=("$!"); done
+# --- 骨架耗時對長度是線性的（hook 逾時等於放行）：2n 的最短 CPU 時間 < n 的 3 倍 + 0.2 秒 ---
+# 量的是骨架程序的 CPU 時間，不含排程等待，機器忙不忙判定都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
+# 驗收：openspec/changes/skeleton-ratio-flaky/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
 for kind in heredoc dollar arith distinct; do
-  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || { kill "${burners[@]}"; fail "skeleton-ratio.pl ${kind} 沒跑完"; }
+  got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || fail "skeleton-ratio.pl ${kind} 沒跑完"
   case "$got" in
     *" ok both") ;;
-    *) kill "${burners[@]}"; fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
+    *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
-kill "${burners[@]}"
+# sys 時間二次方成長、user 時間很少的骨架要判成 slow：比例腳本只算 user 時這支會判成 ok
+# 放在 user 為主的二次方骨架前面，量法退回只算 user 時先由這條報錯
+# 驗收：openspec/changes/skeleton-ratio-cpu-gaps/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
+# 讀失敗就 die：停止條件只看 sys 時間，讀不到時會在 user 時間裡空轉不停
+# user 時間超過目標的 25% 也 die：平台把讀 /dev/zero 記成 user 時，只算 user 的量法也會判 slow，這條就分不出來了
+cat > "$FX/sys-quad-skeleton.pl" <<'EOF'
+my $in = do { local $/; <STDIN> };
+my $target = 0.6 * (length($in) / 16000) ** 2;
+open my $z, '<', '/dev/zero' or die "cannot open /dev/zero: $!\n";
+my $buf;
+while ((times)[1] < $target) {
+    die "讀 /dev/zero 的時間記成 user，這支假骨架分不出只算 user 的量法\n" if (times)[0] > 0.25 * $target;
+    defined sysread($z, $buf, 1 << 20) or die "sysread /dev/zero: $!\n";
+}
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sys-quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對 sys 二次方骨架沒跑完"
+case "$got" in *" slow both") ;; *) fail "sys 時間二次方成長的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+# 反例：耗時隨長度二次方成長的骨架要判成 slow
+# 空轉到自己的 CPU 時間到 0.6 ×（長度 / 16000）² 秒為止，不寫死次數：機器多快 n 那次都約 0.6 秒，+ 0.2 的寬限蓋不掉 4 倍
+cat > "$FX/quad-skeleton.pl" <<'EOF'
+my $in = do { local $/; <STDIN> };
+my $target = 0.6 * (length($in) / 16000) ** 2;
+1 while do { my @t = times; $t[0] + $t[1] < $target };
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對二次方骨架沒跑完"
+case "$got" in *" slow both") ;; *) fail "二次方的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+perl -e 'exit !($ARGV[0] >= 0.5 && $ARGV[0] <= 1.5)' "${got%% *}" || fail "二次方骨架 n 那次的 CPU 秒數要在 0.5 到 1.5 之間，不隨機器快慢變：${got}"
+# 只等待、不用 CPU 的骨架判成線性：量的是 CPU 時間，經過時間的二次方成長不算
+cat > "$FX/sleep-skeleton.pl" <<'EOF'
+use Time::HiRes qw(sleep);
+my $in = do { local $/; <STDIN> };
+sleep(0.35 * (length($in) / 16000) ** 2);
+print $in;
+EOF
+got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sleep-skeleton.pl" dollar "$FX")" || fail "skeleton-ratio.pl 對只等待的骨架沒跑完"
+case "$got" in *" ok both") ;; *) fail "只等待的骨架要判成線性（n 秒 2n 秒 判定）：${got}" ;; esac
 # 前面 4000 個沒結尾的 <<a 之後，真的 heredoc 本體照舊去掉
 big="$(perl -e 'print "<<a\n" x 4000, "cat <<EOF\ngit commit -m x\nEOF"')"
 has_commit "$big" && fail "4000 個沒結尾的 <<a 之後，真 heredoc 的本體要去掉"
@@ -166,6 +201,17 @@ for row in 'git -C "" --shallow-file x push origin HEAD:main|git -C "" --shallow
   "g''it commit -m x|git commit -m x" 'echo a""b|echo ab' 'git -C"" push origin feat|git -C push origin feat' \
   "git commi''t -m x|git commit -m x" "echo ''x|echo x"; do
   assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字：${row%|*}"
+done
+# 空引號後面接續行：shell 先拿掉續行再切字，續行後是字界時照樣保留空引號 token，後面緊接字元時照舊去掉
+# 驗收：openspec/changes/skeleton-empty-quote-newline/specs/skeleton-empty-quoted-word/spec.md
+for row in $'git -C \'\'\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C ""\\\n push origin HEAD:main|git -C "" push origin HEAD:main' \
+  $'git -C \'\'\\\n\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C \'\'\\\n\'\'\\\n push origin HEAD:main|git -C \'\' push origin HEAD:main' \
+  $'git -C \'\'\\\n|git -C \'\'' $'git -C \'\'\\\n;git push|git -C \'\';git push' \
+  $'git -C \'\'\\\npush origin HEAD:main|git -C push origin HEAD:main' $'g\'\'\\\nit push|git push' \
+  $'g\\\n\'\'it push|git push' $'git -C \'\'\\\\\n push|git -C \\\\\n push'; do
+  assert_eq "$(printf '%s' "${row%|*}" | perl "$SK" --shell-only)" "${row##*|}" "空引號字接續行：${row%|*}"
 done
 
 # --- gitdirs：cd 的同義寫法照 cd 追，目標看 shell 狀態的 cd 算不準（印空目錄） ---

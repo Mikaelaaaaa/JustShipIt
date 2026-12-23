@@ -15,7 +15,9 @@ printf '{"phase":"apply","step":2,"total":2,"label":"x","tests":"green","at":"20
 STOP_STATE="$OPSX_STATE_DIR/stop-chain"
 sg() { printf '{"cwd":"%s","stop_hook_active":false}' "$R" | bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
 decision() { [ -z "$1" ] && { echo allow; return; }; printf '%s' "$1" | jq -r '.decision // "allow"'; }
-tests_is() { printf '{"phase":"apply","step":2,"total":2,"label":"x","tests":"%s","at":"2026-11-05T15:00:00+08:00"}' "$1" > "$C/status.json"; }
+# 測試綠不綠看紀錄，不看 status.json 的 tests
+tests_is() { if [ "$1" = green ]; then green_records "$R" eval-core; else green_records "$R" eval-core FAIL; fi; }
+green_records "$R" eval-core
 APPROVAL='## docs-api-regen\ntype: approval\nstatus: open\nneeds: run\naction: docs-api\n問題: 能請你跑 pnpm docs:api 嗎？\n'
 DECISION='## 等協調者的全套結果\ntype: decision\nstatus: open\n問題: 全套結果出來前先停嗎\n選項: 等 (Recommended) | 不等\n建議: 等\n預設: 不等\n'
 ASK_APPROVAL='## grant-apply\ntype: approval\nstatus: open\naction: push\n問題: 要不要接 /apply？\n'
@@ -60,11 +62,11 @@ printf "$ASK_APPROVAL" > "$C/gates.md"; five_allowed "tests red + approval 問�
 # 反例：只問要不要接的 decision 不算等人
 printf "$ASK_DECISION" > "$C/gates.md"; rm -rf "$STOP_STATE"
 out="$(sg)"; assert_eq "$(decision "$out")" block "只問要不要接的 gate 要擋"
-printf '%s' "$out" | jq -r '.reason' | grep -q 'tests 不是 green' || fail "要叫把測試跑綠: $out"
+printf '%s' "$out" | jq -r '.reason' | grep -q '測試紀錄不是全綠' || fail "要叫把測試跑綠: $out"
 # 反例：gate 答完後照擋
 printf '## docs-api-regen\ntype: approval\nstatus: answered\nanswer: 跑完了\n' > "$C/gates.md"; rm -rf "$STOP_STATE"
 out="$(sg)"; assert_eq "$(decision "$out")" block "tests red、gate 答完要擋"
-printf '%s' "$out" | jq -r '.reason' | grep -q 'tests 不是 green' || fail "要叫把測試跑綠: $out"
+printf '%s' "$out" | jq -r '.reason' | grep -q '測試紀錄不是全綠' || fail "要叫把測試跑綠: $out"
 
 # 一般場景：report.md 之後有新 commit
 tests_is green

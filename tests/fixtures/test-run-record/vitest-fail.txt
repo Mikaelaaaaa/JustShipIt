@@ -1,0 +1,31 @@
+
+ RUN  v2.1.8 /Users/dev/code/demo
+
+ ❯ a.test.ts (3 tests | 1 failed) 7ms
+   × a > adds 5ms
+     → expected 3 to be 4 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  a.test.ts > a > adds
+AssertionError: expected 3 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 3
+
+ ❯ a.test.ts:6:19
+      4|   it('adds', () => {
+      5|     expect(1 + 2).toBe(4)
+       |                   ^
+      6|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  10:16:20
+   Duration  298ms (transform 19ms, setup 0ms, collect 14ms, tests 7ms, environment 0ms, prepare 58ms)
+

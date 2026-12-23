@@ -46,7 +46,7 @@ APPROVED_LINE = re.compile(r"^審過：([0-9a-f]{7,40})(?:\s|$)")
 AFTER_LINE = re.compile(r"^審後：([0-9a-f]{7,40}) · (?:沒變|照裁示|已問)(?:\s|$)")
 SUITE_FOUND = re.compile(r"^(?:[-*]\s*)?全套\s*[:：]")
 SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})$")
-SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?:\s*（main 也紅：([^）]*)）)?$")
+SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?: skip=\d+)?(?:\s*（main 也紅：([^）]*)）)?$")
 
 
 def agent_status_of(agents, pane):

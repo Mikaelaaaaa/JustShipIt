@@ -405,6 +405,30 @@ case "$outg" in *"herdr plugin link"*) ;; *) fail "should say plugin linked: $ou
 case "$outg" in *'"linked"'*) fail "herdr JSON leaked into output: $outg" ;; esac
 assert_file "$OPSX_STATE_DIR/grants.toml"
 assert_file "$OPSX_STATE_DIR/workspaces.toml"
+# codex 不在 PATH 上：只印一行，說之後裝了 codex 要重跑 init 或照 docs/setup.md 裝（design D11）。
+# 開發機可能真的裝了 codex：含 codex 的 PATH 目錄換成影子目錄，裡面連結除了 codex 以外的每個檔
+nocodex_path=""; n=0
+IFS=: read -ra path_dirs <<< "$PATH"
+for d in "${path_dirs[@]}"; do
+  if [ -x "$d/codex" ]; then
+    n=$((n + 1)); mkdir -p "$FX/nocodex$n"
+    for e in "$d"/*; do [ "${e##*/}" = codex ] || ln -s "$e" "$FX/nocodex$n/${e##*/}"; done
+    d="$FX/nocodex$n"
+  fi
+  nocodex_path="${nocodex_path:+$nocodex_path:}$d"
+done
+outn="$(PATH="$nocodex_path" opsx init --global 2>&1)"; assert_eq "$?" 0 "global without codex rc: $outn"
+case "$outn" in *"opsx init --global"*"docs/setup.md"*) ;; *) fail "沒有 codex 要提示之後怎麼裝：$outn" ;; esac
+case "$outn" in *"codex plugin marketplace add"*) fail "沒有 codex 不印安裝指令：$outn" ;; esac
+# codex 在 PATH 上：印出把 opsx 裝進 codex、信任 hook 的步驟，但不動使用者的 codex 設定
+export CODEX_HOME="$FX/codex-home"; mkdir -p "$CODEX_HOME"; printf 'model = "x"\n' > "$CODEX_HOME/config.toml"
+use_fakes codex
+outc="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global with codex rc: $outc"
+case "$outc" in *"codex plugin marketplace add $OPSX_ROOT"*) ;; *) fail "要印 marketplace add：$outc" ;; esac
+case "$outc" in *"codex plugin add opsx-workflow@opsx-workflow"*) ;; *) fail "要印 plugin add：$outc" ;; esac
+case "$outc" in *"Trust all and continue"*) ;; *) fail "要說怎麼信任 hook：$outc" ;; esac
+assert_eq "$(cat "$CODEX_HOME/config.toml")" 'model = "x"' "init 不能改 codex 設定"
+unset CODEX_HOME
 [ -L "$OPSX_BIN_DIR/opsx" ] || fail "symlink missing"
 assert_eq "$(readlink "$OPSX_BIN_DIR/opsx")" "$OPSX_ROOT/bin/opsx"
 # 受保護授權位置：state 目錄的兄弟（不在 additionalDirectories 內），0700（protected-authorization「init 建目錄」）

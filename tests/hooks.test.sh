@@ -49,9 +49,10 @@ case "$(reason "$out")" in "opsx："*) ;; *) fail "router: 背景通知照一般
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "  <task-notification>tdd 跑完</task-notification>")")"
 reason "$out" | grep -q 'opsx：tdd' && fail "router: 背景通知不觸發 tdd: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"; reason "$out" | grep -q '平行流程：reflect' || fail "router: 使用者打 reflect 照舊觸發: $(reason "$out")"
-printf '## 1. x\n\n- [x] 1.1 a\n- [x] 1.2 b\n' > "$C/tasks.md"
-out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'tests 不是 green' || fail "router: 全勾但沒 tests: $(reason "$out")"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n- [x] 1.2 b\n  - 測試：無 · fixture\n' > "$C/tasks.md"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '測試紀錄不是全綠' || fail "router: 全勾但沒 tests: $(reason "$out")"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+green_records "$R" eval-core
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：review · eval-core' || fail "router: review: $(reason "$out")"
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '^opsx：pr · eval-core' || fail "router: pr: $(reason "$out")"
@@ -146,7 +147,7 @@ reason "$out" | grep -q '閘門未啟用' || fail "commit: 沒有 workplan 時�
 printf 'prs:\n  - name: eval-core\n    status: in-progress\n' > "$R/openspec/workplan.yaml"
 printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/tasks.md"
 out="$(cg 'git commit -m "feat: x" -- a.ts')"; assert_eq "$(decision "$out")" deny "commit: tasks 全未勾要擋"
-printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [ ] 1.2 b\n' > "$C/tasks.md"
 out="$(cg 'git commit -m "feat: x" -- a.ts')"; assert_eq "$(decision "$out")" allow "commit: 有勾放行"
 out="$(cg 'git -C /x commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: git -C 也認得"
 # gate-env-other-cmd：只對前一個指令生效的前綴賦值不擋；直接接 git commit、經 env、export 這類留在 shell 裡的照舊擋
@@ -170,7 +171,7 @@ for c in "git -C $R commit -m x" "/usr/bin/git -C $R commit -m x" "git -c user.n
   out="$(run_hook openspec-commit-gate.sh "$(j "$R2" Bash "{\"command\":$(printf '%s' "$c" | jq -Rs .)}")")"
   assert_eq "$(decision "$out")" deny "commit: cwd 在別的 repo，$c 要對到 $R 的卡"
 done
-printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [ ] 1.2 b\n' > "$C/tasks.md"
 git -C "$R" checkout -q main
 out="$(cg 'git commit -m "chore: bump"')"; assert_eq "$(decision "$out")" deny "commit: branch 對不到卡要擋"
 out="$(cg 'git commit -m "chore: bump [no-change] 只是改 README"')"; assert_eq "$(decision "$out")" allow "commit: [no-change] 放行"
@@ -213,14 +214,17 @@ cg "git -C $FX/wt2 commit -m 'x [no-change] y'" >/dev/null
 assert_grep 'feat/no-such-card/mikaela' "$OPSX_STATE_DIR/bypass.log"
 rm -f "$OPSX_STATE_DIR/bypass.log"
 git -C "$R" worktree remove --force "$FX/wt2"; git -C "$R" branch -q -D feat/no-such-card/mikaela
-# me-20261111-1326：子殼 branch 只要求 tasks.md 存在，不要求有勾；主殼與一般卡照舊
+# me-20261111-1326：子殼 branch 不要求有勾，改查子殼 tasks.md 每個 task 的測試紀錄；主殼與一般卡照舊
 mkdir -p "$R/openspec/changes/m/subs/s"
 printf 'schema: opsx\ncreated: 2026-11-11\n' > "$R/openspec/changes/m/.openspec.yaml"
 printf '## 1. x\n\n- [ ] 1.1 a\n' > "$R/openspec/changes/m/tasks.md"
 git -C "$R" worktree add -q -b 'fix/m--s/u' "$FX/wt-sub"
 git -C "$R" worktree add -q -b 'fix/m/u' "$FX/wt-main"
-printf '## 1. x\n\n- [ ] 1.1 a\n' > "$R/openspec/changes/m/subs/s/tasks.md"
-out="$(cg "git -C $FX/wt-sub commit -m x")"; assert_eq "$(decision "$out")" allow "commit: 子殼 branch、tasks.md 全未勾要放行: $(reason "$out")"
+printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/s.test.sh\n' > "$R/openspec/changes/m/subs/s/tasks.md"
+out="$(cg "git -C $FX/wt-sub commit -m x")"; assert_eq "$(decision "$out")" deny "commit: 子殼 branch、測試沒有紀錄要擋: $(reason "$out")"
+reason "$out" | grep -qF 'tests/s.test.sh' || fail "commit: 子殼 deny 要列出沒紀錄的測試檔: $(reason "$out")"
+printf 'PASS s (1s)\npass=1 fail=0\n' | opsx test-record add --source answer --card m--s --repo "$FX/wt-sub" --cmd 'bash tests/run.sh s' >/dev/null || fail "commit: 子殼紀錄寫不進去"
+out="$(cg "git -C $FX/wt-sub commit -m x")"; assert_eq "$(decision "$out")" allow "commit: 子殼 branch、tasks.md 全未勾但測試綠要放行: $(reason "$out")"
 rm "$R/openspec/changes/m/subs/s/tasks.md"
 out="$(cg "git -C $FX/wt-sub commit -m x")"; assert_eq "$(decision "$out")" deny "commit: 子殼沒有 tasks.md 要擋"
 reason "$out" | grep -q '沒有 tasks.md' || fail "commit: 子殼 deny 要指出沒有 tasks.md: $(reason "$out")"
@@ -228,8 +232,6 @@ out="$(cg "git -C $FX/wt-main commit -m x")"; assert_eq "$(decision "$out")" den
 reason "$out" | grep -q '還沒有任何勾' || fail "commit: 主殼 deny 要帶「還沒有任何勾」: $(reason "$out")"
 git -C "$R" worktree remove --force "$FX/wt-sub"; git -C "$R" branch -q -D 'fix/m--s/u'
 git -C "$R" worktree remove --force "$FX/wt-main"; git -C "$R" branch -q -D 'fix/m/u'
-# 子殼放寬的捷徑要留 shortcut: 註解，sync 的 debt 掃描才掃得到
-grep -q 'shortcut:' "$OPSX_ROOT/hooks/openspec-commit-gate.sh" || fail "commit 閘門的子殼分支要留 shortcut: 註解"
 git -C "$R" worktree remove --force "$FX/wt"
 out="$(cg 'ls -la')"; assert_eq "$out" "" "commit: 非 commit 指令不出聲"
 out="$(cg 'echo "之後再 git commit -m x"')"; assert_eq "$out" "" "commit: 引號內的 git commit 不出聲"
@@ -240,16 +242,21 @@ out="$(cg 'cat > n.md <<'"'EOF'"'
 git commit -m x
 EOF')"; assert_eq "$out" "" "commit: 寫檔 heredoc 內提到 git commit 不觸發"
 # 子殼分支 <主>--<子>：看子殼的 tasks.md，不看主殼
-mkdir -p "$C/subs/s1"; printf '## 1. x\n\n- [ ] 1.1 a\n' > "$C/subs/s1/tasks.md"
+# 真的 opsx repo 排除 openspec/：卡資料夾裡的檔改了也不能改到指紋
+printf 'openspec/\n' >> "$R/.git/info/exclude"
+mkdir -p "$C/subs/s1"; printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：tests/s1.test.sh\n' > "$C/subs/s1/tasks.md"
 printf '## 1. x\n\n- [ ] 1.1 s1\n' > "$C/tasks.md"
 git -C "$R" checkout -q -b feat/eval-core--s1/mikaela
-out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: 子殼全未勾放行（只要求 tasks.md 存在）"
+out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" deny "commit: 子殼全未勾、測試沒有紀錄要擋"
+reason "$out" | grep -qF 'tests/s1.test.sh' || fail "commit: 子殼 deny 要列出沒紀錄的測試檔: $(reason "$out")"
+printf 'PASS s1 (1s)\npass=1 fail=0\n' | opsx test-record add --source answer --card eval-core--s1 --repo "$R" --cmd 'bash tests/run.sh s1' >/dev/null || fail "commit: 子殼紀錄寫不進去"
+out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: 子殼全未勾、測試綠放行: $(reason "$out")"
 printf '## 1. x\n\n- [x] 1.1 s1\n' > "$C/tasks.md"; rm "$C/subs/s1/tasks.md"
 out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" deny "commit: 子殼沒有 tasks.md 要擋（主殼有勾也不算）"
 reason "$out" | grep -q 'subs/s1' || fail "commit: 子殼的 deny 要寫子殼路徑: $(reason "$out")"
-printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/subs/s1/tasks.md"; printf '## 1. x\n\n- [ ] 1.1 s1\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$C/subs/s1/tasks.md"; printf '## 1. x\n\n- [ ] 1.1 s1\n' > "$C/tasks.md"
 out="$(cg 'git commit -m "feat: x"')"; assert_eq "$(decision "$out")" allow "commit: 子殼有勾放行（主殼全未勾）"
-printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/tasks.md"; rm -rf "$C/subs"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [ ] 1.2 b\n' > "$C/tasks.md"; rm -rf "$C/subs"
 git -C "$R" checkout -q feat/eval-core/mikaela
 
 # ---------- grant gate ----------
@@ -308,6 +315,75 @@ out="$(gg Write '{"file_path":"/x/.env.local","content":"A=1"}')"; assert_eq "$(
 out="$(gg Write '{"file_path":"/x/.env.example","content":"A="}')"; assert_eq "$(decision "$out")" allow "grant: .env.example 可以"
 out="$(gg Edit '{"file_path":"/x/.gitlab-ci.yml","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" deny "grant: 改 CI 第三級"
 out="$(gg Edit '{"file_path":"/x/src/a.ts","old_string":"a","new_string":"b"}')"; assert_eq "$(decision "$out")" allow "grant: 一般檔直接做"
+# codex 的 apply_patch：tool_input 只有 command（整段 patch），檔名是相對 cwd 的路徑；形狀照 codex-cli 0.170 實錄
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 新增 .env"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: .gitlab-ci.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 改 CI 第三級"
+reason "$out" | grep -q '第三級' || fail "grant: apply_patch 改 CI 要說第三級: $(reason "$out")"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: ci.yml\n*** Move to: .github/workflows/ci.yml\n@@\n a\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 改名進 workflows"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Delete File: config/secrets.yml\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 刪 secrets"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: src/a.ts\n+a\n*** Add File: .env\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 一個 patch 兩個檔，其中一個要擋"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: src/a.ts\n+a\n*** Update File: src/b.ts\n@@\n-x\n+y\n*** End Patch')")"; assert_eq "$out" "" "grant: apply_patch 一般檔不出聲"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.example\n+A=\n*** End Patch')")"; assert_eq "$out" "" "grant: apply_patch .env.example 可以"
+# 這張卡的 env「這次」授權：一個 patch 改兩個 .env 只用掉一次
+printf '{"Acmecorp-AI/eval-core":{"once":["env"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env\n+A=1\n*** Add File: .env.local\n+B=2\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 有 env 授權的 patch 放行"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "grant: 一個 patch 只用掉一次 once"
+# 一個 patch 要 env 與 test-path 兩種授權，只有 env 的「這次」：整個 patch 被擋，env 的「這次」不能先被用掉（design D5）
+printf '{"Acmecorp-AI/eval-core":{"once":["env"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** Add File: tests/newdir/a.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: env 有授權、test-path 沒有，patch 要擋"
+reason "$out" | grep -q 'action: test-path' || fail "grant: 要說缺 test-path: $(reason "$out")"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '["env"]' "grant: patch 被擋時 env 的這次還在"
+# 一個 patch 把好幾個測試檔放進沒有測試的目錄：訊息列出每個檔，授權只用掉一次（design D9）
+printf '{}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: tests/newa/a.test.ts\n+x\n*** Add File: tests/newb/b.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 兩個新目錄的測試檔沒授權要擋"
+reason "$out" | grep -qF 'tests/newa/a.test.ts' || fail "grant: test-path 訊息要列第一個檔: $(reason "$out")"
+reason "$out" | grep -qF 'tests/newb/b.test.ts' || fail "grant: test-path 訊息要列第二個檔: $(reason "$out")"
+printf '{"Acmecorp-AI/eval-core":{"once":["test-path"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: tests/newa/a.test.ts\n+x\n*** Add File: tests/newb/b.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: 一次 test-path 授權放行整個 patch"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "grant: 多個測試檔只用掉一次 test-path"
+printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
+# 標頭帶前後空白或 CRLF：去掉再比對；解析不出任何檔名就擋，不放行
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env \n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 檔名尾端空白的 .env"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\r\n*** Update File: .gitlab-ci.yml\r\n@@\r\n-a\r\n+b\r\n*** End Patch\r\n')")"; assert_eq "$(decision "$out")" deny "grant: CRLF 的 CI 檔"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n  *** Update File: .github/workflows/x.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 縮排標頭的 workflows"
+out="$(gg apply_patch "$(cmdj 'echo not a patch')")"; assert_eq "$(decision "$out")" deny "grant: 解析不出檔名要擋"
+reason "$out" | grep -q '讀不出' || fail "grant: 要說讀不出改哪些檔: $(reason "$out")"
+# worker 不能改自己的授權：state dir 的 dispatch.json / grants.toml 是第三級，不論 Edit / Write / apply_patch / shell；讀可以
+out="$(gg Write "{\"file_path\":\"$OPSX_STATE_DIR/grants.toml\",\"content\":\"x\"}")"; assert_eq "$(decision "$out")" deny "grant: Write grants.toml"
+reason "$out" | grep -q '第三級' || fail "grant: 改授權檔要說第三級: $(reason "$out")"
+out="$(gg Edit "{\"file_path\":\"$OPSX_STATE_DIR/dispatch.json\",\"old_string\":\"a\",\"new_string\":\"b\"}")"; assert_eq "$(decision "$out")" deny "grant: Edit dispatch.json"
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: apply_patch dispatch.json"
+out="$(gg Bash "$(cmdj "jq '.x=1' $OPSX_STATE_DIR/dispatch.json > t && mv t $OPSX_STATE_DIR/dispatch.json")")"; assert_eq "$(decision "$out")" deny "grant: shell 改寫 dispatch.json"
+out="$(gg Bash "$(cmdj "printf 'push = true' >> $OPSX_STATE_DIR/grants.toml")")"; assert_eq "$(decision "$out")" deny "grant: shell 附加 grants.toml"
+out="$(gg Bash "$(cmdj "jq . $OPSX_STATE_DIR/dispatch.json")")"; assert_eq "$out" "" "grant: 讀 dispatch.json 不擋"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core"' "$OPSX_STATE_DIR/dispatch.json")" '{"mode":"autopilot","grants":[]}' "grant: 被擋的寫入沒動到 dispatch.json"
+# 只有寫進這兩個檔才擋：提到檔名又帶 2>/dev/null、2>&1、比較用的 > 都是讀
+for c in "cat $OPSX_STATE_DIR/dispatch.json 2>/dev/null" "grep -rn dispatch.json bin 2>&1" "jq 'select(.n > 0)' $OPSX_STATE_DIR/dispatch.json" "cat $OPSX_STATE_DIR/grants.toml | grep push"; do
+  out="$(gg Bash "$(cmdj "$c")")"; [ "$(decision "$out")" != deny ] || fail "grant: 讀授權狀態不擋（${c}）: $(reason "$out")"
+done
+for c in "printf x > $OPSX_STATE_DIR/dispatch.json" "echo x | tee $OPSX_STATE_DIR/dispatch.json" "cp /tmp/x $OPSX_STATE_DIR/grants.toml" "mv /tmp/x $OPSX_STATE_DIR/grants.toml" "sed -i '' s/a/b/ $OPSX_STATE_DIR/grants.toml" "printf x > \$OPSX_STATE_DIR/grants.toml"; do
+  out="$(gg Bash "$(cmdj "$c")")"; assert_eq "$(decision "$out")" deny "grant: 寫授權狀態（${c}）"
+  reason "$out" | grep -q '授權狀態' || fail "grant: 要說改授權狀態（${c}）: $(reason "$out")"
+done
+# design D8：只認 state 目錄的這兩個檔，專案裡同名的設定檔照一般檔
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg Write "{\"file_path\":\"$R/config/grants.toml\",\"content\":\"x\"}")"; [ "$(decision "$out")" != deny ] || fail "grant: Write 專案的 grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'printf x > config/dispatch.json')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/../state/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 含 .. 解開後是 state 目錄的 dispatch.json 照擋"
+# design D8：sed -i 只看它改的檔是不是 state 目錄的授權狀態檔
+out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ config/dispatch.json")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改專案的 dispatch.json 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改 README 再讀 grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'sed -i "" s/a/b/ "$OPSX_STATE_DIR/grants.toml"')")"; assert_eq "$(decision "$out")" deny "grant: sed -i 的目標讀不出來又提到 grants.toml，照擋"
+# design D10：.. 先解開再比路徑，專案裡的同名檔放行；展不開的變數照擋
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/../dispatch.json\n@@\n-a\n+b\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: apply_patch 改 config/../dispatch.json 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'cp /tmp/x config/../grants.toml')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫 config/../grants.toml 不擋: $(reason "$out")"
+out="$(gg Bash "$(cmdj 'cp out.json $OUT/dispatch.json')")"; assert_eq "$(decision "$out")" deny "grant: 目錄是變數的 dispatch.json 展不開，照擋"
+# codex 只有 apply_patch，擋下的訊息不能只叫它用 Edit 或 Write 寫 gates.md
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** End Patch')")"
+reason "$out" | grep -q 'apply_patch' || fail "grant: deny 訊息要提到 apply_patch 也能寫 gates.md: $(reason "$out")"
+# hooks.json 要把 apply_patch 送進 grant gate
+jq -e '[.hooks.PreToolUse[] | select(.matcher | split("|") | index("apply_patch")) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "hooks.json: apply_patch 要進 grant gate"
+
 # 字樣只在引號 / heredoc 內 → 不管；字串裡真的在執行的仍照第三級擋
 out="$(gg Bash "$(cmdj 'git commit -m "docs: 說明 glab mr merge 與 gh pr merge 的核准流程"')")"; assert_eq "$out" "" "grant: commit 訊息提到 merge 不觸發"
 out="$(gg Bash "$(cmdj 'opsx answer s g1 -- "不要 git push --force origin main，也不要 pnpm add x"')")"; assert_eq "$out" "" "grant: answer 文字提到 force-push / 裝套件不觸發"
@@ -838,7 +914,7 @@ gt() { printf '{"cwd":"%s","tool_name":"%s","tool_input":{"file_path":"%s"},"hoo
 # gt 但連 stderr 一起收：「沒有輸出」要連 stderr 都沒有
 gt_all() { printf '{"tool_name":"%s","tool_input":{"file_path":"%s"}}' "${2:-Write}" "$1" | CLAUDE_PLUGIN_ROOT="$GP" OPSX_NOW=2026-11-06T14:05:00+08:00 bash "$H/gate-timestamp.sh" 2>&1; echo "rc=$?"; }
 G="$C/gates.md"
-assert_eq "$(jq -r '.hooks.PostToolUse[] | select(.matcher=="Edit|Write") | .hooks[].command' "$OPSX_ROOT/hooks/hooks.json")" '"${CLAUDE_PLUGIN_ROOT}/hooks/gate-timestamp.sh"' "gate-ts: hooks.json 要把它註冊在 PostToolUse 的 Edit|Write"
+assert_eq "$(jq -r '.hooks.PostToolUse[] | select(.matcher | split("|") | (index("Edit") and index("Write") and index("apply_patch"))) | .hooks[].command' "$OPSX_ROOT/hooks/hooks.json")" '"${CLAUDE_PLUGIN_ROOT}/hooks/gate-timestamp.sh"' "gate-ts: hooks.json 要把它註冊在 PostToolUse 的 Edit|Write|apply_patch（codex 只能用 apply_patch 寫 gates.md）"
 [ -x "$OPSX_ROOT/hooks/gate-timestamp.sh" ] || fail "gate-ts: hook 要可執行"
 printf 'intro\n\n## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$G"
 out="$(gt "$G")"; assert_eq "$out" "rc=0" "gate-ts: 沒有輸出"
@@ -853,6 +929,14 @@ assert_eq "$(cat "$G")" "$(printf '## g1\nstatus: open (等 push 授權)')" "gat
 printf '## g1\nstatus: open\n' > "$C/tasks.md"; out="$(gt "$C/tasks.md")"
 assert_eq "$out" "rc=0" "gate-ts: 不是 gates.md 沒輸出"
 assert_eq "$(cat "$C/tasks.md")" "$(printf '## g1\nstatus: open')" "gate-ts: 不是 gates.md 不動"
+# codex 的 apply_patch：沒有 file_path，檔名在 patch 標頭、相對 cwd；一個 patch 也可能順帶改別的檔
+gtp() { jq -n --arg cwd "$R" --arg cmd "$1" '{cwd:$cwd,tool_name:"apply_patch",tool_input:{command:$cmd},hook_event_name:"PostToolUse"}' | CLAUDE_PLUGIN_ROOT="$GP" OPSX_NOW=2026-11-06T14:05:00+08:00 bash "$H/gate-timestamp.sh" 2>/dev/null; echo "rc=$?"; }
+printf '## g1\ntype: decision\nstatus: open\n問題: 哪個？\n' > "$G"; : > "$KL"
+out="$(gtp $'*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: openspec/changes/eval-core/gates.md\n@@\n+x\n*** End Patch')"; assert_eq "$out" "rc=0" "gate-ts: apply_patch 沒有輸出"
+assert_eq "$(cat "$G")" "$(printf '## g1\ntype: decision\nstatus: open\nopened_at: 2026-11-06T14:05:00+08:00\n問題: 哪個？')" "gate-ts: apply_patch 寫 gates.md 也補時間"
+grep -q 'coordinate --kick' "$KL" || fail "gate-ts: apply_patch 寫 gates.md 也要 kick 協調者: $(cat "$KL")"
+printf '## g1\nstatus: open\n' > "$C/tasks.md"; out="$(gtp $'*** Begin Patch\n*** Update File: openspec/changes/eval-core/tasks.md\n@@\n+x\n*** End Patch')"
+assert_eq "$(cat "$C/tasks.md")" "$(printf '## g1\nstatus: open')" "gate-ts: apply_patch 不是 gates.md 不動"
 rm -f "$G"; out="$(gt "$G")"; assert_eq "$out" "rc=0" "gate-ts: 檔案不存在不擋"
 [ ! -e "$G" ] || fail "gate-ts: 不存在的檔不該被建出來"
 printf '## g1\nstatus: open\n' > "$G"
@@ -1190,7 +1274,7 @@ sgc() { : > "$CL"; [ -n "${KEEP_SAID:-}" ] || rm -rf "$OPSX_STATE_DIR/stop-said"
 SAID="$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core"
 said() { sed -n "${1}p" "$SAID"; }
 said_fresh() { python3 -I -c 'import datetime, sys, time; sys.exit(0 if abs(time.time() - datetime.datetime.fromisoformat(sys.argv[1]).timestamp()) < 30 else 1)' "$(said 2)" || fail "停住紀錄的時間要是這次放行的時間：$(said 2)"; }
-printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [ ] 1.2 b\n' > "$C/tasks.md"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 有未勾"; reason "$out" | grep -q '1 個 task 沒勾' || fail "stop: 沒 gates.md 要說幾個 task 沒勾"
 out="$(sgc)"; assert_eq "$(decision "$out")" block "stop: 擋住時不回報協調者"; assert_eq "$(cat "$CL")" "" "stop: 擋住時不回報協調者"
 assert_no_file "$SAID"
@@ -1207,15 +1291,16 @@ printf '## real-herdr\nstatus: open (等 push 授權)\n' > "$C/gates.md"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: status 帶註記不算 open"; reason "$out" | grep -q '1 個 task 沒勾' || fail "stop: 帶註記的 gate 要說幾個 task 沒勾"
 printf '## real-herdr\nstatus:\topen\n' > "$C/gates.md"
 out="$(sg)"; assert_eq "$out" "" "stop: status 冒號後 tab 也算 open"
-printf '## 1. x\n\n- [x] 1.1 a\n- [x] 1.2 b\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/stop-red.test.sh\n- [x] 1.2 b\n  - 測試：無 · fixture\n' > "$C/tasks.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"red","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
 rm -f "$C/gates.md"
-out="$(sg)"; assert_eq "$(decision "$out")" block "stop: tests red"; reason "$out" | grep -q 'opsx status apply' || fail "stop: 要印出 opsx status apply 指令"
+out="$(sg)"; assert_eq "$(decision "$out")" block "stop: tests red"; reason "$out" | grep -q 'tests/stop-red.test.sh missing' || fail "stop: 要寫出沒紀錄的檔"
 # 剩下的紅在等人（例如等使用者跑指令）：open gate 放行 tests red
 printf '## real-herdr\nstatus: open\n' > "$C/gates.md"
 out="$(sg)"; assert_eq "$out" "" "stop: open gate 放行 tests red"
 rm -f "$C/gates.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+green_records "$R" eval-core
 rm -f "$C/report.md"; out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 沒 report"; reason "$out" | grep -q '/opsx-workflow:review' || fail "stop: 要叫跑 review"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 logic_report; sleep 1
@@ -1359,7 +1444,7 @@ assert_eq "$(said 1)" "連續 3 次沒接 apply，已開「卡在接」gate" "st
 assert_grep '^建議: 重做 /opsx-workflow:apply 一次，做不完就把卡在哪寫進 gates.md$' "$C/gates.md"
 assert_grep '^選項: 重做 /opsx-workflow:apply 一次' "$C/gates.md"
 assert_not_grep '先看 pane' "$C/gates.md"
-printf '## 1. x\n\n- [x] 1.1 a\n- [x] 1.2 b\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [x] 1.2 b\n  - 測試：無 · fixture\n' > "$C/tasks.md"
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
 # 卡在 linked worktree：只算卡自己 branch 的 commit，主 checkout 是別的 session 在用
 sgw() { [ -n "${KEEP:-}" ] || rm -rf "$STOP_STATE"; printf '{"cwd":"%s","stop_hook_active":false}' "$WT" | bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
@@ -1533,7 +1618,7 @@ assert_eq "$(cut -d' ' -f1,2 "$STOP_STATE/Acmecorp-AI-eval-core")" "apply 1" "st
 printf '## 1. x\n\n- [ ] 1.1 a\n- [ ] 1.2 b\n- [ ] 1.3 c\n' > "$C/tasks.md"; rm -rf "$STOP_STATE"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
 assert_eq "$(cut -d' ' -f1,2 "$STOP_STATE/Acmecorp-AI-eval-core")" "apply 2" "stop: 進度前 apply 記 2 次"
-printf '## 1. x\n\n- [x] 1.1 a\n- [ ] 1.2 b\n- [ ] 1.3 c\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n- [ ] 1.2 b\n- [ ] 1.3 c\n' > "$C/tasks.md"
 out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: 勾了 task 後仍擋"
 assert_eq "$(cut -d' ' -f1,2 "$STOP_STATE/Acmecorp-AI-eval-core")" "apply 1" "stop: 有進度次數重算"
 # apply 站 HEAD 算進度：同一組未勾 task，中間多一個 commit，次數歸零
@@ -1543,10 +1628,10 @@ git -C "$R" commit -q --allow-empty -m "chore: between apply stops"
 out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: apply 站 commit 後仍擋"
 assert_eq "$(cut -d' ' -f1,2 "$STOP_STATE/Acmecorp-AI-eval-core")" "apply 1" "stop: apply 站 commit 算進度，次數歸零"
 # 現有檢查共用次數：tests red 擋 3 次，第 4 次寫「卡在接 /apply」
-printf '## 1. x\n\n- [x] 1.1 a\n' > "$C/tasks.md"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/stop-red2.test.sh\n' > "$C/tasks.md"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"red","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
 rm -rf "$STOP_STATE"
-out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: tests red 第 1 次"; reason "$out" | grep -q green || fail "stop: tests red 要說 green"
+out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: tests red 第 1 次"; reason "$out" | grep -q '全綠' || fail "stop: tests red 要說全綠"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: tests red 第 3 次"
 out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: tests red 第 4 次放行"
 assert_grep '^## 卡在接 /apply' "$C/gates.md"
@@ -1569,6 +1654,7 @@ rm -f "$C/gates.md"
 
 # pr 站：report.md 在、沒有 ## MR
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+green_records "$R" eval-core
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: report 沒 MR → 擋"; reason "$out" | grep -q '/opsx-workflow:pr' || fail "stop: 要叫 /pr"
 printf '# report\n### 待修（範圍內）\n- a.sh:1 task 沒做 · 回 `/apply eval-core` 做完\n### Consider\n' > "$C/report.md"
@@ -1808,13 +1894,13 @@ printf '{"Cards/eval-core":{"mode":"autopilot","grants":[]},"Cards/other-card":{
 r="$(rt "$KW")"; case "$r" in "opsx："*"· other-card"*) ;; *) fail "card: worktree 與 branch 指向不同卡 → 聽 branch: $r" ;; esac
 # status-router-check：router 在那一行加警告；commit 閘門擋下並寫兩個卡名
 case "$r" in *"分支推出 other-card"*"pane 的卡是 eval-core"*) ;; *) fail "router: 分支與 pane 的卡不同要警告: $r" ;; esac
-printf 'prs: []\n' > "$K/openspec/workplan.yaml"; printf '## 1. x\n\n- [x] 1.1 a\n' > "$K/openspec/changes/other-card/tasks.md"
+printf 'prs: []\n' > "$K/openspec/workplan.yaml"; printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$K/openspec/changes/other-card/tasks.md"
 out="$(run_hook openspec-commit-gate.sh "$(j "$KW" Bash "$(cmdj 'git commit -m "feat: x"')")")"
 assert_eq "$(decision "$out")" deny "commit: 分支卡與 pane 卡不同要擋"
 reason "$out" | grep -q '分支推出 other-card，pane 的卡是 eval-core' || fail "commit: deny 要寫兩個卡名: $(reason "$out")"
 # 子 change 分支在主卡的 worktree 裡不算錯卡；主卡名只是前綴相同、別張卡的子 change 照擋
 mkdir -p "$K/openspec/changes/eval-core2/subs/s1" "$K/openspec/changes/other-card/subs/s1"
-printf '## 1. x\n\n- [ ] 1.1 a\n' | tee "$K/openspec/changes/eval-core/subs/api/tasks.md" "$K/openspec/changes/eval-core2/subs/s1/tasks.md" > "$K/openspec/changes/other-card/subs/s1/tasks.md"
+printf '## 1. x\n\n- [ ] 1.1 a\n  - 測試：無 · fixture\n' | tee "$K/openspec/changes/eval-core/subs/api/tasks.md" "$K/openspec/changes/eval-core2/subs/s1/tasks.md" > "$K/openspec/changes/other-card/subs/s1/tasks.md"
 for row in eval-core--api:allow other-card:deny eval-core2--s1:deny other-card--s1:deny; do
   c="${row%:*}"
   git -C "$KW" checkout -q -B "feat/$c/in-main-card"
@@ -1871,7 +1957,7 @@ assert_file "$VQ/second.after"
 OPSX_CARD=q opsx vitest-queue 'exit 3'; assert_eq "$?" 3 "退出碼照被包的指令"
 
 # --- hook 起 python 的次數跟卡數無關：python 換成計數 shim，1／10／60 張卡（dispatch.json 同數 autopilot 條目）各量一次 ---
-HC="$(mk_repo Hcount)"; mk_change "$HC" hc; printf -- '- [x] 1.1 a\n' > "$HC/openspec/changes/hc/tasks.md"
+HC="$(mk_repo Hcount)"; mk_change "$HC" hc; printf -- '- [x] 1.1 a\n  - 測試：無 · fixture\n' > "$HC/openspec/changes/hc/tasks.md"
 PY_REAL="$(cat "$OPSX_STATE_DIR/python")"; mkdir -p "$FX/countbin"
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexec %s "$@"\n' "$FX/py-count.log" "$PY_REAL" > "$FX/countbin/python3"; chmod +x "$FX/countbin/python3"
 hc_cards() { # <張數>：hc 之外再建 <張數 - 1> 張卡，dispatch.json 每張一筆 autopilot

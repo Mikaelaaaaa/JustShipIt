@@ -1,10 +1,10 @@
 #!/usr/bin/env perl
 # skeleton-ratio.pl <cmd-skeleton.pl> <kind> <dir>: builds an input of about 16KB and one of twice that length,
 # runs the skeleton on each 3 times, and prints "<min n> <min 2n> <ok|slow> <both|missing>".
+# Each run is timed in CPU seconds (user + sys of the finished child), so a busy machine does not change the result.
 # ok means min 2n < 3 * min n + 0.2 seconds; both means both skeletons still hold "git commit".
 use strict;
 use warnings;
-use Time::HiRes qw(time);
 
 my ($sk, $kind, $dir) = @ARGV;
 die "usage: skeleton-ratio.pl <skeleton> <kind> <dir>\n" unless defined $dir;
@@ -33,10 +33,12 @@ sub fastest {
     print $fh build($len);
     close $fh;
     my $best;
+    # shortcut: n 與 2n 沒釘在同一類核心（效能核／節能核），同樣的工作 CPU 秒數可能不同；cmd-skeleton.test.sh 的比例斷言在負載下又誤判 slow 時，改成 n、2n 交錯取樣。
     for (1 .. 3) {
-        my $t0 = time;
+        my (undef, undef, $cu0, $cs0) = times;
         system("perl \"$sk\" < \"$in\" > \"$out\" 2>/dev/null") == 0 or die "skeleton failed on $in\n";
-        my $t = time - $t0;
+        my (undef, undef, $cu1, $cs1) = times;
+        my $t = ($cu1 - $cu0) + ($cs1 - $cs0);
         $best = $t if !defined $best || $t < $best;
     }
     open my $rf, '<', $out or die "cannot read $out: $!\n";

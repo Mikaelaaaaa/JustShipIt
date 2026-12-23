@@ -325,6 +325,8 @@ sub skeleton {
         my ($q, $next) = @_;
         return 0 if $out ne '' && substr($out, -1) !~ /[\s;&|()<>]/;
         $q = $empty_q if $empty_at == length $out;
+        # shell 切字前就拿掉續行，''\⏎ push 的下一個字元是空白；只認反斜線緊接換行，''\\⏎ 的反斜線是被跳脫的字元
+        $next += 2 while substr($s, $next, 2) eq "\\\n";
         if ($next < $n && substr($s, $next, 1) !~ /[\s;&|()<>]/) { ($empty_q, $empty_at) = ($q, length $out); return 1 }
         $out .= $q x 2;
         return 1;
