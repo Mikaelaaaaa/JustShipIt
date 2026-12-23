@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop：協調者 session 還有開著、歸協調者的 gate（gaterule.decide 判給協調者判斷，或卡已派出的代跑題）時擋停，
+# Stop：協調者 session 還有開著的代跑題（gaterule.decide 判給協調者代跑、卡已派出）時擋停；判斷題由一次性 claude 答，不擋。
 # 逐行列出 <repo>/<slug> <gate id>。協調者是 session_id 等於 $OPSX_STATE_DIR/coordinator.json 記的那個；別的 session 比完就放行。
 # 同一組 gate 連續擋 3 次後放行並寫停住紀錄；讀不到判斷要的資料時原因寫 stderr、以 1 結束（Claude Code 只顯示 stderr，照樣放行）。
 # specs/coordinator-stop-gate/spec.md。
@@ -48,5 +48,5 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
 fi
 mkdir -p "$(dirname "$state")"
 printf '%s %s\n' "$((n + 1))" "$fp" | opsx_replace "$state"
-stop_block "opsx：協調者還有歸你的 gate 開著，判完、代跑完或轉成 by: user 再停：
+stop_block "opsx：協調者還有歸你的 gate 開著，代跑完，或拿掉 by: coordinator 再停：
 $owed"

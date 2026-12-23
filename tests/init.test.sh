@@ -466,7 +466,7 @@ assert_eq "$(cj "$CS" sandbox.network.allowUnixSockets)" MISSING "herdr socket �
 CO="$OPSX_STATE_DIR/coordinator-settings.json"
 assert_file "$CO"
 assert_eq "$(cj "$CO" sandbox.network.allowUnixSockets)" "[\"$HOME/.config/herdr/herdr.sock\"]" "主控 session 的設定要開 herdr socket"
-assert_eq "$(cj "$CO" hooks.UserPromptSubmit)" "[{\"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$OPSX_ROOT/hooks/lead-skill-reload.sh\\\"\"}]}]" "主控 session 的設定要掛 lead skill reload hook"
+assert_eq "$(cj "$CO" hooks.UserPromptSubmit)" "[{\"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$OPSX_ROOT/hooks/lead-skill-reload.sh\\\"\"}, {\"type\": \"command\", \"command\": \"\\\"$OPSX_ROOT/hooks/opsx-coordinator-receipt.sh\\\"\"}]}]" "主控 session 的設定要掛 lead skill reload hook 與頻道回執 hook"
 assert_not_grep 'lead-skill-reload.sh' "$CS"
 assert_eq "$(cj "$CO" sandbox.excludedCommands)" '["opsx dispatch *"]' "主控 session 的 opsx dispatch 要在沙盒外跑（git worktree add 寫 .git/worktrees）"
 assert_eq "$(cj "$CS" sandbox.excludedCommands | grep -c '"opsx dispatch \*"\|"opsx \*"')" 0 "opsx dispatch * 與整個 opsx * 不進使用者層排除清單"
@@ -710,6 +710,57 @@ assert_grep "^bootout gui/$(id -u)/com.opsx.sync\$" "$OPSX_FAKE_LOG"; assert_gre
 outn="$(OPSX_LAUNCHCTL="$FX/no-such-launchctl" opsx init --global 2>&1)"; assert_eq "$?" 0 "no launchctl rc: $outn"
 case "$outn" in *略過*) ;; *) fail "沒有 launchctl 要說略過：$outn" ;; esac
 
+# path_without <指令名> <替身目錄>：印 PATH，含那支指令的目錄換成替身目錄（symlink 原目錄裡除了它的每個檔），同目錄的其他指令照樣找得到
+path_without() {
+  python3 -I - "$PATH" "$2" "$1" <<'PY'
+import os, sys
+path, base, name = sys.argv[1], sys.argv[2], sys.argv[3]
+dirs = []
+for i, d in enumerate(path.split(":")):
+    if not os.access(os.path.join(d, name), os.X_OK):
+        dirs.append(d)
+        continue
+    stand_in = os.path.join(base, str(i))
+    os.makedirs(stand_in)
+    for f in os.listdir(d):
+        if f != name:
+            os.symlink(os.path.join(d, f), os.path.join(stand_in, f))
+    dirs.append(stand_in)
+print(":".join(dirs))
+PY
+}
+# --- coordinate 的 launchd PATH 帶上 init 當下 node 與 claude 的目錄（coordinate 代跑 pnpm 要 node；coordinate-runs-mechanical-gates）---
+mkdir -p "$FX/fake/nvm/bin" "$FX/fake/local/bin"
+printf '#!/usr/bin/env bash\n' > "$FX/fake/nvm/bin/node"; printf '#!/usr/bin/env bash\n' > "$FX/fake/local/bin/claude"
+chmod +x "$FX/fake/nvm/bin/node" "$FX/fake/local/bin/claude"
+outp="$(PATH="$FX/fake/nvm/bin:$FX/fake/local/bin:$PATH" opsx init --global 2>&1)"; assert_eq "$?" 0 "帶 node、claude 的 init --global rc：$outp"
+CP="$(PL="$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist" pl EnvironmentVariables.PATH)"
+for d in "$FX/fake/nvm/bin" "$FX/fake/local/bin"; do
+  case ":$CP:" in *":$d:"*) ;; *) fail "coordinate plist 的 PATH 少了 ${d}：$CP" ;; esac
+done
+# --- 找不到 claude 要說，plist 照樣寫出 ---
+NOCLAUDE="$(path_without claude "$FX/noclaude")"
+PATH="$NOCLAUDE" command -v claude >/dev/null && fail "替身 PATH 不該找得到 claude：$NOCLAUDE"
+rm -f "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist"
+outp="$(PATH="$NOCLAUDE" opsx init --global 2>&1)"; assert_eq "$?" 0 "沒有 claude 時 init --global rc：$outp"
+printf '%s\n' "$outp" | grep 'claude' | grep -q '找不到' || fail "要有一行說找不到 claude：$outp"
+assert_file "$OPSX_LAUNCH_AGENTS_DIR/com.opsx.coordinate.plist"
+# --- init --check 逐項列出 coordinate plist 的 PATH 缺的 node、claude 目錄（design D10 Risks）---
+WITHTOOLS="$FX/fake/nvm/bin:$FX/fake/local/bin:$PATH"
+outk="$(PATH="$WITHTOOLS" opsx init --check 2>&1)"; rc=$?
+case "$outk" in *"launchd PATH 少了 $FX/fake/local/bin"*) ;; *) fail "--check 要說 plist 的 PATH 少了 claude 的目錄：$outk" ;; esac
+case "$outk" in *"launchd PATH 少了 $FX/fake/nvm/bin"*) ;; *) fail "--check 要說 plist 的 PATH 少了 node 的目錄：$outk" ;; esac
+[ "$rc" != 0 ] || fail "plist 的 PATH 缺目錄時 --check 要非 0：$outk"
+PATH="$WITHTOOLS" opsx init --global >/dev/null 2>&1 || fail "重寫 plist 的 init --global"
+outk="$(PATH="$WITHTOOLS" opsx init --check 2>&1)"
+case "$outk" in *"launchd PATH 少了"*) fail "plist 重寫後 --check 不該再報缺：$outk" ;; esac
+# PATH 上找不到 claude 也要報、回非 0：之後一次性才失敗就太晚了（design D24，反例）
+NOCLAUDE="$(PATH="$WITHTOOLS" path_without claude "$FX/noclaude-check")"
+PATH="$NOCLAUDE" command -v claude >/dev/null && fail "替身 PATH 不該找得到 claude：$NOCLAUDE"
+outk="$(PATH="$NOCLAUDE" opsx init --check 2>&1)"; rc=$?
+case "$outk" in *"PATH 上找不到 claude"*) ;; *) fail "--check 要說 PATH 上找不到 claude：$outk" ;; esac
+case "$outk" in *"找不到 node"*) fail "node 在 PATH 上不該報：$outk" ;; esac
+[ "$rc" != 0 ] || fail "找不到 claude 時 --check 要非 0：$outk"
 # --- 沒設 CLAUDE_CONFIG_DIR：coordinate 的 plist 不寫這個 key（claude 讀預設的 ~/.claude.json）---
 # 只跑寫 launchd job 那一段：整個 init --global 沒有 CLAUDE_CONFIG_DIR 會去寫真的 ~/.claude
 ( source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load; source "$OPSX_ROOT/bin/lib/init.sh"
@@ -864,24 +915,8 @@ cat "$FX"/orca-*.log > "$FX/orca-all.log"
 assert_grep "^repo add" "$FX/orca-all.log"
 assert_not_grep "--external-worktree-visibility" "$FX/orca-all.log"
 assert_not_grep "^repo set" "$FX/orca-all.log"
-# PATH 上沒有 orca：印略過、rc 0。含 orca 的目錄換成替身目錄（symlink 原目錄裡除了 orca 的每個檔），同目錄的 git、openspec 等照樣找得到
-NOORCA="$(python3 -I - "$PATH" "$FX/noorca" <<'PY'
-import os, sys
-path, base = sys.argv[1], sys.argv[2]
-dirs = []
-for i, d in enumerate(path.split(":")):
-    if not os.access(os.path.join(d, "orca"), os.X_OK):
-        dirs.append(d)
-        continue
-    stand_in = os.path.join(base, str(i))
-    os.makedirs(stand_in)
-    for name in os.listdir(d):
-        if name != "orca":
-            os.symlink(os.path.join(d, name), os.path.join(stand_in, name))
-    dirs.append(stand_in)
-print(":".join(dirs))
-PY
-)"
+# PATH 上沒有 orca：印略過、rc 0。含 orca 的目錄換成替身目錄，同目錄的 git、openspec 等照樣找得到
+NOORCA="$(path_without orca "$FX/noorca")"
 command -v git >/dev/null || fail "測試前提：PATH 上要有 git"
 PATH="$NOORCA" command -v orca >/dev/null && fail "替身 PATH 不該找得到 orca：$NOORCA"
 PATH="$NOORCA" command -v git >/dev/null || fail "替身 PATH 要保留 git：$NOORCA"

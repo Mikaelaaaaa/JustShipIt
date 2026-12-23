@@ -255,6 +255,7 @@ init_check() {
     say "init --check: ${lock} 是 pyenv rehash 的鎖檔，已存在超過 5 分鐘，多半是 rehash 被中斷後殘留；它會讓每個新 shell 卡在等鎖（dispatch 的新 pane 起不來）。確認沒有 rehash 在跑再刪掉它"
     rc=1
   fi
+  check_launch_path || rc=1
   [ -z "$top" ] || warn_untrusted "$top"
   local dst="$top/openspec/schemas/opsx" overlay="$OPSX_ROOT/schemas/opsx" spec_rc=0 block
   if [ -n "$top" ] && [ -d "$dst" ]; then
@@ -272,6 +273,26 @@ init_check() {
   [ "$rc" = 0 ] && [ "$spec_rc" = 0 ]
 }
 
+# coordinate 的 plist 裝過時，比對它的 PATH 與現在 node、claude 所在目錄，缺的逐項印出、回非 0。
+# PATH 上找不到 node 或 claude 也報、回非 0：coordinate 代跑與一次性要它們（D24）。
+# 沒裝過（不是 macOS、還沒跑 --global）不報，那是 --global 的事
+check_launch_path() {
+  local plist="${OPSX_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/com.opsx.coordinate.plist" lpath tool d ok=0
+  [ -f "$plist" ] || return 0
+  lpath="$("$OPSX_PY" -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")).get("EnvironmentVariables",{}).get("PATH",""))' "$plist")" || {
+    say "init --check: ${plist} 讀不了，跑 opsx init --global 重寫"; return 1; }
+  for tool in node claude; do
+    d="$(command -v "$tool")" || {
+      say "init --check: PATH 上找不到 ${tool}，coordinate 代跑測試或叫一次性 claude 會失敗；裝好後跑 opsx init --global 更新"; ok=1; continue; }
+    d="$(dirname "$d")"
+    case ":$lpath:" in
+      *":$d:"*) ;;
+      *) say "init --check: coordinate 的 launchd PATH 少了 ${d}（${tool} 所在目錄），coordinate 代跑測試或叫一次性 claude 會找不到它；跑 opsx init --global 更新"; ok=1 ;;
+    esac
+  done
+  return "$ok"
+}
+
 # 兩支 launchd job：每天 09:00 跑 opsx sync（board-inbox），每 5 分鐘跑一輪 opsx coordinate（opsx-coordinate）。
 # launchd 的 PATH 只有 /usr/bin:/bin，找不到 glab / gh、pyenv 的 python3（要 3.11 的 tomllib）、nvm 的 openspec，所以把這些目錄寫進 plist。
 # coordinate 另帶 HERDR_ENV=1：collect 已不看它，留著只因無害（status.sh 的 pane metadata 鏡像才認它）。
@@ -279,9 +300,14 @@ init_check() {
 install_launch_jobs() { # <state> <bindir>
   local state="$1" bindir="$2" lc="${OPSX_LAUNCHCTL:-launchctl}"
   if ! command -v "$lc" >/dev/null 2>&1; then say "init --global: 沒有 launchctl（不是 macOS），每日同步與 coordinate 略過，要跑就手動 opsx sync / opsx coordinate"; return; fi
-  local path d
+  local path d tool tooldirs=()
   path="$bindir:/opt/homebrew/bin"
-  for d in "$(dirname "$(cat "$state/python")")" "$(dirname "$(command -v openspec 2>/dev/null || echo /usr/bin/x)")" /usr/local/bin /usr/bin /bin; do
+  # coordinate 代跑白名單指令要 nvm 的 node 與 pnpm（跟 node 同目錄）；claude 也記進來
+  for tool in node claude; do
+    if d="$(command -v "$tool")"; then tooldirs+=("$(dirname "$d")")
+    else say "init --global: PATH 上找不到 ${tool}，coordinate 的 launchd PATH 沒帶它的目錄；裝好後重跑 opsx init --global"; fi
+  done
+  for d in "$(dirname "$(cat "$state/python")")" "$(dirname "$(command -v openspec 2>/dev/null || echo /usr/bin/x)")" ${tooldirs[@]+"${tooldirs[@]}"} /usr/local/bin /usr/bin /bin; do
     case ":$path:" in *":$d:"*) ;; *) path="$path:$d" ;; esac
   done
   install_launch_job "$lc" "$state" "$bindir" "$path" com.opsx.sync sync 每日同步 "每天 09:00" \

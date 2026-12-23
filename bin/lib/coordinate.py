@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -27,6 +28,9 @@ import drivepid  # noqa: E402
 import gaterule  # noqa: E402
 import jsonfile  # noqa: E402
 import late  # noqa: E402
+import mechrun  # noqa: E402
+import mechshape  # noqa: E402
+import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
 import reap  # noqa: E402
@@ -35,6 +39,7 @@ import runtime  # noqa: E402
 import safefile  # noqa: E402
 import scenariocheck  # noqa: E402
 import submit  # noqa: E402
+import todo  # noqa: E402
 import workplanwrite  # noqa: E402
 
 # 討論卡：派工指示有一條含這句。開卡端寫的是「做到 propose 完成就停（留在待指派），不要 apply」，檔裡只放前半句，括號裡改了也認得
@@ -203,6 +208,8 @@ class Round:
         self.drives_started = 0
         self.worktrees = {}
         self.coordinator_up = None
+        # 長駐協調者這輪的 herdr agent_status；不在是 None，讀不懂是 "unknown"（remember_coordinator 填）
+        self.coordinator_status = None
         # 這輪畫面停在 Automatic continue stopped 的卡，一個 pane 一張（usage_limit_seen 讀畫面時收集）
         self.auto_stopped = []
         # 這輪讀過畫面的 pane 與它的分類（classify_screen）；working、unknown 的不讀，不在這裡
@@ -211,6 +218,16 @@ class Round:
         self.agents_running = set()
         # 用量上限這輪剛恢復時，暫停期間顯示過上限的 pane
         self.limit_over = set()
+        # 這輪每次送協調者 channel 的 (結果, 原因)（coordq.channel）：watch_reachability 由它判斷送不送得到
+        self.channel_results = []
+        # 這輪頻道收下的事件的回執碼；下一輪起在回執檔找它們
+        self.channel_tokens = []
+        # 這輪頻道收下的回執碼對應的 _notified 鍵：斷線期間收下、沒回執的，恢復時清掉讓它重送（D26）
+        self.channel_keys = {}
+        # 這輪 run_mechanical 自己會跑的 (卡, gate)：重開協調者也不處理，不算進斷線件數（D25）
+        self.mech_handled = set()
+        self.coordinator_session = None
+        self.coordinator_pane = None
 
     def log(self, msg):
         line = "%s %s" % (self.now.strftime("%Y-%m-%d %H:%M:%S"), msg)
@@ -723,15 +740,14 @@ class Round:
             self.log("ok   workplan 的 change %s 標 done、PR %s 標 merged" % (slug, pr["name"]))
         return True
 
-    def notify(self, c, kind, ident, event, body, scope=None, lost=None, taken=None, extra=""):
+    def notify(self, c, kind, ident, event, body, scope=None, desktop=True):
         """這裡處理不了、要人去處理的事。每輪從狀態重算，送過的鍵記在 _notified，所以事件觸發那輪漏掉的由定時那輪補，也不會重送。
         scope 是去重鍵的前綴，預設是這張卡；feature session 的事屬於整個 session，傳 <repo>/@<feature>。
         先經協調者的 channel 推進它的 session（coordq.channel），不碰輸入框；channel 收不到才發桌面通知。
         只送到桌面的鍵值帶 DESKTOP_ONLY 前綴：協調者之後在的那輪補送，channel 收下才換成時間；桌面通知一個鍵只發一次。
-        herdr 的通知沒有點擊動作，內文要寫去哪裡處理。lost 是退到桌面時改用的標題，沒給就在原標題後加協調者不在的說明。
-        taken 是補送給協調者後另發的桌面通知標題，告訴先收到桌面通知的人這件事協調者接手了；沒給就不發。
-        extra 只接在送給協調者的那一行後面，桌面通知不帶。"""
-        self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body, lost, taken, extra)
+        desktop 為假的事件 channel 收不到時不發桌面、不記，每輪再試 channel。
+        herdr 的通知沒有點擊動作，內文要寫去哪裡處理；退到桌面時標題後加協調者不在的說明。"""
+        self.send_notification("%s/%s/%s" % (scope or card_key(c), kind, ident), "[%s] %s" % (card_key(c), event), body, desktop)
 
     def ensure_pane_watch(self):
         """pane 監看不在跑就在背景起一個（specs/opsx-pane-watch）。判斷靠 pane-watch.lock 拿不拿得到，不看 pid。
@@ -750,18 +766,22 @@ class Round:
 
     def remember_coordinator(self):
         """每輪開頭查一次協調者：在就把它的 Claude session id 記進 coordinator.json（SessionStart hook 憑它把名字掛回換過的 pane），
-        同時填好這輪的 coordinator_up，之後不再多查。dry 不寫檔。"""
+        同時填好這輪的 coordinator_up 與 coordinator_status，之後不再多查。dry 不寫檔。"""
         rc, out, _ = self.run(runtime.get(agent=COORDINATOR))
         self.coordinator_up = rc == 0
-        if rc != 0 or self.dry:
+        if rc != 0:
             return
         try:
             agent = json.loads(out)["result"]["agent"]
+            self.coordinator_status = agent["agent_status"]
+            self.coordinator_pane = agent.get("pane_id")
         except (json.JSONDecodeError, KeyError, TypeError):
+            self.coordinator_status = "unknown"
             self.log("?? 協調者 %s 的 herdr agent get 讀不懂，這輪沒記 session id：%s" % (COORDINATOR, out.replace("\n", " ")[:200]))
             return
         sid = coordq.session_of(agent)
-        if not sid:
+        self.coordinator_session = sid
+        if self.dry or not sid:
             return
         # 身分檔寫不進去只少了自動掛名，不能讓整輪 coordinate 停下
         try:
@@ -780,40 +800,39 @@ class Round:
             self.coordinator_up = rc == 0
         return self.coordinator_up
 
-    def send_notification(self, key, title, body, lost=None, taken=None, extra=""):
+    def send_notification(self, key, title, body, desktop=True):
         sent = self.memo["_notified"].get(key)
         if sent is not None and not sent.startswith(DESKTOP_ONLY):
             return
         if sent is not None and not self.coordinator_reachable():
             return
-        stamp = self.deliver(key, title, body, desktop=sent is None, lost=lost, extra=extra)
+        stamp = self.deliver(key, title, body, desktop=desktop and sent is None)
         if stamp is None:
             return
-        if sent is not None and taken:
-            # 接手通知發不出去只少一則提醒，協調者已經收下，不重送
-            rc, out, err = self.act(runtime.notify(taken, body))
-            if rc != 0:
-                self.log("?? %s 接手通知發不出去：%s" % (key, (err or out).replace("\n", " ")[:200]))
         self.memo["_notified"][key] = stamp
         # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
         self.save()
 
-    def deliver(self, key, title, body, desktop=True, lost=None, extra=""):
+    def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
-        送到 channel 回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。extra 只接在 channel 那一行。"""
-        line = "%s：%s%s" % (title, body, extra)
+        送到 channel 回時間，只發到桌面的帶 DESKTOP_ONLY 前綴；沒送出、dry 回 None。"""
+        token = coordq.new_token()
+        line = coordq.with_receipt("%s：%s" % (title, body), token)
         if self.dry:
-            self.log("DRY channel %s %s" % (COORDINATOR, coordq.one_line(line)))
+            self.log("DRY channel %s %s" % (COORDINATOR, line))
             return None
         result, why = coordq.channel(self.state, line)
+        self.channel_results.append((result, why))
         stamp = self.now.isoformat(timespec="seconds")
         if result == "sent":
-            self.log("ok   channel %s 收下 %s" % (COORDINATOR, key))
+            self.channel_tokens.append(token)
+            self.channel_keys[token] = key
+            self.log("ok   channel %s 收下 %s（回執 %s）" % (COORDINATOR, key, token))
         if result == "unavailable":
             if not desktop:
                 return None
             self.log("?? 協調者 %s 對不到活著的 pane，%s 改發桌面錯誤：%s" % (COORDINATOR, key, why.replace("\n", " ")[:200]))
-            rc, out, err = self.act(runtime.notify(lost or coordq.lost_title(title), body, sound="request"))
+            rc, out, err = self.act(runtime.notify(coordq.lost_title(title), body, sound="request"))
             why = "" if rc == 0 else (err or out)
             result = "sent" if rc == 0 else "error"
             stamp = DESKTOP_ONLY + stamp
@@ -843,6 +862,238 @@ class Round:
             self.log("?? 等你回的題變化通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
             return
         self.memo["_todo"] = now
+
+    def log_coordinator_todo(self, data):
+        """協調者待辦每輪從本輪的看板資料重算（todo.items），一件記一行；不另跑 collect。回這輪的待辦。"""
+        items = todo.items(data)
+        for label, gate, kind, _ in items:
+            self.log("todo %s %s %s" % (label, gate, kind))
+        return items
+
+    def watch_reachability(self, items):
+        """協調者送不送得到由這輪的 channel 結果更新（unreachable_since），開始時間記在 memo 的 _unreachable 給 collect 讀；
+        送得到時沒有這個鍵。這輪沒有事件經頻道送時，有代跑待辦、已記斷線或協調者 session 開著就探測一次（coordq.probe）：
+        換帳號 /login 斷線時沒有待辦也要說；判斷題交一次性，重開協調者也不處理，不為它探測、不算進件數（D18）。
+        斷線與恢復各發一則桌面通知（D7），頻道斷了不能經頻道送；通知送不出去就不換狀態，下一輪再送。"""
+        if self.dry:
+            return
+        runs = [i for i in items if i[2] == "run" and (i[0], i[1]) not in self.mech_handled]
+        if not self.channel_results and (runs or "_unreachable" in self.memo or self.coordinator_up):
+            self.channel_results.append(coordq.probe(self.state))
+        self.check_receipts()
+        before = self.memo.get("_unreachable")
+        after = unreachable_since(before, [r for r, _ in self.channel_results], self.now.isoformat(timespec="seconds"))
+        # 斷線時 session 在不在每輪更新，看板 banner 跟桌面通知一樣分兩種說法（D39）
+        if after is None:
+            self.memo.pop("_unreachable_up", None)
+        else:
+            self.memo["_unreachable_up"] = bool(self.coordinator_up)
+        changed = (before is None) != (after is None)
+        if not changed and not self.memo.get("_reach_unsent"):
+            return
+        # 看板讀的狀態先改，桌面通知發不出去也不影響看板（D30）
+        if after is None:
+            self.memo.pop("_unreachable", None)
+            if changed:
+                # 這個 session 寫得出回執；之後再斷線（例如換帳號）可以再送一次測試事件
+                self.memo.pop("_receipt_ping", None)
+        else:
+            self.memo["_unreachable"] = after
+        if after is None:
+            title, body = "協調者已恢復", "頻道又收得下事件，看板的斷線 banner 會消失"
+        else:
+            # 補送那輪頻道可能只是沒回執，沒有 unavailable 的結果
+            why = next((w for r, w in self.channel_results if r == "unavailable"), "還收不到回執")
+            title = "協調者斷線，有 %d 件在等" % len(runs) if runs else "協調者斷線"
+            # 協調者還在跑時 opsx lead 不開第二個，要先關掉它的 pane
+            fix = ("它的 session 還開著，頻道斷了（用 /login 換帳號會這樣）。關掉它的 pane，再跑：opsx lead" if self.coordinator_up
+                   else "協調者 session 不在，跑：opsx lead")
+            body = "%s（%s）" % (fix, why)
+        rc, out, err = self.act(runtime.notify(title, body, sound="request"))
+        if rc != 0:
+            self.memo["_reach_unsent"] = True
+            self.log("?? %s 的通知送不出去，下一輪再送：%s" % (title, (err or out).replace("\n", " ")[:200]))
+            return
+        self.memo.pop("_reach_unsent", None)
+
+    def check_receipts(self):
+        """頻道收下不算送達，要協調者 session 的 hook 寫了回執才算（D12）。memo 的 _awaiting 記前幾輪收下的回執碼與送出時間；
+        回執檔有其中一個，頻道就送得進 session，它和更早送的都不再等。還在等的回執碼，協調者閒著就是送不到；
+        協調者在忙或開著選單等使用者時事件可能還排著，判不出（D17）。已記斷線時收下與探測都不算恢復，只認回執。
+        送不到、頻道又活著、這輪沒有別的事件收下時送一則測試事件，同一個協調者 session 只送一次：回執 hook 在 session 啟動時才掛上，
+        同一個 session 每輪叫醒也不會有回執；重開的 session 收到會寫回執，下一輪就恢復。最後把這輪收下的回執碼記進 _awaiting。"""
+        now = self.now.isoformat(timespec="seconds")
+        awaiting = self.memo.get("_awaiting", {})
+        keys = self.memo.get("_awaiting_keys", {})
+        got = coordq.receipts(self.state)
+        heard = [at for token, at in awaiting.items() if token in got]
+        if heard:
+            # 比收到回執的那則更早送出、自己沒回執的事件沒進過 session，清掉 _notified 鍵讓它下一輪重送；
+            # 恢復時（D26）與沒記斷線時（D38）都一樣，送達以回執為準
+            lost = [keys.get(t) for t, at in awaiting.items() if t not in got and at <= max(heard)]
+            for key in [k for k in lost if k and not self.memo["_notified"].get(k, DESKTOP_ONLY).startswith(DESKTOP_ONLY)]:
+                del self.memo["_notified"][key]
+                self.log("-- %s 頻道收下但沒回執，重送" % key)
+            awaiting = {token: at for token, at in awaiting.items() if at > max(heard)}
+        transport_ok = all(r != "unavailable" for r, _ in self.channel_results)
+        down = "_unreachable" in self.memo
+        # 讀不懂（unknown）就是不知道它在不在處理，跟 working 一樣不判；判錯的代價是使用者關掉還在工作的 session（D43）
+        if awaiting and self.coordinator_status in ("working", "blocked", "unknown"):
+            self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
+        elif awaiting:
+            self.channel_results.append(("unavailable", "前幾輪頻道收下的 %d 則事件 session 都沒有回執，最早送出的是 %s"
+                                         % (len(awaiting), min(awaiting.values()))))
+            down = True
+        if "_unreachable" in self.memo:
+            self.channel_results = [r for r in self.channel_results if r[0] != "sent"]
+            if heard:
+                self.channel_results.append(("sent", "回執檔有前幾輪送出的事件"))
+        # 同一個協調者 session 只叫醒一次（D18）；--resume 重開 session id 不變、讀不到 id 都是「不明」，所以連 pane 一起比，重開就再送（D44）
+        sid = "%s@%s" % (self.coordinator_session or "不明", self.coordinator_pane or "不明")
+        if (down and not heard and transport_ok and not self.channel_tokens and self.coordinator_up
+                and self.memo.get("_receipt_ping") != sid):
+            token = coordq.new_token()
+            result, why = coordq.channel(self.state, coordq.with_receipt("[opsx] 頻道回執測試，不用處理", token))
+            if result == "sent":
+                self.channel_tokens.append(token)
+                self.memo["_receipt_ping"] = sid
+            else:
+                self.log("?? 頻道回執測試沒送出：%s" % why.replace("\n", " ")[:200])
+        awaiting = dict(awaiting, **{token: now for token in self.channel_tokens})
+        keys = {t: k for t, k in dict(keys, **self.channel_keys).items() if t in awaiting}
+        if awaiting:
+            self.memo["_awaiting"] = awaiting
+        else:
+            self.memo.pop("_awaiting", None)
+        if keys:
+            self.memo["_awaiting_keys"] = keys
+        else:
+            self.memo.pop("_awaiting_keys", None)
+
+    def watch_line(self, cards, items):
+        """進行中 0 張且協調者待辦不是空的就是整條線停了（D6），通知使用者並附第一件待辦。
+        通知過的那組待辦（排序後的卡與 gate id）記在 memo 的 _line_stopped，同一組不再通知；線沒停記成空的。
+        coordinate 自己代跑的題（mech_handled）不算，跟 opsx todo 與斷線件數同一份（D34）。"""
+        items = [i for i in items if (i[0], i[1]) not in self.mech_handled]
+        stopped = [] if any(c["section"] == "進行中" for c in cards) else sorted([i[0], i[1]] for i in items)
+        # 沒有 _line_stopped 是還沒通知過，跟記成空的一樣
+        if stopped == self.memo.get("_line_stopped", []):
+            return
+        if stopped:
+            label, gate, _, where = items[0]
+            rc, out, err = self.act(runtime.notify("整條線停了，原因：%s 停在 gate %s" % (label, gate), where, sound="request"))
+            if rc != 0:
+                self.log("?? 整條線停了的通知送不出去，下一輪再送：%s" % (err or out).replace("\n", " ")[:200])
+                return
+        self.memo["_line_stopped"] = stopped
+
+    def run_mechanical(self, items, repo_paths):
+        """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
+        跑完由子程序作答。這輪不等；同一個 gate 已有子程序在跑就不再起。不代跑的題由 gate_human 照一般代跑題交協調者。"""
+        for label, gate, kind, rec in items:
+            if kind != "run":
+                continue
+            repo, slug = label.split("/")[:2]
+            key, sub = "%s/%s" % (repo, slug), label[len(repo) + len(slug) + 2:]
+            entry = self.dispatch_file.get(key)
+            if not entry or entry.get("mode") == "stopped":
+                continue
+            wt = entry.get("worktree")
+            argv = mechrun.runnable(rec, wt, self.state, label, gate)
+            if argv is None:
+                if mechshape.command(rec) is not None:
+                    if mechshape.sandbox() is None:
+                        why = "找不到 sandbox-exec"
+                    elif mechshape.runnable(rec, wt) is None:
+                        why = "卡沒有 worktree 可跑（dispatch.json 記 %s）" % wt
+                    else:
+                        why = "上次跑完答不進去"
+                    self.log("?? %s gate %s 是白名單指令但%s，不代跑，交協調者：%s" % (label, gate, why, rec))
+                continue
+            self.mech_handled.add((label, gate))
+            cmd = shlex.join(argv)
+            if self.dry:
+                self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
+            elif mechrun.start(self.state, repo_paths[repo], slug, sub, gate, wt, label, cmd):
+                self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
+            else:
+                self.log("-- 代跑 %s %s 還在跑，不重起" % (label, gate))
+
+    def wake_one_shot(self, items, data):
+        """judge 待辦交一次性 claude -p（oneshot）：長駐協調者在 working 時不起，免得兩邊答同一題；已有一次性在跑也不起。
+        一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout；別的 repo 等它結束後的那輪。
+        一題組不出 prompt 時跳過那題、加 by: user 並通知，其他題照常交（D23）。"""
+        judge = [i for i in items if i[2] == "judge"]
+        if not judge:
+            return
+        # 讀不懂（unknown）當協調者不在照常起：只有 working 會跟一次性搶同一題，萬一真的在答，opsx answer 會重讀 status 擋雙答（D22）
+        if self.coordinator_status == "working":
+            self.log("-- 判斷待辦 %d 件，長駐協調者是 %s，這輪不起一次性" % (len(judge), self.coordinator_status))
+            return
+        repo = judge[0][0].split("/")[0]
+        mine = [i for i in judge if i[0].split("/")[0] == repo]
+        gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
+        if not self.dry and oneshot.busy(self.state):
+            self.log("-- 一次性還在跑，不重起：%s" % gates)
+            return
+        top = data["repo_paths"][repo]
+        shells = {label: d for c in data["cards"] for label, d in todo.shells(c)}
+        card_dirs = {card_key(c): c["path"] for c in data["cards"]}
+        rows = []
+        for i in mine:
+            card_dir = card_dirs["/".join(i[0].split("/")[:2])]
+            rows.append((i, shells[i[0]], card_dir, self.ruling_note(i[0], i[1], shells[i[0]], card_dir)))
+        skipped = []
+        try:
+            text = oneshot.prompt(top, rows, skipped)
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            # 原則檔是每題共用的，讀不到就沒有一題判得了：照 D23 一題一題轉給使用者，卡才不會靜靜停住（D33）
+            self.log("?? %s 組不出一次性的 prompt（原則檔讀不到），這輪不起一次性：%s" % (gates, e))
+            for i, gate_dir, _, _ in rows:
+                self.hand_unbuildable(i[0], i[1], gate_dir, "原則檔讀不到：%s" % e)
+            return
+        for (i, gate_dir, _, _), e in skipped:
+            self.hand_unbuildable(i[0], i[1], gate_dir, e)
+        mine = [r[0] for r in rows if r not in [s[0] for s in skipped]]
+        if not mine:
+            return
+        gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
+        if self.dry:
+            self.log("DRY 起一次性判斷 %s" % gates)
+        elif oneshot.start(self.state, top, text, [(i[0], shells[i[0]], i[1]) for i in mine]):
+            self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
+        else:
+            self.log("-- 一次性還在跑，不重起：%s" % gates)
+
+    def hand_unbuildable(self, label, gate_id, gate_dir, err):
+        """組不出 prompt 的題轉給使用者：加 by: user、通知一次（D23）。gate 段落本身找不到時加不了 by: user，照樣通知。dry 只記。"""
+        self.log("?? %s %s 組不出一次性的 prompt，加 by: user 轉給你：%s" % (label, gate_id, err))
+        if self.dry:
+            return
+        try:
+            oneshot.mark_user(gate_dir, gate_id)
+        except (OSError, UnicodeDecodeError, StopIteration) as e:
+            self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, str(e) or "gates.md 沒有這題"))
+        # 轉給使用者的題直接發桌面，不先送協調者頻道，跟 oneshot.run 轉人一致（D27）；鍵只記一次，段落找不到時每輪都會來。
+        # 標題與鍵用含子 change 的標籤，子 change 同名的 gate 才不共用一則通知（D36）
+        key = "%s/unbuildable/%s" % (label, gate_id)
+        if key in self.memo["_notified"]:
+            return
+        rc, out, err2 = self.act(runtime.notify("[%s] gate %s 組不出一次性的 prompt，轉給你" % (label, gate_id),
+                                                "%s；看板上答這題" % one_line(str(err))[:200], sound="request"))
+        if rc != 0:
+            self.log("?? %s gate %s 轉給你的通知送不出去：%s" % (label, gate_id, (err2 or out).replace("\n", " ")[:200]))
+            return
+        self.memo["_notified"][key] = self.now.isoformat(timespec="seconds")
+        self.save()
+
+    def ruling_note(self, label, gate_id, gate_dir, card_dir):
+        """讀不了裁示照樣交這題，註明讀不到、記 ??：附帶資訊不能擋住判斷題。"""
+        try:
+            return oneshot.ruling_note(gate_dir, card_dir, gate_id)
+        except (OSError, UnicodeDecodeError) as e:
+            self.log("?? %s gate %s 的使用者裁示讀不到：%s" % (label, gate_id, e))
+            return "讀不到（%s）" % e
 
     def forget_waiting(self, c, live):
         """卡沒在等人了：清掉它 gate 與 blocked 的通知紀錄，同一個 pane 之後再卡、或 gate id 被重用時才會再通知。
@@ -984,30 +1235,9 @@ class Round:
         self.log("?? %s 交接的子卡 %s 找不到，開 gate %s" % (card_key(c), names, gate_id))
         self.notify(c, "gate", gate_id, "交接的子卡 %s 找不到" % names, "看板：母卡在待處理，gate %s" % gate_id)
 
-    def notify_gate(self, c, w, why):
-        # 交協調者判斷的題退到桌面時，收到的是使用者：寫「要協調者判斷」會讓人以為不用回
-        lost = taken = None
-        extra = ""
-        if why == GATE_HUMAN["coordinator-judge"][1]:
-            lost = "[%s] gate %s 協調者不在，這題要你回" % (card_key(c), w["gate_id"])
-            # 協調者回來補送時接手這題；協調者之後可能把純產品偏好的題轉回使用者，所以通知不說「不用回」（design D21、D27）
-            taken = "[%s] gate %s 協調者接手判斷，需要你時會再通知" % (card_key(c), w["gate_id"])
-            extra = self.ruling_note(c, w)
+    def notify_gate(self, c, w, why, desktop=True):
         self.notify(c, "gate", w["gate_id"], "gate %s %s" % (w["gate_id"], why), "看板：" + one_line(w.get("question") or ""),
-                    lost=lost, taken=taken, extra=extra)
-
-    def ruling_note(self, c, w):
-        """判斷題附上同卡使用者先前的裁示（specs/gate-user-rulings）；子 change 連主 change 的 decisions.tsv 一起比。
-        讀不了照樣送這題，註明讀不到、記 ??：附帶資訊不能擋住判斷題。"""
-        sources = [("", c["path"])]
-        if "/" in c["slug"]:
-            sources.append(("主 change ", os.path.dirname(os.path.dirname(c["path"]))))
-        try:
-            note = rulings.for_gate(sources, c["path"], w["gate_id"])
-        except (OSError, UnicodeDecodeError) as e:
-            self.log("?? %s gate %s 的使用者裁示讀不到：%s" % (card_key(c), w["gate_id"], e))
-            return " · 使用者裁示：讀不到（%s）" % e
-        return " · 使用者裁示：" + note if note else ""
+                    desktop=desktop)
 
     def usage_limit_seen(self, live):
         """派出去、沒在 working 也不是 unknown 的 agent，讀畫面最後 SCREEN_LINES 行，看有沒有用量上限訊息（usage_limit_shown）。
@@ -1187,14 +1417,24 @@ class Round:
         self.gate_human(c, w, verdict)
 
     def gate_human(self, c, w, verdict):
-        """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。"""
+        """gaterule 回留給人、協調者代跑或協調者判斷的題：照 GATE_HUMAN 記一行並通知。
+        coordinate 會代跑的題由 run_mechanical 跑、子程序作答，判斷題由 wake_one_shot 交一次性，都只記一行、不通知任何人。
+        白名單形狀但沒有 sandbox-exec、卡的 worktree 不在、或上次跑完答不進去的，照一般代跑題通知協調者（D16、D19、D21）。"""
         q = w.get("question") or ""
+        # 子 change 的 c 是 <主>/<子>，標籤照 run_mechanical 帶子 change，worktree 看主卡的派工條目（D28）
+        label = card_key(c)
+        wt = (self.dispatch_file.get("/".join(label.split("/")[:2])) or {}).get("worktree")
+        if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, label, w["gate_id"]) is not None:
+            self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
+            return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
         line, why = GATE_HUMAN["coordinator-" + verdict[1] if verdict[0] == "coordinator" else verdict[1]]
         self.log(line % {"key": card_key(c), "gate": w["gate_id"], "q100": q[:100], "q120": q[:120], "pick60": pick[:60],
                          "rec100": (w.get("recommended") or "")[:100],
                          "opts60": "、".join(w.get("options") or [])[:60]})
-        self.notify_gate(c, w, why)
+        # 協調者的待辦送不到時不各發桌面：斷線通知一次帶待辦件數（watch_reachability，D7）
+        if verdict != ("coordinator", "judge"):
+            self.notify_gate(c, w, why, desktop=verdict[0] != "coordinator")
 
     def open_stale_wait_gate(self, c, top):
         """停在等背景工作超過上限的卡開一個 decision gate；同一次停住（同一個 stopped.at）開過就不再開，答過也不開。
@@ -2178,6 +2418,16 @@ class Round:
         return entry.get("mode") != "stopped" or ("worktree" in entry and os.path.isdir(entry["worktree"]))
 
 
+def unreachable_since(since, results, now):
+    """這輪之後協調者送不到的開始時間，送得到回 None。since 是上一輪記的，results 是這輪每次 channel 的結果。
+    回 unavailable 就是送不到，開始時間沿用上一輪的；收下算送得到；這輪沒送、或只有 error（逾時，下一輪再送）沿用上一輪。"""
+    if "unavailable" in results:
+        return since or now
+    if "sent" in results:
+        return None
+    return since
+
+
 def parse_agents(out):
     """herdr agent list 輸出裡的 result.agents。讀不懂（不是 JSON、沒有 result.agents、不是物件的 list）丟 CoordinateError。"""
     try:
@@ -2773,6 +3023,9 @@ def one_round(state, dry):
     r.ensure_pane_watch()
     r.remember_coordinator()
     repo_paths = data["repo_paths"]
+    items = r.log_coordinator_todo(data)
+    r.run_mechanical(items, repo_paths)
+    r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
     r.session_done = {"%s/%s" % (o["repo"], o["slug"]) for o in data["orphans"] if o["reason"] == "session-done"}
@@ -2897,6 +3150,8 @@ def one_round(state, dry):
         r.fill_inbox(live, repo_paths, r.dispatch_features(repo_paths, r.dispatch_new(live, repo_paths)))
     # 用量上限暫停時照樣比對：通知不佔 pane
     r.notify_todo(cards)
+    r.watch_reachability(items)
+    r.watch_line(cards, items)
     r.act(["opsx", "reap"])   # 失敗 act 已經記 log；孤兒的判斷與關閉條件都在 opsx reap
     r.save()
     # collect 的存活檢查讀這一列：dry 不算真的跑過一輪，不寫。時間取跑完的這一刻，跑得久的一輪才不會被當成停了
