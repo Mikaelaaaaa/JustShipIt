@@ -5,6 +5,11 @@
 # -C <dir> rev-parse --show-toplevel 印 <dir> 的實體路徑、--absolute-git-dir 印 <dir>/.git：dispatch 把 -C 的目錄當成一棵好的 worktree。
 # 參數含 $OPSX_TEST_GIT_FAIL 的子字串時退出 $OPSX_TEST_GIT_FAIL_RC（預設 1）。
 # 設了 $OPSX_TEST_REAL_GIT 時 worktree list 交給真 git，測試才能用真的 git worktree add 佔住分支。
+# 設了 $OPSX_TEST_REAL_GIT_UNDER（實體路徑）時，在它底下跑（cwd 或 -C 的目錄）的 git 交給 $OPSX_TEST_REAL_GIT：測試要真的寫測試紀錄時用。
+if [ -n "${OPSX_TEST_REAL_GIT_UNDER:-}" ]; then
+  where="$PWD"; [ "${1:-}" != -C ] || where="$2"
+  case "$(cd "$where" 2>/dev/null && pwd -P)/" in "$OPSX_TEST_REAL_GIT_UNDER"/*) exec "$OPSX_TEST_REAL_GIT" "$@" ;; esac
+fi
 printf 'git %s\n' "$*" >> "${OPSX_FAKE_LOG:?}"
 case " $* " in *" worktree list "*) [ -n "${OPSX_TEST_REAL_GIT:-}" ] && exec "$OPSX_TEST_REAL_GIT" "$@" ;; esac
 if [ -n "${OPSX_TEST_GIT_FAIL:-}" ]; then

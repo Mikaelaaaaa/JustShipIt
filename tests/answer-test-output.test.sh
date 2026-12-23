@@ -102,19 +102,44 @@ while IFS='|' read -r why want; do
     only-file) set -- --output-file "$F/vitest-pass.txt" ;;
     only-cmd) set -- --cmd 'pnpm vitest run a.test.ts' ;;
     only-failed) set -- --failed ;;
+    only-run-dir) set -- --run-dir "$R" ;;
     missing-file) set -- --cmd 'pnpm vitest run a.test.ts' --output-file "$FX/nope.txt" ;;
+    empty-cmd) set -- --cmd '' --output-file "$F/vitest-pass.txt" ;;
+    empty-file) set -- --cmd 'pnpm vitest run a.test.ts' --output-file '' ;;
+    not-run-gate) set -- --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" ;;
   esac
-  rc=0; err="$(opsx answer demo-card --gate ring3-run "$@" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || rc=$?
+  [ "$why" != not-run-gate ] || set -- --gate pick "$@"
+  [ "$why" = not-run-gate ] || set -- --gate ring3-run "$@"
+  before="$(cat "$C/gates.md")"
+  rc=0; err="$(opsx answer demo-card "$@" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || rc=$?
   [ "$rc" != 0 ] || fail "$why 要退出非 0"
-  printf '%s' "$err" | grep -qF -- "$want" || fail "$why 的訊息要有「$want」：$err"
-  grep -A2 '^## ring3-run' "$C/gates.md" | grep -q '^status: open' || fail "$why 不能動 gates.md"
+  printf '%s' "$err" | grep -qF -- "$want" || fail "$why 的訊息要有「${want}」：$err"
+  assert_eq "$(cat "$C/gates.md")" "$before" "$why 不能動 gates.md"
   assert_eq "$(lines "$J")" "$n" "$why 不寫紀錄"
 done <<'EOF'
 only-file|--output-file 與 --cmd 要一起給
 only-cmd|--output-file 與 --cmd 要一起給
 only-failed|--failed 要跟 --output-file、--cmd 一起給
+only-run-dir|--run-dir 要跟 --output-file、--cmd 一起給
 missing-file|讀不到
+empty-cmd|--output-file 與 --cmd 要一起給
+empty-file|--output-file 與 --cmd 要一起給
+not-run-gate|不是 needs: run
 EOF
+# --run-dir 是代跑時測試實際跑的目錄：跟卡的 worktree 是同一個才寫紀錄，不同就不寫並說明，答案照寫
+OTHER="$FX/other-wt"; git -C "$R" worktree add -q --detach "$OTHER"
+while IFS='|' read -r dir want; do
+  gates; opened
+  n="$(lines "$J")"
+  err="$(opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" --run-dir "$dir" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：--run-dir $dir"
+  assert_eq "$(lines "$J")" "$((n + want))" "--run-dir $dir 的紀錄筆數"
+  [ "$want" = 1 ] || printf '%s' "$err" | grep -qF '不是卡的 worktree' || fail "--run-dir 不同要說明：$err"
+  assert_grep '^status: answered' "$C/gates.md"
+done <<EOF
+$R|1
+$OTHER|0
+EOF
+git -C "$R" worktree remove --force "$OTHER"
 # 帶了輸出檔就只解析輸出檔，答案文字裡的測試輸出不算
 gates; opened
 printf 'No test files found, exiting with code 1\n' > "$FX/vitest-none-only.txt"

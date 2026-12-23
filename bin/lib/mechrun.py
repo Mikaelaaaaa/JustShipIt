@@ -1,5 +1,5 @@
 """coordinate 自己跑的機械性 run gate：建議指令切成 argv 比對白名單，在卡的 worktree 背景跑，跑完照實 opsx answer。
-vitest 的完整輸出另存在 <state>/mechrun/<名>.out，帶 --cmd、--output-file 交給 answer 寫每檔測試紀錄。
+vitest 的完整輸出另存在 <state>-protected/mechrun/<名>.out，帶 --cmd、--output-file、--run-dir 交給 answer 寫每檔測試紀錄。
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
@@ -17,6 +17,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import authz  # noqa: E402
 import gateowed  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
@@ -188,13 +189,18 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
     text = summary(cmd, rc, out)
-    # 一行答案裝不下每檔行：vitest 的完整輸出另存一份交給 answer 寫紀錄；型別檢查不是測試，不寫
+    # 一行答案裝不下每檔行：vitest 的完整輸出另存一份交給 answer 寫紀錄；型別檢查不是測試，不寫。
+    # 存在受保護目錄：state 是 agent pane 寫得進的地方，放那裡 agent 能在 answer 讀之前換掉輸出
     record = []
     argv = mechshape.command(cmd) or []
     if any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
-        path = os.path.join(state, LOCK_DIR, gate_name(label, gate) + ".out")
-        safefile.write_atomic(path, out)
-        record = ["--cmd", cmd, "--output-file", path, *(["--failed"] if rc != 0 else [])]
+        path = os.path.join(authz.protected_dir(state), LOCK_DIR, gate_name(label, gate) + ".out")
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            safefile.write_atomic(path, out)
+            record = ["--cmd", cmd, "--output-file", path, "--run-dir", worktree, *(["--failed"] if rc != 0 else [])]
+        except OSError as e:
+            log(state, "?? %s gate %s 輸出沒交給紀錄，照常作答：%s" % (label, gate, e))
     try:
         a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, *record, "--", text],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True)

@@ -175,6 +175,12 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             totals = c
     if totals is None:
         return None
+    files = vitest_files(output, cwd, wt)
+    return None if files is None else (files, totals, 0, 0)
+
+
+def vitest_files(output: str, cwd: str, wt: str) -> dict | None:
+    """每檔行加總成 {檔: 計數}；有一行的計數認不得就回 None。"""
     files = {}
     listing = []
     for line in output.splitlines():
@@ -186,7 +192,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             return None
         c["passed"] = int(m.group(2)) - c["skipped"] - c["failed"]
         add_counts(files, vitest_key(m.group(1), cwd, wt, listing), c)
-    return files, totals, 0, 0
+    return files
 
 
 def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
@@ -447,6 +453,11 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         picked = kind[0] == "pytest" and picks_cases(kind[1])
         wt = worktree_top(cwd)
         parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
+        if parsed is None and outcome == "failed" and kind[0] == "vitest":
+            # 逾時被殺的 vitest 印了每檔行、還沒印總數行：整次失敗，列到的檔都判紅，總數就是每檔加總
+            files = vitest_files(output, cwd, wt)
+            if files:
+                parsed = files, {k: sum(c[k] for c in files.values()) for k in zero()}, 0, 0
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
