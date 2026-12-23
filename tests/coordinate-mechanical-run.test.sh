@@ -219,23 +219,25 @@ done <<'ROWS'
 ROWS
 
 # ========== 有 skip 的答案加註不算通過（Scenario Outline，正例＋反例）==========
-# exit@輸出（/ 分行）@加註：輸出裡有 |，欄位用 @ 分
+# exit@輸出（/ 分行）@加註（含 <skip 數> 或不含）：輸出裡有 |，欄位用 @ 分
 while IFS='@' read -r rc out want; do
   run_gate "pnpm vitest run a.test.ts"
   printf '%s' "$rc" > "$FX/pnpm-rc"
   printf '%s\n' "${out// \/ /$'\n'}" > "$FX/pnpm-out"
   round || fail "[$out] rc：$(cat "$FX/out")"
   wait_for "$A/gates.md" '^status: answered' || fail "[$out] 要作答：$(cat "$LOG")"
-  if [ "$want" = 含 ]; then
-    case "$(answer_of)" in *'有案例 skip（代跑環境沒有這些案例要的 env，例如 TEST_DATABASE_URL），這次不算通過') ;; *) fail "[$out] 答案最後要加註不算通過：$(answer_of)" ;; esac
-  else
+  if [ "$want" = 不含 ]; then
     case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 不能加註：$(answer_of)" ;; esac
+  else
+    case "$(answer_of)" in *"；有 ${want#含 } 個案例 skip，代跑沒驗到它們，這次不算通過") ;; *) fail "[$out] 答案最後要加註 ${want#含 } 個 skip、不算通過：$(answer_of)" ;; esac
+    case "$(answer_of)" in *env*) fail "[$out] 加註不寫沒驗證過的原因：$(answer_of)" ;; esac
   fi
 done <<'ROWS'
-0@Test Files  1 skipped (1) / Tests  4 skipped (4)@含
+0@Test Files  1 skipped (1) / Tests  4 skipped (4)@含 4
 0@Test Files  1 passed (1) / Tests  3 passed (3)@不含
-0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@含
-1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@含
+0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@含 1
+1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@含 2
+1@Test Files  1 failed (1) / Tests  1 failed (1)@不含
 0@Found 0 errors@不含
 ROWS
 

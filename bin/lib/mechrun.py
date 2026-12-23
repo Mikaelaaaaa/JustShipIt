@@ -10,6 +10,7 @@ import datetime
 import fcntl
 import hashlib
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -28,8 +29,10 @@ LOCK_DIR = "mechrun"
 SLOT = "slot.lock"
 OUT = "mechrun.out"
 ANSWER_HEAD = "協調者代跑："
-# exit 0 但案例全 skip 是假綠燈：代跑環境不給 ring3 要的 env，靠 repo 的路徑規則擋不齊（oneshot-load-limits D3）
-SKIP_NOTE = "有案例 skip（代跑環境沒有這些案例要的 env，例如 TEST_DATABASE_URL），這次不算通過"
+# exit 0 但案例全 skip 是假綠燈（ring3 在代跑環境拿不到 env 就整批 skip）。只寫看得到的 skip 數：
+# 程式分不出 skip 是缺 env 還是刻意 it.skip（oneshot-load-limits D3、D8）
+SKIP_NOTE = "有 %s 個案例 skip，代跑沒驗到它們，這次不算通過"
+SKIPPED = re.compile(r"(\d+) skipped")
 # 卡住的子程序一直占著鎖，這個 gate 就永遠不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
 
@@ -53,12 +56,13 @@ def summary(cmd, rc, output):
     Tests 行有 skipped 時最後加 SKIP_NOTE。沒有的段不寫。"""
     lines = [s.strip() for s in output.splitlines()]
     parts = ["%s%s → %s" % (ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % TIMEOUT)]
-    tests = None
+    skipped = None
     for head in ("Test Files ", "Tests "):
         hit = next((s for s in lines if s.startswith(head)), None)
         if hit:
             parts.append(hit)
-            tests = hit if head == "Tests " else tests
+            if head == "Tests ":
+                skipped = SKIPPED.search(hit)
     reds = []
     for s in lines:
         if s.startswith("FAIL "):
@@ -72,8 +76,8 @@ def summary(cmd, rc, output):
     tail = [s for s in lines if s][-3:]
     if tail and (rc in (126, 127) or not any(s.startswith("Test Files ") for s in lines)):
         parts.append("輸出尾段：" + " / ".join(tail)[-300:])
-    if tests and "skipped" in tests:
-        parts.append(SKIP_NOTE)
+    if skipped:
+        parts.append(SKIP_NOTE % skipped.group(1))
     return "；".join(parts)
 
 
