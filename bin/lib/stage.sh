@@ -3,6 +3,8 @@
 # 所以「下一步是什麼」只有一個答案。要求檔 §8.3 Router 表。
 source "$(dirname "${BASH_SOURCE[0]}")/check.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"   # primary_remote；hooks/_lib.sh 只 source 這支
+source "$(dirname "${BASH_SOURCE[0]}")/python.sh"
+ST_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # slug 含 `--` 是子殼：<主>--<子> 對到 changes/<主>/subs/<子>。只印路徑，不檢查存在
 st_card_dir() { # <top> <slug>
@@ -22,6 +24,18 @@ st_slug_conflict() { # <top> <分支卡> <pane 卡>
     && return 1
   printf '分支推出 %s，pane 的卡是 %s' "$2" "$3"
 }
+# 印 needs: run 的指令該跑在哪個 worktree：卡是 dispatch.json 記的那個，沒記（自己開 worktree 做的卡）就是 checkout 著卡 branch 的那個；
+# 子殼（<主>--<子>）只看 checkout 著子殼 branch 的那個，不拿主卡的頂替，內容不同。找不到回 1 不印
+st_card_worktree() { # <top> <卡>
+  local wt=""
+  case "$2" in
+    *--*) ;;
+    *) [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${1##*/}/$2" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")" ;;
+  esac
+  [ -n "$wt" ] || wt="$(git -C "$1" worktree list --porcelain | awk -v c="$2" '/^worktree /{ w = substr($0, 10) } /^branch / && index($0, "/" c "/") && f == "" { f = w } END { print f }')"
+  [ -n "$wt" ] && [ -d "$wt" ] || return 1
+  printf '%s' "$wt"
+}
 # 第一個 kind: 行冒號後的空白剝掉、其餘照原樣（含 \r、尾端空白）；最後一行沒有換行時印出來也不帶換行，跟 sed 一樣
 st_card_kind() {
   local line eol
@@ -31,6 +45,40 @@ st_card_kind() {
   done < "$1/.openspec.yaml"
 }
 st_status_tests() { local d="$1"; [ -f "$d/status.json" ] && jq -r '.tests // "unknown"' "$d/status.json" 2>/dev/null || printf 'unknown'; }
+# 卡的測試綠不綠，只看紀錄 hook 從真實輸出寫的紀錄（opsx test-record verdict），不看 agent 自報的 status.json tests。
+# 查 tasks.md 每個 task 的「測試：」「相關：」檔；全綠回 0 不印，否則印一行說明回 1。
+# 指紋取哪個 worktree：hook 給 session 所在的那個（自己開 worktree 做的卡 dispatch.json 沒有）；沒給就用 dispatch.json 記的，再沒有用主 checkout。
+# 設了 ST_VERDICT_DIR（collect）就把結果寫進 <ST_VERDICT_DIR>/<repo>/<slug>：第一行 green 或 red，第二行說明。看板讀它，不再算第二次指紋。
+st_tests_verdict() { # <top> <slug> [session 的 worktree]
+  local msg rc=0
+  msg="$(st_tests_verdict_run "$1" "$2" "${3:-}")" || rc=$?
+  if [ -n "${ST_VERDICT_DIR:-}" ]; then
+    mkdir -p "$ST_VERDICT_DIR/${1##*/}"
+    printf '%s\n%s\n' "$([ "$rc" = 0 ] && echo green || echo red)" "$msg" > "$ST_VERDICT_DIR/${1##*/}/$2"
+  fi
+  printf '%s' "$msg"
+  return "$rc"
+}
+st_tests_verdict_run() { # <top> <slug> [session 的 worktree]
+  # shortcut: 每張 task 全勾的卡每輪看板都要算一次指紋，約 0.9 秒；看板明顯變慢時加快取
+  local top="$1" slug="$2" d wt="${3:-}" list out rc=0 f st why bad=""
+  local files=()
+  d="$(st_card_dir "$top" "$slug")"
+  [ -f "$d/tasks.md" ] || return 0
+  if [ -z "${OPSX_PY:-}" ] && ! opsx_python_load; then printf '判定不了測試紀錄：%s' "$OPSX_PY_ERR"; return 1; fi
+  [ -n "$wt" ] || [ ! -f "$OPSX_STATE_DIR/dispatch.json" ] || wt="$(jq -r --arg k "${top##*/}/${slug%%--*}" '.[$k].worktree // empty' "$OPSX_STATE_DIR/dispatch.json")"
+  [ -n "$wt" ] && [ -d "$wt" ] || wt="$top"
+  list="$("$OPSX_PY" -I "$ST_LIB/taskfiles.py" "$d/tasks.md" all 2>&1)" || { printf '「測試：」行讀不出測試檔：%s' "${list//$'\n'/；}"; return 1; }
+  [ -n "$list" ] || return 0
+  while IFS= read -r f; do files+=("$f"); done <<< "$list"
+  out="$("$OPSX_PY" -I "$ST_LIB/testrecord.py" verdict "$top" "$wt" "$slug" "${files[@]}" 2>&1)" || rc=$?
+  [ "$rc" = 0 ] && return 0
+  while IFS=$'\t' read -r f st why; do
+    case "$st" in red|missing) bad="${bad}${bad:+；}${f} ${st}（${why}）" ;; esac
+  done <<< "$out"
+  printf '%s' "${bad:-判定測試紀錄失敗：${out}}"
+  return 1
+}
 st_review_running() { local d="$1"; [ -f "$d/status.json" ] && jq -e '.phase == "review" and .step < .total' "$d/status.json" >/dev/null 2>&1; }
 # 主殼有子 change 的 subagent 在背景做：子殼名在主殼某個未勾 task 行的編號之後、status.json 的 worker 是 subagent-* 且 step < total、at 在過去 120 分鐘內。
 # 已疊的子殼 status.json 不會更新，所以「未疊」只認主殼 tasks.md 的勾選；收到 DONE 後 session 把子殼 status 寫成 n/n，等疊的時候不算在跑。
@@ -267,7 +315,7 @@ st_split_into() {
 }
 
 # 印「階段 · slug · kind · Read 清單」。沒卡印 explore。
-stage_of() { # <top> <slug>
+stage_of() { # <top> <slug> [session 的 worktree]
   local top="$1" slug="$2" d kind why
   d="$(st_card_dir "$1" "$2")"
   if [ -z "$slug" ] || [ ! -d "$d" ]; then printf 'explore · （沒有對到卡，先建殼）· — · skills/explore/SKILL.md\n'; return; fi
@@ -296,7 +344,7 @@ stage_of() { # <top> <slug>
   fi
   if [ -f "$d/tasks.md" ]; then
     if [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s\n' "$slug" "$kind" "$reads"; return; fi
-    if [ "$(st_status_tests "$d")" != green ]; then printf 'apply · %s · %s · %s（tasks 全勾但 tests 不是 green：先把測試補到綠）\n' "$slug" "$kind" "$reads"; return; fi
+    if ! why="$(st_tests_verdict "$top" "$slug" "${3:-}")"; then printf 'apply · %s · %s · %s（tasks 全勾但測試紀錄不是全綠：%s。前景跑這些檔、不接 pipe，hook 才記得到）\n' "$slug" "$kind" "$reads" "$why"; return; fi
     printf 'review · %s · %s · skills/review/SKILL.md · skills/review/references/ponytail-review.md\n' "$slug" "$kind"; return
   fi
   if [ -f "$d/explore.md" ]; then
@@ -306,7 +354,7 @@ stage_of() { # <top> <slug>
   fi
   printf 'explore · %s · %s · skills/explore/SKILL.md\n' "$slug" "$kind"
 }
-stage_name() { local s; s="$(stage_of "$1" "$2")"; printf '%s\n' "${s%% *}"; }
+stage_name() { local s; s="$(stage_of "$1" "$2" "${3:-}")";printf '%s\n' "${s%% *}"; }
 
 st_gates_total() { [ -f "$1/gates.md" ] || { printf 0; return; }; grep -c '^## ' "$1/gates.md" || true; }
 # drive 送出階段指令前後各取一次，不同就算「有動」：階段、status.json 的 at、tasks 勾數、gate 數。

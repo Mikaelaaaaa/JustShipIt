@@ -60,6 +60,10 @@ opsx <command> [args]
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 已指派 已停止 已合併 同步 驗證）
   log --sync <source> <新卡數> <文字>   在 <state>/sync.log 記一次同步
   timeline [--root ~/code] [--state …] [--since <iso>]   跨卡時間軸：所有卡的 decisions.tsv，印一份 JSON（不寫檔）
+  test-record add [--source hook|answer] --card <卡> --repo <目錄> --cmd <指令>   測試輸出（stdin）寫成卡的執行紀錄（受保護位置）；不是測試指令或認不得輸出時退出 3
+                                        [--failed]：指令以非 0 結束，這次的檔都不算綠；[--gate <標題> --opened-at <時間>]：現在的內容跟開那個 gate 時不同就退出 4、不寫
+  test-record gate <gates.md>           開著的 needs: run gate 各記一次卡 worktree 當下的內容指紋（受保護位置），記過的不動
+  test-record verdict <卡> --repo <目錄> [<檔>…]   每檔印 <檔><TAB>green|red|missing<TAB><原因>，只看跑在目前內容上的最新紀錄；全綠才退出 0
   vitest-queue '<指令>'                 拿到整台機器的 vitest 排隊鎖才跑指令，拿不到先印在等誰；退出碼照指令（hooks/vitest-queue.sh 改寫出來的）
 EOF
 }

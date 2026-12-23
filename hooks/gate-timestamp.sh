@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PostToolUse（Edit|Write|apply_patch）：寫入 openspec/changes/<slug>/gates.md 後做四件事。
+# PostToolUse（Edit|Write|apply_patch）：寫入 openspec/changes/<slug>/gates.md 後做五件事。
 # 1. status 是 open、沒有 opened_at 的 gate，在 status 行下面補 opened_at（本機時間，offset 帶冒號）。
 #    時間由機器產生，agent 手寫的會寫錯時區或忘了寫。
 # 2. type 行的值剛好命中同義詞表（SYN）就改成 approval / decision。值不在表內、或 open 的 gate 沒寫 type，
@@ -8,7 +8,9 @@
 #    第一個詞不是 slug 的不改檔，只提醒。answer 端對舊標題認第一個詞（bin/lib/answer.sh）。
 #    沒有一行剛好是 status: open 或 status: answered 的 gate 只提醒補 status: open：stop-gate、collect 只認 status: open，
 #    漏了這行或值寫歪（Open、waiting、open 加註記）的 gate 等於不存在。
-# 4. 檔案裡還有 open 的 gate 就叫 opsx coordinate --kick（放背景就回，失敗不管）。
+# 4. 有 needs: run 的 gate 就叫 opsx test-record gate 記下現在的內容指紋，opsx answer 才知道貼回的輸出測的是不是同一份內容。
+#    失敗不管：沒記到時 opsx answer 不寫紀錄並說明。
+# 5. 檔案裡還有 open 的 gate 就叫 opsx coordinate --kick（放背景就回，失敗不管）。
 # 工具已經跑完，這支擋不了什麼：讀不到、寫不回都安靜結束，不能卡住 agent，退出碼永遠 0。
 # OPSX_NOW 只給測試固定時間用。
 # 不 source _lib.sh：它開 set -e 並載入 python，這支只要 jq 與 awk（叫 opsx 是另起 process，失敗不管），失敗也不能讓 hook 報錯。
@@ -132,6 +134,8 @@ rm -f "$warn" "$warn_title" "$warn_status"
 
 # 有 gate 等人就叫 coordinate 馬上跑一輪（規則答得了的答、答不了的通知人），不等 launchd 的 5 分鐘。--kick 放背景就回
 if grep -qE '^status:[[:blank:]]*open[[:blank:]]*$' "$file"; then
+  # 排在 kick 前面：協調者可能馬上代跑並回答
+  if grep -qE '^needs:[[:blank:]]*run[[:blank:]]*$' "$file"; then bash "$root/bin/opsx" test-record gate "$file" >/dev/null 2>&1; fi
   bash "$root/bin/opsx" coordinate --kick >/dev/null 2>&1
 fi
 exit 0
