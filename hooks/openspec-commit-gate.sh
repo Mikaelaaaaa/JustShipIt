@@ -55,13 +55,23 @@ bare_export_re="${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[
 git_cmd_re="${git_word}([[:space:];&|)<>\`]|\$)"
 [[ "$sk" =~ $bare_export_re && "$sk" =~ $git_cmd_re ]] && is_alias=1
 alias_is_commit() { # <子命令>：git 設定裡這個名字的別名展開是 commit；別名可以接到另一個別名，最多追 5 層
-  local name="$1" v _k
+  local name="$1" v _k w i
   for _k in 1 2 3 4 5; do
     v="$(git -C "$(hook_cwd)" config --get "alias.${name}" 2>/dev/null)" || return 1
     if [ "${v:0:1}" = '!' ]; then
       [[ "$v" =~ (^|[^[:alnum:]_-])commit([^[:alnum:]_-]|$) ]]; return
     fi
-    read -r name _ <<< "$v"
+    # 值可以先寫全域選項（-C 目錄 commit）：跳過選項與吃值選項的值，第一個不是選項的字才是子命令
+    read -r -a w <<< "$v"
+    name=''; i=0
+    while [ "$i" -lt "${#w[@]}" ]; do
+      case "${w[$i]}" in
+        -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source|--super-prefix) i=$((i + 2)) ;;
+        -*) i=$((i + 1)) ;;
+        *) name="${w[$i]}"; break ;;
+      esac
+    done
+    [ -n "$name" ] || return 1
     [ "$name" = commit ] && return 0
   done
   return 1

@@ -335,12 +335,18 @@ git -C "$R" config alias.ci commit
 git -C "$R" config alias.st status
 git -C "$R" config alias.sci '!git commit -v'
 git -C "$R" config alias.c2 'ci --amend'
+# 別名值以全域選項開頭（使用者 2026-12-23 題 8A）：跳過 -C、-c 與它們的值、--no-pager 這類旗標再看子命令
+git -C "$R" config alias.cc '-C . commit'
+git -C "$R" config alias.cv '-c core.x=y commit -v'
+git -C "$R" config alias.cn '--no-pager --git-dir=.git commit'
+git -C "$R" config alias.sl '-C . status'
 untick
-for c in 'git ci -m "x"' 'git sci' 'git c2' "git -C $FX/wt ci -m x" 'git --no-pager ci -m x' 'git>/dev/null ci -m x' 'git 2>/dev/null ci -m x'; do
+for c in 'git ci -m "x"' 'git sci' 'git c2' "git -C $FX/wt ci -m x" 'git --no-pager ci -m x' 'git>/dev/null ci -m x' 'git 2>/dev/null ci -m x' \
+  'git cc -m x' 'git cv' 'git cn -m x'; do
   out="$(cgin "$FX/wt" "$c")"; assert_eq "$(decision "$out")" deny "別名 commit 要檢查：${c}｜$(reason "$out")"
   reason "$out" | grep -q '還沒有任何勾' || fail "deny 要說 tasks 沒勾（${c}）: $(reason "$out")"
 done
-for c in 'git st' 'git -c k=v st' 'git log' 'git nosuchalias'; do
+for c in 'git st' 'git -c k=v st' 'git log' 'git nosuchalias' 'git sl'; do
   out="$(cgin "$FX/wt" "$c")"; assert_eq "$out" "" "別名不是 commit 不出聲：${c}"
 done
 tick
