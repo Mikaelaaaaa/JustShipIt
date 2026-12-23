@@ -122,6 +122,10 @@ Autopilot never touches `main`, never force-pushes, never merges. Those are leve
 
 Speaking to a customer or anyone outside the team (an issue comment, an email, a chat message) is level three too. The grant hook cannot see an email or a chat message, and it judges every `glab issue note` / `gh issue comment` as `mr`, so not being denied does not make it allowed. Before you speak, write a `type: approval` gate and stop on that action. The one exception is `/opsx-workflow:pr` step 5b: the MR link it leaves on the issue the card came from is level two under `mr`, and the hook decides it.
 
+## When the user folds cards already in development
+
+When the user tells you to fold another card that already has code commits into this one, the coordinator or the user runs the fold, because this pane cannot pass `--in-progress`. Before running `opsx merge-card --in-progress`, Read `../../references/absorb-cards.md` and follow it. That holds for whoever runs it, and the five steps in that file are yours once the fold lands here: the command moves only the card files, not the source branch's code, tests, design or spec. A fold without `--in-progress` needs none of this.
+
 ## When the main change has subs/
 
 A change with `openspec/changes/<main>/subs/` is a main change (`../../references/work-split.md`). You are the session: the main change's PR branch is yours, and each sub-change becomes one commit on it.
