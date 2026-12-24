@@ -254,6 +254,15 @@ assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-BS-bs-card")" "babysi
 assert_eq "$(grep -c 'mr view' "$GL")" 1 "放行路徑 forge 只查一次：$(cat "$GL")"
 cp "$FX/report-bs.md" "$CB/report.md"
 
+# --- hook 傳給 forge 的上限扣掉真的已用秒數：讀 transcript 的 dd 慢 3 秒，forge 看到的上限要小於 5 ---
+mkdir -p "$FX/slowbin"; TOL="$FX/forge-timeout.log"
+printf '#!/usr/bin/env bash\nsleep 3\nexec /bin/dd "$@"\n' > "$FX/slowbin/dd"; chmod +x "$FX/slowbin/dd"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$OPSX_MR_TIMEOUT" >> "%s"\nexec "%s/fakebin/glab" "$@"\n' "$TOL" "$FX" > "$FX/slowbin/glab"; chmod +x "$FX/slowbin/glab"
+rm -rf "$STOP_STATE"; : > "$GL"; : > "$TOL"; : > "$T"
+printf '{"cwd":"%s","stop_hook_active":false,"transcript_path":"%s"}' "$RB" "$T" | PATH="$FX/slowbin:$PATH" OPSX_FAKE_LOG="$GL" OPSX_TEST_GLAB_JSON="$FX/mr-bs.json" OPSX_MR_CACHE_TTL=0 bash "$H/openspec-stop-gate.sh" > /dev/null 2>&1
+fto="$(sed -n 1p "$TOL")"
+[ -n "$fto" ] && [ "$fto" -le 3 ] || fail "讀 transcript 用了 3 秒，forge 上限要 ≤ 3，實際「${fto}」"
+
 # --- forge 上限依 hook 已用時間（Scenario Outline）：6 減已用，至少 1、最多 5 ---
 budget() { ( source "$OPSX_ROOT/bin/lib/mr.sh"; mr_stop_timeout "$1" ); }
 budget_row() { assert_eq "$(budget "$1")" "$2" "已用 $1 秒時 forge 上限"; }
