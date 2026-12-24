@@ -24,7 +24,7 @@ POST /api/archive {slug, repo} 在 repo 根跑 `openspec archive <slug> -y`；�
                  （dispatch 是 null 或 agent_status 是 unknown）的活卡，不符回 422、不叫 openspec。specs/board-actions「歸檔已合併的卡」。
 POST /api/priority {repo, slug, level, reason} 轉 `opsx priority <slug> --set <level> --reason <理由> --repo <repo>`；
                  level 不是 P0/P1/P2 或理由空白回 400，不叫 opsx。
-POST /api/paste {name, text, repo?, files: [{name, data(base64)}]} 把檔寫進暫存資料夾，轉呼叫 `opsx new --name <卡名> [--repo] --attach <檔>… -- <一句話>`，
+POST /api/paste {name, text, repo?, not_security?, files: [{name, data(base64)}]} 把檔寫進暫存資料夾，轉呼叫 `opsx new --name <卡名> [--repo] [--not-security <理由>] --attach <檔>… -- <一句話>`，
                  跑完刪暫存。body 上限 PASTE_MAX_BODY，其他 POST 是 MAX_BODY。
 
 /api/* 要 header X-Opsx-Token 等於 <state>/board-token（第一次啟動時產生，之後重用）。只聽 127.0.0.1。
@@ -92,7 +92,7 @@ ACTIONS = {
     "merge": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "stop": {"slug": True, "required": (), "flags": ("repo",), "trailing": None},
     "dispatch": {"slug": True, "required": (), "flags": ("agent", "model", "mode", "kind", "repo", "note"), "trailing": None},
-    "new": {"slug": False, "required": ("name", "text"), "flags": ("name", "repo"), "trailing": "text"},
+    "new": {"slug": False, "required": ("name", "text"), "flags": ("name", "repo", "not_security"), "trailing": "text"},
     "file": {"slug": True, "required": ("repo",), "flags": ("repo",), "trailing": None},
     "drop": {"slug": True, "required": ("text",), "flags": ("repo",), "trailing": "text"},
     "merge-card": {"slug": True, "required": ("into", "repo"), "flags": ("into", "repo"), "trailing": None},
@@ -119,6 +119,7 @@ FLAG_RE = {
     "sha": re.compile(r"^[0-9a-f]{7,40}\Z"),
     "pane": PANE_RE,
     "name": re.compile(r"^(?=.{1,32}\Z)[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z"),   # 卡名規則同 opsx new --name（kebab-case，最多 32 字）
+    "not_security": re.compile(r"^[^\n\r\0]{1,2000}\Z"),   # 一句話含守衛字眼時 opsx new 要的「不是安全問題的理由」，單行
 }
 LEVELS = ("P0", "P1", "P2")
 
@@ -293,7 +294,7 @@ def build_args(action: str, body: dict) -> list[str]:
             raise ValueError("%s 不合格：%r" % (flag, v))
         if flag == "repo" and not repo_ok(v):
             raise ValueError("repo 不是 opsx repo 的根目錄：%r" % v)
-        args += ["--%s" % flag, v]
+        args += ["--%s" % flag.replace("_", "-"), v]
     args += positional
     if action == "approve":
         # 明講要或不要，opsx 才不會把沒給當成還沒問
@@ -352,6 +353,11 @@ def paste_parts(body: dict) -> tuple[list[str], list[tuple[str, bytes]], str]:
         if not isinstance(repo, str) or not FLAG_RE["repo"].match(repo) or not repo_ok(repo):
             raise ValueError("repo 不是 opsx repo 的根目錄：%r" % repo)
         flag_args += ["--repo", repo]
+    reason = body.get("not_security")
+    if reason is not None and reason != "":
+        if not isinstance(reason, str) or not FLAG_RE["not_security"].match(reason):
+            raise ValueError("not_security 不合格：%r" % reason)
+        flag_args += ["--not-security", reason]
     return flag_args, decoded, one_liner
 
 

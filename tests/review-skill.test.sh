@@ -266,6 +266,13 @@ assert_fixed '### 沒查完' "$STEP5"
 assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
 [ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
 
+# --- 重現守衛繞過：整條指令單引號包成一個參數；session 守衛擋下 probe 不是判決，發現維持沒證實（spec-card-archive-mechanisms D14、D15）---
+assert_fixed "-- '<the command>'" "$STEP3"
+assert_fixed "When this session's own guard blocks the \`opsx probe-hook\` call itself, the finding stays unverified, as for an exit 2" "$STEP3"
+assert_fixed 'Write in the evidence which hook blocked it.' "$STEP3"
+! grep -qF -- 'the block is the verdict' "$SK" || fail "session 守衛擋下 probe 不能再寫成判決"
+assert_fixed '`allow：hook 沒有輸出`' "$STEP3"
+
 # --- No CI 的探查指令要過得了 grant hook：授權閘門只擋寫入 CI 檔，唯讀探查直接點名 CI 路徑（untested-tests-cannot-pass D7）---
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'
 grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令"

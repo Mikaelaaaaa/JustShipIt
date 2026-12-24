@@ -2,7 +2,8 @@
 
 用法：
     $OPSX_PY -I hookprobe.py probe <plugin 根> <hook 名> <cwd> <指令>
-        印 allow 或 deny（有原因時接「：<原因>」），退出 0；hook 不存在、不在 hooks/ 底下、
+        印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，退出 0；
+        stderr 印實際跑的 hook 路徑。hook 不存在、不在 hooks/ 底下、不是 hooks.json 的 PreToolUse Bash hook、
         非零退出或輸出不是 JSON 時 stderr 印原因，退出 2。
     $OPSX_PY -I hookprobe.py input <cwd> <tool_name> <tool_input JSON>
         印 hook 讀的 PreToolUse 輸入。
@@ -43,21 +44,42 @@ def verdict(out: str) -> tuple:
     return decision, reason
 
 
+def bash_pretooluse(hooks: str) -> set:
+    """hooks.json 裡掛在 PreToolUse、matcher 含 Bash 的 hook 檔名。別的檔（_lib.sh、Stop hook）沒有 Bash 判決可問。"""
+    try:
+        with open(os.path.join(hooks, "hooks.json"), encoding="utf-8") as f:
+            entries = json.load(f).get("hooks", {}).get("PreToolUse", [])
+    except (OSError, ValueError, AttributeError) as e:
+        raise Broken("讀不了 %s/hooks.json：%s" % (hooks, e)) from e
+    names = set()
+    for entry in entries:
+        if "Bash" not in str(entry.get("matcher", "")).split("|"):
+            continue
+        for h in entry.get("hooks", []):
+            names.add(os.path.basename(str(h.get("command", "")).strip('"')))
+    return names
+
+
 def resolve(root: str, name: str) -> str:
-    """hook 名只收 hooks/ 正下方的檔：probe 不能拿來跑任意腳本。"""
+    """hook 名只收 hooks/ 正下方、hooks.json 掛在 PreToolUse Bash 的檔：probe 不能拿來跑任意腳本。"""
     hooks = os.path.realpath(os.path.join(root, "hooks"))
     path = os.path.realpath(os.path.join(hooks, name))
     if os.path.dirname(path) != hooks:
         raise Broken("%s 不在 %s/ 底下" % (name, hooks))
     if not os.path.isfile(path):
         raise Broken("沒有這支 hook：%s" % path)
+    if os.path.basename(path) not in bash_pretooluse(hooks):
+        raise Broken("%s 不是 hooks.json 裡 PreToolUse Bash 的 hook" % name)
     return path
 
 
 def probe(root: str, name: str, cwd: str, command: str) -> tuple:
     path = resolve(root, name)
+    cwd = os.path.abspath(cwd)
+    print("probe-hook: 跑 %s" % path, file=sys.stderr)
     env = dict(os.environ)
     env.setdefault("CLAUDE_PLUGIN_ROOT", root)
+    env["OPSX_PROBE"] = "1"   # has_grant 只查不用，「這次」授權留給真的那一次
     try:
         run = subprocess.run(["bash", path], input=hook_input(cwd, "Bash", {"command": command}),
                              capture_output=True, text=True, cwd=cwd, env=env, check=False)
@@ -65,6 +87,9 @@ def probe(root: str, name: str, cwd: str, command: str) -> tuple:
         raise Broken("%s 跑不起來：%s" % (name, e)) from e
     if run.returncode != 0:
         raise Broken("%s 退出 %d：%s" % (name, run.returncode, run.stderr.strip()[:500]))
+    if not run.stdout.strip():
+        # 守衛放行時本來就不印東西，但沒做判斷就 exit 0 也長這樣：寫明，讓 reviewer 自己判斷（D5）
+        return "allow", "hook 沒有輸出"
     try:
         return verdict(run.stdout)
     except Broken as e:

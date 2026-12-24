@@ -682,6 +682,22 @@ class Runs:
         return proc(argv, out="me-1\n")
 
 
+class Replies(Runs):
+    """照順序回給定的結果，記下每個 argv；after_first 在第一次之後執行（模擬使用者接著打的鍵）。"""
+
+    def __init__(self, replies, after_first=None):
+        super().__init__()
+        self.replies = iter(replies)
+        self.after_first = after_first
+
+    def __call__(self, argv, **kw):
+        self.argvs.append(argv)
+        self.kws.append(kw)
+        if len(self.argvs) == 1 and self.after_first:
+            self.after_first()
+        return next(self.replies)
+
+
 def curs_set(n):
     pass
 
@@ -728,6 +744,30 @@ class MainLoopTest(unittest.TestCase):
             self.assertTrue(tm.card_name_ok(ok), ok)
         for bad in ("Chat Keyboard", "kb_export2", "a--b", "chat-", "-chat", "1chat", "a" * 33):
             self.assertFalse(tm.card_name_ok(bad), bad)
+
+    def test_guard_word_refusal_asks_reason_and_retries(self):
+        # opsx new 因守衛字眼拒絕時，TUI 問「不是安全問題的理由」，有填就帶 --not-security 重送（spec-card-archive-mechanisms D7）
+        refused = proc([], rc=2, err="opsx: new: … 不是就帶 --not-security \"<為什麼不是>\"（不能是空的）")
+        scr = FakeScr(["+", *"btn", "\n", *"放行壞了", "\n"])
+        # 送出時緩衝會清掉：理由是理由框出現後才打的
+        runs = Replies([refused, proc([], out="me-2\n")], after_first=lambda: scr.keys.extend([*"按鈕壞掉", "\n"]))
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
+        argvs = drive(FakeFeed(WDATA), scr, runs)
+        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "btn", "--", "放行壞了"],
+                                 ["bash", opsx, "new", "--name", "btn", "--not-security", "按鈕壞掉", "--", "放行壞了"]])
+
+    def test_guard_word_refusal_with_empty_reason_cancels(self):
+        refused = proc([], rc=2, err="不是就帶 --not-security \"<為什麼不是>\"")
+        scr = FakeScr(["+", "b", "\n", "x", "\n"])
+        argvs = drive(FakeFeed(WDATA), scr, Replies([refused], after_first=lambda: scr.keys.append("\n")))
+        self.assertEqual(len(argvs), 1, "理由空的就取消，不重送")
+
+    def test_new_argv_not_security(self):
+        self.assertEqual(tm.new_argv("/root", WDATA, None, "b", "x", "不是守衛"),
+                         ["bash", "/root/bin/opsx", "new", "--name", "b", "--not-security", "不是守衛", "--", "x"])
+        self.assertTrue(tm.asks_not_security(proc([], rc=2, err="… --not-security \"<為什麼不是>\"")))
+        self.assertFalse(tm.asks_not_security(proc([], rc=2, err="new: 卡名不合格")))
+        self.assertFalse(tm.asks_not_security(proc([], out="me-1\n")))
 
     def test_empty_card_name_or_text_cancels(self):
         self.assertEqual(drive(FakeFeed(WDATA), FakeScr(["+", "\n"])), [], "卡名空的就取消")

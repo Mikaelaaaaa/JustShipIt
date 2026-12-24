@@ -34,6 +34,12 @@ assert.deepStrictEqual(newRequest('鍵盤蓋住', [shot], null, 'n'),
 assert.deepStrictEqual(newRequest('', [shot], null, 'n'),
   {path: 'paste', body: {name: 'n', text: '', files: [{name: 'shot.png', data: 'AAEC'}]}}, '只有檔');
 assert.strictEqual(newRequest('  \n ', [], R), null, '什麼都沒有就不送');
+// 選填的「不是安全問題的理由」：有填才帶 not_security，兩條路都帶（spec-card-archive-mechanisms D7）
+assert.deepStrictEqual(newRequest('放行按鈕壞了', [], null, 'n', ' 按鈕壞掉 '), {path: 'new', body: {name: 'n', text: '放行按鈕壞了', not_security: '按鈕壞掉'}}, '一句話帶理由');
+assert.deepStrictEqual(newRequest('放行\n第二行', [], null, 'n', '按鈕壞掉'),
+  {path: 'paste', body: {name: 'n', text: '放行\n第二行', files: [], not_security: '按鈕壞掉'}}, '貼上帶理由');
+assert.deepStrictEqual(newRequest('x', [], null, 'n', '  '), {path: 'new', body: {name: 'n', text: 'x'}}, '理由空白就不帶');
+assert.match(html, /<input id="new-not-security"[^>]*placeholder="不是安全問題的理由（選填/, 'newbar 有選填的理由欄');
 
 assert.strictEqual(MAX_ATTACH, 10 * 1024 * 1024);
 const exact = {name: 'ok.bin', size: MAX_ATTACH}, big = {name: 'big.bin', size: MAX_ATTACH + 1};

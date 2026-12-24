@@ -128,6 +128,9 @@ def main() -> None:
     except Unreadable as e:
         print("scenario-check: %s" % e, file=sys.stderr)
         sys.exit(2)
+    except Exception as e:   # 比對沒跑完：退出 1 會被當成「少了 scenario」只印不擋，要回 2 算缺項
+        print("scenario-check: 比對失敗：%s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(2)
     for line in lines:
         print(line)
     sys.exit(1 if lines else 0)

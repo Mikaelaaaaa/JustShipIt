@@ -384,6 +384,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertIn("--name long-log ", self.log.read_text())
 
+    def test_new_and_paste_forward_not_security_reason(self):
+        # 一句話含「放行」這類守衛字眼時 opsx new 要理由；看板的選填欄位有填才傳 --not-security（spec-card-archive-mechanisms D7）
+        status, _, body = self.req("/api/new", {"name": "board-btn", "text": "看板的放行按鈕沒反應", "not_security": "按鈕壞掉不是守衛"}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.log.read_text().strip(), "new --source me --name board-btn --not-security 按鈕壞掉不是守衛 -- 看板的放行按鈕沒反應")
+        self.log.write_text("")
+        status, _, body = self.req("/api/paste", {"name": "board-btn", "text": "放行\n第二行", "files": [], "not_security": "按鈕壞掉不是守衛"}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertIn("--name board-btn --not-security 按鈕壞掉不是守衛 ", self.log.read_text())
+        self.log.write_text("")
+        for path, body_ in (("new", {"name": "x", "text": "x", "not_security": ""}), ("paste", {"name": "x", "text": "x", "files": [], "not_security": ""})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 200, body)
+            self.assertNotIn("--not-security", self.log.read_text(), "沒填就不帶")
+            self.log.write_text("")
+        for path, body_ in (("new", {"name": "x", "text": "x", "not_security": "a\nb"}), ("paste", {"name": "x", "text": "x", "files": [], "not_security": "a\nb"}),
+                            ("paste", {"name": "x", "text": "x", "files": [], "not_security": 3})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 400, (path, body_, body))
+        self.assertEqual(self.log.read_text(), "")
+
     def test_new_and_paste_reject_missing_or_bad_card_name(self):
         for path, body_ in (("new", {"text": "x"}), ("new", {"name": "", "text": "x"}), ("new", {"name": "Bad Name", "text": "x"}),
                             ("paste", {"text": "a\nb", "files": []}), ("new", {"name": "a--b", "text": "x"}),

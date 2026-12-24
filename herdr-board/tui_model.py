@@ -222,11 +222,18 @@ def card_name_ok(name: str) -> bool:
     return len(name) <= 32 and CARD_NAME_RE.match(name) is not None
 
 
-def new_argv(root: str, data: dict, scope: str | None, name: str, text: str) -> list[str]:
-    """`+` 送出：name 是卡名（opsx new --name）；範圍內只有一個 repo 就建在那裡，否則不帶 --repo，卡進待分類。"""
+def new_argv(root: str, data: dict, scope: str | None, name: str, text: str, not_security: str = "") -> list[str]:
+    """`+` 送出：name 是卡名（opsx new --name）；範圍內只有一個 repo 就建在那裡，否則不帶 --repo，卡進待分類。
+    not_security 有填才帶 --not-security：一句話含守衛字眼時 opsx new 要這個理由。"""
     repos = scope_repos(data, scope)
     where = ["--repo", data["repo_paths"][repos[0]]] if repos is not None and len(repos) == 1 else []
-    return ["bash", "%s/bin/opsx" % root, "new", "--name", name, *where, "--", text]
+    reason = ["--not-security", not_security] if not_security else []
+    return ["bash", "%s/bin/opsx" % root, "new", "--name", name, *where, *reason, "--", text]
+
+
+def asks_not_security(r) -> bool:
+    """opsx new 因為一句話含守衛字眼而拒絕（要帶 --not-security 或標成安全事故）。"""
+    return r.returncode != 0 and "--not-security" in (r.stderr or "")
 
 
 class LineInput:

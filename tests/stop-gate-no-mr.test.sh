@@ -103,6 +103,41 @@ rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔讀不到要求重審：$out" ;; esac
 assert_rc 1 bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R"
+printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
+# 反例（R1.6）：mr: none 卡點名了 openspec 檔，report.md 卻沒有 content 確認行，或寫成 sha：規格改了也看不出來，要求重跑 review
+confirm_report "$(git -C "$R" rev-parse HEAD)"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "mr: none 卡確認行是 sha 要求重審：$out" ;; esac
+printf '# report\n\n### 待修（範圍內）\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "mr: none 卡沒有確認行要求重審：$out" ;; esac
+# 待修還有項目時先回 apply 修，不要求重審（review 這時本來就不寫確認行）
+printf '# report\n\n### 待修（範圍內）\n- openspec/specs/foo/spec.md:1 x · task R1.1\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in */opsx-workflow:apply*) ;; *) fail "待修有項目時要回 apply：$out" ;; esac
+
+# 正例（R1.7）：tasks.md 點名本卡的 report.md、status.json、decisions.tsv、gates.md 與 workplan.yaml 時，這些檔不算進雜湊
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf '  - 備註：結果記進 openspec/changes/spec-only/report.md、openspec/changes/spec-only/status.json、openspec/changes/spec-only/decisions.tsv、openspec/changes/spec-only/gates.md 與 openspec/workplan.yaml\n' >> "$C/tasks.md"
+: > "$C/decisions.tsv"; : > "$C/gates.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "review 會寫的檔不算進雜湊"
+confirm_report "content:$(spec_hash)"; printf 'x\n' >> "$C/decisions.tsv"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "寫進確認行與 decisions.tsv 後不該要求重審：$out" ;; esac
+mv "$C/tasks.md.bak" "$C/tasks.md"; rm -f "$C/decisions.tsv" "$C/gates.md"
+
+# R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不到時 stderr 寫出是哪個路徑
+mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf '  - 備註：也改 openspec/specs/看板/spec.md。之後的卡叫 openspec/changes/k-r<N>，或 openspec/changes/k-r*\n' >> "$C/tasks.md"
+two_hash() { printf 'openspec/specs/foo/spec.md\t%s\nopenspec/specs/看板/spec.md\t%s\n' "$(git hash-object --no-filters "$R/openspec/specs/foo/spec.md")" "$(git hash-object --no-filters "$R/openspec/specs/看板/spec.md")" | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(two_hash)" "中文檔名算進雜湊、佔位不算"
+rm -f "$R/openspec/specs/看板/spec.md"
+rc=0; bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "中文檔名讀不到退出 1"
+assert_grep 'openspec/specs/看板/spec.md' "$FX/ch.err"
+mv "$C/tasks.md.bak" "$C/tasks.md"
 
 # 反例：有 commit 的卡照舊看 sha；tasks.md 點名的 openspec 檔不存在也不影響（沒去讀）
 git -C "$R" checkout -q feat/code-card/mikaela

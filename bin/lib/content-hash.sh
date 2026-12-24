@@ -17,6 +17,8 @@ opsx_content-hash() {
   top="$(opsx_repo_top "$top")"
   d="$(st_card_dir "$top" "$slug")"
   [ -f "$d/tasks.md" ] || die "content-hash: 沒有這張卡的 tasks.md：$d"
-  h="$(st_content_hash "$top" "$d")" || { printf 'opsx: content-hash: %s/tasks.md 沒點名 openspec/ 檔，或點名的檔有讀不到的\n' "$d" >&2; return 1; }
+  local rc=0; h="$(st_content_hash "$top" "$d")" || rc=$?
+  [ "$rc" -ne 3 ] || { printf 'opsx: content-hash: %s/tasks.md 沒點名 openspec/ 檔\n' "$d" >&2; return 1; }
+  [ "$rc" -eq 0 ] || { printf 'opsx: content-hash: %s/tasks.md 點名的檔有讀不到的（上一行）\n' "$d" >&2; return 1; }
   printf 'content:%s\n' "$h"
 }

@@ -16,12 +16,16 @@ opsx_check() {
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
   local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
-  # 歸檔時會掉的 scenario 只印不擋（propose 補回或在 design.md 寫明為什麼刪）；比對跑不成算缺項。
+  # 歸檔時會掉的 scenario 只印不擋（propose 補回或在 design.md 寫明為什麼刪）；比對跑不成（0、1 以外的退出碼）算缺項。
   # 只在這裡叫：Stop hook source 這個檔但不跑 opsx_check，不能依賴 python
   local scen rc=0
   scen="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/scenariocheck.py" "$top" "$slug" 2>&1)" || rc=$?
-  [ "$rc" -ne 2 ] || out="${out:+$out$'\n'}$scen"
-  [ "$rc" -ne 1 ] || printf '%s\n' "$scen"
+  case "$rc" in
+    0) ;;
+    1) printf '%s\n' "$scen" ;;
+    2) out="${out:+$out$'\n'}$scen" ;;
+    *) out="${out:+$out$'\n'}scenario-check 退出 $rc${scen:+：$scen}" ;;
+  esac
   [ -z "$cand" ] || printf '%s\n' "$cand"
   [ -z "$out$gherkin" ] && return 0
   [ -z "$out" ] || printf '%s\n' "$out"
