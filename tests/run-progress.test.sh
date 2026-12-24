@@ -56,5 +56,7 @@ eran() { bash "$E/run.sh" "$@" 2>&1 | sed -n 's/^START //p' | sort | tr '\n' ' '
 assert_eq "$(eran log.test.sh)" "log " "完整檔名只跑那一個"
 assert_eq "$(eran log)" "collect-log log log-api " "其他參數照舊子字串比對"
 assert_eq "$(eran log.test.sh log-api)" "log log-api " "完整檔名與子字串可以混用"
+assert_eq "$(eran tests/log.test.sh)" "log " "帶 tests/ 的完整檔名跟只寫檔名一樣"
+bash "$E/run.sh" tests/log.test.sh > "$FX/path.out" 2>&1 || fail "帶 tests/ 的完整檔名對得到檔時退出 0：$(cat "$FX/path.out")"
 bash "$E/run.sh" nope.test.sh > "$FX/nope.out" 2>&1 && fail "完整檔名對不到檔時要以非 0 結束：$(cat "$FX/nope.out")"
 assert_eq "$(sed -n 's/^START //p' "$FX/nope.out")" "" "對不到時不跑任何檔"

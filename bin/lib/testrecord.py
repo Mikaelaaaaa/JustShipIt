@@ -331,9 +331,14 @@ def vitest_filter(a: str, cwd: str, wt: str) -> str:
 
 
 def runsh_in_scope(args: list, cwd: str, wt: str):
-    # run.sh 跑的是 cwd 的 tests/*.test.sh 與 herdr-board/tests/test_*.py，篩選字比對含副檔名的檔名
-    f = args[0] if args else ""
-    return lambda k: any(f in os.path.basename(p) and os.path.isfile(p)
+    # run.sh 跑的是 cwd 的 tests/*.test.sh 與 herdr-board/tests/test_*.py，判法跟 run.sh 的 picked 一樣：
+    # 檔名含任一個過濾字就在範圍內，.test.sh 結尾的過濾字只看最後一段、要整個檔名相同，沒給過濾字全部都算
+    filters = [os.path.basename(a) if a.endswith(".test.sh") else a for a in args]
+
+    def picked(name: str) -> bool:
+        return not filters or any(name == f if f.endswith(".test.sh") else f in name for f in filters)
+
+    return lambda k: any(picked(os.path.basename(p)) and os.path.isfile(p)
                          for p in (os.path.join(cwd, "tests", k + ".test.sh"), os.path.join(cwd, RUNSH_PY_DIR, k + ".py")))
 
 
