@@ -15,7 +15,7 @@ out="$(gg 'cat > src/newdir/f.test.ts <<EOF
 x
 EOF')"; assert_eq "$(decision "$out")" deny "heredoc 寫測試檔"
 # 有既有測試的目錄、檔名不像測試：不管
-for c in 'cp /tmp/b.test.ts tests/b.test.ts' 'echo x > src/newdir/helper.ts' 'cp a.txt src/newdir/' 'echo hi > out.log' 'echo hi > /dev/null' 'cmd 2>&1' 'echo hi > "$OUT"'; do
+for c in 'cp /tmp/b.test.ts tests/b.test.ts' 'cp test_env.py tests/test_env.py' 'mv tests/env.test.ts tests/env-loader.test.ts' 'cp environment.spec.ts tests/environment.spec.ts' 'echo x > src/newdir/helper.ts' 'cp a.txt src/newdir/' 'echo hi > out.log' 'echo hi > /dev/null' 'cmd 2>&1' 'echo hi > "$OUT"'; do
   out="$(gg "$c")"; assert_eq "$out" "" "不該出聲（${c}）: $(reason "$out")"
 done
 # 授權之後放行

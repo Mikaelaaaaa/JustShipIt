@@ -60,12 +60,15 @@ for c in 'cp /tmp/x "$OUT"' 'cp /tmp/x $OUT' 'echo k > $LOG' 'cp /tmp/x $(mktemp
 done
 
 # Scenario: git add 的排除 pathspec 不是要加進去的檔
-for c in "git add . ':(exclude).env'" "git add . ':!.env'" "git add . ':^.env'" 'git add . :!.env' "git add -A -- ':(top,exclude).env.local'"; do
+for c in "git add . ':(exclude).env'" "git add . ':!.env'" "git add . ':^.env'" 'git add . :!.env' "git add -A -- ':(top,exclude).env.local'" \
+  "git add . ':(exclude).env' && echo \"added x\"" "git commit -m \"fix (x)\" && git add . ':(exclude).env'" \
+  "git add . ':/!.env'"; do
   out="$(at "$c")"
   assert_eq "$(decision "$out")" allow "排除 pathspec 要放行（${c}）: $(reason "$out")"
 done
-# 排除 pathspec 旁邊另有讀不全又提到 env 的路徑，照舊擋
-for c in "git add ':(top).env'" "git add ':(exclude)a.txt' \"\$ENV_FILE\""; do
+# 排除 pathspec 旁邊另有讀不全又提到 env 的路徑，照舊擋；attr 魔術裡的 exclude 是屬性名，不是排除；跳脫的引號不能讓 include 被當成排除
+for c in "git add ':(top).env'" "git add ':(exclude)a.txt' \"\$ENV_FILE\"" "git add ':(attr:!exclude).env'" \
+  "git add ':(top,attr:exclude).env'" "echo \\\":! ; git add \":(top).env\"" "git add ':!.env' \"\$ENV_FILE\""; do
   out="$(at "$c")"
   assert_eq "$(decision "$out")" deny "不是排除的讀不全 env 路徑要擋（${c}）: $(reason "$out")"
 done

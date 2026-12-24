@@ -384,19 +384,16 @@ ADD_ARGS=$(awk -F$'\x1f' '$1 == "call" && $2 == "add" {print $3}' <<< "$GIT_CALL
 while IFS= read -r word; do
   [[ -z "$word" ]] || ADD_ARGS+=$'\n'"$(awk -F$'\x1f' -v w="$word" '$1 == "call" && $2 == w {print $3}' <<< "$GIT_CALLS")"
 done <<< "$ALIAS_ADD_WORDS"
-# An exclude pathspec (:!.env, :^.env, :(exclude).env) keeps a file out of the add. The skeleton turns a quoted value
-# with ( ) or a blank into '' or "", so such a placeholder counts as an exclude only when every quoted value the
-# skeleton empties out is one.
-is_exclude_pathspec() { [[ "$1" =~ ^:(\!|\^|\([^\)]*exclude[^\)]*\)) ]]; }
-QUOTED_EXCLUDES=1
-while IFS= read -r q; do
-  q="${q:1:${#q}-2}"
-  [[ "$q" =~ [[:space:]\|\&\;\<\>\(\)\$\`] ]] || continue
-  is_exclude_pathspec "$q" || QUOTED_EXCLUDES=0
-done < <(grep -oE "'[^']*'|\"[^\"]*\"" <<< "$COMMAND" || true)
+# An exclude pathspec (:!.env, :^.env, :(exclude).env) keeps a file out of the add. A literal one arrives as written;
+# one with ( ), a blank or $ arrives as the skeleton's '' or "", which cannot be traced back to its value. gitcalls
+# counts those exclude values in the original command, and the placeholders are all taken for excludes only when
+# there are no more of them than that count: a single include placeholder next to an exclude keeps every one held.
+is_exclude_pathspec() { [[ "$1" =~ ^:[/\!^]*[\!^] ]]; }
+EMPTIED_EXCLUDES=$(awk -F$'\x1f' '$1 == "addexcludes" {print $2}' <<< "$GIT_CALLS")
+PLACEHOLDERS=$(tr ' ' '\n' <<< "$ADD_ARGS" | grep -cxE "''|\"\"" || true)
 while IFS= read -r path; do
   is_exclude_pathspec "$path" && continue
-  [[ ( "$path" == "''" || "$path" == '""' ) && "$QUOTED_EXCLUDES" == 1 ]] && continue
+  [[ ( "$path" == "''" || "$path" == '""' ) && "$PLACEHOLDERS" -le "${EMPTIED_EXCLUDES:-0}" ]] && continue
   if [[ -n "$path" ]] && env_path_held "$path" "$COMMAND"; then
     UNREADABLE_NOTE=""
     is_env_file "$path" || UNREADABLE_NOTE=" The path cannot be read (a wildcard, quotes, a variable or a command substitution) and the command mentions env, so write the literal file name."

@@ -44,6 +44,7 @@
                             shell 前面有 timeout、stdbuf 這類包裝指令也算）；
                             interpreter、直譯器名：python、node、perl、ruby 的 -c／-e／-p／-E 字面字串或 heredoc 本體同時含 git 與
                             push、commit、add；
+                            addexcludes、個數：原文 git add 的排除 pathspec 裡骨架收成 ''／"" 的有幾個（見 emptied_add_excludes），沒有就不印；
                             braces、原因：一個字的大括號展開超過 BRACE_LIMIT 個字，或要展開的字太長，只印這一行。
                             cmd-skeleton.pl 失敗時以 1 結束；writes、segment 遇到大括號讀不完也以 1 結束。
                             hooks/security-guard.sh 認 git 子命令只讀它。
@@ -573,14 +574,15 @@ def bsd_positional(words: list[str]) -> list[str]:
 
 def copy_targets(args: list[str]) -> list[str]:
     """cp、mv 寫到的路徑：最後一個參數；它是目錄時（來源不只一個，或結尾是 /）再加上每個來源放進去的路徑。
-    來源只有一個、結尾不是 / 時看不出目標是不是既有目錄（同一條指令可能先 mkdir），來源檔名不分大小寫含 env 時
-    目標本身與 <目標>/<來源檔名> 兩種都算。
-    shortcut: 只有檔名含 env 的來源才多算放進目錄的讀法（單一來源、或帶萬用字元的來源），cp a.test.ts tests/a.test.ts、
+    來源只有一個、結尾不是 / 時看不出目標是不是既有目錄（同一條指令可能先 mkdir），來源檔名不分大小寫含 .env 時
+    目標本身與 <目標>/<來源檔名> 兩種都算；只含 env 的（test_env.py）不算，否則改名測試檔會多出一個像測試目錄的目標。
+    shortcut: 只有檔名提到 env 的來源才多算放進目錄的讀法（單一來源看 .env、帶萬用字元的來源看 env），cp a.test.ts tests/a.test.ts、
     cp src/*.txt out/ 不加；萬用字元沒寫出 env 的（cp config/* deploy/ 帶走 prod.env）靠 .gitignore，真的有人這樣寫 env 檔再補。"""
     target, sources = args[-1], args[:-1]
     names = [source.rstrip("/").rsplit("/", 1)[-1] for source in sources]
     single = len(sources) == 1 and not target.endswith("/")
-    names = [name for name in names if "env" in name.lower() or not (single or re.search(r"[*?\[]", name))]
+    names = [name for name in names
+             if ("env" in name.lower() if re.search(r"[*?\[]", name) else not single or ".env" in name.lower())]
     return [target] + [target.rstrip("/") + "/" + name for name in names]
 
 
@@ -1479,6 +1481,38 @@ def unknown_global_option(options: list[str]) -> str:
     return ""
 
 
+def is_exclude_pathspec(word: str) -> bool:
+    """git 的排除 pathspec：長寫法 :(…) 裡逗號分開的某一項正好是 exclude（attr:!exclude 是屬性名，不算），
+    或短寫法 : 後面的魔術字元（/、!、^）裡有 ! 或 ^。"""
+    if word.startswith(":("):
+        return ")" in word and "exclude" in (m.strip() for m in word[2:word.index(")")].split(","))
+    return bool(re.match(r":[/!^]*[!^]", word))
+
+
+def emptied_add_excludes(command: str) -> int:
+    """原文裡 git add 的排除 pathspec 中，骨架會收成 ''／"" 的個數（帶空白、運算子、$ 或反引號的）。
+    原文照 shell 的引號與跳脫切字，骨架的佔位字對不回是哪個值，security-guard 只在佔位字不比這個數多時才全部當排除。
+    引號讀不出時回 0，佔位字照舊當讀不全的路徑。"""
+    lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+    try:
+        tokens = list(lex) + [";"]
+    except ValueError:
+        return 0
+    count, words = 0, []
+    for token in tokens:
+        if not FILTER_OPERATOR.fullmatch(token):
+            words.append(token)
+            continue
+        for i, word in enumerate(words):
+            if word.rsplit("/", 1)[-1] == "git":
+                sub, rest = git_subcommand_args(words[i:])
+                if sub == "add":
+                    count += sum(1 for w in rest if is_exclude_pathspec(w) and re.search(r"[\s|&;<>()$`]", w))
+        words = []
+    return count
+
+
 def git_calls(command: str) -> list[tuple[str, ...]]:
     """指令裡每個 git 字與要擋的寫法，見模組說明的 gitcalls。"""
     # --shell-only: a comment, a python heredoc body or [[ ]] is not a command the shell runs
@@ -1511,6 +1545,9 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
             runs = i == command_at or (i > 0 and words[i - 1] in FIND_EXEC)
             if unknown and (runs or {sub, *rest} & {"push", "commit", "add"}):
                 rows.append(("gopts", unknown))
+    excludes = emptied_add_excludes(command)
+    if excludes:
+        rows.append(("addexcludes", str(excludes)))
     return rows
 
 
