@@ -46,7 +46,9 @@ assert_fixed 'When Agent A lists a D under `D_PREMISE:`, first read the file:lin
 assert_before "$STEP3" 'first read the file:line it cites yourself' 'write a `type: decision` gate that asks whether to change that D' "先查證再開 gate"
 # gate 交使用者：沒有建議、不回 apply；答了之後寫成新 D，要改程式才加 R task
 assert_fixed 'A broken premise is not a MUST_FIX and is not sent back to `/opsx-workflow:apply`: the gate is the only thing written for it.' "$STEP3"
-assert_fixed 'Write that gate with no `建議:` line and no `(Recommended)` option, so the coordinator does not answer it and it waits for the user.' "$STEP3"
+# 只有使用者定的 D 才開沒有建議的題；其他 D 照一般 decision gate（D71）
+assert_fixed 'When that D is a user'"'"'s Dn, as `../logic-map/SKILL.md` defines it, only the user can overturn it: write that gate with no `建議:` line and no `(Recommended)` option, so the coordinator does not answer it and it waits for the user. Any other D (agent 自定, decided or judged by the coordinator, or with a `自動採用：` line) gets an ordinary decision gate with a `建議:` line and its first option marked `(Recommended)`, which the coordinator may answer.' "$STEP3"
+! grep -qF 'The D was the user'"'"'s call, so the user decides' "$STEP3" || fail "不能再把每條 D 都當成使用者定的"
 assert_fixed 'Once it is answered, write the answer into design.md as a new D, in the shape `../babysit/SKILL.md` step 1 writes a ruling, and when the answer asks for a code change, add an R task for it under `## R<N>. review 退回` in tasks.md.' "$STEP3"
 
 # 以已接受的取捨駁回要點名那個情況
