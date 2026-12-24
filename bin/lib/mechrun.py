@@ -9,7 +9,6 @@ profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10�
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -131,15 +130,6 @@ def profile_text(worktree, state, home, tmpdir):
     ]) + "\n"
 
 
-def write_profile(state, label, gate, worktree):
-    """寫這個 gate 的 profile 到 <state>/mechrun/<名>.sb，回路徑。"""
-    name = hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-    path = os.path.join(state, LOCK_DIR, name + ".sb")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    safefile.write_atomic(path, profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir()))
-    return path
-
-
 failed_mark = mechshape.failed_mark
 
 
@@ -197,14 +187,15 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
     if sbx is None:
         log(state, "?? %s gate %s 找不到 sandbox-exec，不代跑：%s" % (label, gate, cmd))
         return 1
-    profile = write_profile(state, label, gate, worktree)
+    # profile 用 -p 直接帶，不寫檔：agent pane 寫得進 state 目錄，寫成檔的話排隊等 vitest 鎖的期間可能被換掉
+    profile = profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir())
     # 沙盒套不上、opsx 起不來是環境錯誤：照測試結果作答的話，agent 會去修一個不存在的紅燈
     try:
-        rc, out, err = run_bounded([sbx, "-f", profile, "/usr/bin/true"], 30, cwd=worktree)
+        rc, out, err = run_bounded([sbx, "-p", profile, "/usr/bin/true"], 30, cwd=worktree)
         if rc != 0:
             why = " ".join((err or out).split())[:200] or ("exit %s" % rc)
             return give_up(state, label, gate, cmd, "代跑起不來", "沙盒套不上：%s" % why, "沙盒套不上：%s" % why)
-        boxed = "%s -f %s %s" % (shlex.quote(sbx), shlex.quote(profile), cmd)
+        boxed = "%s -p %s %s" % (shlex.quote(sbx), shlex.quote(profile), cmd)
         # 拿到鎖才開始計時：排隊不是測試慢（D31）
         lock = vitestqueue.acquire(os.path.join(state, "vitest.lock"), label)
         try:
