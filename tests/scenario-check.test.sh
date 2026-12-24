@@ -177,6 +177,17 @@ delta '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n\n## ADDED 
 subn a '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
 subn b '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
 check; assert_eq "$?" 0 "拿掉再重新加、主殼照寫：$(cat "$OUT")"
+# 主殼只寫 ADDED R、沒寫 REMOVED R：印（design D17）；主殼寫 MODIFIED R：不印
+delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
+subn a '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
+subn b '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
+check; assert_eq "$?" 1 "拿掉再重新加、主殼只寫 ADDED 要退出 1：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" 'subs/b/specs/cap: "R" 主規格原本就有，主殼 specs/cap 只寫了 ADDED；寫成 MODIFIED，或 REMOVED 加 ADDED' "只寫 ADDED 印一行"
+# 主規格的 R 原有 scenario A；MODIFIED 留著 A，免得少 scenario 的比對另外印
+delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: N\n'
+subn a '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
+subn b '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
+check; assert_eq "$?" 0 "拿掉再重新加、主殼寫 MODIFIED：$(cat "$OUT")"
 # 兩次 MODIFIED，後一次刻意拿掉 B，主殼 MODIFIED R 只有 A：不印
 delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
 subn a '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'

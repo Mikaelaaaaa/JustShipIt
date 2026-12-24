@@ -177,7 +177,7 @@ def unsynced(top: str, slug: str) -> list:
     """子殼 spec 沒抄進主殼 specs/ 的需求與 scenario 標題：openspec archive 只同步主殼，沒抄的進不了主規格。只比名稱與標題。
 
     子殼照 workplan 的順序疊成一份淨結果（folded），再拿主殼對它比：同卡新增的要在主殼 ADDED，主規格原有的改了要在
-    MODIFIED、改名要在 RENAMED、拿掉要在 REMOVED；拿掉又重新加的那條在主殼 ADDED 或 MODIFIED 都算。"""
+    MODIFIED、改名要在 RENAMED、拿掉要在 REMOVED；主規格原有的拿掉又重新加，主殼要寫 MODIFIED，或 REMOVED 加 ADDED。"""
     card = os.path.join(top, "openspec", "changes", slug)
     found = {}
     for path in glob.glob(os.path.join(glob.escape(card), "subs", "*", "specs", "*", "spec.md")):
@@ -212,10 +212,16 @@ def unsynced(top: str, slug: str) -> list:
                        for s in scenarios or [] if s not in have[name])
 
         for name, e in cur.items():
+            if e["orig"] is None and name in removed:
+                # 主規格原本就有的 R 拿掉又加回：歸檔時只收得下 MODIFIED R，或 REMOVED R 加 ADDED R（design D17）
+                if name in main["ADDED"] and name not in main["REMOVED"] and name not in main["MODIFIED"]:
+                    out.append('%s: "%s" 主規格原本就有，主殼 specs/%s 只寫了 ADDED；寫成 MODIFIED，或 REMOVED 加 ADDED'
+                               % (e["src"], name, cap))
+                    continue
+                compare(e["src"], name, e["scen"], dict(main["MODIFIED"], **main["ADDED"]))
+                continue
             if e["orig"] is None:
-                # 拿掉主規格的 R 再重新加 R，主殼寫 MODIFIED R 也是同一個結果
-                have = dict(main["MODIFIED"], **main["ADDED"]) if name in removed else main["ADDED"]
-                compare(e["src"], name, e["scen"], have)
+                compare(e["src"], name, e["scen"], main["ADDED"])
                 continue
             if e["orig"] != name and main["RENAMED"].get(name) != e["orig"]:
                 out.append('%s: "%s" 沒抄進主殼 specs/%s' % (e["src"], name, cap))
