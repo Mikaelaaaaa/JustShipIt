@@ -260,6 +260,9 @@ age_secs_ok() { # <error 文字> <期待秒數>
 age_secs_ok "MR 狀態是 1600 秒前的快取，重抓一直沒成功" 600 && fail "1600 秒不該符合期待的 600 秒"
 age_secs_ok "MR 狀態是 13600 秒前的快取，重抓一直沒成功" 3600 && fail "13600 秒不該符合期待的 3600 秒"
 age_secs_ok "MR 狀態是 1602 秒前的快取，重抓一直沒成功" 600 && fail "1602 秒不該符合期待的 600 秒"
+# 容許多 1 到 2 秒不靠跑測試時剛好跨秒，直接比對
+age_secs_ok "MR 狀態是 3601 秒前的快取，重抓一直沒成功" 3600 || fail "3601 秒要符合期待的 3600 秒"
+age_secs_ok "MR 狀態是 602 秒前的快取，重抓一直沒成功" 600 || fail "602 秒要符合期待的 600 秒"
 age_row() { # <秒> <error 要不要有>
   wait_unlock "$CACHE.lock"
   printf '%s\n' '{"url": "x", "state": "ready", "head_sha": "old111", "error": null}' > "$CACHE"; aged "$1" "$CACHE"
