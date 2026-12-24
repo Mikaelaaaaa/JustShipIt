@@ -414,9 +414,41 @@ def fold_card(top: str, src: str, into: str, dry: bool = False) -> list:
         return [d for d in chain.card_deps(prs, features, src) if d not in have and not chain.dep_met(top, prs, d)]
 
 
-def drop_card(top: str, src: str) -> bool:
+def _check_shape(path: str, plan, then: str) -> None:
+    """workplan 每層都要是 drop_card 讀得懂的形狀，不然丟 WorkplanError 點出哪一層、哪個名字，後面接 then 說卡現在的狀況。
+    depends-on 是字串時 `src in` 會變子字串比對，所以也算形狀錯，不替它猜成單一元素。"""
+    def bad(where: str, what: str):
+        raise WorkplanError("%s 的 %s 不是 %s，%s" % (path, where, what, then))
+
+    def items(node: dict, key: str, where: str) -> list:
+        got = node.get(key)
+        if got is None:
+            return []
+        if not isinstance(got, list) or not all(isinstance(x, dict) for x in got):
+            bad("%s 的 %s" % (where, key), "每個元素都是 mapping 的 list")
+        return got
+
+    def deps(node: dict, where: str) -> None:
+        got = node.get("depends-on")
+        if got is not None and not isinstance(got, list):
+            bad("%s 的 depends-on" % where, "list（寫成 [名字]）")
+
+    if not isinstance(plan, dict):
+        bad("workplan 最上層", "mapping")
+    for f in items(plan, "features", "workplan"):
+        fw = "feature %s" % f.get("name")
+        deps(f, fw)
+        for p in items(f, "prs", fw):
+            pw = "PR %s" % p.get("name")
+            deps(p, pw)
+            for c in items(p, "changes", pw):
+                deps(c, "change %s" % c.get("name"))
+
+
+def drop_card(top: str, src: str, dry: bool = False) -> bool:
     """捨棄 src：workplan 拿掉它的 PR（同 _folded），依賴 src 的改成依賴 src 還沒合的依賴（含所屬 feature 上的），沒有就直接拿掉。
-    不然依賴 src 的卡會在 src 的依賴合進來之前就被派出去。不在 workplan 回 False、不寫；改完讀不回或還留著 src 就 raise，不寫。"""
+    不然依賴 src 的卡會在 src 的依賴合進來之前就被派出去。不在 workplan 回 False、不寫；形狀不對、改完讀不回或還留著 src 就 raise，不寫。
+    dry 只驗形狀、算改寫，不寫檔。"""
     path = os.path.join(top, "openspec", "workplan.yaml")
     if not os.path.exists(path):
         return False
@@ -424,6 +456,9 @@ def drop_card(top: str, src: str) -> bool:
         with open(path, encoding="utf-8") as f:
             old = f.read()
         plan = chain.load_workplan(path)
+        # 不帶 dry 的這次只在卡歸檔之後跑（inboxmerge.drop），試算之後才被改壞時不能再說沒有動卡
+        _check_shape(path, plan, "沒有動卡；改好 workplan 再捨棄" if dry
+                     else "卡已歸檔；手動從 workplan 拿掉 %s 的 PR 與依賴它的 depends-on" % src)
         prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
         inherit = [d for d in chain.card_deps(prs, plan.get("features") or [], src) if chain.dep_state(top, prs, d) == "open"]
         new = _folded(old, src, None, plan, inherit)
@@ -433,7 +468,8 @@ def drop_card(top: str, src: str) -> bool:
         now = [p for f in got for p in f.get("prs") or []]
         if chain.find_pr(now, src) is not None or any(src in (x.get("depends-on") or []) for x in got + now + [c for p in now for c in p.get("changes") or []]):
             raise WorkplanError("%s 裡的 %s 改不乾淨，沒寫；手動把它的 PR 拿掉、依賴它的 depends-on 刪掉它" % (path, src))
-        safefile.write_atomic(path, new)
+        if not dry:
+            safefile.write_atomic(path, new)
         return True
 
 

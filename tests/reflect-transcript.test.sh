@@ -97,4 +97,79 @@ assert_fixed "run \`opsx transcript-extract <card slug> --prompt '<first line of
 assert_fixed 'Read the file at the path it prints' "$RS"
 assert_not_fixed 'Inside autopilot the extraction command is denied' "$RS"
 assert_not_fixed '## reflect-extract' "$RS"
+
+# --- 抽出檔遮掉密鑰（transcript-redact Scenario Outline）：樣本用拼接產生，這個檔被 commit 掃描時才不會被擋 ---
+# 驗收：openspec/changes/runtime-fixes-followups/subs/transcript-redact/specs/transcript-redact/spec.md
+q='"'; rep() { printf "%${2}s" "" | tr ' ' "$1"; }
+mk_change "$R" sec
+SWT="$FX/sec-wt"; mkdir -p "$SWT"
+SPROJ="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$SWT" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$SPROJ"
+jq --arg wt "$SWT" '. + {"Acmecorp-AI/sec":{"worktree":$wt,"mode":"autopilot"}}' "$OPSX_STATE_DIR/dispatch.json" > "$FX/d.json"
+mv "$FX/d.json" "$OPSX_STATE_DIR/dispatch.json"
+tool() { jq -nc --arg c "$1" '{type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input:{command:$c}}]}}'; }
+LATE="ghp_$(rep b 36)"
+SECRETS=("AKIA""ABCDEFGHIJKLMNOP" "ghp_$(rep a 36)" "sk-ant-$(rep a 80)" "postgres:""//user:pw@host:5432/db"
+  "password = ${q}hunter2hunter2${q}" "-----BEGIN OPENSSH ""PRIVATE KEY-----")
+HF="hf_$(rep c 34)"
+USR="AKIA""QRSTUVWXYZ234567"; TXT="ghp_$(rep d 36)"; ARR="hf_$(rep e 34)"
+KVP="kv-pass""word-1"; KVS="kv-sec""ret-2"; KVT="kv-tok""en-3"
+KVA="kv-auth""header-4"; KVK="kv-api""key-5"; KVAK="kv-api""key-6"; KVC="kv-cred""ential-7"
+{
+  printf '%s\n' '{"type":"user","message":{"content":"抽密鑰"}}'
+  for s in "${SECRETS[@]}"; do tool "run $s now"; done
+  # tostring 後 {"command":" 佔 12 字，ghp_ 從第 390 字開始，跨過 400 字截斷點
+  tool "$(rep x 378)$LATE"
+  jq -nc --arg c "token is $HF" '{type:"user",message:{content:[{type:"tool_result",content:$c}]}}'
+  # text 是 null 的區塊：照舊當空字串，不讓整次抽取失敗
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":null},{"type":"text","text":"null 之後的話"}]}}'
+  # 使用者直接貼在提問裡（content 是字串）、assistant 在回覆文字裡重複、tool_result 的 content 是陣列
+  jq -nc --arg c "貼了 $USR" '{type:"user",message:{content:$c}}'
+  jq -nc --arg c "key $TXT" '{type:"assistant",message:{content:[{type:"text",text:$c}]}}'
+  jq -nc --arg c "found $ARR" '{type:"user",message:{content:[{type:"tool_result",content:[{type:"text",text:$c}]}]}}'
+  # 鍵和值拆在兩個字串（R9.1、D11）：鍵名含 password、secret、token、api_key、apikey、authorization、credential 的值要遮；
+  # pwd、cwd 是工作目錄，照留
+  jq -nc --arg p "$KVP" --arg s "$KVS" --arg t "$KVT" --arg a "$KVA" --arg k "$KVK" --arg ak "$KVAK" --arg c "$KVC" \
+    '{type:"assistant",message:{content:[{type:"tool_use",name:"Login",input:{user:"alice",Password:$p,client_secret:$s,auth:{api_token:$t},
+      Authorization:$a,x_api_key:$k,apikey:$ak,db_credential:$c,pwd:"/repo",cwd:"/repo/sub"}}]}}'
+} > "$SPROJ/s.jsonl"
+sout="$(cd "$R" && opsx transcript-extract sec 2>"$FX/err")" || fail "有密鑰的 transcript 要回 0: $(cat "$FX/err")"
+assert_grep '"c":"貼了 \[REDACTED\]"' "$sout"; assert_grep '"c":"key \[REDACTED\]"' "$sout"
+assert_eq "$(jq -r 'select(.c | startswith("[tool] Login")) | .c' "$sout")" \
+  '[tool] Login {"user":"alice","Password":"[REDACTED]","client_secret":"[REDACTED]","auth":{"api_token":"[REDACTED]"},"Authorization":"[REDACTED]","x_api_key":"[REDACTED]","apikey":"[REDACTED]","db_credential":"[REDACTED]","pwd":"/repo","cwd":"/repo/sub"}' \
+  "鍵名含密碼字樣的值要遮、其他鍵照留"
+for s in "${SECRETS[@]}" "$HF" "$USR" "$TXT" "$ARR" "$KVP" "$KVS" "$KVT" "$KVA" "$KVK" "$KVAK" "$KVC"; do
+  grep -qF -- "$s" "$sout" && fail "抽出檔不能含密鑰樣本 ${s}：$(cat "$sout")"
+done
+grep -qF 'ghp_b' "$sout" && fail "跨過截斷點的密鑰前半段不能漏出：$(cat "$sout")"
+assert_eq "$(jq -r 'select(.c | contains("[REDACTED]")) | .c' "$sout" | grep -c '^\[')" 10 "工具的十則都要遮成 [REDACTED]：$(cat "$sout")"
+assert_grep '\[tool\] Bash' "$sout"; assert_grep '\[result\] token is \[REDACTED\]' "$sout"
+assert_grep 'null 之後的話' "$sout"
+
+# --- 沒有密鑰的內容不變（反例）：上面「有 transcript」那段的逐列比對沒有 [REDACTED] ---
+assert_not_grep 'REDACTED' "$out"
+
+# --- 讀不到 pattern 檔時不寫出未遮的檔（反例）---
+mkdir -p "$FX/root"; cp -R "$OPSX_ROOT/bin" "$OPSX_ROOT/hooks" "$FX/root/"; rm "$FX/root/hooks/secret-patterns.txt"
+rm -f "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
+rc=0; (cd "$R" && OPSX_ROOT="$FX/root" bash "$FX/root/bin/opsx" transcript-extract sec) > "$FX/out" 2> "$FX/err" || rc=$?
+[ "$rc" -ne 0 ] || fail "讀不到 pattern 檔要非零：$(cat "$FX/out")"
+assert_grep 'secret-patterns.txt' "$FX/err"
+[ ! -s "$FX/out" ] || fail "讀不到 pattern 檔不印路徑: $(cat "$FX/out")"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl.tmp"
+# pattern 檔在但一條規則都沒有（D9）：跟 commit 掃描一樣擋，不寫出未遮的檔
+printf '\n\n' > "$FX/root/hooks/secret-patterns.txt"
+rc=0; (cd "$R" && OPSX_ROOT="$FX/root" bash "$FX/root/bin/opsx" transcript-extract sec) > "$FX/out" 2> "$FX/err" || rc=$?
+[ "$rc" -ne 0 ] || fail "pattern 檔沒有規則要非零：$(cat "$FX/out")"
+assert_grep 'secret-patterns.txt' "$FX/err"
+[ ! -s "$FX/out" ] || fail "pattern 檔沒有規則不印路徑: $(cat "$FX/out")"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl"
+assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-sec.jsonl.tmp"
+
+# --- 兩條抽取路徑用同一份 filter（正例）：reflect 沒卡路徑引用同一個 filter 檔與 pattern 檔，不再內嵌 jq ---
+assert_fixed '-f "<opsx root>/bin/lib/transcript-filter.jq"' "$RS"
+assert_fixed '--rawfile pats "<opsx root>/hooks/secret-patterns.txt"' "$RS"
+assert_not_fixed 'elif .type=="tool_use"' "$RS"
+assert_fixed '-f "$OPSX_ROOT/bin/lib/transcript-filter.jq"' "$OPSX_ROOT/bin/lib/transcript-extract.sh"
+assert_fixed '--rawfile pats "$OPSX_ROOT/hooks/secret-patterns.txt"' "$OPSX_ROOT/bin/lib/transcript-extract.sh"
 echo ok

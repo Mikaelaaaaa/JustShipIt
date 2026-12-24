@@ -570,7 +570,8 @@ assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "gate 開著不再開�
 assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
 assert_eq "$(count '^notification show \[demo/g\] ')" 0 "第二輪不重送"
 # 答「刻意拿掉」：照樣歸檔；答別的（說補回了但 delta 還是少）：不歸檔
-sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta\n' >> "$GATES_G"
+# 驗收：specs/archive-scenario-drop-check/spec.md「答別的而 delta 仍少時不歸檔（反例）」「答刻意拿掉時照樣歸檔（正例）」
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta，照常歸檔\n' >> "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^openspec archive')" 0 "答了補回但還少，不歸檔：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'scenario' || fail "答了補回但還少要記 ??：$(cat "$LOG")"
@@ -583,6 +584,7 @@ assert_eq "$(count '^notification show \[demo/g\] ')" 0 "-r2 開著不再通知"
 sed -i '' '1,/^answer: /s/^answer: .*/answer: 刻意拿掉：照樣歸檔/' "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_eq "$(grep -cE '^## scenario-drop-' "$GATES_G")" 2 "答刻意拿掉：照樣歸檔，不開下一輪：$(cat "$GATES_G")"
 # 沒少就照常歸檔（反例）
 scn_clean; scn_fx "A B"; cards "[$G]"
 round || fail "rc: $(cat "$FX/out")"
@@ -3272,6 +3274,34 @@ fixw '"idle"' '{}' 0 1 "互動模式交不回：通知一次" '{"mode":"interact
 fixround '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
 assert_eq "$(cantfix)" 0 "同一個 head 交不回只通知一次：$(cat "$OPSX_FAKE_LOG")"
 fixw '"idle"' '{}' 0 1 "有 drive 交不回：通知一次" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":4242}'
+# 等 agent 修叫滿上限開 gate（logic-fix-hand-back Scenario Outline）
+fixg() { # <agent_status JSON> <叫過幾次> <幾分鐘前> <送 pr 次數> <gate 數> <說明>
+  rm -f "$MEMO" "$MG"; printf '{}' > "$ATT"
+  [ "$2" -eq 0 ] || hb '邏輯表要改' "$2" "$3" > "$ATT"   # 叫過 0 次就是沒有紀錄，不帶上次時間
+  fixround "$1" "$DN"
+  assert_eq "$(prd) $(stuck_gates)" "$4 $5" "$6：$(cat "$OPSX_FAKE_LOG")"
+}
+fixg '"idle"' 0 0 1 0 "等 agent 修、叫過 0 次：送 pr"
+fixg '"idle"' 1 11 1 0 "等 agent 修、叫過 1 次、11 分鐘前：送 pr"
+fixg '"idle"' 2 11 0 1 "等 agent 修、叫滿 2 次：開 gate"
+grep -q '^問題: .*邏輯表要改' "$MG" || fail "gate 要寫卡在邏輯表要改：$(cat "$MG")"
+fixg '"done"' 2 11 0 1 "等 agent 修、done 叫滿 2 次：開 gate"
+fixg '"idle"' 2 5 0 0 "等 agent 修、第 2 次之後 10 分鐘內：先等 agent"
+fixg '"working"' 2 11 0 0 "等 agent 修、agent 在做：不動"
+# gate 開著時不再送也不再開
+fixg '"idle"' 2 11 0 1 "叫滿開 gate"
+fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates) $(cantfix)" "0 1 0" "等 agent 修 gate 開著：不送、不開第二題、不通知交不回：$(cat "$OPSX_FAKE_LOG")"
+# 答我來處理就不再叫、答再試從 0 算
+printf 'status: answered\nanswer: 我來處理\n' >> "$MG"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "0 1" "等 agent 修答我來處理：不再送 pr：$(cat "$OPSX_FAKE_LOG")"
+perl -pi -e 's/^answer: .*/answer: 再試 2 次/' "$MG"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "1 1" "等 agent 修答再試：從 0 算，送 pr 一次：$(cat "$OPSX_FAKE_LOG")"
+# 從 0 算：舊的 2 次與 gate 都清掉，只剩這一輪的 1 次；沒清的話每輪都會照舊答案再送、永遠不再開 gate
+assert_eq "$(jq -r '."demo/m".reasons["邏輯表要改"] | "\(.n) \(.gate // "無")"' "$ATT")" "1 無" "答再試後次數從 0 算、不帶舊 gate：$(cat "$ATT")"
+# 重新叫滿：開第 2 題，不送
+hb '邏輯表要改' 2 11 > "$ATT"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "0 2" "答再試後重新叫滿：開第 2 題 gate、不送 pr：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---
