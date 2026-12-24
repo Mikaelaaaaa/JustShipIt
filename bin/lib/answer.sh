@@ -317,7 +317,10 @@ answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> 
   fi
   if [ -n "${8:-}" ]; then
     err="$(bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$9" ${10:+--failed} --gate "$4" --opened-at "$5" < "$8" 2>&1 >/dev/null)" || rc=$?
-    [ "$rc" = 0 ] || printf '代跑的輸出沒寫成測試紀錄：%s' "$err"
+    case "$rc" in
+      0) case "$err" in *不算任何檔*) printf '%s' "$err" ;; esac ;;
+      *) printf '代跑的輸出沒寫成測試紀錄：%s' "$err" ;;
+    esac
     return 0
   fi
   # 建議原文交給 add，由它取出測試指令判斷格式與 ::（design D5）

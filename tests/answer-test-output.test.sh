@@ -89,6 +89,15 @@ gates; opened
 opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --failed --output-file "$F/vitest-fail.txt" -- "協調者代跑：pnpm vitest run a.test.ts → exit 1" >/dev/null || fail "answer 退出非 0：--failed"
 assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "--failed 的紀錄要標成整次失敗"
 opsx test-record verdict demo-card --repo "$R" a.test.ts | grep -q $'\tred' || fail "--failed 之後 a.test.ts 要判紅"
+# 帶輸出檔但只記得到總數（一個案例都沒跑）：答案照寫，stderr 與送給 agent 的話都說不算任何檔（D11）
+printf '\n Test Files  no tests\n      Tests  no tests\n' > "$FX/vitest-none.txt"
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$FX/vitest-none.txt" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：只記總數"
+assert_eq "$(lines "$J")" "$((n + 1))" "只記總數也照寫一筆：$err"
+assert_grep '^status: answered' "$C/gates.md"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+grep -q '不算任何檔' "$OPSX_FAKE_LOG" || fail "agent 要收到不算任何檔：$(cat "$OPSX_FAKE_LOG")"
 # 選項沒成對、輸出檔讀不到：不動 gates.md、不寫紀錄，退出非 0
 while IFS='|' read -r why want; do
   gates; opened
