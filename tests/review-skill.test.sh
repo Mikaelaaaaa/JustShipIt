@@ -195,6 +195,9 @@ for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 
   'While an item is still open, write no such line.'; do
   assert_fixed "$k" "$FX/confirm"
 done
+# R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
+assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"
+assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
 assert_fixed '### 確認時看到的其他 bug' "$STEP5"
 assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$STEP5"
 # review 不產邏輯表，brief 也不帶；舊的多輪寫法不能回來
