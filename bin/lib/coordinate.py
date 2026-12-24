@@ -100,6 +100,9 @@ USAGE_LIMIT_RESET_DATED = re.compile(r"resets\s+([A-Za-z]{3})\s+(\d{1,2})\s+at\s
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 # 合併後交給卡自己的 /archive（它標 workplan merged、叫 opsx chain）；過了這麼久還沒歸檔就要人看
 ARCHIVE_GRACE_MINUTES = 30
+# 主 checkout 跟不上 main 時，只有這個原因有改動可看；通知與看板 banner 只對它提示 git status
+MAIN_BLOCKED = "沒 commit 的改動擋住 pull"
+MAIN_PULL_TIMEOUT = int(os.environ.get("OPSX_MAIN_PULL_TIMEOUT", "60"))
 # 收尾前 scenario 比對開的題：少了 scenario 的題 id 是這個前綴加上少掉清單的摘要（清單變了算新的一題），讀不了規格的題只有一個
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
@@ -235,19 +238,22 @@ class Round:
         with safefile.open_append(self.log_path) as f:
             f.write(line + "\n")
 
-    def run(self, args, cwd=None):
-        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    def run(self, args, cwd=None, env=None, timeout=None):
+        try:
+            p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, "", "%d 秒沒結束，已中止" % timeout
         return p.returncode, p.stdout.strip(), p.stderr.strip()
 
     def process_info(self, pane):
         # process-info 是 herdr 專屬，不經 runtime（runtime-module D3）；argv 只寫在這一處
         return self.run(["herdr", "pane", "process-info", "--pane", pane])
 
-    def act(self, args, cwd=None):
+    def act(self, args, cwd=None, env=None, timeout=None):
         if self.dry:
             self.log("DRY " + " ".join(args))
             return 0, "", ""
-        rc, out, err = self.run(args, cwd)
+        rc, out, err = self.run(args, cwd, env, timeout)
         tail = (err or out).replace("\n", " ")[:200]
         self.log(("ok   " if rc == 0 else "rc%-2d " % rc) + " ".join(args)[:160] + (" → " + tail if tail else ""))
         return rc, out, err
@@ -388,26 +394,104 @@ class Round:
         return False
 
     def clean_up(self, top, merged):
-        """agent 已經不在的已合併卡：代做 /opsx-workflow:archive 的事。回傳收尾成功的卡。"""
-        self.update_main(top)
+        """agent 已經不在的已合併卡：代做 /opsx-workflow:archive 的事。回傳收尾成功的卡。主 checkout 跟上 main 是每輪的 update_main，不在這裡。"""
         done = [c for c in merged if self.archive_card(top, c)]
         self.act(["git", "-C", top, "worktree", "prune"])
         return done
 
-    def update_main(self, top):
-        """主 checkout 是別的 session 共用的：只在它本來就在 main 而且乾淨時快轉，絕不 checkout。"""
-        rc1, branch, err1 = self.run(["git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD"])
-        rc2, dirty, err2 = self.run(["git", "-C", top, "status", "--porcelain"])
-        if rc1 != 0 or rc2 != 0:
-            self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, (err1 or err2)[:200]))
-        elif branch != "main":
-            self.log("-- %s 主 checkout 在 %s，不 pull" % (top, branch))
-        elif dirty:
-            self.log("-- %s 主 checkout 有沒 commit 的改動，不 pull" % top)
-        else:
-            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only"])
-            if rc != 0:
-                self.log("?? %s 主 checkout pull --ff-only 失敗：%s" % (top, err[:200]))
+    def primary_remote(self, top):
+        """跟 bin/lib/common.sh 的 primary_remote 同一條規則：repo 有 gitlab 遠端就是 gitlab，否則 origin。"""
+        rc, out, _ = self.run(["git", "-C", top, "remote"])
+        return "gitlab" if rc == 0 and "gitlab" in out.split("\n") else "origin"
+
+    def behind_main(self, top, remote):
+        """主 checkout 的 HEAD 落後本機 <remote>/main 幾個 commit，回 (落後數, None)；讀不到回 (None, 錯誤訊息)。只讀本機 ref，不 fetch。"""
+        rc, out, err = self.run(["git", "-C", top, "rev-list", "--count", "HEAD..%s/main" % remote])
+        if rc != 0 or not out.isdigit():
+            return None, (err or out)[:200]
+        return int(out), None
+
+    def update_main(self, repo, top):
+        """每輪每個 repo 一次：主 checkout 在 main 而且落後主遠端的 main 才 pull --ff-only，有沒 commit 的改動也照樣試。
+        ff-only 會不會蓋掉改動交給 git 判斷，它碰到會被蓋掉的檔就拒絕、什麼都不動。主 checkout 是別的 session 共用的，絕不 checkout、stash、reset。"""
+        rc, branch, err = self.run(["git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD"])
+        remote = self.primary_remote(top)
+        if rc != 0:
+            self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, err[:200]))
+            return
+        if self.run(["git", "-C", top, "rev-parse", "-q", "--verify", "refs/remotes/%s/main" % remote])[0] != 0:
+            # 預設分支不是 main、或只在本機的 repo 沒有可比的對象，不算落後；每輪記 ?? 只會淹掉真的錯誤
+            self.log("-- %s 沒有 %s/main，不比落後" % (top, remote))
+            self.mark_main_stale(repo, top, remote, 0, "", [], announce=False)
+            return
+        behind, why = self.behind_main(top, remote)
+        if behind is None:
+            self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, why))
+            return
+        if branch != "main":
+            # 主 checkout 在別的分支是有人故意切的，協調者動不了它：只記 log，不留落後狀態、不送恢復通知，
+            # 落後 0 也一樣，本機 main 可能還是舊的
+            self.log("-- %s 主 checkout 在 %s，落後 %s/main %d 個 commit，不 pull" % (top, branch, remote, behind))
+            self.mark_main_stale(repo, top, remote, 0, "", [], announce=False)
+            return
+        reason, files = "", []
+        if behind:
+            # --no-autostash：使用者設了 merge.autoStash 時 git 會先 stash 主 checkout 的改動，套回衝突還回 0。
+            # LC_ALL=C：下面靠 git 的英文訊息判斷「改動擋住 pull」，中文 locale 會翻譯掉。
+            # 被擋時每輪都會再連一次遠端：GIT_TERMINAL_PROMPT=0 與時限讓要帳密或連不上的遠端不卡住整輪
+            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", "--no-autostash", remote, "main"],
+                                  env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}, timeout=MAIN_PULL_TIMEOUT)
+            if self.dry:
+                return
+            if rc == 0:
+                behind, why = self.behind_main(top, remote)
+                if behind is None:
+                    self.log("?? %s pull 之後數不出落後數：%s" % (top, why))
+                    return
+                reason = "pull --ff-only 之後還落後"
+            elif "would be overwritten by merge:" in err:
+                reason, files = MAIN_BLOCKED, blocked_files(err)
+            else:
+                # 分岔時 git 先印好幾行 hint: 才印 fatal:，原因要的是錯誤那行
+                lines = err.split("\n")
+                first = next((l for l in lines if l.startswith(("fatal:", "error:"))), lines[0])
+                reason = "pull --ff-only 失敗：%s" % first[:200]
+        self.mark_main_stale(repo, top, remote, behind, reason, files)
+
+    def mark_main_stale(self, repo, top, remote, behind, reason, files, announce=True):
+        """<state>/main-stale/<repo>.json 在就是這個 repo 的主 checkout 正在落後，沒落後時刪掉（announce 才送恢復通知）。
+        since 沿用舊檔的，同一段落後的通知鍵才不變、只送一次。dry 不寫檔也不通知。"""
+        path = os.path.join(self.state, "main-stale", repo + ".json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = json.load(f)
+        except FileNotFoundError:
+            old = None
+        except (OSError, ValueError):
+            old = {}
+        if old is not None and not isinstance(old, dict):
+            old = {}
+        if not behind:
+            if old is None or self.dry:
+                return
+            # 恢復通知送出了才刪：先刪的話，這次沒送出就再也不會送
+            if announce and not self.send_notification("%s/main-fresh/%s" % (repo, old.get("since")),
+                                                       "[%s] 主 checkout 跟上 main" % repo, "%s 已跟上 %s/main" % (top, remote)):
+                return
+            os.remove(path)
+            if announce:
+                self.log("ok   %s 主 checkout 跟上 %s/main 了" % (top, remote))
+            return
+        self.log("?? %s 主 checkout 落後 %s/main %d 個 commit：%s%s" % (top, remote, behind, reason, "（%s）" % "、".join(files) if files else ""))
+        if self.dry:
+            return
+        since = old.get("since") if old and old.get("since") else self.now.isoformat(timespec="seconds")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        safefile.write_atomic(path, json.dumps({"behind": behind, "reason": reason, "files": files, "since": since}, ensure_ascii=False))
+        self.send_notification("%s/main-stale/%s" % (repo, since), "[%s] 主 checkout 落後 main" % repo,
+                               "落後 %d 個 commit：%s%s%s"
+                               % (behind, reason, "（%s）" % "、".join(files) if files else "",
+                                  "。看哪些改動擋住：git -C %s status" % top if reason == MAIN_BLOCKED else ""))
 
     def unpushed(self, top, branch, head_sha=None):
         """本機分支上有只存在本機的 commit，或查不出來，回一句說明；沒有回 None。刪分支前叫它：-D 之後那些 commit 就沒了。
@@ -801,17 +885,19 @@ class Round:
         return self.coordinator_up
 
     def send_notification(self, key, title, body, desktop=True):
+        """回這則有沒有送到過（這次或之前）；沒送出、dry 回 False。"""
         sent = self.memo["_notified"].get(key)
         if sent is not None and not sent.startswith(DESKTOP_ONLY):
-            return
+            return True
         if sent is not None and not self.coordinator_reachable():
-            return
+            return True
         stamp = self.deliver(key, title, body, desktop=desktop and sent is None)
         if stamp is None:
-            return
+            return sent is not None
         self.memo["_notified"][key] = stamp
         # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
         self.save()
+        return True
 
     def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。
@@ -2697,6 +2783,16 @@ def one_line(text):
     return text.split("\n", 1)[0][:100]
 
 
+def blocked_files(err):
+    """git pull 拒絕時，would be overwritten by merge: 之後縮排列出的檔名，一行一個，最多 3 個。git 改了格式讀不到就是空清單。"""
+    files = []
+    for line in err.partition("would be overwritten by merge:\n")[2].split("\n"):
+        if not line.startswith(("\t", " ")):
+            break
+        files.append(line.strip())
+    return files[:3]
+
+
 def read_json(path, what):
     """不存在等於空的；存在但讀不懂就失敗，不當成空的（parked 會無聲消失）。"""
     if not os.path.exists(path):
@@ -3043,6 +3139,9 @@ def one_round(state, dry):
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
     r.session_done = {"%s/%s" % (o["repo"], o["slug"]) for o in data["orphans"] if o["reason"] == "session-done"}
     r.close_gone_released()
+    # agent 自己 /archive 是收尾的正常路徑，不會經過 clean_up：主 checkout 每輪都要比一次
+    for repo, top in sorted(repo_paths.items()):
+        r.update_main(repo, top)
 
     merged = [c for c in cards if is_merged(c)]
     # 收不收尾都先標 workplan，依賴它的卡才不被擋；opsx late 每次都 git fetch，有東西要標才跑

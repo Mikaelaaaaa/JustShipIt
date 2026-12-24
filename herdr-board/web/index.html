@@ -1143,7 +1143,7 @@ function pageBoard(){
   }).join('');
   const dc=ui.drawer&&byKey(ui.drawer);
   const [un,orph]=strayLists();
-  return `${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
+  return `${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${mainStaleHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
 }
 /* 範圍選到單一 repo 時多一行長期授權（grants.toml） */
 function repoGrantsHtml(){
@@ -1420,6 +1420,17 @@ function coordinatorUnreachableHtml(d){
 /* 暫停派卡跟協調者停了一樣不能關：<state>/dispatch-paused 在的期間待指派的卡都不會被派 */
 function dispatchPausedHtml(d){
   return d.dispatch_paused?`<div class="banner stale" role="status"><span class="t">暫停派新卡</span>dispatch-paused 在：協調者不派新卡、不補收件匣；重派死掉的卡、gate 通知照常。刪掉狀態目錄的 dispatch-paused 就恢復</div>`:'';
+}
+/* 主 checkout 落後：PATH 上的 opsx 跑的是主 checkout 那份程式，落後就是舊版。協調者跟上 main 那輪刪掉狀態檔，banner 就消失 */
+function mainStaleHtml(d){
+  const stale=Object.entries(d.main_checkout_stale||{});
+  const rows=stale.map(([repo,st])=>{
+    const files=Array.isArray(st.files)?st.files:[];
+    return `${esc(repo)} 落後 ${esc(st.behind)} 個 commit：${esc(st.reason)}${files.length?`（${files.map(esc).join('、')}）`:''}`;
+  });
+  /* 只有改動擋住 pull 才有東西可看；分岔或連不上時叫人跑 git status 沒有用（coordinate.py MAIN_BLOCKED） */
+  const hint=stale.some(([,st])=>st.reason==='沒 commit 的改動擋住 pull')?'。在主 checkout 跑 git status 看擋住的改動':'';
+  return rows.length?`<div class="banner stale" role="status"><span class="t">主 checkout 落後</span>${rows.join('；')}${hint}</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';
