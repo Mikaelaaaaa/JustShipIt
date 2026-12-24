@@ -211,4 +211,21 @@ SECONDS=0; out="$(sgb 30)"
 [ "$SECONDS" -le 8 ] || fail "babysit 站慢 forge 加大 transcript 花了 ${SECONDS} 秒，上限 8 秒"
 assert_eq "$(grep -c 'mr view' "$GL")" 1 "沒有背景工作時照查 forge：$(cat "$GL")"
 
+# --- forge 上限依 hook 已用時間（Scenario Outline）：6 減已用，至少 1、最多 5 ---
+budget() { ( source "$OPSX_ROOT/bin/lib/mr.sh"; mr_stop_timeout "$1" ); }
+budget_row() { assert_eq "$(budget "$1")" "$2" "已用 $1 秒時 forge 上限"; }
+budget_row 0 5
+budget_row 3 3
+budget_row 4 2
+budget_row 1 5
+budget_row 2 4
+budget_row 5 1
+budget_row 6 1
+budget_row 10 1
+
+# --- transcript 讀不到時當作沒有背景工作（反例）：存在但沒有讀取權限 ---
+rm -rf "$STOP_STATE"; rm -f "$C/gates.md"; start_monitor job1 > "$T"; chmod 000 "$T"
+out="$(sg "$T")"; chmod 644 "$T"
+assert_eq "$(decision "$out")" block "transcript 讀不到要照擋：$out"
+
 echo "stop-gate-background-wait ok"

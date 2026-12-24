@@ -107,7 +107,12 @@ st_subagent_running() { # <主殼目錄>
 # shortcut: 只讀 transcript 最後 8 MB、啟動超過 120 分鐘沒有終態通知就不算在跑；hook 只有 10 秒，整份讀 180 MB 會超時，persistent Monitor 也不會結束。有心跳之後改看心跳
 st_background_running() { # <transcript> [now epoch]
   [ -f "${1:-}" ] || return 1
-  tail -c 8000000 "$1" | grep -F -e toolUseResult -e task-notification | jq -n -R -e --argjson now "${2:-$(date +%s)}" '
+  # 用 dd 從位移讀：macOS 的 tail -c 讀 8 MB 要 1 秒上下，dd 只要幾十毫秒；開頭切到的半行由 fromjson? 略過
+  local size skip=0
+  size="$(stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null)" || return 1
+  [ -n "$size" ] || return 1
+  [ "$size" -gt 8000000 ] && skip=$(( (size - 8000000) / 65536 ))
+  dd if="$1" bs=65536 skip="$skip" 2>/dev/null | grep -F -e toolUseResult -e task-notification | jq -n -R -e --argjson now "${2:-$(date +%s)}" '
     def epoch: (try (capture("^(?<b>[^.]+?)(\\.(?<f>[0-9]+))?Z$") | (.b + "Z" | fromdateiso8601) + ("0." + (.f // "0") | tonumber)) catch null) // null;
     [ inputs | fromjson? | select(type == "object") ] as $L
     | [ $L[] | select(.toolUseResult | type == "object") | select(.timestamp | type == "string") | . as $l | .toolUseResult
