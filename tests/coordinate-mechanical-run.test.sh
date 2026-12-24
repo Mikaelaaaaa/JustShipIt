@@ -76,7 +76,11 @@ ROWS
 run_gate "pnpm vitest run a.test.ts"; rm -f "$FX/sbx.calls" "$FX/sbx.profile"
 round || fail "沙盒 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "沙盒裡跑完要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
-grep -q -- '^-f .*\.sb pnpm vitest run a\.test\.ts$' "$FX/sbx.calls" || fail "要經 sandbox-exec -f <profile> 跑：$(cat "$FX/sbx.calls" 2>&1)"
+grep -q -- '^-p <profile> pnpm vitest run a\.test\.ts$' "$FX/sbx.calls" || fail "要經 sandbox-exec -p <profile 字串> 跑：$(cat "$FX/sbx.calls" 2>&1)"
+grep -q -- '^-p <profile> /usr/bin/true$' "$FX/sbx.calls" || fail "預檢也要用 -p 的同一份 profile：$(cat "$FX/sbx.calls" 2>&1)"
+# profile 不落地（反例）：agent pane 寫得進 state，落地的 profile 在排隊期間可被換掉
+! grep -q -- '^-f ' "$FX/sbx.calls" || fail "sandbox-exec 不能收到 -f：$(cat "$FX/sbx.calls")"
+assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.sb' | wc -l | tr -d ' ')" 0 "state 的 mechrun 底下不能有 .sb 檔：$(ls "$OPSX_STATE_DIR/mechrun")"
 SD="$(cd "$OPSX_STATE_DIR" && pwd -P)"
 # 跟 agent pane 同級（design D16）：預設全擋，只放行跑 node／pnpm 要的；擋讀清單至少等於 agent pane 的憑證清單
 for s in '(deny default)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$SD\")" '(deny network*)' '(remote ip "localhost:*")' \
