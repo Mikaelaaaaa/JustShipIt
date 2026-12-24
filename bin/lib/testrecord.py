@@ -2,7 +2,8 @@
 
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
-        輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令可以是空字串。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
+        輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條或建議帶 :: 時只記總數，輸出有失敗則列到的檔照寫成紅。
+        寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
@@ -37,12 +38,16 @@ PYTEST_PREFIXES = (["pytest"], ["uv", "run", "pytest"])
 # python -m pytest 的 python：python、python3、python3.12 都算
 PYTHON = re.compile(r"^python[0-9.]*$")
 
-VITEST_FILE = re.compile(r"^\s*[✓↓×❯]\s+(?:\|[^|]+\|\s+)?(\S+)\s+\((\d+) tests?((?:\s*\|\s*\d+ [a-z]+)*)\)")
+# typecheck 的檔在符號後多一個 TS 標籤，再接 project 名（vitest 3.2.4 getModuleLog）
+VITEST_FILE = re.compile(r"^\s*([✓↓×❯])\s+(?:TS\s+)?(?:\|[^|]+\|\s+)?(\S+)\s+\((\d+) tests?((?:\s*\|\s*\d+ [a-z]+)*)\)")
+# 檔本身失敗時印的符號（vitest 3.2.4 taskFail、suiteFail），失敗在案例以外時括號裡不會有 failed
+VITEST_FAILED = {"×", "❯"}
 VITEST_TESTS = re.compile(r"^\s*Tests\s+(.+?)\s*$")
 VITEST_TOTAL_SUFFIX = re.compile(r"\s*\(\d+\)$")
 # todo 沒有真的跑，跟 skipped 一樣不算通過
 VITEST_WORDS = {"passed": "passed", "failed": "failed", "skipped": "skipped", "todo": "skipped"}
-COUNT = re.compile(r"^(\d+) ([a-z]+)$")
+# pytest subtests 的總結字有兩個詞（2 subtests passed）
+COUNT = re.compile(r"^(\d+) ([a-z]+(?: [a-z]+)?)$")
 
 RUNSH_FILE = re.compile(r"^(PASS|FAIL|SKIP) (\S+) \(\d+s\)$")
 RUNSH_TOTAL = re.compile(r"^pass=(\d+) fail=(\d+)(?: skip=(\d+))?$")
@@ -51,22 +56,30 @@ RUNSH_WORDS = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}
 RUNSH_PY_DIR = "herdr-board/tests"
 
 PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
-PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXR]+)\s*(?:\[\s*\d+%\])?$")
-PYTEST_CONT = re.compile(r"^([.sFExXR]+)\s*(?:\[\s*\d+%\])?$")
+PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
+PYTEST_CONT = re.compile(r"^([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
 # import 時就整個模組 skip 的檔只在 collected 行留下數字，沒有進度字元
 PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
 PYTEST_MODULE_SKIPPED = re.compile(r"(\d+) skipped")
 # xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
-                "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped"}
-PYTEST_IGNORED = {"warning", "warnings", "rerun", "reruns"}
+                "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped",
+                "subtests failed": "failed", "subtests skipped": "skipped", "subtests xfailed": "skipped"}
+PYTEST_IGNORED = {"warning", "warnings", "rerun", "reruns", "subtests passed"}
 PYTEST_DESELECTED = re.compile(r"(\d+) deselected")
-# R 是 pytest-rerunfailures 重跑前的記號，最後的結果字元跟在後面，R 本身不算案例
-PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped", "R": None}
+# R 是 pytest-rerunfailures 重跑前的記號，最後的結果字元跟在後面，R 本身不算案例。
+# u 是 subtest，意思隨 verbosity 變（預設是失敗、-q／-v 是通過），不算案例：subtest 失敗時母案例一定印 F。
+# - 是 subtest skip，y 是 subtest xfail，跟 s、x 一樣算 skipped
+PYTEST_CHARS = {".": "passed", "X": "passed", "F": "failed", "E": "failed", "s": "skipped", "x": "skipped", "R": None,
+                "u": None, "-": "skipped", "y": "skipped"}
 
 
 def zero() -> dict:
     return {"passed": 0, "skipped": 0, "failed": 0}
+
+
+def breakdown(c: dict) -> str:
+    return "、".join("%s %d" % (k, c[k]) for k in ("passed", "skipped", "failed"))
 
 
 def split_cmd(cmd: str) -> list | None:
@@ -179,11 +192,14 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         m = VITEST_FILE.match(line)
         if m is None:
             continue
-        c = parse_counts([p for p in m.group(3).split("|") if p.strip()], VITEST_WORDS, set())
+        c = parse_counts([p for p in m.group(4).split("|") if p.strip()], VITEST_WORDS, set())
         if c is None:
             return None
-        c["passed"] = int(m.group(2)) - c["skipped"] - c["failed"]
-        add_counts(files, vitest_key(m.group(1), cwd, wt, listing), c)
+        # 檔本身失敗、括號裡卻沒寫失敗數時，看不出哪幾個案例沒過，整個檔都算失敗；0 個案例也至少算 1 個，檔才會判紅（design D13）
+        if m.group(1) in VITEST_FAILED and not c["failed"]:
+            c["failed"] = max(1, int(m.group(3)) - c["skipped"])
+        c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
+        add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
     return files, totals, 0, 0
 
 
@@ -224,7 +240,8 @@ def picks_cases(args: list) -> bool:
     return any("::" in a for a in args)
 
 
-def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
+def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = True) -> tuple | None:
+    """trust_args 為假時參數不一定是產生這份輸出的指令（貼回的輸出配 gate 的建議），-q 的總計不算給參數裡的檔。"""
     totals, body = None, ""
     for line in reversed(output.splitlines()):
         m = PYTEST_SUMMARY.match(line)
@@ -237,8 +254,6 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
     if totals is None:
         return None
     files = {}
-    if picks_cases(args):
-        return files, totals, 0, 0
     # 一個檔的進度字元太多時 pytest 會換行，接續行只有進度字元、沒有檔名，算給緊接在上面的檔；
     # 同一個檔也可能在好幾行帶著檔名出現，加總
     current, module_skipped = None, 0
@@ -267,7 +282,7 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         return files, totals, int(m.group(1)) if m else 0, module_skipped
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
-    if len(paths) == 1 and next(iter(paths)).endswith(".py"):
+    if trust_args and len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
     return files, totals, 0, 0
 
@@ -419,21 +434,47 @@ def gate(main_top: str, cwd: str, card: str, gates_md: str) -> int:
     return 0
 
 
+def suggested_command(text: str) -> tuple:
+    """gate 建議裡的測試指令，與只記總數時的原因（空字串是可以寫每檔紀錄）。
+    反引號片段與整行裡認得的測試指令剛好一條才用它；建議原文帶 :: 時用它判格式，但只記總數（design D12）。"""
+    found = []
+    for cand in re.findall(r"`([^`]+)`", text) + [text.strip()]:
+        if command_kind(cand) is not None and cand not in found:
+            found.append(cand)
+    if not found:
+        return "", "gate 的建議裡取不到測試指令，看不出貼回的輸出跑了哪些檔"
+    if len(found) > 1:
+        return "", "gate 的建議裡有好幾條測試指令，看不出貼回的是哪一條的輸出"
+    if "::" in text and command_kind(found[0])[0] == "pytest":
+        return found[0], "gate 的建議帶 ::，只挑了案例跑"
+    return found[0], ""
+
+
+def guess_format(output: str, cwd: str) -> tuple | None:
+    """不知道是哪條指令的輸出：照總結行認格式，先認到的算，回 ((格式, []), 解析結果)；都認不得回 None。"""
+    wt = worktree_top(cwd)
+    for fmt in ("vitest", "runsh", "pytest"):
+        parsed = PARSERS[fmt](output, [], cwd, wt)
+        if parsed is not None:
+            return (fmt, []), parsed
+    return None
+
+
 def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str, gate_id: str, opened_at: str, outcome: str, output: str) -> int:
     if source not in ("hook", "answer"):
         raise SystemExit("opsx test-record: source 只能是 hook 或 answer，拿到 %r" % source)
+    # 非空時這筆只記總數、不算任何檔，值是原因
+    uncounted = ""
+    # 判斷依據取自 gate 自己寫的建議，不是人貼回的輸出（D5）
+    if source == "answer":
+        cmd, uncounted = suggested_command(cmd)
     if source == "answer" and not cmd:
-        # 人貼回的輸出沒有指令：照總結行認格式，先認到的算；不知道是不是 pytest，:: 不能當成挑案例跑
-        picked = False
         wt = worktree_top(cwd)
-        for fmt in ("vitest", "runsh", "pytest"):
-            parsed = PARSERS[fmt](output, [], cwd, wt)
-            if parsed is not None:
-                kind = (fmt, [])
-                break
-        else:
+        guessed = guess_format(output, cwd)
+        if guessed is None:
             print("opsx test-record: 貼回的答案裡沒有認得的測試輸出，不寫紀錄", file=sys.stderr)
             return NOT_RECOGNISED
+        kind, parsed = guessed
     else:
         kind = command_kind(cmd)
         if kind is None:
@@ -442,25 +483,43 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
                 return NOT_RECOGNISED
             print("opsx test-record: 不是測試指令，不寫紀錄：%s" % cmd, file=sys.stderr)
             return NOT_RECOGNISED
-        picked = kind[0] == "pytest" and picks_cases(kind[1])
+        if not uncounted and kind[0] == "pytest" and picks_cases(kind[1]):
+            uncounted = "pytest 用 :: 只挑了檔裡的案例跑"
         wt = worktree_top(cwd)
-        parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
+        if kind[0] == "pytest":
+            parsed = parse_pytest(output, kind[1], cwd, wt, trust_args=source == "hook")
+        else:
+            parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
+        # 人貼回的不一定是建議那條指令的輸出：格式對不上時照總結行認，只記總數（D15）
+        if parsed is None and source == "answer":
+            guessed = guess_format(output, cwd)
+            if guessed is not None:
+                kind, parsed = guessed
+                uncounted = "貼回的輸出不是 gate 建議那條指令（%s）的格式，看不出跑了哪些檔" % cmd
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
     # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
     files, totals, unattributed, unlisted = parsed
-    # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑的 pytest 本來就只記總數
-    if not files and sum(totals.values()) > 0 and not picked:
+    # 檔行的失敗符號（vitest ❯／×）可能是總數沒算到的失敗，也算這次有失敗
+    failed_seen = totals["failed"] > 0 or any(c["failed"] for c in files.values())
+    # 只記總數的紀錄看不出跑的範圍，不能讓檔變綠；但輸出有失敗時列到的檔照寫成紅，不讓同內容較舊的綠繼續算數
+    if uncounted:
+        if failed_seen:
+            outcome = "failed"
+        else:
+            files = {}
+    # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑或取不到指令的本來就只記總數
+    if not files and sum(totals.values()) > 0 and not uncounted:
         print("opsx test-record: 輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
         return NOT_RECOGNISED
     if files:
         summed = {k: sum(c[k] for c in files.values()) for k in totals}
         summed["skipped"] += unattributed + unlisted
         # 失敗的執行對不上也照寫：run_failed 讓列到的檔都算紅，蓋掉同內容較舊的綠紀錄
-        if summed != totals and outcome != "failed" and totals["failed"] == 0:
-            print("opsx test-record: 每檔加總 %d 個案例，總數 %d 個，對不上（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
-                  % (sum(summed.values()), sum(totals.values()), cmd), file=sys.stderr)
+        if summed != totals and outcome != "failed" and not failed_seen:
+            print("opsx test-record: 每檔加總 %d 個案例（%s），總數 %d 個（%s），對不上（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
+                  % (sum(summed.values()), breakdown(summed), sum(totals.values()), breakdown(totals), cmd), file=sys.stderr)
             return NOT_RECOGNISED
         if summed != totals:
             outcome = "failed"
@@ -486,6 +545,10 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if outcome == "failed":
         rec["run_failed"] = True
     append_record(store_path(main_top, card), rec)
+    # 照寫，但 agent 要當下知道這筆用不到，不能到 commit 才被擋（D4）
+    if not files:
+        print("opsx test-record: 已記下總數，但這筆不算任何檔（%s），commit 閘門認不到；要算數就用跑整個測試檔的指令重跑"
+              % (uncounted or "這次一個案例都沒跑"), file=sys.stderr)
     return 0
 
 
