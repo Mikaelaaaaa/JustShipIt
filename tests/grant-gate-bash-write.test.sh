@@ -180,4 +180,11 @@ for c in 'sed -i "s/KEY=.*/KEY=$V/" .env' "sed -i 's/a b/c/' .env" 'sed -i "s/a/
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "sed -i 的腳本含空白或 \$ 時改的檔照判（${c}）: $(reason "$out")"
 done
 out="$(gg "sed -i '' 's/a/b/' README.md")"; [ "$(decision "$out")" != deny ] || fail "BSD 寫法 sed -i '' 腳本 檔 照舊不擋: $(reason "$out")"
+# review R3.2：分不出空字串是後綴還是腳本時取聯集，GNU 兩檔寫法的第一個檔照判；有 --expression 時空字串是後綴、不是寫檔目標
+for c in 'sed -i "s/a b/c/" .env README.md' 'sed -i "s/K=.*/K=$V/" .env a.txt'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "GNU 兩檔寫法的第一個檔照判（${c}）: $(reason "$out")"
+done
+assert_eq "$(printf '%s' 'sed -i "" --expression=s/a/b/ x.txt' | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" "x.txt" "有 --expression 時空字串是後綴"
+# review R3.1：閘門的 sed 迴圈照 D16，空字串後只剩一個字時它可能是含 w 指令的腳本，照狀態檔目標判
+out="$(gg "sed -i \"s/a/b/; w $OPSX_STATE_DIR/dispatch.json\" notes.txt")"; assert_eq "$(decision "$out")" deny "sed 腳本用 w 寫 dispatch.json 要擋: $(reason "$out")"
 echo "grant-gate-bash-write ok"

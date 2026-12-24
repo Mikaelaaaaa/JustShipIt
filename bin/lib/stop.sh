@@ -65,10 +65,7 @@ def put(d):
     if os.environ["OPSX_CLOSED"]: e["pane_closed_at"] = os.environ["OPSX_AT"]
 jsonfile.update(sys.argv[1], put)
 # 授權閘門也看受保護位置的卡模式（hooks/_lib.sh card_mode）；沙盒裡停的（協調者）寫不進去，閘門那邊照較嚴的判
-try:
-    authz.update(os.path.dirname(sys.argv[1]), lambda d: d.setdefault(os.environ["OPSX_KEY"], {}).update(mode="stopped"))
-except SystemExit:
-    pass
+authz.stop_mode(os.path.dirname(sys.argv[1]), os.environ["OPSX_KEY"])
 PY
   case "$slug" in
     @*) reap_row "$repo/$slug" "停止 session（成員條目不動）" ;;

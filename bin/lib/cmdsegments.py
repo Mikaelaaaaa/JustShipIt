@@ -99,6 +99,8 @@ WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的�
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob", "nocorrect", "-")
 SED_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place(=.*)?")
 SED_BARE_IN_PLACE = re.compile(r"-[A-Za-z]*i")
+# 一眼看得出是 sed 腳本的字：可帶位址（行號、$、/re/）與 !，接 s 或 y 替換，或單字母命令。檔名（.env、app.yml）對不上
+SED_SCRIPT_SHAPE = re.compile(r"(?:[0-9$]+(?:,[0-9$]+)?|/[^/]*/)?!?(?:[sy]([^\w\s\\]).*\1.*\1[A-Za-z0-9]*|[dpqgGhHxnNDPl=])")
 # -e、-f 前面可以併不吃值的短選項（-ne）；-i 後面的字是備份副檔名，所以 i 不在裡面。長選項可以縮成前綴（--expr=）
 SED_SCRIPT_FLAG = re.compile(r"(?:-[nErsuz]*[ef]|--(?:e[a-z]*|fi[a-z]*)(?==|$))=?(?P<value>.*)")
 YQ_IN_PLACE = re.compile(r"-[A-Za-z]*i[A-Za-z]*|--in-?place(=.*)?")
@@ -280,15 +282,15 @@ def target_dirs(tokens: list[str]) -> list[str]:
 
 def sed_files(tokens: list[str]) -> list[str]:
     """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。
-    緊接在 -i（或結尾是 i 的合併旗標）後面的空字串，後面還有至少兩個不是選項的字時，才是 BSD sed 的備份後綴（design D16）：
-    骨架把含空白或 $ 的腳本也換成空字串，sed -i "s/a/$V/" .env 的骨架是 sed -i "" .env，那個空字串是腳本。"""
-    files, scripted, skip, prev = [], False, False, ""
-    for i, t in enumerate(tokens):
+    緊接在 -i（或結尾是 i 的合併旗標）後面的空字串分不出意思：可能是 BSD sed 的備份後綴，也可能是骨架換掉的、含空白或 $ 的腳本
+    （sed -i "s/a/$V/" .env 的骨架是 sed -i "" .env）。有 -e／-f 時它一定是後綴；沒有時（design D16）它不是寫檔目標，
+    下一個不是選項的字長得像 sed 腳本（s/a/b/、/re/d、1d）就是腳本，否則取兩種讀法的聯集：後面每個不是選項的字都當寫檔目標，寧可多擋。"""
+    files, scripted, skip, prev, ambiguous = [], False, False, "", False
+    for t in tokens:
         if skip:
             skip = False
-        elif (t in ('""', "''") and SED_BARE_IN_PLACE.fullmatch(prev)
-              and sum(not w.startswith("-") for w in tokens[i + 1:]) >= 2):
-            pass
+        elif t in ('""', "''") and SED_BARE_IN_PLACE.fullmatch(prev):
+            ambiguous = True
         else:
             m = SED_SCRIPT_FLAG.fullmatch(t)
             if m:
@@ -296,7 +298,11 @@ def sed_files(tokens: list[str]) -> list[str]:
             elif not t.startswith("-"):
                 files.append(t)
         prev = t
-    return files if scripted else files[1:]
+    if scripted:
+        return files
+    if ambiguous and not (files and SED_SCRIPT_SHAPE.fullmatch(files[0])):
+        return files
+    return files[1:]
 
 
 def rewrites_in_place(word: str, tokens: list[str]) -> bool:

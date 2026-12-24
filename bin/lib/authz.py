@@ -67,8 +67,15 @@ def write_grants(state_dir: str, text: str) -> None:
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
         safefile.write_atomic(grants_path(state_dir), text)
+        # 受保護的 grants.toml 寫過一次（搬遷或 opsx answer --grant repo）之後，舊檔再也不匯入：
+        # 使用者收回到只剩檔頭時，留在 state 目錄沒改到名的舊檔不能把授權搬回來
+        open(imported_mark(state_dir), "a").close()
     except PermissionError as e:
         raise _denied(d, e)
+
+
+def imported_mark(state_dir: str) -> str:
+    return os.path.join(protected_dir(state_dir), "grants.imported")
 
 
 def migrate_grants(state_dir: str) -> str:
@@ -81,7 +88,7 @@ def migrate_grants(state_dir: str) -> str:
     if not os.path.lexists(old):
         return ""
     gone = old + ".migrated"
-    if _has_repo_grants(grants_path(state_dir)):
+    if os.path.exists(imported_mark(state_dir)) or _has_repo_grants(grants_path(state_dir)):
         return "opsx: 受保護位置已有 grants.toml，舊的 %s 沒有搬，%s" % (old, _retire(old, gone))
     try:
         text = open(old, encoding="utf-8").read()
@@ -114,7 +121,7 @@ def _retire(old: str, gone: str) -> str:
     try:
         os.replace(old, gone)
     except OSError as e:
-        return "舊檔沒改名（%s），它不給任何授權" % e
+        return "舊檔沒改名（%s），下次在沙盒外跑 opsx init 會改名" % e
     return "舊檔改名成 %s" % gone
 
 

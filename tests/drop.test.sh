@@ -35,7 +35,10 @@ assert_dir "$CH/$Y"
 # --- 派在自己 pane 的卡（explore 判重複併掉自己）：放行，條目標 stopped，pane 不關 ---
 SELF="$(opsx new --name self-drop --repo "$A" -- 自己捨棄自己)"
 printf '{"a/%s":{"mode":"autopilot","pane":"p4","drive_pid":null}}' "$SELF" > "$OPSX_STATE_DIR/dispatch.json"
+mkdir -p "${OPSX_STATE_DIR}-protected"; printf '{"a/%s":{"mode":"autopilot"}}' "$SELF" > "${OPSX_STATE_DIR}-protected/authz.json"
 out="$(HERDR_PANE_ID=p4 opsx drop "$SELF" --repo "$A" -- 重複 2>&1)"; assert_eq "$?" 0 "drop 自己的 pane: $out"
+# review R3.7：歸檔時停自己也把受保護位置的卡模式改成 stopped（design D14）
+assert_eq "$(jq -r --arg k "a/$SELF" '.[$k].mode' "${OPSX_STATE_DIR}-protected/authz.json")" stopped "drop 停自己要改受保護位置的模式"
 assert_no_file "$CH/$SELF"
 arch=("$CH"/archive/*-"$SELF"); assert_dir "${arch[0]}"
 assert_eq "$(jq -r --arg k "a/$SELF" '.[$k] | "\(.mode) \(.stopped_mode) \(.pane) \(.pane_closed_at)"' "$OPSX_STATE_DIR/dispatch.json")" "stopped autopilot p4 null"

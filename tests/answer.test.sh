@@ -346,6 +346,14 @@ out="$(opsx answer x --gate g2 "選 B" 2>&1)"; assert_eq "$?" 0 "搬遷不擋作
 cmp -s "$PGRANTS" "$FX/before-migrate.toml" || fail "受保護位置已有授權時不覆蓋：$(cat "$PGRANTS")"
 assert_no_file "$OPSX_STATE_DIR/grants.toml"; assert_file "$OPSX_STATE_DIR/grants.toml.migrated"
 echo "$out" | grep -qF '沒有搬' || fail "要印出沒有搬：$out"
+# review R3.7：舊檔改不了名（.migrated 已是非空目錄，跟沙盒拒寫一樣丟 OSError）時照常作答，說沒改名、不 traceback
+cd "$R"; gates; rm -f "$OPSX_STATE_DIR/grants.toml.migrated"; mkdir -p "$OPSX_STATE_DIR/grants.toml.migrated/x"
+printf '[repos."Acmecorp-AI"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+out="$(opsx answer x --gate g2 "選 B" 2>&1)"; assert_eq "$?" 0 "改名失敗不擋作答: $out"
+assert_grep '^answer: 選 B$' "$R/openspec/changes/x/gates.md"
+echo "$out" | grep -qF '沒改名' || fail "要說舊檔沒改名：$out"
+[[ "$out" != *Traceback* ]] || fail "改名失敗不能 traceback：$out"
+rm -rf "$OPSX_STATE_DIR/grants.toml.migrated" "$OPSX_STATE_DIR/grants.toml"
 # --- 兩個角色同時答同一題只寫進一個（驗收：oneshot-load-limits specs/coordinator-one-shot「兩個角色同時答同一題只寫進一個」，反例）---
 # 甲讀完 gates.md 停 2 秒才寫；乙在這段時間裡起。沒有鎖時乙一定也讀到 open、兩個都寫；有鎖時乙一定等甲寫完
 mk_change "$R" race; Q="$R/openspec/changes/race"

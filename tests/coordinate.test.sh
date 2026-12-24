@@ -3442,8 +3442,13 @@ assert_eq "$(wp_change t1)" done "主 change 底下的子 change 要標 done"
 mkdir -p "$R/.claude/worktrees/g"; rm -f "$MEMO"; mkcard m4
 G_SESS='"mode":"autopilot","agent":"claude","pane":"w1:p9","herdr_name":"g","via":"g","feature":"g","drive_pid":null'
 printf '{"demo/m3":{%s,"branch":"feat/m3/u","worktree":"%s"},"demo/m4":{%s,"branch":"feat/m4/u","worktree":"%s"}}' "$G_SESS" "$R/.claude/worktrees/g" "$G_SESS" "$R/.claude/worktrees/g" > "$DISP"
+mkdir -p "$OPSX_STATE_DIR-protected"; printf '{"demo/m3":{"mode":"autopilot"},"demo/m4":{"mode":"autopilot"}}' > "$OPSX_STATE_DIR-protected/authz.json"
 cards "[$(merged m3 2026-11-07T12:00:00Z '{"mode":"autopilot","agent":"claude","pane":"w1:p9","feature":"g","drive_pid":null}' '"unknown"')]"
 round || fail "rc: $(cat "$FX/out")"
+# review R3.7：協調者標條目 stopped 時受保護位置的模式一起改（沙盒外跑時寫得進，design D14）
+assert_eq "$(jq -r '."demo/m3".mode' "$OPSX_STATE_DIR-protected/authz.json")" stopped "協調者停 m3 要改受保護位置的模式"
+assert_eq "$(jq -r '."demo/m4".mode' "$OPSX_STATE_DIR-protected/authz.json")" autopilot "還在做的 m4 受保護位置不動"
+rm -f "$OPSX_STATE_DIR-protected/authz.json"
 assert_grep '^openspec archive m3 -y$' "$OPSX_FAKE_LOG"
 assert_not_grep '^opsx stop m3' "$OPSX_FAKE_LOG"
 assert_not_grep 'worktree remove' "$OPSX_FAKE_LOG"

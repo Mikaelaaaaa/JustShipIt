@@ -784,14 +784,16 @@ for k, e in dispatch.items():
 
 # 授權閘門信的卡模式（受保護位置）只有沙盒外寫得進，協調者在沙盒裡停卡時留在 autopilot（design D14）。
 # collect 在沙盒外跑：dispatch.json 那張卡已停、而且 herdr 裡找不到它的 pane 時補成 stopped。
-# pane 還在就不補，worker 自己把 dispatch.json 改成 stopped 不能放寬（D8）；pane id 與 dispatch.json 的 worktree 都是 worker 寫得到的，
-# 所以 repo 的 .claude/worktrees/<卡名> 底下有 agent 也算還在。herdr 讀不到時不補。
+# pane 還在就不補，worker 自己把 dispatch.json 改成 stopped 不能放寬（D8）。dispatch.json 的 pane、worktree、via 都是 worker 寫得到的，
+# feature session 的成員卡也不住在 .claude/worktrees/<卡名>，所以只信 herdr：那個 repo（主 checkout 與底下所有 worktree）裡
+# 有任何 agent 就不補，寧可晚一點放寬。repo 路徑不知道、herdr 讀不到時都不補。
 def pane_gone(key, e):
     if any(str(a.get("pane_id")) == str(e.get("pane")) for a in agents): return False
-    repo_, slug_ = key.split("/", 1)
-    roots = {os.path.realpath(r) for r in (e.get("worktree"), repo_paths.get(repo_) and os.path.join(repo_paths[repo_], ".claude", "worktrees", slug_)) if r}
+    top = repo_paths.get(key.split("/", 1)[0])
+    if not top: return False
+    root = os.path.realpath(top)
     cwds = {os.path.realpath(p) for a in agents for p in (a.get("cwd"), a.get("foreground_cwd")) if p}
-    return not any(c == r or c.startswith(r + "/") for c in cwds for r in roots)
+    return not any(c == root or c.startswith(root + "/") for c in cwds)
 
 MANAGED = ("autopilot", "drive")
 if agents is not None:
@@ -800,7 +802,14 @@ if agents is not None:
               and dispatch[k].get("mode") == "stopped" and pane_gone(k, dispatch[k])]
     if loosen:
         def to_stopped(d):
+            # 快照之後卡可能已重派：在受保護位置的鎖裡重讀 dispatch.json，那筆仍是 stopped、pane 沒換才改
+            try:
+                now = json.load(open(os.path.join(state, "dispatch.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                return
             for k in loosen:
+                cur = now.get(k) if isinstance(now, dict) else None
+                if not (isinstance(cur, dict) and cur.get("mode") == "stopped" and cur.get("pane") == dispatch[k].get("pane")): continue
                 if isinstance(d.get(k), dict) and d[k].get("mode") in MANAGED: d[k]["mode"] = "stopped"
         try:
             authz.update(state, to_stopped)

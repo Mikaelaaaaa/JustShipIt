@@ -412,6 +412,11 @@ reason "$out" | grep -q '讀不出' || fail "deny 要說目錄讀不出: $(reaso
 for c in 'git -C "$D" submodule status' 'git -C "$D" request-pull v1 origin'; do
   out="$(cgin "$S" "$c")"; [ "$(decision "$out")" != deny ] || fail "git 的腳本命令不當成 commit：${c}｜$(reason "$out")"
 done
+# review R3.4：PATH 上的 git-* 不算 git 自己的命令，前面帶 PATH= 就找不到它、改跑同名別名
+mkdir -p "$FX/gitfoo-bin"; printf '#!/bin/sh\n' > "$FX/gitfoo-bin/git-opsxfoo"; chmod 755 "$FX/gitfoo-bin/git-opsxfoo"
+OLD_PATH="$PATH"; export PATH="$FX/gitfoo-bin:$PATH"
+out="$(cgin "$S" 'PATH=/usr/bin:/bin git -C "$D" opsxfoo -m x')"; assert_eq "$(decision "$out")" deny "PATH 上的 git-* 名字讀不出目錄時當 commit: $(reason "$out")"
+export PATH="$OLD_PATH"
 git -C "$S" config alias.ci commit
 git -C "$O" config alias.ci status
 for c in "git -C $O ci" "git -C $O st"; do

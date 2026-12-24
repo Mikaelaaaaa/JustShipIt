@@ -203,29 +203,33 @@ REDIRECT = {
     "https": {"--proxy"},
 }
 SHELLS = ("sh", "bash", "zsh", "dash")
-REDIR_OP = re.compile(r"[0-9]*(?:<<?|>>?|>&|&>|<&)")
+SHELL_VALUED = ("-o", "-O", "+o", "+O", "--rcfile", "--init-file")
 
-def script_file(args):
-    """shell 的腳本檔參數，沒有就回 None。重導向與它的目標、-o／-O 的值不算；/dev/stdin、/dev/fd/*、<(…) 是從管線或程序替換讀，也不算"""
+def shell_reads_unseen(args):
+    """shell 跑的程式碼不在骨架裡：腳本檔之前有 -c／-s，或沒有腳本檔（從管線讀）。重導向與它的目標、吃值選項的值不是腳本檔；
+    here-string（<<<）的字串就是程式碼；/dev/stdin、/dev/fd/* 與 cmdsegments split 換成單獨 X 的 $(…)、<(…) 也是看不到的來源。
+    腳本檔之後的字是腳本自己的參數，不看。"""
     rest = iter(args)
     for w in rest:
-        if REDIR_OP.fullmatch(w) or w in ("-o", "-O", "+o", "+O"):
+        if w.lstrip("0123456789").startswith("<<<"):
+            return True
+        if cs.REDIRECT_OP.fullmatch(w) or w in SHELL_VALUED:
             next(rest, None)
-        elif REDIR_OP.match(w) or w.startswith("-") or w.startswith("+"):
+        elif cs.REDIRECT_OP.match(w):
             continue
-        # cmdsegments split 把 $(…)、<(…) 換成單獨的 X（SPLIT_SUBST）；寧可多擋，名叫 X 的腳本檔也當看不到
-        elif w in ("/dev/stdin", "X") or w.startswith("/dev/fd/") or w.startswith("<("):
-            return None
+        elif w.startswith("-") or w.startswith("+"):
+            if re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", w):
+                return True
         else:
-            return w
-    return None
+            # 名叫 X 的腳本檔也當看不到，寧可多擋
+            return w in ("/dev/stdin", "X") or w.startswith("/dev/fd/")
+    return True
 
 def hidden_code(words):
-    """words[0] 跑的程式碼在骨架裡看不到：shell 帶 -c、-s 或沒有腳本檔（從管線讀），直譯器帶內嵌程式碼選項"""
+    """words[0] 跑的程式碼在骨架裡看不到：shell 見 shell_reads_unseen，直譯器帶內嵌程式碼選項"""
     name, args = words[0].rsplit("/", 1)[-1], words[1:]
     if name in SHELLS:
-        return (any(re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", w) for w in args)
-                or script_file(args) is None)
+        return shell_reads_unseen(args)
     return bool(INTERP.fullmatch(name)) and any(INLINE.fullmatch(w) for w in args)
 
 def local_url(word):
@@ -467,7 +471,7 @@ state_target_check() { # <寫檔目標>
 # sed 原地改檔：這段任一旗標含 i（-i、-Ei、-E -i、-i.bak）或是 --in-place。旗標可以排在別的旗標後面
 RE_SED_INPLACE='(^|\s)sed(\s+-[a-zA-Z]+)*\s+(-[a-zA-Z]*i|--in-place)'
 bash_state_write_checks() {
-  local targets t segs seg w words prev
+  local targets t segs seg w words prev i j left
   printf '%s' "$l3" | grep -qiE '(dispatch\.json|grants\.toml)' || return 0
   [ -n "$OPSX_PY" ] || level3 "改 opsx 的授權狀態（讀不到 python，分不出這條指令寫不寫這兩個檔）"
   if printf '%s' "$l3" | grep -qE "$RE_SED_INPLACE"; then
@@ -476,10 +480,17 @@ bash_state_write_checks() {
       printf '%s' "$seg" | grep -qE "$RE_SED_INPLACE" || continue
       read -ra words <<< "$seg"
       prev=''
-      for w in ${words[@]+"${words[@]}"}; do
+      for ((i = 0; i < ${#words[@]}; i++)); do
+        w="${words[$i]}"
         case "$w" in
-          # 緊接在 -i 後面的空字串是 BSD sed 的備份後綴，不是寫檔目標
-          '""'|"''") case "$prev" in -i|-[a-zA-Z]*i) ;; *) state_target_check "$w" ;; esac ;;
+          # 緊接在 -i 後面的空字串，後面還有至少兩個不是選項的字時才是 BSD sed 的備份後綴（design D16）；
+          # 否則它可能是含空白或 $ 的腳本（骨架換成空字串），腳本可以用 w 寫檔，照目標檢查
+          '""'|"''")
+            left=0
+            for ((j = i + 1; j < ${#words[@]}; j++)); do
+              case "${words[$j]}" in -*) ;; *) left=$((left + 1)) ;; esac
+            done
+            case "$prev" in -i|-[a-zA-Z]*i) [ "$left" -ge 2 ] || state_target_check "$w" ;; *) state_target_check "$w" ;; esac ;;
           *[Dd][Ii][Ss][Pp][Aa][Tt][Cc][Hh].[Jj][Ss][Oo][Nn]|*[Gg][Rr][Aa][Nn][Tt][Ss].[Tt][Oo][Mm][Ll]) state_target_check "$w" ;;
         esac
         prev="$w"

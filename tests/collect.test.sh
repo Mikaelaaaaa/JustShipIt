@@ -1354,7 +1354,7 @@ printf '{"w/h-defer":{"mode":"autopilot"},"w/h-coord":{"mode":"autopilot"},"w/h-
 OPSX_TEST_HERDR_LIST_FAIL='socket gone' opsx collect --root "$RH" --state "$SH" >/dev/null
 assert_eq "$(pmode h-defer)" autopilot "herdr 讀不到時不補 stopped"
 WDEF="$(cd "$RH/w" && pwd -P)/.claude/worktrees/h-defer"
-printf '{"id":"cli:agent:list","result":{"agents":[%s,%s,%s],"type":"agent_list"}}' "$(agent6 h1 idle /x)" "$(agent6 h8 working /x)" "$(agent6 zz working "$WDEF/sub")" > "$FX/agents-loosen.json"
+printf '{"id":"cli:agent:list","result":{"agents":[%s,%s],"type":"agent_list"}}' "$(agent6 h1 idle /x)" "$(agent6 h8 working /x)" > "$FX/agents-loosen.json"
 OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
 assert_eq "$(pmode h-defer)" autopilot "dispatch.json 停了但 pane id 還在時不補"
 assert_eq "$(pmode h-coord)" stopped "dispatch.json 停了、pane 不在時補成 stopped"
@@ -1364,6 +1364,12 @@ printf '{"w/h-defer":{"mode":"autopilot"}}' > "$SHP/authz.json"
 printf '{"id":"cli:agent:list","result":{"agents":[%s],"type":"agent_list"}}' "$(agent6 zz working "$WDEF/sub")" > "$FX/agents-loosen.json"
 OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
 assert_eq "$(pmode h-defer)" autopilot "pane id 對不上、但有 agent 的 cwd 在這張卡的 worktree 底下時不補"
+# review R3.5：feature session 的成員卡住在 .claude/worktrees/<feature>，dispatch.json 的 pane、worktree 又是 worker 寫得到的：
+# repo 底下任何地方有 agent 就不補
+WFEAT="$(cd "$RH/w" && pwd -P)/.claude/worktrees/some-feature"
+printf '{"id":"cli:agent:list","result":{"agents":[%s],"type":"agent_list"}}' "$(agent6 zz working "$WFEAT")" > "$FX/agents-loosen.json"
+OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
+assert_eq "$(pmode h-defer)" autopilot "repo 的其他 worktree 有 agent 時不補（feature session 成員卡）"
 printf '{"id":"cli:agent:list","result":{"agents":[],"type":"agent_list"}}' > "$FX/agents-loosen.json"
 OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
 assert_eq "$(pmode h-defer)" stopped "沒有任何 agent 時補成 stopped"
