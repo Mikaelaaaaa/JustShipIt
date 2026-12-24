@@ -180,6 +180,14 @@ out="$(sg)"
 case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "mr: none 卡留著舊 ## MR 段落時規格改了要求重審：$out" ;; esac
 printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
 
+# R12.1（D29）：卡改成要開 MR（workplan 拿掉 mr: none）後，content: 確認行不再跳過 sha 那一關，report 之後的新 commit 要求重審
+cp "$R/openspec/workplan.yaml" "$FX/wp-r12.bak"; sed -i.tmp '/mr: none/d' "$R/openspec/workplan.yaml"
+confirm_report "content:$(spec_hash)"; touch -t 202601010000 "$C/report.md"
+git -C "$R" commit -q --allow-empty -m code-after-switch-to-mr; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"在 report.md 之後又有新 commit"*) ;; *) fail "改開 MR 的卡 content 確認後又有 commit 要求重審：$out" ;; esac
+cp "$FX/wp-r12.bak" "$R/openspec/workplan.yaml"; git -C "$R" update-ref refs/remotes/origin/main HEAD
+
 # R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
 mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
 cp "$C/tasks.md" "$C/tasks.md.bak"
