@@ -1423,11 +1423,14 @@ function dispatchPausedHtml(d){
 }
 /* 主 checkout 落後：PATH 上的 opsx 跑的是主 checkout 那份程式，落後就是舊版。協調者跟上 main 那輪刪掉狀態檔，banner 就消失 */
 function mainStaleHtml(d){
-  const rows=Object.entries(d.main_checkout_stale||{}).map(([repo,st])=>{
+  const stale=Object.entries(d.main_checkout_stale||{});
+  const rows=stale.map(([repo,st])=>{
     const files=Array.isArray(st.files)?st.files:[];
     return `${esc(repo)} 落後 ${esc(st.behind)} 個 commit：${esc(st.reason)}${files.length?`（${files.map(esc).join('、')}）`:''}`;
   });
-  return rows.length?`<div class="banner stale" role="status"><span class="t">主 checkout 落後</span>${rows.join('；')}。在主 checkout 跑 git status 看擋住的改動</div>`:'';
+  /* 只有改動擋住 pull 才有東西可看；分岔或連不上時叫人跑 git status 沒有用（coordinate.py MAIN_BLOCKED） */
+  const hint=stale.some(([,st])=>st.reason==='沒 commit 的改動擋住 pull')?'。在主 checkout 跑 git status 看擋住的改動':'';
+  return rows.length?`<div class="banner stale" role="status"><span class="t">主 checkout 落後</span>${rows.join('；')}${hint}</div>`:'';
 }
 function renderBanner(){
   if(bannerClosed||!tl)return '';

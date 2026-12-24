@@ -84,6 +84,10 @@ const ms = mainStaleHtml({main_checkout_stale: {'opsx-workflow': {behind: 19, re
   files: ['bin/lib/coordinate.py'], since: '2026-12-23T10:00:00+08:00'}}});
 for (const want of ['主 checkout 落後', 'opsx-workflow', '19', 'bin/lib/coordinate.py', '沒 commit 的改動擋住 pull'])
   assert.ok(ms.includes(want), `落後 banner 要有 ${want}：${ms}`);
+assert.ok(ms.includes('git status'), '改動擋住時提示看 git status：' + ms);
+// 別的原因（分岔、連不上）沒有改動可看，不提示 git status（design D11）
+const diverged = mainStaleHtml({main_checkout_stale: {'opsx-workflow': {behind: 2, reason: 'pull --ff-only 失敗：fatal: Not possible to fast-forward, aborting.', files: []}}});
+assert.ok(diverged.includes('fatal: Not possible') && !diverged.includes('git status'), '非改動擋住不提示 git status：' + diverged);
 assert.ok(mainStaleHtml({main_checkout_stale: {'<x>': {behind: 1, reason: 'r', files: [], since: ''}}}).includes('&lt;x&gt;'), '檔裡的字要 escape');
 const badFiles = mainStaleHtml({main_checkout_stale: {'opsx-workflow': {behind: 1, reason: 'r', files: 'x'}}});
 assert.ok(badFiles.includes('opsx-workflow 落後 1 個 commit：r') && !badFiles.includes('（'), 'files 不是陣列時當成空的：' + badFiles);

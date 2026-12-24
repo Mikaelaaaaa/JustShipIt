@@ -794,9 +794,12 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
               "agent_status": a.get("agent_status"), "cwd": a.get("cwd"), "workspace": a.get("workspace_id"),
               "orphan": str(a.get("pane_id")) in orphan_panes, "coordinator": a.get("name") == coordq.COORDINATOR}
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
-# 主 checkout 落後：coordinate 在跟不上 main 時寫 <state>/main-stale/<repo>.json，跟上時刪掉。壞掉的檔記 errors、不列
+# 主 checkout 落後：coordinate 在跟不上 main 時寫 <state>/main-stale/<repo>.json，跟上時刪掉。壞掉的檔記 errors、不列。
+# 已不登記的 repo 沒人會再刪它的檔，略過，banner 才不會永遠掛著
 main_checkout_stale = {}
 for p in sorted(glob.glob(os.path.join(state, "main-stale", "*.json"))):
+    if os.path.basename(p)[:-len(".json")] not in repo_paths:
+        continue
     got = load_json(p, None)
     if isinstance(got, dict):
         main_checkout_stale[os.path.basename(p)[:-len(".json")]] = got

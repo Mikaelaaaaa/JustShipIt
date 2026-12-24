@@ -100,6 +100,8 @@ USAGE_LIMIT_RESET_DATED = re.compile(r"resets\s+([A-Za-z]{3})\s+(\d{1,2})\s+at\s
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 # 合併後交給卡自己的 /archive（它標 workplan merged、叫 opsx chain）；過了這麼久還沒歸檔就要人看
 ARCHIVE_GRACE_MINUTES = 30
+# 主 checkout 跟不上 main 時，只有這個原因有改動可看；通知與看板 banner 只對它提示 git status
+MAIN_BLOCKED = "沒 commit 的改動擋住 pull"
 # 收尾前 scenario 比對開的題：少了 scenario 的題 id 是這個前綴加上少掉清單的摘要（清單變了算新的一題），讀不了規格的題只有一個
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
@@ -410,18 +412,28 @@ class Round:
         ff-only 會不會蓋掉改動交給 git 判斷，它碰到會被蓋掉的檔就拒絕、什麼都不動。主 checkout 是別的 session 共用的，絕不 checkout、stash、reset。"""
         rc, branch, err = self.run(["git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD"])
         remote = self.primary_remote(top)
-        behind, why = self.behind_main(top, remote) if rc == 0 else (None, err[:200])
+        if rc != 0:
+            self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, err[:200]))
+            return
+        if self.run(["git", "-C", top, "rev-parse", "-q", "--verify", "refs/remotes/%s/main" % remote])[0] != 0:
+            # 預設分支不是 main、或只在本機的 repo 沒有可比的對象，不算落後；每輪記 ?? 只會淹掉真的錯誤
+            self.log("-- %s 沒有 %s/main，不比落後" % (top, remote))
+            self.mark_main_stale(repo, top, remote, 0, "", [], announce=False)
+            return
+        behind, why = self.behind_main(top, remote)
         if behind is None:
             self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, why))
             return
-        if behind and branch != "main":
-            # 主 checkout 在別的分支是有人故意切的，協調者動不了它：只記 log，不留落後狀態，banner 才不會一直掛著
+        if branch != "main":
+            # 主 checkout 在別的分支是有人故意切的，協調者動不了它：只記 log，不留落後狀態、不送恢復通知，
+            # 落後 0 也一樣，本機 main 可能還是舊的
             self.log("-- %s 主 checkout 在 %s，落後 %s/main %d 個 commit，不 pull" % (top, branch, remote, behind))
             self.mark_main_stale(repo, top, remote, 0, "", [], announce=False)
             return
         reason, files = "", []
         if behind:
-            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", remote, "main"])
+            # --no-autostash：使用者設了 merge.autoStash 時 git 會先 stash 主 checkout 的改動，套回衝突還回 0
+            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", "--no-autostash", remote, "main"])
             if self.dry:
                 return
             if rc == 0:
@@ -431,9 +443,12 @@ class Round:
                     return
                 reason = "pull --ff-only 之後還落後"
             elif "would be overwritten by merge:" in err:
-                reason, files = "沒 commit 的改動擋住 pull", blocked_files(err)
+                reason, files = MAIN_BLOCKED, blocked_files(err)
             else:
-                reason = "pull --ff-only 失敗：%s" % err.split("\n")[0][:200]
+                # 分岔時 git 先印好幾行 hint: 才印 fatal:，原因要的是錯誤那行
+                lines = err.split("\n")
+                first = next((l for l in lines if l.startswith(("fatal:", "error:"))), lines[0])
+                reason = "pull --ff-only 失敗：%s" % first[:200]
         self.mark_main_stale(repo, top, remote, behind, reason, files)
 
     def mark_main_stale(self, repo, top, remote, behind, reason, files, announce=True):
@@ -464,8 +479,9 @@ class Round:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         safefile.write_atomic(path, json.dumps({"behind": behind, "reason": reason, "files": files, "since": since}, ensure_ascii=False))
         self.send_notification("%s/main-stale/%s" % (repo, since), "[%s] 主 checkout 落後 main" % repo,
-                               "落後 %d 個 commit：%s%s。看哪些改動擋住：git -C %s status"
-                               % (behind, reason, "（%s）" % "、".join(files) if files else "", top))
+                               "落後 %d 個 commit：%s%s%s"
+                               % (behind, reason, "（%s）" % "、".join(files) if files else "",
+                                  "。看哪些改動擋住：git -C %s status" % top if reason == MAIN_BLOCKED else ""))
 
     def unpushed(self, top, branch, head_sha=None):
         """本機分支上有只存在本機的 commit，或查不出來，回一句說明；沒有回 None。刪分支前叫它：-D 之後那些 commit 就沒了。

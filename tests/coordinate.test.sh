@@ -456,6 +456,7 @@ rm -f "$R/openspec/workplan.yaml.coordinate.tmp"
 got="$(grep -E '^(git|opsx stop|openspec)' "$OPSX_FAKE_LOG")"
 want="git -C $R rev-parse --abbrev-ref HEAD
 git -C $R remote
+git -C $R rev-parse -q --verify refs/remotes/origin/main
 git -C $R rev-list --count HEAD..origin/main
 openspec archive g -y
 git -C $R rev-list --count refs/heads/feat/g/m --not def --remotes
@@ -509,13 +510,18 @@ assert_grep '^opsx reap' "$OPSX_FAKE_LOG"
 OPSX_TEST_GIT_FAIL=HEAD..origin/main OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^git .* pull ')" 0 "數不出落後數不 pull：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'fake 失敗' || fail "數不出落後數要記 ??：$(cat "$LOG")"
+# 主遠端沒有 main 這個 ref（design D10）：記 -- 跳過，不記 ??、不比落後、不 pull
+OPSX_TEST_GIT_NO_MAIN_REF=1 OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* (pull|rev-list --count HEAD\.\.)')" 0 "沒有 origin/main 不比落後、不 pull：$(cat "$OPSX_FAKE_LOG")"
+grep -- '-- ' "$LOG" | grep -q '沒有 origin/main' || fail "沒有 origin/main 要記一行 --：$(cat "$LOG")"
+assert_not_grep '??.*主 checkout' "$LOG"
 
 # --- 遠端照 primary_remote 挑（main-checkout-freshness「有 gitlab 遠端時比 gitlab/main、pull gitlab」「沒有 gitlab 遠端時比 origin/main」，design D8）---
 OPSX_TEST_GIT_REMOTES="gitlab origin" OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^git .* rev-list --count HEAD\.\.gitlab/main$') $(count '^git .* pull -q --ff-only gitlab main$')" "2 1" "有 gitlab 遠端 pull 前後都比 gitlab/main、pull gitlab main：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^git .* rev-list --count HEAD\.\.gitlab/main$') $(count '^git .* pull -q --ff-only --no-autostash gitlab main$')" "2 1" "有 gitlab 遠端 pull 前後都比 gitlab/main、pull gitlab main：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count 'HEAD\.\.origin/main')" 0 "有 gitlab 遠端不比 origin/main：$(cat "$OPSX_FAKE_LOG")"
 OPSX_TEST_GIT_REMOTES="origin upstream" OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count '^git .* rev-list --count HEAD\.\.origin/main$') $(count '^git .* pull -q --ff-only origin main$')" "2 1" "沒有 gitlab 遠端 pull 前後都比 origin/main、pull origin main：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^git .* rev-list --count HEAD\.\.origin/main$') $(count '^git .* pull -q --ff-only --no-autostash origin main$')" "2 1" "沒有 gitlab 遠端 pull 前後都比 origin/main、pull origin main：$(cat "$OPSX_FAKE_LOG")"
 
 # --- 跟不上 main 時記下落後狀態並通知（main-checkout-freshness「跟不上 main 時記下落後狀態」「開始落後與恢復各通知一次」）---
 STALE="$OPSX_STATE_DIR/main-stale/demo.json"
@@ -544,11 +550,17 @@ assert_eq "$(fresh_notes) $(stale_notes)" "1 0" "恢復通知一次：$(cat "$OP
 OPSX_TEST_GIT_BEHIND=5 OPSX_TEST_GIT_BEHIND_AFTER_PULL=2 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(stale_get behind) $(stale_get reason)" '2 "pull --ff-only 之後還落後"' "pull 之後還落後：$(cat "$STALE" 2>&1)"
 assert_eq "$(stale_notes)" 1 "pull 之後還落後通知一次：$(cat "$OPSX_FAKE_LOG")"
-# 不在 main 只記 log（design D9，「不在 main 只記 log，不留落後狀態、不通知」）：上一輪留下的落後狀態刪掉，不送任何主 checkout 通知
-OPSX_TEST_GIT_BRANCH=feat/x OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
-[ ! -e "$STALE" ] || fail "不在 main 不留落後狀態：$(cat "$STALE")"
-assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "不在 main 不通知：$(cat "$OPSX_FAKE_LOG")"
-grep -- '^.*-- ' "$LOG" | grep -q 'feat/x' || fail "不在 main 要記一行 -- 帶分支名：$(cat "$LOG")"
+# 不在 main 只記 log（design D9，「不在 main 只記 log，不留落後狀態、不通知」）：上一輪留下的落後狀態刪掉，不送任何主 checkout 通知，落後幾個都一樣
+offmain() {
+  mkdir -p "$(dirname "$STALE")"; printf '{"behind":2,"reason":"x","files":[],"since":"2026-12-24T00:00:00"}\n' > "$STALE"
+  OPSX_TEST_GIT_BRANCH=feat/x OPSX_TEST_GIT_BEHIND="$1" round || fail "rc: $(cat "$FX/out")"
+  [ ! -e "$STALE" ] || fail "不在 main 落後 $1 不留落後狀態：$(cat "$STALE")"
+  assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "不在 main 落後 $1 不通知：$(cat "$OPSX_FAKE_LOG")"
+  grep -- '^.*-- ' "$LOG" | grep -q 'feat/x' || fail "不在 main 落後 $1 要記一行 -- 帶分支名：$(cat "$LOG")"
+  assert_not_grep '跟上' "$LOG"
+}
+offmain 3
+offmain 0
 # 狀態檔是不是 object 的 JSON（R1.3）：跟上 main 那輪不丟錯，刪掉檔、送恢復通知
 mkdir -p "$(dirname "$STALE")"; printf '[1]\n' > "$STALE"
 round || fail "rc: $(cat "$FX/out")"
@@ -558,7 +570,11 @@ assert_grep '== 結束' "$LOG"
 assert_eq "$(fresh_notes)" 1 "壞掉的狀態檔跟上時送恢復通知：$(cat "$OPSX_FAKE_LOG")"
 # pull 失敗但不是被改動擋：原因帶 git 的錯誤
 OPSX_TEST_GIT_FAIL=pull OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
-grep -q 'pull --ff-only 失敗：fatal: fake 失敗' "$STALE" || fail "pull 失敗原因要帶 stderr：$(cat "$STALE")"
+grep -q 'pull --ff-only 失敗：fatal: fake 失敗' "$STALE" || fail "pull 失敗原因要帶 fatal 那行，不是前面的 hint：$(cat "$STALE")"
+assert_not_grep 'hint:' "$STALE"
+# 非改動擋住的落後通知不叫人看 git status（design D11）；改動擋住的照舊附（上面 :534）
+grep '主 checkout 落後 main' "$OPSX_FAKE_LOG" | grep -q 'fatal: fake 失敗' || fail "落後通知要帶 fatal 那行：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep '主 checkout 落後 main' "$OPSX_FAKE_LOG" | grep -c 'status' || true)" 0 "非改動擋住不提示 git status：$(cat "$OPSX_FAKE_LOG")"
 # --dry：不寫狀態檔、不通知
 rm -f "$STALE"
 OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round --dry || fail "rc: $(cat "$FX/out")"
@@ -1398,7 +1414,7 @@ rm -f "$MEMO" "$DISP"
 mkcard u
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$|git -C .* (rev-parse --abbrev-ref HEAD|remote|rev-list --count HEAD\.\.origin/main)$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get、主 checkout 的分支、遠端與落後數：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$|git -C .* (rev-parse --abbrev-ref HEAD|remote|rev-parse -q --verify refs/remotes/origin/main|rev-list --count HEAD\.\.origin/main)$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get、主 checkout 的分支、遠端與落後數：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # --- agent 不見了就重派 ---
