@@ -551,7 +551,7 @@ scn_fx() {
   { printf '## MODIFIED Requirements\n\n### Requirement: R\n'; local s; for s in $1; do printf '\n#### Scenario: %s\n- **WHEN** x\n' "$s"; done; } > "$R/openspec/changes/g/specs/cap/spec.md"
 }
 GATES_G="$R/openspec/changes/g/gates.md"
-scn_clean() { rm -rf "$R/openspec/specs/cap" "$R/openspec/changes/g/specs"; rm -f "$GATES_G" "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; }
+scn_clean() { rm -rf "$R/openspec/specs/cap" "$R/openspec/changes/g/specs" "$R/openspec/changes/g/subs"; rm -f "$GATES_G" "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; }
 # 少 scenario 時不歸檔並開 gate（正例）
 scn_clean; scn_fx A; cards "[$G]"
 round || fail "rc: $(cat "$FX/out")"
@@ -638,6 +638,29 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "少情境照開一題：$(cat "$GATES_G")"
 assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "名稱對不上另開一題：$(cat "$GATES_G")"
 assert_eq "$(grep -A3 '^## scenario-drop-' "$GATES_G" | grep -c '"Q"')" 0 "少情境那題不提 Q：$(cat "$GATES_G")"
+# 子殼需求沒抄進主殼 specs/（specs/archive-scenario-drop-check「協調者代收尾前確認子殼都抄進主殼」）：scn_sub 給卡 g 一個子殼 s，ADDED "S"
+scn_sub() { mkdir -p "$R/openspec/changes/g/subs/s/specs/cap"; printf '## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: X\n- **WHEN** x\n' > "$R/openspec/changes/g/subs/s/specs/cap/spec.md"; }
+# 沒抄齊時不歸檔並開 gate（正例）
+scn_clean; scn_fx "A B"; scn_sub; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "子殼沒抄齊不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "開一題 scenario-subs：$(cat "$GATES_G")"
+assert_grep '^type: decision$' "$GATES_G"
+assert_grep 'subs/s/specs/cap: "S" 沒抄進主殼 specs/cap' "$GATES_G"
+assert_grep '刻意不收進主規格：照樣歸檔' "$GATES_G"
+# gate 開著、清單沒變時不重開（反例）
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "gate 開著不再開：$(cat "$GATES_G")"
+assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
+# 答刻意不收後照常歸檔（正例）
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 刻意不收進主規格：照樣歸檔\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+# 都抄齊就照常歸檔（反例）
+scn_clean; scn_fx "A B"; scn_sub; printf '\n## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: X\n- **WHEN** x\n' >> "$R/openspec/changes/g/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_no_file "$GATES_G"
 # --dry：照樣不歸檔，不寫 gates.md
 scn_clean; scn_fx A; cards "[$G]"
 round --dry || fail "rc: $(cat "$FX/out")"

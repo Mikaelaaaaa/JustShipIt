@@ -32,6 +32,10 @@ grep -qF 'List every line it prints in the combined summary as it is.' "$S4" || 
 grep -qF 'A non-zero exit with no line on stdout means the comparison did not run: do not sync or archive; autopilot writes a `type: decision` gate with its stderr and stops, and interactive mode shows the stderr and stops.' "$S4" || fail "步驟 4 要寫 scenario-check 跑不成時怎麼辦"
 grep -qF 'compare its `#### Scenario:` titles with those of the requirement of the same name' "$S4" && fail "步驟 4 不能再叫 agent 自己逐條比 scenario"
 grep -qF 'is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario`' "$S4" && fail "步驟 4 不能再把改名的需求當成沒比"
+# 子殼 spec 只經主殼 specs/ 進主規格，沒抄進主殼的列進摘要、補齊才同步（specs/archive-scenario-drop-check「archive skill 寫明子殼 spec 怎麼進主規格」）
+grep -qF 'Sub-change specs under `subs/<sub>/specs/` reach the main specs only through the main shell'"'"'s `specs/`, because `openspec archive` syncs only the main shell.' "$S4" || fail "步驟 4 要寫子殼 spec 只經主殼 specs/ 進主規格"
+grep -qF '`opsx scenario-check <name>` also prints a `沒抄進主殼` line for each sub-change requirement or scenario title missing from the main shell'"'"'s `specs/`, so run it when the card has `subs/` even if the main shell has no `specs/`. List those lines in the combined summary as they are.' "$S4" || fail "步驟 4 要寫 scenario-check 印沒抄進主殼的行並列進摘要"
+grep -qF 'When a `沒抄進主殼` line is listed, copy each missing requirement or scenario from the sub-change spec into the main shell'"'"'s `specs/` yourself, run this step'"'"'s comparison again, and offer the sync options only when no `沒抄進主殼` line is left; autopilot writes a `type: decision` gate with those lines and stops, the same as for dropped scenarios.' "$S4" || fail "步驟 4 要寫沒抄進主殼時補齊再同步、autopilot 開 gate"
 
 # forge 呼叫各自一個 Bash 指令（specs/skill-text-fixes「archive skill 寫了這句」）
 S0="$FX/s0"; sec "### 0. Workplan Health Check" > "$S0"; [ -s "$S0" ] || fail "archive 少步驟 0"

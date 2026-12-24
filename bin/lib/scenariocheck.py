@@ -3,6 +3,9 @@
 用法：
     $OPSX_PY -I scenariocheck.py <repo 根> <slug>
         一行印一個少掉的 scenario，有就退出 1；沒有少什麼都不印，退出 0；規格讀不了 stderr 印原因，退出 2。
+        子殼 spec 沒抄進主殼 specs/ 的需求與 scenario 也一項一行。
+    $OPSX_PY -I scenariocheck.py --unsynced <repo 根> <slug>
+        只印子殼沒抄進主殼的（opsx check 用），退出碼同上。
 
 MODIFIED 在歸檔時整條換掉主規格的同名 requirement，所以主規格有、delta 沒寫的 scenario 會消失。
 同一份 delta 的 RENAMED 先套用，MODIFIED 寫的是新名字，要照 FROM→TO 回到主規格的舊名字比。
@@ -109,18 +112,47 @@ def check(top: str, slug: str) -> tuple:
     return dropped, unmatched
 
 
+def sections(lines: list) -> dict:
+    """{段: {requirement 名: [scenario 標題…]}}。只有 ADDED、MODIFIED 收 scenario；RENAMED 段收 TO 的名字。"""
+    return {"ADDED": requirements(lines, "ADDED"), "MODIFIED": requirements(lines, "MODIFIED"),
+            "REMOVED": dict.fromkeys(requirements(lines, "REMOVED"), []), "RENAMED": dict.fromkeys(renames(lines), [])}
+
+
+def unsynced(top: str, slug: str) -> list:
+    """子殼 spec 沒抄進主殼 specs/ 的需求與 scenario 標題：openspec archive 只同步主殼，沒抄的進不了主規格。只比名稱與標題。"""
+    card = os.path.join(top, "openspec", "changes", slug)
+    out = []
+    for path in sorted(glob.glob(os.path.join(glob.escape(card), "subs", "*", "specs", "*", "spec.md"))):
+        cap = os.path.basename(os.path.dirname(path))
+        sub = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
+        shell = os.path.join(card, "specs", cap, "spec.md")
+        main = sections(read(shell) if os.path.exists(shell) else [])
+        where = "subs/%s/specs/%s" % (sub, cap)
+        for section, reqs in sections(read(path)).items():
+            for name, scenarios in reqs.items():
+                if name not in main[section]:
+                    out.append('%s: "%s" 沒抄進主殼 specs/%s' % (where, name, cap))
+                    continue
+                out += ['%s: "%s" 的 scenario "%s" 沒抄進主殼 specs/%s' % (where, name, s, cap)
+                        for s in scenarios if s not in main[section][name]]
+    return out
+
+
 def missing(top: str, slug: str) -> list:
-    """子指令印的全部：少掉的 scenario 加上找不到的需求。"""
+    """子指令印的全部：少掉的 scenario、找不到的需求、子殼沒抄進主殼的。"""
     dropped, unmatched = check(top, slug)
-    return dropped + unmatched
+    return dropped + unmatched + unsynced(top, slug)
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        print("用法：scenariocheck.py <repo 根> <slug>", file=sys.stderr)
+    args, compare = sys.argv[1:], missing
+    if args[:1] == ["--unsynced"]:
+        args, compare = args[1:], unsynced
+    if len(args) != 2:
+        print("用法：scenariocheck.py [--unsynced] <repo 根> <slug>", file=sys.stderr)
         sys.exit(2)
     try:
-        lines = missing(sys.argv[1], sys.argv[2])
+        lines = compare(*args)
     except Unreadable as e:
         print("scenario-check: %s" % e, file=sys.stderr)
         sys.exit(2)

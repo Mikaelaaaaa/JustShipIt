@@ -82,6 +82,8 @@ Check for delta specs at `openspec/changes/<name>/specs/`. If none exist, procee
 
 When the list is not empty, interactive mode asks whether to add the scenarios back to the delta or drop them on purpose before any sync option; autopilot writes a `type: decision` gate with the list and stops. When it is empty, the prompt options below stay as they are. When the user picks adding them back, add each listed scenario back to its MODIFIED requirement in the delta yourself, run this step's comparison again, and offer the sync options only when no `少了 scenario` line is left. When the user picks dropping them on purpose, offer the sync options below as usual. You are in autopilot when the card's dispatch mode is `autopilot` (the opsx router line in your context says so) or AskUserQuestion is not available to you.
 
+Sub-change specs under `subs/<sub>/specs/` reach the main specs only through the main shell's `specs/`, because `openspec archive` syncs only the main shell. `opsx scenario-check <name>` also prints a `沒抄進主殼` line for each sub-change requirement or scenario title missing from the main shell's `specs/`, so run it when the card has `subs/` even if the main shell has no `specs/`. List those lines in the combined summary as they are. When a `沒抄進主殼` line is listed, copy each missing requirement or scenario from the sub-change spec into the main shell's `specs/` yourself, run this step's comparison again, and offer the sync options only when no `沒抄進主殼` line is left; autopilot writes a `type: decision` gate with those lines and stops, the same as for dropped scenarios.
+
 **Prompt options:**
 - If changes needed: "Sync now (recommended)", "Archive without syncing"
 - If already synced: "Archive now", "Sync anyway", "Cancel"
