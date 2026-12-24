@@ -15,7 +15,7 @@ out="$(gg 'cat > src/newdir/f.test.ts <<EOF
 x
 EOF')"; assert_eq "$(decision "$out")" deny "heredoc 寫測試檔"
 # 有既有測試的目錄、檔名不像測試：不管
-for c in 'cp /tmp/b.test.ts tests/b.test.ts' 'echo x > src/newdir/helper.ts' 'cp a.txt src/newdir/' 'echo hi > out.log' 'echo hi > /dev/null' 'cmd 2>&1' 'echo hi > "$OUT"'; do
+for c in 'cp /tmp/b.test.ts tests/b.test.ts' 'cp test_env.py tests/test_env.py' 'mv tests/env.test.ts tests/env-loader.test.ts' 'cp environment.spec.ts tests/environment.spec.ts' 'echo x > src/newdir/helper.ts' 'cp a.txt src/newdir/' 'echo hi > out.log' 'echo hi > /dev/null' 'cmd 2>&1' 'echo hi > "$OUT"'; do
   out="$(gg "$c")"; assert_eq "$out" "" "不該出聲（${c}）: $(reason "$out")"
 done
 # 授權之後放行
@@ -136,10 +136,13 @@ for c in 'cp /tmp/k app/.env 2>/dev/null' 'mv a app/b.env 2>/dev/null' 'git mv a
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "寫檔目標後面有重導向或跳脫也要授權（${c}）: $(cat "$FX/hook.err")"
   reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（${c}）: $(reason "$out")"
 done
-for c in 'cp a b 2>/dev/null' 'cp app/.env /tmp/env.bak' 'git mv --end-of-options a b' 'cp a b -f' 'cp a\ b c' 'echo hi | tee out.log >/dev/null' \
+for c in 'cp a b 2>/dev/null' 'git mv --end-of-options a b' 'cp a b -f' 'cp a\ b c' 'echo hi | tee out.log >/dev/null' \
   'cp src/*.txt out/' 'cat *.log > all.log'; do
   out="$(gg "$c")"; assert_eq "$out" "" "目的地不是受管的檔案，不該出聲（${c}）: $(reason "$out")$(cat "$FX/hook.err")"
 done
+# 目標不以 / 結尾時可能是既有目錄，env 檔會以原檔名寫進去，所以 /tmp/env.bak/.env 也算寫檔目標
+out="$(gg 'cp app/.env /tmp/env.bak')"; assert_eq "$(decision "$out")" deny "env 檔複製到別的名字也要 env 授權: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（cp app/.env /tmp/env.bak）: $(reason "$out")"
 card_grants '["env"]'
 out="$(gg 'cp /tmp/x app/.env 2>/dev/null')"; assert_eq "$(decision "$out")" allow "已授權的寫檔後面有重導向要放行: $(reason "$out")"
 card_grants '[]'

@@ -551,7 +551,8 @@ ci_write_check() {
 }
 
 # Bash 指令的寫檔目標（cmdsegments.py writes）套用 Edit / Write 同一套 env 與 test-path 判斷。
-# 目錄讀不出來（含變數、命令替換、萬用字元、~、..）而檔名是 env 或測試檔時 deny；檔名本身讀不出來的不管。
+# 目錄讀不出來（含變數、命令替換、萬用字元、~、..）而檔名是 env 或測試檔時 deny；檔名本身讀不出來時照 _env-file.sh 的 env_path_held，
+# 加不加引號都一樣。
 # shortcut: 只看檔名像 env 或測試的目標，其餘寫檔不查；cwd 之後的 cd 不追蹤（相對路徑照 session cwd 解），等有人靠 cd 繞過再補
 bash_write_checks() {
   local targets t name lname dir abs
@@ -576,11 +577,14 @@ bash_write_checks() {
     # 檔名整個被引號包住（骨架把含 $ 或空白的字串換成 ""）：原文提到 env 或測試檔的樣子就當成讀不到，不放行
     case "$name" in
       *\"*|*\'*)
-        if printf '%s' "$cmd" | grep -qE '\.env|\.test\.|\.spec\.|_test\.|test_[A-Za-z0-9_]*\.py'; then
+        if env_path_held "$name" "$cmd" || printf '%s' "$cmd" | grep -qE '\.test\.|\.spec\.|_test\.|test_[A-Za-z0-9_]*\.py'; then
           deny "opsx 授權閘門：Bash 寫的目標被引號或變數包住，讀不到實際檔名，而指令提到 env 或測試檔，分不出是不是要授權的寫入，先擋下。改用不含變數的字面路徑"
         fi
         continue ;;
     esac
+    if ! is_env_file "$name" && path_unreadable "$name" && env_path_held "$name" "$cmd"; then
+      deny "opsx 授權閘門：Bash 寫「${t}」，檔名含變數或命令替換，讀不到實際檔名，而指令提到 env，分不出是不是要授權的寫入，先擋下。改用不含變數的字面路徑"
+    fi
     lname="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"   # macOS 預設的檔案系統不分大小寫，.Env 與 .env 是同一個檔
     env_file=0; is_env_file "$name" && env_file=1
     if [ "$env_file" = 0 ]; then

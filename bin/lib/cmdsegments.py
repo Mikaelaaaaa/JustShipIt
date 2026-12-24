@@ -3,8 +3,8 @@
     cmdsegments.py split    stdin 一條骨架，每一段印一行。段以 &&、||、;、|、&、換行與子 shell 括號分隔；
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
-    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數（它是目錄時
-                            再加上每個來源放進去的路徑）與 -t 的資料夾，git mv 的最後一個參數，sed -i 改寫的檔，
+    cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數（再加上它當目錄時
+                            每個來源放進去的路徑，見 copy_targets）與 -t 的資料夾，git mv 的最後一個參數，sed -i 改寫的檔，
                             yq -i 與 awk -i inplace 的每個非選項參數（分不出哪個是運算式，都算候選）；命令字前的關鍵字（{、then、!…）、NAME=值、
                             command、env、sudo、nice 這類包裝指令連同它們的選項與路徑前綴不算（command_words）。tee、cp、mv 的第一個全字的 --
                             （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
@@ -18,7 +18,7 @@
                             --work-tree、前面有沒有 cd、chdir、pushd 以外的段（有印 1，命令替換本體裡的一律印 1，其餘空字串）、
                             那一段」，以 \x1f 分隔（欄位是空字串時 bash 的 read 才不會把欄位併掉），hooks/security-guard.sh 用。
                             子命令字不是內建命令時讀目標 repo 的別名：指向 push 或 commit 的印那一個，指向 subtree、send-pack、
-                            http-push 的印 other（推不推送由 security-guard 讀展開判斷），
+                            http-push 的印 other（推不推送由 security-guard 讀展開判斷），指向 add 的印 add（security-guard 拿去查 env 檔），
                             ! 開頭的 shell 別名 push 與 commit 各印一行；展開是 git <子命令> <別名值的參數>，shell 別名是 ! 加上值；
                             不是別名時展開是空字串。讀別名的 git 指令失敗時以 1 結束；
                             要讀別名的目錄還不存在時只印那個目錄、以 3 結束。
@@ -38,11 +38,13 @@
                             call、子命令、子命令之後的字（空白接起來）：每個 basename 是 git 的字，不管在不在命令字位置；
                             gopts、git 與子命令之間第一個 git 手冊沒列的全域選項：只給真的會跑的 git（命令字是 git，包括
                             xargs、watch、parallel 與 find -exec／-execdir／-ok／-okdir 帶起的，或後面有 push、commit、add）；只是當參數提到 git 的（grep -rn git --include=…）不給；
-                            unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、引號字串、萬用字元）；
-                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin 也算，
+                            命令字是展開出來就是 git 的 ${…}、$(…)（${G:-git}、$(echo git)，見 EXPANDED_GIT）也給，這種只印 gopts、不印 call；
+                            unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、程序替換、引號字串、萬用字元）；
+                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin、<(…) 也算，
                             shell 前面有 timeout、stdbuf 這類包裝指令也算）；
                             interpreter、直譯器名：python、node、perl、ruby 的 -c／-e／-p／-E 字面字串或 heredoc 本體同時含 git 與
                             push、commit、add；
+                            addexcludes、個數：原文 git add 的排除 pathspec 裡骨架收成 ''／"" 的有幾個（見 emptied_add_excludes），沒有就不印；
                             braces、原因：一個字的大括號展開超過 BRACE_LIMIT 個字，或要展開的字太長，只印這一行。
                             cmd-skeleton.pl 失敗時以 1 結束；writes、segment 遇到大括號讀不完也以 1 結束。
                             hooks/security-guard.sh 認 git 子命令只讀它。
@@ -205,10 +207,12 @@ def matching_paren(text: str, open_index: int) -> int:
     return len(text) - 1
 
 
-def lift_substitutions(text: str, repl: str) -> tuple[str, list[str]]:
+def lift_substitutions(text: str, repl: str, openers: list[str] | None = None) -> tuple[str, list[str]]:
     """把 $(…)、反引號、<(…)、>(…) 的內容拆出來，外層換成 repl。回 (外層, 內層文字們)。
-    $((…)) 以 )) 結尾才是算術：本體裡的命令替換照拆，算術本身換成 repl；不以 )) 結尾的（$((cmd) )）是 $( 加子 shell，整個當命令替換。"""
+    $((…)) 以 )) 結尾才是算術：本體裡的命令替換照拆，算術本身換成 repl；不以 )) 結尾的（$((cmd) )）是 $( 加子 shell，整個當命令替換。
+    給了 openers 時，跟內層文字同順序記下每個本體的開頭：程序替換是 <( 或 >(，命令替換與反引號是 $(。"""
     outer, inner, i = [], [], 0
+    found_openers = [] if openers is None else openers
     while i < len(text):
         if text[i] == "\\":
             outer.append(text[i:i + 2])   # 跳脫：下一個字元是字面字元，不是命令替換的開頭
@@ -216,15 +220,17 @@ def lift_substitutions(text: str, repl: str) -> tuple[str, list[str]]:
         elif text.startswith("$((", i):
             end = matching_paren(text, i + 1)
             if end - 1 > i + 2 and text[end - 1] == ")":
-                _, found = lift_substitutions(text[i + 3:end - 1], repl)
+                _, found = lift_substitutions(text[i + 3:end - 1], repl, found_openers)
                 inner += found
             else:
                 inner.append(text[i + 2:end])
+                found_openers.append("$(")
             outer.append(repl)
             i = end + 1
         elif text.startswith("$(", i) or text.startswith("<(", i) or text.startswith(">(", i):
             end = matching_paren(text, i + 1)
             inner.append(text[i + 2:end])
+            found_openers.append(text[i:i + 2])
             outer.append(repl)
             i = end + 1
         elif text[i] == "`":
@@ -238,6 +244,7 @@ def lift_substitutions(text: str, repl: str) -> tuple[str, list[str]]:
                     body.append(text[j])
                     j += 1
             inner.append("".join(body))
+            found_openers.append("$(")
             outer.append(repl)
             i = j + 1
         else:
@@ -572,12 +579,16 @@ def bsd_positional(words: list[str]) -> list[str]:
 
 def copy_targets(args: list[str]) -> list[str]:
     """cp、mv 寫到的路徑：最後一個參數；它是目錄時（來源不只一個，或結尾是 /）再加上每個來源放進去的路徑。
-    shortcut: 帶萬用字元的來源（cp src/*.txt out/）不加，寫進目錄的檔名要執行時才知道；有人用 cp src/.e* out/ 寫 env 檔再補。"""
+    來源只有一個、結尾不是 / 時看不出目標是不是既有目錄（同一條指令可能先 mkdir），來源檔名不分大小寫含 .env 時
+    目標本身與 <目標>/<來源檔名> 兩種都算；只含 env 的（test_env.py）不算，否則改名測試檔會多出一個像測試目錄的目標。
+    shortcut: 只有檔名提到 env 的來源才多算放進目錄的讀法（單一來源看 .env、帶萬用字元的來源看 env），cp a.test.ts tests/a.test.ts、
+    cp src/*.txt out/ 不加；萬用字元沒寫出 env 的（cp config/* deploy/ 帶走 prod.env）靠 .gitignore，真的有人這樣寫 env 檔再補。"""
     target, sources = args[-1], args[:-1]
-    if len(sources) == 1 and not target.endswith("/"):
-        return [target]
     names = [source.rstrip("/").rsplit("/", 1)[-1] for source in sources]
-    return [target] + [target.rstrip("/") + "/" + name for name in names if not re.search(r"[*?\[]", name)]
+    single = len(sources) == 1 and not target.endswith("/")
+    names = [name for name in names
+             if ("env" in name.lower() if re.search(r"[*?\[]", name) else not single or ".env" in name.lower())]
+    return [target] + [target.rstrip("/") + "/" + name for name in names]
 
 
 def segment_command(segment: str) -> tuple[str, list[str]]:
@@ -718,8 +729,8 @@ def config_aliases(skeleton: str) -> dict[str, str | None]:
 
 def alias_subcommands(target: str, git_dir: str | None, word: str, session: str,
                       seen_aliases: frozenset[str], pending: dict[str, str | None]) -> tuple[tuple[str, ...], str, bool, list[str] | None]:
-    """word 是目標 repo 的別名時順著別名鏈讀下去，回 (子命令們, 展開後的指令, 換不換目標, 子命令後的參數)：最後是 push 或 commit
-    回那一個、「git <子命令> <鏈上各層的參數>」（參數照 shell 引號接回，署名比對才看得到值裡的引號）與那些參數；
+    """word 是目標 repo 的別名時順著別名鏈讀下去，回 (子命令們, 展開後的指令, 換不換目標, 子命令後的參數)：最後是 push、commit
+    或 add 回那一個（subtree、send-pack、http-push 回 other）、「git <子命令> <鏈上各層的參數>」（參數照 shell 引號接回，署名比對才看得到值裡的引號）與那些參數；
     ! 開頭的 shell 別名兩個都回，展開是 ! 加上 shell 指令與參數，參數讀不出是 None；其他回 ((), "", False, [])。
     shell 別名的值裡的 git 段再走一遍 git_dirs，它們的展開用 ; 接在後面；值裡的 git 換了目標 repo 也算換目標。
     值在子命令前帶 -C、--git-dir、--work-tree 算換目標；帶別名或 include 的設定注入時兩個都回，展開是整個值，交給 hook 的注入比對。
@@ -753,6 +764,8 @@ def alias_subcommands(target: str, git_dir: str | None, word: str, session: str,
         return (word,), shlex.join(["git", word] + args), moved, args
     if word in OTHER_PUSHERS:
         return (OTHER_PUSH,), shlex.join(["git", word] + args), moved, args
+    if word == "add":
+        return ("add",), shlex.join(["git", word] + args), moved, args
     return (), "", False, []
 
 
@@ -802,7 +815,7 @@ def commit_takes_work_tree(tokens: list[str]) -> bool:
 
 def git_target(base: str | None, tokens: list[str], session: str, seen_aliases: frozenset[str],
                pending: dict[str, str | None]) -> list[tuple[str, str, str, str | None, str | None, bool, str | None]]:
-    """段裡第一個子命令是 push、commit 或指向它們的別名的 git 字，回它的每個 (子命令, 指令裡的子命令字, 別名展開後的指令,
+    """段裡第一個子命令是 push、commit 或指向它們（或 subtree 這類推送命令、add）的別名的 git 字，回它的每個 (子命令, 指令裡的子命令字, 別名展開後的指令,
     疊上 -C 之後的目錄, --git-dir 的路徑, 會不會從 work tree 收改動, --work-tree 的路徑)；不是別名時展開是空字串；沒有就回空。
     每個 git 字都試：exec -a git git push 的第一個 git 是參數，不是命令。git 不是命令字時（timeout 5 git、env -C d git、
     exec -a git git），看不出 git 在哪個目錄跑，起點算不準：子命令字是別名（目標 repo 的，算不出就用 session 的 repo）才回，
@@ -1181,8 +1194,8 @@ PREFIX_OPTIONS = {
     "exec": frozenset(("-a",)),
     **{word: frozenset() for word in ("command", "time", "nohup", "noglob", "nocorrect", "-")},
 }
-# 子命令那個字讀不出：變數、命令替換、骨架收掉的引號字串、萬用字元
-UNREADABLE_SUBCOMMAND = re.compile(r"[$`\"'*?\[]")
+# 子命令那個字讀不出：變數、命令替換、程序替換、骨架收掉的引號字串、萬用字元
+UNREADABLE_SUBCOMMAND = re.compile(r"[$`\"'*?\[(]")
 # python／node／perl／ruby 的 -c、-e、-p、-E、--eval、--print 後面那個字面字串（單引號、雙引號或 $'…'）。
 # 前面可以有至多 8 個選項，每個選項可帶一個值（-W ignore、--input-type=module）。
 # 開頭前面不能是路徑字元、選項數有上限，所以一長串 a/a/a/… 或 python -x python -x … 每個起點只往後試幾個字，不會重掃到尾
@@ -1308,14 +1321,15 @@ def _expand_braces(word: str, out: list[str]) -> None:
 def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
     """骨架（cmd-skeleton.pl --subshells）裡每個會執行的簡單指令，回 (前面的運算子, 字列, 有沒有 <<<)。
     字列去掉命令字前的關鍵字與包裝指令、拿掉重導向、展開大括號；$(…)、反引號與 bash -c、eval 的字串各自再讀成簡單指令，
-    在外層的字裡照原文寫回 $(…)（本體數目跟記號對不上時寫成 $(…)）。"""
-    outer, inner = lift_substitutions(skeleton, LIFTED)
+    在外層的字裡照原文寫回 $(…)，程序替換寫回 <(…)、>(…)（本體數目跟記號對不上時寫成 $(…)）。"""
+    openers: list[str] = []
+    outer, inner = lift_substitutions(skeleton, LIFTED, openers)
     count = iter(range(len(outer)))
     numbered = re.sub(LIFTED, lambda _: "%s%d\x03" % (LIFTED, next(count)), outer)
     exact = outer.count(LIFTED) == len(inner)
 
     def restore(word: str) -> str:
-        return LIFTED_NUMBERED.sub(lambda m: "$(%s)" % inner[int(m.group(1))] if exact else "$(…)", word)
+        return LIFTED_NUMBERED.sub(lambda m: "%s%s)" % (openers[int(m.group(1))], inner[int(m.group(1))]) if exact else "$(…)", word)
 
     rows = []
     for before, seg, _ in split_with_ops(numbered):
@@ -1329,7 +1343,8 @@ def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
 
 
 def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bool:
-    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。第一個位置參數是 -、/dev/stdin 這類 stdin 的檔名時，也是讀 stdin。"""
+    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。第一個位置參數是 -、/dev/stdin 這類 stdin 的檔名時，也是讀 stdin。
+    第一個位置參數是 <(…) 時，指令文字是程序替換的輸出，一樣讀不到。"""
     options, i = set(), 1
     while i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
         word = words[i]
@@ -1342,6 +1357,8 @@ def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bo
     if "c" in options:
         return False
     i += words[i:i + 1] == ["--"]
+    if words[i:i + 1] and words[i].startswith("<("):
+        return True
     from_stdin = i >= len(words) or words[i] in STDIN_FILES
     return (before == "|" or here_string or "s" in options) and ("s" in options or from_stdin)
 
@@ -1449,6 +1466,10 @@ GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs", "watch", "parallel"}
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
 # 收 --名=值 寫法的吃值選項；-C、-c 只收下一個字當值
 GIT_EQ_VALUED = frozenset(GIT_VALUED) - {"-C", "-c"} | {"--list-cmds"}
+# 命令字是展開、展開出來的就是 git：${G:-git}、${G:=git}（預設值可帶路徑）、$(echo git)、$(command -v git)、$(which git)。
+# $(git var GIT_EDITOR) 這種裡面跑 git 子指令的，展開出來是別的程式，不算；G=git; $G 要追賦值，不認
+EXPANDED_GIT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](?:[^{}\s]*/)?git\}"
+                          r"|\$\(\s*(?:echo|command\s+-v|which)\s+(?:[^()\s]*/)?git\s*\)")
 
 
 def unknown_global_option(options: list[str]) -> str:
@@ -1467,6 +1488,42 @@ def unknown_global_option(options: list[str]) -> str:
     return ""
 
 
+def is_exclude_pathspec(word: str) -> bool:
+    """git 的排除 pathspec：長寫法 :(…) 裡逗號分開的某一項正好是 exclude（attr:!exclude 是屬性名，不算），
+    或短寫法 : 後面的魔術字元（/、!、^）裡有 ! 或 ^。"""
+    if word.startswith(":("):
+        return ")" in word and "exclude" in (m.strip() for m in word[2:word.index(")")].split(","))
+    return bool(re.match(r":[/!^]*[!^]", word))
+
+
+def emptied_add_excludes(command: str) -> int:
+    """原文裡 git add 的排除 pathspec 中，骨架一定收成 ''／"" 的個數：帶空白或運算子的。單引號裡的 $ 與反引號骨架照原樣留著，
+    算進來會讓旁邊一個真的讀不全的路徑被當成排除；雙引號裡的 $ 雖然也收成 ""，不算只會多擋。
+    原文照 shell 的引號與跳脫切字，骨架的佔位字對不回是哪個值，security-guard 只在佔位字不比這個數多時才全部當排除。
+    只數命令字是 git 的指令，註解不數；有 heredoc 時回 0，本體在原文裡看起來像指令、骨架卻拿掉了，數了會讓別的佔位字被當成排除。
+    引號讀不出時也回 0：回 0 時佔位字照舊當讀不全的路徑，只會多擋。"""
+    if "<<" in command:
+        return 0
+    lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, "#"
+    try:
+        tokens = list(lex) + [";"]
+    except ValueError:
+        return 0
+    count, words = 0, []
+    for token in tokens:
+        if not FILTER_OPERATOR.fullmatch(token):
+            words.append(token)
+            continue
+        at = run_command_index(words, GIT_RUN_WRAPPERS)
+        if at < len(words) and words[at].rsplit("/", 1)[-1] == "git":
+            sub, rest = git_subcommand_args(words[at:])
+            if sub == "add":
+                count += sum(1 for w in rest if is_exclude_pathspec(w) and re.search(r"[\s|&;<>()]", w))
+        words = []
+    return count
+
+
 def git_calls(command: str) -> list[tuple[str, ...]]:
     """指令裡每個 git 字與要擋的寫法，見模組說明的 gitcalls。"""
     # --shell-only: a comment, a python heredoc body or [[ ]] is not a command the shell runs
@@ -1481,7 +1538,14 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
         run = words[run_command_index(words):]
         if run and run[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, run, here_string):
             rows.append(("stdin-shell", run[0].rsplit("/", 1)[-1]))
+        command_at = run_command_index(words, GIT_RUN_WRAPPERS)
         for i, word in enumerate(words):
+            if i == command_at and EXPANDED_GIT.fullmatch(word):
+                sub, rest = git_subcommand_args(["git"] + words[i + 1:])
+                unknown = unknown_global_option(words[i + 1:len(words) - len(rest) - (1 if sub else 0)])
+                if unknown:
+                    rows.append(("gopts", unknown))
+                continue
             if word.rsplit("/", 1)[-1] != "git":
                 continue
             sub, rest = git_subcommand_args(words[i:])
@@ -1489,9 +1553,12 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
                 rows.append(("unreadable", sub))
             rows.append(("call", sub, " ".join(rest)))
             unknown = unknown_global_option(words[i + 1:len(words) - len(rest) - (1 if sub else 0)])
-            runs = i == run_command_index(words, GIT_RUN_WRAPPERS) or (i > 0 and words[i - 1] in FIND_EXEC)
+            runs = i == command_at or (i > 0 and words[i - 1] in FIND_EXEC)
             if unknown and (runs or {sub, *rest} & {"push", "commit", "add"}):
                 rows.append(("gopts", unknown))
+    excludes = emptied_add_excludes(command)
+    if excludes:
+        rows.append(("addexcludes", str(excludes)))
     return rows
 
 
