@@ -8,7 +8,7 @@
 
 ### 1. 決定併入順序
 
-列出每張來源卡的分支與它改到的檔案（`git diff --name-only <remote>/main...<來源分支>`）。依賴別張的排在被依賴的後面；沒有依賴時，改到共用檔較少的先併，共用檔衝突留給後併的那張解。先寫下順序再動手，併到一半才發現順序不對時，已經套上去的要整段退掉重來。
+列出每張來源卡的分支與它改到的檔案（`git diff --name-only <remote>/main...<來源分支>`）。依賴別張的排在被依賴的後面；沒有依賴時，照 workplan 裡的順序排；workplan 沒排到的，照卡開出來的先後（inbox.md 的 `found`）。共用檔衝突留給後併的那張解。先寫下順序再動手，併到一半才發現順序不對時，已經套上去的要整段退掉重來。
 
 例：map-once-at-mr 跟 untested-tests-cannot-pass 都改了 `bin/lib/stage.sh` 與 stop-gate，當時定的是先合的那邊在前、後合的解衝突。
 
@@ -34,7 +34,7 @@
 
 ### 4. 先套測試、看紅，再套程式
 
-`<base>` 是 `git merge-base HEAD <來源 sha>`。先只取來源的測試改動：`git diff --output=<scratch>/<來源卡>-tests.patch <base> <來源 sha> -- <測試檔…>`，測試檔是來源卡 tasks.md 的 `測試：` 列的那些；再 `git apply --3way <scratch>/<來源卡>-tests.patch` 套到目標分支，不整檔 checkout 來源的測試檔，目標分支對同一個檔的改動才不會被蓋掉。`git apply` 不在 autopilot 的允許清單：被拒時開 `type: decision`、`needs: run`、`by: coordinator` 的 gate，建議是那行完整的 `git apply` 指令，等答覆再往下。跑這些測試檔一次，照結果分三種：
+`<base>` 是 `git merge-base HEAD <來源 sha>`。先只取來源的測試改動：`git diff --output=<scratch>/<來源卡>-tests.patch <base> <來源 sha> -- <測試檔…>`，測試檔是來源卡 tasks.md 的 `測試：` 列的那些；再 `git apply --3way <scratch>/<來源卡>-tests.patch` 套到目標分支，不整檔 checkout 來源的測試檔，目標分支對同一個檔的改動才不會被蓋掉。`git apply` 不在 autopilot 的允許清單：被拒時開 `type: decision`、`needs: run`、`by: coordinator` 的 gate，建議是那行完整的 `git apply` 指令，等答覆再往下。`git apply --3way` 有衝突時停下：開 `type: decision` gate 寫出衝突的檔，不往下 merge，也不把這張記成看過紅。跑這些測試檔一次，照結果分三種：
 
 - 紅：確認紅的原因是被測的行為（斷言失敗），不是載入錯誤、語法錯誤或找不到檔案。是後者時先補上缺的東西再跑，看到斷言失敗才算看過紅。
 - 綠，而且是因為目標分支已經做了同一件事：在回覆記下這幾個測試與目標分支上守同一行為的測試，保留目標的測試，丟掉重複的來源測試。被併的卡本來就是同一件事，這種綠是常見的。

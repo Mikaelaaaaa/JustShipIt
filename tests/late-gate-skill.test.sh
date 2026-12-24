@@ -12,7 +12,11 @@ S4B="$FX/s4b"; awk 'index($0,"### 4b.")==1{on=1;print;next} on && /^### /{on=0} 
 assert_fixed 'Run `opsx late <name>` on every archive attempt, even when an earlier gate about it is answered: commits may have been pushed, acked or brought into main since, and only a fresh run sees that.' "$S4B"
 ! grep -qF 'without running `opsx late` again' "$S4B" || fail "不能再跳過重跑 opsx late"
 # gate id 帶分支 head，分支多了 commit 舊答案就不算
-assert_fixed '`<sha7>` is the first 7 characters of `git rev-parse <branch>`, so a commit added to the branch later starts from fresh gates.' "$S4B"
+assert_fixed '`<sha7>` is the first 7 characters of `git rev-parse <remote>/<branch>` after `git fetch <remote> <branch>`, so a commit pushed to the branch later starts from fresh gates.' "$S4B"
+assert_fixed 'When that fetch fails, do not use any answered `late-check-` gate: write a new `type: decision` gate with the id `late-check-<name>-fetch-<n>`' "$S4B"
+! grep -qF 'git rev-parse <branch>`, so' "$S4B" || fail "sha7 不能取本機分支 head"
+# -user 也退出 2 時問要不要不查就歸檔（D33）
+assert_fixed 'When `late-check-<name>-<sha7>-user` is answered with exit 2 again, write a `type: decision` gate with the id `late-check-<name>-<sha7>-archive` that asks whether to archive without the late-commit check, and archive only when its answer says so.' "$S4B"
 # 第一次退出 2 交協調者（正例）
 assert_fixed 'When there is neither, write a `type: decision` gate with the id `late-check-<name>-<sha7>`, `needs: run` and `by: coordinator` whose 建議 is the full command `opsx late <name>`, and stop: do not archive, do not touch the workplan.' "$S4B"
 # 開著就不再開

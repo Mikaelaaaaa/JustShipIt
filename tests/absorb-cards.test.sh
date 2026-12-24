@@ -30,6 +30,11 @@ assert_fixed '指令最後會歸檔來源卡，所以沒過就不跑指令：開
 assert_fixed '跑完指令後，用 `opsx note <目標> --repo <top>` 把第二段交給目標卡的 pane，寫明每張來源卡的分支與 `<來源 sha>`' "$P1"
 # 第 1 步的規則句（不只標題）
 assert_fixed '依賴別張的排在被依賴的後面' "$P1"
+# 互不依賴時照 workplan 順序或開卡先後（D30）
+assert_fixed '沒有依賴時，照 workplan 裡的順序排；workplan 沒排到的，照卡開出來的先後（inbox.md 的 `found`）' "$P1"
+! grep -qF '改到共用檔較少的先併' "$P1" || fail "第 1 步不能再用共用檔多寡排序"
+# 套測試有衝突就停下（D31）
+assert_fixed '`git apply --3way` 有衝突時停下：開 `type: decision` gate 寫出衝突的檔，不往下 merge，也不把這張記成看過紅' "$P2"
 # 第 3 步：先停來源 pane、看來源 worktree；沒推過的分支不算沒過
 assert_fixed '先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出' "$P1"
 assert_fixed '`git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`' "$P1"
