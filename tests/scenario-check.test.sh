@@ -128,6 +128,56 @@ subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
 subn b '## RENAMED Requirements\n\n- FROM: `### Requirement: R`\n- TO: `### Requirement: S`\n'
 check; assert_eq "$?" 0 "ADDED 後 RENAMED、主殼收成新名：$(cat "$OUT")"
 
+# --- 子殼依序疊加，改名帶著 scenario 走（R3.1）---
+ADD_RAB='## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+R_TO_S='## RENAMED Requirements\n\n- FROM: `### Requirement: R`\n- TO: `### Requirement: S`\n'
+# a ADDED R（A、B）、b RENAMED R→S，主殼 ADDED S 只有 A：B 沒進主規格，要印
+delta '## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: A\n'
+subn a "$ADD_RAB"; subn b "$R_TO_S"
+check; assert_eq "$?" 1 "改名後少 scenario 要退出 1：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" 'subs/b/specs/cap: "S" 的 scenario "B" 沒抄進主殼 specs/cap' "改名帶著 scenario 比"
+# 主殼 ADDED S 含 A、B：不印
+delta '## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: A\n#### Scenario: B\n'
+subn a "$ADD_RAB"; subn b "$R_TO_S"
+check; assert_eq "$?" 0 "改名後 scenario 齊：$(cat "$OUT")"
+# b 改名後再 MODIFIED S，主殼 ADDED S 含 A、B：不印
+subn b "$R_TO_S"'\n## MODIFIED Requirements\n\n### Requirement: S\n\n#### Scenario: A\n#### Scenario: B\n'
+check; assert_eq "$?" 0 "改名後再改、主殼收成 ADDED：$(cat "$OUT")"
+# 改名鏈 a ADDED R、b R→S、c S→T，主殼 ADDED T：不印
+delta '## ADDED Requirements\n\n### Requirement: T\n\n#### Scenario: A\n#### Scenario: B\n'
+subn a "$ADD_RAB"; subn b "$R_TO_S"
+subn c '## RENAMED Requirements\n\n- FROM: `### Requirement: S`\n- TO: `### Requirement: T`\n'
+check; assert_eq "$?" 0 "改名鏈收成最後的名字：$(cat "$OUT")"
+# 主規格已有 R：a MODIFIED R、b RENAMED R→S，主殼 RENAMED R→S 加 MODIFIED S：不印
+main_spec '## Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+delta "$R_TO_S"'\n## MODIFIED Requirements\n\n### Requirement: S\n\n#### Scenario: A\n#### Scenario: B\n'
+subn a '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+subn b "$R_TO_S"
+check; assert_eq "$?" 0 "既有需求改過再改名：$(cat "$OUT")"
+# 主規格已有 R：a REMOVED R、b 重新 ADDED R（scenario N），主殼沒寫 R：印；主殼 REMOVED R 加 ADDED R（N）：不印
+delta '## ADDED Requirements\n\n### Requirement: 別的\n\n#### Scenario: A\n'
+subn a '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
+subn b '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
+check; assert_eq "$?" 1 "拿掉再重新加、主殼沒寫要退出 1"
+assert_eq "$(cat "$OUT")" 'subs/b/specs/cap: "R" 沒抄進主殼 specs/cap' "重新加的需求沒抄"
+delta '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n\n## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
+subn a '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
+subn b '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: N\n'
+check; assert_eq "$?" 0 "拿掉再重新加、主殼照寫：$(cat "$OUT")"
+# 兩次 MODIFIED，後一次刻意拿掉 B，主殼 MODIFIED R 只有 A：不印
+delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn a '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+subn b '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+check; assert_eq "$?" 0 "後一次 MODIFIED 為準：$(cat "$OUT")"
+# 照 workplan 的 changes[] 順序疊，不照目錄名：z ADDED R（A）先、a MODIFIED R（A、B）後，主殼 ADDED R 只有 A：印 B
+printf 'features:\n  - name: f\n    prs:\n      - name: c\n        changes:\n          - name: z\n          - name: a\n' > "$A/openspec/workplan.yaml"
+delta '## ADDED Requirements\n\n### Requirement: 新需求\n\n#### Scenario: A\n'
+subn z '## ADDED Requirements\n\n### Requirement: 新需求\n\n#### Scenario: A\n'
+subn a '## MODIFIED Requirements\n\n### Requirement: 新需求\n\n#### Scenario: A\n#### Scenario: B\n'
+check; assert_eq "$?" 1 "照 workplan 順序疊要退出 1：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" 'subs/a/specs/cap: "新需求" 的 scenario "B" 沒抄進主殼 specs/cap' "照 workplan 順序，a 的 MODIFIED 在後"
+rm -f "$A/openspec/workplan.yaml"
+
 # --- RENAMED 比 FROM 與 TO 一對（R1.2）：主殼把別的需求改成同一個新名也算沒抄 ---
 delta '## RENAMED Requirements\n\n- FROM: `### Requirement: 別的`\n- TO: `### Requirement: 新`\n'
 sub '## RENAMED Requirements\n\n- FROM: `### Requirement: 舊`\n- TO: `### Requirement: 新`\n'

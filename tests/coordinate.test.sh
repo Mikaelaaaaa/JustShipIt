@@ -648,6 +648,8 @@ assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "開一題 scenario-sub
 assert_grep '^type: decision$' "$GATES_G"
 assert_grep 'subs/s/specs/cap: "S" 沒抄進主殼 specs/cap' "$GATES_G"
 assert_grep '刻意不收進主規格：照樣歸檔' "$GATES_G"
+# 「還留著」行要從主殼刪掉，選項說補齊或刪掉（design D11）
+assert_grep '已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對' "$GATES_G"
 # 漏抄題用自己的風險說法，不寫少情境題的（design D7）
 assert_grep '^風險: 沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格$' "$GATES_G"
 assert_not_grep '主規格會少掉 delta 沒寫的 scenario' "$GATES_G"

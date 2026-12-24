@@ -87,7 +87,7 @@ $missing
       fi
     fi
     if [ -d "$d/subs" ] && [ "$(st_open_gates "$d")" -eq 0 ]; then
-      missing="$(check_subs "$d")"
+      missing="$(check_subs "$d" --hook)"
       if [ -n "$missing" ]; then
         printf '%s' "apply|opsx：${slug} 的子殼不齊（opsx check ${slug}）：
 $missing

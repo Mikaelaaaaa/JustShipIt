@@ -104,10 +104,10 @@ ARCHIVE_GRACE_MINUTES = 30
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
 SCENARIO_NAME_GATE = "scenario-name-"
-SCENARIO_SUBS_GATE = "scenario-subs-"
+SCENARIO_SUBS_GATE = scenariocheck.SUBS_GATE
 # 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
 SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
-SCENARIO_SUBS_OK = "刻意不收進主規格：照樣歸檔"
+SCENARIO_SUBS_OK = scenariocheck.SUBS_OK
 # 比對沒跑成的題答這個選項，就等人自己收尾，不再開下一輪
 SCENARIO_SELF_ARCHIVE = "自己跑 /opsx-workflow:archive"
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
@@ -543,7 +543,8 @@ class Round:
         if not unsynced:
             return True
         key = card_key(c)
-        base = SCENARIO_SUBS_GATE + hashlib.sha1("\n".join(unsynced).encode("utf-8")).hexdigest()[:8]
+        # opsx check 用同一個 id 認刻意不收的答案，id 只能從 scenariocheck 來
+        base = scenariocheck.subs_gate(unsynced)
         gate_id, status = self.scenario_gate_round(gates_path, base, SCENARIO_SUBS_OK)
         if status == "ok":
             self.log("-- %s 子殼沒抄進主殼，gate %s 答了刻意不收：%s" % (key, gate_id, "；".join(unsynced)))
@@ -552,7 +553,7 @@ class Round:
         if status is None:
             self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_SUBS_GATE, "沒抄進主殼的清單變了")
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔前，子 change 的 spec 有需求或 scenario 沒抄進主殼 specs/，openspec archive 只同步主殼 specs/，這些不會進主規格，要怎麼處理？" % c["slug"],
-                                    "；".join(unsynced), "已把缺的抄進主殼 specs/，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK,
+                                    "；".join(unsynced), "已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK,
                                     risk="沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格")
         return False
 

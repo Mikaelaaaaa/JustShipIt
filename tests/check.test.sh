@@ -53,6 +53,19 @@ assert_eq "$(printf '%s\n' "$out" | grep -c 'subs/a/specs/cap/spec.md 讀不了'
 mk_main nopy > /dev/null
 assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "沒比漏抄：找不到 python" "沒有 python 印一行"
 assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/plain" 2>&1)" "" "沒有 subs/ 不印"
+# 同一份清單答了刻意不收：opsx check 不再印（design D4、D8）；別的答案照印；清單換了照印
+mk_main waived > /dev/null; rm -rf "$R/openspec/changes/waived/specs"
+WLIST="$(printf 'subs/a/specs/cap: "R1" 沒抄進主殼 specs/cap\nsubs/a/specs/cap: "R2" 沒抄進主殼 specs/cap')"
+WID="scenario-subs-$(printf '%s' "$WLIST" | shasum -a 1 | cut -c1-8)"
+printf '## %s\ntype: decision\nstatus: answered\nanswer: 已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對\n' "$WID" > "$R/openspec/changes/waived/gates.md"
+out="$(chk waived)" && fail "答了抄齊、其實沒抄要照印: $out"
+printf '%s' "$out" | grep -qF '"R1" 沒抄進主殼' || fail "答了抄齊要照印 R1: $out"
+printf '\n## %s-r2\ntype: decision\nstatus: answered\nanswer: 刻意不收進主規格：照樣歸檔\n' "$WID" >> "$R/openspec/changes/waived/gates.md"
+out="$(chk waived)" || fail "第 2 輪答了刻意不收要回 0: $out"
+! printf '%s' "$out" | grep -qF '沒抄進主殼' || fail "答了刻意不收不該再印: $out"
+printf '\n### Requirement: R3\nz\n\n#### Scenario: s3\n- **WHEN** a\n- **THEN** b\n' >> "$R/openspec/changes/waived/subs/a/specs/cap/spec.md"
+out="$(chk waived)" && fail "清單換了要照印: $out"
+printf '%s' "$out" | grep -qF '"R3" 沒抄進主殼' || fail "清單換了要印 R3: $out"
 
 # --- Scenario：缺 specs ---
 S="$(mk_main nospec)"; rm -r "$S/specs"
@@ -126,6 +139,16 @@ printf '%s' "$out" | jq -r '.reason' | grep -q 'subs/a/tasks.md' || fail "stop: 
 mk_main stopper >/dev/null   # 補齊後回到原本的判斷（tasks 沒勾）
 out="$(printf '{"cwd":"%s","stop_hook_active":false}' "$R" | bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
 printf '%s' "$out" | jq -r '.reason' | grep -q 'task 沒勾' || fail "stop: 子殼齊了就照舊擋未勾: $out"
+# 主殼沒抄：Stop hook 擋子殼不齊
+rm -rf "$R/openspec/changes/stopper/specs"
+out="$(printf '{"cwd":"%s","stop_hook_active":false}' "$R" | bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
+printf '%s' "$out" | jq -r '.reason' | grep -q '子殼不齊' || fail "stop: 主殼沒抄要擋子殼不齊: $out"
+mk_main stopper >/dev/null
+# Stop hook 呼叫 check_subs 帶 --hook：讀不到 python 時不印那行，不拿 agent 補不了的事擋停（design D10）；其餘缺項照印
+grep -qF 'check_subs "$d" --hook' "$H/openspec-stop-gate.sh" || fail "Stop hook 要帶 --hook 呼叫 check_subs"
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "" "--hook 讀不到 python 不印"
+rm "$R/openspec/changes/nopy/subs/a/proposal.md"
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "subs/a/proposal.md: 缺檔" "--hook 其餘缺項照印"
 
 # --- explore.md 步驟紀錄（驗收：openspec/changes/node-steps-wired/specs/node-step-wiring/spec.md） ---
 STEP_NAMES=("讀卡" "how" "影響範圍" "why" "prototype" "查資料" "對照 code" "待決" "unslop")
