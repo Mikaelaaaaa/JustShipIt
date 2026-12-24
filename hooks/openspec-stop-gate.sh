@@ -337,9 +337,11 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
     rm -f "$said" "$said.sent"
     stop_block "$reason"
   fi
-  # 「卡在接」不是因為鎖而寫不進去（symlink、目錄寫不進去）：擋下去永遠等不到題，放行並記下來
+  # 「卡在接」不是因為鎖而寫不進去（symlink、目錄寫不進去）：擋下去永遠等不到題，放行並記下來；
+  # 看板上沒有題可答，所以回報協調者（design D13）
   if [ "$wrc" != 3 ]; then
     stop_record "連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
     exit 0
   fi
   # 鎖被占：次數留在上限照擋，下次停住再開

@@ -33,6 +33,7 @@ opsx_drive() {
   # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。
   # 等待都經 drive_bg 背景跑再 wait，trap 才不用等前景子程序結束；結束前把那個子程序一起停掉
   DRIVE_CHILD=""
+  BABYSIT_BUSY=0
   # 協調者不補人停的 drive，待 relaunch 就沒人做了：交給 gate
   trap 'DRIVE_ENDED="人手動停"; DRIVE_IN_TRAP=1; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 143' TERM
   trap 'DRIVE_ENDED="人手動停"; DRIVE_IN_TRAP=1; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 130' INT
@@ -150,6 +151,13 @@ opsx_drive() {
                say "drive: $slug 的 pane 顯示用量上限或 API 錯誤，不叫 babysit，等 $poll 秒"; drive_sleep "$poll"; settled=0; continue
              fi
              step="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/attempts.py" next "$OPSX_STATE_DIR" "$repo/$slug" "$d" "$head" "$why" "$(st_mr_url "$d")")" || die "drive: 算不出叫過幾次 babysit（上面是原因）"
+             # babysit-stuck 題撞鎖跟 drive_append_gate 同一個上限（design D14）
+             if [ "$step" = busy ]; then
+               BABYSIT_BUSY=$((BABYSIT_BUSY + 1))
+               [ "$BABYSIT_BUSY" -lt "${OPSX_DRIVE_GATE_TRIES:-3}" ] || drive_gate_giveup "$d/gates.md" "$BABYSIT_BUSY"
+             else
+               BABYSIT_BUSY=0
+             fi
              case "$step" in
                gate) say "drive: $slug MR 卡在${why}，同一個版本叫過兩次 babysit，開了 gate 等使用者"; coordinate_kick "$slug"; continue ;;
                hold) say "drive: $slug MR 卡在${why}，使用者說自己處理，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;

@@ -1360,10 +1360,12 @@ release_gates_lock
 out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 鎖放掉後開「卡在接」放行"
 assert_grep '^## 卡在接 /review' "$C/gates.md"
 rm -f "$C/gates.md" "$C/gates.md.lock"; rm -rf "$STOP_STATE"
-# 「卡在接」不是因為鎖而寫不進去（gates.md 是 symlink）：不無限擋，放行並記下寫不進去
+# 「卡在接」不是因為鎖而寫不進去（gates.md 是 symlink）：不無限擋，放行並記下寫不進去，回報協調者（design D13）
 ln -s "$FX/nowhere-gates" "$C/gates.md"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
-out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 「卡在接」寫不進去（不是鎖）就放行，不無限擋"
+: > "$CL"
+out="$(KEEP=1 sgc)"; assert_eq "$out" "" "stop: 「卡在接」寫不進去（不是鎖）就放行，不無限擋"
+assert_grep '^channel t1 \[eval-core\] 停住：連續 3 次沒接 review，「卡在接」gate 寫不進 gates.md' "$CL"
 out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 寫不進去之後下一次停住也不擋"
 assert_no_file "$FX/nowhere-gates"
 rm -f "$C/gates.md" "$C/gates.md.lock"; rm -rf "$STOP_STATE"
