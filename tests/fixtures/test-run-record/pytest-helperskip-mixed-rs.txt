@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.15, pytest-9.0.3, pluggy-1.6.0
+rootdir: /Users/dev/code/demo
+plugins: asyncio-1.4.0, anyio-4.13.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 4 items / 1 skipped
+
+tests/test_a.py .s                                                       [ 50%]
+tests/test_ok.py .                                                       [ 75%]
+tests/test_viahelper.py s                                                [100%]
+
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_skipmod.py:2: no dep
+SKIPPED [1] tests/test_a.py:8: later
+SKIPPED [1] tests/helpers.py:5: no db
+========================= 2 passed, 3 skipped in 0.08s =========================

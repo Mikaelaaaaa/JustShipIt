@@ -31,7 +31,7 @@ if [ "$rc" = 3 ]; then
 elif [ "$rc" != 0 ]; then
   ctx "$ev" "opsx 測試紀錄沒寫進去（退出 ${rc}）：${err}。這次測試不算數，修好後重跑同一條測試指令。"
 else
-  # 寫了紀錄，但沒有每檔結果，commit 閘門用不到（design D4）
-  case "$err" in *不算任何檔*) ctx "$ev" "opsx 測試紀錄：${err}" ;; esac
+  # 寫了紀錄，但沒有每檔結果，commit 閘門用不到（design D4）；或有檔整檔跳過、看不出是哪個，要加 -rs 重跑
+  case "$err" in *不算任何檔*|*整檔跳過*) ctx "$ev" "opsx 測試紀錄：${err}" ;; esac
 fi
 exit 0
