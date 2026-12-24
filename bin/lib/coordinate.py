@@ -66,6 +66,8 @@ EMPTY_PROMPT_STAGES = ("apply", "review", "pr")
 REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
 # 看板「等 agent 修」交回 agent 時記在 babysit-attempts 的原因
 LOGIC_FIX = "邏輯表要改"
+# dispatch 鎖被占沒開成的 install-deps 題（bin/lib/dispatch.sh write_install_gate），協調者下一輪補開
+INSTALL_PENDING = "install-deps.pending"
 # 等協調者的卡重派幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
 # 同一張卡（或 session）opsx dispatch 累計失敗幾次就停派、通知人；started_at 變了（人重派過）才歸零
@@ -378,6 +380,10 @@ class Round:
         rc, out, err = self.act(["opsx", "late", c["slug"], "--repo", top, "--open-gate"])
         if rc == 0:
             return True
+        if rc == 3:
+            # gates.md 的鎖被占，late gate 還沒開：通知留到題真的開了那輪（通知鍵是 sha，送過就不再送）
+            self.log("?? %s 合併後分支多了 commit，late gate 這輪沒開，下一輪再開：%s" % (key, one_line(err or out)[:200]))
+            return False
         m = re.match(r"late (\d+) (\w+) ", out + " ") if rc == 1 else None
         if rc == 1 and m:
             n, sha = m.groups()
@@ -571,6 +577,29 @@ class Round:
             self.log("?? 舊的 scenario gate 這輪沒標被取代、%s 沒開：%s" % (new_id, e))
             return False
         return True
+
+    def open_pending_install_gate(self, c, top):
+        """dispatch 開 install-deps 題時鎖被占，題留在卡的 install-deps.pending：這裡補開，開成了才刪（design D9）。
+        題已經在 gates.md（開著或答過）就只刪檔，不開第二題。"""
+        card_dir = os.path.join(top, "openspec", "changes", c["slug"])
+        pending = os.path.join(card_dir, INSTALL_PENDING)
+        if self.dry or not os.path.isfile(pending):
+            return
+        try:
+            text = open(pending, encoding="utf-8").read().lstrip("\n")
+        except (OSError, UnicodeDecodeError) as e:
+            self.log("?? %s %s 讀不了：%s" % (card_key(c), INSTALL_PENDING, e))
+            return
+        m = re.match(r"## (\S+)", text)
+        if not m:
+            self.log("?? %s %s 第一行不是 ## <gate id>，不補開" % (card_key(c), INSTALL_PENDING))
+            return
+        gates_path = os.path.join(card_dir, "gates.md")
+        if late.gate_status(gates_path, m.group(1)) is None:
+            if not self.write_gate(c, gates_path, m.group(1), text):
+                return
+            self.log("ok   %s 補開 dispatch 沒開成的 gate %s" % (card_key(c), m.group(1)))
+        os.remove(pending)
 
     def write_gate(self, c, gates_path, gate_id, text):
         """協調者開 gate 都走這裡：拿不到 gates.md.lock 就記 ?? 回 False，呼叫端這輪不通知；開 gate 前都會先查題在不在，下一輪重來不會開兩題。"""
@@ -1161,15 +1190,17 @@ class Round:
         叫過之後等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；送不出去時回 False，由呼叫端通知人。
         有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡、互動模式的 pane 前有人，都不打斷。"""
         d = c["dispatch"]
-        if (reason not in attempts.FIXABLE + (LOGIC_FIX,) or not d or not c["mr"] or d.get("mode") == "interactive" or session_scope(c)
-                or d.get("drive_pid") is not None or c["agent_status"] not in ("idle", "done")):
+        if reason not in attempts.FIXABLE + (LOGIC_FIX,) or not d or not c["mr"] or d.get("mode") == "interactive" or session_scope(c):
             return False
-        # relaunch 的空窗裡 drive_pid 已清、agent 閒著，送出去的指令會被 /exit 吃掉，還白用一次 attempts
+        # relaunch 的空窗裡 drive_pid 已清、agent 閒著或 /exit 後一時是 unknown，送出去的指令會被 /exit 吃掉，還白用一次 attempts；
+        # 要在看 agent_status 之前查，unknown 時回 False 呼叫端會通知 MR 卡住
         try:
             if self.relaunching(c):
                 return True
         except DispatchFieldError as e:
             self.bad_dispatch(c, e)
+            return False
+        if d.get("drive_pid") is not None or c["agent_status"] not in ("idle", "done"):
             return False
         key, head = card_key(c), c["mr"]["head_sha"]
         last = attempts.last_at(self.state, key, head)
@@ -1874,13 +1905,13 @@ class Round:
         key = card_key(c)
         gate_id = "drive-down-" + datetime.datetime.fromisoformat(at).strftime("%Y%m%d%H%M%S")
         drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
+        # revive 這輪不重派（D50）：collect 的 open_gates 看不到這輪才開的題；鎖被占、題沒開成時也一樣，題下一輪再開
+        self.drove_now.add(key)
         # gate 沒寫成就不通知、不記鍵：通知鍵在，restart_drive 就不再補也不再開
         if not self.open_drive_down_gate(c, top, gate_id, confirmed, drive_log):
             return
         self.log("?? %s %s，開 gate %s" % (key, title, gate_id))
         self.notify(c, "drive-down", at, title, body)
-        # collect 的 open_gates 看不到這輪才開的題：記進 drove_now，revive 這輪就不重派，免得再起一支 drive（D50）
-        self.drove_now.add(key)
         # 下一輪 handle_gate 讀到這個 gate 時當成已通知，不再送一次
         sent = self.memo["_notified"].get("%s/drive-down/%s" % (key, at))
         if sent is not None:
@@ -3177,6 +3208,7 @@ def one_round(state, dry):
         if c["dispatch"].get("handed_to"):
             r.handed_off(c, repo_paths[c["repo"]])
             continue
+        r.open_pending_install_gate(c, repo_paths[c["repo"]])
         try:
             # relaunch 的空窗裡 claude 已經 /exit、drive_pid 已清，看起來像 agent 不在、沒有 drive；這時動 pane 會打斷 relaunch
             busy = r.relaunching(c)

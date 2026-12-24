@@ -372,6 +372,23 @@ grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "逾時後下一輪要重跑：$(
 wait_for "$A/gates.md" '^status: answered' || fail "重跑後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
+# ========== gates.md 鎖被占：opsx answer 比 ANSWER_TIMEOUT 先放棄，仍算暫時的，下一輪重跑（D11，反例）==========
+run_gate "pnpm vitest run a.test.ts"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$A/gates.md" 30
+round || fail "鎖被占 rc：$(cat "$FX/out")"
+wait_for "$LOG" 'g1 作答時 gates.md 的鎖被占著' || fail "鎖被占要記 log、下一輪重跑：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+wait_unlocked
+assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.failed' | grep -c .)" 0 "鎖被占不寫失敗記號"
+assert_eq "$(count '^notification show .*g1')" 0 "鎖被占不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -q '^status: open' "$A/gates.md" || fail "鎖被占 gate 還是 open：$(cat "$A/gates.md")"
+release_gates_lock
+unset OPSX_GATES_LOCK_SECONDS
+round || fail "鎖放掉後下一輪 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "鎖放掉後下一輪要重跑：$(cat "$LOG")"
+wait_for "$A/gates.md" '^status: answered' || fail "鎖放掉後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
+
 # ========== 頻道死掉一輪內答完（正例）／改回桌面通知要紅（反例）==========
 export OPSX_TEST_COORDINATOR_UP=1
 "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import json, socket, sys

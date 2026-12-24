@@ -196,7 +196,7 @@ write_auto_gate() { # <dir> <slug> <站>；站是 facts 時問的是事實欄位
     printf '選項: %s (Recommended) | 停在這裡，把卡在哪寫進 gates.md 等人\n' "$redo"
     printf '建議: %s\n' "$redo"
     printf '預設: hook 不再擋這一站\n'
-  } | opsx_append "$f"
+  } | opsx_append_gate "$f"   # 鎖被占就沒寫：呼叫端看 titled_gate_open，下次停住再開
 }
 
 # 放行不等於這一站做完（真做完時 hook 會擋，導向下一站）：只報停在哪、為什麼。
@@ -321,7 +321,8 @@ last_stage=""; n=0; gated="-"; last_fp=""
 if [ "$last_stage" != "$want" ] || [ "$last_fp" != "$fp" ]; then n=0; gated="-"; fi
 
 if [ "$n" -ge "$MAX_BLOCKS" ]; then
-  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want"
+  # 寫不成（gates.md 的鎖被占）時不能讓 set -e 結束 hook：沒有輸出等於放行，要照擋
+  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want" || true
   if titled_gate_open "$d" "$want"; then
     printf '%s %s gated %s\n' "$want" "$n" "$fp" | opsx_replace "$state"
     stop_record "連續 ${n} 次沒接 ${want}，已開「卡在接」gate"
@@ -333,7 +334,10 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
     rm -f "$said" "$said.sent"
     stop_block "$reason"
   fi
-  n=0; gated="-"
+  # 走到這裡是「卡在接」沒寫成（gates.md 的鎖被占）：次數留在上限照擋，下次停住再開
+  printf '%s %s - %s\n' "$want" "$n" "$fp" | opsx_replace "$state"
+  rm -f "$said" "$said.sent"
+  stop_block "$reason"
 fi
 
 mkdir -p "$(dirname "$state")"

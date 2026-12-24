@@ -514,6 +514,12 @@ cp "$WP0" "$R/openspec/workplan.yaml"
 LATE='late 1 abc1234 feat/g/m
 abc1234 fix: pushed after merge'
 rm -f "$MEMO"
+# 鎖被占、late gate 沒開成（opsx late 退出 3）：不收尾、記 ??、不通知，通知留到題真的開了那輪
+OPSX_TEST_LATE_RC=3 OPSX_TEST_LATE_OUT="$LATE" OPSX_TEST_LATE_ERR="opsx late: gate late-abc1234 這次沒開：gates.md 的鎖被占著" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "late gate 沒開成不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show')" 0 "late gate 沒開成不通知：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep g | grep -q '這輪沒開' || fail "要記 ?? 說 late gate 這輪沒開：$(cat "$LOG")"
+rm -f "$MEMO"
 OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx late g --repo $R --open-gate\$" "$OPSX_FAKE_LOG"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "多出 commit 不收尾：$(cat "$OPSX_FAKE_LOG")"
@@ -1517,6 +1523,35 @@ grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || f
 release_gates_lock
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$UG") $(count '補 drive 起不來')" "1 1" "鎖放掉的下一輪開 gate、通知一次：$(cat "$UG") $(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
+# 同上但卡已等協調者 15 分鐘：drive-down 沒開成的那輪也不重派（D50），下一輪再開 gate
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"進行中","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle"}]'
+hold_gates_lock "$UG" 30
+export OPSX_GATES_LOCK_SECONDS=1
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+unset OPSX_GATES_LOCK_SECONDS
+release_gates_lock
+assert_eq "$(count '^opsx (dispatch|stop|relaunch) u ')" 0 "drive-down 沒開成的那輪不重派：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
+# dispatch 鎖被占沒開成的 install-deps 題（install-deps.pending）：協調者下一輪補開，開成了才刪檔（design D9）
+UP="$R/openspec/changes/u/install-deps.pending"
+printf '## install-deps\ntype: decision\nstatus: open\nneeds: run\n問題: 你自己裝嗎？\n' > "$UP"
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"
+cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$UG" 30
+round || fail "rc: $(cat "$FX/out")"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+assert_not_grep '^## install-deps' "$UG"
+assert_file "$UP"
+round || fail "rc: $(cat "$FX/out")"
+unset OPSX_TEST_PS_CMD
+assert_eq "$(grep -c '^## install-deps$' "$UG")" 1 "鎖放掉後補開 install-deps：$(cat "$UG")"
+assert_grep '^## g1$' "$UG"
+assert_no_file "$UP"
 rm -f "$MEMO" "$UG"
 # 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
 # drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
@@ -3265,6 +3300,8 @@ hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 h
 printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"$(ago 2)\"\}}" > "$DISP"
 hand '"idle"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中：不送 /babysit、不通知、不開 gate"
 assert_eq "$(jq -r '."demo/m" // "none"' "$ATT")" none "relaunch 中不記交回次數：$(cat "$ATT")"
+# relaunch 送了 /exit，agent 一時是 unknown：一樣當成已交回，不通知 MR 卡住
+hand '"unknown"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中 agent unknown：不送 /babysit、不通知"
 # relaunching_at 是壞值：分不出在不在 relaunch，不送指令，照舊通知人 MR 卡住，log 記 ??
 printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"x\"\}}" > "$DISP"
 hand '"idle"' pipeline:failed "CI 紅" '{}' 0 1 0 "relaunching_at 壞值：不送 /babysit，通知人"

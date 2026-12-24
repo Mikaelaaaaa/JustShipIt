@@ -335,7 +335,20 @@ write_stuck_gate() { # <card dir> <stage> <repo> <slug>：gates.md 加一個 ope
     printf '建議: 先看 pane（板上開 pane）再回；要整張卡停掉用板上的「停止」\n'
     printf '證據: pane 最後 20 行：%s\n' "$tail_text"
     printf '預設: drive 停在這裡等，不再送 /opsx-workflow:%s\n' "$stage"
-  } >> "$d/gates.md"
+  } | drive_append_gate "$d/gates.md"
+}
+
+# opsx answer 讀整份再整份寫回：在鎖外 >> 的題會被它蓋掉。鎖被占時等一次輪詢再試，題一定開得出來（relaunch_pending 已清的那題也不丟）
+drive_append_gate() { # <gates.md>：stdin 是整段 gate；鎖以外的失敗回 1
+  local text rc
+  text="$(cat)"
+  while :; do
+    printf '%s\n' "$text" | opsx_append_gate "$1" && return 0
+    rc=$?
+    [ "$rc" = 3 ] || return 1
+    say "drive: 要開 gate 但 gates.md 的鎖被占著，等 ${poll:-0} 秒再試"
+    drive_sleep "${poll:-0}"
+  done
 }
 
 # Claude Code 的對話框把 agent 卡住時，該做的是人到 pane 按 Yes，不是重做這一站。信任優先：兩種同時在畫面上時印信任。
@@ -370,7 +383,7 @@ write_dialog_gate() { # <card dir> <信任|權限> <pane 最後 20 行原文> <r
     printf '建議: 到 pane %s 按 Yes\n' "$RT_PANE"
     printf '證據: pane 最後 20 行：%s\n' "$(printf '%s' "$lines" | tr '\n' ' ')"
     printf '預設: drive 停在這裡等\n'
-  } >> "$d/gates.md"
+  } | drive_append_gate "$d/gates.md" || return
   say "drive: $slug 的 pane $RT_PANE 停在${kind}對話框，寫了 dialog-$n 等人到 pane 按 Yes"
 }
 
@@ -426,7 +439,7 @@ write_relaunch_gate() { # <card dir> <slug> <top> <證據>
     printf '建議: opsx relaunch %s --repo %s\n' "$slug" "$top"
     printf '證據: %s\n' "$(printf '%s' "$err" | tr '\n' ' ')"
     printf '預設: pane 照舊沒有那支工具，drive 不再自己重試\n'
-  } >> "$d/gates.md"
+  } | drive_append_gate "$d/gates.md"
 }
 drive_clear_pending() { # <repo/slug>
   OPSX_KEY="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'

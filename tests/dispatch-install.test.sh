@@ -114,6 +114,20 @@ assert_eq "$rc" 0 "dispatch rc: $out"
 assert_grep '^## install-deps-3$' "$G"
 assert_eq "$(grep -c '^## install-deps-2$' "$G")" 1 "install-deps-2 只能有一題：$(cat "$G")"
 
+# 開 install-deps 題時 gates.md 的鎖被占：不在鎖外寫，題留在 install-deps.pending 交協調者下一輪補開（design D9）
+: > "$OPSX_FAKE_LOG"
+R="$(new_repo Inst-S lock-card pnpm-lock.yaml)"
+G="$R/openspec/changes/lock-card/gates.md"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$G" 60
+out="$(cd "$R" && opsx dispatch lock-card --agent claude --mode interactive --kind dev 2>&1)"; rc=$?
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+assert_eq "$rc" 0 "鎖被占 dispatch 也要成功：$out"
+assert_eq "$([ -f "$G" ] && grep -c '^## install-deps' "$G" || echo 0)" 0 "鎖被占不在鎖外寫 install-deps：$(cat "$G" 2>/dev/null)"
+assert_grep '^## install-deps$' "$R/openspec/changes/lock-card/install-deps.pending"
+assert_grep '^needs: run$' "$R/openspec/changes/lock-card/install-deps.pending"
+echo "$out" | grep -q '協調者下一輪補開' || fail "dispatch 要說交協調者下一輪補開：$out"
+
 # 建議指令裡的 worktree 路徑加 shell 引號：repo 路徑有空白
 : > "$OPSX_FAKE_LOG"
 R="$(new_repo 'Inst H' space-card pnpm-lock.yaml)"

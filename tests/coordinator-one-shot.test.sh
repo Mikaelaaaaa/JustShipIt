@@ -331,6 +331,25 @@ assert_eq "$(count '^notification show \[demo/a\] gate g3 ')" 1 "協調者在也
 ! grep -q '^channel .*g3' "$OPSX_FAKE_LOG" || fail "轉給使用者的題不送協調者頻道：$(cat "$OPSX_FAKE_LOG")"
 round || fail "第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(count '^notification show \[demo/a\] gate g3 ')" 0 "同一題第二輪不再發：$(cat "$OPSX_FAKE_LOG")"
+# 組不出的題要轉人時 gates.md 的鎖被占：這輪不轉、不通知、記 ??，題還是 open（反例）
+gate g4 組不出又撞鎖 > "$A/gates.md"; before="$(cat "$A/gates.md")"
+: > "$OPSX_FAKE_LOG"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$A/gates.md" 30
+round || fail "組不出又撞鎖 rc：$(cat "$FX/out")"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+grep -q ' ?? demo/a gate g4 這輪不轉給你' "$LOG" || fail "要記 ?? 說 g4 這輪不轉：$(cat "$LOG")"
+assert_eq "$(cat "$A/gates.md")" "$before" "撞鎖時 gates.md 不變"
+assert_eq "$(count '^notification show \[demo/a\] gate g4 ')" 0 "撞鎖不通知：$(cat "$OPSX_FAKE_LOG")"
+# 組不出的題在轉人之前被使用者答掉：不蓋回 open、不加 by: user、不通知（反例）
+gate g6 組不出但先被答 > "$A/gates.md"
+: > "$OPSX_FAKE_LOG"
+hold_gates_lock "$A/gates.md" 5 answer
+round || fail "組不出但先被答 rc：$(cat "$FX/out")"
+wait_gates_lock
+assert_grep '^answer: 使用者答的$' "$A/gates.md"
+assert_not_grep '^by: user' "$A/gates.md"
+assert_eq "$(count '^notification show \[demo/a\] gate g6 ')" 0 "先被答的題不通知：$(cat "$OPSX_FAKE_LOG")"
 chmod 755 "$R/docs/locked"; rmdir "$R/docs/locked"
 printf -- '---\ntype: 功能\nspec: docs/spec.md\n---\n' > "$A/inbox.md"
 coord 不在

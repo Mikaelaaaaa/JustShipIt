@@ -37,8 +37,10 @@ SKIP_NOTE = "有 %s 個案例 skip，代跑沒驗到它們，這次不算通過"
 SKIPPED = re.compile(r"(\d+) skipped")
 # 卡住的子程序一直占著全機器的代跑槽，整台機器都不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
-# 作答也占著槽：opsx answer 等 gates.md 的鎖沒有逾時，卡住時在這裡停掉
+# 作答也占著槽：opsx answer 等 gates.md 的鎖有自己的時限（ANSWER_BUSY），這裡再擋一層它別處卡住的情況
 ANSWER_TIMEOUT = int(os.environ.get("OPSX_MECHRUN_ANSWER_TIMEOUT", "60"))
+# opsx answer 拿不到 gates.md 鎖的 exit 碼（bin/lib/answer.sh）
+ANSWER_BUSY = 3
 
 
 def run_bounded(cmd, timeout, input=None, merge=False, **kw):
@@ -225,6 +227,9 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         if arc is None:
             # gates.md 的鎖被別人占著是暫時的：不寫失敗記號、不通知，下一輪 gate 還 open 就重跑（D11）
             log(state, "?? %s gate %s 作答逾時 %d 秒，已停掉，下一輪重跑：%s" % (label, gate, ANSWER_TIMEOUT, cmd))
+            return 1
+        if arc == ANSWER_BUSY:
+            log(state, "?? %s gate %s 作答時 gates.md 的鎖被占著，下一輪重跑：%s" % (label, gate, cmd))
             return 1
     except OSError as e:
         arc, why = None, str(e)

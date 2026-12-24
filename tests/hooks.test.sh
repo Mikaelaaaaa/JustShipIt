@@ -1346,6 +1346,16 @@ assert_grep '^channel t1 \[eval-core\] 停住：連續 3 次沒接 review' "$CL"
 assert_eq "$(said 1)" "連續 3 次沒接 review，已開「卡在接」gate" "stop: 擋滿放行記下原因"; said_fresh
 assert_grep '^## 卡在接 /review' "$C/gates.md"; assert_not_grep '卡在接 /pr' "$C/gates.md"
 rm -f "$C/gates.md"; rm -rf "$STOP_STATE"
+# 擋滿要開「卡在接」時 gates.md 的鎖被占：不在鎖外寫，照擋；鎖放掉後下次停住再開
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$C/gates.md" 60
+out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
+out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: 鎖被占沒開成「卡在接」就照擋"
+assert_eq "$([ -e "$C/gates.md" ] && grep -c '卡在接' "$C/gates.md" || echo 0)" 0 "stop: 鎖被占不在鎖外寫「卡在接」"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 鎖放掉後開「卡在接」放行"
+assert_grep '^## 卡在接 /review' "$C/gates.md"
+rm -f "$C/gates.md" "$C/gates.md.lock"; rm -rf "$STOP_STATE"
 # reviewer 在背景跑（status.json 是 review 且步數未到最後一步）：主 agent 結束 turn 不是沒接下一站，不計次、不寫 gate
 printf '{"phase":"review","step":2,"total":7,"label":"三個 reviewer 已派出","tests":"green","at":"2026-11-10T14:28:10+08:00"}' > "$C/status.json"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"

@@ -127,6 +127,30 @@ assert_no_file "$C/gates.md"
 assert_grep 'opsx coordinate --kick' "$KL"
 assert_grep 'agent wait retry-backoff --until working' "$OPSX_FAKE_LOG"
 
+# drive 開 gate 跟 opsx answer 同時寫 gates.md：在鎖內追加，使用者的答案與新題都留著（正例）
+reset; unset OPSX_TEST_PANE_TEXT; export OPSX_TEST_PANE_TEXT="pane 尾巴"
+# g1 已答，drive 照常送站、卡住時開題；持有者照 opsx answer 的順序先讀、放鎖前整份寫回，鎖外追加的題會被蓋掉
+printf '## g1\ntype: decision\nstatus: answered\nanswer: 舊題\n' > "$C/gates.md"
+hold_gates_lock "$C/gates.md" 5 answer
+out="$(opsx drive retry-backoff --repo "$R" 2>&1)"; assert_eq "$?" 0 "drive 撞上作答 rc: ${out}"
+wait_gates_lock
+grep -q '^## drive-apply-1$' "$C/gates.md" || fail "drive 撞上整份寫回也要留下 drive-apply-1：$(cat "$C/gates.md") ／ $out"
+assert_grep '^## g1$' "$C/gates.md"
+
+# 鎖一直被占：drive 不在鎖外寫，等下一次輪詢再開；鎖放掉後題照開（反例）
+reset; export OPSX_TEST_PANE_TEXT="$TRUST" OPSX_GATES_LOCK_SECONDS=1
+printf '## g1\ntype: decision\nstatus: answered\nanswer: 舊題\n' > "$C/gates.md"
+hold_gates_lock "$C/gates.md" 60
+opsx drive retry-backoff --repo "$R" > "$FX/drive-busy.out" 2>&1 &
+drv=$!
+n=0; until grep -q '鎖被占著' "$FX/drive-busy.out" || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+grep -q '鎖被占著' "$FX/drive-busy.out" || fail "鎖被占要說等下一次輪詢: $(cat "$FX/drive-busy.out")"
+assert_not_grep '^## dialog-' "$C/gates.md"
+release_gates_lock
+wait "$drv" || fail "drive 鎖放掉後 rc: $(cat "$FX/drive-busy.out")"
+assert_grep '^## dialog-1$' "$C/gates.md"
+unset OPSX_GATES_LOCK_SECONDS
+
 # gaterule：dialog-1 是要人跑的題，drive-apply-1 仍是卡住題
 got="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import gaterule
 w = {"gate_id": "dialog-1", "needs": "run", "type": "等待決定", "mode": "autopilot"}

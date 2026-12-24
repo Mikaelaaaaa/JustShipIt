@@ -157,8 +157,9 @@ def run(top, slug, state, want_gate, mr):
         try:
             open_gate(gates_path, gate_id, commits, branch, mr["head_sha"])
         except safefile.GatesLockBusy as e:
-            # 題還沒開，下次呼叫 status 仍是 None 會再開；照樣回 1，呼叫端不收尾
+            # 題還沒開，下次呼叫 status 仍是 None 會再開；退出 3 讓協調者不收尾、也不通知一題不存在的 gate
             print("opsx late: gate %s 這次沒開：%s" % (gate_id, e), file=sys.stderr)
+            return 3
     return 1
 
 
