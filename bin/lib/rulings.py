@@ -154,6 +154,16 @@ def inbox_rulings(text):
     return [line for line in lines if MARKED.search(line)]
 
 
+def whole_rulings(line):
+    """inbox.md 一行帶標記的裁示算得上「整句」的寫法：整行去掉清單符號、標記起到行尾、標記後第一個冒號之後到行尾（D29）。"""
+    m = MARKED.search(line)
+    out = {line.strip().lstrip("-*>+ \t").strip(), line[m.start():].strip()}
+    colon = re.search(r"[:：]", line[m.end():])
+    if colon:
+        out.add(line[m.end() + colon.end():].strip())
+    return out
+
+
 def gate_field(section, name):
     """gate 段落裡第一行 `<name>:` 的值，沒有回空字串。"""
     m = re.search(r"(?m)^%s\s*[:：][ \t]*(.*?)[ \t\r]*$" % re.escape(name), section)
@@ -162,22 +172,23 @@ def gate_field(section, name):
 
 def backed(gates_path, gate_id):
     """gates_path 裡 gate_id 那段引述裁示 gate 的 ruling: 原文，是否一字不差出現在它的問題行，
-    而且也出現在卡 inbox.md 帶裁示標記的行，或主殼與子殼 decisions.tsv 裡 user_rulings 收的列。specs/ruling-gate-drive（D22、D25）。"""
+    而且等於卡 inbox.md 某行帶標記裁示的整句（whole_rulings），或主殼與子殼 decisions.tsv 裡 user_rulings 收的列的整欄文字；
+    只引裁示的一段不算。specs/ruling-gate-drive（D22、D25、D29）。"""
     section = ""
     for part in re.split(r"(?m)^(?=## )", read(gates_path)):
         if part.startswith("## ") and part.split("\n", 1)[0][3:].strip() == gate_id:
             section = part
-    quote = gate_field(section, "ruling")
+    quote = gate_field(section, "ruling").strip()
     if len(quote) < MIN_QUOTE or quote not in gate_field(section, "問題"):
         return False
     card = os.path.dirname(os.path.abspath(gates_path))
     if os.path.basename(os.path.dirname(card)) == "subs":
         card = os.path.dirname(os.path.dirname(card))
-    if any(quote in line for line in inbox_rulings(read(os.path.join(card, "inbox.md")))):
+    if any(quote in whole_rulings(line) for line in inbox_rulings(read(os.path.join(card, "inbox.md")))):
         return True
     for _, d in shells(card):
         skip = run_gate_ids(read(os.path.join(d, "gates.md")))
-        if any(quote in r[3] for r in user_rulings(read(os.path.join(d, "decisions.tsv")), skip)):
+        if any(quote == r[3].strip() for r in user_rulings(read(os.path.join(d, "decisions.tsv")), skip)):
             return True
     return False
 

@@ -44,6 +44,11 @@ holds: no;ruling: 這段是 agent 補的整理文字|=|1|1|原文只在 inbox.md
 holds: no;$IN|照裁示？|1|1|原文不在問題行
 holds: no;ruling: 沒有人這樣說過的一句話喔|=|1|1|原文哪裡都沒有
 holds: no;ruling: 工作樹|=|1|1|原文太短
+holds: no;ruling: 使用者裁示 12-23：工作樹的改動一律分兩個 commit 收|=|0|0|整行（標記起到行尾）也算整句
+holds: no;ruling: 使用者裁示 12-23|=|1|1|只引標記與日期不算（D29）
+holds: no;ruling: 工作樹的改動一律分兩個|=|1|1|只引裁示前半段不算（D29）
+holds: no;ruling: 全部照建議，最後在|=|1|1|只引使用者裁示列的一段不算（D29）
+holds: no;ruling: 子殼這邊一律沿用舊的介面|=|1|1|只引子殼裁示列的一段不算（D29）
 holds: no|照裁示？|1|1|沒有 ruling 行
 -|照裁示？|1|1|沒有 holds 行
 建議: 照做|照裁示？|1|1|有建議的一般 gate
