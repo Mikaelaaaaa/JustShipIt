@@ -107,9 +107,9 @@ while IFS='|' read -r why want; do
     empty-cmd) set -- --cmd '' --output-file "$F/vitest-pass.txt" ;;
     empty-file) set -- --cmd 'pnpm vitest run a.test.ts' --output-file '' ;;
     not-run-gate) set -- --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" ;;
+    not-run-unrecorded) set -- --unrecorded 'No space left on device' ;;
   esac
-  [ "$why" != not-run-gate ] || set -- --gate pick "$@"
-  [ "$why" = not-run-gate ] || set -- --gate ring3-run "$@"
+  case "$why" in not-run-*) set -- --gate pick "$@" ;; *) set -- --gate ring3-run "$@" ;; esac
   before="$(cat "$C/gates.md")"
   rc=0; err="$(opsx answer demo-card "$@" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || rc=$?
   [ "$rc" != 0 ] || fail "$why 要退出非 0"
@@ -125,6 +125,7 @@ missing-file|讀不到
 empty-cmd|--output-file 與 --cmd 要一起給
 empty-file|--output-file 與 --cmd 要一起給
 not-run-gate|不是 needs: run
+not-run-unrecorded|不是 needs: run
 EOF
 # --run-dir 是代跑時測試實際跑的目錄：跟卡的 worktree 是同一個才寫紀錄，不同就不寫並說明，答案照寫
 OTHER="$FX/other-wt"; git -C "$R" worktree add -q --detach "$OTHER"

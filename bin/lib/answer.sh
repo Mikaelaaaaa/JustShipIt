@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] [--cmd <指令> --output-file <檔> [--run-dir <目錄>] [--failed] | --unrecorded <原因>] <text…>：回一個 gate。
 # --cmd 與 --output-file 一起給時，needs: run gate 的測試紀錄從輸出檔照指令解析，不解析答案文字；--failed 表示指令以非 0 結束。
-# --run-dir 是測試實際跑的目錄：不是卡的 worktree 時不寫紀錄，指紋才不會記在沒跑過的內容上。不是 needs: run 的 gate 帶輸出檔就不作答（design D6）。
+# --run-dir 是測試實際跑的目錄：不是卡的 worktree 時不寫紀錄，指紋才不會記在沒跑過的內容上。不是 needs: run 的 gate 帶輸出檔或 --unrecorded 就不作答（design D6、D10）。
 # --unrecorded <原因>：協調者存不了代跑的輸出，答案照寫，原因照實送給 agent，不叫它貼回輸出（design D7）。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
@@ -64,7 +64,7 @@ opsx_answer() {
 
   # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2；成功印 "dispatched" 或 "undispatched"
   local result
-  result="$(OPSX_A_RECORD="$run_given" OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
+  result="$(OPSX_A_RECORD="$run_given$run_unrec" OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import os, re, sys, tomllib
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, cardtasks, gatetype, grantactions, jsonfile, mcpgrant, safefile
@@ -129,7 +129,7 @@ if job_path:
     if (os.path.realpath(d), title_of(sec)) not in {(os.path.realpath(gd), gid) for _, gd, gid in job_gates}:
         fail("answer: 「%s」不在這次交辦給一次性協調者的題目裡，不能答" % title_of(sec))
 if e["OPSX_A_RECORD"] and field("needs") != "run":
-    fail("answer: gate「%s」不是 needs: run，帶來的輸出檔不會寫成測試紀錄；拿掉 --cmd、--output-file 再答" % title_of(sec))
+    fail("answer: gate「%s」不是 needs: run，代跑的輸出與原因都不會記；拿掉 --cmd、--output-file、--unrecorded 再答" % title_of(sec))
 if grant and gatetype.normalize(gtype) != gatetype.APPROVAL:
     fail("answer: --grant 只對 type: approval 的 gate 有意義，「%s」是 %s" % (gate, gtype or "沒寫 type"))
 if grant == "repo" and action == "merge":
