@@ -41,6 +41,8 @@ grep -qF 'When the user picks copying them, copy each listed requirement or scen
 AP="$(grep -oE 'autopilot [^.]*' "$S4" | grep -F -- '--subs-gate')"
 [ -n "$AP" ] || fail "步驟 4 子殼段要有 autopilot 句"
 printf '%s' "$AP" | grep -qF 'copies nothing' || fail "步驟 4 子殼段 autopilot 不能抄: $AP"
+# 記 scenario-subs 題跟協調者同一套輪次，答案才落在協調者認得的那一題（design D15）
+grep -qF 'that same id means its first round: when `gates.md` already has an answered gate under the id, use `<id>-r2`, then `<id>-r3` and so on, up to the first round that is not in `gates.md` yet or is still open, the same rounds `opsx coordinate` uses. When that round is still open, autopilot writes nothing and stops, and interactive mode records the choice as that gate'"'"'s answer.' "$S4" || fail "步驟 4 要寫記題跟協調者同一套輪次（design D15）"
 # 沒有 delta specs 也沒有 subs/ 才不提示同步（design D9）
 grep -qF 'Check for delta specs at `openspec/changes/<name>/specs/` and sub-change specs at `openspec/changes/<name>/subs/*/specs/`. If neither exists, proceed without sync prompt.' "$S4" || fail "步驟 4 第一句要把 subs/ 算進去（design D9）"
 
