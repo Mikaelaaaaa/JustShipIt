@@ -530,11 +530,12 @@ stale_notes() { count '^(channel t1|notification show) \[demo\] 主 checkout 落
 fresh_notes() { count '^(channel t1|notification show) \[demo\] 主 checkout 跟上 main'; }
 BLOCKED="bin/lib/coordinate.py bin/lib/launch.sh skills/logic-map/SKILL.md a.txt"
 rm -f "$STALE"
-OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round || fail "rc: $(cat "$FX/out")"
+# 協調者跑在中文 locale：pull 要自己帶 LC_ALL=C，才讀得到英文的拒絕訊息（design D14）
+LC_ALL=zh_TW.UTF-8 OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^git .* pull -q --ff-only')" 1 "被擋也試了 pull：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(stale_get behind)" 19 "落後數"
 assert_eq "$(stale_get reason)" '"沒 commit 的改動擋住 pull"' "原因"
-assert_eq "$(stale_get files)" '["bin/lib/coordinate.py", "bin/lib/launch.sh", "skills/logic-map/SKILL.md"]' "檔名只留前 3 個"
+assert_eq "$(stale_get files)" '["bin/lib/coordinate.py", "bin/lib/launch.sh", "skills/logic-map/SKILL.md"]' "檔名只留前 3 個（fake git 只在 LC_ALL=C 時印英文拒絕訊息，design D14）"
 grep '??' "$LOG" | grep -q '沒 commit 的改動擋住 pull' || fail "log 要有 ?? 寫原因：$(cat "$LOG")"
 assert_eq "$(stale_notes)" 1 "開始落後通知一次：$(cat "$OPSX_FAKE_LOG")"
 grep -F "git -C $R status" "$OPSX_FAKE_LOG" | grep -q '主 checkout 落後 main' || fail "通知內文要有 git -C <主 checkout> status：$(cat "$OPSX_FAKE_LOG")"

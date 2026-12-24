@@ -237,19 +237,19 @@ class Round:
         with safefile.open_append(self.log_path) as f:
             f.write(line + "\n")
 
-    def run(self, args, cwd=None):
-        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    def run(self, args, cwd=None, env=None):
+        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
 
     def process_info(self, pane):
         # process-info 是 herdr 專屬，不經 runtime（runtime-module D3）；argv 只寫在這一處
         return self.run(["herdr", "pane", "process-info", "--pane", pane])
 
-    def act(self, args, cwd=None):
+    def act(self, args, cwd=None, env=None):
         if self.dry:
             self.log("DRY " + " ".join(args))
             return 0, "", ""
-        rc, out, err = self.run(args, cwd)
+        rc, out, err = self.run(args, cwd, env)
         tail = (err or out).replace("\n", " ")[:200]
         self.log(("ok   " if rc == 0 else "rc%-2d " % rc) + " ".join(args)[:160] + (" → " + tail if tail else ""))
         return rc, out, err
@@ -432,8 +432,10 @@ class Round:
             return
         reason, files = "", []
         if behind:
-            # --no-autostash：使用者設了 merge.autoStash 時 git 會先 stash 主 checkout 的改動，套回衝突還回 0
-            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", "--no-autostash", remote, "main"])
+            # --no-autostash：使用者設了 merge.autoStash 時 git 會先 stash 主 checkout 的改動，套回衝突還回 0。
+            # LC_ALL=C：下面靠 git 的英文訊息判斷「改動擋住 pull」，中文 locale 會翻譯掉
+            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", "--no-autostash", remote, "main"],
+                                  env={**os.environ, "LC_ALL": "C"})
             if self.dry:
                 return
             if rc == 0:

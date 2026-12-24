@@ -5,7 +5,7 @@
 # -C <dir> remote 印 $OPSX_TEST_GIT_REMOTES（空白分隔，一行一個；預設空，等於沒有 gitlab 遠端）。
 # rev-list --count HEAD..<遠端>/main 印 $OPSX_TEST_GIT_BEHIND（預設 0，主 checkout 沒落後）；這次 log 裡已有一次沒被拒的 pull 就印 $OPSX_TEST_GIT_BEHIND_AFTER_PULL（預設 0）。
 # 其他 rev-list --count 印 $OPSX_TEST_GIT_UNPUSHED（預設 0，本機分支上沒有只在本機的 commit）。
-# pull 在 $OPSX_TEST_GIT_PULL_BLOCKED（空白分隔的檔名）不空時照 git 的原文拒絕：改動會被 merge 蓋掉，退出 1。
+# pull 在 $OPSX_TEST_GIT_PULL_BLOCKED（空白分隔的檔名）不空時照 git 的原文拒絕：改動會被 merge 蓋掉，退出 1；LC_ALL 不是 C 時第一行印中文翻譯。
 # -C <dir> rev-parse --show-toplevel 印 <dir> 的實體路徑、--absolute-git-dir 印 <dir>/.git：dispatch 把 -C 的目錄當成一棵好的 worktree。
 # 參數含 $OPSX_TEST_GIT_FAIL 的子字串時退出 $OPSX_TEST_GIT_FAIL_RC（預設 1）；FAIL 是 pull 時先印一行 hint: 再印 fatal:。
 # 設了 $OPSX_TEST_REAL_GIT 時 worktree list 交給真 git，測試才能用真的 git worktree add 佔住分支。
@@ -21,7 +21,12 @@ fi
 case " $* " in
   *" pull "*)
     if [ -n "${OPSX_TEST_GIT_PULL_BLOCKED:-}" ]; then
-      echo "error: Your local changes to the following files would be overwritten by merge:" >&2
+      # 真 git 照 locale 翻譯這句；只有 LC_ALL=C 時才保證是英文
+      if [ "${LC_ALL:-}" = C ]; then
+        echo "error: Your local changes to the following files would be overwritten by merge:" >&2
+      else
+        echo "error: 您對下列檔案的本機修改將被合併動作覆蓋：" >&2
+      fi
       for f in $OPSX_TEST_GIT_PULL_BLOCKED; do printf '\t%s\n' "$f" >&2; done
       echo "Please commit your changes or stash them before you merge." >&2
       echo "Aborting" >&2
