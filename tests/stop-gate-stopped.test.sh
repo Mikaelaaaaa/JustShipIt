@@ -62,4 +62,14 @@ rm -f "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core"
 out="$(printf '{"cwd":"%s","stop_hook_active":false}' "$WT" | PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$FX/coord.log" OPSX_TEST_COORDINATOR_UP=1 bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
 [ -z "$out" ] || fail "worktree 名條目 stopped 要放行：$out"
 assert_eq "$(head -1 "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core")" "人按了停止" "worktree 名條目的停住紀錄"
+# 子殼分支在主 checkout（沒有 worktree 名可退）：主卡條目 stopped 就放行（sub-branch-autopilot-mode R1.1）
+mkdir -p "$C/subs/s"; cp "$C/.openspec.yaml" "$C/tasks.md" "$C/subs/s/"
+git -C "$R" checkout -q -b 'feat/eval-core--s/u'
+entries '{"Acmecorp-AI/eval-core":{"mode":"stopped","pane":"w1:p1"}}'
+rm -f "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core--s"
+out="$(stop)"
+[ -z "$out" ] || fail "子殼分支、主卡 stopped 要放行：$out"
+assert_eq "$(head -1 "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core--s")" "人按了停止" "子殼分支的停住紀錄"
+entries '{"Acmecorp-AI/eval-core":{"mode":"autopilot","pane":"w1:p1"}}'
+out="$(stop)"; blocked "$out" || fail "子殼分支、主卡 autopilot 照擋：$out"
 echo ok

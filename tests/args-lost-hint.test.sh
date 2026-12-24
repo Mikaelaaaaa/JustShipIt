@@ -70,4 +70,11 @@ case "$out" in *"opsx relaunch"*) fail "認不得時不印救法：$out" ;; esac
 out="$(OPSX_FAKE_PS="operation not permitted" OPSX_FAKE_PS_RC=1 start SessionStart)"
 case "$out" in *"無法判斷啟動參數"*"ps"*) ;; *) fail "ps 失敗要大聲報：$out" ;; esac
 case "$out" in *"opsx relaunch"*) fail "ps 失敗時不印救法：$out" ;; esac
+
+# 子殼分支：參數遺失照主卡的 settings 判，救法 relaunch 主卡（sub-branch-autopilot-mode R1.2）
+mkdir -p "$C/subs/s"; cp "$C/.openspec.yaml" "$C/subs/s/"
+git -C "$R" checkout -q -b 'feat/eval-core--s/u'
+out="$(OPSX_FAKE_PS="claude --model m" start SessionStart)"
+case "$out" in *"參數遺失，跑 opsx relaunch eval-core · "*) ;; *) fail "子殼分支遺失時要 relaunch 主卡：$out" ;; esac
+case "$out" in *"relaunch eval-core--s"*) fail "子殼分支的救法不該 relaunch 子殼：$out" ;; esac
 echo ok
