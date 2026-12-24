@@ -207,7 +207,7 @@ class Round:
         # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
         self.drives_started = 0
         self.worktrees = {}
-        # (top, feature) 對到 session 這輪會接的卡名（session_takes）
+        # (top, feature) 對到 session 這輪會接的 PR 分支（session_takes）
         self.takes = {}
         self.coordinator_up = None
         # 長駐協調者這輪的 herdr agent_status；不在是 None，讀不懂是 "unknown"（remember_coordinator 填）
