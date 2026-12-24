@@ -1407,8 +1407,9 @@ rm -f "$MEMO" "$DISP"
 
 # --- drive pid 被別的程序用了：命令列不是這張卡的 drive 就重派 ---
 use_fakes ps
-sleep 3600 & live=$!
+sleep 3600 >/dev/null 2>&1 & live=$!
 trap 'kill "$live" 2>/dev/null; rm -rf "$FX"' EXIT
+assert_eq "$(trap -p EXIT)" "trap -- 'kill \"\$live\" 2>/dev/null; rm -rf \"\$FX\"' EXIT" "起假 drive pid 後 EXIT trap 要也收掉它"
 reused() { # <命令列> <重派：0 或 1> <原因片段，空字串是不檢查>
   export OPSX_TEST_PS_CMD="$1"
   cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'
@@ -1535,6 +1536,7 @@ assert_eq "$(count '^opsx (drive|dispatch|stop)')" 0 "討論卡等協調者不�
 rm -f "$DISP" "$MEMO"
 kill "$live"
 trap 'rm -rf "$FX"' EXIT
+assert_eq "$(trap -p EXIT)" "trap -- 'rm -rf \"\$FX\"' EXIT" "收掉假 drive pid 後 EXIT trap 要換回只清 FX"
 
 # --- 派工照等級（priority-dispatch）---
 # incident <slug> <impact> <evidence>：收件卡的事實；evidence 給空字串就是沒證據
