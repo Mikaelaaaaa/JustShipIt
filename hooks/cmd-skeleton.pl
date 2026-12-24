@@ -99,21 +99,65 @@ sub heredoc {
     return $SUBSHELLS ? "$lead$prefix$opener $subs\n" : "$lead$prefix$opener\n$subs";
 }
 
+# For the ( at $from and every ( after it that closes first, where it closes, in %$match; -1 for each that never
+# closes. Quotes and escapes are skipped as code_mask skips them, and # is plain text: bash reads (( and $(( as
+# arithmetic first, with no comments, and only falls back to subshells when the inner ) is not followed by another ).
+# Each scan stops where the ( at $from closes and records every pair inside it, so a later (( inside that range is
+# already answered and the scans never overlap.
+sub paren_match {
+    my ($s, $from, $match) = @_;
+    my ($n, $j, @st) = (length $s, $from);
+    while ($j < $n) {
+        my $c = substr $s, $j, 1;
+        if ($c eq '\\') { $j += 2; next }
+        if ($c eq '$' && substr($s, $j + 1, 1) eq $SQ) {
+            $j += 2;
+            $j += substr($s, $j, 1) eq '\\' ? 2 : 1 while $j < $n && substr($s, $j, 1) ne $SQ;
+        } elsif ($c eq $SQ) {
+            my $e = index $s, $SQ, $j + 1;
+            $j = $e < 0 ? $n : $e;
+        } elsif ($c eq '"') {
+            $j = skip_dq($s, $j);
+        } elsif ($c eq '(') {
+            push @st, $j;
+        } elsif ($c eq ')' && @st) {
+            $match->{ pop @st } = $j;
+            return unless @st;
+        }
+        $j++;
+    }
+    $match->{$_} = -1 for @st;
+}
+
+# Whether the (( whose first ( is at $i is arithmetic: the inner ( closes, and right before another )
+sub is_arith {
+    my ($s, $i, $match) = @_;
+    paren_match($s, $i + 1, $match) unless exists $match->{ $i + 1 };
+    my $close = $match->{ $i + 1 };
+    return $close >= 0 && substr($s, $close + 1, 1) eq ')';
+}
+
 # 一次走過整串，回傳等長的字串：第 i 個字元是 '1' 表示 $s 的第 i 個位置在 shell 眼中是一般的指令文字，
-# 'c' 表示在註解裡，'0' 表示在引號（含 $'…'，裡面的 \' 是字面引號）裡，或是被反斜線跳脫的字元。線性，heredoc 開頭一個一個查表
+# 'c' 表示在註解裡，'0' 表示在引號（含 $'…'，裡面的 \' 是字面引號）裡，或是被反斜線跳脫的字元。線性，heredoc 開頭一個一個查表。
+# In list context it also returns a second string of the same length with 'e' where the text sits directly inside
+# arithmetic or ${…}, where << is a shift or plain text and never opens a heredoc.
 sub code_mask {
     my ($s) = @_;
     my $n = length $s;
     my $mask = '1' x $n;
+    my $exp = '0' x $n;
     my $i = 0;
     # whether the character before $i, as the shell reads it, ends a word: bash drops \<newline> before it reads #,
     # and an escaped blank or operator is part of the word, so x\<newline>#y and a\ #b keep their #
     my $word_start = 1;
-    # The arithmetic and parameter expansions still open at $i, innermost last: 'a' for ((…)) and $((…)), 'p' for a
-    # parenthesis inside arithmetic, 'b' for ${…}. Bash never opens a comment inside them, and one that is never
-    # closed runs to the end of the input.
-    # shortcut: every (( in command position counts as arithmetic, so a # inside ((cmd) #x) stays text and blocks more; tell ((…)) from two subshells by its words if a real command needs that comment
-    my @open;
+    # The expansions still open at $i, innermost last. Bash opens no comment directly inside 'a' (((…)) and $((…))),
+    # 'p' (a parenthesis inside arithmetic) or 'b' (${…}), and one that is never closed runs to the end of the input.
+    # Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as at the top, and
+    # a comment inside `…` ends at the closing backtick.
+    # shortcut: a case pattern's ) closes $(…) early, so inside ${…} the rest of that $(…) opens no comment; count case and esac if a real command needs that comment
+    # shortcut: paren_match reads # as text, so a quote in a comment inside $(…) inside $((…)) makes it two subshells; skip comments inside $( in paren_match if a real command needs that
+    my (@open, %match);
+    my $ticks = 0;
     while ($i < $n) {
         my $c = substr $s, $i, 1;
         if ($c eq '\\') {
@@ -130,24 +174,48 @@ sub code_mask {
             $end = index $s, $SQ, $i + 1;
         } elsif ($c eq '"') {
             $end = skip_dq($s, $i);
-        } elsif ($c eq '#' && $word_start && !@open) {
+        } elsif ($c eq '#' && $word_start && (!@open || $open[-1] =~ /[cqt]/)) {
             ($end, $mark) = (index($s, "\n", $i), 'c');
+            my $tick = $ticks ? index($s, '`', $i) : -1;
+            $end = $tick - 1 if $tick >= 0 && ($end < 0 || $tick < $end);
         } else {
             my $top = @open ? $open[-1] : '';
             my $in_arith = $top eq 'a' || $top eq 'p';
-            if ($c eq '$' && substr($s, $i + 1, 1) eq '{') {
+            my $two = substr $s, $i, 2;
+            substr($exp, $i, 1) = 'e' if $in_arith || $top eq 'b';
+            if ($two eq '$$') {    # the PID: $${ and $$( open nothing
+                ($word_start, $i) = (0, $i + 2);
+                next;
+            }
+            if ($two eq '${') {
                 push @open, 'b';
                 ($word_start, $i) = (0, $i + 2);
                 next;
             }
-            if (($c eq '$' && substr($s, $i + 1, 2) eq '((') || ($c eq '(' && !$in_arith && $word_start && substr($s, $i + 1, 1) eq '(')) {
+            if ($two eq '$(' && substr($s, $i + 2, 1) eq '(' && is_arith($s, $i + 1, \%match)) {
                 push @open, 'a';
-                ($word_start, $i) = (0, $i + ($c eq '$' ? 3 : 2));
+                ($word_start, $i) = (0, $i + 3);
                 next;
             }
-            if ($in_arith && $c eq '(') {
+            if ($two eq '$(' || ($two =~ /^[<>]\($/ && !$in_arith && $top ne 'b')) {
+                push @open, 'c';
+                ($word_start, $i) = (1, $i + 2);
+                next;
+            }
+            # for(( and if(( are arithmetic too, so the (( need not start a word
+            if ($two eq '((' && !$in_arith && $top ne 'b' && is_arith($s, $i, \%match)) {
+                push @open, 'a';
+                ($word_start, $i) = (0, $i + 2);
+                next;
+            }
+            if ($c eq '`') {
+                if ($ticks) { pop @open while $open[-1] ne 't'; pop @open; $ticks-- }
+                else { push @open, 't'; $ticks++ }
+            } elsif ($in_arith && $c eq '(') {
                 push @open, 'p';
-            } elsif ($top eq 'p' && $c eq ')') {
+            } elsif ($c eq '(' && ($top eq 'c' || $top eq 'q')) {
+                push @open, 'q';
+            } elsif ($c eq ')' && $top =~ /[pqc]/) {
                 pop @open;
             } elsif ($top eq 'a' && $c eq ')' && substr($s, $i + 1, 1) eq ')') {
                 pop @open;
@@ -165,7 +233,7 @@ sub code_mask {
         $word_start = $mark eq 'c';    # a comment ends at its newline; a quote ends inside a word
         $i = $end + 1;
     }
-    return $mask;
+    return wantarray ? ($mask, $exp) : $mask;
 }
 
 # heredoc 的分隔字照 bash：整個字去掉引號與反斜線之後的樣子（'E'F、E\OF 都是 EF 與 EOF，EOF-X 就是 EOF-X）
@@ -263,7 +331,8 @@ sub arith_open {
 sub strip_heredocs {
     my ($s, $depth) = @_;
     my ($out, $copied, $nl, $ls) = ('', 0, -1, 0);
-    my ($mask, $lines, %next, %arith) = (code_mask($s), line_index($s));
+    my ($mask, $exp) = code_mask($s);
+    my ($lines, %next, %arith) = (line_index($s));
     $arith{line} = -1;
     while ($s =~ /(?<!<)<<-?[ \t]*($HEREDOC_WORD)/g) {
         my ($start, $opener_end, $word) = ($-[0], $+[0], $1);
@@ -272,7 +341,9 @@ sub strip_heredocs {
             last if $nl < 0;    # no newline after this opener, so none after the later ones either
             $ls = rindex($s, "\n", $start - 1) + 1;
         }
-        next unless substr($mask, $start, 1) eq '1';
+        # an unclosed ${ or (( in a heredoc body above leaves the text after it marked 'e'; bash reads no expansion
+        # there, but keeping that body is the safe side
+        next unless substr($mask, $start, 1) eq '1' && substr($exp, $start, 1) ne 'e';
         my $arith_at = arith_open($s, \%arith, $ls, $start);
         next if $arith_at >= 0 && substr($mask, $arith_at, 1) eq '1';
         # $'…\x41…' 的跳脫 bash 會展開，這裡不展開：算不準分隔字就不剝本體（fail-closed）

@@ -56,4 +56,15 @@ for c in '(( #1 )); git push origin main' 'echo ${x:-a #b}; git push origin main
 done
 expect_allow '(( 1 )) #x; git push origin main'
 
+# Scenario: bash 當成註解的引號或 <<B 不吞掉後面推 main 的指令（每列 bash 實跑都會推）
+for c in $'echo ${x:-$(echo a #\'\n)}\ngit push origin main\necho \'x\'' $'echo $(( $(echo 1 #\'\n) ))\ngit push origin main\necho \'x\'' \
+  'echo ${x:-$(echo }) #}; git push origin main' $'echo $${ #\'\ngit push origin main\necho \'x\'' \
+  $'((true) #\'\n)\ngit push origin main\necho \'x\'' $'((echo a) #<<E\n)\ngit push origin main\nE' \
+  $'echo ${x:-$((echo a) )} #<<B\ngit push origin main\nB' $'cat <<\'A\'\n${\nA\necho x # <<B\ngit push origin main\nB' \
+  $'cat <<\'A\'\n((\nA\necho x # <<B\ngit push origin main\nB' 'echo `echo a >#b`; git push origin main' \
+  'echo `cat <#b`; git push origin main' 'echo `echo a #b`; git push origin main' \
+  'for((i=0; i< #1; i++)); do :; done; git push origin main' 'if(( #1 )); then :; fi; git push origin main'; do
+  expect_deny "$c" 'git push origin main'
+done
+
 echo "guard-push-forms ok"

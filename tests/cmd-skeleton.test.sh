@@ -319,15 +319,25 @@ for row in '(( #1 )); git status|0; git status' 'echo ${x:-a #b}; git status|ech
   '(( 2>#1 )); git status|0; git status' 'for (( i=0; i<#1; i++ )); do :; done; git status|for 0; do :; done; git status' \
   'echo ${x:-(#b}; git status|echo ${x:-(#b}; git status' 'echo ${x/>#a/Z}; git status|echo ${x/ > #a/Z}; git status' \
   'echo ${x:-a #b|echo ${x:-a #b' 'echo `#x`; git status|echo `#x`; git status' \
-  'echo $(( #1 )); git status|echo 0; git status' 'echo ${x:-"a}"#b}; git status|echo ${x:-a}#b}; git status' \
-  'echo ${x:-${y}#b}; git status|echo ${x:-${y}#b}; git status'; do
+  'echo $(( #1 )); git status|echo 0; git status' 'echo ${x:-"a}" #b}; git status|echo ${x:-a} #b}; git status' \
+  'echo ${x:-${y} #b}; git status|echo ${x:-${y} #b}; git status' '(( (1) + #1 )); git status|0; git status'; do
   assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 算術與參數展開裡的 #：${row%|*}"
+done
+# bash 當成註解的文字不能被當成程式碼：裡面的引號或 <<B 會吞掉後面真的指令。每列照 bash 實跑，git status 都會執行
+for c in $'echo ${x:-$(echo a #\'\n)}\ngit status\necho \'x\'' $'echo $(( $(echo 1 #\'\n) ))\ngit status\necho \'x\'' \
+  'echo ${x:-$(echo }) #}; git status' $'echo $${ #\'\ngit status\necho \'x\'' $'((true) #\'\n)\ngit status\necho \'x\'' \
+  $'((echo a) #<<E\n)\ngit status\nE' $'echo ${x:-$((echo a) )} #<<B\ngit status\nB' \
+  $'cat <<\'A\'\n${\nA\necho x # <<B\ngit status\nB' $'cat <<\'A\'\n((\nA\necho x # <<B\ngit status\nB' \
+  'echo `echo a >#b`; git status' 'echo `cat <#b`; git status' 'echo `echo a #b`; git status' \
+  'echo ${x:-`echo a #b`}; git status' 'if(( #1 )); then :; fi; git status' 'while(( #1 )); do :; done; git status' \
+  'for((i=0; i< #1; i++)); do :; done; git status'; do
+  case "$(shell_only "$c")" in *'git status'*) ;; *) fail "--shell-only 要留下 bash 會執行的 git status：$c" ;; esac
 done
 # 驗收：同上 spec「真的註解照舊丟掉」
 # 註解丟掉之後留下的空白與換行不算：比對去掉結尾空白後的整段骨架
 trimmed() { local s; s="$(shell_only "$1")"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 for row in 'echo x #c status|echo x' $'true # it\'s\n|true' $'echo x \\\n#c status|echo x' $'echo a;\\\n#b status|echo a;' \
-  $'\\\n#x status|' '(( 1 )) #x; git status|0'; do
+  $'\\\n#x status|' '(( 1 )) #x; git status|0' '(( (1+2)*3 )) #x; git status|0'; do
   assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 真的註解要丟掉：${row%|*}"
 done
 # 轉向符號之後的 # 跟 bash 一樣開註解
