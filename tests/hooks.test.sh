@@ -49,6 +49,20 @@ case "$(reason "$out")" in "opsx："*) ;; *) fail "router: 背景通知照一般
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "  <task-notification>tdd 跑完</task-notification>")")"
 reason "$out" | grep -q 'opsx：tdd' && fail "router: 背景通知不觸發 tdd: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"; reason "$out" | grep -q '平行流程：reflect' || fail "router: 使用者打 reflect 照舊觸發: $(reason "$out")"
+# reflect-sub-and-interactive specs/parallel-flow-card：平行流程行點名這個 pane 的卡
+reason "$out" | grep -q '^opsx 平行流程：reflect · 卡 eval-core · Read ' || fail "router: 卡上的平行流程行點名卡: $(reason "$out")"
+SR="$(mk_repo SubCard)"; mkdir -p "$SR/openspec/changes/m/subs/s"
+git -C "$SR" checkout -q -b "feat/m--s/u"
+out="$(run_hook openspec-router.sh "$(j "$SR" "" '{}' "reflect")")"
+reason "$out" | grep -q '^opsx 平行流程：reflect · 卡 m--s · Read ' || fail "router: 子 change 分支點名子 change 卡名: $(reason "$out")"
+git -C "$SR" checkout -q -b "feat/gone/u"
+out="$(run_hook openspec-router.sh "$(j "$SR" "" '{}' "reflect")")"
+reason "$out" | grep -q '平行流程：reflect' || fail "router: 對不到卡也照舊進平行流程: $(reason "$out")"
+reason "$out" | grep -q '卡 ' && fail "router: 分支推出的卡沒有資料夾時不點名: $(reason "$out")"
+NR="$(mk_repo NoCard)"; mkdir -p "$NR/openspec/changes"
+out="$(run_hook openspec-router.sh "$(j "$NR" "" '{}' "reflect")")"
+reason "$out" | grep -q '平行流程：reflect' || fail "router: 沒卡時照舊進平行流程: $(reason "$out")"
+reason "$out" | grep -q '卡 ' && fail "router: 沒卡時平行流程行不點名: $(reason "$out")"
 printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/a.test.sh\n- [x] 1.2 b\n  - 測試：無 · fixture\n' > "$C/tasks.md"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q '測試紀錄不是全綠' || fail "router: 全勾但沒 tests: $(reason "$out")"
 printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
@@ -73,12 +87,17 @@ case "$r" in *"interactive："*) fail "router: autopilot 卡不該有 interactiv
 for tok in "不寫迴圈" "賦值" "命令替換" "{ } 群組" "source" "bash -c" '印 $?' "一個 Bash 呼叫做一件事" "opsx log"; do
   case "$r" in *"$tok"*) ;; *) fail "router: autopilot 的 Bash 寫法規則缺「${tok}」: $r" ;; esac
 done
+# reflect-sub-and-interactive D3、D7：reflect 從同一行讀卡名與派工模式，點名卡時不能掉規則
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"
+reason "$out" | grep -q '^opsx 平行流程：reflect · 卡 eval-core · Read .*autopilot：要問人的事寫 gates.md' || fail "router: autopilot 卡的平行流程行同一行帶卡名與 autopilot 規則: $(reason "$out")"
 printf '{"Acmecorp-AI/eval-core":{"mode":"drive"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'autopilot：' || fail "router: drive 讀成 autopilot: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "/babysit 看一下 MR")")"; reason "$out" | grep -q 'autopilot：' || fail "router: 平行流程也要附規則: $(reason "$out")"
 printf '{"Acmecorp-AI/eval-core":{"mode":"interactive"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'interactive：要授權就直接問' || fail "router: interactive 規則: $(reason "$out")"
 reason "$out" | grep -q '不寫迴圈' && fail "router: interactive 卡不附 Bash 寫法規則: $(reason "$out")"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"
+reason "$out" | grep -q '^opsx 平行流程：reflect · 卡 eval-core · Read .*interactive：要授權就直接問' || fail "router: interactive 卡的平行流程行同一行帶卡名與 interactive 規則: $(reason "$out")"
 printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; r="$(reason "$out")"
 case "$r" in *"autopilot："*|*"interactive："*|*"不寫迴圈"*) fail "router: 沒派過不附規則: $r" ;; esac

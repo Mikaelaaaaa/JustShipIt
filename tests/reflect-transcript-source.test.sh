@@ -33,7 +33,29 @@ assert_not_grep '> \$TMPDIR/' "$S1"
 assert_grep '"<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRACT_OK' "$S1"
 
 # 有卡跑 opsx transcript-extract，沒卡交 ! 指令（D8）
-assert_grep 'autopilot：' "$S1"
+# reflect-sub-and-interactive specs/reflect-transcript-source：有卡看最近一行 router 行點名的卡，不看派工模式（D3）
+CD="$FX/card-detect"
+awk -v RS= '/^\*\*Does this pane work a card\?\*\*/' "$S1" > "$CD"
+[ -s "$CD" ] || fail "§1 要有「**Does this pane work a card?**」開頭的判斷段"
+# interactive 卡也算有卡（正例）：平行流程行的「卡 <card slug>」
+assert_grep 'the newest router line names one' "$CD"
+assert_grep '`opsx 平行流程：reflect · 卡 <card slug> · Read …`' "$CD"
+# archive 照讀 reflect 時從主流程行拿卡名（正例）
+assert_grep '`opsx：<stage> · <card slug> · …`' "$CD"
+assert_grep 'as it does when archive reads this skill directly' "$CD"
+# 主流程行沒對到卡時不算有卡（反例）
+assert_grep '`沒有對到卡` in that place names no card' "$CD"
+# 派工模式不決定有沒有卡（反例）
+assert_grep 'The dispatch mode (`autopilot：`, `interactive：` or none) does not decide it' "$CD"
+assert_not_grep 'router line carries `autopilot：`' "$S1"
+assert_not_grep 'When this pane works a card (the router line' "$S1"
+# 子 change 卡名找 subs 資料夾（正例）、不拼成頂層資料夾（反例）（D1）
+assert_grep '`st_card_dir` in `bin/lib/stage.sh`' "$CD"
+assert_grep 'a card slug `<main>--<sub>` is the sub-change folder `<main checkout>/openspec/changes/<main>/subs/<sub>/`' "$CD"
+assert_grep 'any other card slug is `<main checkout>/openspec/changes/<card slug>/`' "$CD"
+cd_line=$(grep -n 'Does this pane work a card' "$S1" | head -1 | cut -d: -f1)
+ex_line=$(grep -n 'opsx transcript-extract <card slug>' "$S1" | head -1 | cut -d: -f1)
+[ "$cd_line" -lt "$ex_line" ] || fail "有卡的判斷段（第 $cd_line 行）要寫在跑抽取（第 $ex_line 行）之前"
 # 沒卡時交短的 ! sh，長指令貼上會折行（D18）
 assert_grep '! sh ~/.local/state/opsx/reflect-extract.sh' "$S1"
 assert_not_grep 'hand the user the same command as' "$S1"
@@ -41,8 +63,26 @@ assert_not_grep 'hand the user the same command as' "$S1"
 assert_grep 'filling in every placeholder (`<path>`, `<session>` and `<absolute tmp dir>`)' "$S1"
 assert_not_grep 'placeholders filled in' "$S1"
 # 沒卡時等使用者回覆，跑完讀抽出的檔
-assert_grep 'Stop and wait for the user to say whether they ran it' "$S1"
+assert_grep 'stop and wait for the user to say whether they ran it' "$S1"
 assert_grep 'Once the user has run it' "$S1"
+EXP="$FX/extract-para"; BANG="$FX/bang-para"
+awk -v RS= '/opsx transcript-extract <card slug> --prompt/' "$S1" > "$EXP"
+awk -v RS= '/! sh ~\/.local\/state\/opsx\/reflect-extract.sh/' "$S1" > "$BANG"
+[ -s "$EXP" ] || fail "§1 要有跑 opsx transcript-extract 的段落"
+[ -s "$BANG" ] || fail "§1 要有交 ! sh 的段落"
+# 卡上抽取失敗、有人在 pane 時改交 ! sh（正例）（R1.1）
+assert_grep 'otherwise extract this session'"'"'s transcript with `! sh` as in the next paragraph' "$EXP"
+assert_grep 'Without a card, and on a card whose `opsx transcript-extract` exits non-zero' "$BANG"
+# autopilot 沒卡時不交 ! sh、直接用自述（正例）；autopilot 不停下等 ! sh（反例）（R2.1，D7）
+assert_grep 'when the router line has `autopilot：`, go straight to the fallback below' "$EXP"
+assert_grep 'When the router line has `autopilot：`, skip the `! sh`' "$BANG"
+assert_grep 'do not hand the `! sh` and do not stop' "$BANG"
+# 停下等的那一段自己帶 autopilot 例外，不靠前一段指過來（R3.1）
+STOP="$FX/stop-para"
+awk -v RS= '/wait for the user to say whether they ran it/' "$S1" > "$STOP"
+[ -s "$STOP" ] || fail "§1 要有停下等使用者跑 ! sh 的段落"
+assert_grep 'Unless the router line has `autopilot：`, stop and wait for the user to say whether they ran it' "$STOP"
+assert_not_grep 'skip this paragraph and the next' "$BANG"
 # 截短長度的用意（D9）
 assert_grep '400- and 300-character cuts' "$S1"
 # thinking 不留（D11）
@@ -76,13 +116,22 @@ assert_grep 'does not run' "$FB"
 assert_grep 'larger than 2 MB' "$FB"
 assert_grep 'no `EXTRACT_OK`' "$FB"
 assert_grep 'opsx transcript-extract` exits non-zero' "$FB"
+# 卡上抽取失敗不直接落到自述（反例）（R1.1）：抽取失敗只在 autopilot 才直接是退路條件
+assert_grep '`opsx transcript-extract` exits non-zero and the router line has `autopilot：`' "$FB"
+assert_not_grep '`opsx transcript-extract` exits non-zero,' "$FB"
+# autopilot 沒卡也是退路條件（R2.1，D7）
+assert_grep 'Read cannot open the transcript and the router line has `autopilot：` and names no card' "$FB"
+assert_not_grep ', the router line has `autopilot：` and names no card' "$FB"
 assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
 
 # 驗收：卡上的退路交卡的紀錄檔（正例）、沒卡時退路只有自述（反例）（reflect-extract-cmd D1）
 assert_grep '`report.md`, `decisions.tsv`, `gates.md` and `tasks.md`' "$CARD"
-assert_grep '<main checkout>/openspec/changes/<card slug>/' "$CARD"
+assert_grep 'in the card'"'"'s folder' "$CARD"
+assert_not_grep 'openspec/changes/<card slug>/' "$CARD"
 assert_grep 'absolute paths' "$CARD"
+# 主卡退路一起交子 change 的紀錄（正例）、沒有 subs 的卡不多交（反例）（D4）
+assert_grep 'when that folder has a `subs/` folder, in each `subs/<sub>/` folder under it as well' "$CARD"
 assert_grep 'short digest' "$CARD"
 assert_grep 'in parts with `offset` and `limit`' "$CARD"
 assert_grep '摘要來源：卡的 <the files you passed> 與被審 agent 自述，未對照 transcript' "$CARD"
@@ -108,8 +157,46 @@ assert_grep 'pass only those that exist' "$CARD"
 # 缺 report.md：標籤只列交出的檔
 assert_grep 'listing only the files you passed' "$CARD"
 # 四份都缺：有卡段用寫明找過哪裡的標籤（D6，gate logic-map-undecided-r1 1A）
-assert_grep 'none of the four exists' "$CARD"
-assert_grep '摘要來源：找不到卡的紀錄（找過 <the folder you looked in>），被審 agent 自述，未對照 transcript' "$CARD"
+assert_grep 'none of the four exists in any folder you looked in' "$CARD"
+# 找不到紀錄時列出每個找過的資料夾（Scenario Outline）（D2）：c、m--s 各列自己的資料夾，有 subs 的主卡列主卡與每個子 change
+assert_grep '摘要來源：找不到卡的紀錄（找過 <every folder you looked in>），被審 agent 自述，未對照 transcript' "$CARD"
+assert_not_grep '<the folder you looked in>' "$CARD"
+assert_grep 'listing the card'"'"'s folder and every `subs/<sub>/` folder you looked in' "$CARD"
+
+# 句意綁死（R4.1）：片語斷言擋不住加一句改掉意思，改比整句；用改壞的副本證明會紅
+sentence() { # <檔> <句中片語>：印出含該片語的整句（以「. 」切句）
+  awk -v k="$2" '{ n = split($0, a, /\. /); for (i = 1; i <= n; i++) if (index(a[i], k)) print a[i] }' "$1"
+}
+SUBS_S='When this pane works a card, look for the card'"'"'s `report.md`, `decisions.tsv`, `gates.md` and `tasks.md` in the card'"'"'s folder and, when that folder has a `subs/` folder, in each `subs/<sub>/` folder under it as well'
+NONE_S='When none of the four exists in any folder you looked in, have the reviewed agent write a tight digest of the session instead, and open both with `摘要來源：找不到卡的紀錄（找過 <every folder you looked in>），被審 agent 自述，未對照 transcript`, listing the card'"'"'s folder and every `subs/<sub>/` folder you looked in, so a wrong folder shows in the label.'
+sentences_ok() { # <有卡段>
+  [ "$(sentence "$1" 'when that folder has a `subs/` folder')" = "$SUBS_S" ] \
+    && [ "$(awk -v RS= '{ i = index($0, "When none of the four exists"); if (i) print substr($0, i) }' "$1")" = "$NONE_S" ]
+}
+sentences_ok "$CARD" || fail "有卡段的「沒有 subs 不多交」與「找不到紀錄列出找過的資料夾」兩句要跟規格的句子一字不差"
+sed 's/ in each `subs\/<sub>\/` folder under it as well/ in each `subs\/<sub>\/` folder under it as well, and with no `subs\/` folder in every sibling card folder/' "$CARD" > "$FX/card-mut-subs"
+sed 's/listing the card'"'"'s folder and every `subs\/<sub>\/` folder you looked in/listing only the card'"'"'s folder and every `subs\/<sub>\/` folder you looked in/' "$CARD" > "$FX/card-mut-none"
+cmp -s "$CARD" "$FX/card-mut-subs" && fail "改壞副本（沒有 subs）沒改到"
+cmp -s "$CARD" "$FX/card-mut-none" && fail "改壞副本（找過的資料夾）沒改到"
+sentences_ok "$FX/card-mut-subs" && fail "沒 subs 時多找別的卡資料夾，整句斷言仍過"
+sentences_ok "$FX/card-mut-none" && fail "標籤只列卡資料夾，整句斷言仍過"
+
+# 抽取段與退路段的有卡條件只有「works a card」，由「Does this pane work a card?」定義（R4.1）
+EXP_S='When this pane works a card, run `opsx transcript-extract <card slug> --prompt '"'"'<first line of the opening prompt>'"'"'` as its own Bash command'
+cond_ok() { # <抽取段> <有卡段> <沒卡段>
+  [ "$(sentence "$1" 'opsx transcript-extract <card slug> --prompt')" = "$EXP_S" ] \
+    && case "$(head -c 40 "$2")" in 'When this pane works a card, look for '*) true ;; *) false ;; esac \
+    && case "$(head -c 70 "$3")" in 'Without a card, have the reviewed agent'*) true ;; *) false ;; esac
+}
+cond_ok "$EXP" "$CARD" "$NOCARD" || fail "抽取段、退路有卡段、沒卡段要以「works a card」／「Without a card」直接開頭，不另加條件"
+sed 's/^When this pane works a card, run/When this pane works a card and the router line has `autopilot：`, run/' "$EXP" > "$FX/exp-mut"
+sed 's/^When this pane works a card, look for/When this pane works a card and was dispatched, look for/' "$CARD" > "$FX/card-mut-cond"
+cmp -s "$EXP" "$FX/exp-mut" && fail "改壞副本（抽取段條件）沒改到"
+cmp -s "$CARD" "$FX/card-mut-cond" && fail "改壞副本（有卡段條件）沒改到"
+cond_ok "$FX/exp-mut" "$CARD" "$NOCARD" && fail "抽取段加上 autopilot 條件，有卡條件斷言仍過"
+cond_ok "$EXP" "$FX/card-mut-cond" "$NOCARD" && fail "有卡段加上派工條件，有卡條件斷言仍過"
+assert_grep 'Does this pane work a card?\*\* It does when the newest router line names one' "$CD"
+assert_eq "$(grep -c 'works a card' "$S1" | tr -d ' ')" "2" "「works a card」只出現在抽取段與退路有卡段：$(grep -n 'works a card' "$S1")"
 
 # 驗收：卡上的退路讓 reviewer 與 synthesizer 用得到卡檔（R1.1）
 S2="$FX/reflect-s2"; S3="$FX/reflect-s3"
