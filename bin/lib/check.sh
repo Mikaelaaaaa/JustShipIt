@@ -304,8 +304,8 @@ check_blast() { # <top> <卡目錄>
   done <<< "$changed"
 }
 
-check_subs() { # <主殼目錄>：印缺項，一行一個；沒有 subs/ 或全齊什麼都不印
-  local main="$1" name; name="$(basename "$1")"
+check_subs() { # <主殼目錄> [--hook]：印缺項，一行一個；沒有 subs/ 或全齊什麼都不印
+  local main="$1" hook="${2:-}" name; name="$(basename "$1")"
   local s rel f spec parent d
   for s in "$main"/subs/*/; do
     [ -d "$s" ] || continue
@@ -352,6 +352,18 @@ check_subs() { # <主殼目錄>：印缺項，一行一個；沒有 subs/ 或全
     parent=""; [ -f "$s/.openspec.yaml" ] && parent="$(sed -n 's/^parent: *//p' "$s/.openspec.yaml" | head -1)"
     [ "$parent" = "$name" ] || printf '%s/.openspec.yaml: parent 是「%s」，應該是「%s」\n' "$rel" "$parent" "$name"
   done
+  # openspec archive 只同步主殼 specs/，子殼 spec 沒抄進主殼就進不了主規格
+  # Stop hook 拿缺項擋停：找不到 python、比對沒跑成都可能不是這張卡補得了的，只有 opsx check 印（design D10、D16）
+  if [ -d "$main/subs" ] && [ -z "${OPSX_PY:-}" ]; then
+    [ "$hook" = --hook ] || printf '沒比漏抄：找不到 python\n'
+  elif [ -d "$main/subs" ]; then
+    local bad rc=0
+    bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/scenariocheck.py" --unsynced "${main%/openspec/changes/*}" "$name" 2>&1)" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      if [ "$hook" = --hook ]; then bad=""; else bad="子殼 spec 沒比對主殼：$bad"; fi
+    fi
+    [ -z "$bad" ] || printf '%s\n' "$bad"
+  fi
 }
 
 # 事實欄位（references/priority.md）：source 是 agent:* 的卡一定要有 kind_of_work；incident 要有 impact 與 evidence。

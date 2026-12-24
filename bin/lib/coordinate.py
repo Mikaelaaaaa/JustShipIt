@@ -104,8 +104,10 @@ ARCHIVE_GRACE_MINUTES = 30
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
 SCENARIO_NAME_GATE = "scenario-name-"
+SCENARIO_SUBS_GATE = scenariocheck.SUBS_GATE
 # 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
 SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
+SCENARIO_SUBS_OK = scenariocheck.SUBS_OK
 # 比對沒跑成的題答這個選項，就等人自己收尾，不再開下一輪
 SCENARIO_SELF_ARCHIVE = "自己跑 /opsx-workflow:archive"
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
@@ -491,6 +493,7 @@ class Round:
         key = card_key(c)
         gates_path = os.path.join(top, "openspec", "changes", c["slug"], "gates.md")
         try:
+            unsynced = scenariocheck.unsynced(top, c["slug"])
             lines, unmatched = scenariocheck.check(top, c["slug"])
         except scenariocheck.Unreadable as e:
             self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
@@ -502,7 +505,8 @@ class Round:
             self.open_scenario_gate(c, top, gate_id, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
                                     "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
             return False
-        named = self.names_matched(c, top, gates_path, unmatched)
+        synced = self.subs_synced(c, top, gates_path, unsynced)
+        named = self.names_matched(c, top, gates_path, unmatched) and synced
         if not lines:
             return named
         gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8], SCENARIO_DROP_OK)
@@ -511,7 +515,7 @@ class Round:
             return named
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
         if status is None:
-            self.supersede_scenario_gates(gates_path, gate_id)
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_DROP_GATE)
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
         return False
@@ -533,6 +537,26 @@ class Round:
                                     "；".join(unmatched), "已在 delta 補 RENAMED 或改回主規格的名字，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
         return False
 
+    def subs_synced(self, c, top, gates_path, unsynced):
+        """子殼 spec 有需求或 scenario 沒抄進主殼 specs/：openspec archive 只同步主殼，沒抄的進不了主規格，另開一題。
+        問題跟少 scenario 那題不同（不是 MODIFIED 換掉），所以不共用那題。回 True 才算這部分可以歸檔。"""
+        if not unsynced:
+            return True
+        key = card_key(c)
+        # opsx check 用同一個 id 認刻意不收的答案，id 只能從 scenariocheck 來
+        base = scenariocheck.subs_gate(unsynced)
+        gate_id, status = self.scenario_gate_round(gates_path, base, SCENARIO_SUBS_OK)
+        if status == "ok":
+            self.log("-- %s 子殼沒抄進主殼，gate %s 答了刻意不收：%s" % (key, gate_id, "；".join(unsynced)))
+            return True
+        self.log("?? %s 子殼沒抄進主殼，不歸檔：%s" % (key, "；".join(unsynced)))
+        if status is None:
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_SUBS_GATE, "沒抄進主殼的清單變了")
+            self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔前，子 change 的 spec 有需求或 scenario 沒抄進主殼 specs/，openspec archive 只同步主殼 specs/，這些不會進主規格，要怎麼處理？" % c["slug"],
+                                    "；".join(unsynced), "已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK,
+                                    risk="沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格")
+        return False
+
     @staticmethod
     def scenario_gate_round(gates_path, base, ok=None):
         """答過、問題卻還在的 scenario gate 用新 id 再問（<base>、<base>-r2、-r3…），不然答了一次就只剩 log 沒人看。
@@ -547,8 +571,8 @@ class Round:
             n += 1
             gate_id = "%s-r%d" % (base, n)
 
-    def supersede_scenario_gates(self, gates_path, new_id):
-        """少掉的情境清單變了、要開 new_id 這題前，把還開著的舊 scenario-drop 題標成被取代並關掉，看板上只剩新題等人答。"""
+    def supersede_scenario_gates(self, gates_path, new_id, prefix, reason="少掉的情境清單變了"):
+        """清單變了、要開 new_id 這題前，把還開著、id 以 prefix 開頭的舊題標成被取代並關掉，看板上只剩新題等人答。"""
         if self.dry or not os.path.exists(gates_path):
             return
         with open(gates_path, encoding="utf-8") as f:
@@ -556,17 +580,18 @@ class Round:
         now, changed = self.now.isoformat(timespec="seconds"), False
         for i, part in enumerate(parts):
             gid = part.split("\n", 1)[0][3:].strip()
-            if not gid.startswith(SCENARIO_DROP_GATE) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
+            if not gid.startswith(prefix) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
                 continue
             body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
             tail = len(body) - len(body.rstrip("\n"))
-            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
+            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：%s，改看 %s\nanswered_at: %s\n" % (reason, new_id, now) + "\n" * max(tail - 1, 0)
             self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
             changed = True
         if changed:
             safefile.write_atomic(gates_path, "".join(parts))
 
-    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
+    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options,
+                           risk="沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario"):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
@@ -574,8 +599,8 @@ class Round:
             return
         append_gate(gates_path, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n問題: %s\n已確認: %s\n選項: %s\n"
-            "證據: opsx scenario-check %s --repo %s\n風險: 沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario\n預設: 不回答就不歸檔\n"
-        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top))
+            "證據: opsx scenario-check %s --repo %s\n風險: %s\n預設: 不回答就不歸檔\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top, risk))
         self.notify(c, "gate", gate_id, "歸檔前 scenario 比對擋下", "看板：%s 的 gate %s" % (c["slug"], gate_id))
 
     def archive_member(self, top, c, entry, session_key):
