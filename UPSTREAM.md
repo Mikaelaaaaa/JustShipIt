@@ -33,9 +33,9 @@
 | `skills/show-me-your-work/scripts/log.sh` | pstack `skills/show-me-your-work/scripts/log.sh` | 0.15.34 | 原樣（執行位元要自己 `chmod +x`，sandbox 設不了） |
 | `skills/ketchup/SKILL.md` | pstack `skills/ketchup/SKILL.md` | 0.15.34 | 原樣（`/visualize` 是 Cursor 內建，這裡沒有，照 adapter 印 skip） |
 | `skills/correct/SKILL.md` | pstack `skills/correct/SKILL.md` | 0.15.34 | 原樣 |
-| `skills/reflect/SKILL.md` | pstack `skills/reflect/SKILL.md` | 0.15.34 | adapter 路徑；步 1 transcript 路徑與 ls 改 Claude Code；模型表改 session model（上游欄位留著）；步 5「不改 plugins/cache、放 .cursor/skills」改成「改 opsx 自己的 skills/、references/，不動 plugin cache，UPSTREAM.md 記一筆」；`create-skill` → `skill-creator` |
-| `skills/reflect/references/synthesizer.md` | pstack `skills/reflect/references/synthesizer.md` | 0.15.34 | `create-skill` → `skill-creator`（三處） |
-| `skills/reflect/references/{judgment,tooling,divergent}-reviewer.md` | pstack `skills/reflect/references/` | 0.15.34 | `.cursor/skills/`、`~/.cursor/plugins/` → `.claude/skills/`、plugin 的 `skills/` |
+| `skills/reflect/SKILL.md` | pstack `skills/reflect/SKILL.md` | 0.15.34 | adapter 路徑；步 1 transcript 路徑與 ls 改 Claude Code；模型表改 session model（上游欄位留著）；步 5「不改 plugins/cache、放 .cursor/skills」改成「改 opsx 自己的 skills/、references/，不動 plugin cache，UPSTREAM.md 記一筆」；`create-skill` → `skill-creator`；步 1 讀不動時跑 `opsx transcript-extract`，退路在卡上改交卡的紀錄檔並標來源；步 2、步 3 寫明卡上退路時卡檔與標籤放哪一格 |
+| `skills/reflect/references/synthesizer.md` | pstack `skills/reflect/references/synthesizer.md` | 0.15.34 | `create-skill` → `skill-creator`（三處）；Skill-was-used 在 `Reviewer outputs:` 正上方是 `摘要來源：卡的` 標籤時，承認卡的紀錄寫明跑過的 skill |
+| `skills/reflect/references/{judgment,tooling,divergent}-reviewer.md` | pstack `skills/reflect/references/` | 0.15.34 | `.cursor/skills/`、`~/.cursor/plugins/` → `.claude/skills/`、plugin 的 `skills/`；`摘要來源：卡的` 標籤下讀卡的紀錄檔、卡的紀錄寫明跑過的 skill 算用過（只被提到的與併入項不算） |
 | `skills/teach/SKILL.md` | pstack `skills/teach/SKILL.md` | 0.15.34 | adapter 路徑 |
 | `skills/bro/SKILL.md` | pstack `skills/bro/SKILL.md` | 0.15.34 | 原樣 |
 | `skills/sharpen/SKILL.md` | pstack `skills/sharpen/SKILL.md` | 0.15.34 | 原樣 |
