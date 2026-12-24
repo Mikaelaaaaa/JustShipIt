@@ -115,6 +115,23 @@ resume_agent A 5 > "$T"; assert_rc 0 bg
 # 結束通知的時間讀不懂（+08:00）：當成沒有時間、算結束（D7）
 { start_agent A 10; notify A completed 8 | sed 's/"timestamp":"\([^"]*\)\.000Z"/"timestamp":"\1+08:00"/'; } > "$T"; assert_rc 1 bg
 
+# --- 取檔案大小：GNU stat 的 -f 是檔案系統狀態，先在 stdout 印多行再失敗；要只讀尾端 8 MB ---
+mkdir -p "$FX/gnubin"
+printf '#!/usr/bin/env bash\ncase "$1" in\n  -f) printf "  File: \\"%%s\\"\\n    ID: 0 Namelen: 255 Type: apfs\\n" "$3"; exit 1 ;;\n  -c) wc -c < "$3" | tr -d " " ;;\nesac\n' > "$FX/gnubin/stat"; chmod +x "$FX/gnubin/stat"
+bgp() { ( PATH="$1:$PATH"; source "$OPSX_ROOT/bin/lib/stage.sh"; st_background_running "$T" ); }
+# Monitor 在尾端 8 MB 裡：大小讀對才找得到（大小讀不到時一樣回 1，所以這一段才分得出 stat 的順序）
+{ yes '{"type":"assistant","message":"filler"}' | head -c 8200000; printf '\n'; start_monitor job1; } > "$T"
+assert_rc 0 bgp "$FX/gnubin"
+# Monitor 在開頭、超出尾端 8 MB：只讀尾端就看不到
+{ start_monitor job1; yes '{"type":"assistant","message":"filler"}' | head -c 8200000; } > "$T"
+assert_rc 1 bgp "$FX/gnubin"
+# 大小不是整數（stat 只印出別的東西）：當作沒有背景工作
+mkdir -p "$FX/oddbin"
+printf '#!/usr/bin/env bash\n[ "$1" = -c ] && { echo "?"; exit 0; }\nexit 1\n' > "$FX/oddbin/stat"; chmod +x "$FX/oddbin/stat"
+start_monitor job1 > "$T"
+assert_rc 1 bgp "$FX/oddbin"
+assert_rc 0 bg
+
 # --- 背景放行不重設擋的次數：擋、擋、背景放行、背景結束、再擋，第 3 次擋之後要開 gate ---
 rm -rf "$STOP_STATE"; rm -f "$C/gates.md"; : > "$T"
 out="$(sg "$T")"; assert_eq "$(decision "$out")" block "計數 1"
@@ -210,5 +227,57 @@ rm -rf "$STOP_STATE"; : > "$GL"
 SECONDS=0; out="$(sgb 30)"
 [ "$SECONDS" -le 8 ] || fail "babysit 站慢 forge 加大 transcript 花了 ${SECONDS} 秒，上限 8 秒"
 assert_eq "$(grep -c 'mr view' "$GL")" 1 "沒有背景工作時照查 forge：$(cat "$GL")"
+
+# --- 同一次 hook 只讀一次 transcript：上面那輪 stop_reason 有輸出，是會讀第二次的路徑；包裝 dd 記下被叫幾次 ---
+mkdir -p "$FX/ddbin"; DDL="$FX/dd.log"
+printf '#!/usr/bin/env bash\nprintf "dd\\n" >> "%s"\nexec /bin/dd "$@"\n' "$DDL" > "$FX/ddbin/dd"; chmod +x "$FX/ddbin/dd"
+rm -rf "$STOP_STATE"; : > "$GL"; : > "$DDL"; : > "$T"
+out="$(printf '{"cwd":"%s","stop_hook_active":false,"transcript_path":"%s"}' "$RB" "$T" | PATH="$FX/ddbin:$PATH" OPSX_FAKE_LOG="$GL" OPSX_TEST_GLAB_JSON="$FX/mr-bs.json" OPSX_MR_CACHE_TTL=0 bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
+assert_eq "$(decision "$out")" block "babysit 站 stop_reason 有輸出要擋：$out"
+assert_eq "$(grep -c '^dd$' "$DDL")" 1 "babysit 站同一次 hook 只讀一次 transcript"
+
+# --- 放行路徑（規格 Scenario：report.md 有 babysit: 行）：慢 forge 加 20 MB transcript 也 8 秒內放行 ---
+python3 -I -c '
+import json, sys
+line = json.dumps({"type": "assistant", "timestamp": "2026-11-12T10:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "說明 " * 1500}]}}, ensure_ascii=False) + "\n"
+n = 20000000 // len(line.encode()) + 1
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.write(line * n)
+' "$T"
+cp "$CB/report.md" "$FX/report-bs.md"
+printf 'babysit: 2026-11-10T14:00:00+08:00\n' >> "$CB/report.md"; green_records "$RB" bs-card
+rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"; : > "$GL"
+SECONDS=0; out="$(sgb 30)"
+[ "$SECONDS" -le 8 ] || fail "babysit 站放行路徑慢 forge 加大 transcript 花了 ${SECONDS} 秒，上限 8 秒"
+assert_eq "$(decision "$out")" allow "babysit 一輪做完、forge 查不到要放行：$out"
+assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-BS-bs-card")" "babysit 一輪做完，查不到 MR 狀態" "forge 查不到的停住紀錄"
+assert_eq "$(grep -c 'mr view' "$GL")" 1 "放行路徑 forge 只查一次：$(cat "$GL")"
+cp "$FX/report-bs.md" "$CB/report.md"
+
+# --- hook 傳給 forge 的上限扣掉真的已用秒數：讀 transcript 的 dd 慢 3 秒，forge 看到的上限要小於 5 ---
+mkdir -p "$FX/slowbin"; TOL="$FX/forge-timeout.log"
+printf '#!/usr/bin/env bash\nsleep 3\nexec /bin/dd "$@"\n' > "$FX/slowbin/dd"; chmod +x "$FX/slowbin/dd"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$OPSX_MR_TIMEOUT" >> "%s"\nexec "%s/fakebin/glab" "$@"\n' "$TOL" "$FX" > "$FX/slowbin/glab"; chmod +x "$FX/slowbin/glab"
+rm -rf "$STOP_STATE"; : > "$GL"; : > "$TOL"; : > "$T"
+printf '{"cwd":"%s","stop_hook_active":false,"transcript_path":"%s"}' "$RB" "$T" | PATH="$FX/slowbin:$PATH" OPSX_FAKE_LOG="$GL" OPSX_TEST_GLAB_JSON="$FX/mr-bs.json" OPSX_MR_CACHE_TTL=0 bash "$H/openspec-stop-gate.sh" > /dev/null 2>&1
+fto="$(sed -n 1p "$TOL")"
+[ -n "$fto" ] && [ "$fto" -le 3 ] || fail "讀 transcript 用了 3 秒，forge 上限要 ≤ 3，實際「${fto}」"
+
+# --- forge 上限依 hook 已用時間（Scenario Outline）：6 減已用，至少 1、最多 5 ---
+budget() { ( source "$OPSX_ROOT/bin/lib/mr.sh"; mr_stop_timeout "$1" ); }
+budget_row() { assert_eq "$(budget "$1")" "$2" "已用 $1 秒時 forge 上限"; }
+budget_row 0 5
+budget_row 3 3
+budget_row 4 2
+budget_row 1 5
+budget_row 2 4
+budget_row 5 1
+budget_row 6 1
+budget_row 10 1
+
+# --- transcript 讀不到時當作沒有背景工作（反例）：存在但沒有讀取權限 ---
+rm -rf "$STOP_STATE"; rm -f "$C/gates.md"; start_monitor job1 > "$T"; chmod 000 "$T"
+out="$(sg "$T")"; chmod 644 "$T"
+assert_eq "$(decision "$out")" block "transcript 讀不到要照擋：$out"
 
 echo "stop-gate-background-wait ok"

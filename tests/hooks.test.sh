@@ -1820,6 +1820,7 @@ printf '%s' "$OPEN_MR" > "$OPSX_TEST_GLAB_JSON"; rm -rf "$OPSX_STATE_DIR/stop-sa
 t0="$(date +%s)"; out="$(unset OPSX_MR_TIMEOUT; OPSX_TEST_GLAB_SLEEP=9 sgc)"; elapsed=$(( $(date +%s) - t0 ))
 [ "$elapsed" -lt 8 ] || fail "stop: babysit 放行時 forge 掛住要在 8 秒內放棄，花了 ${elapsed} 秒"
 assert_eq "$out" "" "stop: forge 掛住照樣放行"; assert_eq "$(said 1)" "babysit 一輪做完，查不到 MR 狀態" "stop: forge 掛住照寫停住紀錄"
+assert_not_grep '^channel' "$CL"
 assert_eq "$(grep -c '^mr view' "$CL")" 1 "stop: forge 掛住也只查一次"
 # GitHub：check 還在跑不算 CI 紅，跑完失敗才算
 use_fakes gh; export OPSX_TEST_GH_JSON="$FX/pr.json"

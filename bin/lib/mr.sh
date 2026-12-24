@@ -31,6 +31,15 @@ mr_forge() {
   ' "$OPSX_MR_TIMEOUT" "$@"
 }
 
+# Stop hook 的 forge 上限：hook 要在 8 秒內結束，forge 之後的 stop_reason 和寫狀態檔還要約 2 秒，
+# 所以給 6 減已用秒數，至少 1、最多 5
+mr_stop_timeout() { # <已用秒數>
+  local t=$(( 6 - $1 ))
+  [ "$t" -gt 5 ] && t=5
+  [ "$t" -lt 1 ] && t=1
+  printf '%s\n' "$t"
+}
+
 mr_cache() { # <url>
   printf '%s/cache/mr-%s.json\n' "$OPSX_STATE_DIR" "$(printf '%s' "$1" | shasum | cut -c1-12)"
 }
