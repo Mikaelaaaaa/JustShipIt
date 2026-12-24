@@ -71,7 +71,9 @@ if [ "$notice" = 0 ]; then
   esac
 fi
 if [ -n "$pkw" ]; then
-  ctx "$ev" "opsx 平行流程：$pkw · Read $OPSX_ROOT/skills/$pkw/SKILL.md；做完下一次 prompt 重讀主流程狀態$rule"; exit 0
+  # 有卡資料夾才點名：card_slug 可能是分支推出、沒有資料夾的名字
+  ctag=""; [ -n "$card" ] && ctag=" · 卡 $slug"
+  ctx "$ev" "opsx 平行流程：$pkw$ctag · Read $OPSX_ROOT/skills/$pkw/SKILL.md；做完下一次 prompt 重讀主流程狀態$rule"; exit 0
 fi
 
 if [ -n "$card" ]; then stage="$(card_stage)"

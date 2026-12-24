@@ -33,7 +33,29 @@ assert_not_grep '> \$TMPDIR/' "$S1"
 assert_grep '"<path>" > "<absolute tmp dir>/<session>-text.jsonl" && echo EXTRACT_OK' "$S1"
 
 # 有卡跑 opsx transcript-extract，沒卡交 ! 指令（D8）
-assert_grep 'autopilot：' "$S1"
+# reflect-sub-and-interactive specs/reflect-transcript-source：有卡看最近一行 router 行點名的卡，不看派工模式（D3）
+CD="$FX/card-detect"
+awk -v RS= '/^\*\*Does this pane work a card\?\*\*/' "$S1" > "$CD"
+[ -s "$CD" ] || fail "§1 要有「**Does this pane work a card?**」開頭的判斷段"
+# interactive 卡也算有卡（正例）：平行流程行的「卡 <card slug>」
+assert_grep 'the newest router line names one' "$CD"
+assert_grep '`opsx 平行流程：reflect · 卡 <card slug> · Read …`' "$CD"
+# archive 照讀 reflect 時從主流程行拿卡名（正例）
+assert_grep '`opsx：<stage> · <card slug> · …`' "$CD"
+assert_grep 'as it does when archive reads this skill directly' "$CD"
+# 主流程行沒對到卡時不算有卡（反例）
+assert_grep '`沒有對到卡` in that place names no card' "$CD"
+# 派工模式不決定有沒有卡（反例）
+assert_grep 'The dispatch mode (`autopilot：`, `interactive：` or none) does not decide it' "$CD"
+assert_not_grep 'router line carries `autopilot：`' "$S1"
+assert_not_grep 'When this pane works a card (the router line' "$S1"
+# 子 change 卡名找 subs 資料夾（正例）、不拼成頂層資料夾（反例）（D1）
+assert_grep '`st_card_dir` in `bin/lib/stage.sh`' "$CD"
+assert_grep 'a card slug `<main>--<sub>` is the sub-change folder `<main checkout>/openspec/changes/<main>/subs/<sub>/`' "$CD"
+assert_grep 'any other card slug is `<main checkout>/openspec/changes/<card slug>/`' "$CD"
+cd_line=$(grep -n 'Does this pane work a card' "$S1" | head -1 | cut -d: -f1)
+ex_line=$(grep -n 'opsx transcript-extract <card slug>' "$S1" | head -1 | cut -d: -f1)
+[ "$cd_line" -lt "$ex_line" ] || fail "有卡的判斷段（第 $cd_line 行）要寫在跑抽取（第 $ex_line 行）之前"
 # 沒卡時交短的 ! sh，長指令貼上會折行（D18）
 assert_grep '! sh ~/.local/state/opsx/reflect-extract.sh' "$S1"
 assert_not_grep 'hand the user the same command as' "$S1"
@@ -81,8 +103,11 @@ assert_not_grep 'too large to read in parts' "$S1"
 
 # 驗收：卡上的退路交卡的紀錄檔（正例）、沒卡時退路只有自述（反例）（reflect-extract-cmd D1）
 assert_grep '`report.md`, `decisions.tsv`, `gates.md` and `tasks.md`' "$CARD"
-assert_grep '<main checkout>/openspec/changes/<card slug>/' "$CARD"
+assert_grep 'in the card'"'"'s folder' "$CARD"
+assert_not_grep 'openspec/changes/<card slug>/' "$CARD"
 assert_grep 'absolute paths' "$CARD"
+# 主卡退路一起交子 change 的紀錄（正例）、沒有 subs 的卡不多交（反例）（D4）
+assert_grep 'when that folder has a `subs/` folder, in each `subs/<sub>/` folder under it as well' "$CARD"
 assert_grep 'short digest' "$CARD"
 assert_grep 'in parts with `offset` and `limit`' "$CARD"
 assert_grep '摘要來源：卡的 <the files you passed> 與被審 agent 自述，未對照 transcript' "$CARD"
@@ -108,8 +133,11 @@ assert_grep 'pass only those that exist' "$CARD"
 # 缺 report.md：標籤只列交出的檔
 assert_grep 'listing only the files you passed' "$CARD"
 # 四份都缺：有卡段用寫明找過哪裡的標籤（D6，gate logic-map-undecided-r1 1A）
-assert_grep 'none of the four exists' "$CARD"
-assert_grep '摘要來源：找不到卡的紀錄（找過 <the folder you looked in>），被審 agent 自述，未對照 transcript' "$CARD"
+assert_grep 'none of the four exists in any folder you looked in' "$CARD"
+# 找不到紀錄時列出每個找過的資料夾（Scenario Outline）（D2）：c、m--s 各列自己的資料夾，有 subs 的主卡列主卡與每個子 change
+assert_grep '摘要來源：找不到卡的紀錄（找過 <every folder you looked in>），被審 agent 自述，未對照 transcript' "$CARD"
+assert_not_grep '<the folder you looked in>' "$CARD"
+assert_grep 'listing the card'"'"'s folder and every `subs/<sub>/` folder you looked in' "$CARD"
 
 # 驗收：卡上的退路讓 reviewer 與 synthesizer 用得到卡檔（R1.1）
 S2="$FX/reflect-s2"; S3="$FX/reflect-s3"
