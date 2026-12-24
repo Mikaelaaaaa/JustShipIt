@@ -222,6 +222,16 @@ rm -f "$C/gates.md"
 sub '## RENAMED Requirements\n\n- FROM: `### Requirement: 別的`\n- TO: `### Requirement: 新`\n'
 out="$(opsx scenario-check c --subs-gate 2>&1)"; assert_eq "$?" 0 "沒有漏抄退出 0"; assert_eq "$out" "" "沒有漏抄不印"
 
+# --- workplan.yaml 壞掉：沒有子殼的卡照常比，有子殼的卡算比對沒跑成（design D18）---
+printf 'features: [\n' > "$A/openspec/workplan.yaml"
+main_spec "$MAIN_R"
+delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+check; assert_eq "$?" 1 "沒有子殼、workplan 壞掉照常比：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" '"R" 少了 scenario "B"' "沒有子殼照常印少 scenario"
+sub '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+check; assert_eq "$?" 2 "有子殼、workplan 壞掉要退出 2：$(cat "$OUT")"
+rm -f "$A/openspec/workplan.yaml"
+
 # --- 讀不了規格：退出 2，stderr 寫哪個檔 ---
 delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
 rm -f "$A/openspec/specs/cap/spec.md"

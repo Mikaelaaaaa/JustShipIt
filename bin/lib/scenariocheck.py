@@ -184,6 +184,9 @@ def unsynced(top: str, slug: str) -> list:
         cap = os.path.basename(os.path.dirname(path))
         sub = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
         found.setdefault(sub, {})[cap] = path
+    if not found:
+        # 沒有子殼用不到疊的順序，不讀 workplan.yaml（design D18）
+        return []
     caps, guessed = {}, {}
     order, unlisted = sub_order(top, slug, list(found))
     for sub in order:
