@@ -344,8 +344,13 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
     say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
     exit 0
   fi
-  # 鎖被占：次數留在上限照擋，下次停住再開
-  printf '%s %s - %s\n' "$want" "$n" "$fp" | opsx_replace "$state"
+  # 鎖被占：照擋、次數往上加，下次停住再開；因鎖再擋滿 MAX_BLOCKS 次就不是暫時的，放行並回報協調者（design D16）
+  if [ "$n" -ge $((MAX_BLOCKS * 2)) ]; then
+    stop_record "連續 ${n} 次沒接 ${want}，「卡在接」gate 的鎖一直被占著"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 的鎖一直被占著"
+    exit 0
+  fi
+  printf '%s %s - %s\n' "$want" "$((n + 1))" "$fp" | opsx_replace "$state"
   rm -f "$said" "$said.sent"
   stop_block "$reason"
 fi

@@ -183,6 +183,8 @@ wait_gone "$drv" 50 || fail "trap 裡撞鎖不能睡: $(cat "$FX/drive-pend.out"
 wait "$drv" 2>/dev/null || true
 assert_eq "$(card_field relaunch_pending)" True "relaunch 題沒寫成要留著 relaunch_pending: $(cat "$OPSX_STATE_DIR/dispatch.json")"
 assert_not_grep '^## relaunch-failed-' "$C/gates.md"
+# 題沒寫成時看板上沒有它，通知人一次（design D15）
+assert_eq "$(grep -c '^notification show .*retry-backoff.*relaunch' "$OPSX_FAKE_LOG")" 1 "trap 裡 relaunch 題撞鎖要通知人一次: $(cat "$OPSX_FAKE_LOG")"
 release_gates_lock
 unset OPSX_DRIVE_GATE_TRIES
 

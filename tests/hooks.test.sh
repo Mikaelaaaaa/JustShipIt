@@ -1360,6 +1360,19 @@ release_gates_lock
 out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 鎖放掉後開「卡在接」放行"
 assert_grep '^## 卡在接 /review' "$C/gates.md"
 rm -f "$C/gates.md" "$C/gates.md.lock"; rm -rf "$STOP_STATE"
+# 鎖一直被占：擋滿之後因鎖再擋 3 次（MAX_BLOCKS），下一次放行並推協調者一行；鎖放掉後下次停住照樣開題（design D16）
+hold_gates_lock "$C/gates.md" 120
+out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
+out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: 鎖被占第 1 次照擋"
+out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: 鎖被占第 2 次照擋"
+out="$(KEEP=1 sg)"; assert_eq "$(decision "$out")" block "stop: 鎖被占第 3 次照擋"
+: > "$CL"
+out="$(KEEP=1 sgc)"; assert_eq "$out" "" "stop: 鎖被占擋滿 3 次就放行"
+assert_grep '^channel t1 \[eval-core\] 停住：連續 .* 次沒接 review，「卡在接」gate 的鎖一直被占著' "$CL"
+release_gates_lock
+out="$(KEEP=1 sg)"; assert_eq "$out" "" "stop: 鎖放掉後開「卡在接」放行"
+assert_grep '^## 卡在接 /review' "$C/gates.md"
+rm -f "$C/gates.md" "$C/gates.md.lock"; rm -rf "$STOP_STATE"
 # 「卡在接」不是因為鎖而寫不進去（gates.md 是 symlink）：不無限擋，放行並記下寫不進去，回報協調者（design D13）
 ln -s "$FX/nowhere-gates" "$C/gates.md"
 out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"; out="$(KEEP=1 sg)"
