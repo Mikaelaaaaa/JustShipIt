@@ -1056,6 +1056,57 @@ assert_grep '^opsx coordinate --kick$' "$KL"
 assert_grep '^opened_at: 2026-11-06T14:05:00+08:00$' "$G"
 rm -f "$G" "$C/tasks.md"
 
+# 開 needs: run gate 時建議的 pytest 帶 quiet 選項：提醒 agent 貼回的 -q 輸出不會算任何檔，gate 照開、指紋照記（design D7）
+# test-record 交給真的 opsx 跑，coordinate 仍是假的。hook 會把 OPSX_ROOT 改成假的 plugin 根，真的 opsx 要把它改回來，不然會載到假根底下的 lib
+GQ="$FX/gate-plugin-q"; mkdir -p "$GQ/bin"; cp -R "$GP/bin/lib" "$GQ/bin/"
+printf '#!/usr/bin/env bash\ncase "$1" in test-record) OPSX_ROOT="%s" exec bash "%s/bin/opsx" "$@" ;; esac\nOPSX_FAKE_LOG="%s" exec bash "%s/tests/fakes/opsx" "$@"\n' "$OPSX_ROOT" "$OPSX_ROOT" "$KL" "$OPSX_ROOT" > "$GQ/bin/opsx"
+GJ="$OPSX_STATE_DIR-protected/test-runs/Acmecorp-AI/eval-core.gates.jsonl"
+gtq() { printf '{"cwd":"%s","tool_name":"Write","tool_input":{"file_path":"%s"},"hook_event_name":"PostToolUse"}' "$R" "$G" | CLAUDE_PLUGIN_ROOT="$GQ" OPSX_NOW=2026-11-06T14:05:00+08:00 bash "$H/gate-timestamp.sh" 2>/dev/null; }
+qn=0
+while IFS='|' read -r warn suggestion; do
+  qn=$((qn + 1))
+  printf '## q%s\ntype: decision\nstatus: open\nneeds: run\n問題: 跑測試\n建議: %s\n' "$qn" "$suggestion" > "$G"; : > "$KL"
+  out="$(gtq)"
+  if [ "$warn" = warn ]; then
+    printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext' | grep -q '不會算任何檔' || fail "gate-q: 建議帶 quiet 要提醒：$suggestion → $out"
+    grep -q "\"gate\": \"q$qn\"" "$GJ" || fail "gate-q: 提醒時指紋也要記下：$suggestion → $(cat "$GJ" 2>/dev/null)"
+    # 提醒講輸出的樣子，不點名 -q（design D8）
+    printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext' | grep -q '沒有每檔一行' || fail "gate-q: 提醒要說輸出沒有每檔一行：$suggestion → $out"
+    ! printf '%s' "$out" | grep -q 'pytest -q' || fail "gate-q: 提醒不點名 pytest -q：$suggestion → $out"
+  else
+    ! printf '%s' "$out" | grep -q '不會算任何檔' || fail "gate-q: 建議不帶 quiet 不提醒：$suggestion → $out"
+  fi
+  assert_grep '^status: open$' "$G"
+  assert_grep '^opsx coordinate --kick$' "$KL"
+done <<'EOF'
+warn|跑 `pytest -q tests/test_a.py` 把輸出貼回
+warn|跑 `uv run pytest --quiet tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -sq tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -qq tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --cov -q tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -v tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbose tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbosity=2 tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbosity=-1 tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbosity 2 tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -vrA tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -qrf tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -vk foo tests/test_a.py` 把輸出貼回
+-|跑 `pytest --verbosity=0 tests/test_a.py` 把輸出貼回
+-|跑 `pytest -rA tests/test_a.py` 把輸出貼回
+-|跑 `pytest tests/test_a.py` 把輸出貼回
+-|跑 `pnpm vitest run a.test.ts` 把輸出貼回
+-|請在沙盒外跑 ring3 測試，把輸出貼回
+-|跑 `pytest -kquery tests/test_a.py` 把輸出貼回
+-|跑 `pytest -mquick tests/test_a.py` 把輸出貼回
+-|跑 `pytest -k quick tests/test_a.py` 把輸出貼回
+EOF
+# 同一個 gate 再寫一次 gates.md：指紋已記過，不重印提醒
+printf '## q1\ntype: decision\nstatus: open\nneeds: run\n問題: 跑測試\n建議: 跑 `pytest -q tests/test_a.py` 把輸出貼回\n' > "$G"
+gtq >/dev/null
+out="$(gtq)"; ! printf '%s' "$out" | grep -q '不會算任何檔' || fail "gate-q: 指紋記過的 gate 不重印提醒：$out"
+rm -f "$G"
+
 # ---------- security guard：路徑不算 AI 署名 ----------
 sd() { run_hook security-guard.sh "$(j "$R" Bash "$(cmdj "$1")")"; }
 # 路徑含 claude、message 乾淨 → 放行

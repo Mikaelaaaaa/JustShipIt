@@ -311,13 +311,59 @@ done <<'EOF'
 pytest test_sub.py|pytest-subtests-default.txt
 pytest -q test_sub.py|pytest-subtests-q.txt
 EOF
-# 認不得的進度字元：那行不算任何檔，加總對得上也不能讓檔變綠。跑的是資料夾，-q 的「只有一個檔就算給它」不適用
-printf 'tests/test_a.py .Q\n\n======= 1 passed in 0.01s =======\n' > "$FX/badchar.txt"
-n="$(lines "$J")"
-rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests' < "$FX/badchar.txt" 2>"$FX/err" || rc=$?
-assert_eq "$rc" 3 "認不得的進度字元退出 3"
-assert_eq "$(lines "$J")" "$n" "認不得的進度字元不寫紀錄"
-[ "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" != green ] || fail "認不得的進度字元不能讓 tests/test_a.py 變綠"
+# 單檔指令的輸出有檔行形狀的行卻解析不出檔：不是 -q 格式，不用總數補給那個檔（D3）
+printf 'tests/test_a.py .Q\n\n======= 2 passed in 0.01s =======\n' > "$FX/badchar.txt"
+printf 'tests/test_other.py printed by a test\n..                                 [100%%]\n2 passed in 0.01s\n' > "$FX/qs-printed.txt"
+while IFS='|' read -r cmd fx; do
+  n="$(lines "$J")"
+  out="$(hook "$R" PostToolUse "$cmd" "$fx")" || fail "hook 報錯：$cmd"
+  printf '%s' "$out" | grep -q '沒有每檔結果' || fail "有檔行形狀的行卻解析不出檔要告訴 agent：$cmd → $out"
+  rc=0; opsx test-record add --source hook --card demo-card --repo "$R" --cmd "$cmd" < "$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 3 "有檔行形狀的行卻解析不出檔 add 退出 3：$cmd"
+  assert_grep '沒有每檔結果' "$FX/err"
+  assert_eq "$(lines "$J")" "$n" "有檔行形狀的行卻解析不出檔不寫紀錄：$cmd"
+  [ "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" != green ] || fail "不能讓 tests/test_a.py 變綠：$cmd"
+done <<EOF
+pytest tests/test_a.py|$FX/badchar.txt
+pytest -q -s tests/test_a.py|$FX/qs-printed.txt
+EOF
+# 同樣的輸出有失敗時照舊補給那個檔，只會記紅：失敗的執行不能讓同內容較舊的綠留下（D2、D3）
+printf 'tests/test_a.py ..\n\n======= 2 passed in 0.01s =======\n' > "$FX/a-green-pre.txt"
+printf 'tests/test_a.py .FQ\n\n======= 1 failed, 1 passed in 0.01s =======\n' > "$FX/badchar-fail.txt"
+printf '.F                                 [100%%]\napp.py loaded\n1 failed, 1 passed in 0.01s\n' > "$FX/qs-printed-fail.txt"
+while IFS='|' read -r cmd fx; do
+  hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/a-green-pre.txt" >/dev/null || fail "前提的綠紀錄 hook 報錯"
+  assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" green "前提：tests/test_a.py 綠：$cmd"
+  n="$(lines "$J")"
+  hook "$R" PostToolUseFailure "$cmd" "$fx" >/dev/null || fail "hook 報錯：$cmd"
+  assert_eq "$(lines "$J")" "$((n + 1))" "失敗的輸出帶檔行形狀的行也要寫紀錄：$cmd"
+  assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "失敗的輸出讓 tests/test_a.py 判紅：$cmd"
+done <<EOF
+pytest tests/test_a.py|$FX/badchar-fail.txt
+pytest -q -s tests/test_a.py|$FX/qs-printed-fail.txt
+EOF
+# 真的 -q 單檔輸出照舊把總數補給那個檔；-q 失敗時的 traceback 行與短摘要不算檔行
+printf '....  [100%%]\n4 passed in 0.01s\n' > "$FX/q-only.txt"
+printf '.F  [100%%]\n=================================== FAILURES ===================================\n___________________________________ test_b ___________________________________\n\n    def test_b():\n>       assert False\nE       assert False\n\ntests/test_a.py:5: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_a.py::test_b\n1 failed, 1 passed in 0.01s\n' > "$FX/q-fail.txt"
+# pytest-cov 的表格行（路徑後面是數字欄和百分比）不是檔行，-q 單檔照舊補
+printf '....  [100%%]\n\n---------- coverage: platform darwin, python 3.12.4-final-0 ----------\nName              Stmts   Miss  Cover   Missing\n-----------------------------------------------\nsrc/app.py           10      2    80%%   5-6\ntests/test_a.py       8      0   100%%\n-----------------------------------------------\nTOTAL                18      2    89%%\n\n4 passed in 0.01s\n' > "$FX/q-cov.txt"
+printf '.F  [100%%]\n\n---------- coverage: platform darwin, python 3.12.4-final-0 ----------\nName              Stmts   Miss  Cover\n-------------------------------------\nsrc/app.py           10      0   100%%\n-------------------------------------\nTOTAL                10      0   100%%\n\n1 failed, 1 passed in 0.01s\n' > "$FX/q-cov-fail.txt"
+# -v 的案例行（檔::案例）不是檔行，參數 id 裡有 .py 加空白也一樣
+printf 'tests/test_a.py::test_x[a.py b] PASSED                    [ 50%%]\ntests/test_a.py::test_y PASSED                            [100%%]\n\n======= 2 passed in 0.01s =======\n' > "$FX/v-id.txt"
+while IFS='|' read -r event cmd fx want verdict_want; do
+  n="$(lines "$J")"
+  hook "$R" "$event" "$cmd" "$fx" >/dev/null || fail "hook 報錯：$cmd"
+  assert_eq "$(lines "$J")" "$((n + 1))" "-q 單檔輸出要寫紀錄：$cmd $fx"
+  assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_a.py"]')" "$want" "tests/test_a.py 的計數：$cmd $fx"
+  assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" "$verdict_want" "tests/test_a.py 的判定：$cmd $fx"
+done <<EOF
+PostToolUse|pytest -q tests/test_a.py|$FX/q-only.txt|4 0 0|green
+PostToolUse|pytest tests/test_a.py|$FX/q-only.txt|4 0 0|green
+PostToolUseFailure|pytest -q tests/test_a.py|$FX/q-fail.txt|1 0 1|red
+PostToolUse|pytest -q --cov=src tests/test_a.py|$FX/q-cov.txt|4 0 0|green
+PostToolUseFailure|pytest -q --cov=src tests/test_a.py|$FX/q-cov-fail.txt|1 0 1|red
+PostToolUse|pytest -v tests/test_a.py|$FX/v-id.txt|2 0 0|green
+EOF
 
 # ---------- 沒有每檔結果的紀錄照寫、退出 0，hook 告訴 agent 不算任何檔（D4）----------
 printf 'tests/test_a.py .                  [100%%]\n\n======= 1 passed in 0.01s =======\n' > "$FX/one-file.txt"
