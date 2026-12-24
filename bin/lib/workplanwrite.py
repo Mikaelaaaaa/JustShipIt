@@ -414,11 +414,11 @@ def fold_card(top: str, src: str, into: str, dry: bool = False) -> list:
         return [d for d in chain.card_deps(prs, features, src) if d not in have and not chain.dep_met(top, prs, d)]
 
 
-def _check_shape(path: str, plan) -> None:
-    """workplan 每層都要是 drop_card 讀得懂的形狀，不然丟 WorkplanError 點出哪一層、哪個名字。
+def _check_shape(path: str, plan, then: str) -> None:
+    """workplan 每層都要是 drop_card 讀得懂的形狀，不然丟 WorkplanError 點出哪一層、哪個名字，後面接 then 說卡現在的狀況。
     depends-on 是字串時 `src in` 會變子字串比對，所以也算形狀錯，不替它猜成單一元素。"""
     def bad(where: str, what: str):
-        raise WorkplanError("%s 的 %s 不是 %s，沒有動卡；改好 workplan 再捨棄" % (path, where, what))
+        raise WorkplanError("%s 的 %s 不是 %s，%s" % (path, where, what, then))
 
     def items(node: dict, key: str, where: str) -> list:
         got = node.get(key)
@@ -456,7 +456,9 @@ def drop_card(top: str, src: str, dry: bool = False) -> bool:
         with open(path, encoding="utf-8") as f:
             old = f.read()
         plan = chain.load_workplan(path)
-        _check_shape(path, plan)
+        # 不帶 dry 的這次只在卡歸檔之後跑（inboxmerge.drop），試算之後才被改壞時不能再說沒有動卡
+        _check_shape(path, plan, "沒有動卡；改好 workplan 再捨棄" if dry
+                     else "卡已歸檔；手動從 workplan 拿掉 %s 的 PR 與依賴它的 depends-on" % src)
         prs = [p for f in plan.get("features") or [] for p in f.get("prs") or []]
         inherit = [d for d in chain.card_deps(prs, plan.get("features") or [], src) if chain.dep_state(top, prs, d) == "open"]
         new = _folded(old, src, None, plan, inherit)

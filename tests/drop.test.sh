@@ -419,6 +419,24 @@ chmod 755 "$W/openspec"
 assert_no_file "$W/openspec/changes/$WV"
 case "$out" in *"已捨棄並歸檔，但 workplan 沒拿掉"*) ;; *) fail "要說已歸檔、workplan 沒拿掉：$out" ;; esac
 assert_grep '^      - name: wv$' "$W/openspec/workplan.yaml"
+# 試算過了、歸檔時才有人把 workplan 改成形狀不對（D10）：訊息說卡已歸檔、要手動拿掉，不能再說沒有動卡
+WK="$(opsx new --name wk --repo "$W" -- 歸檔後 workplan 才壞)"
+printf '%s\n' 'features:' '  - name: fk' '    prs:' '      - name: wk' '        branch: feat/wk/m' '        status: pending' '        changes:' '          - name: wk' '            status: pending' > "$W/openspec/workplan.yaml"
+# close_card 換成「搬進 archive 後把 feature 的 depends-on 改成字串」：試算時形狀還是對的
+rc=0; out="$(python3 -I -B -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import inboxmerge
+def close_then_break(card_dir, *_):
+    os.makedirs(os.path.join(os.path.dirname(card_dir), "archive"), exist_ok=True)
+    os.rename(card_dir, os.path.join(os.path.dirname(card_dir), "archive", "2026-12-24-wk"))
+    with open(sys.argv[3], "a", encoding="utf-8") as f:
+        f.write("    depends-on: wz\n")
+    return 0
+inboxmerge.close_card = close_then_break
+sys.exit(inboxmerge.drop(sys.argv[2], "不要了", []))' "$OPSX_ROOT/bin/lib" "$W/openspec/changes/$WK" "$W/openspec/workplan.yaml" 2>&1)" || rc=$?
+assert_eq "$rc" 4 "歸檔後 workplan 才壞：回 4（已捨棄，workplan 沒拿掉）：$out"
+assert_no_file "$W/openspec/changes/$WK"
+case "$out" in *"卡已歸檔"*) ;; *) fail "歸檔後才壞：要說卡已歸檔：$out" ;; esac
+case "$out" in *"手動"*"depends-on"*) ;; *) fail "歸檔後才壞：要說手動從 workplan 拿掉它與依賴它的 depends-on：$out" ;; esac
+case "$out" in *"沒有動卡"*) fail "歸檔後才壞：不能說沒有動卡：$out" ;; esac
 
 # ========== 捨棄前先驗 workplan 形狀（drop-workplan-shape-check）==========
 S2="$(mk_opsx_repo s2)"; SX="$(opsx new --name wx --repo "$S2" -- 要捨棄的)"; SCH="$S2/openspec/changes"
