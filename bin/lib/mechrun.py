@@ -2,13 +2,17 @@
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
-一個 gate 一個鎖檔：coordinate 拿到鎖才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
+全機器一個代跑槽（SLOT）：coordinate 拿到槽才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
+每支代跑都要排同一把 vitest 鎖，同時起多支也只是在鎖上排隊，所以一次只跑一題；同一輪的題全交給這支子程序，
+一題跑完接著跑下一題，不等下一輪 coordinate（oneshot-load-limits D2）。
 子程序經 opsx vitest-queue 取機器共用的 vitest 鎖，作答前重讀 gate：跑的期間被別人答掉就不覆寫。
 """
 import datetime
 import fcntl
 import hashlib
+import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -24,10 +28,17 @@ import mechshape  # noqa: E402
 import vitestqueue  # noqa: E402
 
 LOCK_DIR = "mechrun"
+SLOT = "slot.lock"
 OUT = "mechrun.out"
 ANSWER_HEAD = "協調者代跑："
-# 卡住的子程序一直占著鎖，這個 gate 就永遠不再代跑；從拿到 vitest 鎖才算
+# exit 0 但案例全 skip 是假綠燈（ring3 在代跑環境拿不到 env 就整批 skip）。只寫看得到的 skip 數：
+# 程式分不出 skip 是缺 env 還是刻意 it.skip（oneshot-load-limits D3、D8）
+SKIP_NOTE = "有 %s 個案例 skip，代跑沒驗到它們，這次不算通過"
+SKIPPED = re.compile(r"(\d+) skipped")
+# 卡住的子程序一直占著全機器的代跑槽，整台機器都不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
+# 作答也占著槽：opsx answer 等 gates.md 的鎖沒有逾時，卡住時在這裡停掉
+ANSWER_TIMEOUT = int(os.environ.get("OPSX_MECHRUN_ANSWER_TIMEOUT", "60"))
 
 
 def run_bounded(cmd, timeout, input=None, merge=False, **kw):
@@ -45,13 +56,17 @@ def run_bounded(cmd, timeout, input=None, merge=False, **kw):
 
 
 def summary(cmd, rc, output):
-    """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>；輸出尾段：<最後 3 行>。沒有的段不寫。"""
+    """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>；輸出尾段：<最後 3 行>；
+    Tests 行有 skipped 時最後加 SKIP_NOTE。沒有的段不寫。"""
     lines = [s.strip() for s in output.splitlines()]
     parts = ["%s%s → %s" % (ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % TIMEOUT)]
+    skipped = None
     for head in ("Test Files ", "Tests "):
         hit = next((s for s in lines if s.startswith(head)), None)
         if hit:
             parts.append(hit)
+            if head == "Tests ":
+                skipped = SKIPPED.search(hit)
     reds = []
     for s in lines:
         if s.startswith("FAIL "):
@@ -65,6 +80,8 @@ def summary(cmd, rc, output):
     tail = [s for s in lines if s][-3:]
     if tail and (rc in (126, 127) or not any(s.startswith("Test Files ") for s in lines)):
         parts.append("輸出尾段：" + " / ".join(tail)[-300:])
+    if skipped:
+        parts.append(SKIP_NOTE % skipped.group(1))
     return "；".join(parts)
 
 
@@ -126,19 +143,36 @@ def write_profile(state, label, gate, worktree):
 failed_mark = mechshape.failed_mark
 
 
-def start(state, top, slug, sub, gate, worktree, label, cmd):
-    """這個 gate 沒有子程序在跑就起一個（不等它）回 True；已有在跑的回 False。"""
+def start(state, jobs):
+    """jobs 是 [(top, slug, sub, gate, worktree, label, cmd), …]。沒有任何代跑子程序在跑就起一個（不等它），
+    由它照順序一題跑完接著跑下一題，回 True；已有在跑的（哪個 gate 都算）回 False。"""
     d = os.path.join(state, LOCK_DIR)
     os.makedirs(d, exist_ok=True)
-    name = hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-    with safefile.open_lock(os.path.join(d, name + ".lock")) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
+    with safefile.open_lock(os.path.join(d, SLOT)) as lock, safefile.open_append(os.path.join(state, OUT)) as out:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
-        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "run", state, top, slug, sub, gate, worktree, label, cmd],
+        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "queue", state, json.dumps([list(j) for j in jobs])],
                          stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, pass_fds=(lock.fileno(),))
     return True
+
+
+def run_queue(state, jobs):
+    """一題一題跑，前一題跑完（或放棄）就跑下一題，不等下一輪 coordinate（oneshot-load-limits D2）。
+    排隊的期間被別人答掉、卡被刪掉的題跳過；一題出例外不擋後面的題。"""
+    rc = 0
+    for top, slug, sub, gate, worktree, label, cmd in jobs:
+        try:
+            status = gate_status(top, slug, sub, gate)
+            if status != "open":
+                log(state, "-- %s gate %s 排隊時已答，不代跑（status: %s）：%s" % (label, gate, status, cmd))
+                continue
+            rc |= run(state, top, slug, sub, gate, worktree, label, cmd)
+        except Exception as e:
+            log(state, "?? %s gate %s 代跑出錯，跳到下一題：%s" % (label, gate, e))
+            rc = 1
+    return rc
 
 
 def gate_status(top, slug, sub, gate):
@@ -185,9 +219,13 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         return 0
     text = summary(cmd, rc, out)
     try:
-        a = subprocess.run(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        arc, why = a.returncode, " ".join((a.stderr or a.stdout).split())[:200]
+        arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
+                                      ANSWER_TIMEOUT)
+        why = " ".join((aerr or aout).split())[:200]
+        if arc is None:
+            # gates.md 的鎖被別人占著是暫時的：不寫失敗記號、不通知，下一輪 gate 還 open 就重跑（D11）
+            log(state, "?? %s gate %s 作答逾時 %d 秒，已停掉，下一輪重跑：%s" % (label, gate, ANSWER_TIMEOUT, cmd))
+            return 1
     except OSError as e:
         arc, why = None, str(e)
     if arc != 0:
@@ -197,6 +235,6 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 10 or sys.argv[1] != "run":
-        sys.exit("usage: mechrun.py run <state> <top> <slug> <sub 或空字串> <gate> <worktree> <label> <指令>")
-    sys.exit(run(*sys.argv[2:]))
+    if len(sys.argv) != 4 or sys.argv[1] != "queue":
+        sys.exit("usage: mechrun.py queue <state> <JSON：[[top, slug, sub 或空字串, gate, worktree, label, 指令], …]>")
+    sys.exit(run_queue(sys.argv[2], json.loads(sys.argv[3])))
