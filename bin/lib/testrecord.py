@@ -63,6 +63,8 @@ PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
 PYTEST_MODULE_SKIPPED = re.compile(r"(\d+) skipped")
 # -rs／-ra 的 short summary 才印，整檔跳過的檔只有這裡寫得出檔名
 PYTEST_SKIPPED_LINE = re.compile(r"^SKIPPED \[(\d+)\] (\S+\.py):\d+: ")
+# pytest 預設的 python_files；SKIPPED 行裡其他名字的路徑是 helper 或 conftest，不是被跳過的測試檔
+PYTEST_TEST_MODULE = re.compile(r"^(test_.*|.*_test)\.py$")
 # xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
                 "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped",
@@ -242,6 +244,12 @@ def picks_cases(args: list) -> bool:
     return any("::" in a for a in args)
 
 
+def reports_skips(args: list) -> bool:
+    """pytest 參數的 -r 帶 s、a 或 A（-rs、-r s、-rfEs），short summary 才印 SKIPPED 行。"""
+    return any(set(a[2:] if a.startswith("-r") else a if prev == "-r" else "") & set("saA")
+               for prev, a in zip([""] + args, args))
+
+
 def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = True) -> tuple | None:
     """trust_args 為假時參數不一定是產生這份輸出的指令（貼回的輸出配 gate 的建議），-q 的總計不算給參數裡的檔。"""
     totals, body = None, ""
@@ -284,16 +292,23 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
             if PYTEST_CHARS[ch] is not None:
                 c[PYTEST_CHARS[ch]] += 1
         add_counts(files, current, c)
-    # 路徑在檔行裡的是案例層級的 skip，已經算過。其餘的加起來不超過標頭的 K 才是整檔跳過的檔；
-    # 超過表示有案例層級的 skip 記在檔行以外（conftest 的 fixture），分不出哪些是整檔跳過，一個都不記成檔
-    whole = {k: n for k, n in skipped_lines.items() if k not in files}
+    m = PYTEST_DESELECTED.search(body)
+    deselected = int(m.group(1)) if m else 0
+    # 路徑在檔行裡的是案例層級的 skip，已經算過。skip 由 helper 模組觸發時 pytest 印的是 helper 的路徑，
+    # 所以只有檔名像測試模組、又在指令範圍內的才可能是整檔跳過的檔。它們加起來超過標頭的 K，
+    # 表示其中有案例層級的 skip，分不出哪些是整檔跳過，一個都不記成檔
+    in_scope = pytest_in_scope(args, cwd, wt)
+    whole = {k: n for k, n in skipped_lines.items()
+             if k not in files and PYTEST_TEST_MODULE.match(os.path.basename(k)) and in_scope(k)}
     if sum(whole.values()) > module_skipped:
+        whole = {}
+    # 沒有檔行（-v、-q）時，補進來的檔加篩掉的數要正好是總數，才不會有案例分不出屬於哪個檔
+    if not files and sum(whole.values()) + deselected != sum(totals.values()):
         whole = {}
     module_skipped -= sum(whole.values())
     if files or whole:
-        m = PYTEST_DESELECTED.search(body)
         return {**files, **{k: {**zero(), "skipped": n} for k, n in whole.items()}}, totals, \
-            int(m.group(1)) if m else 0, module_skipped, set(whole)
+            deselected, module_skipped, set(whole)
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if trust_args and len(paths) == 1 and next(iter(paths)).endswith(".py"):
@@ -565,7 +580,11 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if not files:
         print("opsx test-record: 已記下總數，但這筆不算任何檔（%s），commit 閘門認不到；要算數就用跑整個測試檔的指令重跑"
               % (uncounted or "這次一個案例都沒跑"), file=sys.stderr)
-    if unlisted:
+    # 已經帶 -rs 還對不出檔名，是 skip 由別的模組觸發；再叫人加 -rs 重跑只會得到同一句（D5）
+    if unlisted and reports_skips(kind[1]):
+        print("opsx test-record: 有 %d 個檔整檔跳過，SKIPPED 行對不出是哪個檔（skip 由別的模組觸發），它們沒有紀錄" % unlisted,
+              file=sys.stderr)
+    elif unlisted:
         print("opsx test-record: 有 %d 個檔在載入時整檔跳過，輸出看不出是哪個，它們沒有紀錄；加 -rs 重跑，被跳過的檔才會記成 skipped" % unlisted,
               file=sys.stderr)
     return 0
