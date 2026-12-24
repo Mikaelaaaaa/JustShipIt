@@ -39,6 +39,8 @@ assert_fixed '`git apply --3way` 有衝突時停下：開 `type: decision` gate 
 assert_fixed '先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出' "$P1"
 assert_fixed '`git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`' "$P1"
 ! grep -qF 'git ls-remote' "$P1" || fail "git ls-remote 不在 autopilot 允許清單"
+# 併完 check 有輸出時先修再跑，兩輪修不掉開 gate（D47）
+assert_fixed '`opsx check` 有輸出或 `openspec validate` 退出非 0 時，先修掉再跑；同一行修了兩輪還在，就開 `type: decision` gate 寫出那一行與試過的做法，停下不跑指令' "$P1"
 # fetch 失敗不憑本機記得的遠端分支判斷（D35）
 assert_fixed '`git fetch <remote>` 失敗時不跑指令：開一個 `type: decision` gate 寫出 fetch 的錯誤，本機記得的遠端分支可能是舊的' "$P1"
 order3="$(awk '{ if (index($0, "opsx stop <來源>")) s = NR; if (index($0, "git merge-base --is-ancestor <remote>/<來源分支>")) m = NR } END { print (s && m && s <= m) ? "yes" : "no" }' "$P1")"

@@ -16,13 +16,17 @@ assert_fixed '`<sha7>` is the first 7 characters of `git rev-parse <remote>/<bra
 assert_fixed 'Otherwise (there is no such gate, or its answer gives no exit code), do not use any other answered `late-check-` gate: write a new `type: decision` gate with the id `late-check-<name>-fetch-<n>`' "$S4B"
 ! grep -qF 'git rev-parse <branch>`, so' "$S4B" || fail "sha7 不能取本機分支 head"
 # fetch 失敗先找既有的 fetch 題（D36）
-assert_fixed 'Then look for the `late-check-<name>-fetch-<n>` gate with the largest `<n>`: while it is open, write no new gate and stop; when it is answered with exit 0, continue; with exit 1, show it and stop.' "$S4B"
+assert_fixed 'When that fetch fails, look for the `late-check-<name>-fetch-<n>` gate with the largest `<n>` that has no `用過:` line.' "$S4B"
+assert_fixed 'Otherwise, while that fetch gate is open, write no new gate and stop; when it is answered with exit 0, continue; with exit 1, show it and stop.' "$S4B"
+# fetch 失敗那條路的答覆只算一次（D49）
+assert_fixed 'An answer on this path holds for one archive attempt only: once you act on it, add the line `用過: <date>` under that `late-check-<name>-fetch-<n>` gate, so the next failed fetch opens a new one.' "$S4B"
+! grep -qF 'late-check-<name>-fetch-archive' "$S4B" || fail "不查就歸檔題的 id 要帶 <n>"
 # 算出 sha7 之後才找 -archive 題（D37、D46）
 assert_fixed 'Run that fetch first. Once it succeeds and `<sha7>` is known, look for `## late-check-<name>-<sha7>-archive` before anything else: when it is answered, archive or stop as its answer says; while it is open, stop.' "$S4B"
 ! grep -qF 'Before anything else on exit 2, look for `## late-check-<name>-<sha7>-archive`' "$S4B" || fail "-archive 題不能在算出 sha7 之前找"
 # fetch 題也判斷不出來就問要不要不查就歸檔（D44）
-assert_fixed 'When that fetch fails, look for `## late-check-<name>-fetch-archive` before anything else: when it is answered, archive or stop as its answer says; while it is open, stop.' "$S4B"
-assert_fixed 'When it is answered with exit 2, write a `type: decision` gate with the id `late-check-<name>-fetch-archive` that asks whether to archive without the late-commit check, and stop.' "$S4B"
+assert_fixed 'When it has a `late-check-<name>-fetch-<n>-archive` gate, read that one instead: when it is answered, archive or stop as its answer says; while it is open, stop.' "$S4B"
+assert_fixed 'When it is answered with exit 2, write a `type: decision` gate with the id `late-check-<name>-fetch-<n>-archive`, the same `<n>`, that asks whether to archive without the late-commit check, and stop.' "$S4B"
 # -user 也退出 2 時問要不要不查就歸檔（D33）
 assert_fixed 'When `late-check-<name>-<sha7>-user` is answered with exit 2 again, write a `type: decision` gate with the id `late-check-<name>-<sha7>-archive` that asks whether to archive without the late-commit check, and archive only when its answer says so.' "$S4B"
 # 第一次退出 2 交協調者（正例）

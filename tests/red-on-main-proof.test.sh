@@ -30,6 +30,8 @@ assert_fixed 'When it can run here, run it yourself and write no gate.' "$S6B"
 assert_fixed 'When gates.md also has `## main-red-<sha7>-<n>` gates, read the one with the largest `<n>` in place of `main-red-<sha7>`, by the same open and answered rules.' "$S6B"
 # pending 也不寫可合併結論（D45）
 assert_fixed 'The result is a merge condition: while the suite is still running, while the line is a `全套：pending` line, or while it holds a failure of this card'"'"'s own, write no mergeable verdict.' "$S6B"
+# 答覆的 commit 要等於現在的 main（D50）
+assert_fixed 'An answer whose commit is not the first 7 characters of `git rev-parse <remote>/main` after `git fetch <remote> main` counts for neither too: write a new gate with the id `main-red-<sha7>-<n>` that asks to run the file again on that commit.' "$S6B"
 # 答案沒附 commit 或退出碼不採信（D34）
 assert_fixed 'An answer that names no commit, or gives no exit code, counts for neither: do not list the file as `main 也紅`, and write a new gate with the id `main-red-<sha7>-<n>` that asks for the missing commit or exit code.' "$S6B"
 # 開著時不重跑全套

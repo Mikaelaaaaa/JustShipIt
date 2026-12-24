@@ -16,7 +16,7 @@
 
 來源卡的 D 接在目標 design.md 最大的 D 後面重新編號，每條的 理由／否決／依據 照抄，再加一行 `來源：<來源卡> D<n>`，讓 review 對得回原本的決定。兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者。
 
-來源卡的 `specs/<capability>/spec.md` 搬進目標的 specs/；兩張卡改同一個 capability 時，把 Requirement 併成一份，同名 Scenario 不能留兩條。併完跑 `opsx check <目標>`，它沒有輸出才往下；`openspec validate <目標> --strict` 看退出碼：退出 0 才往下，它成功時也會印一行。整理完才帶 `--folded` 跑 `opsx merge-card --in-progress`，沒帶時指令會列出還要整理的檔並拒跑。
+來源卡的 `specs/<capability>/spec.md` 搬進目標的 specs/；兩張卡改同一個 capability 時，把 Requirement 併成一份，同名 Scenario 不能留兩條。併完跑 `opsx check <目標>`，它沒有輸出才往下；`openspec validate <目標> --strict` 看退出碼：退出 0 才往下，它成功時也會印一行。`opsx check` 有輸出或 `openspec validate` 退出非 0 時，先修掉再跑；同一行修了兩輪還在，就開 `type: decision` gate 寫出那一行與試過的做法，停下不跑指令。整理完才帶 `--folded` 跑 `opsx merge-card --in-progress`，沒帶時指令會列出還要整理的檔並拒跑。
 
 例：沒有實例。
 
