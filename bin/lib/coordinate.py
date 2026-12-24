@@ -207,6 +207,8 @@ class Round:
         # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
         self.drives_started = 0
         self.worktrees = {}
+        # (top, feature) 對到 session 這輪會接的 PR 分支（session_takes）
+        self.takes = {}
         self.coordinator_up = None
         # 長駐協調者這輪的 herdr agent_status；不在是 None，讀不懂是 "unknown"（remember_coordinator 填）
         self.coordinator_status = None
@@ -2065,7 +2067,7 @@ class Round:
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
             # 放掉後 worktree 還在的補卡也一樣，分支還 checkout 在那棵 worktree
-            owner = None if parked or (entry and released_in_worktree(entry)) else self.session_feature_of(top, c["repo"], c["slug"])
+            owner = None if parked or (entry and released_in_worktree(entry)) else self.session_owner(top, c["repo"], c["slug"])
             if owner:
                 self.log("-- %s 屬於 feature %s，由那個 session 做，不單獨派" % (key, owner))
                 continue
@@ -2191,7 +2193,7 @@ class Round:
             return False
         if not AGENT_NAME.match(c["slug"]) or self.branch_holder(top, c["slug"]):
             return False
-        if not parked and not (entry and released_in_worktree(entry)) and self.session_feature_of(top, c["repo"], c["slug"]):
+        if not parked and not (entry and released_in_worktree(entry)) and self.session_owner(top, c["repo"], c["slug"]):
             return False
         if "error" in self.level(top, c["slug"]):
             return False
@@ -2287,6 +2289,31 @@ class Round:
                 return f.get("name")
         return None
 
+    def session_owner(self, top, repo, slug):
+        """session 這輪會接這張卡時回 feature 名，不接回 None：不接的卡照單卡派。
+        人停的 session 不重開，它底下的卡也照舊等，回 feature 名。"""
+        owner = self.session_feature_of(top, repo, slug)
+        if owner is None or human_stopped(self.dispatch_file.get("%s/@%s" % (repo, owner)), None):
+            return owner
+        pr = pr_of(self.workplan(top), slug)
+        return owner if pr is not None and pr.get("branch") in self.session_takes(top, repo, owner) else None
+
+    def session_takes(self, top, repo, feature):
+        """feature 的 session 會接的 PR 分支：feature_plan 列到的主 change 的分支；feature 被活著的單卡擋住時一條都不接。
+        用分支比不用卡名比：同一個 PR 的其他卡跟主 change 共用分支，session 接了主 change 就會依序做到它們。每輪每個 feature 算一次。"""
+        if (top, feature) not in self.takes:
+            try:
+                plan = chain.feature_plan(top, feature)
+            except SystemExit:
+                plan = []
+            single, _ = self.feature_members(repo, feature, plan)
+            self.takes[(top, feature)] = set() if self.single_live(repo, single) else {p[1] for p in plan}
+        return self.takes[(top, feature)]
+
+    def single_live(self, repo, single):
+        """單卡派過、條目還活著的卡：它的 worktree 佔著分支，dispatch --feature 開不了。"""
+        return [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+
     def dispatch_features(self, repo_paths, n):
         """feature 的 depends-on 都合了、還有沒合的 PR、session 條目不存在或不活：開一個 session（opsx dispatch --feature）。
         人停的條目不開；協調者停的（redispatch_feature 停了 session 又派失敗）照開，派失敗的節流與上限跟單卡一樣。
@@ -2350,7 +2377,7 @@ class Round:
                     continue
                 # 單卡派過的卡（上線前派的、人手動派的）只要 worktree 還在就佔著它的分支，dispatch --feature 會在 worktree add 撞上
                 single, slugs = self.feature_members(repo, name, plan)
-                live = [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+                live = self.single_live(repo, single)
                 if live:
                     self.log("-- %s 的 feature %s 不開 session：%s 已經單卡派著" % (repo, name, "、".join(live)))
                     continue
