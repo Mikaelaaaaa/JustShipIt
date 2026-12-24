@@ -19,6 +19,6 @@ opsx_content-hash() {
   [ -f "$d/tasks.md" ] || die "content-hash: 沒有這張卡的 tasks.md：$d"
   local rc=0; h="$(st_content_hash "$top" "$d")" || rc=$?
   [ "$rc" -ne 3 ] || { printf 'opsx: content-hash: %s/tasks.md 沒點名 openspec/ 檔\n' "$d" >&2; return 1; }
-  [ "$rc" -eq 0 ] || { printf 'opsx: content-hash: %s/tasks.md 點名的檔有讀不了的（上一行）\n' "$d" >&2; return 1; }
+  [ "$rc" -eq 0 ] || { printf 'opsx: content-hash: %s/tasks.md 算不出雜湊（原因在上一行）\n' "$d" >&2; return 1; }
   printf 'content:%s\n' "$h"
 }

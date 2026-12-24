@@ -119,6 +119,20 @@ out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔讀不了要求重審：$out" ;; esac
 chmod 644 "$R/openspec/specs/foo/spec.md"
 
+# 反例（R15.1，D34）：抽路徑的 perl 跑不起來時算不出，不當成沒點名檔：退出 1、寫明抽取失敗，Stop hook 要求重審
+mkdir -p "$FX/noperl"
+REAL_PERL="$(command -v perl)"
+printf '#!/usr/bin/env bash\ncase " $* " in *" -CSD "*) echo "perl: 壞掉了" >&2; exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_PERL" > "$FX/noperl/perl"
+chmod +x "$FX/noperl/perl"
+confirm_report "content:$(spec_hash)"
+rc=0; PATH="$FX/noperl:$PATH" bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "perl 跑不起來時退出 1"
+assert_grep '抽不出' "$FX/ch.err"
+! grep -q '沒點名' "$FX/ch.err" || fail "perl 跑不起來不能說成沒點名：$(cat "$FX/ch.err")"
+rm -rf "$STOP_STATE"
+out="$(PATH="$FX/noperl:$PATH" sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "perl 跑不起來要求重審：$out" ;; esac
+
 # 反例（R1.6）：mr: none 卡點名了 openspec 檔，report.md 卻沒有 content 確認行，或寫成 sha：規格改了也看不出來，要求重跑 review
 confirm_report "$(git -C "$R" rev-parse HEAD)"; rm -rf "$STOP_STATE"
 out="$(sg)"

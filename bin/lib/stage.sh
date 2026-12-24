@@ -296,12 +296,16 @@ st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
 # 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 會改的本卡 report.md、status.json、decisions.tsv、gates.md。
 # openspec/workplan.yaml 照算：只調依賴順序的卡改的就是它，不算進去這種卡確認後再改也不會重審。
 # 不存在的檔那一行是「路徑<TAB>missing」：刪檔或搬檔照樣讓雜湊變，review 確認過刪掉後的狀態就對得上。
-# 回 0 印雜湊；有一個檔在卻讀不了回 1，stderr 印那個路徑（Stop hook 當作沒涵蓋）；沒點名任何檔回 3 不印（沒有內容可確認）。
+# 回 0 印雜湊；有一個檔在卻讀不了、或抽路徑的 perl 失敗回 1，stderr 寫原因（Stop hook 當作沒涵蓋）；沒點名任何檔回 3 不印（沒有內容可確認）。
 # opsx content-hash 與 Stop hook 都呼叫這一份，review 寫的跟 hook 算的才會一樣。
 st_content_hash() { # <top> <card dir>
-  local p h lines="" card="${2#"$1"/}"
+  local p h paths lines="" card="${2#"$1"/}"
   [ -f "$2/tasks.md" ] || return 1
+  # perl 跑不起來時是算不出，不是沒點名檔：回 1 讓 Stop hook 要求重跑 review（D34）
+  paths="$(perl -CSD -Mutf8 -ne 'while (m{`(openspec/[^`\s]+)`|(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』\p{Han}]+)}g) { (my $p = $1 // $2) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md")" \
+    || { printf '從 tasks.md 抽不出路徑（perl 失敗）\n' >&2; return 1; }
   while IFS= read -r p; do
+    [ -n "$p" ] || continue
     case "$p" in
       "$card"/report.md|"$card"/status.json|"$card"/decisions.tsv|"$card"/gates.md) continue ;;
     esac
@@ -312,7 +316,7 @@ st_content_hash() { # <top> <card dir>
       h="$(git hash-object --no-filters "$1/$p" 2>/dev/null)" || { printf '讀不了 %s\n' "$p" >&2; return 1; }
     fi
     lines+="$p"$'\t'"$h"$'\n'
-  done < <(perl -CSD -Mutf8 -ne 'while (m{`(openspec/[^`\s]+)`|(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』\p{Han}]+)}g) { (my $p = $1 // $2) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md" | awk '!seen[$0]++')
+  done < <(printf '%s\n' "$paths" | awk '!seen[$0]++')
   [ -n "$lines" ] || return 3
   printf '%s' "$lines" | git hash-object --stdin
 }
