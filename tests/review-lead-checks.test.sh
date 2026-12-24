@@ -18,12 +18,28 @@ assert_fixed 'with `git diff -U999999 --output=<scratch>/base-<n>.diff <remote>/
 # 不留重導向寫法（反例）：Step 1 的指令區塊沒有任何一行用 > 寫檔
 BLOCK="$FX/block"; awk '/^```bash/{on=1;next} /^```/{on=0} on' "$STEP1" > "$BLOCK"
 [ -s "$BLOCK" ] || fail "Step 1 少指令區塊"
-! grep -qE '[[:space:]]>>?[[:space:]]' "$BLOCK" || fail "Step 1 指令區塊還有 > 重導向"
+# 先拿掉 <range> 這類佔位符（裡面的 > 不是重導向），剩下的任何 > 都是重導向，有沒有空白都算
+has_redir() { sed -E 's/<[^<>]*>//g' "$1" | grep -qE '>'; }
+! has_redir "$BLOCK" || fail "Step 1 指令區塊還有 > 重導向"
+# 檢查本身抓得到沒空白的寫法，也不把佔位符與 --output= 當成重導向
+printf 'git diff <range> >out\n' > "$FX/redir1"; has_redir "$FX/redir1" || fail "重導向檢查抓不到 >out"
+printf 'git log>>out\n' > "$FX/redir2"; has_redir "$FX/redir2" || fail "重導向檢查抓不到 >>out"
+printf 'git diff --output=<scratch>/a.txt <range>\n' > "$FX/redir3"; ! has_redir "$FX/redir3" || fail "重導向檢查誤抓佔位符或 --output="
 assert_fixed 'never with `>`, which dontAsk denies in autopilot' "$STEP1"
 
 # D 的前提失效時開 decision gate（正例與反例）
 assert_fixed 'Agent A also checks, for each D, whether its 理由 still holds and whether a trigger named in design.md Risks has already happened in this diff' "$STEP2"
+# 前提失效不是 MUST_FIX：Agent A 另列，不回 apply
+assert_fixed 'and lists each such D under `D_PREMISE:` with the D-id and the evidence, never as a BUG or MUST_FIX finding.' "$STEP2"
+! grep -qF 'reports each such D as a MUST_FIX finding against that D' "$STEP2" || fail "D 前提失效不能再記成 MUST_FIX"
+# 已承認的取捨不報，但 Risks 觸發條件已發生的不算
+assert_fixed 'Do not flag trade-offs design.md already acknowledges, unless the trigger its Risks line names has already happened in this diff: that one goes under `D_PREMISE:`.' "$STEP2"
+assert_fixed 'D_PREMISE:                    # agent A only' "$STEP2"
 assert_fixed 'When a D'"'"'s 理由 no longer holds or its Risks trigger has happened, write a `type: decision` gate that asks whether to change that D; do not only list it in Consider or open a card. While every D'"'"'s 理由 and triggers still hold, no gate is written for it.' "$STEP3"
+# gate 交使用者：沒有建議、不回 apply；答了之後寫成新 D，要改程式才加 R task
+assert_fixed 'A broken premise is not a MUST_FIX and is not sent back to `/opsx-workflow:apply`: the gate is the only thing written for it.' "$STEP3"
+assert_fixed 'Write that gate with no `建議:` line and no `(Recommended)` option, so the coordinator does not answer it and it waits for the user.' "$STEP3"
+assert_fixed 'Once it is answered, write the answer into design.md as a new D, in the shape `../babysit/SKILL.md` step 1 writes a ruling, and when the answer asks for a code change, add an R task for it under `## R<N>. review 退回` in tasks.md.' "$STEP3"
 
 # 以已接受的取捨駁回要點名那個情況
 assert_fixed 'A finding dismissed as an accepted trade-off needs a D or Risks line that names this very situation; when the cited line covers only a broader or different case, the finding goes to Consider.' "$STEP3"

@@ -1,29 +1,64 @@
 #!/usr/bin/env bash
-# references/absorb-cards.md：把進行中的卡併成一張的步驟，以及讀它的兩個入口。
+# references/absorb-cards.md：把進行中的卡併成一張的兩段步驟（指令前協調者做、指令後目標卡的 pane 做），以及讀它的兩個入口。
 # 驗收：openspec/changes/reflect-skill-rules/subs/absorb-cards/specs/absorb-cards/spec.md
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 REF="$OPSX_ROOT/references/absorb-cards.md"
 assert_file "$REF"
 assert_fixed() { grep -qF -- "$1" "$2" || fail "'$1' not in $(basename "$2")"; }
+# 取 ## 標題底下到下一個 ## 之前的段落
+part() { awk -v h="$1" 'index($0,h)==1{on=1;next} on && /^## /{on=0} on' "$REF" > "$2"; [ -s "$2" ] || fail "absorb-cards.md 少「${1}」"; }
 
-# 五個步驟依序寫出（正例）
+# 兩段與五個步驟依序寫出（正例）
 prev=0
-for h in '## 1. 決定併入順序' '## 2. 先套測試再套程式' '## 3. 併 design 與 spec' '## 4. 證明來源分支是目標分支的祖先' '## 5. 檢查一張卡寫、另一張卡讀的狀態'; do
+for h in '## 第一段：跑指令之前，協調者做' '### 1. 決定併入順序' '### 2. 併 design 與 spec，帶 --folded' '### 3. 確認來源分支沒有落下的 commit' '## 第二段：指令跑完之後，目標卡的 pane 做' '### 4. 先套測試、看紅，再套程式' '### 5. 檢查一張卡寫、另一張卡讀的狀態'; do
   n="$(grep -nF -- "$h" "$REF" | head -1 | cut -d: -f1)"
-  [ -n "$n" ] || fail "absorb-cards.md 少「$h」"
-  [ "$n" -gt "$prev" ] || fail "「$h」順序不對"
+  [ -n "$n" ] || fail "absorb-cards.md 少「${h}」"
+  [ "$n" -gt "$prev" ] || fail "「${h}」順序不對"
   prev="$n"
 done
-assert_fixed 'git merge-base --is-ancestor <來源 sha> <目標分支>' "$REF"
 assert_fixed '各卡自己的測試都綠，缺陷仍可能在卡與卡之間' "$REF"
+P1="$FX/p1"; P2="$FX/p2"
+part '## 第一段：跑指令之前，協調者做' "$P1"
+part '## 第二段：指令跑完之後，目標卡的 pane 做' "$P2"
+
+# 第一段：--folded、validate 看退出碼、祖先檢查沒過就不跑指令
+assert_fixed '整理完才帶 `--folded` 跑 `opsx merge-card --in-progress`' "$P1"
+assert_fixed '`openspec validate <目標> --strict` 看退出碼：退出 0 才往下，它成功時也會印一行' "$P1"
+! grep -qF '兩個都沒有輸出才往下' "$P1" || fail "validate 成功也有輸出，不能看有沒有輸出"
+assert_fixed 'git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>' "$P1"
+assert_fixed '指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`' "$P1"
+assert_fixed '跑完指令後，用 `opsx note <目標> --repo <top>` 把第二段交給目標卡的 pane，寫明每張來源卡的分支與 `<來源 sha>`' "$P1"
+
+# 第二段：只套測試的 diff、綠就停、測試拿掉再 merge、merge 後才證明祖先、全部測試
+assert_fixed 'git diff --output=<scratch>/<來源卡>-tests.patch <base> <來源 sha> -- <測試檔…>' "$P2"
+assert_fixed 'git apply --3way <scratch>/<來源卡>-tests.patch' "$P2"
+assert_fixed '不整檔 checkout 來源的測試檔' "$P2"
+assert_fixed '套上去就已經綠的測試，證明不了它守得住目標分支上的行為：停下，先改測試讓它在目標分支上紅，再往下' "$P2"
+assert_fixed 'git restore --staged --worktree -- <測試檔…>' "$P2"
+assert_fixed 'git merge <來源 sha>' "$P2"
+assert_fixed 'git merge-base --is-ancestor <來源 sha> HEAD' "$P2"
+assert_fixed '最後跑每張來源卡 tasks.md 列的所有測試檔，加上目標卡自己的，全部在目標分支上跑綠才算併好。' "$P2"
+# 先套測試在 merge 之前
+order="$(awk '{ if (index($0, "git apply --3way")) a = NR; if (index($0, "git merge <來源 sha>") && !m) m = NR } END { print (a && m && a < m) ? "yes" : "no" }' "$P2")"
+assert_eq "$order" yes "先套測試、再 merge"
+
+# 例子不引 openspec/ 路徑；沒有實例的段寫「沒有實例」
+! grep -qF 'openspec/' "$REF" || fail "absorb-cards.md 的例子不能引 openspec/ 路徑"
+S3="$FX/s3"; awk 'index($0,"### 3. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S3"
+S2="$FX/s2"; awk 'index($0,"### 2. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S2"
+grep -qF '例：沒有實例' "$S2" || fail "第 2 段沒有實例要寫「沒有實例」"
+grep -qF '例：沒有實例' "$S3" || fail "第 3 段沒有實例要寫「沒有實例」"
 
 # 不是新 skill（反例）
 [ ! -e "$OPSX_ROOT/skills/absorb-cards" ] || fail "absorb-cards 不該是 skill"
 
-# 帶 --in-progress 要讀（正例）
+# 帶 --in-progress 要讀（正例），兩個入口照兩段分工
 READ_LINE='Before running `opsx merge-card --in-progress`, Read `../../references/absorb-cards.md` and follow it.'
 assert_fixed "$READ_LINE" "$OPSX_ROOT/skills/apply/SKILL.md"
 assert_fixed "$READ_LINE" "$OPSX_ROOT/skills/lead/SKILL.md"
+assert_fixed 'Do its first part yourself before the command, and once the command has run, hand its second part to the target card'"'"'s pane with `opsx note`; do not do the second part yourself.' "$OPSX_ROOT/skills/lead/SKILL.md"
+assert_fixed 'The coordinator does its first part before the command. Its second part arrives in this pane as an `opsx note` once the fold has landed, and is yours: the command moves only the card files, not the source branch'"'"'s code or tests.' "$OPSX_ROOT/skills/apply/SKILL.md"
+! grep -qF 'the five steps in that file are yours once the fold lands here' "$OPSX_ROOT/skills/apply/SKILL.md" || fail "apply 不能再叫目標 pane 做五步"
 # apply 那段要在「When the main change has subs/」之前
 a="$(grep -nF -- "$READ_LINE" "$OPSX_ROOT/skills/apply/SKILL.md" | head -1 | cut -d: -f1)"
 b="$(grep -nF '## When the main change has subs/' "$OPSX_ROOT/skills/apply/SKILL.md" | head -1 | cut -d: -f1)"
