@@ -66,7 +66,7 @@ opsx_answer() {
   local result
   result="$(OPSX_A_RECORD="$run_given$run_unrec" OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
-import os, re, sys, tomllib
+import fcntl, os, re, sys, time, tomllib
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, cardtasks, gatetype, grantactions, jsonfile, mcpgrant, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
@@ -81,7 +81,13 @@ if not text:
     fail("answer: 答案壓成一行後是空的")
 
 gates_path = os.path.join(d, "gates.md")
+# 長駐協調者與一次性可能同時答同一題：從讀 status 到寫完都鎖著，第二個讀到的已是 answered（oneshot-load-limits D7）。
+# 鎖旁邊的檔，不鎖 gates.md：write_atomic 換 inode。行程結束才放
+gates_lock = safefile.open_lock(gates_path + ".lock")
+fcntl.flock(gates_lock, fcntl.LOCK_EX)
 src = open(gates_path, encoding="utf-8").read()
+# 只給測試用：讀完停幾秒，讓另一個作答一定在這次寫入前來（tests/answer.test.sh 雙答）
+time.sleep(float(e.get("OPSX_TEST_ANSWER_READ_DELAY") or 0))
 parts = re.split(r"(?m)^(?=## )", src)
 def field_of(section, name):
     m = re.search(r"(?m)^%s:\s*(.*)$" % name, section); return m.group(1).strip() if m else ""
@@ -238,19 +244,21 @@ else:
     print("-")
 print(title_of(sec))
 print(field("opened_at"))
+print(field("建議"))
 print(out)
 PY
 )" || exit 2
-  local needs_run title opened_at unrecorded=""
+  local needs_run title opened_at suggestion unrecorded=""
   needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"
   opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
+  suggestion="${result%%$'\n'*}"; result="${result#*$'\n'}"
   if [ "${needs_run%% *}" = needs-run ] && [ -n "$run_unrec" ]; then
     # 協調者那邊存輸出失敗（design D7）：不解析答案文字，原因照實說，不叫 agent 貼回它手上沒有的輸出
     unrecorded="協調者存不了代跑的輸出，沒寫成測試紀錄：$run_unrec"
     printf 'answer: %s\n' "$unrecorded" >&2
   elif [ "${needs_run%% *}" = needs-run ]; then
-    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$run_out" "$run_cmd" "$run_failed" "$run_dir")"
+    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$suggestion" "$run_out" "$run_cmd" "$run_failed" "$run_dir")"
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -296,25 +304,26 @@ PY
 # 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫，gate 在講測試時說一聲（design D37）。
 # 帶了輸出檔與指令（協調者代跑）時改用它們：一行答案裡沒有每檔行，照指令解析才有範圍檢查。
 # 沒寫成時印一行原因，給 stderr 與送給 agent 的話用；這一步失敗不擋答案，一律回 0。
-answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空> [<輸出檔> <指令> <1 表示指令失敗> <跑測試的目錄>]
+answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空> <gate 的建議> [<輸出檔> <指令> <1 表示指令失敗> <跑測試的目錄>]
   local wt rc=0 err
   if ! wt="$(st_card_worktree "$1" "$2")"; then
     printf '找不到 %s 的 worktree，貼回的輸出沒寫成測試紀錄' "$2"
     return 0
   fi
   # 子殼的代跑題在主卡 worktree 跑，子殼的紀錄卻認子殼自己的 worktree：兩邊內容不同，不寫
-  if [ -n "${10:-}" ] && [ "$(cd "${10}" && pwd -P)" != "$(cd "$wt" && pwd -P)" ]; then
-    printf '測試跑在 %s，不是卡的 worktree %s，代跑的輸出沒寫成測試紀錄；要算數就在 %s 自己跑一次' "${10}" "$wt" "$wt"
+  if [ -n "${11:-}" ] && [ "$(cd "${11}" && pwd -P)" != "$(cd "$wt" && pwd -P)" ]; then
+    printf '測試跑在 %s，不是卡的 worktree %s，代跑的輸出沒寫成測試紀錄；要算數就在 %s 自己跑一次' "${11}" "$wt" "$wt"
     return 0
   fi
-  if [ -n "${7:-}" ]; then
-    err="$(bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$8" ${9:+--failed} --gate "$4" --opened-at "$5" < "$7" 2>&1 >/dev/null)" || rc=$?
+  if [ -n "${8:-}" ]; then
+    err="$(bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$9" ${10:+--failed} --gate "$4" --opened-at "$5" < "$8" 2>&1 >/dev/null)" || rc=$?
     [ "$rc" = 0 ] || printf '代跑的輸出沒寫成測試紀錄：%s' "$err"
     return 0
   fi
-  err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
+  # 建議原文交給 add，由它取出測試指令判斷格式與 ::（design D5）
+  err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$7" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
-    0) ;;
+    0) case "$err" in *不算任何檔*) printf '%s' "$err" ;; esac ;;
     3)
       case "$err" in
         *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;

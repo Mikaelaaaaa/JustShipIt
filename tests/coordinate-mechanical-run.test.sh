@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # coordinate 自己跑白名單形狀的 run 待辦：argv 比對、在卡的 worktree 背景跑、跑完照實 opsx answer；不在白名單的照舊交協調者 session。
-# 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md
+# 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md、
+# openspec/changes/oneshot-load-limits/specs/coordinate-mechanical-run/spec.md（全機器一個代跑槽、skip 加註）
 REAL_GIT="$(command -v git)"
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
@@ -26,13 +27,17 @@ opened() {
 verdict_of() { bash "$OPSX_ROOT/bin/opsx" test-record verdict a --repo "$WT" a.test.ts | cut -f2; }
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
-# fake pnpm：記 cwd 與參數；先印 $FX/pnpm-pre；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束
+# fake pnpm：記 cwd 與參數；先印 $FX/pnpm-pre；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束。
+# 同時有兩支在跑時記一行到 $FX/pnpm.overlap（mkdir 是原子的）
 mkdir -p "$FX/pnpmbin"
 cat > "$FX/pnpmbin/pnpm" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s\n' "\$(pwd -P)" "\$*" >> "$FX/pnpm.calls"
+mkdir "$FX/pnpm.running" 2>/dev/null || echo overlap >> "$FX/pnpm.overlap"
 [ ! -f "$FX/pnpm-pre" ] || cat "$FX/pnpm-pre"
 n=0; while [ -f "$FX/pnpm-hold" ] && [ \$n -lt 300 ]; do sleep 0.1; n=\$((n + 1)); done
+sleep 0.2
+rmdir "$FX/pnpm.running" 2>/dev/null
 echo ended >> "$FX/pnpm.ended"
 [ ! -f "$FX/pnpm-out" ] || cat "$FX/pnpm-out"
 exit "\$(cat "$FX/pnpm-rc")"
@@ -165,6 +170,88 @@ rm -f "$FX/pnpm-hold"
 wait_for "$A/gates.md" '^status: answered' || fail "放行後要作答：$(cat "$LOG")"
 assert_eq "$(calls)" 1 "放行後 fake pnpm 仍只被叫過一次"
 
+# many_gates <張數>：卡 a 到 f 的前 <張數> 張各一題可代跑的 g1，各有自己的 worktree
+many_gates() {
+  local s json="" disp="" i=0
+  wait_unlocked
+  rm -rf "$FX/pnpm.calls" "$FX/pnpm-hold" "$FX/pnpm.overlap" "$FX/pnpm.running"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
+  for s in a b c d e f; do
+    i=$((i + 1)); [ "$i" -le "$1" ] || break
+    mkcard "$s"; mkdir -p "$FX/wt-$s"
+    printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run %s.test.ts\n' "$s" > "$R/openspec/changes/$s/gates.md"
+    json="$json${json:+,}{\"slug\":\"$s\",\"section\":\"等待中\",\"dispatch\":$D,\"agent_status\":\"idle\"}"
+    disp="$disp${disp:+,}\"demo/$s\":{\"mode\":\"autopilot\",\"agent\":\"claude\",\"pane\":\"w1:p$i\",\"drive_pid\":null,\"worktree\":\"$(cd "$FX/wt-$s" && pwd -P)\"}"
+  done
+  cards "[$json]"; printf '{%s}' "$disp" > "$DISP"
+}
+answered_n() { cat "$R"/openspec/changes/[a-f]/gates.md 2>/dev/null | grep -c '^status: answered'; }
+drop_cards() { rm -rf "$R/openspec/changes/b" "$R/openspec/changes/c" "$R/openspec/changes/d" "$R/openspec/changes/e" "$R/openspec/changes/f"; }
+
+# ========== 全機器同時一個代跑子程序，同一輪的題排在它後面（Scenario Outline，正例＋反例）==========
+# 可代跑|起了|排在後面|留到下一輪
+while IFS='|' read -r n want queued left; do
+  many_gates "$n"; : > "$FX/pnpm-hold"
+  round || fail "[$n 題] rc：$(cat "$FX/out")"
+  assert_eq "$(grep -c 'ok   代跑 ' "$LOG")" "$want" "[$n 題] 這輪起的代跑子程序數：$(cat "$LOG")"
+  assert_eq "$(grep -c 'ok   代跑排隊 ' "$LOG")" "$queued" "[$n 題] 排在同一支後面的題數：$(cat "$LOG")"
+  assert_eq "$(grep -c '還有代跑在跑' "$LOG")" "$left" "[$n 題] 留到下一輪的題數：$(cat "$LOG")"
+  [ "$want" = 0 ] || wait_for "$FX/pnpm.calls" . || fail "[$n 題] fake pnpm 沒被叫：$(cat "$LOG")"
+  sleep 0.5
+  assert_eq "$(calls)" "$want" "[$n 題] fake pnpm 同時只跑一支"
+  rm -f "$FX/pnpm-hold"
+  n_ans=0
+  until [ "$(answered_n)" -ge "$n" ] || [ "$n_ans" -ge 200 ]; do sleep 0.1; n_ans=$((n_ans + 1)); done
+  # 0 題時卡 a 的 gates.md 是上一段留下的，不算
+  [ "$n" = 0 ] || assert_eq "$(answered_n)" "$n" "[$n 題] 不再跑一輪也全部作答：$(cat "$LOG")"
+  [ ! -f "$FX/pnpm.overlap" ] || fail "[$n 題] 不能有兩支同時跑"
+  wait_unlocked
+  drop_cards
+done <<'ROWS'
+1|1|0|0
+3|1|2|0
+0|0|0|0
+2|1|1|0
+ROWS
+
+# ========== 6 題同一輪連跑完，不跨輪（使用者裁示 D2，正例）==========
+many_gates 6
+round || fail "[6 題] rc：$(cat "$FX/out")"
+n=0; until [ "$(answered_n)" -ge 6 ] || [ "$n" -ge 300 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "$(answered_n)" 6 "[6 題] 一輪內 6 題都作答：$(cat "$LOG")"
+assert_eq "$(calls)" 6 "[6 題] fake pnpm 叫 6 次"
+[ ! -f "$FX/pnpm.overlap" ] || fail "[6 題] 一次只跑一支"
+wait_unlocked
+drop_cards
+
+# ========== 跨 repo 也只有一個代跑槽（R3.2，反例）：上一輪起的代跑還在跑，另一個 repo 的題不起；每個 repo 一個槽時這裡會起第二支 ==========
+many_gates 1
+: > "$FX/pnpm-hold"
+round || fail "[跨 repo] 第一輪 rc：$(cat "$FX/out")"
+wait_for "$FX/pnpm.calls" . || fail "[跨 repo] fake pnpm 沒被叫：$(cat "$LOG")"
+R2="$(mk_repo other)"; X="$R2/openspec/changes/x"; mkdir -p "$X" "$FX/wt-x"; printf -- '- [ ] 1.1 x\n' > "$X/tasks.md"
+printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: pnpm vitest run x.test.ts\n' > "$X/gates.md"
+"$(cat "$OPSX_STATE_DIR/python")" -I - "$OPSX_TEST_COLLECT_JSON" "$DISP" "$R2" "$(cd "$FX/wt-x" && pwd -P)" <<'PY'
+import json, sys
+path, disp, other, wt = sys.argv[1:5]
+data = json.load(open(path))
+data["repo_paths"]["other"] = other
+data["cards"].append(dict(data["cards"][0], repo="other", slug="x", path=other + "/openspec/changes/x"))
+json.dump(data, open(path, "w"), ensure_ascii=False)
+d = json.load(open(disp))
+d["other/x"] = dict(d["demo/a"], pane="w2:p1", worktree=wt)
+json.dump(d, open(disp, "w"))
+PY
+round || fail "[跨 repo] 第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'ok   代跑' "$LOG")" 0 "[跨 repo] 上一輪的代跑還在跑，另一個 repo 的題不起也不排：$(cat "$LOG")"
+assert_eq "$(grep -c '還有代跑在跑' "$LOG")" 2 "[跨 repo] 兩個 repo 的題都等槽放掉：$(cat "$LOG")"
+sleep 0.5
+assert_eq "$(calls)" 1 "[跨 repo] fake pnpm 同時只跑一支"
+rm -f "$FX/pnpm-hold"
+wait_for "$A/gates.md" '^status: answered' || fail "[跨 repo] 放行後要作答：$(cat "$LOG")"
+wait_unlocked
+rm -rf "$R2"
+printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
+
 # ========== 綠與紅都照實作答（Scenario Outline，正例）==========
 # exit|輸出（/ 分行）|答案片段
 while IFS='|' read -r rc out want; do
@@ -280,6 +367,29 @@ case "$call" in *--output-file*|*--cmd*|*--failed*|*--run-dir*) fail "型別檢�
 assert_eq "$(records)" "$n" "型別檢查不寫紀錄"
 unset OPSX_TEST_REAL_GIT OPSX_TEST_REAL_GIT_UNDER
 
+# ========== 有 skip 的答案加註不算通過（Scenario Outline，正例＋反例）==========
+# exit@輸出（/ 分行）@加註（含 <skip 數> 或不含）：輸出裡有 |，欄位用 @ 分
+while IFS='@' read -r rc out want; do
+  run_gate "pnpm vitest run a.test.ts"
+  printf '%s' "$rc" > "$FX/pnpm-rc"
+  printf '%s\n' "${out// \/ /$'\n'}" > "$FX/pnpm-out"
+  round || fail "[$out] rc：$(cat "$FX/out")"
+  wait_for "$A/gates.md" '^status: answered' || fail "[$out] 要作答：$(cat "$LOG")"
+  if [ "$want" = 不含 ]; then
+    case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 不能加註：$(answer_of)" ;; esac
+  else
+    case "$(answer_of)" in *"；有 ${want#含 } 個案例 skip，代跑沒驗到它們，這次不算通過") ;; *) fail "[$out] 答案最後要加註 ${want#含 } 個 skip、不算通過：$(answer_of)" ;; esac
+    case "$(answer_of)" in *env*) fail "[$out] 加註不寫沒驗證過的原因：$(answer_of)" ;; esac
+  fi
+done <<'ROWS'
+0@Test Files  1 skipped (1) / Tests  4 skipped (4)@含 4
+0@Test Files  1 passed (1) / Tests  3 passed (3)@不含
+0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@含 1
+1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@含 2
+1@Test Files  1 failed (1) / Tests  1 failed (1)@不含
+0@Found 0 errors@不含
+ROWS
+
 # ========== 跑的期間被答掉不覆寫（反例）==========
 run_gate "pnpm vitest run a.test.ts"
 : > "$FX/pnpm-hold"
@@ -352,6 +462,32 @@ round || fail "換指令 rc：$(cat "$FX/out")"
 grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "換了指令要照常代跑：$(cat "$LOG")"
 wait_for "$LOG" '代跑完答不進去' || fail "換指令後的子程序要跑完：$(cat "$LOG")"
 export OPSX_TEST_REAL="answer vitest-queue"; unset OPSX_TEST_FAIL_answer
+rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
+
+# ========== opsx answer 卡住：逾時後放掉代跑槽，下一輪重跑（R3.1、D11，反例）==========
+# 全機器一個槽，卡住的 opsx answer 不能擋住整台機器的代跑；逾時是 gates.md 鎖被占著的暫時狀況，不寫失敗記號、不通知
+mkdir -p "$FX/hangbin"
+cat > "$FX/hangbin/opsx" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = answer ] && sleep 60
+exec "$(command -v opsx)" "\$@"
+EOF
+chmod +x "$FX/hangbin/opsx"
+saved_path="$PATH"; export PATH="$FX/hangbin:$PATH" OPSX_MECHRUN_ANSWER_TIMEOUT=2
+run_gate "pnpm vitest run a.test.ts"
+round || fail "answer 卡住 rc：$(cat "$FX/out")"
+wait_for "$LOG" 'g1 作答逾時' || fail "opsx answer 卡住要逾時、記 log：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+wait_unlocked
+"$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, sys
+fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$OPSX_STATE_DIR/mechrun/slot.lock" || fail "逾時後代跑槽要放掉"
+assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.failed' | grep -c .)" 0 "作答逾時不寫失敗記號"
+assert_eq "$(count '^notification show .*g1')" 0 "作答逾時不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -q '^status: open' "$A/gates.md" || fail "作答逾時 gate 還是 open：$(cat "$A/gates.md")"
+# 下一輪 opsx answer 正常了：照常代跑並作答
+export PATH="$saved_path"; unset OPSX_MECHRUN_ANSWER_TIMEOUT
+round || fail "逾時後下一輪 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "逾時後下一輪要重跑：$(cat "$LOG")"
+wait_for "$A/gates.md" '^status: answered' || fail "重跑後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
 # ========== 頻道死掉一輪內答完（正例）／改回桌面通知要紅（反例）==========
