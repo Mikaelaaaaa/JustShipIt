@@ -89,6 +89,19 @@ assert_eq "$(grep -c '唯讀目標也要收到的裁示' "$CH/$WT/decisions.tsv"
 [ ! -f "$CH/$WS/inbox.md" ] || fail "重跑後來源要歸檔"
 rm -rf "$CH/$WT"
 
+# 裁示寫進去之後、寫 inbox.md 時失敗（目標目錄不能建暫存檔）：訊息說已補幾列裁示、重跑會跳過；重跑後裁示只有一列（D34）
+LS="$(opsx new --name late-src --repo "$A" -- 後段失敗的來源)"; LT="$(opsx new --name late-dst --repo "$A" -- 後段失敗的目標)"
+printf '2026-11-09T12:00:00+08:00\t你\t已決定\t後段失敗也要看得到的裁示\tg6\n' >> "$CH/$LS/decisions.tsv"
+touch "$CH/$LT/decisions.tsv"
+chmod 555 "$CH/$LT"
+err="$(opsx merge-card "$LS" --into "$LT" --repo "$A" 2>&1)" && fail "目標目錄寫不進去要退出非零"
+chmod 755 "$CH/$LT"
+case "$err" in *"已補 1 列"*"重跑"*) ;; *) fail "後段失敗要說已補 1 列裁示、重跑會跳過：$err" ;; esac
+[ -f "$CH/$LS/inbox.md" ] || fail "後段失敗時來源不能已歸檔：$err"
+assert_rc 0 opsx merge-card "$LS" --into "$LT" --repo "$A"
+assert_eq "$(grep -c '後段失敗也要看得到的裁示' "$CH/$LT/decisions.tsv")" 1 "重跑後裁示只有一列"
+rm -rf "$CH/$LT"
+
 # --- 目標證據段是空的（opsx new 剛建）：證據行接在標題後的空行之後 ---
 export OPSX_TEST_NOW="2026-11-10 09:05"; E="$(opsx new --name empty-target --repo "$A" -- 空證據的目標)"
 export OPSX_TEST_NOW="2026-11-10 09:06"; F="$(opsx new --name into-empty --repo "$A" -- 併進空證據)"

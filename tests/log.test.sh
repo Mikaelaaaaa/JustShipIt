@@ -116,6 +116,7 @@ while IFS='|' read -r who want got; do
   if [ "$got" = - ]; then
     cmp -s "$M" "$FX/who-before.tsv" || fail "who「${who}」不該寫進 decisions.tsv"
     assert_grep '使用者' "$FX/err"
+    grep -q coordinator "$FX/err" && fail "who「${who}」的拒收訊息不該列 coordinator（D33）"
   else
     assert_eq "$(tail -1 "$M" | cut -f2)" "$got" "who「${who}」寫進去的 who"
   fi

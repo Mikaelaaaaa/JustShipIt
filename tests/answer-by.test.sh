@@ -25,7 +25,10 @@ assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2)" claude "帶 --by claude 記�
 
 # pane 裡用 --by 冒充使用者或系統：拒絕
 gate
-OPSX_CARD=x opsx answer x --gate g --by 你 照建議 2> /dev/null && fail "--by 你 要拒絕"
+OPSX_CARD=x opsx answer x --gate g --by 你 照建議 2> "$FX/by-err" && fail "--by 你 要拒絕"
+# 拒收訊息不教 agent 改寫成 coordinator（D33）
+assert_grep 'claude' "$FX/by-err"
+grep -q coordinator "$FX/by-err" && fail "拒收訊息不該列 coordinator"
 OPSX_CARD=x opsx answer x --gate g --by 系統 照建議 2> /dev/null && fail "--by 系統 要拒絕"
 assert_grep '^status: open$' "$C/gates.md"
 

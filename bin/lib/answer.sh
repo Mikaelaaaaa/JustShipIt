@@ -31,7 +31,7 @@ opsx_answer() {
   done
   [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] <text…>"
   case "$grant" in ""|this|card|repo) ;; *) die "answer: --grant 要是 this|card|repo，收到 $grant" ;; esac
-  case "$(printf '%s' "$by" | tr -d '[:space:]')" in 你|系統) die "answer: --by 不能是「${by}」，用答題者自己的名字（claude、codex、coordinator）" ;; esac
+  case "$(printf '%s' "$by" | tr -d '[:space:]')" in 你|系統) die "answer: --by 不能是「${by}」，用答題者自己的名字（例如 claude、codex）" ;; esac
   # 不帶 --by 的答案記成「你」，協調者會當成使用者裁示。dispatch 起的 claude 與 codex 都帶 OPSX_CARD，subagent 繼承它
   if [ -z "$by" ] && [ -n "${OPSX_CARD:-}" ]; then
     die "answer: 在派出去的卡的 pane 裡答 gate 要帶 --by <你的名字>；不帶 --by 的答案會記成使用者的裁示"
