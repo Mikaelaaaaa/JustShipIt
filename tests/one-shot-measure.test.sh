@@ -97,4 +97,16 @@ measure
 [ "$rc" -ne 0 ] || fail "0 token 要非 0 結束：$(cat "$FX/out")"
 assert_eq "$(grep -c 'cache 讀取 0	失敗（' "$FX/out")" 3 "三種情境都算失敗：$(cat "$FX/out")"
 
+# ========== 超過題數上限的題印「沒放進這次」，不印成沒答（D10，反例）==========
+# 6 題的情境：3-judge 加上 kb-import 的 q2–q4；一次性只拿前 4 題
+fresh; usage "$C/out" 10 90 900 3000
+mkdir -p "$FX/six"; cp -R "$OPSX_ROOT/tests/fixtures/one-shot/3-judge" "$FX/six/6-judge"
+for q in q2 q3 q4; do
+  printf '\n## %s\ntype: decision\nstatus: open\nopened_at: 2026-12-10T11:00:00+08:00\n問題: 第 %s 題？\n選項: 甲 (Recommended) | 乙\n建議: 甲\n' "$q" "$q" >> "$FX/six/6-judge/openspec/changes/kb-import/gates.md"
+done
+python3 -I "$OPSX_ROOT/bin/lib/oneshot.py" measure "$FX/six" > "$FX/out" 2> "$FX/err"
+assert_eq "$(grep -c '^todo：' "$C/stdin.1")" 4 "prompt 只放 4 題：$(cat "$C/stdin.1")"
+assert_eq "$(grep -c '^6-judge/.*：沒放進這次$' "$FX/err")" 2 "第 5、6 題印沒放進這次：$(cat "$FX/err")"
+assert_eq "$(grep -c '^6-judge/.*：沒答$' "$FX/err")" 4 "放進去的 4 題沒答就印沒答：$(cat "$FX/err")"
+
 echo "one-shot-measure ok"
