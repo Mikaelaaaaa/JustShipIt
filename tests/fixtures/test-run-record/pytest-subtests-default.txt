@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.15, pytest-9.0.3, pluggy-1.6.0
+rootdir: /Users/dev/code/demo
+collected 3 items
+
+test_sub.py uF..                                                         [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_sub (i=1) ________________________________
+
+subtests = <_pytest.subtests.Subtests object at 0x108cfc3d0>
+
+    def test_sub(subtests):
+        for i in range(2):
+            with subtests.test(i=i):
+>               assert i == 0
+E               assert 1 == 0
+
+test_sub.py:7: AssertionError
+___________________________________ test_sub ___________________________________
+contains 1 failed subtest
+=========================== short test summary info ============================
+SUBFAILED(i=1) test_sub.py::test_sub - assert 1 == 0
+FAILED test_sub.py::test_sub - contains 1 failed subtest
+========================= 2 failed, 2 passed in 0.03s ==========================
