@@ -140,15 +140,21 @@ assert_eq "$out" main "沒有 forge CLI、沒有週分支時印 main"
 assert_grep "main" "$FX/err"
 assert_grep "找不到 glab" "$FX/err"
 
-# --- fetch 失敗只警告，照本機的 ref 找 ---
+# --- 找週分支的 fetch 失敗：非零退出，不照本機可能是舊的 ref 挑（D14）---
 set_weekly 2612W5
 g fetch -q origin
 rm -f "$C/report.md"
 g remote set-url origin "$FX/no-such-origin.git"
 out="$(run)"; rc=$?
-assert_eq "$rc" 0 "fetch 失敗不讓查詢失敗：$(cat "$FX/err")"
-assert_eq "$out" 2612W5 "fetch 失敗時用本機的 origin/2612W5"
+[ "$rc" -ne 0 ] || fail "fetch 失敗要非零退出，印了 [$out]"
+assert_eq "$out" "" "fetch 失敗時 stdout 是空的"
 assert_grep "fetch" "$FX/err"
+# MR 開著時不找週分支，不受 fetch 失敗影響
+report_with "$GL_URL"
+printf '{"state":"opened","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+out="$(run)"; rc=$?
+assert_eq "$rc $out" "0 2612W4" "MR 開著時 fetch 失敗也照舊印 MR 的目標"
+rm -f "$C/report.md"
 g remote set-url origin "$ORIGIN"
 
 # --- 有 gitlab remote 時用 gitlab 的週分支 ---

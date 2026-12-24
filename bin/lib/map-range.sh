@@ -27,7 +27,7 @@ opsx_map-range() {
   [ -n "$top" ] || die "map-range: 不在 git repo 裡，或給 --repo"
   remote="$(primary_remote .)"
   branches="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" open-dep-branches "$top" "$slug")" || exit 1
-  target="$(target_branch "$top" "$slug" "$remote")"
+  target="$(target_branch "$top" "$slug" "$remote")" || exit 1
   # 每次都 fetch：本機的 ref 不在或停在舊位置時，目標分支上別人新合的 commit 會被算成這張卡的
   git fetch -q "$remote" "+refs/heads/$target:refs/remotes/$remote/$target" </dev/null || die "map-range: fetch $remote/$target 失敗（目標分支在 remote 上找不到，或連不上）"
   if [ -z "$branches" ]; then

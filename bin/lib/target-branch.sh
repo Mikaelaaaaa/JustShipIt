@@ -2,12 +2,13 @@
 # opsx target-branch <slug> [--repo <top>]：唯讀，印一行卡的目標分支（這張卡要合進的分支，不帶 remote）。
 # 依序取：report.md ## MR 的 MR 查得到時用它的目標分支（glab target_branch／gh baseRefName）；
 # 否則主要 remote 上名稱完整符合 YYMMW[1-5] 的週分支取名稱排序最後一條（YYMM 開頭，字串排序就是時間排序，跨年也一樣）；
-# 兩者都沒有印 main。目前分支是 hotfix/ 開頭、又沒有開著的 MR 時直接印 main，不找週分支。forge 查不到（CLI 不在、非零退出、逾時、回的不是分支名）只在 stderr 說改用哪一層，不讓查詢失敗。
+# 兩者都沒有印 main。目前分支是 hotfix/ 開頭、又沒有開著的 MR 時直接印 main，不找週分支。forge 查不到（CLI 不在、非零退出、逾時、回的不是分支名）只在 stderr 說改用哪一層，不讓查詢失敗；
+# 要找週分支時 fetch remote 失敗就非零退出，不照本機可能是舊的 ref 挑。
 # --repo 只決定卡的 report.md 在哪（dispatch worktree 沒有 openspec/）；git 跟 map-range 一樣在目前目錄跑。
 # 「目標分支」只在這裡決定：map-range 的範圍、apply 合依賴前的同步、mr-update 開新 MR 的目標都用它，才不會一個比 main、一個比週分支。
 source "$(dirname "${BASH_SOURCE[0]}")/mr.sh"   # mr_url_parts、mr_forge
 
-target_branch() { # <top> <slug> <remote> [strict]：strict 傳給 weekly_branch
+target_branch() { # <top> <slug> <remote>：找週分支的 fetch 失敗時回 1
   local url raw rc=0 b="" why="" layer
   # 沒設上限時 forge 掛住，map-range 和 apply 會一起卡住
   local OPSX_MR_TIMEOUT="${OPSX_MR_TIMEOUT:-30}"
@@ -48,7 +49,7 @@ if isinstance(v, str) and v and not any(c.isspace() for c in v):
   case "$(git_branch)" in
     hotfix/*) b=main; layer="main（hotfix 分支）" ;;
     *)
-      b="$(weekly_branch "$3" "${4:-}")" || return 1
+      b="$(weekly_branch "$3")" || return 1
       if [ "$b" = main ]; then layer="main（$3 上沒有週分支）"; else layer="$3 上最新的週分支 $b"; fi ;;
   esac
   [ -z "$why" ] || warn "target-branch: 讀不到 $url 的目標分支（${why}），改用${layer}"
@@ -56,14 +57,13 @@ if isinstance(v, str) and v and not any(c.isspace() for c in v):
 }
 
 # 不看 MR 的那兩層：remote 上最新的週分支，沒有就 main。
-# 第二個參數是 strict 時 fetch 失敗就回 1、不印：mr-update 開新 MR 不能照可能是舊的本機 ref 選目標
-weekly_branch() { # <remote> [strict]
+# fetch 失敗就回 1、不印：本機的 ref 可能停在上週，照它挑會把別人合的改動算成這張卡的
+weekly_branch() { # <remote>
   local ref b=""
-  # 寫明 refspec：remote 的 fetch 設定只含 main 時也抓得到週分支；--prune 清掉 remote 上已刪的週分支。
-  # 不是 strict 時，fetch 失敗照本機的 ref 選：可能是舊的，但仍比直接退回 main 準
+  # 寫明 refspec：remote 的 fetch 設定只含 main 時也抓得到週分支；--prune 清掉 remote 上已刪的週分支
   if ! git fetch -q --prune "$1" "+refs/heads/*:refs/remotes/$1/*" </dev/null 2>/dev/null; then
-    [ "${2:-}" != strict ] || return 1
-    warn "target-branch: fetch $1 失敗，照本機的 $1/* 找週分支"
+    warn "target-branch: fetch $1 失敗，找不到 $1 上的週分支；連得上 $1 後再跑"
+    return 1
   fi
   while IFS= read -r ref; do
     [[ $ref =~ ^[0-9]{4}W[1-5]$ ]] || continue
