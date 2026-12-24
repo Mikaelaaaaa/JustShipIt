@@ -45,10 +45,12 @@ if len(lines) != 6 or not all(l.startswith(w) for l, w in zip(lines, want)) or "
     sys.exit("prompt：%r" % lines)
 PY
 for k in 'Without `spec:`, leave that line out and the prompt is five lines.' 'no proposal, report, tasks, explore, grill, conversation, PR title or description' \
-  'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/main...HEAD`' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
+  'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/<target branch>...HEAD`' 'opsx target-branch <slug>' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
   'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>'; do
   assert_fixed "$k" "$FX/build"
 done
+# map-range-weekly-branch：範圍的基準是卡的目標分支（opsx target-branch），不寫死 main
+assert_not_fixed '<remote>/main...HEAD' "$FX/build"
 
 # --- 產表失敗停在 gate（Examples 每列）、答完怎麼接 ---
 row() { grep -F -- "$1" "$FX/failed" > "$FX/row"; [ -s "$FX/row" ] || fail "失敗段缺：$1"; shift; for k in "$@"; do assert_fixed "$k" "$FX/row"; done; }

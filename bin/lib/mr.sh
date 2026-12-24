@@ -31,6 +31,18 @@ mr_forge() {
   ' "$OPSX_MR_TIMEOUT" "$@"
 }
 
+# report.md 的 MR 網址拆成 forge 的 -R 參數，放進呼叫端可讀的 MR_FORGE（github | gitlab）、MR_PROJ、MR_IID。
+# mr_json 與 target-branch 共用，URL 只在這裡解析
+mr_url_parts() { # <url>
+  local host
+  MR_IID="$(printf '%s' "$1" | grep -oE '[0-9]+$')"
+  host="$(printf '%s' "$1" | sed -E 's#^https?://([^/]+)/.*#\1#')"
+  case "$1" in
+    *github.com/*) MR_FORGE=github; MR_PROJ="$(printf '%s' "$1" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#')" ;;
+    *) MR_FORGE=gitlab; MR_PROJ="$host/$(printf '%s' "$1" | sed -E 's#^https?://[^/]+/(.*)/-/merge_requests/.*#\1#')" ;;
+  esac
+}
+
 mr_cache() { # <url>
   printf '%s/cache/mr-%s.json\n' "$OPSX_STATE_DIR" "$(printf '%s' "$1" | shasum | cut -c1-12)"
 }
@@ -88,7 +100,7 @@ opsx_mr() {
 }
 
 mr_json() { # <card dir>
-  local d="$1" url ttl cache raw rc=0 forge iid proj host path out tmp
+  local d="$1" url ttl cache raw rc=0 forge iid proj out tmp
   url="$(st_mr_url "$d")"
   if [ -z "$url" ]; then
     printf '{"url": null, "state": "none", "head_sha": null, "conditions": null, "blocked_on": null, "pipeline_status": null, "stuck": null, "error": null, "created_at": null, "merged_at": null}\n'; return
@@ -99,13 +111,10 @@ mr_json() { # <card dir>
     if [ "$(mr_age "$cache")" -lt "$ttl" ]; then cat "$cache"; return; fi
     if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$cache" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
   fi
-  iid="$(printf '%s' "$url" | grep -oE '[0-9]+$')"
-  host="$(printf '%s' "$url" | sed -E 's#^https?://([^/]+)/.*#\1#')"
-  case "$url" in
-    *github.com/*) forge=github; proj="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#')"
-      raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>/dev/null)" || rc=$? ;;
-    *) forge=gitlab; path="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/(.*)/-/merge_requests/.*#\1#')"; proj="$host/$path"
-      raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>/dev/null)" || rc=$? ;;
+  mr_url_parts "$url"; forge="$MR_FORGE"; proj="$MR_PROJ"; iid="$MR_IID"
+  case "$forge" in
+    github) raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>/dev/null)" || rc=$? ;;
+    *) raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>/dev/null)" || rc=$? ;;
   esac
   out="$(OPSX_MR_RAW="$raw" OPSX_MR_RC="$rc" "$OPSX_PY" -I - "$url" "$forge" "$proj" "$iid" <<'PY'
 import json, os, sys
