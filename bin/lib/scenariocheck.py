@@ -3,7 +3,7 @@
 用法：
     $OPSX_PY -I scenariocheck.py <repo 根> <slug>
         一行印一個少掉的 scenario，有就退出 1；沒有少什麼都不印，退出 0；規格讀不了 stderr 印原因，退出 2。
-        子殼 spec 沒抄進主殼 specs/ 的需求與 scenario 也一項一行。
+        子殼 spec 沒抄進主殼 specs/ 的需求與 scenario 也一項一行；gates.md 已對同一份清單答了刻意不收就不印。
     $OPSX_PY -I scenariocheck.py --unsynced <repo 根> <slug>
         只印子殼沒抄進主殼的（opsx check 用），gates.md 已對同一份清單答了刻意不收就不印；退出碼同上。
     $OPSX_PY -I scenariocheck.py --subs-gate <repo 根> <slug>
@@ -259,9 +259,9 @@ def unsynced_open(top: str, slug: str) -> list:
 
 
 def missing(top: str, slug: str) -> list:
-    """子指令印的全部：少掉的 scenario、找不到的需求、子殼沒抄進主殼的。"""
+    """子指令印的全部：少掉的 scenario、找不到的需求、子殼沒抄進主殼的（答過刻意不收的那份不算）。"""
     dropped, unmatched = check(top, slug)
-    return dropped + unmatched + unsynced(top, slug)
+    return dropped + unmatched + unsynced_open(top, slug)
 
 
 def gate_id(top: str, slug: str) -> list:

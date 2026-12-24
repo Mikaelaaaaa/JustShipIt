@@ -200,6 +200,14 @@ assert_eq "$(cat "$OUT")" 'subs/s/specs/cap: "新" 沒抄進主殼 specs/cap' "F
 # --- --subs-gate 印這份沒抄清單的 gate id，跟協調者開的題同一個（R5.1）；沒有漏抄不印 ---
 want="scenario-subs-$(printf '%s' 'subs/s/specs/cap: "新" 沒抄進主殼 specs/cap' | shasum -a 1 | cut -c1-8)"
 assert_eq "$(opsx scenario-check c --subs-gate 2>&1)" "$want" "--subs-gate 印清單的 gate id"
+# 預設模式也認得答過刻意不收的同一份清單，重跑不重問（R7.1）；答別的選項照印
+printf '## %s\ntype: decision\nanswer: 刻意不收進主規格：照樣歸檔\n' "$want" > "$C/gates.md"
+check; assert_eq "$?" 0 "答過刻意不收要退出 0：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" "" "答過刻意不收的清單不印"
+printf '## %s\ntype: decision\nanswer: 已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對\n' "$want" > "$C/gates.md"
+check; assert_eq "$?" 1 "答補齊還沒補要退出 1"
+assert_eq "$(cat "$OUT")" 'subs/s/specs/cap: "新" 沒抄進主殼 specs/cap' "答補齊還沒補照印"
+rm -f "$C/gates.md"
 sub '## RENAMED Requirements\n\n- FROM: `### Requirement: 別的`\n- TO: `### Requirement: 新`\n'
 out="$(opsx scenario-check c --subs-gate 2>&1)"; assert_eq "$?" 0 "沒有漏抄退出 0"; assert_eq "$out" "" "沒有漏抄不印"
 
