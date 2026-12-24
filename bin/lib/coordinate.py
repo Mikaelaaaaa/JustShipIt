@@ -102,6 +102,7 @@ MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", 
 ARCHIVE_GRACE_MINUTES = 30
 # 主 checkout 跟不上 main 時，只有這個原因有改動可看；通知與看板 banner 只對它提示 git status
 MAIN_BLOCKED = "沒 commit 的改動擋住 pull"
+MAIN_PULL_TIMEOUT = int(os.environ.get("OPSX_MAIN_PULL_TIMEOUT", "60"))
 # 收尾前 scenario 比對開的題：少了 scenario 的題 id 是這個前綴加上少掉清單的摘要（清單變了算新的一題），讀不了規格的題只有一個
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
@@ -237,19 +238,22 @@ class Round:
         with safefile.open_append(self.log_path) as f:
             f.write(line + "\n")
 
-    def run(self, args, cwd=None, env=None):
-        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+    def run(self, args, cwd=None, env=None, timeout=None):
+        try:
+            p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, "", "%d 秒沒結束，已中止" % timeout
         return p.returncode, p.stdout.strip(), p.stderr.strip()
 
     def process_info(self, pane):
         # process-info 是 herdr 專屬，不經 runtime（runtime-module D3）；argv 只寫在這一處
         return self.run(["herdr", "pane", "process-info", "--pane", pane])
 
-    def act(self, args, cwd=None, env=None):
+    def act(self, args, cwd=None, env=None, timeout=None):
         if self.dry:
             self.log("DRY " + " ".join(args))
             return 0, "", ""
-        rc, out, err = self.run(args, cwd, env)
+        rc, out, err = self.run(args, cwd, env, timeout)
         tail = (err or out).replace("\n", " ")[:200]
         self.log(("ok   " if rc == 0 else "rc%-2d " % rc) + " ".join(args)[:160] + (" → " + tail if tail else ""))
         return rc, out, err
@@ -433,9 +437,10 @@ class Round:
         reason, files = "", []
         if behind:
             # --no-autostash：使用者設了 merge.autoStash 時 git 會先 stash 主 checkout 的改動，套回衝突還回 0。
-            # LC_ALL=C：下面靠 git 的英文訊息判斷「改動擋住 pull」，中文 locale 會翻譯掉
+            # LC_ALL=C：下面靠 git 的英文訊息判斷「改動擋住 pull」，中文 locale 會翻譯掉。
+            # 被擋時每輪都會再連一次遠端：GIT_TERMINAL_PROMPT=0 與時限讓要帳密或連不上的遠端不卡住整輪
             rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", "--no-autostash", remote, "main"],
-                                  env={**os.environ, "LC_ALL": "C"})
+                                  env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}, timeout=MAIN_PULL_TIMEOUT)
             if self.dry:
                 return
             if rc == 0:
@@ -467,12 +472,15 @@ class Round:
         if old is not None and not isinstance(old, dict):
             old = {}
         if not behind:
-            if old is not None and not self.dry:
-                os.remove(path)
-                if announce:
-                    self.log("ok   %s 主 checkout 跟上 %s/main 了" % (top, remote))
-                    self.send_notification("%s/main-fresh/%s" % (repo, old.get("since")),
-                                           "[%s] 主 checkout 跟上 main" % repo, "%s 已跟上 %s/main" % (top, remote))
+            if old is None or self.dry:
+                return
+            # 恢復通知送出了才刪：先刪的話，這次沒送出就再也不會送
+            if announce and not self.send_notification("%s/main-fresh/%s" % (repo, old.get("since")),
+                                                       "[%s] 主 checkout 跟上 main" % repo, "%s 已跟上 %s/main" % (top, remote)):
+                return
+            os.remove(path)
+            if announce:
+                self.log("ok   %s 主 checkout 跟上 %s/main 了" % (top, remote))
             return
         self.log("?? %s 主 checkout 落後 %s/main %d 個 commit：%s%s" % (top, remote, behind, reason, "（%s）" % "、".join(files) if files else ""))
         if self.dry:
@@ -877,17 +885,19 @@ class Round:
         return self.coordinator_up
 
     def send_notification(self, key, title, body, desktop=True):
+        """回這則有沒有送到過（這次或之前）；沒送出、dry 回 False。"""
         sent = self.memo["_notified"].get(key)
         if sent is not None and not sent.startswith(DESKTOP_ONLY):
-            return
+            return True
         if sent is not None and not self.coordinator_reachable():
-            return
+            return True
         stamp = self.deliver(key, title, body, desktop=desktop and sent is None)
         if stamp is None:
-            return
+            return sent is not None
         self.memo["_notified"][key] = stamp
         # 送出就存：這輪後面的步驟出錯時，下一輪不會把同一則再送一次
         self.save()
+        return True
 
     def deliver(self, key, title, body, desktop=True):
         """送一則給協調者；它不在或卡住、且 desktop 為真時改發桌面通知。不讀也不寫 memo，所以 load 失敗時也能用。

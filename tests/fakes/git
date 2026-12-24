@@ -6,6 +6,8 @@
 # rev-list --count HEAD..<遠端>/main 印 $OPSX_TEST_GIT_BEHIND（預設 0，主 checkout 沒落後）；這次 log 裡已有一次沒被拒的 pull 就印 $OPSX_TEST_GIT_BEHIND_AFTER_PULL（預設 0）。
 # 其他 rev-list --count 印 $OPSX_TEST_GIT_UNPUSHED（預設 0，本機分支上沒有只在本機的 commit）。
 # pull 在 $OPSX_TEST_GIT_PULL_BLOCKED（空白分隔的檔名）不空時照 git 的原文拒絕：改動會被 merge 蓋掉，退出 1；LC_ALL 不是 C 時第一行印中文翻譯。
+# pull 在 $OPSX_TEST_GIT_PULL_HANG（秒數）不空時睡那麼久，像連不上的遠端；$OPSX_TEST_GIT_PULL_ASKPASS 不空時像要帳密的 https 遠端：
+# GIT_TERMINAL_PROMPT=0 就照 git 的原文失敗、退出 128，否則睡 30 秒，像在等沒人會打的密碼。
 # -C <dir> rev-parse --show-toplevel 印 <dir> 的實體路徑、--absolute-git-dir 印 <dir>/.git：dispatch 把 -C 的目錄當成一棵好的 worktree。
 # 參數含 $OPSX_TEST_GIT_FAIL 的子字串時退出 $OPSX_TEST_GIT_FAIL_RC（預設 1）；FAIL 是 pull 時先印一行 hint: 再印 fatal:。
 # 設了 $OPSX_TEST_REAL_GIT 時 worktree list 交給真 git，測試才能用真的 git worktree add 佔住分支。
@@ -20,6 +22,12 @@ if [ -n "${OPSX_TEST_GIT_FAIL:-}" ]; then
 fi
 case " $* " in
   *" pull "*)
+    [ -n "${OPSX_TEST_GIT_PULL_HANG:-}" ] && exec sleep "$OPSX_TEST_GIT_PULL_HANG"
+    if [ -n "${OPSX_TEST_GIT_PULL_ASKPASS:-}" ]; then
+      [ "${GIT_TERMINAL_PROMPT:-}" = 0 ] || exec sleep 30
+      echo "fatal: could not read Username for 'https://example.com': terminal prompts disabled" >&2
+      exit 128
+    fi
     if [ -n "${OPSX_TEST_GIT_PULL_BLOCKED:-}" ]; then
       # 真 git 照 locale 翻譯這句；只有 LC_ALL=C 時才保證是英文
       if [ "${LC_ALL:-}" = C ]; then
