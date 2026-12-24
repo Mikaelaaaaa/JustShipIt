@@ -40,7 +40,7 @@
 - 綠，而且是因為目標分支已經做了同一件事：在回覆記下這幾個測試與目標分支上守同一行為的測試，保留目標的測試，丟掉重複的來源測試。被併的卡本來就是同一件事，這種綠是常見的。
 - 其他的綠：套上去就已經綠的測試，證明不了它守得住目標分支上的行為：停下，先改測試讓它在目標分支上紅，再往下。改好之後用 `git diff --output=<scratch>/<來源卡>-fixed.patch -- <測試檔…>` 存下，下一步拿掉測試時它會跟著被拿掉。
 
-看過紅之後拿掉剛套的測試（`git merge` 不收工作目錄裡跟它改同一個檔的改動）：已有的測試檔用 `git checkout HEAD -- <已有的測試檔…>`，patch 新加的測試檔用 `git rm -f <新測試檔…>`。再 `git merge <來源 sha>` 套程式與測試，跑到綠。衝突時照第 1 步的順序由後套的那張解，不在衝突標記上直接挑一邊。有存下改過的測試時，merge 之後用 `git apply --3way <scratch>/<來源卡>-fixed.patch` 套回，跑一次看它是綠的；它在 merge 前的目標分支上是紅的，上面已經看過。丟掉的重複來源測試，merge 之後用 `git rm <測試檔>` 拿掉，在回覆寫出拿掉了哪些。最後 `git merge-base --is-ancestor <來源 sha> HEAD` 退出 0，才算這張來源卡進了目標分支；沒過就開 `type: decision` gate 寫出 `<來源 sha>` 與目標分支的 HEAD。
+看過紅之後拿掉剛套的測試（`git merge` 不收工作目錄裡跟它改同一個檔的改動）：已有的測試檔用 `git checkout HEAD -- <已有的測試檔…>`，patch 新加的測試檔用 `git rm -f <新測試檔…>`。再 `git merge <來源 sha>` 套程式與測試，跑到綠。衝突時照第 1 步的順序由後套的那張解，不在衝突標記上直接挑一邊。有存下改過的測試時，merge 之後用 `git apply --3way <scratch>/<來源卡>-fixed.patch` 套回，跑一次看它是綠的；它在 merge 前的目標分支上是紅的，上面已經看過。丟掉的重複來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。最後 `git merge-base --is-ancestor <來源 sha> HEAD` 退出 0，才算這張來源卡進了目標分支；沒過就開 `type: decision` gate 寫出 `<來源 sha>` 與目標分支的 HEAD。
 
 例：map-once-at-mr 併入 ee2d1e73 前跑了 `git merge-tree --write-tree HEAD ee2d1e73`，退出 0，沒有衝突。
 

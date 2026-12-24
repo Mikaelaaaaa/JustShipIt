@@ -40,6 +40,8 @@ assert_fixed 'When there is neither, write a `type: decision` gate with the id `
 assert_fixed 'When the gate it finds is still open, write no new gate and stop.' "$S4B"
 # 答了：照退出碼處理；仍是退出 2 或沒有退出碼就開新 id 的 gate 給使用者（反例）
 assert_fixed 'When `late-check-<name>-<sha7>` is answered with exit 0, continue; with exit 1, show it and stop.' "$S4B"
+# 「退出 1」的答案只用一次（D61）
+assert_fixed 'An exit-1 answer on any `late-check-` gate holds for one archive attempt only: after you show it and stop, add `用過: <date>` under that gate. A gate with a `用過:` line counts as absent: the next attempt writes a new gate with that id plus `-<n>`, `<n>` one more than the largest such number in gates.md, and reads the one with the largest `<n>` in its place by the same rules.' "$S4B"
 assert_fixed 'When its answer carries exit 2 again, or no exit code, write a new `type: decision` gate with the id `late-check-<name>-<sha7>-user` and `needs: run` but no `by: coordinator`, saying the forge cannot be reached from the sandbox or by the coordinator, with the full command as its 建議, and stop; do not read the old answer again.' "$S4B"
 assert_fixed 'When `late-check-<name>-<sha7>-user` is answered, handle its exit code the same way.' "$S4B"
 # 舊的寫法不留
