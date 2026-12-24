@@ -51,6 +51,10 @@ assert_fixed '丟掉的重複來源測試：來源卡新加的測試檔，merge 
 assert_fixed '兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案整理再往下。' "$P1"
 # 每張來源卡做完第 4 步就 commit（D64）
 assert_fixed '每張來源卡做完第 4 步就 commit 一次（`git commit -m "<訊息>" -- <這張改到的檔…>`），套回的改過測試與拿掉的重複測試才不會被下一張來源卡拿掉測試那一步蓋掉。' "$P2"
+# 來源卡沒列測試檔時不跑 git diff、跳過看紅並寫明（D65）
+assert_fixed '來源卡 tasks.md 沒列任何測試檔時，不跑這個 `git diff`（沒有檔名時它會取到來源分支的全部改動）：跳過看紅，直接 `git merge <來源 sha>`，並在回覆寫明這張來源卡沒看紅。' "$P2"
+# 套回改過的測試有衝突時停下開 gate（D66）
+assert_fixed '套回有衝突時停下：開 `type: decision` gate 寫出衝突的檔，不在衝突標記上挑一邊。' "$P2"
 # 併完 check 有輸出時先修再跑，兩輪修不掉開 gate（D47）
 assert_fixed '`opsx check` 有輸出或 `openspec validate` 退出非 0 時，先修掉再跑；同一行修了兩輪還在，就開 `type: decision` gate 寫出那一行與試過的做法，停下不跑指令' "$P1"
 # fetch 失敗不憑本機記得的遠端分支判斷（D35）
@@ -81,7 +85,7 @@ order="$(awk '
   { if (index($0, "git apply --3way <scratch>/<來源卡>-tests.patch") && !a) a = NR
     if (index($0, "-fixed.patch -- <測試檔") && !s) s = NR
     if (index($0, "git checkout HEAD -- <已有的測試檔") && !c) c = NR
-    if (index($0, "git merge <來源 sha>") && !m) m = NR
+    if (index($0, "再 `git merge <來源 sha>` 套程式與測試") && !m) m = NR
     if (index($0, "git apply --3way <scratch>/<來源卡>-fixed.patch") && !r) r = NR }
   END { print (a && s && c && m && r && a <= s && s <= c && c <= m && m <= r) ? "yes" : "no" }' "$P2")"
 assert_eq "$order" yes "順序要是：套測試、存改過的測試、拿掉測試、merge、套回"
