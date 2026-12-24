@@ -992,9 +992,11 @@ class Round:
 
     def run_mechanical(self, items, repo_paths):
         """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
-        跑完由子程序作答。這輪不等；同一個 gate 已有子程序在跑就不再起。不代跑的題由 gate_human 照一般代跑題交協調者。
+        跑完由子程序作答。這輪不等；這輪所有可代跑的題交給同一支子程序一題接一題跑，全機器已有代跑子程序在跑就這輪都不起（mechrun.start）。
+        不代跑的題由 gate_human 照一般代跑題交協調者。
         ring3 形狀的題走 run_ring3，看板讀的標示寫進 <state>/ring3/status.json。"""
         marks = {}
+        jobs = []
         for label, gate, kind, rec in items:
             if kind != "run":
                 continue
@@ -1027,13 +1029,22 @@ class Round:
             cmd = shlex.join(argv)
             if self.dry:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
-            elif mechrun.start(self.state, repo_paths[repo], slug, sub, gate, wt, label, cmd):
-                self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
             else:
-                self.log("-- 代跑 %s %s 還在跑，不重起" % (label, gate))
+                jobs.append((repo_paths[repo], slug, sub, gate, wt, label, cmd))
         if not self.dry:
             os.makedirs(ring3.path(self.state, ""), exist_ok=True)
             safefile.write_atomic(ring3.path(self.state, "status.json"), json.dumps(marks, ensure_ascii=False) + "\n")
+        if not jobs:
+            return
+        if mechrun.start(self.state, jobs):
+            top, slug, sub, gate, wt, label, cmd = jobs[0]
+            self.log("ok   代跑 %s %s：%s（%s）" % (label, gate, cmd, wt))
+            for _, _, _, gate, wt, label, cmd in jobs[1:]:
+                self.log("ok   代跑排隊 %s %s：接在 %s 後面跑：%s（%s）" % (label, gate, jobs[0][5], cmd, wt))
+        else:
+            # 還是 coordinate 自己會跑的題（mech_handled），不算斷線件數、不進停線待辦（D25、D34）
+            for _, _, _, gate, _, label, _ in jobs:
+                self.log("-- 代跑 %s %s：還有代跑在跑，等它跑完的下一輪再起" % (label, gate))
 
     def ring3_to_user(self, label, gate, top, slug, sub, why):
         """拿掉 ring3 題的 by: coordinator、寫明原因。gates.md 改不了時記下原因，gate_human 照它通知，卡才不會靜靜停著（D27）。"""
@@ -1095,17 +1106,17 @@ class Round:
             self.log("-- %s gate %s %s（%s）" % (label, gate, ring3.QUEUED_LOCK, busy.replace("\t", " ") or "鎖在別人手上"))
 
     def wake_one_shot(self, items, data):
-        """judge 待辦交一次性 claude -p（oneshot）：長駐協調者在 working 時不起，免得兩邊答同一題；已有一次性在跑也不起。
-        一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout；別的 repo 等它結束後的那輪。
+        """judge 待辦交一次性 claude -p（oneshot），長駐協調者在不在忙都起：兩邊答同一題時 opsx answer 的鎖只讓一個寫進去（oneshot-load-limits D6、D7）。
+        已有一次性在跑就不起。一次只處理一個 repo 的 judge 待辦，一次性的 cwd 是那個 repo 的主 checkout。
+        一個一次性最多放 oneshot.prompt 的題數上限，其餘留在待辦等下一個（oneshot-load-limits D1）；
+        repo 照 memo 的 _oneshot_repo 輪流，上一個起過的 repo 排到最後，題多的 repo 才不會讓別的 repo 一直等。
         一題組不出 prompt 時跳過那題、加 by: user 並通知，其他題照常交（D23）。"""
         judge = [i for i in items if i[2] == "judge"]
         if not judge:
             return
-        # 讀不懂（unknown）當協調者不在照常起：只有 working 會跟一次性搶同一題，萬一真的在答，opsx answer 會重讀 status 擋雙答（D22）
-        if self.coordinator_status == "working":
-            self.log("-- 判斷待辦 %d 件，長駐協調者是 %s，這輪不起一次性" % (len(judge), self.coordinator_status))
-            return
-        repo = judge[0][0].split("/")[0]
+        repos = list(dict.fromkeys(i[0].split("/")[0] for i in judge))
+        last = self.memo.get("_oneshot_repo")
+        repo = next((r for r in repos[repos.index(last) + 1:]), repos[0]) if last in repos else repos[0]
         mine = [i for i in judge if i[0].split("/")[0] == repo]
         gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
         if not self.dry and oneshot.busy(self.state):
@@ -1120,7 +1131,7 @@ class Round:
             rows.append((i, shells[i[0]], card_dir, self.ruling_note(i[0], i[1], shells[i[0]], card_dir)))
         skipped = []
         try:
-            text = oneshot.prompt(top, rows, skipped)
+            built = oneshot.prompt(top, rows, skipped)
         except (OSError, UnicodeDecodeError, ValueError) as e:
             # 原則檔是每題共用的，讀不到就沒有一題判得了：照 D23 一題一題轉給使用者，卡才不會靜靜停住（D33）
             self.log("?? %s 組不出一次性的 prompt（原則檔讀不到），這輪不起一次性：%s" % (gates, e))
@@ -1129,13 +1140,15 @@ class Round:
             return
         for (i, gate_dir, _, _), e in skipped:
             self.hand_unbuildable(i[0], i[1], gate_dir, e)
-        mine = [r[0] for r in rows if r not in [s[0] for s in skipped]]
-        if not mine:
+        if built is None:
             return
+        text, taken = built
+        mine = [r[0] for r in taken]
         gates = "、".join("%s %s" % (i[0], i[1]) for i in mine)
         if self.dry:
             self.log("DRY 起一次性判斷 %s" % gates)
         elif oneshot.start(self.state, top, text, [(i[0], shells[i[0]], i[1]) for i in mine]):
+            self.memo["_oneshot_repo"] = repo
             self.log("ok   起一次性判斷 %s（%s）" % (gates, top))
         else:
             self.log("-- 一次性還在跑，不重起：%s" % gates)
