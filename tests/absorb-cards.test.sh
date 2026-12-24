@@ -49,7 +49,11 @@ assert_fixed '開始第 4 步前先看 `git status --porcelain`：要沒有輸�
 assert_fixed '丟掉的重複來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。' "$P2"
 # D 互相矛盾時開題就停、不跑併卡（D63）；這個檢查在第 2 步最前面、停來源 pane 與動目標卡之前（D68）
 S2D="$FX/s2d"; awk 'index($0,"### 2. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S2D"
-assert_fixed '先比對每張來源卡與目標卡的 design.md：兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案往下。這時還沒停來源卡的 pane，兩張卡也都還沒被改，什麼都不用退。' "$S2D"
+assert_fixed '先比對每張來源卡與目標卡的 design.md：兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate，停下不跑 `opsx merge-card`，答了照答案往下。' "$S2D"
+assert_fixed '這時還沒停來源卡的 pane，兩張卡也都還沒被改，什麼都不用退。' "$S2D"
+# 矛盾題只有兩邊都是使用者定的 D 才不附建議（D72）
+assert_fixed '兩邊都是使用者定的 D（`skills/logic-map/SKILL.md` 定義的 user'"'"'s Dn）時，這題不寫 `建議:`、不標 `(Recommended)`，只等使用者答；其他照一般 decision gate 寫 `建議:`、第一個選項標 `(Recommended)`，協調者可以代答。' "$S2D"
+! grep -qF '互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者' "$S2D" || fail "矛盾題不能一律寫成問使用者"
 S3D="$FX/s3d"; awk 'index($0,"### 3. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S3D"
 ! grep -qF '互相矛盾時不自己挑' "$S3D" || fail "D 矛盾檢查要在第 2 步，不能留在第 3 步動目標 design.md 之後"
 order4="$(awk '{ if (index($0, "互相矛盾時不自己挑") && !d) d = NR; if (index($0, "opsx stop <來源>") && !s) s = NR } END { print (d && s && d <= s) ? "yes" : "no" }' "$S2D")"
