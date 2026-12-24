@@ -63,7 +63,7 @@ assert_not_grep 'hand the user the same command as' "$S1"
 assert_grep 'filling in every placeholder (`<path>`, `<session>` and `<absolute tmp dir>`)' "$S1"
 assert_not_grep 'placeholders filled in' "$S1"
 # 沒卡時等使用者回覆，跑完讀抽出的檔
-assert_grep 'Stop and wait for the user to say whether they ran it' "$S1"
+assert_grep 'stop and wait for the user to say whether they ran it' "$S1"
 assert_grep 'Once the user has run it' "$S1"
 EXP="$FX/extract-para"; BANG="$FX/bang-para"
 awk -v RS= '/opsx transcript-extract <card slug> --prompt/' "$S1" > "$EXP"
@@ -75,8 +75,14 @@ assert_grep 'otherwise extract this session'"'"'s transcript with `! sh` as in t
 assert_grep 'Without a card, and on a card whose `opsx transcript-extract` exits non-zero' "$BANG"
 # autopilot 沒卡時不交 ! sh、直接用自述（正例）；autopilot 不停下等 ! sh（反例）（R2.1，D7）
 assert_grep 'when the router line has `autopilot：`, go straight to the fallback below' "$EXP"
-assert_grep 'When the router line has `autopilot：`, skip this paragraph and the next' "$BANG"
+assert_grep 'When the router line has `autopilot：`, skip the `! sh`' "$BANG"
 assert_grep 'do not hand the `! sh` and do not stop' "$BANG"
+# 停下等的那一段自己帶 autopilot 例外，不靠前一段指過來（R3.1）
+STOP="$FX/stop-para"
+awk -v RS= '/wait for the user to say whether they ran it/' "$S1" > "$STOP"
+[ -s "$STOP" ] || fail "§1 要有停下等使用者跑 ! sh 的段落"
+assert_grep 'Unless the router line has `autopilot：`, stop and wait for the user to say whether they ran it' "$STOP"
+assert_not_grep 'skip this paragraph and the next' "$BANG"
 # 截短長度的用意（D9）
 assert_grep '400- and 300-character cuts' "$S1"
 # thinking 不留（D11）
@@ -114,7 +120,8 @@ assert_grep 'opsx transcript-extract` exits non-zero' "$FB"
 assert_grep '`opsx transcript-extract` exits non-zero and the router line has `autopilot：`' "$FB"
 assert_not_grep '`opsx transcript-extract` exits non-zero,' "$FB"
 # autopilot 沒卡也是退路條件（R2.1，D7）
-assert_grep 'the router line has `autopilot：` and names no card' "$FB"
+assert_grep 'Read cannot open the transcript and the router line has `autopilot：` and names no card' "$FB"
+assert_not_grep ', the router line has `autopilot：` and names no card' "$FB"
 assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
 
