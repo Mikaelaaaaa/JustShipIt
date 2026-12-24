@@ -15,12 +15,16 @@ T4="$FX/t4"; grep -E '^4\. \*\*Run the new test before fixing' "$TDD" > "$T4"
 for f in "$S6B" "$T4"; do [ -s "$f" ] || fail "section missing: $f"; done
 
 # main 也紅要在 main 上實際跑過（正例與反例）：checkout 的是 <remote>/main，不是 merge-base，只借用 stash 與還原
-assert_fixed 'Run it on `<remote>/main` itself, not on the merge base: check out `<remote>/main`, and borrow from the Test agent section of `../apply/SKILL.md` only its stash and restore steps (stash, check out `<remote>/main`, run, check the branch out again, apply the stash); a file whose error text only looks like one seen on main does not count as `main 也紅`.' "$S6B"
+assert_fixed 'Run it on `<remote>/main` itself, not on the merge base: follow every stash and restore step of the Test agent section of `../apply/SKILL.md` (the detached-HEAD check, `git stash push -u -m <unique tag>`, finding the entry'"'"'s SHA by that tag, `git stash apply <sha>`, and dropping the entry by its tag only after the changes are back), and change only what it checks out: `<remote>/main`. A file whose error text only looks like one seen on main does not count as `main 也紅`.' "$S6B"
 ! grep -qF 'runs a guard on the base (stash, check out the base' "$S6B" || fail "不能再寫成 check out the base，會被讀成 merge-base"
+! grep -qF 'only its stash and restore steps (stash, check out' "$S6B" || fail "不能只列簡化的 stash 步驟，會漏掉 tag 與 drop"
 assert_before "$S6B" 'Run each other red file once more on `<remote>/main` alone.' 'Run it on `<remote>/main` itself, not on the merge base' "在 main 上跑的做法要接在 Run each other red file 那句之後"
 
-# 在 main 上跑不了時交協調者代跑（正例與反例），gate 用固定 id
-assert_fixed 'When it cannot run here (this is not the card'"'"'s own worktree, or a git step fails), write a `type: decision` gate with the id `main-red-<sha7>`, `needs: run` and `by: coordinator` whose 建議 is the full command on `<remote>/main`, and do not list that file as `main 也紅` until the answer comes back; when it can run, run it yourself and write no gate.' "$S6B"
+# 在 main 上跑不了時開 gate 給使用者（正例與反例），gate 用固定 id，不交協調者
+assert_fixed 'When it cannot run here (this is not the card'"'"'s own worktree, or a git step fails), write a `type: decision` gate with the id `main-red-<sha7>` and `needs: run`, without `by: coordinator`: the coordinator would run it in this card'"'"'s worktree, which is on the branch, and it hands any non-zero exit to the user anyway.' "$S6B"
+assert_fixed 'Its 建議 runs the file in a checkout made with `git worktree add --detach <scratch dir> <remote>/main` and asks that the answer name the commit it ran on and give the exit code and the output.' "$S6B"
+assert_fixed 'Do not list that file as `main 也紅` until the answer comes back. An answer that ran on `<remote>/main` and exited non-zero makes it `main 也紅`; one that exited 0 makes it this card'"'"'s failure. When it can run here, run it yourself and write no gate.' "$S6B"
+! grep -qF 'gate with the id `main-red-<sha7>`, `needs: run` and `by: coordinator`' "$S6B" || fail "main-red gate 不能交協調者"
 # 開著時不重跑全套
 assert_fixed 'Before running the suite, look in gates.md for the gate `## main-red-<sha7>` of this head. While it is open, write `全套：pending（等 main 比對：<file>, …；pass=<n> fail=<m>） · <sha7>` under `## MR`, with the counts of the run that opened it, and do not run the suite again.' "$S6B"
 assert_fixed 'Once it is answered, take the result of each file from its answer and write the `全套：` line from those counts, without running the suite again.' "$S6B"

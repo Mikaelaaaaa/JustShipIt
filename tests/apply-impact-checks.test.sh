@@ -14,15 +14,19 @@ for f in "$ROW1" "$ROW9" "$ROW11" "$BACK" "$LAST"; do [ -s "$f" ] || fail "secti
 # 守衛改動要跟 main 比對放行結果（正例與反例）
 assert_fixed 'When the task changes a guard, a parser or a permission check, run one list of inputs (this card'"'"'s test cases plus the new spellings next to the fix) through the main version and the branch version; every input main blocks and the branch lets through is this change'"'"'s regression, and the task is not checked off.' "$ROW9"
 assert_fixed 'An input with the same result on both, or one only the branch blocks, is not a regression.' "$ROW9"
-# 在 main 版守衛上跑分支的測試檔：只借 stash 與還原，不套「改了守衛檔不跑 base」（gate logic-map-undecided-r2）
-assert_fixed 'Run the branch'"'"'s test files against the main version of the guard, not the base checkout of the Test agent section, and do not apply its rule that a change to the guard file runs no base: here the guard file is what changed.' "$ROW9"
-assert_fixed 'Borrow only its idea of setting the work aside and restoring it: record the branch state with `git stash create` (it prints a commit and touches neither the tree nor the stash list; when it prints nothing, the branch version is `HEAD`), put the main version over each guard file with `git restore --source=<remote>/main --worktree -- <guard file>`, run the branch'"'"'s test files, then put the branch version back with `git restore --source=<that commit or HEAD> --worktree -- <guard file>` and check that `git diff --stat` shows what it showed before.' "$ROW9"
-assert_fixed 'When any of that cannot run, or the restore does not bring the branch version back, say in the reply that the two versions were not compared, and write a `type: decision` gate with `needs: run` and `by: coordinator` for the steps that could not run.' "$ROW9"
+# main 的測試放到分支版守衛上跑（D28），只用允許清單裡的指令；換回失敗就停下不 commit（D26）
+assert_fixed 'Run main'"'"'s test files for the guard against the branch'"'"'s guard, not the branch'"'"'s tests against main'"'"'s guard: a case main'"'"'s tests expect blocked that fails on the branch is a regression, and the branch'"'"'s own tests never hold such a case. Do not apply the Test agent section'"'"'s rule that a change to the guard file runs no base: here the guard file is what changed.' "$ROW9"
+assert_fixed 'First stage the branch'"'"'s versions of those test files with `git add <test file>`, so the index keeps them. Then write main'"'"'s version over each working file with the Write tool, using what `git show <remote>/main:<test file>` prints (not `git checkout <remote>/main --`, which also overwrites the index), run them, and put the branch'"'"'s versions back with `git checkout -- <test file>`, which copies them from the index. Check that `git diff --stat` and `git diff --cached --stat` show what they showed before.' "$ROW9"
+assert_fixed 'Feed each new spelling next to the fix to both versions one by one and compare the two results; a spelling in no test file has no other way to be compared.' "$ROW9"
+assert_fixed 'When the branch'"'"'s versions do not come back, run `git checkout -- <test file>` once more; when they still do not, stop: do not commit, say in the reply that the two versions were not compared, and write a `type: decision` gate that names each file and what `git diff --stat` shows.' "$ROW9"
+! grep -qF 'git stash create' "$ROW9" || fail "git stash create 不在 autopilot 允許清單，第 9 列不能用"
+! grep -qF 'git restore' "$ROW9" || fail "git restore 不在 autopilot 允許清單，第 9 列不能用"
 ! grep -qF 'Run the main version the way the Test agent section runs a guard on the base' "$ROW9" || fail "第 9 列不能再指向 Test agent 的 base 做法"
 # task 本來就要放行的輸入不算退步（正例與反例）
 assert_fixed 'An input the task'"'"'s `驗收：` says it now lets through, which main blocks by mistake, is not a regression; list those inputs in the reply.' "$ROW9"
 # opsx check：Must-fix 候選留給 review，mr: 行開 gate 停下
-assert_fixed 'A `Must-fix 候選` line is left for review Step 3. A line starting `workplan.yaml: mr:` gets the `type: decision` gate review Step 0 writes for it, and you stop until it is answered.' "$LAST"
+assert_fixed 'A `Must-fix 候選` line is left for review Step 3.' "$LAST"
+assert_fixed 'A line starting `workplan.yaml: mr:` gets the `type: decision` gate review Step 0 writes for it, and you stop until it is answered.' "$LAST"
 
 # 同一條規則的另一份實作一起改
 assert_fixed 'List any second implementation of the same rule or grammar (a Python parser and a shell regex for the same prefix, say) and change it in the same task, or say in the reply why it needs no change; when a grep finds none, say that you looked and found none.' "$ROW1"
@@ -32,7 +36,9 @@ assert_fixed 'When a new field changes which things count as members of a set (w
 
 # 交給 review 前先跑 opsx check
 assert_fixed 'Before handing to review, run `opsx check <slug>` and fix every line it prints, then run it again until none of those is left.' "$LAST"
-assert_fixed 'Sort the lines the way review Step 0 does: a 依據 line or a gate line is not apply'"'"'s to fix, and a line that step sends elsewhere (`explore.md 步驟`, `workplan.yaml: mr:`) goes where it sends it; neither stops the hand-over.' "$LAST"
+assert_fixed 'Sort the lines the way review Step 0 does: a 依據 line or a gate line is not apply'"'"'s to fix and does not stop the hand-over.' "$LAST"
+assert_fixed 'A line starting `explore.md 步驟` sends the card to `/opsx-workflow:explore <slug>` instead of review.' "$LAST"
+! grep -qF 'neither stops the hand-over' "$LAST" || fail "交給別站的行不能再說不擋交接"
 # 這一步要在交給 review 之前
 a="$(grep -nF 'Before handing to review, run `opsx check' "$LAST" | head -1 | cut -d: -f1)"
 b="$(grep -nF 'continue to `/opsx-workflow:review <slug>`' "$LAST" | head -1 | cut -d: -f1)"

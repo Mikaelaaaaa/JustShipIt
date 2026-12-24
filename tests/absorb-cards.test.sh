@@ -28,19 +28,47 @@ assert_fixed '`openspec validate <目標> --strict` 看退出碼：退出 0 才�
 assert_fixed 'git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>' "$P1"
 assert_fixed '指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`' "$P1"
 assert_fixed '跑完指令後，用 `opsx note <目標> --repo <top>` 把第二段交給目標卡的 pane，寫明每張來源卡的分支與 `<來源 sha>`' "$P1"
+# 第 1 步的規則句（不只標題）
+assert_fixed '依賴別張的排在被依賴的後面' "$P1"
+# 第 3 步：先停來源 pane、看來源 worktree；沒推過的分支不算沒過
+assert_fixed '先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出' "$P1"
+assert_fixed '`git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`' "$P1"
+! grep -qF 'git ls-remote' "$P1" || fail "git ls-remote 不在 autopilot 允許清單"
+order3="$(awk '{ if (index($0, "opsx stop <來源>")) s = NR; if (index($0, "git merge-base --is-ancestor <remote>/<來源分支>")) m = NR } END { print (s && m && s <= m) ? "yes" : "no" }' "$P1")"
+assert_eq "$order3" yes "先停來源 pane，再做祖先檢查"
 
 # 第二段：只套測試的 diff、綠就停、測試拿掉再 merge、merge 後才證明祖先、全部測試
 assert_fixed 'git diff --output=<scratch>/<來源卡>-tests.patch <base> <來源 sha> -- <測試檔…>' "$P2"
 assert_fixed 'git apply --3way <scratch>/<來源卡>-tests.patch' "$P2"
 assert_fixed '不整檔 checkout 來源的測試檔' "$P2"
 assert_fixed '套上去就已經綠的測試，證明不了它守得住目標分支上的行為：停下，先改測試讓它在目標分支上紅，再往下' "$P2"
-assert_fixed 'git restore --staged --worktree -- <測試檔…>' "$P2"
 assert_fixed 'git merge <來源 sha>' "$P2"
 assert_fixed 'git merge-base --is-ancestor <來源 sha> HEAD' "$P2"
 assert_fixed '最後跑每張來源卡 tasks.md 列的所有測試檔，加上目標卡自己的，全部在目標分支上跑綠才算併好。' "$P2"
-# 先套測試在 merge 之前
-order="$(awk '{ if (index($0, "git apply --3way")) a = NR; if (index($0, "git merge <來源 sha>") && !m) m = NR } END { print (a && m && a < m) ? "yes" : "no" }' "$P2")"
-assert_eq "$order" yes "先套測試、再 merge"
+# 紅要看原因（D24）；綠因目標已做到時保留目標的測試（D29）
+assert_fixed '確認紅的原因是被測的行為（斷言失敗），不是載入錯誤、語法錯誤或找不到檔案' "$P2"
+assert_fixed '綠，而且是因為目標分支已經做了同一件事：在回覆記下這幾個測試與目標分支上守同一行為的測試，保留目標的測試，丟掉重複的來源測試' "$P2"
+# git apply 不在允許清單，被拒時開 gate
+assert_fixed '`git apply` 不在 autopilot 的允許清單：被拒時開 `type: decision`、`needs: run`、`by: coordinator` 的 gate，建議是那行完整的 `git apply` 指令' "$P2"
+# 改過的測試存下、merge 後套回（不被拿掉測試那步洗掉）
+assert_fixed 'git diff --output=<scratch>/<來源卡>-fixed.patch -- <測試檔…>' "$P2"
+assert_fixed 'git checkout HEAD -- <已有的測試檔…>' "$P2"
+assert_fixed 'git apply --3way <scratch>/<來源卡>-fixed.patch' "$P2"
+! grep -qF 'git restore' "$P2" || fail "git restore 不在 autopilot 允許清單"
+# 順序：套測試 → 存改過的測試 → 拿掉測試 → merge → 套回改過的測試
+order="$(awk '
+  { if (index($0, "git apply --3way <scratch>/<來源卡>-tests.patch") && !a) a = NR
+    if (index($0, "-fixed.patch -- <測試檔") && !s) s = NR
+    if (index($0, "git checkout HEAD -- <已有的測試檔") && !c) c = NR
+    if (index($0, "git merge <來源 sha>") && !m) m = NR
+    if (index($0, "git apply --3way <scratch>/<來源卡>-fixed.patch") && !r) r = NR }
+  END { print (a && s && c && m && r && a <= s && s <= c && c <= m && m <= r) ? "yes" : "no" }' "$P2")"
+assert_eq "$order" yes "順序要是：套測試、存改過的測試、拿掉測試、merge、套回"
+order2="$(awk '{ i = index($0, "-fixed.patch -- <測試檔"); j = index($0, "git checkout HEAD -- <已有的測試檔"); if (i && j) print (i < j) ? "yes" : "no" }' "$P2" | grep -c no)"
+[ "$order2" -eq 0 ] || fail "存改過的測試要在拿掉測試之前"
+# 第 5 步的規則句；最後有紅開 gate 停下（D25）
+assert_fixed '一張卡改了欄位的意思或寫法，讀它的地方要在目標卡同一個 task 一起改' "$P2"
+assert_fixed '有紅時開 `type: decision` gate 寫出紅的檔與第一行錯誤並停下，不算併好，也不回報做完。' "$P2"
 
 # 例子不引 openspec/ 路徑；沒有實例的段寫「沒有實例」
 ! grep -qF 'openspec/' "$REF" || fail "absorb-cards.md 的例子不能引 openspec/ 路徑"
@@ -59,6 +87,9 @@ assert_fixed "$READ_LINE" "$OPSX_ROOT/skills/lead/SKILL.md"
 assert_fixed 'Do its first part yourself before the command, and once the command has run, hand its second part to the target card'"'"'s pane with `opsx note`; do not do the second part yourself.' "$OPSX_ROOT/skills/lead/SKILL.md"
 assert_fixed 'The coordinator does its first part before the command. Its second part arrives in this pane as an `opsx note` once the fold has landed, and is yours: the command moves only the card files, not the source branch'"'"'s code or tests.' "$OPSX_ROOT/skills/apply/SKILL.md"
 ! grep -qF 'the five steps in that file are yours once the fold lands here' "$OPSX_ROOT/skills/apply/SKILL.md" || fail "apply 不能再叫目標 pane 做五步"
+# 只有協調者跑 --in-progress（D23）
+assert_fixed 'Only the coordinator runs the fold: this pane cannot pass `--in-progress`, and a fold the user runs leaves nobody to do the reference'"'"'s first part or send its second part here. When the user asks you to fold such a card, say that the coordinator runs it, and neither run it nor ask the user to.' "$OPSX_ROOT/skills/apply/SKILL.md"
+! grep -qF 'the coordinator or the user runs the fold' "$OPSX_ROOT/skills/apply/SKILL.md" || fail "apply 不能再說使用者也可以跑併卡"
 # apply 那段要在「When the main change has subs/」之前
 a="$(grep -nF -- "$READ_LINE" "$OPSX_ROOT/skills/apply/SKILL.md" | head -1 | cut -d: -f1)"
 b="$(grep -nF '## When the main change has subs/' "$OPSX_ROOT/skills/apply/SKILL.md" | head -1 | cut -d: -f1)"
