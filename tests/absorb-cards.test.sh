@@ -113,7 +113,9 @@ assert_fixed 'Do its first part yourself before the command, and once the comman
 assert_fixed 'The coordinator does its first part before the command. Its second part arrives in this pane as an `opsx note` once the fold has landed, and is yours: the command moves only the card files, not the source branch'"'"'s code or tests.' "$OPSX_ROOT/skills/apply/SKILL.md"
 ! grep -qF 'the five steps in that file are yours once the fold lands here' "$OPSX_ROOT/skills/apply/SKILL.md" || fail "apply 不能再叫目標 pane 做五步"
 # 只有協調者跑 --in-progress（D23）
-assert_fixed 'Only the coordinator runs the fold: this pane cannot pass `--in-progress`, and a fold the user runs leaves nobody to do the reference'"'"'s first part or send its second part here. When the user asks you to fold such a card, say that the coordinator runs it, and neither run it nor ask the user to.' "$OPSX_ROOT/skills/apply/SKILL.md"
+assert_fixed 'Only the coordinator runs the fold: this pane cannot pass `--in-progress`, and a fold the user runs leaves nobody to do the reference'"'"'s first part or send its second part here. When the user asks you to fold such a card, neither run it nor ask the user to: hand the request to the coordinator with a `type: decision` gate that names the card to fold into this one, and say in your reply that you handed it on and which gate holds it.' "$OPSX_ROOT/skills/apply/SKILL.md"
+# 收到併卡要求要轉給協調者，不只回一句（D67）
+! grep -qF 'say that the coordinator runs it' "$OPSX_ROOT/skills/apply/SKILL.md" || fail "apply 不能只回「由協調者跑」而不轉給協調者"
 ! grep -qF 'the coordinator or the user runs the fold' "$OPSX_ROOT/skills/apply/SKILL.md" || fail "apply 不能再說使用者也可以跑併卡"
 # apply 那段要在「When the main change has subs/」之前
 a="$(grep -nF -- "$READ_LINE" "$OPSX_ROOT/skills/apply/SKILL.md" | head -1 | cut -d: -f1)"
