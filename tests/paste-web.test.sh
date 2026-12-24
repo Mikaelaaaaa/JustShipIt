@@ -40,10 +40,13 @@ assert.deepStrictEqual(newRequest('放行\n第二行', [], null, 'n', '按鈕壞
   {path: 'paste', body: {name: 'n', text: '放行\n第二行', files: [], not_security: '按鈕壞掉'}}, '貼上帶理由');
 assert.deepStrictEqual(newRequest('x', [], null, 'n', '  '), {path: 'new', body: {name: 'n', text: 'x'}}, '理由空白就不帶');
 assert.match(html, /<input id="new-not-security"[^>]*placeholder="不是安全問題的理由（選填/, 'newbar 有選填的理由欄');
-// 勾「是安全問題」：帶 security: true，理由不帶（兩者二擇一，R4.4 / D17）
+// 勾「是安全問題」：帶 security: true（兩者二擇一，R4.4 / D17）
 assert.deepStrictEqual(newRequest('grant-gate 放行了 push', [], null, 'n', '', true), {path: 'new', body: {name: 'n', text: 'grant-gate 放行了 push', security: true}}, '一句話標成安全事故');
+assert.deepStrictEqual(newRequest('放行\n重現', [], null, 'n', '', true),
+  {path: 'paste', body: {name: 'n', text: '放行\n重現', files: [], security: true}}, '貼上標成安全事故');
+// 兩個都給時不替使用者丟掉任一邊：submitNew 先擋下（D33），server 也回 400
 assert.deepStrictEqual(newRequest('放行\n重現', [], null, 'n', '順手填的理由', true),
-  {path: 'paste', body: {name: 'n', text: '放行\n重現', files: [], security: true}}, '貼上標成安全事故，理由不帶');
+  {path: 'paste', body: {name: 'n', text: '放行\n重現', files: [], not_security: '順手填的理由', security: true}}, '兩個都給時兩個都帶');
 assert.deepStrictEqual(newRequest('x', [], null, 'n', '', false), {path: 'new', body: {name: 'n', text: 'x'}}, '沒勾就不帶 security');
 assert.match(html, /<input type="checkbox" id="new-security"/, 'newbar 有「是安全問題」勾選框');
 
@@ -117,6 +120,17 @@ $('#new-name').value = '  chat-keyboard ';
 m.submitNew(); await flush(); await flush();
 assert.deepStrictEqual(posts.pop(), {path: 'new', body: {name: 'chat-keyboard', text: '沒卡名'}}, 'body 帶去掉空白的卡名');
 assert.strictEqual($('#new-name').value, '', '成功後卡名也清空');
+
+// 勾了「是安全問題」又填理由：不送、提示只能選一個、兩欄都留著（D33）
+toasts.length = 0;
+m.openNew(); $('#new-name').value = 'both-given'; $('#new-text').value = 'grant-gate 放行了 push';
+$('#new-not-security').value = '只是解析器擋太多'; $('#new-security').checked = true;
+m.submitNew(); await flush();
+assert.strictEqual(posts.length, 0, '兩個都給時不送');
+assert.ok(toasts.some(t => t.includes('只能選一個')), '提示只能選一個');
+assert.strictEqual($('#new-not-security').value, '只是解析器擋太多', '理由留著');
+assert.strictEqual($('#new-security').checked, true, '勾選留著');
+m.closeNew();
 
 // 失敗時輸入留著
 m.openNew(); $('#new-name').value = 'two-lines'; $('#new-text').value = '第一行\n第二行';

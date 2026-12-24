@@ -1583,11 +1583,11 @@ const CARD_NAME_RE=/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;  /* 同 bin/lib/new.sh 的 n
 /* 沒有檔、只有一行且不超過 ONE_LINER_MAX 字，走 /api/new（source: me，跟以前一樣）；多行、過長的一行或有檔走 /api/paste，由 server 拆出一句話並把全文存成 paste.md（/api/new 的 body 只有 64 KB）。
    name 是卡名，server 轉成 opsx new --name，也會是 PR 名和 branch 名。
    一句話含守衛字眼時 opsx new 要說是不是安全問題：security 勾了就帶 security: true（server 標成安全事故），
-   否則選填的 notSecurity 有填才帶，server 轉成 --not-security；兩者只帶一個 */
+   選填的 notSecurity 有填才帶，server 轉成 --not-security。兩者二擇一，由 submitNew 擋下兩個都給的情況，這裡不替使用者丟掉任一邊 */
 function newRequest(text,files,repo,name,notSecurity,security){
   const lines=text.split(/\r\n|\r|\n/).filter(l=>l.trim());
   if(!lines.length&&!files.length)return null;
-  const reason=security?'':(notSecurity||'').trim();
+  const reason=(notSecurity||'').trim();
   const extra={...(repo?{repo}:{}),...(reason?{not_security:reason}:{}),...(security?{security:true}:{})};
   if(lines.length===1&&!files.length&&lines[0].trim().length<=ONE_LINER_MAX)return {path:'new',body:{name,text:lines[0].trim(),...extra}};
   return {path:'paste',body:{name,text:text.trim(),files:files.map(f=>({name:f.name,data:f.data})),...extra}};
@@ -1624,6 +1624,7 @@ function submitNew(){
   const req=newRequest(text,sent,newRepo(),name,$('#new-not-security').value,$('#new-security').checked);if(!req)return;
   if(!name){toast('先填卡名：它會是卡名、PR 名和 branch 名',true);$('#new-name').focus();return;}
   if(!CARD_NAME_RE.test(name)||name.length>32){toast('卡名要是 kebab-case（小寫英文開頭，小寫英數以單一 - 連接），最多 32 字：'+name,true);$('#new-name').focus();return;}
+  if(req.body.security&&req.body.not_security){toast('「是安全問題」與「不是安全問題的理由」只能選一個：取消勾選或清掉理由',true);$('#new-not-security').focus();return;}
   const where=(req.body.repo?' --repo '+req.body.repo:'')+(req.body.not_security?' --not-security '+req.body.not_security:'')+(req.body.security?' --kind-of-work incident --impact security':'');
   const label=req.path==='new'?`opsx new --name ${name}${where} -- ${req.body.text}`:`opsx new --name ${name}${where}${req.body.files.map(f=>' --attach '+f.name).join('')}（貼上）`;
   act(label,async()=>{
