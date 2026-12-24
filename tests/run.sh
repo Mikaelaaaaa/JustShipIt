@@ -24,7 +24,7 @@ picked() { # <檔名>：沒給過濾字，或檔名含任一個過濾字
 }
 pass=0; fail=0; skip=0; missing=0
 for f in "$@"; do
-  case "$f" in *.test.sh) [ -f "$HERE/${f##*/}" ] || { echo "MISSING $f：tests/ 沒有這個檔"; missing=$((missing+1)); } ;; esac
+  case "$f" in *.test.sh) [ -f "$HERE/${f##*/}" ] || { echo "MISSING ${f}：tests/ 沒有這個檔"; missing=$((missing+1)); } ;; esac
 done
 report() { # <名> <退出碼> <起始秒數> <輸出>：退出碼 77 是測試檔自己說這次沒跑（缺環境），不算通過也不算失敗
   local secs=$((SECONDS-$3))
