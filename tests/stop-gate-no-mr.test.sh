@@ -163,6 +163,23 @@ out="$(sg)"
 case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "沒有主線時確認後規格改了要求重審：$out" ;; esac
 git -C "$R" update-ref refs/remotes/origin/main HEAD; printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
 
+# R11.1（D28）：確認行是 content: 時，report 之後又有 commit 不看 sha 那一關，只看內容雜湊
+confirm_report "content:$(spec_hash)"; touch -t 202601010000 "$C/report.md"
+git -C "$R" commit -q --allow-empty -m merged-main-after-confirm; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"在 report.md 之後又有新 commit"*) fail "content 確認後又有 commit、規格沒改不該被 sha 那一關擋：$out" ;; esac
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "content 確認後又有 commit、規格改了要求重審：$out" ;; esac
+git -C "$R" update-ref refs/remotes/origin/main HEAD; printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
+# R11.2（D27）：workplan 是 mr: none 時，report.md 留著舊的 ## MR 段落也照樣比對內容確認行
+printf '# report\n\n確認: content:%s\n\n### 待修（範圍內）\n\n### 範圍外\n\n## MR\nhttps://gitlab.example.com/acmecorp/Specco/-/merge_requests/3 · 已關閉\n' "$(spec_hash)" > "$C/report.md"
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "mr: none 卡留著舊 ## MR 段落時規格改了要求重審：$out" ;; esac
+printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
 # R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
 mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
 cp "$C/tasks.md" "$C/tasks.md.bak"

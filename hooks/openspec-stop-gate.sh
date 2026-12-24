@@ -123,7 +123,8 @@ $missing
     # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
     # 看 HEAD 而不是 workplan 的 branch：session 可能在另一個 branch 上 commit
     # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變
-    if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; } \
+    # content: 確認行是無 MR 卡的確認，commit 跟它的規格無關：這一關不判，交給下面的內容雜湊比對
+    if [ "${confirmed#content:}" = "$confirmed" ] && ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; } \
       && [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
       printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
       return 0
@@ -134,9 +135,9 @@ $missing
     fi
     # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：待修清空後確認行一定要是點名檔現在的內容雜湊，
     # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何 openspec 檔（st_content_hash 回 3）時沒有內容可確認，不擋
-    # 有 ## MR 的卡不是無 MR 卡：先看 report.md，省下讀 workplan，forge 掛住時 hook 才留得出時間放行。
-    # 是不是無 MR 卡只看 workplan 的 mr: none；本地分支、主線在不在只決定能不能歸檔，不關掉重審
-    if ! grep -q '^## MR' "$d/report.md" && [ "$(wp_pr_field "$(repo_top)" "$slug" mr)" = none ]; then
+    # 是不是無 MR 卡只看 workplan 的 mr: none：report.md 留著舊 ## MR 段落、本地分支或主線不在，都不關掉重審。
+    # 這裡只讀 workplan（一次 awk），不查 git 也不查 forge，forge 掛住時 hook 仍留得出時間放行
+    if [ "$(wp_pr_field "$(repo_top)" "$slug" mr)" = none ]; then
       hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
       if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then
         printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、刪掉、讀不了，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
