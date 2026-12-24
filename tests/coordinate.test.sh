@@ -648,6 +648,17 @@ assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "開一題 scenario-sub
 assert_grep '^type: decision$' "$GATES_G"
 assert_grep 'subs/s/specs/cap: "S" 沒抄進主殼 specs/cap' "$GATES_G"
 assert_grep '刻意不收進主規格：照樣歸檔' "$GATES_G"
+# 漏抄題用自己的風險說法，不寫少情境題的（design D7）
+assert_grep '^風險: 沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格$' "$GATES_G"
+assert_not_grep '主規格會少掉 delta 沒寫的 scenario' "$GATES_G"
+# 清單變了：舊題用漏抄的說法被取代，只剩新題開著（design D7）
+cp "$GATES_G" "$FX/gates-subs.bak"
+printf '\n### Requirement: T\n\n#### Scenario: Y\n- **WHEN** y\n' >> "$R/openspec/changes/g/subs/s/specs/cap/spec.md"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 2 "清單變了開新題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^status: open$' "$GATES_G")" 1 "只剩新題開著：$(cat "$GATES_G")"
+assert_grep '^answer: 被取代：沒抄進主殼的清單變了，改看 scenario-subs-' "$GATES_G"
+cp "$FX/gates-subs.bak" "$GATES_G"; scn_sub
 # gate 開著、清單沒變時不重開（反例）
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "gate 開著不再開：$(cat "$GATES_G")"

@@ -550,9 +550,10 @@ class Round:
             return True
         self.log("?? %s 子殼沒抄進主殼，不歸檔：%s" % (key, "；".join(unsynced)))
         if status is None:
-            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_SUBS_GATE)
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_SUBS_GATE, "沒抄進主殼的清單變了")
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔前，子 change 的 spec 有需求或 scenario 沒抄進主殼 specs/，openspec archive 只同步主殼 specs/，這些不會進主規格，要怎麼處理？" % c["slug"],
-                                    "；".join(unsynced), "已把缺的抄進主殼 specs/，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK)
+                                    "；".join(unsynced), "已把缺的抄進主殼 specs/，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK,
+                                    risk="沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格")
         return False
 
     @staticmethod
@@ -569,7 +570,7 @@ class Round:
             n += 1
             gate_id = "%s-r%d" % (base, n)
 
-    def supersede_scenario_gates(self, gates_path, new_id, prefix):
+    def supersede_scenario_gates(self, gates_path, new_id, prefix, reason="少掉的情境清單變了"):
         """清單變了、要開 new_id 這題前，把還開著、id 以 prefix 開頭的舊題標成被取代並關掉，看板上只剩新題等人答。"""
         if self.dry or not os.path.exists(gates_path):
             return
@@ -582,13 +583,14 @@ class Round:
                 continue
             body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
             tail = len(body) - len(body.rstrip("\n"))
-            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
+            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：%s，改看 %s\nanswered_at: %s\n" % (reason, new_id, now) + "\n" * max(tail - 1, 0)
             self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
             changed = True
         if changed:
             safefile.write_atomic(gates_path, "".join(parts))
 
-    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
+    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options,
+                           risk="沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario"):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
@@ -596,8 +598,8 @@ class Round:
             return
         append_gate(gates_path, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n問題: %s\n已確認: %s\n選項: %s\n"
-            "證據: opsx scenario-check %s --repo %s\n風險: 沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario\n預設: 不回答就不歸檔\n"
-        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top))
+            "證據: opsx scenario-check %s --repo %s\n風險: %s\n預設: 不回答就不歸檔\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top, risk))
         self.notify(c, "gate", gate_id, "歸檔前 scenario 比對擋下", "看板：%s 的 gate %s" % (c["slug"], gate_id))
 
     def archive_member(self, top, c, entry, session_key):

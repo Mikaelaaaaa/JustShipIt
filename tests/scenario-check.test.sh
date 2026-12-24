@@ -93,6 +93,47 @@ printf '\377\n' > "$C/subs/s/specs/cap/spec.md"
 check; assert_eq "$?" 2 "子殼 spec 不是 UTF-8 要退出 2：$(cat "$OUT")"
 assert_grep 'subs/s/specs/cap/spec.md' "$ERR"
 
+# --- 疊起來的子殼改同一條需求：主殼照最終狀態收成 ADDED 就算抄了（R1.1）---
+subn() { mkdir -p "$C/subs/$1/specs/cap"; printf '%b' "$2" > "$C/subs/$1/specs/cap/spec.md"; }
+main_spec '## Requirements\n\n### Requirement: 別的\n\n#### Scenario: A\n'
+# a ADDED R、b MODIFIED R 多一個 scenario B，主殼 ADDED R 含 A、B：不印
+delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+check; assert_eq "$?" 0 "ADDED 後 MODIFIED、主殼收成 ADDED：$(cat "$OUT")$(cat "$ERR")"
+# b 刻意拿掉 a 的 scenario A：照 b 比，不印 A
+delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: B\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: B\n'
+check; assert_eq "$?" 0 "後面的 MODIFIED 換掉整條：$(cat "$OUT")"
+# 主殼 ADDED R 只有 A：印 b 的 scenario B 沒抄
+delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+check; assert_eq "$?" 1 "最終狀態少 scenario 要退出 1"
+assert_eq "$(cat "$OUT")" 'subs/b/specs/cap: "R" 的 scenario "B" 沒抄進主殼 specs/cap' "印 b 少的 scenario"
+# a ADDED R、b REMOVED R，主殼沒有 R：不印；主殼還留著 R：印
+delta '## ADDED Requirements\n\n### Requirement: 別的二\n\n#### Scenario: A\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
+check; assert_eq "$?" 0 "ADDED 後 REMOVED、主殼不收：$(cat "$OUT")"
+delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## REMOVED Requirements\n\n### Requirement: R\n**Reason**: x\n'
+check; assert_eq "$?" 1 "子殼拿掉了、主殼還留著要退出 1"
+assert_eq "$(cat "$OUT")" 'subs/b/specs/cap: "R" 子殼拿掉了，主殼 specs/cap 還留著' "印主殼還留著"
+# a ADDED R、b RENAMED R→S，主殼 ADDED S：不印
+delta '## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: A\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## RENAMED Requirements\n\n- FROM: `### Requirement: R`\n- TO: `### Requirement: S`\n'
+check; assert_eq "$?" 0 "ADDED 後 RENAMED、主殼收成新名：$(cat "$OUT")"
+
+# --- RENAMED 比 FROM 與 TO 一對（R1.2）：主殼把別的需求改成同一個新名也算沒抄 ---
+delta '## RENAMED Requirements\n\n- FROM: `### Requirement: 別的`\n- TO: `### Requirement: 新`\n'
+sub '## RENAMED Requirements\n\n- FROM: `### Requirement: 舊`\n- TO: `### Requirement: 新`\n'
+check; assert_eq "$?" 1 "FROM 對不上要退出 1：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" 'subs/s/specs/cap: "新" 沒抄進主殼 specs/cap' "FROM 對不上算沒抄"
+
 # --- 讀不了規格：退出 2，stderr 寫哪個檔 ---
 delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
 rm -f "$A/openspec/specs/cap/spec.md"

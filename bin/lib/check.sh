@@ -352,8 +352,10 @@ check_subs() { # <主殼目錄>：印缺項，一行一個；沒有 subs/ 或全
     parent=""; [ -f "$s/.openspec.yaml" ] && parent="$(sed -n 's/^parent: *//p' "$s/.openspec.yaml" | head -1)"
     [ "$parent" = "$name" ] || printf '%s/.openspec.yaml: parent 是「%s」，應該是「%s」\n' "$rel" "$parent" "$name"
   done
-  # openspec archive 只同步主殼 specs/，子殼 spec 沒抄進主殼就進不了主規格。Stop hook 也叫這支，沒有 python 時不比
-  if [ -d "$main/subs" ] && [ -n "${OPSX_PY:-}" ]; then
+  # openspec archive 只同步主殼 specs/，子殼 spec 沒抄進主殼就進不了主規格
+  if [ -d "$main/subs" ] && [ -z "${OPSX_PY:-}" ]; then
+    printf '沒比漏抄：找不到 python\n'
+  elif [ -d "$main/subs" ]; then
     local bad
     bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/scenariocheck.py" --unsynced "${main%/openspec/changes/*}" "$name" 2>&1)" || [ $? -ne 2 ] || bad="子殼 spec 沒比對主殼：$bad"
     [ -z "$bad" ] || printf '%s\n' "$bad"

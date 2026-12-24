@@ -49,6 +49,10 @@ out="$(chk plain)"
 S="$(mk_main unreadable)"; printf '\377\n' > "$S/specs/cap/spec.md"
 out="$(chk unreadable)" && fail "子殼 spec 讀不了要非零: $out"
 assert_eq "$(printf '%s\n' "$out" | grep -c 'subs/a/specs/cap/spec.md 讀不了')" 1 "讀不了印一行: $out"
+# 找不到 python：有 subs/ 的卡印一行沒比，不無聲跳過（design D6）；沒有 subs/ 的不印
+mk_main nopy > /dev/null
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "沒比漏抄：找不到 python" "沒有 python 印一行"
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/plain" 2>&1)" "" "沒有 subs/ 不印"
 
 # --- Scenario：缺 specs ---
 S="$(mk_main nospec)"; rm -r "$S/specs"
