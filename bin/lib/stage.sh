@@ -109,8 +109,9 @@ st_background_running() { # <transcript> [now epoch]
   [ -f "${1:-}" ] || return 1
   # 用 dd 從位移讀：macOS 的 tail -c 讀 8 MB 要 1 秒上下，dd 只要幾十毫秒；開頭切到的半行由 fromjson? 略過
   local size skip=0
-  size="$(stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null)" || return 1
-  [ -n "$size" ] || return 1
+  # GNU 的 stat -c 要先試：GNU 的 -f 是檔案系統狀態，失敗前會先在 stdout 印多行；BSD 不認 -c，stdout 不會有東西
+  size="$(stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null)" || return 1
+  case "$size" in ''|*[!0-9]*) return 1 ;; esac
   [ "$size" -gt 8000000 ] && skip=$(( (size - 8000000) / 65536 ))
   dd if="$1" bs=65536 skip="$skip" 2>/dev/null | grep -F -e toolUseResult -e task-notification | jq -n -R -e --argjson now "${2:-$(date +%s)}" '
     def epoch: (try (capture("^(?<b>[^.]+?)(\\.(?<f>[0-9]+))?Z$") | (.b + "Z" | fromdateiso8601) + ("0." + (.f // "0") | tonumber)) catch null) // null;
