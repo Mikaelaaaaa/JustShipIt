@@ -8,9 +8,9 @@
 # 一條規則都沒有時什麼都遮不到，跟 commit 掃描一樣擋下，不寫出未遮的檔
 | if ($res | length) == 0 then error("secret-patterns.txt 沒有任何規則，遮不了密鑰") else . end
 | def redact: reduce $res[] as $re (.; gsub($re; "[REDACTED]"));
-  # 鍵和值是兩個字串時 pattern 對不到（password 在鍵、密碼在值），所以照鍵名遮值
+  # 鍵和值是兩個字串時 pattern 對不到（password 在鍵、密碼在值），所以照鍵名遮值；不認 pwd，它常是工作目錄
   def clean: walk(if type == "string" then redact
-    elif type == "object" then with_entries(if (.key | test("password|passwd|secret|token"; "i")) and (.value | type) == "string" then .value = "[REDACTED]" else . end)
+    elif type == "object" then with_entries(if (.key | test("password|passwd|secret|token|api_?key|authorization|credential"; "i")) and (.value | type) == "string" then .value = "[REDACTED]" else . end)
     else . end);
   fromjson?
   | select(.type == "user" or .type == "assistant")

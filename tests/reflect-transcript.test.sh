@@ -113,6 +113,7 @@ SECRETS=("AKIA""ABCDEFGHIJKLMNOP" "ghp_$(rep a 36)" "sk-ant-$(rep a 80)" "postgr
 HF="hf_$(rep c 34)"
 USR="AKIA""QRSTUVWXYZ234567"; TXT="ghp_$(rep d 36)"; ARR="hf_$(rep e 34)"
 KVP="kv-pass""word-1"; KVS="kv-sec""ret-2"; KVT="kv-tok""en-3"
+KVA="kv-auth""header-4"; KVK="kv-api""key-5"; KVAK="kv-api""key-6"; KVC="kv-cred""ential-7"
 {
   printf '%s\n' '{"type":"user","message":{"content":"抽密鑰"}}'
   for s in "${SECRETS[@]}"; do tool "run $s now"; done
@@ -125,15 +126,18 @@ KVP="kv-pass""word-1"; KVS="kv-sec""ret-2"; KVT="kv-tok""en-3"
   jq -nc --arg c "貼了 $USR" '{type:"user",message:{content:$c}}'
   jq -nc --arg c "key $TXT" '{type:"assistant",message:{content:[{type:"text",text:$c}]}}'
   jq -nc --arg c "found $ARR" '{type:"user",message:{content:[{type:"tool_result",content:[{type:"text",text:$c}]}]}}'
-  # 鍵和值拆在兩個字串（R9.1）：鍵名含 password、secret、token 的值要遮，其他鍵的值照留
-  jq -nc --arg p "$KVP" --arg s "$KVS" --arg t "$KVT" \
-    '{type:"assistant",message:{content:[{type:"tool_use",name:"Login",input:{user:"alice",Password:$p,client_secret:$s,auth:{api_token:$t}}}]}}'
+  # 鍵和值拆在兩個字串（R9.1、D11）：鍵名含 password、secret、token、api_key、apikey、authorization、credential 的值要遮；
+  # pwd、cwd 是工作目錄，照留
+  jq -nc --arg p "$KVP" --arg s "$KVS" --arg t "$KVT" --arg a "$KVA" --arg k "$KVK" --arg ak "$KVAK" --arg c "$KVC" \
+    '{type:"assistant",message:{content:[{type:"tool_use",name:"Login",input:{user:"alice",Password:$p,client_secret:$s,auth:{api_token:$t},
+      Authorization:$a,x_api_key:$k,apikey:$ak,db_credential:$c,pwd:"/repo",cwd:"/repo/sub"}}]}}'
 } > "$SPROJ/s.jsonl"
 sout="$(cd "$R" && opsx transcript-extract sec 2>"$FX/err")" || fail "有密鑰的 transcript 要回 0: $(cat "$FX/err")"
 assert_grep '"c":"貼了 \[REDACTED\]"' "$sout"; assert_grep '"c":"key \[REDACTED\]"' "$sout"
 assert_eq "$(jq -r 'select(.c | startswith("[tool] Login")) | .c' "$sout")" \
-  '[tool] Login {"user":"alice","Password":"[REDACTED]","client_secret":"[REDACTED]","auth":{"api_token":"[REDACTED]"}}' "鍵名含密碼字樣的值要遮、其他鍵照留"
-for s in "${SECRETS[@]}" "$HF" "$USR" "$TXT" "$ARR" "$KVP" "$KVS" "$KVT"; do
+  '[tool] Login {"user":"alice","Password":"[REDACTED]","client_secret":"[REDACTED]","auth":{"api_token":"[REDACTED]"},"Authorization":"[REDACTED]","x_api_key":"[REDACTED]","apikey":"[REDACTED]","db_credential":"[REDACTED]","pwd":"/repo","cwd":"/repo/sub"}' \
+  "鍵名含密碼字樣的值要遮、其他鍵照留"
+for s in "${SECRETS[@]}" "$HF" "$USR" "$TXT" "$ARR" "$KVP" "$KVS" "$KVT" "$KVA" "$KVK" "$KVAK" "$KVC"; do
   grep -qF -- "$s" "$sout" && fail "抽出檔不能含密鑰樣本 ${s}：$(cat "$sout")"
 done
 grep -qF 'ghp_b' "$sout" && fail "跨過截斷點的密鑰前半段不能漏出：$(cat "$sout")"
