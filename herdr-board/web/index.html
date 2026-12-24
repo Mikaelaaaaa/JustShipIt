@@ -1621,7 +1621,8 @@ function submitNew(){
   if(newReading){toast('附件還在讀，讀完再送',true);return;}
   if(ui.busy){toast('上一個動作還在跑，輸入先留著，等一下再送',true);return;}
   const text=$('#new-text').value,name=$('#new-name').value.trim(),sent=newFiles.slice(),gen=newGen;
-  const req=newRequest(text,sent,newRepo(),name,$('#new-not-security').value,$('#new-security').checked);if(!req)return;
+  const reason=$('#new-not-security').value,security=$('#new-security').checked;
+  const req=newRequest(text,sent,newRepo(),name,reason,security);if(!req)return;
   if(!name){toast('先填卡名：它會是卡名、PR 名和 branch 名',true);$('#new-name').focus();return;}
   if(!CARD_NAME_RE.test(name)||name.length>32){toast('卡名要是 kebab-case（小寫英文開頭，小寫英數以單一 - 連接），最多 32 字：'+name,true);$('#new-name').focus();return;}
   if(req.body.security&&req.body.not_security){toast('「是安全問題」與「不是安全問題的理由」只能選一個：取消勾選或清掉理由',true);$('#new-not-security').focus();return;}
@@ -1632,6 +1633,8 @@ function submitNew(){
     if(gen===newGen){
       newFiles=newFiles.filter(f=>!sent.includes(f));
       if($('#new-text').value===text)$('#new-text').value='';
+      if($('#new-not-security').value===reason)$('#new-not-security').value='';
+      if(security&&$('#new-security').checked)$('#new-security').checked=false;
       if(!newFiles.length&&!$('#new-text').value)closeNew();else renderNewFiles();
     }
     return r;

@@ -95,13 +95,21 @@ def check(top: str, slug: str) -> tuple:
     # 有子 change 的卡，規格寫在 subs/<子>/specs/
     deltas = glob.glob(os.path.join(glob.escape(card), "specs", "*", "spec.md"))
     deltas += glob.glob(os.path.join(glob.escape(card), "subs", "*", "specs", "*", "spec.md"))
-    for delta in sorted(deltas):
-        text = read(delta)
+    texts = {delta: read(delta) for delta in sorted(deltas)}
+    # 另一個子 change ADDED 的 requirement 歸檔後才進主規格，MODIFIED 要跟它比
+    added = {}
+    for delta, text in texts.items():
+        added.setdefault(os.path.basename(os.path.dirname(delta)), {}).update(requirements(text, "ADDED"))
+    for delta, text in texts.items():
         modified = requirements(text, "MODIFIED")
         if not modified:
             continue
         cap = os.path.basename(os.path.dirname(delta))
-        main = requirements(read(os.path.join(top, "openspec", "specs", cap, "spec.md")))
+        main_path = os.path.join(top, "openspec", "specs", cap, "spec.md")
+        if os.path.exists(main_path) or not added.get(cap):
+            main = {**added.get(cap, {}), **requirements(read(main_path))}
+        else:
+            main = added[cap]
         old_name = renames(text)
         for name, scenarios in modified.items():
             was = old_name.get(name, name)

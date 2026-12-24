@@ -54,6 +54,17 @@ check; assert_eq "$(cat "$OUT")" '"R" 少了 scenario "B"' "主殼與子殼同�
 sub_delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n- **WHEN** a\n\n#### Scenario: B\n- **WHEN** b\n'
 check; assert_eq "$?" 0 "子 change 沒少退出 0：$(cat "$OUT")$(cat "$ERR")"
 assert_eq "$(cat "$OUT")" "" "子 change 沒少不印"
+# 一個子 change ADDED 新 capability、另一個 MODIFIED 同一個：主規格不在，拿 ADDED 的那份比
+add_modify() {
+  rm -rf "$C"; mkdir -p "$C/subs/sub1/specs/newcap" "$C/subs/sub2/specs/newcap"
+  printf '## ADDED Requirements\n\n### Requirement: N\n\n#### Scenario: A\n#### Scenario: B\n' > "$C/subs/sub1/specs/newcap/spec.md"
+  printf '%b' "$1" > "$C/subs/sub2/specs/newcap/spec.md"
+}
+add_modify '## MODIFIED Requirements\n\n### Requirement: N\n\n#### Scenario: A\n'
+check; assert_eq "$?" 1 "ADDED＋MODIFIED 少 scenario 退出 1：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" '"N" 少了 scenario "B"' "ADDED＋MODIFIED 少 scenario 印一行"
+add_modify '## MODIFIED Requirements\n\n### Requirement: N\n\n#### Scenario: A\n#### Scenario: B\n'
+check; assert_eq "$?" 0 "ADDED＋MODIFIED 沒少退出 0：$(cat "$OUT")$(cat "$ERR")"
 
 # --- MODIFIED 的 requirement 在主規格找不到：印出來、退出 1 ---
 main_spec "$MAIN_R"

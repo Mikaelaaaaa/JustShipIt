@@ -161,6 +161,32 @@ assert.strictEqual($('#new-text').value, '送出後才打的', '送出期間打�
 assert.deepStrictEqual(m.newFiles.map(f => f.name), ['later.png'], '送出期間加的檔留著');
 assert.strictEqual($('#newbar').hidden, false, '還有東西就不關');
 m.closeNew();
+
+// 送出成功但輸入列沒關：送出的理由與勾選清掉，不帶給下一張（R16.2）
+postResult = () => new Promise(r => { release = () => r({ok: true, stdout: 'me-3'}); });
+m.openNew(); $('#new-name').value = 'reason-sent'; $('#new-text').value = 'grant-gate 擋太多';
+$('#new-not-security').value = '只是解析器擋太多';
+m.submitNew(); await flush();
+$('#new-text').value = '下一張';
+release(); await flush(); await flush();
+assert.strictEqual($('#newbar').hidden, false, '還有字就不關');
+assert.strictEqual($('#new-not-security').value, '', '送出的理由清掉');
+m.closeNew();
+m.openNew(); $('#new-name').value = 'security-sent'; $('#new-text').value = 'grant-gate 放行了 push';
+$('#new-security').checked = true;
+m.submitNew(); await flush();
+$('#new-text').value = '下一張';
+release(); await flush(); await flush();
+assert.strictEqual($('#new-security').checked, false, '送出的勾選清掉');
+m.closeNew();
+// 送出期間改過的理由留著
+m.openNew(); $('#new-name').value = 'reason-edited'; $('#new-text').value = 'grant-gate 擋太多';
+$('#new-not-security').value = '舊理由';
+m.submitNew(); await flush();
+$('#new-text').value = '下一張'; $('#new-not-security').value = '新理由';
+release(); await flush(); await flush();
+assert.strictEqual($('#new-not-security').value, '新理由', '送出期間改的理由留著');
+m.closeNew();
 postResult = () => ({ok: true, stdout: 'me-1'});
 
 // 忙碌時不送也不清
