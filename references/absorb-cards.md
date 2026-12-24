@@ -20,7 +20,7 @@
 
 ### 3. 併 design 與 spec，帶 --folded
 
-來源卡的 D 接在目標 design.md 最大的 D 後面重新編號，每條的 理由／否決／依據 照抄，再加一行 `來源：<來源卡> D<n>`，讓 review 對得回原本的決定。兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者。
+來源卡的 D 接在目標 design.md 最大的 D 後面重新編號，每條的 理由／否決／依據 照抄，再加一行 `來源：<來源卡> D<n>`，讓 review 對得回原本的決定。兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案整理再往下。
 
 來源卡的 `specs/<capability>/spec.md` 搬進目標的 specs/；兩張卡改同一個 capability 時，把 Requirement 併成一份，同名 Scenario 不能留兩條。併完跑 `opsx check <目標>`，它沒有輸出才往下；`openspec validate <目標> --strict` 看退出碼：退出 0 才往下，它成功時也會印一行。`opsx check` 有輸出或 `openspec validate` 退出非 0 時，先修掉再跑；同一行修了兩輪還在，就開 `type: decision` gate 寫出那一行與試過的做法，停下不跑指令。整理完才帶 `--folded` 跑 `opsx merge-card --in-progress`，沒帶時指令會列出還要整理的檔並拒跑。
 
@@ -40,7 +40,7 @@
 - 綠，而且是因為目標分支已經做了同一件事：在回覆記下這幾個測試與目標分支上守同一行為的測試，保留目標的測試，丟掉重複的來源測試。被併的卡本來就是同一件事，這種綠是常見的。
 - 其他的綠：套上去就已經綠的測試，證明不了它守得住目標分支上的行為：停下，先改測試讓它在目標分支上紅，再往下。改好之後用 `git diff --output=<scratch>/<來源卡>-fixed.patch -- <測試檔…>` 存下，下一步拿掉測試時它會跟著被拿掉。
 
-看過紅之後拿掉剛套的測試（`git merge` 不收工作目錄裡跟它改同一個檔的改動）：已有的測試檔用 `git checkout HEAD -- <已有的測試檔…>`，patch 新加的測試檔用 `git rm -f <新測試檔…>`。再 `git merge <來源 sha>` 套程式與測試，跑到綠。衝突時照第 1 步的順序由後套的那張解，不在衝突標記上直接挑一邊。有存下改過的測試時，merge 之後用 `git apply --3way <scratch>/<來源卡>-fixed.patch` 套回，跑一次看它是綠的；它在 merge 前的目標分支上是紅的，上面已經看過。丟掉的重複來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。最後 `git merge-base --is-ancestor <來源 sha> HEAD` 退出 0，才算這張來源卡進了目標分支；沒過就開 `type: decision` gate 寫出 `<來源 sha>` 與目標分支的 HEAD。
+看過紅之後拿掉剛套的測試（`git merge` 不收工作目錄裡跟它改同一個檔的改動）：已有的測試檔用 `git checkout HEAD -- <已有的測試檔…>`，patch 新加的測試檔用 `git rm -f <新測試檔…>`。再 `git merge <來源 sha>` 套程式與測試，跑到綠。衝突時照第 1 步的順序由後套的那張解，不在衝突標記上直接挑一邊。有存下改過的測試時，merge 之後用 `git apply --3way <scratch>/<來源卡>-fixed.patch` 套回，跑一次看它是綠的；它在 merge 前的目標分支上是紅的，上面已經看過。丟掉的重複來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。最後 `git merge-base --is-ancestor <來源 sha> HEAD` 退出 0，才算這張來源卡進了目標分支；沒過就開 `type: decision` gate 寫出 `<來源 sha>` 與目標分支的 HEAD。每張來源卡做完第 4 步就 commit 一次（`git commit -m "<訊息>" -- <這張改到的檔…>`），套回的改過測試與拿掉的重複測試才不會被下一張來源卡拿掉測試那一步蓋掉。
 
 例：map-once-at-mr 併入 ee2d1e73 前跑了 `git merge-tree --write-tree HEAD ee2d1e73`，退出 0，沒有衝突。
 

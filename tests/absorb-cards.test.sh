@@ -47,6 +47,10 @@ assert_fixed '這一步任何一項沒過而開 gate 時，gate 裡寫明來源�
 assert_fixed '開始第 4 步前先看 `git status --porcelain`：要沒有輸出。有輸出代表目標卡還有沒 commit 的改動，第 4 步用 `git checkout HEAD --` 拿掉測試時會一起蓋掉：不往下，開 `type: decision` gate 寫出那些檔。' "$P2"
 # 主線原本就有的測試檔只拿掉來源卡加的案例（D59）
 assert_fixed '丟掉的重複來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。' "$P2"
+# D 互相矛盾時開題就停、不跑併卡（D63）
+assert_fixed '兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案整理再往下。' "$P1"
+# 每張來源卡做完第 4 步就 commit（D64）
+assert_fixed '每張來源卡做完第 4 步就 commit 一次（`git commit -m "<訊息>" -- <這張改到的檔…>`），套回的改過測試與拿掉的重複測試才不會被下一張來源卡拿掉測試那一步蓋掉。' "$P2"
 # 併完 check 有輸出時先修再跑，兩輪修不掉開 gate（D47）
 assert_fixed '`opsx check` 有輸出或 `openspec validate` 退出非 0 時，先修掉再跑；同一行修了兩輪還在，就開 `type: decision` gate 寫出那一行與試過的做法，停下不跑指令' "$P1"
 # fetch 失敗不憑本機記得的遠端分支判斷（D35）
