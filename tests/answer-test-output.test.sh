@@ -13,8 +13,9 @@ V="packages/db/src/queries/__tests__"
 mkdir -p "$R/tests" "$R/$V"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
 printf 'test("a", () => {})\n' > "$R/a.test.ts"
+printf 'test("b", () => {})\n' > "$R/b.test.ts"
 printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
-git -C "$R" add tests a.test.ts packages
+git -C "$R" add tests a.test.ts b.test.ts packages
 git -C "$R" commit -qm tests
 mk_change "$R" demo-card
 C="$R/openspec/changes/demo-card"
@@ -64,6 +65,111 @@ EOF
 
 # 紀錄寫進去之後 verdict 讀得到
 opsx test-record verdict demo-card --repo "$R" tests/test_a.py | grep -q $'\tred\tskipped 1' || fail "answer 寫的紀錄 verdict 要讀得到"
+
+# ---------- 帶完整輸出與指令（--output-file、--cmd）寫成每檔紀錄，答案文字照寫一行摘要 ----------
+printf ' ✓ a.test.ts (3 tests) 4ms\n ✓ b.test.ts (2 tests) 1ms\n\n Test Files  2 passed (2)\n      Tests  5 passed (5)\n' > "$FX/vitest-two.txt"
+while IFS='|' read -r cmd fx want; do
+  gates; opened
+  n="$(lines "$J")"
+  opsx answer demo-card --gate ring3-run --cmd "$cmd" --output-file "$fx" -- "協調者代跑：$cmd → exit 0" >/dev/null || fail "answer 退出非 0：$cmd"
+  assert_eq "$(lines "$J")" "$((n + 1))" "帶輸出檔要多一筆紀錄：$cmd"
+  rec="$(tail -n 1 "$J")"
+  assert_eq "$(printf '%s' "$rec" | jq -r .source)" answer "source：$cmd"
+  assert_eq "$(printf '%s' "$rec" | jq -r .cmd)" "$cmd" "紀錄的指令是帶來的指令：$cmd"
+  assert_eq "$(printf '%s' "$rec" | counts '.files["a.test.ts"]')" "$want" "a.test.ts 的計數：$cmd"
+  grep -qF "answer: 協調者代跑：$cmd → exit 0" "$C/gates.md" || fail "答案要照寫一行摘要：$cmd"
+done <<EOF
+pnpm vitest run a.test.ts|$F/vitest-pass.txt|3 0 0
+pnpm exec vitest run a.test.ts|$F/vitest-pass.txt|3 0 0
+pnpm vitest run a.test.ts b.test.ts|$FX/vitest-two.txt|3 0 0
+EOF
+assert_eq "$(tail -n 1 "$J" | counts '.files["b.test.ts"]')" "2 0 0" "一次跑兩個檔，b.test.ts 也有自己的一列"
+# 指令以失敗結束（--failed）：紀錄標成整次失敗，蓋掉同內容較舊的綠紀錄
+gates; opened
+opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --failed --output-file "$F/vitest-fail.txt" -- "協調者代跑：pnpm vitest run a.test.ts → exit 1" >/dev/null || fail "answer 退出非 0：--failed"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "--failed 的紀錄要標成整次失敗"
+opsx test-record verdict demo-card --repo "$R" a.test.ts | grep -q $'\tred' || fail "--failed 之後 a.test.ts 要判紅"
+# 帶輸出檔但只記得到總數（一個案例都沒跑）：答案照寫，stderr 與送給 agent 的話都說不算任何檔（D11）
+printf '\n Test Files  no tests\n      Tests  no tests\n' > "$FX/vitest-none.txt"
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$FX/vitest-none.txt" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：只記總數"
+assert_eq "$(lines "$J")" "$((n + 1))" "只記總數也照寫一筆：$err"
+assert_grep '^status: answered' "$C/gates.md"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+grep -q '不算任何檔' "$OPSX_FAKE_LOG" || fail "agent 要收到不算任何檔：$(cat "$OPSX_FAKE_LOG")"
+# 選項沒成對、輸出檔讀不到：不動 gates.md、不寫紀錄，退出非 0
+while IFS='|' read -r why want; do
+  gates; opened
+  n="$(lines "$J")"
+  case "$why" in
+    only-file) set -- --output-file "$F/vitest-pass.txt" ;;
+    only-cmd) set -- --cmd 'pnpm vitest run a.test.ts' ;;
+    only-failed) set -- --failed ;;
+    only-run-dir) set -- --run-dir "$R" ;;
+    missing-file) set -- --cmd 'pnpm vitest run a.test.ts' --output-file "$FX/nope.txt" ;;
+    empty-cmd) set -- --cmd '' --output-file "$F/vitest-pass.txt" ;;
+    empty-file) set -- --cmd 'pnpm vitest run a.test.ts' --output-file '' ;;
+    not-run-gate) set -- --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" ;;
+    not-run-unrecorded) set -- --unrecorded 'No space left on device' ;;
+  esac
+  case "$why" in not-run-*) set -- --gate pick "$@" ;; *) set -- --gate ring3-run "$@" ;; esac
+  before="$(cat "$C/gates.md")"
+  rc=0; err="$(opsx answer demo-card "$@" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" != 0 ] || fail "$why 要退出非 0"
+  printf '%s' "$err" | grep -qF -- "$want" || fail "$why 的訊息要有「${want}」：$err"
+  assert_eq "$(cat "$C/gates.md")" "$before" "$why 不能動 gates.md"
+  assert_eq "$(lines "$J")" "$n" "$why 不寫紀錄"
+done <<'EOF'
+only-file|--output-file 與 --cmd 要一起給
+only-cmd|--output-file 與 --cmd 要一起給
+only-failed|--failed 要跟 --output-file、--cmd 一起給
+only-run-dir|--run-dir 要跟 --output-file、--cmd 一起給
+missing-file|讀不到
+empty-cmd|--output-file 與 --cmd 要一起給
+empty-file|--output-file 與 --cmd 要一起給
+not-run-gate|不是 needs: run
+not-run-unrecorded|不是 needs: run
+EOF
+# --run-dir 是代跑時測試實際跑的目錄：跟卡的 worktree 是同一個才寫紀錄，不同就不寫並說明，答案照寫
+OTHER="$FX/other-wt"; git -C "$R" worktree add -q --detach "$OTHER"
+while IFS='|' read -r dir want; do
+  gates; opened
+  n="$(lines "$J")"
+  err="$(opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" --run-dir "$dir" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：--run-dir $dir"
+  assert_eq "$(lines "$J")" "$((n + want))" "--run-dir $dir 的紀錄筆數"
+  [ "$want" = 1 ] || printf '%s' "$err" | grep -qF '不是卡的 worktree' || fail "--run-dir 不同要說明：$err"
+  [ "$want" = 1 ] || printf '%s' "$err" | grep -qF "在 $R 自己跑一次" || fail "--run-dir 不同要說在卡的 worktree 自己跑一次：$err"
+  assert_grep '^status: answered' "$C/gates.md"
+done <<EOF
+$R|1
+$OTHER|0
+EOF
+git -C "$R" worktree remove --force "$OTHER"
+# 協調者存不了代跑的輸出（--unrecorded）：不寫紀錄，送給 agent 的話說原因，不叫它貼回輸出（design D7）
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run --unrecorded 'No space left on device' -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：--unrecorded"
+assert_eq "$(lines "$J")" "$n" "--unrecorded 不寫紀錄"
+printf '%s' "$err" | grep -qF '協調者存不了代跑的輸出，沒寫成測試紀錄：No space left on device' || fail "stderr 要說協調者存輸出失敗：$err"
+grep -qF '協調者存不了代跑的輸出' "$OPSX_FAKE_LOG" || fail "agent 要知道協調者存輸出失敗：$(cat "$OPSX_FAKE_LOG")"
+! printf '%s' "$err" | grep -q '貼回完整的測試輸出' || fail "--unrecorded 不能叫人貼回輸出：$err"
+assert_grep '^status: answered' "$C/gates.md"
+# 帶了輸出檔就只解析輸出檔，答案文字裡的測試輸出不算
+gates; opened
+printf 'No test files found, exiting with code 1\n' > "$FX/vitest-none-only.txt"
+n="$(lines "$J")"
+opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$FX/vitest-none-only.txt" -- "$(cat "$F/vitest-pass.txt")" >/dev/null 2>&1 || fail "answer 退出非 0：輸出檔認不得"
+assert_eq "$(lines "$J")" "$n" "輸出檔認不得就不寫，不改去解析答案文字"
+# 開 gate 之後內容變了：帶輸出檔也不寫，答案照寫，agent 知道原因
+gates; opened
+printf 'def test_a():\n    assert 1\n' > "$R/tests/test_a.py"
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" >/dev/null 2>&1 || fail "內容變了時帶輸出檔的 answer 不能失敗"
+assert_eq "$(lines "$J")" "$n" "帶輸出檔、內容變了不寫紀錄"
+grep -q '開 gate 之後內容變了' "$OPSX_FAKE_LOG" || fail "agent 要知道內容變了：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^status: answered' "$C/gates.md"
+git -C "$R" checkout -q -- tests/test_a.py
 
 # ---------- 不寫紀錄的情況：答案照寫 ----------
 # needs: run 的 gate 在講測試，答案裡沒有測試輸出：答案照收，stderr 與送給 agent 的話都說沒寫成紀錄（design D37）

@@ -137,6 +137,8 @@ def command_kind(cmd: str) -> tuple | None:
         toks = toks[1:]
     if toks[:2] in (["pnpm", "vitest"], ["pnpm", "test"]):
         return "vitest", toks[2:]
+    if toks[:3] == ["pnpm", "exec", "vitest"]:
+        return "vitest", toks[3:]
     if toks[:2] == ["bash", "tests/run.sh"]:
         return "runsh", toks[2:]
     for prefix in PYTEST_PREFIXES:
@@ -186,6 +188,12 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             totals = c
     if totals is None:
         return None
+    files = vitest_files(output, cwd, wt)
+    return None if files is None else (files, totals, 0, 0)
+
+
+def vitest_files(output: str, cwd: str, wt: str) -> dict | None:
+    """每檔行加總成 {檔: 計數}；有一行的計數認不得就回 None。"""
     files = {}
     listing = []
     for line in output.splitlines():
@@ -200,7 +208,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             c["failed"] = max(1, int(m.group(3)) - c["skipped"])
         c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
         add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
-    return files, totals, 0, 0
+    return files
 
 
 def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
@@ -490,6 +498,11 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             parsed = parse_pytest(output, kind[1], cwd, wt, trust_args=source == "hook")
         else:
             parsed = PARSERS[kind[0]](output, kind[1], cwd, wt)
+        if parsed is None and outcome == "failed" and kind[0] == "vitest":
+            # 逾時被殺的 vitest 印了每檔行、還沒印總數行：整次失敗，列到的檔都判紅，總數就是每檔加總
+            files = vitest_files(output, cwd, wt)
+            if files:
+                parsed = files, {k: sum(c[k] for c in files.values()) for k in zero()}, 0, 0
         # 人貼回的不一定是建議那條指令的輸出：格式對不上時照總結行認，只記總數（D15）
         if parsed is None and source == "answer":
             guessed = guess_format(output, cwd)

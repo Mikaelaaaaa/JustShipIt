@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
+# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] [--cmd <指令> --output-file <檔> [--run-dir <目錄>] [--failed] | --unrecorded <原因>] <text…>：回一個 gate。
+# --cmd 與 --output-file 一起給時，needs: run gate 的測試紀錄從輸出檔照指令解析，不解析答案文字；--failed 表示指令以非 0 結束。
+# --run-dir 是測試實際跑的目錄：不是卡的 worktree 時不寫紀錄，指紋才不會記在沒跑過的內容上。不是 needs: run 的 gate 帶輸出檔或 --unrecorded 就不作答（design D6、D10）。
+# --unrecorded <原因>：協調者存不了代跑的輸出，答案照寫，原因照實送給 agent，不叫它貼回輸出（design D7）。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
@@ -15,9 +18,14 @@
 source "$OPSX_ROOT/bin/lib/route.sh"
 
 opsx_answer() {
-  local slug="" sub="" gate="" grant="" top="" by="" text=()
+  local slug="" sub="" gate="" grant="" top="" by="" text=() run_cmd="" run_out="" run_given="" run_dir="" run_failed="" run_unrec=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --cmd) [ $# -ge 2 ] || die "answer: --cmd 要接指令"; run_cmd="$2"; run_given=1; shift 2 ;;
+      --output-file) [ $# -ge 2 ] || die "answer: --output-file 要接檔案"; run_out="$2"; run_given=1; shift 2 ;;
+      --run-dir) [ $# -ge 2 ] || die "answer: --run-dir 要接目錄"; run_dir="$2"; shift 2 ;;
+      --unrecorded) [ $# -ge 2 ] && [ -n "$2" ] || die "answer: --unrecorded 要接原因"; run_unrec="$2"; shift 2 ;;
+      --failed) run_failed=1; shift ;;
       --sub) sub="$2"; shift 2 ;;
       --by) by="$2"; shift 2 ;;
       --gate) gate="$2"; shift 2 ;;
@@ -28,7 +36,17 @@ opsx_answer() {
       *) if [ -z "$slug" ]; then slug="$1"; else text+=("$1"); fi; shift ;;
     esac
   done
-  [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] <text…>"
+  [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--cmd <指令> --output-file <檔> [--run-dir <目錄>] [--failed]] <text…>"
+  [ -z "$run_unrec" ] || [ -z "$run_given$run_dir$run_failed" ] || die "answer: --unrecorded 不跟 --cmd、--output-file、--run-dir、--failed 一起給"
+  if [ -n "$run_given" ]; then
+    [ -n "$run_out" ] && [ -n "$run_cmd" ] || die "answer: --output-file 與 --cmd 要一起給，都不能是空的"
+    [ -f "$run_out" ] && [ -r "$run_out" ] || die "answer: 讀不到 --output-file $run_out"
+    [ -z "$run_dir" ] || [ -d "$run_dir" ] || die "answer: --run-dir $run_dir 不是目錄"
+  elif [ -n "$run_failed" ]; then
+    die "answer: --failed 要跟 --output-file、--cmd 一起給"
+  elif [ -n "$run_dir" ]; then
+    die "answer: --run-dir 要跟 --output-file、--cmd 一起給"
+  fi
   case "$grant" in ""|this|card|repo) ;; *) die "answer: --grant 要是 this|card|repo，收到 $grant" ;; esac
   case "$by" in ""|coordinator) ;; *) die "answer: --by 只收 coordinator，收到 $by" ;; esac
   [ -n "$top" ] || top="$(git_toplevel)"
@@ -46,7 +64,7 @@ opsx_answer() {
 
   # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2；成功印 "dispatched" 或 "undispatched"
   local result
-  result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
+  result="$(OPSX_A_RECORD="$run_given$run_unrec" OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
 import fcntl, os, re, sys, time, tomllib
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, cardtasks, gatetype, grantactions, jsonfile, mcpgrant, safefile
@@ -116,6 +134,8 @@ if job_path:
         fail("answer: 一次性協調者的交辦清單 %s 讀不了（%s），不作答" % (job_path, ex))
     if (os.path.realpath(d), title_of(sec)) not in {(os.path.realpath(gd), gid) for _, gd, gid in job_gates}:
         fail("answer: 「%s」不在這次交辦給一次性協調者的題目裡，不能答" % title_of(sec))
+if e["OPSX_A_RECORD"] and field("needs") != "run":
+    fail("answer: gate「%s」不是 needs: run，代跑的輸出與原因都不會記；拿掉 --cmd、--output-file、--unrecorded 再答" % title_of(sec))
 if grant and gatetype.normalize(gtype) != gatetype.APPROVAL:
     fail("answer: --grant 只對 type: approval 的 gate 有意義，「%s」是 %s" % (gate, gtype or "沒寫 type"))
 if grant == "repo" and action == "merge":
@@ -233,8 +253,12 @@ PY
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"
   opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
   suggestion="${result%%$'\n'*}"; result="${result#*$'\n'}"
-  if [ "${needs_run%% *}" = needs-run ]; then
-    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$suggestion")"
+  if [ "${needs_run%% *}" = needs-run ] && [ -n "$run_unrec" ]; then
+    # 協調者那邊存輸出失敗（design D7）：不解析答案文字，原因照實說，不叫 agent 貼回它手上沒有的輸出
+    unrecorded="協調者存不了代跑的輸出，沒寫成測試紀錄：$run_unrec"
+    printf 'answer: %s\n' "$unrecorded" >&2
+  elif [ "${needs_run%% *}" = needs-run ]; then
+    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$suggestion" "$run_out" "$run_cmd" "$run_failed" "$run_dir")"
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -278,11 +302,25 @@ PY
 
 # needs: run 的答案若貼了測試輸出，用紀錄 hook 同一套解析器寫成 source answer 的紀錄，指紋取卡 worktree 當下。
 # 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫，gate 在講測試時說一聲（design D37）。
+# 帶了輸出檔與指令（協調者代跑）時改用它們：一行答案裡沒有每檔行，照指令解析才有範圍檢查。
 # 沒寫成時印一行原因，給 stderr 與送給 agent 的話用；這一步失敗不擋答案，一律回 0。
-answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空> <gate 的建議>
+answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空> <gate 的建議> [<輸出檔> <指令> <1 表示指令失敗> <跑測試的目錄>]
   local wt rc=0 err
   if ! wt="$(st_card_worktree "$1" "$2")"; then
     printf '找不到 %s 的 worktree，貼回的輸出沒寫成測試紀錄' "$2"
+    return 0
+  fi
+  # 子殼的代跑題在主卡 worktree 跑，子殼的紀錄卻認子殼自己的 worktree：兩邊內容不同，不寫
+  if [ -n "${11:-}" ] && [ "$(cd "${11}" && pwd -P)" != "$(cd "$wt" && pwd -P)" ]; then
+    printf '測試跑在 %s，不是卡的 worktree %s，代跑的輸出沒寫成測試紀錄；要算數就在 %s 自己跑一次' "${11}" "$wt" "$wt"
+    return 0
+  fi
+  if [ -n "${8:-}" ]; then
+    err="$(bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$9" ${10:+--failed} --gate "$4" --opened-at "$5" < "$8" 2>&1 >/dev/null)" || rc=$?
+    case "$rc" in
+      0) case "$err" in *不算任何檔*) printf '%s' "$err" ;; esac ;;
+      *) printf '代跑的輸出沒寫成測試紀錄：%s' "$err" ;;
+    esac
     return 0
   fi
   # 建議原文交給 add，由它取出測試指令判斷格式與 ::（design D5）
