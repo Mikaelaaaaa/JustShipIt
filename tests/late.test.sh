@@ -52,6 +52,16 @@ assert_eq "$rc" 0 "remote 沒有這個分支：$(cat "$FX/err")"
 assert_eq "$(cat "$FX/out")" none
 git -C "$BARE" branch -q -m feat/g/gone feat/g/m
 
+# --- --open-gate 時 gates.md 的鎖被占：題沒開，退出 3（跟「開了題」的 1 分開），不在鎖外寫 ---
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$CARD/gates.md" 60
+late --open-gate; rc=$?
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+assert_eq "$rc" 3 "鎖被占沒開題要退出 3：$(cat "$FX/out" "$FX/err")"
+grep -q '這次沒開' "$FX/err" || fail "stderr 要說題這次沒開：$(cat "$FX/err")"
+assert_no_file "$CARD/gates.md"
+rm -f "$CARD/gates.md.lock"
+
 # --- --open-gate：開一次，再跑不重複 ---
 late --open-gate; rc=$?
 assert_eq "$rc" 1

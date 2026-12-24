@@ -44,11 +44,11 @@ opsx_answer() {
   local handed; handed="$(card_handed "$repo" "$slug")" || die "answer: 讀不懂 dispatch.json"
   mkdir -p "$OPSX_STATE_DIR"
 
-  # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2；成功印 "dispatched" 或 "undispatched"
+  # 一段 python 做完驗證與所有檔案改動：失敗在哪一步就印哪一步，退出 2（gates.md 的鎖被占退出 3）；成功印 "dispatched" 或 "undispatched"
   local result
   result="$(OPSX_A_DIR="$d" OPSX_A_GATE="$gate" OPSX_A_BY="$by" OPSX_A_GRANT="$grant" OPSX_A_TEXT="$answer" OPSX_A_REPO="$repo" OPSX_A_SLUG="$slug" \
             OPSX_A_SD="$OPSX_STATE_DIR" OPSX_A_NOW="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
-import fcntl, os, re, sys, time, tomllib
+import os, re, sys, time, tomllib
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, cardtasks, gatetype, grantactions, jsonfile, mcpgrant, safefile
 e = os.environ
 d, gate, grant, text, repo, slug, sd, now = (e["OPSX_A_DIR"], e["OPSX_A_GATE"], e["OPSX_A_GRANT"], e["OPSX_A_TEXT"],
@@ -64,9 +64,13 @@ if not text:
 
 gates_path = os.path.join(d, "gates.md")
 # 長駐協調者與一次性可能同時答同一題：從讀 status 到寫完都鎖著，第二個讀到的已是 answered（oneshot-load-limits D7）。
-# 鎖旁邊的檔，不鎖 gates.md：write_atomic 換 inode。行程結束才放
-gates_lock = safefile.open_lock(gates_path + ".lock")
-fcntl.flock(gates_lock, fcntl.LOCK_EX)
+# 行程結束才放：留著 gates_held 的參照，不然 generator 被回收時鎖就放了
+gates_held = safefile.gates_lock(gates_path)
+try:
+    gates_held.__enter__()
+except safefile.GatesLockBusy as ex:
+    # 鎖被占是暫時的：exit 3 跟其他失敗分開，代跑（mechrun.py）收到它下一輪重答，不當成答不進去
+    print("answer: %s，gates.md 沒改，稍後再答" % ex, file=sys.stderr); sys.exit(3)
 src = open(gates_path, encoding="utf-8").read()
 # 只給測試用：讀完停幾秒，讓另一個作答一定在這次寫入前來（tests/answer.test.sh 雙答）
 time.sleep(float(e.get("OPSX_TEST_ANSWER_READ_DELAY") or 0))
@@ -227,7 +231,7 @@ print(field("opened_at"))
 print(field("建議"))
 print(out)
 PY
-)" || exit 2
+)" || { local rc=$?; [ "$rc" = 3 ] && exit 3; exit 2; }
   local needs_run title opened_at suggestion unrecorded=""
   needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"

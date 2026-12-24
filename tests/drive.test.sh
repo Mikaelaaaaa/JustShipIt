@@ -362,6 +362,25 @@ bs_row "CI 還在跑" running 0 0 - - "" 0 0
 bs_row "pane 顯示用量上限" failed 0 0 - - "API Error: HTTP 429 rate_limit" 0 0
 [ ! -f "$ATT" ] || fail "用量上限那次不記次數: $(cat "$ATT")"
 BS_STATE=closed bs_row "MR 已關閉" failed 0 0 - - "" 0 0
+# 叫滿兩次要開 babysit-stuck 但 gates.md 的鎖被占（attempts busy）：不送 /babysit、不在鎖外寫，記等下一次輪詢
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$C/gates.md" 60
+bs_row "CI 紅、叫過 2 次、鎖被占" failed 0 2 abc1234def "CI 紅" "" 0 0
+printf '%s' "$out" | grep -q 'gates.md 的鎖被占著' || fail "babysit-stuck 撞鎖要說等下一次輪詢: $out"
+assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
+# 鎖一直被占：同一題撞鎖試滿 3 次就停下 drive、通知人、記 drive_ended，不無聲每 poll 再試（design D14）
+reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; mr_report > "$C/report.md"
+printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+printf '{"Acmecorp-CS/retry-backoff":{"head":"abc1234def","reasons":{"CI 紅":{"n":2,"at":"2026-11-05T15:00:00+08:00"}}}}' > "$ATT"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(PATH="$FX/sleepbin:$PATH" OPSX_TEST_ON_PROMPT="$FX/noop.sh" OPSX_DRIVE_MAX=10 opsx drive retry-backoff 2>&1)" || fail "babysit-stuck 撞鎖到上限 rc: $out"
+printf '%s' "$out" | grep -q '試了 3 次' || fail "babysit-stuck 撞鎖到上限要說試了幾次: $out"
+assert_eq "$(printf '%s' "$out" | grep -c '要開 gate 但 gates.md 的鎖被占著，等')" 2 "上限前只等兩次: $out"
+assert_grep '^notification show .*retry-backoff' "$OPSX_FAKE_LOG"
+assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" 0 "撞鎖期間不送 /babysit: $(cat "$OPSX_FAKE_LOG")"
+python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("drive_ended") or "")' "$OPSX_STATE_DIR/dispatch.json" | grep -q '鎖' || fail "drive_ended 要記撞鎖停下: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+rm -f "$C/gates.md.lock"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
 
 # herdr 回錯誤時 herdr_step 退避睡 poll 秒，睡完也要先重等；迴圈頂端的 wait 失敗不算 settled

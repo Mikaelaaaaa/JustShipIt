@@ -244,18 +244,27 @@ def gate_field(gate_dir, gate_id, field):
 
 
 def mark_user(gate_dir, gate_id):
-    """在 gate 那段加 by: user（已有 by: 行就換掉），board 與 todo 就把它當成等使用者。"""
+    """在 gate 那段加 by: user（已有 by: 行就換掉），board 與 todo 就把它當成等使用者。
+    在 gates.md.lock 內重讀，還是 open 才寫：使用者可能剛在看板答掉。回鎖內讀到的 status（gates.md 或這題不在時 None），
+    呼叫端只在回 open 時通知。拿不到鎖丟 safefile.GatesLockBusy。"""
     path = os.path.join(gate_dir, "gates.md")
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().split("\n")
-    head = next(i for i, line in enumerate(lines) if line.startswith("## ") and line[3:].strip() == gate_id)
-    end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    by = next((i for i in range(head + 1, end) if lines[i].startswith("by:")), None)
-    if by is None:
-        lines.insert(head + 1, "by: user")
-    else:
-        lines[by] = "by: user"
-    safefile.write_atomic(path, "\n".join(lines))
+    if not os.path.isfile(path):
+        return None
+    with safefile.gates_lock(path):
+        status = gate_field(gate_dir, gate_id, "status")
+        if status != "open":
+            return status
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        head = next(i for i, line in enumerate(lines) if line.startswith("## ") and line[3:].strip() == gate_id)
+        end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        by = next((i for i in range(head + 1, end) if lines[i].startswith("by:")), None)
+        if by is None:
+            lines.insert(head + 1, "by: user")
+        else:
+            lines[by] = "by: user"
+        safefile.write_atomic(path, "\n".join(lines))
+        return status
 
 
 def run(state):
@@ -279,7 +288,13 @@ def run(state):
         if status != "open":
             continue
         why = reason or UNANSWERED
-        mark_user(gate_dir, gate_id)
+        try:
+            status = mark_user(gate_dir, gate_id)
+        except safefile.GatesLockBusy as e:
+            mechrun.log(state, "?? %s gate %s 這輪不轉人，題還 open、下一輪再判：%s" % (label, gate_id, e))
+            continue
+        if status != "open":
+            continue
         title = "[%s] gate %s 轉給你：%s" % (label, gate_id, why)
         body = "一次性的回覆：%s" % (" ".join(last_message(out).split())[:200] or " ".join(out.split())[:200] or " ".join(err.split())[:200] or detail)
         n = subprocess.run(runtime.notify(title, body, sound="request"), stdin=subprocess.DEVNULL, capture_output=True, text=True)

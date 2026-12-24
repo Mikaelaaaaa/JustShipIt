@@ -514,6 +514,12 @@ cp "$WP0" "$R/openspec/workplan.yaml"
 LATE='late 1 abc1234 feat/g/m
 abc1234 fix: pushed after merge'
 rm -f "$MEMO"
+# 鎖被占、late gate 沒開成（opsx late 退出 3）：不收尾、記 ??、不通知，通知留到題真的開了那輪
+OPSX_TEST_LATE_RC=3 OPSX_TEST_LATE_OUT="$LATE" OPSX_TEST_LATE_ERR="opsx late: gate late-abc1234 這次沒開：gates.md 的鎖被占著" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "late gate 沒開成不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show')" 0 "late gate 沒開成不通知：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep g | grep -q '這輪沒開' || fail "要記 ?? 說 late gate 這輪沒開：$(cat "$LOG")"
+rm -f "$MEMO"
 OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx late g --repo $R --open-gate\$" "$OPSX_FAKE_LOG"
 assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "多出 commit 不收尾：$(cat "$OPSX_FAKE_LOG")"
@@ -1407,7 +1413,7 @@ rm -f "$MEMO" "$DISP"
 
 # --- drive pid 被別的程序用了：命令列不是這張卡的 drive 就重派 ---
 use_fakes ps
-sleep 30 & live=$!
+sleep 600 & live=$!   # :1535 kill 掉；要活過這段所有輪，機器忙時 30 秒不夠
 reused() { # <命令列> <重派：0 或 1> <原因片段，空字串是不檢查>
   export OPSX_TEST_PS_CMD="$1"
   cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'
@@ -1505,6 +1511,51 @@ grep -q 'opsx drive --bg 失敗：boom' "$R/openspec/changes/u/gates.md" || fail
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive') $(count '補 drive 起不來')" "0 0" "開過 gate 不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
+# drive-down 要開時 gates.md.lock 被占著（revive-relaunch-in-flight，反例）：不在鎖外寫、這輪不通知、記 ??；下一輪拿到鎖才開 gate、通知
+UG="$R/openspec/changes/u/gates.md"; printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"; before="$(cat "$UG")"
+hold_gates_lock "$UG" 30
+export OPSX_GATES_LOCK_SECONDS=1
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+unset OPSX_GATES_LOCK_SECONDS
+assert_eq "$(cat "$UG")" "$before" "鎖被占著時 gates.md 不變"
+assert_eq "$(count '補 drive 起不來')" 0 "gate 沒開成就不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || fail "log 要有 ?? 說 drive-down 的鎖被占著：$(cat "$LOG")"
+release_gates_lock
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$UG") $(count '補 drive 起不來')" "1 1" "鎖放掉的下一輪開 gate、通知一次：$(cat "$UG") $(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
+# 同上但卡已等協調者 15 分鐘：drive-down 沒開成的那輪也不重派（D50），下一輪再開 gate
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"; before="$(cat "$UG")"
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"進行中","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle"}]'
+: > "$LOG"
+hold_gates_lock "$UG" 30
+export OPSX_GATES_LOCK_SECONDS=1
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+unset OPSX_GATES_LOCK_SECONDS
+release_gates_lock
+assert_eq "$(cat "$UG")" "$before" "等協調者的卡：鎖被占著時 gates.md 不變"
+grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || fail "這輪要真的撞到 drive-down 的鎖：$(cat "$LOG")"
+assert_eq "$(count '^opsx (dispatch|stop|relaunch) u ')" 0 "drive-down 沒開成的那輪不重派：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
+# dispatch 鎖被占沒開成的 install-deps 題（install-deps.pending）：協調者下一輪補開，開成了才刪檔（design D9）
+UP="$R/openspec/changes/u/install-deps.pending"
+printf '## install-deps\ntype: decision\nstatus: open\nneeds: run\n問題: 你自己裝嗎？\n' > "$UP"
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"
+cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$UG" 30
+round || fail "rc: $(cat "$FX/out")"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+assert_not_grep '^## install-deps' "$UG"
+assert_file "$UP"
+round || fail "rc: $(cat "$FX/out")"
+unset OPSX_TEST_PS_CMD
+assert_eq "$(grep -c '^## install-deps$' "$UG")" 1 "鎖放掉後補開 install-deps：$(cat "$UG")"
+assert_grep '^## g1$' "$UG"
+assert_no_file "$UP"
+rm -f "$MEMO" "$UG"
 # 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
 # drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
 nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
@@ -3248,6 +3299,17 @@ hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 0 "第 2 次之�
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 1 0 0 "原因換成衝突：從 0 算"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 紅 10 分鐘內剛叫過：先等 agent"
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
+# relaunch 中 hand_back 不送指令也不記次數（反例）：條目 2 分鐘前開始 relaunch，當成已交回，不通知
+printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"$(ago 2)\"\}}" > "$DISP"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中：不送 /babysit、不通知、不開 gate"
+assert_eq "$(jq -r '."demo/m" // "none"' "$ATT")" none "relaunch 中不記交回次數：$(cat "$ATT")"
+# relaunch 送了 /exit，agent 一時是 unknown：一樣當成已交回，不通知 MR 卡住
+hand '"unknown"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中 agent unknown：不送 /babysit、不通知"
+# relaunching_at 是壞值：分不出在不在 relaunch，不送指令，照舊通知人 MR 卡住，log 記 ??
+printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"x\"\}}" > "$DISP"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 0 1 0 "relaunching_at 壞值：不送 /babysit，通知人"
+grep -F '?? demo/m' "$LOG" | grep -qF relaunching_at || fail "log 要有 ?? demo/m 含 relaunching_at：$(cat "$LOG")"
+printf '{"demo/m":%s}' "$DN" > "$DISP"
 rm -f "$MG" "$ATT"
 
 # --- 等 agent 修（design D18、D24、D25）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:pr（把要改的列轉成 task 的是 pr）；
@@ -4168,7 +4230,7 @@ rl_disp 2; RL_AT="$(jq -r '."demo/ra".relaunching_at' "$DISP")"
 printf '{"_stuck":{"demo/ra":"%s"}}' "$(ago 15)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(ecount '^opsx (stop|dispatch) ra ')" 0 "等協調者滿時限但在 relaunch 中不重開：$(cat "$OPSX_FAKE_LOG")"
-grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '等協調者' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含等協調者與 relaunching_at：$(cat "$LOG")"
+grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '這輪不動 pane' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含這輪不動 pane 與 relaunching_at：$(cat "$LOG")"
 assert_eq "$(memo_get _revived demo/ra)" "" "略過不算重開：$(cat "$MEMO")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 

@@ -336,15 +336,15 @@ install_deps() { # <worktree> <標記檔>：裝不起來不擋派工，原因寫
 }
 
 write_install_gate() { # <card dir> <worktree> <reason>：同一張卡再寫時 id 加流水號，不跟舊的撞
-  local d="$1" wt="$2" why="$3" id=install-deps n q cmd
+  local d="$1" wt="$2" why="$3" id=install-deps n q cmd text rc
   # 取已有的最大編號（install-deps 算 1），不數題數：前面的題被手動刪掉時不會撞 id。卡上還沒有 gates.md 時 awk 讀空的 stdin，照樣印 0；cat 的失敗在 pipefail 下用 || true 接住
   n=$(cat "$d/gates.md" 2>/dev/null | awk '/^## install-deps$/ { if (m < 1) m = 1 } /^## install-deps-[0-9]+$/ { k = substr($0, 17) + 0; if (k > m) m = k } END { print m + 0 }' || true)
   [ "$n" -eq 0 ] || id="install-deps-$((n + 1))"
   printf -v q '%q' "$wt"
   # 不建議刪 node_modules：使用者可能已經自己裝好（CLAUDE.md §7 不刪除重裝）
   cmd="cd $q && pnpm install --frozen-lockfile"
-  {
-    printf '\n## %s\n' "$id"
+  text="$({
+    printf '## %s\n' "$id"
     # blocks-from: apply：卡寫出 tasks.md 前 stop hook、drive、看板都不當它在等人（stage.sh st_gates_file_count）
     printf 'type: decision\nstatus: open\nneeds: run\nblocks-from: apply\nopened_at: %s\n' "$(now_iso)"
     printf '問題: dispatch 沒裝好 %s 的依賴，你自己裝嗎？\n' "$wt"
@@ -354,7 +354,16 @@ write_install_gate() { # <card dir> <worktree> <reason>：同一張卡再寫時 
     printf '證據: %s\n' "$why"
     printf '風險: 不裝的話 apply 跑測試時缺依賴\n'
     printf '預設: explore／grill／propose 照常往下；卡寫出 tasks.md 時還沒回，就停在 apply 等你\n'
-  } >> "$d/gates.md"
+  })"
+  # 跟前一題空一行；卡上還沒有 gates.md 時不空
+  if [ -s "$d/gates.md" ]; then text=$'\n'"$text"; fi
+  if printf '%s\n' "$text" | opsx_append_gate "$d/gates.md"; then return 0; else rc=$?; fi
+  # dispatch 只跑一次、沒有下一輪：鎖被占時題留在卡上，協調者下一輪補開（design D9）
+  if [ "$rc" = 3 ] && printf '%s\n' "${text#$'\n'}" | opsx_replace "$d/install-deps.pending"; then
+    say "dispatch: $d 的 gates.md 鎖被占著，install-deps gate 交協調者下一輪補開"
+  else
+    say "dispatch: $d 的 install-deps gate 沒寫進去（上面是原因），依賴要自己裝：$cmd"
+  fi
 }
 
 send_to_session() { # <top> <repo> <slug> <feature> <note>：人停的成員卡交回活著的 session，不開 pane

@@ -33,9 +33,10 @@ opsx_drive() {
   # 人 kill 或 Ctrl-C 是人接手：記成收工原因，協調者不再補 drive。
   # 等待都經 drive_bg 背景跑再 wait，trap 才不用等前景子程序結束；結束前把那個子程序一起停掉
   DRIVE_CHILD=""
+  BABYSIT_BUSY=0
   # 協調者不補人停的 drive，待 relaunch 就沒人做了：交給 gate
-  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 143' TERM
-  trap 'DRIVE_ENDED="人手動停"; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 130' INT
+  trap 'DRIVE_ENDED="人手動停"; DRIVE_IN_TRAP=1; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 143' TERM
+  trap 'DRIVE_ENDED="人手動停"; DRIVE_IN_TRAP=1; [ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; drive_pending_to_gate "$repo" "$slug" "$d" "$top"; exit 130' INT
   # relaunch 用 USR1 停 drive：不是人接手，不記收工原因，relaunch 沒把 drive 起回來時協調者照補
   trap '[ -z "$DRIVE_CHILD" ] || kill "$DRIVE_CHILD" 2>/dev/null; exit 0' USR1
   local max="${OPSX_DRIVE_MAX:-200}" poll="${OPSX_DRIVE_POLL:-300}" i=0 settled=0 watch="" watch_fp="" last_stage="" last_at=0 backoff=0 bg_fp=""
@@ -67,17 +68,21 @@ opsx_drive() {
     fi
     # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
     # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive。
-    # 失敗時重試多半撞同一個錯，所以清掉記號、寫 gate 交人看
+    # 失敗時重試多半撞同一個錯，所以寫 gate 交人看。鎖被占試滿上限時 drive_append_gate 自己停下、記號留著（D10）；
+    # 鎖以外的原因寫不進去時重試也是同一個錯，照樣清記號、記收工原因，協調者不再補 drive 重跑 relaunch（D12）
     if drive_relaunch_pending "$repo" "$slug"; then
       drive_unregister "$repo/$slug"
       say "drive: $slug 有待 relaunch（准了 MCP 工具），pane 閒下來了，跑 opsx relaunch"
       local relaunch_out
       if relaunch_out="$(bash "$OPSX_ROOT/bin/opsx" relaunch "$slug" --repo "$top" 2>&1)"; then
         [ -z "$relaunch_out" ] || say "$relaunch_out"
+      elif write_relaunch_gate "$d" "$slug" "$top" "relaunch 的輸出：$relaunch_out"; then
+        drive_clear_pending "$repo/$slug"
+        say "drive: $slug 的 relaunch 失敗，寫了 gate 等人：$relaunch_out"
       else
         drive_clear_pending "$repo/$slug"
-        write_relaunch_gate "$d" "$slug" "$top" "relaunch 的輸出：$relaunch_out"
-        say "drive: $slug 的 relaunch 失敗，寫了 gate 等人：$relaunch_out"
+        DRIVE_ENDED="relaunch 失敗，relaunch gate 也寫不進 gates.md"
+        say "drive: $slug 的 relaunch 失敗，gate 也寫不進 gates.md，結束、不再補：$relaunch_out"
       fi
       return 0
     fi
@@ -146,9 +151,17 @@ opsx_drive() {
                say "drive: $slug 的 pane 顯示用量上限或 API 錯誤，不叫 babysit，等 $poll 秒"; drive_sleep "$poll"; settled=0; continue
              fi
              step="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/attempts.py" next "$OPSX_STATE_DIR" "$repo/$slug" "$d" "$head" "$why" "$(st_mr_url "$d")")" || die "drive: 算不出叫過幾次 babysit（上面是原因）"
+             # babysit-stuck 題撞鎖跟 drive_append_gate 同一個上限（design D14）
+             if [ "$step" = busy ]; then
+               BABYSIT_BUSY=$((BABYSIT_BUSY + 1))
+               [ "$BABYSIT_BUSY" -lt "${OPSX_DRIVE_GATE_TRIES:-3}" ] || drive_gate_giveup "$d/gates.md" "$BABYSIT_BUSY"
+             else
+               BABYSIT_BUSY=0
+             fi
              case "$step" in
                gate) say "drive: $slug MR 卡在${why}，同一個版本叫過兩次 babysit，開了 gate 等使用者"; coordinate_kick "$slug"; continue ;;
                hold) say "drive: $slug MR 卡在${why}，使用者說自己處理，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;
+               busy) say "drive: $slug MR 卡在${why}，要開 gate 但 gates.md 的鎖被占著，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;
              esac
              say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
@@ -325,7 +338,7 @@ write_stuck_gate() { # <card dir> <stage> <repo> <slug>：gates.md 加一個 ope
   if [ -n "$kind" ]; then write_dialog_gate "$d" "$kind" "$lines" "$repo" "$slug"; return; fi
   tail_text="$(printf '%s' "$lines" | tr '\n' ' ')"
   n=$(( $(grep -cE "^## drive-$stage-[0-9]+$" "$d/gates.md" 2>/dev/null || true) + 1 ))
-  {
+  drive_append_gate "$d/gates.md" "$(
     printf '\n## drive-%s-%s\n' "$stage" "$n"
     printf 'type: decision\nstatus: open\n'
     printf '問題: drive 卡在 /opsx-workflow:%s：送出後階段沒動。可能跑到別的 skill（同名的內建指令），或 agent 沒做完這一步、做完了但沒寫出下一階段要的檔\n' "$stage"
@@ -334,7 +347,34 @@ write_stuck_gate() { # <card dir> <stage> <repo> <slug>：gates.md 加一個 ope
     printf '建議: 先看 pane（板上開 pane）再回；要整張卡停掉用板上的「停止」\n'
     printf '證據: pane 最後 20 行：%s\n' "$tail_text"
     printf '預設: drive 停在這裡等，不再送 /opsx-workflow:%s\n' "$stage"
-  } >> "$d/gates.md"
+  )"
+}
+
+# opsx answer 讀整份再整份寫回：在鎖外 >> 的題會被它蓋掉，所以一律經鎖追加。
+# 重試在 drive 自己的 shell 跑、睡覺經 drive_sleep，等鎖時 opsx stop 的 TERM、relaunch 的 USR1 照樣打斷得了。
+# 試滿 OPSX_DRIVE_GATE_TRIES 次（預設 3）就停下 drive 並通知人（design D10）；trap 裡（DRIVE_IN_TRAP）只試一次、不睡。
+# shortcut: 單次 opsx_append_gate 是前景 pipeline，TERM 最多晚 OPSX_GATES_LOCK_SECONDS 秒才處理；要更快就把這次呼叫也改走 drive_bg
+drive_append_gate() { # <gates.md> <整段 gate>：寫成回 0；鎖以外的失敗回 1；trap 裡撞鎖回 3
+  local tries="${OPSX_DRIVE_GATE_TRIES:-3}" n=0 rc
+  while :; do
+    n=$((n + 1))
+    printf '%s\n' "$2" | opsx_append_gate "$1" && return 0
+    rc=$?
+    [ "$rc" = 3 ] || return 1
+    [ -z "${DRIVE_IN_TRAP:-}" ] || return 3
+    [ "$n" -lt "$tries" ] || drive_gate_giveup "$1" "$n"
+    say "drive: 要開 gate 但 gates.md 的鎖被占著，等 ${poll:-0} 秒再試"
+    drive_sleep "${poll:-0}"
+  done
+}
+# 題開不出來時看板上看不到它，所以一定要通知人；drive_ended 讓協調者不再補一支 drive 撞同一把鎖
+drive_gate_giveup() { # <gates.md> <試了幾次>：結束 drive（EXIT trap 寫 drive_ended）
+  local slug; slug="$(basename "$(dirname "$1")")"
+  DRIVE_ENDED="開不了 gate：gates.md 的鎖一直被占著"
+  say "drive: $slug 要開 gate，但 gates.md 的鎖被占著，試了 $2 次，停下 drive 並通知人"
+  runtime_notify "opsx：$slug 的 drive 停了" "要開 gate 但 gates.md 的鎖一直被占著（試了 $2 次）。查誰拿著 $1.lock，放掉後重開 drive" >/dev/null 2>&1 || say "drive: $slug 的通知沒送出"
+  coordinate_kick "$slug"
+  exit 0
 }
 
 # Claude Code 的對話框把 agent 卡住時，該做的是人到 pane 按 Yes，不是重做這一站。信任優先：兩種同時在畫面上時印信任。
@@ -360,7 +400,7 @@ write_dialog_gate() { # <card dir> <信任|權限> <pane 最後 20 行原文> <r
   local d="$1" kind="$2" lines="$3" repo="$4" slug="$5" n
   runtime_target "$repo/$slug" || return
   n=$(( $(grep -cE '^## dialog-[0-9]+$' "$d/gates.md" 2>/dev/null || true) + 1 ))
-  {
+  drive_append_gate "$d/gates.md" "$(
     printf '\n## dialog-%s\n' "$n"
     printf 'type: decision\nneeds: run\nstatus: open\n'
     # needs: run 的題看板只顯示建議欄與一個回覆框，所以建議欄只寫人要做的動作
@@ -369,7 +409,7 @@ write_dialog_gate() { # <card dir> <信任|權限> <pane 最後 20 行原文> <r
     printf '建議: 到 pane %s 按 Yes\n' "$RT_PANE"
     printf '證據: pane 最後 20 行：%s\n' "$(printf '%s' "$lines" | tr '\n' ' ')"
     printf '預設: drive 停在這裡等\n'
-  } >> "$d/gates.md"
+  )" || return
   say "drive: $slug 的 pane $RT_PANE 停在${kind}對話框，寫了 dialog-$n 等人到 pane 按 Yes"
 }
 
@@ -399,6 +439,7 @@ def put(d):
 jsonfile.update(sys.argv[1], put)
 PY
 }
+# drive_pid 已空時也記收工原因：補 relaunch 前 drive 先放掉自己的 pid，之後刻意收工（撞鎖到上限、relaunch 題寫不進去）不記的話，協調者會每輪補 drive 重跑 relaunch
 drive_unregister() { # <repo/slug>：只清自己的 pid，被 stop 或換人之後不動別人的；刻意收工的原因寫進 drive_ended
   [ -f "$OPSX_STATE_DIR/dispatch.json" ] || return 0
   OPSX_KEY="$1" OPSX_PID="$$" OPSX_ENDED="${DRIVE_ENDED:-}" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
@@ -406,7 +447,7 @@ import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 def put(d):
     card = d.get(os.environ["OPSX_KEY"])
-    if card is not None and card.get("drive_pid") == int(os.environ["OPSX_PID"]):
+    if card is not None and card.get("drive_pid") in (None, int(os.environ["OPSX_PID"])):
         card["drive_pid"] = None
         if os.environ["OPSX_ENDED"]:
             card["drive_ended"] = os.environ["OPSX_ENDED"]
@@ -417,7 +458,7 @@ PY
 write_relaunch_gate() { # <card dir> <slug> <top> <證據>
   local d="$1" slug="$2" top="$3" err="$4" n
   n=$(( $(grep -cE '^## relaunch-failed-[0-9]+$' "$d/gates.md" 2>/dev/null || true) + 1 ))
-  {
+  drive_append_gate "$d/gates.md" "$(
     printf '\n## relaunch-failed-%s\n' "$n"
     printf 'type: decision\nneeds: run\nstatus: open\n'
     printf '問題: 准了 MCP 工具後 drive 沒補上 relaunch，pane 讀不到新的 allow，叫不到那支工具。照證據修好原因後跑建議的指令，再回這題\n'
@@ -425,7 +466,7 @@ write_relaunch_gate() { # <card dir> <slug> <top> <證據>
     printf '建議: opsx relaunch %s --repo %s\n' "$slug" "$top"
     printf '證據: %s\n' "$(printf '%s' "$err" | tr '\n' ' ')"
     printf '預設: pane 照舊沒有那支工具，drive 不再自己重試\n'
-  } >> "$d/gates.md"
+  )"
 }
 drive_clear_pending() { # <repo/slug>
   OPSX_KEY="$1" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
@@ -440,26 +481,25 @@ PY
 }
 # relaunch 會先標 relaunching_at 再 kill drive，那時新 pane 馬上就讀到新的 allow，不要 gate。
 # 十分鐘以上的標記是被強制終止的 relaunch 留下的殘留，跟 relaunch_mark set 同一條界線
+# 題寫成才清記號：撞鎖沒寫成時記號留著，下一支 drive 或協調者還補得到
 drive_pending_to_gate() { # <repo> <slug> <card dir> <top>
-  local popped
-  popped="$(OPSX_KEY="$1/$2" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
-import datetime, os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
-hit = []
-def relaunching(card):
-    at = card.get("relaunching_at")
-    if not at: return False
-    return datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(at) < datetime.timedelta(minutes=10)
-def put(d):
-    card = d.get(os.environ["OPSX_KEY"])
-    if card is None or card.get("mode") == "stopped" or relaunching(card): return
-    if card.pop("relaunch_pending", None): hit.append(1)
-jsonfile.update(sys.argv[1], put)
-print("1" if hit else "")
+  OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY' || return 0
+import datetime, json, os, sys
+card = json.load(open(sys.argv[1])).get(os.environ["OPSX_KEY"]) or {}
+at = card.get("relaunching_at")
+relaunching = bool(at) and datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(at) < datetime.timedelta(minutes=10)
+sys.exit(0 if card.get("relaunch_pending") and card.get("mode") != "stopped" and not relaunching else 1)
 PY
-)" || return 0
-  [ -n "$popped" ] || return 0
-  write_relaunch_gate "$3" "$2" "$4" "drive 在補 relaunch 之前被人手動停（Ctrl-C 或 kill），協調者不補人停的 drive"
+  local rc=0
+  write_relaunch_gate "$3" "$2" "$4" "drive 在補 relaunch 之前被人手動停（Ctrl-C 或 kill），協調者不補人停的 drive" || rc=$?
+  # 寫不進去（撞鎖或鎖以外）：記號留著，下次起 drive 會補；看板上沒有這題，所以通知人一次（design D15、D17）
+  if [ "$rc" != 0 ]; then
+    local why="gates.md 寫不進去"
+    [ "$rc" = 3 ] && why="gates.md 的鎖被占著"
+    runtime_notify "opsx：$2 的 relaunch 還沒補" "drive 被手動停時要開 relaunch 題，但${why}。記號還在，處理好後重開 drive（opsx drive $2 --repo $4）就會補 relaunch" >/dev/null 2>&1 || say "drive: $2 的通知沒送出"
+    return 0
+  fi
+  drive_clear_pending "$1/$2"
 }
 drive_relaunch_pending() { # <repo> <slug>
   OPSX_KEY="$1/$2" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'

@@ -196,8 +196,10 @@ write_auto_gate() { # <dir> <slug> <站>；站是 facts 時問的是事實欄位
     printf '選項: %s (Recommended) | 停在這裡，把卡在哪寫進 gates.md 等人\n' "$redo"
     printf '建議: %s\n' "$redo"
     printf '預設: hook 不再擋這一站\n'
-  } | opsx_append "$f"
+  } | OPSX_GATES_LOCK_SECONDS="$STOP_GATES_LOCK_SECONDS" opsx_append_gate "$f"   # 回 3 是鎖被占、沒寫：下次停住再開
 }
+# hooks.json 給這支 hook 10 秒，被砍就等於放行；等鎖的時間要連同前面的檢查一起放得進去
+STOP_GATES_LOCK_SECONDS=2
 
 # 放行不等於這一站做完（真做完時 hook 會擋，導向下一站）：只報停在哪、為什麼。
 # 印「push|原因」或「quiet|原因」。等待類不推：gate 由 coordinate 的 gate 事件送，MR 能合併由「可以合併」送、合不了由「MR 卡住」送，其餘只是狀態，看板看得到。
@@ -321,7 +323,9 @@ last_stage=""; n=0; gated="-"; last_fp=""
 if [ "$last_stage" != "$want" ] || [ "$last_fp" != "$fp" ]; then n=0; gated="-"; fi
 
 if [ "$n" -ge "$MAX_BLOCKS" ]; then
-  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want"
+  # 記下寫入的結果，不讓 set -e 在這裡結束 hook（沒有輸出等於放行）：鎖被占要照擋，其他失敗才放行
+  wrc=0
+  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want" || wrc=$?
   if titled_gate_open "$d" "$want"; then
     printf '%s %s gated %s\n' "$want" "$n" "$fp" | opsx_replace "$state"
     stop_record "連續 ${n} 次沒接 ${want}，已開「卡在接」gate"
@@ -333,7 +337,22 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
     rm -f "$said" "$said.sent"
     stop_block "$reason"
   fi
-  n=0; gated="-"
+  # 「卡在接」不是因為鎖而寫不進去（symlink、目錄寫不進去）：擋下去永遠等不到題，放行並記下來；
+  # 看板上沒有題可答，所以回報協調者（design D13）
+  if [ "$wrc" != 3 ]; then
+    stop_record "連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
+    exit 0
+  fi
+  # 鎖被占：照擋、次數往上加，下次停住再開；因鎖再擋滿 MAX_BLOCKS 次就不是暫時的，放行並回報協調者（design D16）
+  if [ "$n" -ge $((MAX_BLOCKS * 2)) ]; then
+    stop_record "連續 ${n} 次沒接 ${want}，「卡在接」gate 的鎖一直被占著"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 的鎖一直被占著"
+    exit 0
+  fi
+  printf '%s %s - %s\n' "$want" "$((n + 1))" "$fp" | opsx_replace "$state"
+  rm -f "$said" "$said.sent"
+  stop_block "$reason"
 fi
 
 mkdir -p "$(dirname "$state")"
