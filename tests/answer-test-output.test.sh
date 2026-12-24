@@ -79,14 +79,34 @@ done <<'EOF'
 ring3-run|跑過了，綠
 ring3-run|ring3 不在本機跑，交給 GitLab CI
 EOF
-# 貼回的是測試輸出、但只有總數沒有每檔結果：不寫，送給 agent 的話要說怎麼重跑，不能說成沒有測試輸出
-# 建議指名一個檔也一樣：貼回的總數不能算給建議裡的檔，人跑的不一定是它
-gates 'pytest -q tests/test_a.py'; opened
+# 建議只指一個檔、貼回通過的 -q 輸出：總數不能算給建議裡的檔，人跑的不一定是整個檔，只記總數並告訴 agent（D1）
+# 換一份內容，這個檔才沒有前面留下的紀錄，判定看得出是 missing
+printf 'def test_a():\n    assert 1\n' > "$R/tests/test_a.py"
+gates '跑 `pytest -q tests/test_a.py` 把輸出貼回'; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+rc=0; err="$(opsx test-record add --source answer --card demo-card --repo "$R" --cmd '跑 `pytest -q tests/test_a.py` 把輸出貼回' < "$F/pytest-q.txt" 2>&1 >/dev/null)" || rc=$?
+assert_eq "$rc" 0 "-q 通過的貼回 add 退出 0：$err"
+assert_eq "$(lines "$J")" "$((n + 1))" "-q 通過的貼回寫一筆只記總數的紀錄"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] == null')" true "紀錄裡沒有 tests/test_a.py"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+n="$(lines "$J")"
 err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-q.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：pytest -q"
-assert_eq "$(lines "$J")" "$n" "只有總數不寫紀錄"
-printf '%s' "$err" | grep -q '輸出沒有每檔結果' || fail "stderr 要說沒有每檔結果：$err"
-grep -q '輸出沒有每檔結果' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有每檔結果：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(lines "$J")" "$((n + 1))" "answer 貼回 -q 通過也寫一筆"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+grep -q '不算任何檔' "$OPSX_FAKE_LOG" || fail "agent 要收到不算任何檔：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(opsx test-record verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" missing "-q 通過的貼回不讓 tests/test_a.py 有判定"
+# 同一份內容上 tests/test_a.py 先有一筆綠，再貼回失敗的 -q 輸出：檔寫成紅，標整次執行失敗（D2）
+printf 'tests/test_a.py ..                 [100%%]\n\n======= 2 passed in 0.01s =======\n' > "$FX/a-green.txt"
+opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py' < "$FX/a-green.txt" || fail "前提的綠紀錄寫不進去"
+assert_eq "$(opsx test-record verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" green "前提：tests/test_a.py 綠"
+gates '跑 `pytest -q tests/test_a.py` 把輸出貼回'; opened
+n="$(lines "$J")"
+opsx answer demo-card --gate ring3-run -- "$(printf '.F  [100%%]\n1 failed, 1 passed in 0.01s\n')" >/dev/null 2>&1 || fail "answer 退出非 0：pytest -q 失敗"
+assert_eq "$(lines "$J")" "$((n + 1))" "-q 失敗的貼回寫一筆"
+assert_eq "$(tail -n 1 "$J" | jq -r '.run_failed')" true "-q 失敗的貼回標整次執行失敗"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] != null')" true "-q 失敗的貼回紀錄裡有 tests/test_a.py"
+assert_eq "$(opsx test-record verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "-q 失敗的貼回讓 tests/test_a.py 判紅"
+git -C "$R" checkout -q -- tests/test_a.py
 # 貼回的輸出裡有不存在的檔（測試印出的假檔行）：不寫，原因交給 stderr 與 agent
 gates 'pytest -q -s tests/test_a.py'; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"

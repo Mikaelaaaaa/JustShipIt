@@ -9,6 +9,7 @@
 #    沒有一行剛好是 status: open 或 status: answered 的 gate 只提醒補 status: open：stop-gate、collect 只認 status: open，
 #    漏了這行或值寫歪（Open、waiting、open 加註記）的 gate 等於不存在。
 # 4. 有 needs: run 的 gate 就叫 opsx test-record gate 記下現在的內容指紋，opsx answer 才知道貼回的輸出測的是不是同一份內容。
+#    它在 stderr 印的提醒（建議帶 pytest -q，貼回不會算任何檔）併進 additionalContext 交給 agent。
 #    失敗不管：沒記到時 opsx answer 不寫紀錄並說明。
 # 5. 檔案裡還有 open 的 gate 就叫 opsx coordinate --kick（放背景就回，失敗不管）。
 # 工具已經跑完，這支擋不了什麼：讀不到、寫不回都安靜結束，不能卡住 agent，退出碼永遠 0。
@@ -129,13 +130,18 @@ if [ -s "$warn_status" ]; then
 }gates.md 的這些 gate 沒有 status: open 或 status: answered 這一行（漏寫，或值不是這兩個），Stop hook 和看板都看不到；等人答的 gate 請寫成剛好一行 status: open：
 $(cat "$warn_status")"
 fi
+open_gate=""
+grep -qE '^status:[[:blank:]]*open[[:blank:]]*$' "$file" && open_gate=1
+# 排在 kick 前面：協調者可能馬上代跑並回答。stderr 是給 agent 的提醒（建議帶 -q），失敗時的錯誤不交出去
+if [ -n "$open_gate" ] && grep -qE '^needs:[[:blank:]]*run[[:blank:]]*$' "$file"; then
+  if gate_note="$(bash "$root/bin/opsx" test-record gate "$file" 2>&1 >/dev/null)" && [ -n "$gate_note" ]; then
+    ctx="${ctx:+$ctx
+}$gate_note"
+  fi
+fi
 [ -z "$ctx" ] || jq -n --arg t "$ctx" '{hookSpecificOutput:{hookEventName:"PostToolUse",additionalContext:$t}}' 2>/dev/null
 rm -f "$warn" "$warn_title" "$warn_status"
 
 # 有 gate 等人就叫 coordinate 馬上跑一輪（規則答得了的答、答不了的通知人），不等 launchd 的 5 分鐘。--kick 放背景就回
-if grep -qE '^status:[[:blank:]]*open[[:blank:]]*$' "$file"; then
-  # 排在 kick 前面：協調者可能馬上代跑並回答
-  if grep -qE '^needs:[[:blank:]]*run[[:blank:]]*$' "$file"; then bash "$root/bin/opsx" test-record gate "$file" >/dev/null 2>&1; fi
-  bash "$root/bin/opsx" coordinate --kick >/dev/null 2>&1
-fi
+[ -z "$open_gate" ] || bash "$root/bin/opsx" coordinate --kick >/dev/null 2>&1
 exit 0
