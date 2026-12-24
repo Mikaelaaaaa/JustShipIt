@@ -85,6 +85,8 @@ const ms = mainStaleHtml({main_checkout_stale: {'opsx-workflow': {behind: 19, re
 for (const want of ['主 checkout 落後', 'opsx-workflow', '19', 'bin/lib/coordinate.py', '沒 commit 的改動擋住 pull'])
   assert.ok(ms.includes(want), `落後 banner 要有 ${want}：${ms}`);
 assert.ok(mainStaleHtml({main_checkout_stale: {'<x>': {behind: 1, reason: 'r', files: [], since: ''}}}).includes('&lt;x&gt;'), '檔裡的字要 escape');
+const badFiles = mainStaleHtml({main_checkout_stale: {'opsx-workflow': {behind: 1, reason: 'r', files: 'x'}}});
+assert.ok(badFiles.includes('opsx-workflow 落後 1 個 commit：r') && !badFiles.includes('（'), 'files 不是陣列時當成空的：' + badFiles);
 assert.strictEqual(mainStaleHtml({main_checkout_stale: {}}), '', '沒落後不出 banner');
 assert.strictEqual(mainStaleHtml({}), '', '沒有 main_checkout_stale 不出 banner');
 assert.ok(html.includes('${dispatchPausedHtml(data)}${mainStaleHtml(data)}${renderBanner()}'), '首頁要放主 checkout 落後的 banner');

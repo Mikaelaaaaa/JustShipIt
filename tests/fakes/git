@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 假 git（coordinate 測試用）：記一行「git <參數>」到 $OPSX_FAKE_LOG，不碰任何 repo。
 # rev-parse --abbrev-ref HEAD 印 $OPSX_TEST_GIT_BRANCH（預設 main）；status --porcelain 印 $OPSX_TEST_GIT_DIRTY（預設空）。
-# rev-list --count HEAD..origin/main 印 $OPSX_TEST_GIT_BEHIND（預設 0，主 checkout 沒落後）；這次 log 裡已有一次沒被拒的 pull 就印 0。
+# -C <dir> remote 印 $OPSX_TEST_GIT_REMOTES（空白分隔，一行一個；預設空，等於沒有 gitlab 遠端）。
+# rev-list --count HEAD..<遠端>/main 印 $OPSX_TEST_GIT_BEHIND（預設 0，主 checkout 沒落後）；這次 log 裡已有一次沒被拒的 pull 就印 $OPSX_TEST_GIT_BEHIND_AFTER_PULL（預設 0）。
 # 其他 rev-list --count 印 $OPSX_TEST_GIT_UNPUSHED（預設 0，本機分支上沒有只在本機的 commit）。
 # pull 在 $OPSX_TEST_GIT_PULL_BLOCKED（空白分隔的檔名）不空時照 git 的原文拒絕：改動會被 merge 蓋掉，退出 1。
 # -C <dir> rev-parse --show-toplevel 印 <dir> 的實體路徑、--absolute-git-dir 印 <dir>/.git：dispatch 把 -C 的目錄當成一棵好的 worktree。
@@ -23,9 +24,10 @@ case " $* " in
     fi ;;
   *" rev-parse --abbrev-ref HEAD "*) printf '%s\n' "${OPSX_TEST_GIT_BRANCH:-main}" ;;
   *" status --porcelain "*) [ -n "${OPSX_TEST_GIT_DIRTY:-}" ] && printf '%s\n' "$OPSX_TEST_GIT_DIRTY" ;;
-  *" rev-list --count HEAD..origin/main "*)
+  *" remote ") [ -n "${OPSX_TEST_GIT_REMOTES:-}" ] && printf '%s\n' $OPSX_TEST_GIT_REMOTES ;;
+  *" rev-list --count HEAD.."*"/main "*)
     if [ -z "${OPSX_TEST_GIT_PULL_BLOCKED:-}" ] && [ "${OPSX_TEST_GIT_FAIL:-}" != pull ] && grep -q '^git .* pull ' "$OPSX_FAKE_LOG"; then
-      echo 0
+      printf '%s\n' "${OPSX_TEST_GIT_BEHIND_AFTER_PULL:-0}"
     else
       printf '%s\n' "${OPSX_TEST_GIT_BEHIND:-0}"
     fi ;;

@@ -393,28 +393,39 @@ class Round:
         self.act(["git", "-C", top, "worktree", "prune"])
         return done
 
-    def behind_main(self, top):
-        """主 checkout 的 HEAD 落後本機 origin/main 幾個 commit，回 (落後數, None)；讀不到回 (None, 錯誤訊息)。只讀本機 ref，不 fetch。"""
-        rc, out, err = self.run(["git", "-C", top, "rev-list", "--count", "HEAD..origin/main"])
+    def primary_remote(self, top):
+        """跟 bin/lib/common.sh 的 primary_remote 同一條規則：repo 有 gitlab 遠端就是 gitlab，否則 origin。"""
+        rc, out, _ = self.run(["git", "-C", top, "remote"])
+        return "gitlab" if rc == 0 and "gitlab" in out.split("\n") else "origin"
+
+    def behind_main(self, top, remote):
+        """主 checkout 的 HEAD 落後本機 <remote>/main 幾個 commit，回 (落後數, None)；讀不到回 (None, 錯誤訊息)。只讀本機 ref，不 fetch。"""
+        rc, out, err = self.run(["git", "-C", top, "rev-list", "--count", "HEAD..%s/main" % remote])
         if rc != 0 or not out.isdigit():
             return None, (err or out)[:200]
         return int(out), None
 
     def update_main(self, repo, top):
-        """每輪每個 repo 一次：主 checkout 在 main 而且落後才 pull --ff-only，有沒 commit 的改動也照樣試。
+        """每輪每個 repo 一次：主 checkout 在 main 而且落後主遠端的 main 才 pull --ff-only，有沒 commit 的改動也照樣試。
         ff-only 會不會蓋掉改動交給 git 判斷，它碰到會被蓋掉的檔就拒絕、什麼都不動。主 checkout 是別的 session 共用的，絕不 checkout、stash、reset。"""
         rc, branch, err = self.run(["git", "-C", top, "rev-parse", "--abbrev-ref", "HEAD"])
-        behind, why = self.behind_main(top) if rc == 0 else (None, err[:200])
+        remote = self.primary_remote(top)
+        behind, why = self.behind_main(top, remote) if rc == 0 else (None, err[:200])
         if behind is None:
             self.log("?? %s 讀不到主 checkout 的狀態，不 pull：%s" % (top, why))
             return
-        reason, files = "", []
         if behind and branch != "main":
-            reason = "主 checkout 在 %s，不 pull" % branch
-        elif behind:
-            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only"])
+            # 主 checkout 在別的分支是有人故意切的，協調者動不了它：只記 log，不留落後狀態，banner 才不會一直掛著
+            self.log("-- %s 主 checkout 在 %s，落後 %s/main %d 個 commit，不 pull" % (top, branch, remote, behind))
+            self.mark_main_stale(repo, top, remote, 0, "", [], announce=False)
+            return
+        reason, files = "", []
+        if behind:
+            rc, _, err = self.act(["git", "-C", top, "pull", "-q", "--ff-only", remote, "main"])
+            if self.dry:
+                return
             if rc == 0:
-                behind, why = self.behind_main(top)
+                behind, why = self.behind_main(top, remote)
                 if behind is None:
                     self.log("?? %s pull 之後數不出落後數：%s" % (top, why))
                     return
@@ -423,10 +434,10 @@ class Round:
                 reason, files = "沒 commit 的改動擋住 pull", blocked_files(err)
             else:
                 reason = "pull --ff-only 失敗：%s" % err.split("\n")[0][:200]
-        self.mark_main_stale(repo, top, behind, reason, files)
+        self.mark_main_stale(repo, top, remote, behind, reason, files)
 
-    def mark_main_stale(self, repo, top, behind, reason, files):
-        """<state>/main-stale/<repo>.json 在就是這個 repo 的主 checkout 正在落後，跟上時刪掉。
+    def mark_main_stale(self, repo, top, remote, behind, reason, files, announce=True):
+        """<state>/main-stale/<repo>.json 在就是這個 repo 的主 checkout 正在落後，沒落後時刪掉（announce 才送恢復通知）。
         since 沿用舊檔的，同一段落後的通知鍵才不變、只送一次。dry 不寫檔也不通知。"""
         path = os.path.join(self.state, "main-stale", repo + ".json")
         try:
@@ -436,17 +447,20 @@ class Round:
             old = None
         except (OSError, ValueError):
             old = {}
+        if old is not None and not isinstance(old, dict):
+            old = {}
         if not behind:
             if old is not None and not self.dry:
                 os.remove(path)
-                self.log("ok   %s 主 checkout 跟上 main 了" % top)
-                self.send_notification("%s/main-fresh/%s" % (repo, (old or {}).get("since")),
-                                       "[%s] 主 checkout 跟上 main" % repo, "%s 已跟上 origin/main" % top)
+                if announce:
+                    self.log("ok   %s 主 checkout 跟上 %s/main 了" % (top, remote))
+                    self.send_notification("%s/main-fresh/%s" % (repo, old.get("since")),
+                                           "[%s] 主 checkout 跟上 main" % repo, "%s 已跟上 %s/main" % (top, remote))
             return
-        self.log("?? %s 主 checkout 落後 main %d 個 commit：%s%s" % (top, behind, reason, "（%s）" % "、".join(files) if files else ""))
+        self.log("?? %s 主 checkout 落後 %s/main %d 個 commit：%s%s" % (top, remote, behind, reason, "（%s）" % "、".join(files) if files else ""))
         if self.dry:
             return
-        since = old.get("since") if isinstance(old, dict) and old.get("since") else self.now.isoformat(timespec="seconds")
+        since = old.get("since") if old and old.get("since") else self.now.isoformat(timespec="seconds")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         safefile.write_atomic(path, json.dumps({"behind": behind, "reason": reason, "files": files, "since": since}, ensure_ascii=False))
         self.send_notification("%s/main-stale/%s" % (repo, since), "[%s] 主 checkout 落後 main" % repo,
