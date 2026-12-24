@@ -45,6 +45,16 @@ printf '%s' "$out" | grep -qF 'subs/a/specs/cap: "R1" 沒抄進主殼 specs/cap'
 printf '%s' "$out" | grep -qF 'subs/a/specs/cap: "R2" 沒抄進主殼 specs/cap' || fail "要列出 R2 沒抄進主殼: $out"
 out="$(chk plain)"
 ! printf '%s' "$out" | grep -qF '沒抄進主殼' || fail "沒有 subs/ 不該印沒抄進主殼: $out"
+# check_subs 只比子殼漏抄（--unsynced）：主殼 MODIFIED 少了主規格的 scenario 是歸檔時的事，opsx check 不印
+S="$(mk_main dropped)"
+printf '## MODIFIED Requirements\n\n### Requirement: R1\nx SHALL y\n\n#### Scenario: s1\n- **WHEN** a\n- **THEN** b\n' > "$S/specs/cap/spec.md"; sync_main "$S"
+mkdir -p "$R/openspec/specs/cap"
+printf '## Requirements\n\n### Requirement: R1\nx SHALL y\n\n#### Scenario: s1\n- **WHEN** a\n- **THEN** b\n\n#### Scenario: sX\n- **WHEN** a\n- **THEN** b\n' > "$R/openspec/specs/cap/spec.md"
+out="$(opsx scenario-check dropped 2>&1)"
+printf '%s' "$out" | grep -qF '"R1" 少了 scenario "sX"' || fail "fixture：預設模式要印少了 sX: $out"
+out="$(chk dropped)"
+! printf '%s' "$out" | grep -qF '少了 scenario' || fail "opsx check 不該印少了 scenario: $out"
+rm -rf "$R/openspec/specs"
 # 子殼 spec 讀不了：印一行比對沒跑成
 S="$(mk_main unreadable)"; printf '\377\n' > "$S/specs/cap/spec.md"
 out="$(chk unreadable)" && fail "子殼 spec 讀不了要非零: $out"

@@ -665,6 +665,13 @@ cp "$FX/gates-subs.bak" "$GATES_G"; scn_sub
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "gate 開著不再開：$(cat "$GATES_G")"
 assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
+# 答「補齊或刪掉」、其實還沒抄：不歸檔，開 -r2（反例）
+cp "$GATES_G" "$FX/gates-subs.bak"
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive')" 0 "答補齊但沒抄不歸檔：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -cE '^## scenario-subs-[0-9a-f]+-r2$' "$GATES_G")" 1 "答補齊但沒抄要開 -r2：$(cat "$GATES_G")"
+cp "$FX/gates-subs.bak" "$GATES_G"
 # 答刻意不收後照常歸檔（正例）
 sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 刻意不收進主規格：照樣歸檔\n' >> "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
