@@ -353,12 +353,15 @@ check_subs() { # <主殼目錄> [--hook]：印缺項，一行一個；沒有 sub
     [ "$parent" = "$name" ] || printf '%s/.openspec.yaml: parent 是「%s」，應該是「%s」\n' "$rel" "$parent" "$name"
   done
   # openspec archive 只同步主殼 specs/，子殼 spec 沒抄進主殼就進不了主規格
+  # Stop hook 拿缺項擋停：找不到 python、比對沒跑成都可能不是這張卡補得了的，只有 opsx check 印（design D10、D16）
   if [ -d "$main/subs" ] && [ -z "${OPSX_PY:-}" ]; then
-    # Stop hook 拿缺項擋停，agent 補不了 python，只有 opsx check 印這行（design D10）
     [ "$hook" = --hook ] || printf '沒比漏抄：找不到 python\n'
   elif [ -d "$main/subs" ]; then
-    local bad
-    bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/scenariocheck.py" --unsynced "${main%/openspec/changes/*}" "$name" 2>&1)" || [ $? -ne 2 ] || bad="子殼 spec 沒比對主殼：$bad"
+    local bad rc=0
+    bad="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/scenariocheck.py" --unsynced "${main%/openspec/changes/*}" "$name" 2>&1)" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      if [ "$hook" = --hook ]; then bad=""; else bad="子殼 spec 沒比對主殼：$bad"; fi
+    fi
     [ -z "$bad" ] || printf '%s\n' "$bad"
   fi
 }

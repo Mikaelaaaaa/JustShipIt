@@ -159,6 +159,11 @@ grep -qF 'check_subs "$d" --hook' "$H/openspec-stop-gate.sh" || fail "Stop hook 
 assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "" "--hook 讀不到 python 不印"
 rm "$R/openspec/changes/nopy/subs/a/proposal.md"
 assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "subs/a/proposal.md: 缺檔" "--hook 其餘缺項照印"
+# 比對沒跑成（子殼 spec 讀不了）：--hook 不印、不擋停，opsx check 照印（design D16）
+out="$(bash -c 'source "$1/bin/lib/stage.sh"; opsx_python_load || exit 9; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/unreadable" 2>&1)"
+! printf '%s' "$out" | grep -qF '子殼 spec 沒比對主殼' || fail "--hook 比對沒跑成不該印: $out"
+out="$(bash -c 'source "$1/bin/lib/stage.sh"; opsx_python_load || exit 9; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/unreadable" 2>&1)"
+printf '%s' "$out" | grep -qF '子殼 spec 沒比對主殼' || fail "不帶 --hook 比對沒跑成要印: $out"
 
 # --- explore.md 步驟紀錄（驗收：openspec/changes/node-steps-wired/specs/node-step-wiring/spec.md） ---
 STEP_NAMES=("讀卡" "how" "影響範圍" "why" "prototype" "查資料" "對照 code" "待決" "unslop")
