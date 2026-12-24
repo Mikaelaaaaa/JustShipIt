@@ -1525,14 +1525,17 @@ OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$UG") $(count '補 drive 起不來')" "1 1" "鎖放掉的下一輪開 gate、通知一次：$(cat "$UG") $(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO" "$UG"
 # 同上但卡已等協調者 15 分鐘：drive-down 沒開成的那輪也不重派（D50），下一輪再開 gate
-printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"; before="$(cat "$UG")"
 printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
 cards '[{"slug":"u","section":"進行中","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle"}]'
+: > "$LOG"
 hold_gates_lock "$UG" 30
 export OPSX_GATES_LOCK_SECONDS=1
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 unset OPSX_GATES_LOCK_SECONDS
 release_gates_lock
+assert_eq "$(cat "$UG")" "$before" "等協調者的卡：鎖被占著時 gates.md 不變"
+grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || fail "這輪要真的撞到 drive-down 的鎖：$(cat "$LOG")"
 assert_eq "$(count '^opsx (dispatch|stop|relaunch) u ')" 0 "drive-down 沒開成的那輪不重派：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO" "$UG"
 # dispatch 鎖被占沒開成的 install-deps 題（install-deps.pending）：協調者下一輪補開，開成了才刪檔（design D9）

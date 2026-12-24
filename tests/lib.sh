@@ -113,18 +113,28 @@ hold_pane_watch
 
 # hold_gates_lock <gates.md> <秒> [answer]：另一個行程拿著 <gates.md>.lock <秒> 秒再放；帶 answer 時照 opsx answer 的順序，
 # 拿到鎖就讀、放鎖前把讀到的第一個 status: open 改成 answered 整份寫回，這段時間別人在鎖外寫的會被蓋掉。
+# 帶 answer-on-wait 時不靠計時：等到另一個行程打開鎖檔（已過了鎖外的讀、正在等鎖）才作答放鎖，<秒> 是最多等多久，
+# 等不到就在 $FX/gates-holder 印 no-waiter。
 # 拿到鎖才回；跟 hold_pane_watch 一樣不當測試 shell 的子程序。等它放鎖用 wait_gates_lock
 hold_gates_lock() {
   rm -f "$FX/gates-holder"
-  ( "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, re, sys, time
+  ( "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, re, subprocess, sys, time
 sys.path.insert(0, sys.argv[1]); import safefile
 path, secs, act = sys.argv[2], float(sys.argv[3]), sys.argv[4]
 lock = safefile.open_lock(path + ".lock")
 fcntl.flock(lock, fcntl.LOCK_EX)
-src = open(path, encoding="utf-8").read() if act == "answer" else ""
+src = open(path, encoding="utf-8").read() if act.startswith("answer") else ""
 print("held", os.getpid(), flush=True)
-time.sleep(secs)
-if act == "answer":
+if act == "answer-on-wait":
+    deadline = time.monotonic() + secs
+    while set(subprocess.run(["lsof", "-t", path + ".lock"], capture_output=True, text=True).stdout.split()) <= {str(os.getpid())}:
+        if time.monotonic() >= deadline:
+            print("no-waiter", flush=True)
+            break
+        time.sleep(0.05)
+else:
+    time.sleep(secs)
+if act.startswith("answer"):
     safefile.write_atomic(path, re.sub(r"(?m)^status: open$", "status: answered\nanswer: 使用者答的", src, count=1))' \
       "$OPSX_ROOT/bin/lib" "$1" "$2" "${3:-}" > "$FX/gates-holder" 2>&1 & )
   local n=0; until grep -q '^held ' "$FX/gates-holder" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
