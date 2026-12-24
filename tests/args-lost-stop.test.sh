@@ -123,4 +123,22 @@ case "$(cat "$CL")" in *"參數遺失"*) fail "interactive 卡不回報參數遺
 mode autopilot; rm -f "$S"
 fresh
 out="$(OPSX_FAKE_PS="claude --model m" stop)"; blocked "$out" || fail "沒有 settings 檔要照舊擋：$out"
+
+# 子殼分支：參數遺失照主卡（派工鍵）判，計數照當前卡（sub-branch-autopilot-mode）
+# 驗收：openspec/changes/sub-branch-autopilot-mode/specs/hook-card-lookup/spec.md「子殼分支判得出主卡的參數遺失（正例）」「子殼分支的連續沒接站計數不跟主卡共用（反例）」
+printf '{}' > "$S"
+mkdir -p "$C/subs/s"; cp "$C/.openspec.yaml" "$C/tasks.md" "$C/subs/s/"
+git -C "$R" checkout -q -b 'feat/eval-core--s/u'
+mode autopilot
+fresh; rm -rf "$OPSX_STATE_DIR/args-lost"
+out="$(OPSX_FAKE_PS="claude --model m" stop)"
+[ -z "$out" ] || fail "子殼分支、主卡參數遺失要放行：$out"
+assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core--s" 2>/dev/null)" "參數遺失，跑 opsx relaunch eval-core" "子殼分支的停住紀錄：relaunch 主卡"
+assert_eq "$(grep -cx 'channel t1 \[eval-core--s\] 停住：參數遺失，跑 opsx relaunch eval-core' "$CL")" 1 "子殼分支的回報前綴是當前卡、relaunch 主卡：$(cat "$CL")"
+assert_file "$OPSX_STATE_DIR/args-lost/Acmecorp-AI-eval-core"
+fresh; mkdir -p "$OPSX_STATE_DIR/stop-chain"
+printf 'apply 2 - x\n' > "$OPSX_STATE_DIR/stop-chain/Acmecorp-AI-eval-core"
+out="$(OPSX_FAKE_PS="claude --settings $S" stop)"; blocked "$out" || fail "子殼分支有帶 settings 要照舊擋：$out"
+assert_eq "$(cut -d' ' -f1,2 "$OPSX_STATE_DIR/stop-chain/Acmecorp-AI-eval-core--s")" "apply 1" "子殼的計數從 1 起算"
+assert_eq "$(cat "$OPSX_STATE_DIR/stop-chain/Acmecorp-AI-eval-core")" "apply 2 - x" "主卡的計數不動"
 echo ok

@@ -258,23 +258,25 @@ case "$stage" in
   *) exit 0 ;;
 esac
 
+# 計數與停住紀錄是這個分支各自的，用當前卡；查 dispatch.json 用派工鍵：子殼 <主>--<子> 跟主卡共用 pane，只有主卡有條目
 state="$OPSX_STATE_DIR/stop-chain/$(repo_name)-$slug"
 said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$slug"
+key="${slug%%--*}"
 
 # 討論卡 propose 完跑了 opsx release：這個 pane 等 reap 收，apply 由 coordinate 另開 pane 派，不逼它接站
-if [ -n "$(jq -r --arg k "$(repo_name)/$slug" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
+if [ -n "$(jq -r --arg k "$(repo_name)/$key" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
   rm -f "$state"; stop_record "propose 完放掉，等 reap 收 pane"; exit 0
 fi
-mode="$(card_mode "$(repo_name)" "$slug" 2>/dev/null || true)"
+mode="$(card_mode "$(repo_name)" "$key" 2>/dev/null || true)"
 # 人在看板按了停止：不再推它接站。opsx stop 關不掉 pane 時裡面的 claude 還活著，照擋會跟協調者答「卡在接」來回循環；重派時 dispatch 會清掉 stopped
 # 擋停次數一併清掉：重派的 agent 從 0 算
-if card_stopped "$(repo_name)" "$slug" "$(wt_name)"; then rm -f "$state"; stop_record "人按了停止"; exit 0; fi
+if card_stopped "$(repo_name)" "$key" "$(wt_name)"; then rm -f "$state"; stop_record "人按了停止"; exit 0; fi
 
 # 啟動參數丟了：這個 claude 寫不了檔，逼它接站只會空轉到開「卡在接」gate。只有判出遺失才放行，認不得照舊擋
-lost_rc=0; lost_why="$(args_lost_status "$(repo_name)" "$slug" "$mode")" || lost_rc=$?
+lost_rc=0; lost_why="$(args_lost_status "$(repo_name)" "$key" "$mode")" || lost_rc=$?
 # 「無法判斷啟動參數」跟放行與擋停無關，去重另記一個檔，判得出來才清，一直判不了只送一次
 case "$lost_rc" in
-  1) rm -f "$state" "$said.args"; stop_record "參數遺失，跑 opsx relaunch $slug"; say_once "[$slug] 停住：參數遺失，跑 opsx relaunch $slug"; exit 0 ;;
+  1) rm -f "$state" "$said.args"; stop_record "參數遺失，跑 opsx relaunch $key"; say_once "[$slug] 停住：參數遺失，跑 opsx relaunch $key"; exit 0 ;;
   2) say_once "[$slug] 無法判斷啟動參數：$lost_why" "$said.args" ;;
   *) rm -f "$said.args" ;;
 esac

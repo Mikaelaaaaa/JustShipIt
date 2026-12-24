@@ -1937,6 +1937,17 @@ git -C "$K" checkout -q trunk
 git -C "$K" worktree add -q "$K/.claude/worktrees/agent-x" -b feat/eval-core--api/mikaela
 r="$(rt "$K/.claude/worktrees/agent-x")"; case "$r" in *"$SUBNOTE"*) ;; *) fail "card: worktree 名對不到卡時用 branch，子殼照舊: $r" ;; esac
 assert_eq "$(kg "$K/.claude/worktrees/agent-x")" deny "card: 子殼照主殼的 autopilot"
+# sub-branch-autopilot-mode：router 查派工模式用主卡名，當前卡照舊是子殼
+case "$r" in *"eval-core--api"*"autopilot："*) ;; *) fail "router: 子殼分支要帶當前卡 eval-core--api 與主卡的 autopilot 規則: $r" ;; esac
+mv "$OPSX_STATE_DIR/python" "$OPSX_STATE_DIR/python.off"
+r="$(rt "$K/.claude/worktrees/agent-x")"
+mv "$OPSX_STATE_DIR/python.off" "$OPSX_STATE_DIR/python"
+case "$r" in *"autopilot："*) ;; *) fail "router: python 沒載入時仍要注入模式規則: $r" ;; esac
+printf '{"Cards/other-card":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+r="$(rt "$K/.claude/worktrees/agent-x")"
+case "$r" in *"eval-core--api"*) ;; *) fail "router: 主卡沒派過時子殼分支照舊是 eval-core--api: $r" ;; esac
+case "$r" in *"autopilot："*) fail "router: 主卡沒派過時子殼分支不帶模式規則: $r" ;; esac
+printf '{"Cards/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 git -C "$K" worktree add -q "$KW/.claude/worktrees/agent-y" -b feat/eval-core--api/nested
 r="$(rt "$KW/.claude/worktrees/agent-y")"; case "$r" in *"$SUBNOTE"*) ;; *) fail "card: 巢狀 subagent worktree 是子殼不是主殼: $r" ;; esac
 rm -f "$OPSX_STATE_DIR/dispatch.json"
