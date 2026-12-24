@@ -62,4 +62,21 @@ rm -f "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core"
 out="$(printf '{"cwd":"%s","stop_hook_active":false}' "$WT" | PATH="$FX/cbin:$PATH" OPSX_FAKE_LOG="$FX/coord.log" OPSX_TEST_COORDINATOR_UP=1 bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
 [ -z "$out" ] || fail "worktree 名條目 stopped 要放行：$out"
 assert_eq "$(head -1 "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core")" "人按了停止" "worktree 名條目的停住紀錄"
+# 子殼分支在主 checkout（沒有 worktree 名可退）：主卡條目 stopped 就放行（sub-branch-autopilot-mode R1.1）
+mkdir -p "$C/subs/s"; cp "$C/.openspec.yaml" "$C/tasks.md" "$C/subs/s/"
+git -C "$R" checkout -q -b 'feat/eval-core--s/u'
+entries '{"Acmecorp-AI/eval-core":{"mode":"stopped","pane":"w1:p1"}}'
+rm -rf "$OPSX_STATE_DIR/stop-said"
+out="$(stop)"
+[ -z "$out" ] || fail "子殼分支、主卡 stopped 要放行：$out"
+# 停住紀錄寫在主卡名下：看板 main_node 與 coordinate 用主卡名讀（sub-branch-autopilot-mode R2.1）
+assert_eq "$(head -1 "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core" 2>/dev/null)" "人按了停止" "子殼分支的停住紀錄寫在主卡名下"
+# feature session 的 @f 被停止：子殼分支也查得到主卡條目帶的 feature（R2.2）
+entries '{"Acmecorp-AI/eval-core":{"mode":"autopilot","pane":"w1:p1","feature":"f"},"Acmecorp-AI/@f":{"mode":"stopped","pane":"w1:p1"}}'
+rm -rf "$OPSX_STATE_DIR/stop-said"
+out="$(stop)"
+[ -z "$out" ] || fail "子殼分支、主卡帶 feature f、@f 是 stopped 要放行：$out"
+assert_eq "$(head -1 "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core" 2>/dev/null)" "人按了停止" "子殼分支、@f 停止的停住紀錄"
+entries '{"Acmecorp-AI/eval-core":{"mode":"autopilot","pane":"w1:p1"}}'
+out="$(stop)"; blocked "$out" || fail "子殼分支、主卡 autopilot 照擋：$out"
 echo ok
