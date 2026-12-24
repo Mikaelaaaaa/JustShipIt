@@ -339,11 +339,19 @@ for c in $'echo ${x:-$(echo a #\'\n)}\ngit status\necho \'x\'' $'echo $(( $(echo
   case "$(shell_only "$c")" in *'git status'*) ;; *) fail "--shell-only 要留下 bash 會執行的 git status：$c" ;; esac
   case "$(printf '%s' "$c" | perl "$SK")" in *'git status'*) ;; *) fail "骨架要留下 bash 會執行的 git status：$c" ;; esac
 done
-# 框裡的字首 # 到換行之間有引號、反引號或 << 時，整條指令原樣交給守衛（多擋，不漏擋）
+# 沒關上的 (( 與 $((：bash 整段報錯、什麼都不跑，所以 --shell-only 可以丟掉後面；守衛讀的骨架照樣留著 git status（design D5）
+for c in '(( #1 ; git status' 'echo $(( #1 ; git status'; do
+  case "$(printf '%s' "$c" | perl "$SK")" in *'git status'*) ;; *) fail "沒關上的算術：骨架要留著後面的 git status：$c" ;; esac
+done
+# 框裡的字首 # 到換行之間有引號、反引號或 << 時，整條原文交給守衛，後面再接上照常產生的骨架（多擋，不漏擋；design D16、D17）
 for c in $'echo $(: # it\'s\n); ls' $'echo ${x:-$(: # <<E\n)}; ls' $'cat <<"A"\n${\nA\necho x # } <<B\ngit status\nB' \
   $'echo `: #\\`x`; : # ` <<B\ngit status\nB'; do
-  assert_eq "$(shell_only "$c")" "$c" "--shell-only 框裡註解有引號或 << 時原樣輸出：$c"
+  out="$(shell_only "$c")"
+  assert_eq "${out:0:${#c}}" "$c" "--shell-only 框裡註解有引號或 << 時開頭是原文：$c"
+  [ "${#out}" -gt "${#c}" ] || fail "--shell-only 原文後面要接上骨架：$c"
 done
+# 原文裡的跳脫不拆，靠骨架那一份才看得到拆好的指令名
+has_commit $'echo $(: # it\'s now\n); git c\\ommit -m wip' || fail "原文輸出時骨架那一份要有 git commit：$(skel $'echo $(: # it\'s now\n); git c\\ommit -m wip')"
 # 驗收：同上 spec「真的註解照舊丟掉」
 # 註解丟掉之後留下的空白與換行不算：比對去掉結尾空白後的整段骨架
 trimmed() { local s; s="$(shell_only "$1")"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }

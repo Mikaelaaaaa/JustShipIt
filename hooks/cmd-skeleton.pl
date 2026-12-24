@@ -155,7 +155,7 @@ sub code_mask {
     # Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as at the top.
     # These frames follow bash only roughly, so a word-start # inside any of them whose rest of line holds a quote, a
     # backtick or << sets $raw: read as code where bash reads a comment, that character would hide the lines after it,
-    # and the caller hands the whole command to the guards instead (design D16). A comment inside `…` that bash ends
+    # and the caller hands the guards the whole command followed by its skeleton (design D16, D17). A comment inside `…` that bash ends
     # at the closing backtick is one of these.
     # shortcut: a case pattern's ) closes $(…) early, which $raw turns into over-blocking; count case and esac if a real command needs that comment
     # shortcut: paren_match reads # as text, so a quote in a comment inside $(…) inside $((…)) can make it two subshells, which $raw turns into over-blocking; skip comments inside $( in paren_match if a real command needs that
@@ -415,15 +415,24 @@ sub has_escaped_blank {
     return $w =~ /\\[ \t]/;
 }
 
+our $NO_RAW = 0;
+sub with_raw {
+    my ($orig, $depth) = @_;
+    local $NO_RAW = 1;
+    return $orig . "\n" . skeleton($orig, $depth);
+}
+
 sub skeleton {
     my ($s, $depth) = @_;
     return $s if $depth > MAX_DEPTH;
     my $orig = $s;
-    return $orig if (code_mask($s))[2];    # code_mask's $raw: a # it cannot place, so the guards get every line
+    # code_mask's $raw: a # it cannot place. The raw text keeps every line such a # might hide, and the skeleton
+    # after it keeps the command names that quotes and escapes split (git c\ommit), so the guards read both.
+    return with_raw($orig, $depth) if !$NO_RAW && (code_mask($s))[2];
     $s = strip_heredocs($s, $depth);
     my ($out, $i, $n) = ('', 0, length $s);
     my ($mask, undef, $raw) = code_mask($s);
-    return $orig if $raw;
+    return with_raw($orig, $depth) if $raw && !$NO_RAW;
     my ($dq_open, $esc_end) = (0, -1);
     my $lit_end = -1;    # 最後一個引號或跳脫片段在 $out 裡的結尾
     my $word_end = 0;    # 會執行的字串位置上，已經看過有沒有跳脫空白的字到哪裡結束；同一個字只看一次
