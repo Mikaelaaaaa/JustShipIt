@@ -53,6 +53,9 @@ holds: no|照裁示？|1|1|沒有 ruling 行
 -|照裁示？|1|1|沒有 holds 行
 建議: 照做|照裁示？|1|1|有建議的一般 gate
 holds: no;$IN;建議: 照做|=|1|1|有建議時不能靠加一行躲過
+holds: no;$IN;建議：照做|=|1|1|建議寫全形冒號也算有建議（D31）
+holds: no;$IN;needs：run|=|1|1|needs 寫全形冒號也算代跑（D31）
+holds: no;$IN;by：coordinator|=|1|1|by 寫全形冒號也算代跑（D31）
 holds: yes;$IN|=|1|1|只認 no
 holds: no;$IN;type: approval|=|1|1|approval 只有人能答
 holds: no;$IN;needs: run|=|1|1|needs: run 是代跑

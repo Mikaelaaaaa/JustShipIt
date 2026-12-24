@@ -250,8 +250,8 @@ st_gates_file_count() {
     /^## / { flush(); id = $0; sub(/^## /, "", id); sub(/[ \t\r]+$/, "", id) }
     /^status:[ \t]*open[ \t]*$/ { open = 1 }
     /^holds:[ \t]*no[ \t]*$/ { holdsno = 1 }
-    /^建議:/ { advice = 1 }
-    /^(needs|by):/ { run = 1 }
+    /^建議(:|：)/ { advice = 1 }   # 全形冒號也認，跟 rulings.py 的 gate_field 一樣（D31）
+    /^(needs|by)(:|：)/ { run = 1 }
     /^ruling:[ \t]*[^ \t\r]/ { ruling = 1 }
     /^blocks-from:[ \t]*apply[ \t]*$/ { later = 1 }
     /^type:[ \t]*approval[ \t]*$/ { appr = 1 }   # 核准只有人能答，不管問法
