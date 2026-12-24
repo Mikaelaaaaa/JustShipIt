@@ -65,6 +65,18 @@ assert_not_grep 'placeholders filled in' "$S1"
 # 沒卡時等使用者回覆，跑完讀抽出的檔
 assert_grep 'Stop and wait for the user to say whether they ran it' "$S1"
 assert_grep 'Once the user has run it' "$S1"
+EXP="$FX/extract-para"; BANG="$FX/bang-para"
+awk -v RS= '/opsx transcript-extract <card slug> --prompt/' "$S1" > "$EXP"
+awk -v RS= '/! sh ~\/.local\/state\/opsx\/reflect-extract.sh/' "$S1" > "$BANG"
+[ -s "$EXP" ] || fail "§1 要有跑 opsx transcript-extract 的段落"
+[ -s "$BANG" ] || fail "§1 要有交 ! sh 的段落"
+# 卡上抽取失敗、有人在 pane 時改交 ! sh（正例）（R1.1）
+assert_grep 'otherwise extract this session'"'"'s transcript with `! sh` as in the next paragraph' "$EXP"
+assert_grep 'Without a card, and on a card whose `opsx transcript-extract` exits non-zero' "$BANG"
+# autopilot 沒卡時不交 ! sh、直接用自述（正例）；autopilot 不停下等 ! sh（反例）（R2.1，D7）
+assert_grep 'when the router line has `autopilot：`, go straight to the fallback below' "$EXP"
+assert_grep 'When the router line has `autopilot：`, skip this paragraph and the next' "$BANG"
+assert_grep 'do not hand the `! sh` and do not stop' "$BANG"
 # 截短長度的用意（D9）
 assert_grep '400- and 300-character cuts' "$S1"
 # thinking 不留（D11）
@@ -98,6 +110,11 @@ assert_grep 'does not run' "$FB"
 assert_grep 'larger than 2 MB' "$FB"
 assert_grep 'no `EXTRACT_OK`' "$FB"
 assert_grep 'opsx transcript-extract` exits non-zero' "$FB"
+# 卡上抽取失敗不直接落到自述（反例）（R1.1）：抽取失敗只在 autopilot 才直接是退路條件
+assert_grep '`opsx transcript-extract` exits non-zero and the router line has `autopilot：`' "$FB"
+assert_not_grep '`opsx transcript-extract` exits non-zero,' "$FB"
+# autopilot 沒卡也是退路條件（R2.1，D7）
+assert_grep 'the router line has `autopilot：` and names no card' "$FB"
 assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
 
