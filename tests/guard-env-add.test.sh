@@ -62,7 +62,7 @@ done
 # Scenario: git add 的排除 pathspec 不是要加進去的檔
 for c in "git add . ':(exclude).env'" "git add . ':!.env'" "git add . ':^.env'" 'git add . :!.env' "git add -A -- ':(top,exclude).env.local'" \
   "git add . ':(exclude).env' && echo \"added x\"" "git commit -m \"fix (x)\" && git add . ':(exclude).env'" \
-  "git add . ':/!.env'"; do
+  "git add . ':/!.env'" "git add . ':(exclude)a b'" "git add . \":(exclude).env\""; do
   out="$(at "$c")"
   assert_eq "$(decision "$out")" allow "排除 pathspec 要放行（${c}）: $(reason "$out")"
 done
@@ -70,7 +70,7 @@ done
 for c in "git add ':(top).env'" "git add ':(exclude)a.txt' \"\$ENV_FILE\"" "git add ':(attr:!exclude).env'" \
   "git add ':(top,attr:exclude).env'" "echo \\\":! ; git add \":(top).env\"" "git add ':!.env' \"\$ENV_FILE\"" \
   "git add \"\$ENV_FILE\" # git add ':(exclude)a b'" "echo git add ':(exclude)a b' && git add \"\$ENV_FILE\"" \
-  $'cat <<EOF\ngit add \':(exclude)a b\'\nEOF\ngit add "$ENV_FILE"'; do
+  $'cat <<EOF\ngit add \':(exclude)a b\'\nEOF\ngit add "$ENV_FILE"' "git add \"\$ENV_FILE\" ':!\$x'" "git add \"\$ENV_FILE\" ':!\`x\`'"; do
   out="$(at "$c")"
   assert_eq "$(decision "$out")" deny "不是排除的讀不全 env 路徑要擋（${c}）: $(reason "$out")"
 done

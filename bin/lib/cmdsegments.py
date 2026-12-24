@@ -1490,7 +1490,8 @@ def is_exclude_pathspec(word: str) -> bool:
 
 
 def emptied_add_excludes(command: str) -> int:
-    """原文裡 git add 的排除 pathspec 中，骨架會收成 ''／"" 的個數（帶空白、運算子、$ 或反引號的）。
+    """原文裡 git add 的排除 pathspec 中，骨架一定收成 ''／"" 的個數：帶空白或運算子的。單引號裡的 $ 與反引號骨架照原樣留著，
+    算進來會讓旁邊一個真的讀不全的路徑被當成排除；雙引號裡的 $ 雖然也收成 ""，不算只會多擋。
     原文照 shell 的引號與跳脫切字，骨架的佔位字對不回是哪個值，security-guard 只在佔位字不比這個數多時才全部當排除。
     只數命令字是 git 的指令，註解不數；有 heredoc 時回 0，本體在原文裡看起來像指令、骨架卻拿掉了，數了會讓別的佔位字被當成排除。
     引號讀不出時也回 0：回 0 時佔位字照舊當讀不全的路徑，只會多擋。"""
@@ -1511,7 +1512,7 @@ def emptied_add_excludes(command: str) -> int:
         if at < len(words) and words[at].rsplit("/", 1)[-1] == "git":
             sub, rest = git_subcommand_args(words[at:])
             if sub == "add":
-                count += sum(1 for w in rest if is_exclude_pathspec(w) and re.search(r"[\s|&;<>()$`]", w))
+                count += sum(1 for w in rest if is_exclude_pathspec(w) and re.search(r"[\s|&;<>()]", w))
         words = []
     return count
 
