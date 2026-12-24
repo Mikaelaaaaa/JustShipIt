@@ -467,7 +467,7 @@ outb="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "舊檔壞掉 rc: $outb"
 case "$outb" in *讀不了*) ;; *) fail "舊檔壞掉要說讀不了：$outb" ;; esac
 printf '[repos."R1"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
 outf="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "修好重跑 rc: $outf"
-python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["R1"]["push"] is True, g' "$PGRANTS" || fail "修好重跑要把 R1 push 搬進去：$outf｜$(cat "$PGRANTS")"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["R1"]["push"] is True, g' "$PGRANTS" || fail "修好重跑要把 R1 push 搬進去：${outf}｜$(cat "$PGRANTS")"
 assert_file "$OPSX_STATE_DIR/grants.toml.migrated"
 # 舊檔改不了名（沙盒不准寫 state 目錄的 grants.toml）時不丟 traceback，回一行說沒改名
 printf '[repos."R2"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"; chmod 500 "$OPSX_STATE_DIR"

@@ -41,7 +41,8 @@ assert_grep '^agent start x ' "$OPSX_FAKE_LOG"
 assert_grep '^agent prompt x /opsx-workflow:babysit x$' "$OPSX_FAKE_LOG"
 assert_not_grep '^pane close' "$OPSX_FAKE_LOG"   # 收掉的 pane id 可能已經是別人的
 assert_eq "$(jq -r '."Acmecorp-CS/x" | .mode + " " + .agent + " " + (has("reaped_at") | tostring)' "$OPSX_STATE_DIR/dispatch.json")" "autopilot claude false" "沿用原本的 agent 與模式"
-assert_no_file "$PD/authz.json"
+# 沒說要自動合併就不記 auto_merge；重派照 D8 會在受保護位置記卡模式
+assert_eq "$(jq -r '."Acmecorp-CS/x" | (has("auto_merge") | tostring) + " " + .mode' "$PD/authz.json")" "false autopilot" "不記自動合併：$(cat "$PD/authz.json")"
 git -C "$R" worktree remove --force "$R/.claude/worktrees/x"
 
 # --- 使用者裁了要改的：有沒勾的 task，從 apply 開始 ---
