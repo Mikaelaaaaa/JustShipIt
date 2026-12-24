@@ -186,6 +186,25 @@ assert_not_grep '^## relaunch-failed-' "$C/gates.md"
 # 題沒寫成時看板上沒有它，通知人一次（design D15）
 assert_eq "$(grep -c '^notification show .*retry-backoff.*relaunch' "$OPSX_FAKE_LOG")" 1 "trap 裡 relaunch 題撞鎖要通知人一次: $(cat "$OPSX_FAKE_LOG")"
 release_gates_lock
+
+# 同上，但 trap 時 gates.md 是 symlink（鎖以外的原因寫不進去）：一樣通知人一次、記號留著（design D17）
+reset
+printf '## g1\ntype: decision\nstatus: answered\nanswer: 舊題\n' > "$C/gates.md"
+hold_gates_lock "$C/gates.md" 60
+# poll 拉長：鎖放掉後 drive 還在睡，TERM 落在睡覺時，trap 才是第一個碰到 symlink 的寫入者
+OPSX_DRIVE_POLL=30 opsx drive retry-backoff --repo "$R" > "$FX/drive-sym.out" 2>&1 &
+drv=$!
+n=0; until grep -q '鎖被占著' "$FX/drive-sym.out" || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["Acmecorp-CS/retry-backoff"]["relaunch_pending"]=True; json.dump(d, open(p, "w"))' "$OPSX_STATE_DIR/dispatch.json"
+rm -f "$C/gates.md"; ln -s "$FX/nowhere-gates" "$C/gates.md"
+release_gates_lock
+kill -TERM "$drv"
+wait_gone "$drv" 50 || fail "trap 裡寫不進去不能睡: $(cat "$FX/drive-sym.out")"
+wait "$drv" 2>/dev/null || true
+assert_eq "$(card_field relaunch_pending)" True "relaunch 題寫不進去要留著 relaunch_pending: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+[ ! -e "$FX/nowhere-gates" ] || fail "不能經 symlink 寫: $(cat "$FX/nowhere-gates")"
+assert_eq "$(grep -c '^notification show .*retry-backoff.*relaunch' "$OPSX_FAKE_LOG")" 1 "trap 裡 relaunch 題寫不進去要通知人一次: $(cat "$OPSX_FAKE_LOG") $(cat "$FX/drive-sym.out")"
+rm -f "$C/gates.md"
 unset OPSX_DRIVE_GATE_TRIES
 
 # 鎖一直被占：重試到上限（3 次）就停下 drive、通知人，不無聲一直重試（design D10）

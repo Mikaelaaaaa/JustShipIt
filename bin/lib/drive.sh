@@ -492,11 +492,13 @@ sys.exit(0 if card.get("relaunch_pending") and card.get("mode") != "stopped" and
 PY
   local rc=0
   write_relaunch_gate "$3" "$2" "$4" "drive 在補 relaunch 之前被人手動停（Ctrl-C 或 kill），協調者不補人停的 drive" || rc=$?
-  # 鎖被占：記號留著，下次起 drive 會補；看板上沒有這題，所以通知人一次（design D15）
-  if [ "$rc" = 3 ]; then
-    runtime_notify "opsx：$2 的 relaunch 還沒補" "drive 被手動停時要開 relaunch 題，但 gates.md 的鎖被占著。記號還在，重開 drive（opsx drive $2 --repo $4）就會補 relaunch" >/dev/null 2>&1 || say "drive: $2 的通知沒送出"
+  # 寫不進去（撞鎖或鎖以外）：記號留著，下次起 drive 會補；看板上沒有這題，所以通知人一次（design D15、D17）
+  if [ "$rc" != 0 ]; then
+    local why="gates.md 寫不進去"
+    [ "$rc" = 3 ] && why="gates.md 的鎖被占著"
+    runtime_notify "opsx：$2 的 relaunch 還沒補" "drive 被手動停時要開 relaunch 題，但${why}。記號還在，處理好後重開 drive（opsx drive $2 --repo $4）就會補 relaunch" >/dev/null 2>&1 || say "drive: $2 的通知沒送出"
+    return 0
   fi
-  [ "$rc" = 0 ] || return 0
   drive_clear_pending "$1/$2"
 }
 drive_relaunch_pending() { # <repo> <slug>
