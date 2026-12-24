@@ -157,7 +157,8 @@ cp "$FX/workplan.bak" "$R/openspec/workplan.yaml"; mv "$C/tasks.md.bak" "$C/task
 # R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
 mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
 cp "$C/tasks.md" "$C/tasks.md.bak"
-printf '  - 備註：也改 openspec/specs/看板/spec.md。之後的卡叫 openspec/changes/k-r<N>，或 openspec/changes/k-r*\n' >> "$C/tasks.md"
+# R9.1（D26）：中文檔名用反引號包起來才整條算；沒包的路徑遇到中文字就結束，「spec.md的需求」算 spec.md
+printf '  - 備註：也改 `openspec/specs/看板/spec.md`，並改 openspec/specs/foo/spec.md的需求。之後的卡叫 openspec/changes/k-r<N>，或 openspec/changes/k-r*\n' >> "$C/tasks.md"
 two_hash() { printf 'openspec/specs/foo/spec.md\t%s\nopenspec/specs/看板/spec.md\t%s\n' "$(git hash-object --no-filters "$R/openspec/specs/foo/spec.md")" "$(git hash-object --no-filters "$R/openspec/specs/看板/spec.md")" | git hash-object --stdin; }
 assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(two_hash)" "中文檔名算進雜湊、佔位不算"
 chmod 000 "$R/openspec/specs/看板/spec.md"

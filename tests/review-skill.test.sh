@@ -198,6 +198,9 @@ done
 # R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
 assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"
 assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
+# R9.1（D26）：說明的路徑規則要跟 st_content_hash 一樣，中文字結束路徑、反引號裡整條算
+assert_fixed 'A path inside backticks counts whole' "$SK"
+assert_not_fixed 'so a file name in Chinese counts whole' "$SK"
 assert_fixed '### 確認時看到的其他 bug' "$STEP5"
 assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$STEP5"
 # review 不產邏輯表，brief 也不帶；舊的多輪寫法不能回來

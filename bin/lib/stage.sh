@@ -290,7 +290,8 @@ st_no_mr_why() { # <top> <slug>
 st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
 # mr: none 卡 review 確認的內容雜湊（印不帶 content: 的雜湊）。openspec/ 不在 git 裡、HEAD 不會動，只能看檔的內容。
 # 檔是 tasks.md 出現的每個 openspec/… 路徑（相對 <top>），去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。
-# 路徑到空白、引號、反引號、, | [ ] ( ) 或全形標點為止（中文檔名整條算，逗號串起的兩條路徑分開算），
+# 反引號包起來的路徑整條算（檔名含中文時要這樣寫）；沒包的路徑到空白、引號、反引號、, | [ ] ( )、全形標點或中文字為止
+# （「spec.md的需求」算 spec.md，逗號串起的兩條路徑分開算），
 # 再去掉結尾的 #錨點、:行號（review 寫 R task 的 path:line）、粗體的 **（單個 * 是佔位）、> 與句尾標點；之後還含 < * { 的是佔位寫法，不算。
 # 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 會改的本卡 report.md、status.json、decisions.tsv、gates.md。
 # openspec/workplan.yaml 照算：只調依賴順序的卡改的就是它，不算進去這種卡確認後再改也不會重審。
@@ -311,7 +312,7 @@ st_content_hash() { # <top> <card dir>
       h="$(git hash-object --no-filters "$1/$p" 2>/dev/null)" || { printf '讀不了 %s\n' "$p" >&2; return 1; }
     fi
     lines+="$p"$'\t'"$h"$'\n'
-  done < <(perl -CSD -Mutf8 -ne 'while (m{(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』]+)}g) { (my $p = $1) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md" | awk '!seen[$0]++')
+  done < <(perl -CSD -Mutf8 -ne 'while (m{`(openspec/[^`\s]+)`|(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』\p{Han}]+)}g) { (my $p = $1 // $2) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md" | awk '!seen[$0]++')
   [ -n "$lines" ] || return 3
   printf '%s' "$lines" | git hash-object --stdin
 }
