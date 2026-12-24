@@ -2,7 +2,7 @@
 # Stop：branch 對到的卡，agent 要停時依 stage_name 看下一站。要擋就 block 並說原因：
 #   有等人答的 open gate（會擋的 gate 扣掉「卡在接」）時每一站都放行；dispatch 條目有 released_at（opsx release 放掉）時也放行。其餘：
 #   有 tasks.md 且沒有會擋的 open gate 時主殼或子殼 spec 不合 Gherkin 寫法；apply 站 tasks.md 仍有 - [ ]、status.json tests 不是 green、有 commit 但 review 沒跑
-#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目、mr: none 卡待修清空後沒有「確認: content:<雜湊>」或跟點名的 openspec 檔現在的內容對不上；
+#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目、workplan mr: none 的卡待修清空後沒有「確認: content:<雜湊>」或跟點名的 openspec 檔現在的內容對不上；
 #   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
 #   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
 #   wait 站（等你審：MR 與邏輯表都好了、使用者還沒審過）一律放行；
@@ -134,8 +134,9 @@ $missing
     fi
     # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：待修清空後確認行一定要是點名檔現在的內容雜湊，
     # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何 openspec 檔（st_content_hash 回 3）時沒有內容可確認，不擋
-    # 有 ## MR 的卡不是無 MR 卡：先看 report.md，省下讀 workplan，forge 掛住時 hook 才留得出時間放行
-    if ! grep -q '^## MR' "$d/report.md" && st_no_mr_done "$(repo_top)" "$slug"; then
+    # 有 ## MR 的卡不是無 MR 卡：先看 report.md，省下讀 workplan，forge 掛住時 hook 才留得出時間放行。
+    # 是不是無 MR 卡只看 workplan 的 mr: none；本地分支、主線在不在只決定能不能歸檔，不關掉重審
+    if ! grep -q '^## MR' "$d/report.md" && [ "$(wp_pr_field "$(repo_top)" "$slug" mr)" = none ]; then
       hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
       if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then
         printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、刪掉、讀不了，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"

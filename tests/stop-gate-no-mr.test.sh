@@ -154,6 +154,15 @@ out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後改了 workplan.yaml 要重審：$out" ;; esac
 cp "$FX/workplan.bak" "$R/openspec/workplan.yaml"; mv "$C/tasks.md.bak" "$C/tasks.md"
 
+# R10.1（D27）：是不是無 MR 卡只看 workplan 的 mr: none；本地沒有主線時照樣比對內容確認行
+confirm_report "content:$(spec_hash)"; git -C "$R" update-ref -d refs/remotes/origin/main; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) fail "沒有主線、規格沒改不該要求重審：$out" ;; esac
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "沒有主線時確認後規格改了要求重審：$out" ;; esac
+git -C "$R" update-ref refs/remotes/origin/main HEAD; printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
 # R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
 mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
 cp "$C/tasks.md" "$C/tasks.md.bak"
