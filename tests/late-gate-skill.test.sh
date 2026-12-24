@@ -42,6 +42,8 @@ assert_fixed 'When the gate it finds is still open, write no new gate and stop.'
 assert_fixed 'When `late-check-<name>-<sha7>` is answered with exit 0, continue; with exit 1, show it and stop.' "$S4B"
 # 「退出 1」的答案只用一次（D61）
 assert_fixed 'An exit-1 answer on any `late-check-` gate holds for one archive attempt only: after you show it and stop, add `用過: <date>` under that gate. A gate with a `用過:` line counts as absent: the next attempt writes a new gate with that id plus `-<n>`, `<n>` one more than the largest such number in gates.md, and reads the one with the largest `<n>` in its place by the same rules.' "$S4B"
+# 退出 1 的答案之後使用者用 ack 處理、head 沒變：照 opsx late 的判法（bin/lib/late.py 的 late-<sha7> 答了就算 acked）當退出 0，不再為同一個 head 開題（R20.1）
+assert_fixed 'Before you show an exit-1 answer and stop, read the `<sha7>` on its `late <N> <sha7> <branch>` line: when gates.md has an answered `## late-<sha7>` gate, the user acked those commits, the same check `opsx late` makes, so treat the answer as exit 0 and continue, and add no `用過:` line.' "$S4B"
 assert_fixed 'When its answer carries exit 2 again, or no exit code, write a new `type: decision` gate with the id `late-check-<name>-<sha7>-user` and `needs: run` but no `by: coordinator`, saying the forge cannot be reached from the sandbox or by the coordinator, with the full command as its 建議, and stop; do not read the old answer again.' "$S4B"
 assert_fixed 'When `late-check-<name>-<sha7>-user` is answered, handle its exit code the same way.' "$S4B"
 # 舊的寫法不留
