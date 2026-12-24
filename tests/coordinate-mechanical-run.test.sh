@@ -102,6 +102,24 @@ done
 for s in '(allow default)' '(remote unix-socket)' '(subpath "/private/tmp")' '(remote ip "*:*")' 'SecurityServer' 'securityd' 'launchd'; do
   ! grep -qF -- "$s" "$FX/sbx.profile" || fail "profile 不能有 ${s}：$(cat "$FX/sbx.profile")"
 done
+# 排隊期間不重讀 agent 寫得進的檔（反例）：預檢過後、等 vitest 鎖的期間，把 state/mechrun 底下的一般檔都換成 (allow default)，
+# 正式那次的 profile 仍要跟預檢那份相同
+run_gate "pnpm vitest run a.test.ts"; rm -f "$FX/sbx.calls" "$FX/sbx.profile" "$FX/sbx.profile.pre" "$FX/lock-held" "$FX/lock-release"
+"$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644); fcntl.flock(fd, fcntl.LOCK_EX); open(sys.argv[2], "w").close()
+for _ in range(200):
+    if os.path.exists(sys.argv[3]): break
+    time.sleep(0.1)' "$OPSX_STATE_DIR/vitest.lock" "$FX/lock-held" "$FX/lock-release" &
+holder=$!
+n=0; until [ -e "$FX/lock-held" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+round || fail "換檔 rc：$(cat "$FX/out")"
+n=0; until [ -s "$FX/sbx.profile.pre" ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+[ -s "$FX/sbx.profile.pre" ] || fail "預檢要在排鎖前跑完：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+find "$OPSX_STATE_DIR/mechrun" -type f ! -name '*.lock' -exec sh -c 'printf "(version 1)\n(allow default)\n" > "$1"' _ {} \;
+: > "$FX/lock-release"
+wait "$holder"
+wait_for "$A/gates.md" '^status: answered' || fail "換檔後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+cmp -s "$FX/sbx.profile.pre" "$FX/sbx.profile" || fail "排隊期間換掉 state 裡的檔，正式執行的 profile 不能跟著變：$(diff "$FX/sbx.profile.pre" "$FX/sbx.profile" 2>&1)"
 # 沙盒套不上（profile 被拒）是環境錯誤，不能答成測試紅了：不作答、通知一次、不重跑（反例）
 : > "$FX/sbx-fail"
 run_gate "pnpm vitest run a.test.ts"
