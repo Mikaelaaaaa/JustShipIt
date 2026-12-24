@@ -56,6 +56,8 @@ holds: no;$IN;建議: 照做|=|1|1|有建議時不能靠加一行躲過
 holds: no;$IN;建議：照做|=|1|1|建議寫全形冒號也算有建議（D31）
 holds: no;$IN;needs：run|=|1|1|needs 寫全形冒號也算代跑（D31）
 holds: no;$IN;by：coordinator|=|1|1|by 寫全形冒號也算代跑（D31）
+holds：no;$IN|=|0|0|holds 寫全形冒號也認（D35）
+holds: no;ruling：工作樹的改動一律分兩個 commit 收|照裁示「工作樹的改動一律分兩個 commit 收」？|0|0|ruling 寫全形冒號也認（D35）
 holds: yes;$IN|=|1|1|只認 no
 holds: no;$IN;type: approval|=|1|1|approval 只有人能答
 holds: no;$IN;needs: run|=|1|1|needs: run 是代跑
