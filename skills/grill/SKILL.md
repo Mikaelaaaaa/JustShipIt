@@ -16,7 +16,7 @@ argument-hint: "[change slug]"
 
 # /grill
 
-**Steps in TodoWrite.** First action after loading: put the numbered steps in `## Steps` into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted.
+**Steps in TodoWrite.** First action after loading: put the numbered steps in `## Steps` into TodoWrite verbatim; a step you will not do stays in the list as `skip: <reason>`, never deleted. When the session has no TodoWrite, keep the list in your reply as `../../references/harness-claude-code.md` says, and end your last reply with every `skip: <reason>`.
 
 ## Core
 
