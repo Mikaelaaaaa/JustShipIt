@@ -38,6 +38,8 @@ assert_fixed 'When a new field changes which things count as members of a set (w
 assert_fixed 'Before handing to review, run `opsx check <slug>` and fix every line it prints, then run it again until none of those is left.' "$LAST"
 assert_fixed 'Sort the lines the way review Step 0 does: a 依據 line or a gate line is not apply'"'"'s to fix and does not stop the hand-over.' "$LAST"
 assert_fixed 'A line starting `explore.md 步驟` sends the card to `/opsx-workflow:explore <slug>` instead of review.' "$LAST"
+# 分支已刪或改名的守衛測試檔（D42）
+assert_fixed 'A test file main has that the branch deleted or renamed has no branch version to stage: write main'"'"'s version to its path, `git add <test file>`, run it, remove it with `git rm -f <test file>`, and name each such file in the reply.' "$ROW9"
 # 同一行兩輪修不掉就停（D40）
 assert_fixed 'When the same line is still printed after two rounds of fixes, stop: write a `type: decision` gate that quotes the line and what you tried, and do not hand to review.' "$LAST"
 ! grep -qF 'neither stops the hand-over' "$LAST" || fail "交給別站的行不能再說不擋交接"

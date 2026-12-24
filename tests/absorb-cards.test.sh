@@ -31,7 +31,7 @@ assert_fixed '跑完指令後，用 `opsx note <目標> --repo <top>` 把第二�
 # 第 1 步的規則句（不只標題）
 assert_fixed '依賴別張的排在被依賴的後面' "$P1"
 # 互不依賴時照 workplan 順序或開卡先後（D30）
-assert_fixed '沒有依賴時，照 workplan 裡的順序排；workplan 沒排到的，照卡開出來的先後（inbox.md 的 `found`）' "$P1"
+assert_fixed '沒有依賴時，workplan 有排的先併，照 workplan 裡的順序；workplan 沒排到的排在它們後面，照卡開出來的先後（inbox.md 的 `found`）' "$P1"
 ! grep -qF '改到共用檔較少的先併' "$P1" || fail "第 1 步不能再用共用檔多寡排序"
 # 套測試有衝突就停下（D31）
 assert_fixed '`git apply --3way` 有衝突時停下：開 `type: decision` gate 寫出衝突的檔，不往下 merge，也不把這張記成看過紅' "$P2"

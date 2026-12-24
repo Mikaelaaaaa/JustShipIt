@@ -224,7 +224,7 @@ text = open(sys.argv[1], encoding="utf-8").read()
 sys.exit(0 if text.index("Before it starts, write `全套：running") < text.index("with `run_in_background`") else 1)
 PY
 # 合併條件：跑的中途或有本卡的紅，不寫可合併結論
-assert_fixed 'The result is a merge condition: while the suite is still running, or the line holds a failure of this card'"'"'s own, write no mergeable verdict.' "$STEP6B"
+assert_fixed 'The result is a merge condition: while the suite is still running, while the line is a `全套：pending` line, or while it holds a failure of this card'"'"'s own, write no mergeable verdict.' "$STEP6B"
 # 順序：在步 6 的查詢之後、它的回報之前
 assert_fixed 'after the forge query of step 6 and before its report' "$STEP6B"
 

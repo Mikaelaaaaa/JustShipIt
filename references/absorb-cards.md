@@ -8,7 +8,7 @@
 
 ### 1. 決定併入順序
 
-列出每張來源卡的分支與它改到的檔案（`git diff --name-only <remote>/main...<來源分支>`）。依賴別張的排在被依賴的後面；沒有依賴時，照 workplan 裡的順序排；workplan 沒排到的，照卡開出來的先後（inbox.md 的 `found`）。共用檔衝突留給後併的那張解。先寫下順序再動手，併到一半才發現順序不對時，已經套上去的要整段退掉重來。
+列出每張來源卡的分支與它改到的檔案（`git diff --name-only <remote>/main...<來源分支>`）。依賴別張的排在被依賴的後面；沒有依賴時，workplan 有排的先併，照 workplan 裡的順序；workplan 沒排到的排在它們後面，照卡開出來的先後（inbox.md 的 `found`）。共用檔衝突留給後併的那張解。先寫下順序再動手，併到一半才發現順序不對時，已經套上去的要整段退掉重來。
 
 例：map-once-at-mr 跟 untested-tests-cannot-pass 都改了 `bin/lib/stage.sh` 與 stop-gate，當時定的是先合的那邊在前、後合的解衝突。
 

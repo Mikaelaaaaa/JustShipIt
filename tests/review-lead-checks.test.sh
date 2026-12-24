@@ -36,6 +36,9 @@ assert_fixed 'and lists each such D under `D_PREMISE:` with the D-id and the evi
 assert_fixed 'Do not flag trade-offs design.md already acknowledges, unless the trigger its Risks line names has already happened in this diff: that one goes under `D_PREMISE:`.' "$STEP2"
 assert_fixed 'D_PREMISE:                    # agent A only' "$STEP2"
 assert_fixed 'When a D'"'"'s 理由 no longer holds or its Risks trigger has happened, write a `type: decision` gate that asks whether to change that D; do not only list it in Consider or open a card. While every D'"'"'s 理由 and triggers still hold, no gate is written for it.' "$STEP3"
+# lead 先查證再開 gate（D43）
+assert_fixed 'When Agent A lists a D under `D_PREMISE:`, first read the file:line it cites yourself; when what you read does not confirm that the 理由 no longer holds or that the trigger has happened, put it in Consider and write no gate.' "$STEP3"
+assert_before "$STEP3" 'first read the file:line it cites yourself' 'write a `type: decision` gate that asks whether to change that D' "先查證再開 gate"
 # gate 交使用者：沒有建議、不回 apply；答了之後寫成新 D，要改程式才加 R task
 assert_fixed 'A broken premise is not a MUST_FIX and is not sent back to `/opsx-workflow:apply`: the gate is the only thing written for it.' "$STEP3"
 assert_fixed 'Write that gate with no `建議:` line and no `(Recommended)` option, so the coordinator does not answer it and it waits for the user.' "$STEP3"
