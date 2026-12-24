@@ -96,14 +96,28 @@ rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後規格改了要求重審：$out" ;; esac
 
-# 反例：點名的檔讀不到時不算涵蓋
+# R4.1（D21）：點名的檔被刪掉時，雜湊照樣算得出（那一行是「路徑<TAB>missing」），跟刪前不同，要求重跑 review 一次；
+# review 用新雜湊寫確認行後放行
 confirm_report "content:$(spec_hash)"
 rm -f "$R/openspec/specs/foo/spec.md"
 rm -rf "$STOP_STATE"
 out="$(sg)"
-case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔讀不到要求重審：$out" ;; esac
-assert_rc 1 bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔被刪要求重審：$out" ;; esac
+gone_hash="$(printf 'openspec/specs/foo/spec.md\tmissing\n' | git hash-object --stdin)"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$gone_hash" "被刪的檔以 路徑<TAB>missing 算進雜湊"
+confirm_report "content:$gone_hash"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認過刪掉後的狀態不該再要求重審：$out" ;; esac
 printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+# 反例：檔在但讀不了時算不出，退出 1、stderr 有路徑，Stop hook 要求重審
+chmod 000 "$R/openspec/specs/foo/spec.md"
+rc=0; bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "檔在但讀不了退出 1"
+assert_grep 'openspec/specs/foo/spec.md' "$FX/ch.err"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔讀不了要求重審：$out" ;; esac
+chmod 644 "$R/openspec/specs/foo/spec.md"
 
 # 反例（R1.6）：mr: none 卡點名了 openspec 檔，report.md 卻沒有 content 確認行，或寫成 sha：規格改了也看不出來，要求重跑 review
 confirm_report "$(git -C "$R" rev-parse HEAD)"; rm -rf "$STOP_STATE"
@@ -127,16 +141,17 @@ out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "寫進確認行與 decisions.tsv 後不該要求重審：$out" ;; esac
 mv "$C/tasks.md.bak" "$C/tasks.md"; rm -f "$C/decisions.tsv" "$C/gates.md"
 
-# R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不到時 stderr 寫出是哪個路徑
+# R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
 mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
 cp "$C/tasks.md" "$C/tasks.md.bak"
 printf '  - 備註：也改 openspec/specs/看板/spec.md。之後的卡叫 openspec/changes/k-r<N>，或 openspec/changes/k-r*\n' >> "$C/tasks.md"
 two_hash() { printf 'openspec/specs/foo/spec.md\t%s\nopenspec/specs/看板/spec.md\t%s\n' "$(git hash-object --no-filters "$R/openspec/specs/foo/spec.md")" "$(git hash-object --no-filters "$R/openspec/specs/看板/spec.md")" | git hash-object --stdin; }
 assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(two_hash)" "中文檔名算進雜湊、佔位不算"
-rm -f "$R/openspec/specs/看板/spec.md"
+chmod 000 "$R/openspec/specs/看板/spec.md"
 rc=0; bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
-assert_eq "$rc" 1 "中文檔名讀不到退出 1"
+assert_eq "$rc" 1 "中文檔名讀不了退出 1"
 assert_grep 'openspec/specs/看板/spec.md' "$FX/ch.err"
+chmod 644 "$R/openspec/specs/看板/spec.md"
 mv "$C/tasks.md.bak" "$C/tasks.md"
 
 # R3.1：review 寫的 R task（path:行號）、粗體、連結、錨點、逗號串接、後接全形標點，都對回同一個檔

@@ -137,7 +137,7 @@ $missing
     if st_no_mr_done "$(repo_top)" "$slug"; then
       hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
       if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then
-        printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、讀不到，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
+        printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、刪掉、讀不了，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
         return 0
       fi
     fi

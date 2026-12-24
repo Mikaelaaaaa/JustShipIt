@@ -2,7 +2,8 @@
 
 用法：
     $OPSX_PY -I hookprobe.py probe <plugin 根> <hook 名> <cwd> <指令>
-        印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，退出 0；
+        印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，
+        輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」，退出 0；
         stderr 印實際跑的 hook 路徑。hook 不存在、不在 hooks/ 底下、不是 hooks.json 的 PreToolUse Bash hook、
         非零退出或輸出不是 JSON 時 stderr 印原因，退出 2。
     $OPSX_PY -I hookprobe.py input <cwd> <tool_name> <tool_input JSON>
@@ -29,9 +30,15 @@ def hook_input(cwd: str, tool_name: str, tool_input: dict) -> str:
 
 
 def verdict(out: str) -> tuple:
-    """(判決, 原因)。hook 什麼都沒印就是放行，跟 Claude Code 一樣。"""
+    """(判決, 原因)。hook 什麼都沒印、或 JSON 沒有判決欄位就是放行，跟 Claude Code 一樣。"""
+    decision, reason = stated(out)
+    return decision or "allow", reason
+
+
+def stated(out: str) -> tuple:
+    """(hook 明說的判決或 None, 原因)。None 是沒輸出或 JSON 裡沒有判決欄位。"""
     if not out.strip():
-        return "allow", ""
+        return None, ""
     try:
         data = json.loads(out)
     except ValueError as e:
@@ -39,7 +46,7 @@ def verdict(out: str) -> tuple:
     if not isinstance(data, dict):
         raise Broken("輸出不是 JSON 物件：%s" % out.strip()[:200])
     specific = data.get("hookSpecificOutput") or {}
-    decision = specific.get("permissionDecision") or data.get("decision") or "allow"
+    decision = specific.get("permissionDecision") or data.get("decision") or None
     reason = specific.get("permissionDecisionReason") or data.get("reason") or ""
     return decision, reason
 
@@ -78,7 +85,7 @@ def probe(root: str, name: str, cwd: str, command: str) -> tuple:
     cwd = os.path.abspath(cwd)
     print("probe-hook: 跑 %s" % path, file=sys.stderr)
     env = dict(os.environ)
-    env.setdefault("CLAUDE_PLUGIN_ROOT", root)
+    env["CLAUDE_PLUGIN_ROOT"] = root   # 判的是這次 opsx 的版本，不是環境裡已安裝那份的 _lib.sh（D20）
     env["OPSX_PROBE"] = "1"   # has_grant 只查不用，「這次」授權留給真的那一次
     try:
         run = subprocess.run(["bash", path], input=hook_input(cwd, "Bash", {"command": command}),
@@ -91,9 +98,12 @@ def probe(root: str, name: str, cwd: str, command: str) -> tuple:
         # 守衛放行時本來就不印東西，但沒做判斷就 exit 0 也長這樣：寫明，讓 reviewer 自己判斷（D5）
         return "allow", "hook 沒有輸出"
     try:
-        return verdict(run.stdout)
+        decision, reason = stated(run.stdout)
     except Broken as e:
         raise Broken("%s %s" % (name, e)) from e
+    if decision is None:
+        return "allow", "hook 沒有判決欄位"   # Claude Code 也當放行，但跟明說 allow 分開寫（D19）
+    return decision, reason
 
 
 def main() -> None:

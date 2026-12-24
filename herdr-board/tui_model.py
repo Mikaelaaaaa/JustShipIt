@@ -222,13 +222,23 @@ def card_name_ok(name: str) -> bool:
     return len(name) <= 32 and CARD_NAME_RE.match(name) is not None
 
 
-def new_argv(root: str, data: dict, scope: str | None, name: str, text: str, not_security: str = "") -> list[str]:
+def new_argv(root: str, data: dict, scope: str | None, name: str, text: str, not_security: str = "",
+             security: bool = False) -> list[str]:
     """`+` 送出：name 是卡名（opsx new --name）；範圍內只有一個 repo 就建在那裡，否則不帶 --repo，卡進待分類。
-    not_security 有填才帶 --not-security：一句話含守衛字眼時 opsx new 要這個理由。"""
+    一句話含守衛字眼時 opsx new 要說是不是安全問題：security 是就標成安全事故、證據是一句話；
+    否則 not_security 有填才帶 --not-security。"""
     repos = scope_repos(data, scope)
     where = ["--repo", data["repo_paths"][repos[0]]] if repos is not None and len(repos) == 1 else []
-    reason = ["--not-security", not_security] if not_security else []
+    if security:
+        reason = ["--kind-of-work", "incident", "--impact", "security", "--evidence", text]
+    else:
+        reason = ["--not-security", not_security] if not_security else []
     return ["bash", "%s/bin/opsx" % root, "new", "--name", name, *where, *reason, "--", text]
+
+
+def security_reply(reply: str) -> tuple[bool, str]:
+    """被拒後的回答：單獨一個 ! 是「是安全問題」，其他文字是不是安全問題的理由。"""
+    return (True, "") if reply.strip() == "!" else (False, reply)
 
 
 def asks_not_security(r) -> bool:

@@ -296,6 +296,8 @@ def build_args(action: str, body: dict) -> list[str]:
             raise ValueError("repo 不是 opsx repo 的根目錄：%r" % v)
         args += ["--%s" % flag.replace("_", "-"), v]
     args += positional
+    if action == "new":
+        args += security_args(body, body[spec["trailing"]])
     if action == "approve":
         # 明講要或不要，opsx 才不會把沒給當成還沒問
         if not isinstance(body.get("auto_merge"), bool):
@@ -307,6 +309,18 @@ def build_args(action: str, body: dict) -> list[str]:
             raise ValueError("text 不能有換行（會變成 gates.md 的新欄位）")
         args += ["--", text]   # 答案以 -- 開頭也送得進去
     return args
+
+
+def security_args(body: dict, evidence: str) -> list[str]:
+    """勾了「是安全問題」（security: true）就把卡標成安全事故，證據是一句話；跟 not_security 二擇一。"""
+    security = body.get("security")
+    if security is None or security is False:
+        return []
+    if security is not True:
+        raise ValueError("security 要是 true 或 false：%r" % security)
+    if body.get("not_security"):
+        raise ValueError("security 與 not_security 只能給一個")
+    return ["--kind-of-work", "incident", "--impact", "security", "--evidence", evidence]
 
 
 def paste_parts(body: dict) -> tuple[list[str], list[tuple[str, bytes]], str]:
@@ -358,6 +372,7 @@ def paste_parts(body: dict) -> tuple[list[str], list[tuple[str, bytes]], str]:
         if not isinstance(reason, str) or not FLAG_RE["not_security"].match(reason):
             raise ValueError("not_security 不合格：%r" % reason)
         flag_args += ["--not-security", reason]
+    flag_args += security_args(body, one_liner)
     return flag_args, decoded, one_liner
 
 

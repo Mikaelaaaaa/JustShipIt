@@ -40,6 +40,12 @@ assert.deepStrictEqual(newRequest('放行\n第二行', [], null, 'n', '按鈕壞
   {path: 'paste', body: {name: 'n', text: '放行\n第二行', files: [], not_security: '按鈕壞掉'}}, '貼上帶理由');
 assert.deepStrictEqual(newRequest('x', [], null, 'n', '  '), {path: 'new', body: {name: 'n', text: 'x'}}, '理由空白就不帶');
 assert.match(html, /<input id="new-not-security"[^>]*placeholder="不是安全問題的理由（選填/, 'newbar 有選填的理由欄');
+// 勾「是安全問題」：帶 security: true，理由不帶（兩者二擇一，R4.4 / D17）
+assert.deepStrictEqual(newRequest('grant-gate 放行了 push', [], null, 'n', '', true), {path: 'new', body: {name: 'n', text: 'grant-gate 放行了 push', security: true}}, '一句話標成安全事故');
+assert.deepStrictEqual(newRequest('放行\n重現', [], null, 'n', '順手填的理由', true),
+  {path: 'paste', body: {name: 'n', text: '放行\n重現', files: [], security: true}}, '貼上標成安全事故，理由不帶');
+assert.deepStrictEqual(newRequest('x', [], null, 'n', '', false), {path: 'new', body: {name: 'n', text: 'x'}}, '沒勾就不帶 security');
+assert.match(html, /<input type="checkbox" id="new-security"/, 'newbar 有「是安全問題」勾選框');
 
 assert.strictEqual(MAX_ATTACH, 10 * 1024 * 1024);
 const exact = {name: 'ok.bin', size: MAX_ATTACH}, big = {name: 'big.bin', size: MAX_ATTACH + 1};

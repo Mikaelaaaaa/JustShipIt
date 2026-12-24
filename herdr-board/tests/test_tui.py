@@ -756,6 +756,25 @@ class MainLoopTest(unittest.TestCase):
         self.assertEqual(argvs, [["bash", opsx, "new", "--name", "btn", "--", "放行壞了"],
                                  ["bash", opsx, "new", "--name", "btn", "--not-security", "按鈕壞掉", "--", "放行壞了"]])
 
+    def test_guard_word_refusal_bang_marks_security_incident(self):
+        # 被拒時回 !：是安全問題，帶三個事故旗標重送（spec-card-archive-mechanisms D17）
+        refused = proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…")
+        scr = FakeScr(["+", *"gb", "\n", *"放行了push", "\n"])
+        runs = Replies([refused, proc([], out="me-3\n")], after_first=lambda: scr.keys.extend(["!", "\n"]))
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
+        argvs = drive(FakeFeed(WDATA), scr, runs)
+        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "gb", "--", "放行了push"],
+                                 ["bash", opsx, "new", "--name", "gb", "--kind-of-work", "incident", "--impact", "security",
+                                  "--evidence", "放行了push", "--", "放行了push"]])
+
+    def test_new_argv_security(self):
+        self.assertEqual(tm.new_argv("/root", WDATA, None, "b", "x", security=True),
+                         ["bash", "/root/bin/opsx", "new", "--name", "b", "--kind-of-work", "incident", "--impact", "security",
+                          "--evidence", "x", "--", "x"])
+        self.assertEqual(tm.security_reply(" ! "), (True, ""))
+        self.assertEqual(tm.security_reply("按鈕壞掉"), (False, "按鈕壞掉"))
+        self.assertEqual(tm.security_reply("!不是"), (False, "!不是"), "只有單獨一個 ! 才算")
+
     def test_guard_word_refusal_with_empty_reason_cancels(self):
         refused = proc([], rc=2, err="要說是不是安全問題：不是就帶 --not-security \"<為什麼不是>\"")
         scr = FakeScr(["+", "b", "\n", "x", "\n"])

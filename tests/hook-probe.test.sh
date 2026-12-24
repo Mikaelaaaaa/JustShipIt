@@ -40,7 +40,7 @@ assert_eq "$(cat "$OUT")" "" "Stop hook 不印判決"
 
 BR="$FX/broken-root"; mkdir -p "$BR/hooks"
 for e in bin schemas references; do ln -s "$OPSX_ROOT/$e" "$BR/$e"; done
-printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/broken.sh"},{"type":"command","command":"x/hooks/garbled.sh"},{"type":"command","command":"x/hooks/silent.sh"},{"type":"command","command":"x/hooks/echo.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"x/hooks/stop.sh"}]}]}}' > "$BR/hooks/hooks.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/broken.sh"},{"type":"command","command":"x/hooks/garbled.sh"},{"type":"command","command":"x/hooks/silent.sh"},{"type":"command","command":"x/hooks/echo.sh"},{"type":"command","command":"x/hooks/nofield.sh"},{"type":"command","command":"x/hooks/root.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"x/hooks/stop.sh"}]}]}}' > "$BR/hooks/hooks.json"
 probe_br() { rc=0; (cd "$R" && OPSX_ROOT="$BR" opsx probe-hook "$@") > "$OUT" 2> "$ERR" || rc=$?; }
 printf '#!/usr/bin/env bash\necho not json\nexit 1\n' > "$BR/hooks/broken.sh"
 probe_br broken.sh -- 'git status'
@@ -65,6 +65,19 @@ assert_grep "$BR/hooks/silent.sh" "$ERR"
 printf '#!/usr/bin/env bash\njq -c '"'"'{hookSpecificOutput:{permissionDecision:(if .tool_input.command == "allow" then "allow" else "deny" end),permissionDecisionReason:(if .tool_input.command == "allow" then "" else .tool_input.command end)}}'"'"'\n' > "$BR/hooks/echo.sh"
 probe_br echo.sh -- 'allow'
 assert_eq "$(cat "$OUT")" "allow" "hook 明說 allow：$(cat "$ERR")"
+# R4.2（D19）：JSON 沒有判決欄位時，印的跟明說 allow 分得出來
+printf '#!/usr/bin/env bash\ncat >/dev/null\necho %s\n' "'{\"reason\":\"x\"}'" > "$BR/hooks/nofield.sh"
+probe_br nofield.sh -- 'git status'
+assert_eq "$rc" 0 "沒有判決欄位退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "allow：hook 沒有判決欄位" "沒有判決欄位要寫明"
+# 測試用的 decision 照舊把沒有判決欄位讀成 allow，跟 Claude Code 一樣
+assert_eq "$(decision '{}')" allow "decision 照舊印 allow"
+
+# R4.3（D20）：環境裡已設 CLAUDE_PLUGIN_ROOT 時，hook 看到的仍是這次 opsx 的根目錄
+printf '#!/usr/bin/env bash\ncat >/dev/null\njq -nc --arg r "$CLAUDE_PLUGIN_ROOT" %s\n' "'{hookSpecificOutput:{permissionDecision:\"deny\",permissionDecisionReason:\$r}}'" > "$BR/hooks/root.sh"
+rc=0; (cd "$R" && CLAUDE_PLUGIN_ROOT="$FX/installed-copy" OPSX_ROOT="$BR" opsx probe-hook root.sh -- 'git status') > "$OUT" 2> "$ERR" || rc=$?
+assert_eq "$rc" 0 "root.sh 退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "deny：$BR" "hook 拿到的 CLAUDE_PLUGIN_ROOT 是 probe 的根目錄"
 
 # 指令原文一字不差交給 hook，引號不會掉（D14）
 probe_br echo.sh -- 'bash -c "git push origin main"'

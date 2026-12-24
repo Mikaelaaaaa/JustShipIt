@@ -405,6 +405,31 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 400, (path, body_, body))
         self.assertEqual(self.log.read_text(), "")
 
+    def test_new_and_paste_mark_security_incident(self):
+        # 勾「是安全問題」：帶三個事故旗標，證據是一句話，不帶 --not-security（spec-card-archive-mechanisms D17）
+        status, _, body = self.req("/api/new", {"name": "gate-bypass", "text": "grant-gate 放行了 git push", "security": True}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.log.read_text().strip(),
+                         "new --source me --name gate-bypass --kind-of-work incident --impact security --evidence grant-gate 放行了 git push -- grant-gate 放行了 git push")
+        self.log.write_text("")
+        status, _, body = self.req("/api/paste", {"name": "gate-bypass", "text": "grant-gate 放行了\n重現：git push", "files": [], "security": True}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertIn("--name gate-bypass --kind-of-work incident --impact security --evidence grant-gate 放行了 ", self.log.read_text())
+        self.log.write_text("")
+        for path, body_ in (("new", {"name": "x", "text": "x", "security": False}), ("paste", {"name": "x", "text": "x", "files": [], "security": False})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 200, body)
+            self.assertNotIn("--kind-of-work", self.log.read_text(), "沒勾就不帶")
+            self.log.write_text("")
+        # 兩個都給，或 security 不是布林：400，不叫 opsx
+        for path, body_ in (("new", {"name": "x", "text": "x", "security": True, "not_security": "不是"}),
+                            ("paste", {"name": "x", "text": "x", "files": [], "security": True, "not_security": "不是"}),
+                            ("new", {"name": "x", "text": "x", "security": "yes"}),
+                            ("paste", {"name": "x", "text": "x", "files": [], "security": 1})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 400, (path, body_, body))
+        self.assertEqual(self.log.read_text(), "")
+
     def test_new_and_paste_reject_missing_or_bad_card_name(self):
         for path, body_ in (("new", {"text": "x"}), ("new", {"name": "", "text": "x"}), ("new", {"name": "Bad Name", "text": "x"}),
                             ("paste", {"text": "a\nb", "files": []}), ("new", {"name": "a--b", "text": "x"}),
