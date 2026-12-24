@@ -269,9 +269,11 @@ assert_fixed 'A line for which it lists nothing stays as it is.' "$FX/stale"
 # 只改測試檔：不變
 assert_fixed 'A test file is not rule text a real run covers, so a commit that changes only tests marks nothing.' "$FX/stale"
 # 只是合進 main：不變；衝突解法改到涵蓋檔要標
-assert_fixed 'What a merge brought in from main is not this card'"'"'s fix and marks nothing; a conflict resolution that changes a covered file does, so check each merge commit in `<run sha>..HEAD` with `git show --remerge-diff <merge> -- <covered files>`.' "$FX/stale"
-# 使用者回過「不用」的行不再動
-assert_fixed 'A line that ends with ` · 不重跑` stays as it is.' "$FX/stale"
+assert_fixed 'What a merge brought in from main is not this card'"'"'s fix and marks nothing; a conflict resolution that changes a covered file does, so check each merge commit in `<run sha>..HEAD` with `git show --remerge-diff --format= <merge> -- <covered files>`, which prints nothing when the resolution left those files alone.' "$FX/stale"
+# 實跑 sha 找不到時不猜：不動、在回覆說
+assert_fixed 'When the command exits non-zero (the run'"'"'s sha is not in this history), leave the line as it is and name it in the reply.' "$FX/stale"
+# 使用者回過「不用」的行不再動，之後再改到也不動
+assert_fixed 'A line that ends with ` · 不重跑` stays as it is, even when a later commit changes its covered files again: the user already chose not to rerun it.' "$FX/stale"
 # 已經過期的再被改到只換 sha，不疊第二個過期（
 assert_fixed 'A line that already ends with ` · 過期（<old sha> 後未重跑）` gets only its sha replaced, so a line never has two `過期（`.' "$FX/stale"
 # 不重派實跑

@@ -105,6 +105,8 @@ assert_fixed 'Before you write the message, bring `## 實跑` up to date yoursel
 assert_not_fixed "The review's confirm pass marked them" "$HAND"
 # 回過「不用」的、以及同一組涵蓋檔有較新沒過期實跑的舊行，不列
 assert_fixed 'Leave out a line that ends with ` · 不重跑`, and a stale line whose covered files are all covered by a newer line that is not stale.' "$HAND"
+# 「較新」用祖先關係判斷
+assert_fixed 'A line is newer when its run sha descends from the other line'"'"'s (`git merge-base --is-ancestor <older sha> <newer sha>` exits 0).' "$HAND"
 assert_fixed 'When nothing is left to list, or report.md has no `## 實跑`, leave that part out.' "$HAND"
 # 使用者的兩種回答
 assert_fixed 'When the user answers 「不用」, append ` · 不重跑` to the end of every line listed.' "$HAND"
