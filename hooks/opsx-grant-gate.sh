@@ -175,9 +175,10 @@ def skeleton(*opts):
 
 NET = ("curl", "wget", "http", "https")
 RUNNERS = ("xargs", "find", "watch", "parallel", "eval", "sh", "bash", "zsh", "dash", "ssh")
-# 這幾個的參數常只是搜尋字或檔名：擋下時多印一行記號，訊息說怎麼改寫（記號以 # 開頭，跟真正的段對不上）
+# 這幾個的參數常只是搜尋字或檔名，看不到的程式碼也只能看原文：擋下時多印一行記號，訊息說怎麼改寫（記號以 # 開頭，跟真正的段對不上）
 ARG_RUNNERS = ("xargs", "find", "watch", "parallel")
 ARG_HINT = "#arg-runner"
+HIDDEN_HINT = "#hidden-code"
 # 帶 -c／-e 跑內嵌程式碼的直譯器：程式碼在骨架裡是空引號，看不到要叫什麼，只能看整條原文有沒有網路指令字
 INTERP = re.compile(r"(python[0-9.]*|node|nodejs|perl|ruby|php|deno|bun)")
 INLINE = re.compile(r"-[A-Za-z]*[ce]|--eval|--print|-p")
@@ -243,7 +244,7 @@ def external(segment):
     name = words[0].rsplit("/", 1)[-1] if words else ""
     # 寧可多擋：看不到的程式碼（sh -c 的字串、管線進 shell、find -exec perl -e）只要同一條指令別處提到網路指令字就算外部
     if words and any(hidden_code(words[i:]) for i in range(len(words) if name in RUNNERS else 1)):
-        return bool(RAW_NET.search(os.environ["OPSX_CMD"]))
+        return HIDDEN_HINT if RAW_NET.search(os.environ["OPSX_CMD"]) else False
     # 這些指令把後面的字當指令跑（find 的 -exec／-ok、sh -c 的字串、ssh 遠端指令）：後面任一字是網路指令就算外部呼叫。
     # 寧可多擋：find -name curl 這種只是當參數提到的也擋，要放行改寫成不提網路指令名的寫法
     if name in RUNNERS:
@@ -302,8 +303,11 @@ def arg_runner(segment):
     return bool(words) and words[0].rsplit("/", 1)[-1] in ARG_RUNNERS
 
 for seg, m in zip(segs, msegs):
-    if external(m):
+    verdict = external(m)
+    if verdict:
         print(seg)
+        if verdict == HIDDEN_HINT:
+            print(HIDDEN_HINT)
         if arg_runner(m):
             print(ARG_HINT)
 PY
@@ -314,8 +318,11 @@ PY
   [ $# = 0 ] && return 0
   printf '%s\n' "$URL_SEGS" | grep -qxF -- "$1"
 }
-# find、xargs、watch、parallel 參數裡的網路指令字照擋（寧可多擋），擋下時告訴 agent 不提網路指令名的寫法
+# 看不到的程式碼與 find、xargs、watch、parallel 參數裡的網路指令字照擋（寧可多擋），擋下時告訴 agent 不提網路指令名的寫法
 url_hint() {
+  if printf '%s\n' "$URL_SEGS" | grep -qxF -- '#hidden-code'; then
+    printf '%s' "sh -c 的字串、管線進 shell 的內容、直譯器 -c／-e 的內嵌程式碼，閘門看不到內容，整條指令只要提到 curl、wget、http 或 https 就當外部呼叫。不是要連網的話把那段程式碼直接寫成一條指令，不經 shell 或直譯器，或改寫成不提這些字的寫法，例如 'cur[l]'。"
+  fi
   printf '%s\n' "$URL_SEGS" | grep -qxF -- '#arg-runner' || return 0
   printf '%s' "find、xargs、watch、parallel 後面的字有 curl、wget、http 或 https，就算只是搜尋字或檔名也當外部呼叫。不是要連網的話改寫成不提這些字的寫法，例如 find . -name 'cur[l]'、grep -l 'wge[t]'，或把那段拆成單獨一條不經這幾個指令的指令。"
 }

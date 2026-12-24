@@ -237,6 +237,24 @@ export OPSX_TEST_CODEX_EXIT=1; refused "codex 提前結束" "結束" noanswer; u
 mkdir -p "$FX/noexec-bin"; printf '#!/bin/sh\n' > "$FX/noexec-bin/codex"; chmod 644 "$FX/noexec-bin/codex"
 out="$(PATH="$FX/noexec-bin:/usr/bin:/bin" python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 不可執行要回 2: $out"
 [[ "$out" == *'codex 跑不起來'* && "$out" != *Traceback* ]] || fail "codex 不可執行要印原因、不 traceback: $out"
+# 同兩列經 dispatch 驗拒派：PATH 上每個有 codex 的目錄（假 codex 與機器上真的 codex）換成不含 codex 的連結目錄，
+# 其餘工具照舊找得到；不可執行的 codex 放最前面時，後面沒有別的 codex 可以接手
+path_without_codex() {
+  local out="" d f i=0 IFS=:
+  for d in $PATH; do
+    if [ -e "$d/codex" ]; then
+      i=$((i+1)); mkdir -p "$FX/nocodex-$i"
+      for f in "$d"/*; do [ "${f##*/}" = codex ] || ln -sf "$f" "$FX/nocodex-$i/"; done
+      d="$FX/nocodex-$i"
+    fi
+    out="${out:+$out:}$d"
+  done
+  printf '%s' "$out"
+}
+NOCODEX_PATH="$(path_without_codex)"; SAVED_PATH="$PATH"
+PATH="$NOCODEX_PATH"; refused "PATH 上沒有 codex" "PATH 上找不到 codex" noanswer
+PATH="$FX/noexec-bin:$NOCODEX_PATH"; refused "codex 沒有執行權限" "codex 跑不起來" noanswer
+PATH="$SAVED_PATH"
 # app-server 不回應：逾時回 2（逾時秒數縮短，不讓測試等 20 秒）
 codex_hooks trusted true
 # review R1.4：OPSX_CODEX_TRUST_TIMEOUT 不是整數（30s）時退回預設，不在 import 時丟例外
