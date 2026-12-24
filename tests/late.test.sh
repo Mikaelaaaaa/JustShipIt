@@ -7,6 +7,8 @@ export OPSX_MR_CACHE_TTL=3600
 URL="https://github.com/o/r/pull/8"
 BARE="$FX/bare.git"; R="$(mk_repo demo)"; W="$FX/w"
 git init -q --bare "$BARE"
+# opsx late 只收登記過的 repo（D26）：R 不在 code root 底下，登記在 sources.toml
+printf '[[source]]\npath = "%s"\n' "$R" > "$OPSX_STATE_DIR/sources.toml"
 git -C "$R" config "url.$BARE.insteadOf" "https://github.com/o/r"
 git -C "$R" remote add origin "https://github.com/o/r"
 git -C "$R" checkout -q -b feat/g/m
@@ -140,6 +142,26 @@ assert_eq "$rc" 2 "head_sha 不是 sha 要退出 2"
 assert_grep 'head_sha' "$FX/err"
 assert_grep '[-][-]x' "$FX/err"
 mr_cache "$S1"
+
+# --- 只收登記過的 repo（open-tasks-hidden-by-mr D26）：opsx late 在沙盒外跑 git，任意路徑的 .git/config 就能在沙盒外執行指令 ---
+# 沒登記：退出 2、說沒登記、對那個路徑不跑 git、不寫 gates.md
+FAKE="$FX/elsewhere/fake"; mkdir -p "$FAKE/openspec/changes/g"
+git init -q "$FAKE"
+printf '## MR\n%s\n' "$URL" > "$FAKE/openspec/changes/g/report.md"
+LOG="$FX/git-calls"; : > "$LOG"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %s "$@"\n' "$LOG" "$(command -v git)" > "$STUB/git"; chmod +x "$STUB/git"
+PATH="$STUB:$PATH" bash "$OPSX_ROOT/bin/opsx" late g --repo "$FAKE" --open-gate > "$FX/out" 2> "$FX/err"; rc=$?
+assert_eq "$rc" 2 "沒登記的 repo 要退出 2：$(cat "$FX/out" "$FX/err")"
+assert_grep '沒登記' "$FX/err"
+assert_not_grep "$FAKE" "$LOG"
+assert_no_file "$FAKE/openspec/changes/g/gates.md"
+# sources.toml 登記的 root 外 repo 照常收
+printf '[[source]]\npath = "%s"\n' "$FAKE" >> "$OPSX_STATE_DIR/sources.toml"
+bash "$OPSX_ROOT/bin/opsx" late g --repo "$FAKE" > "$FX/out" 2> "$FX/err"
+assert_not_grep '沒登記' "$FX/err"
+# 沒給 --repo 時取 git toplevel，一樣比登記清單
+(cd "$FAKE" && bash "$OPSX_ROOT/bin/opsx" late g) > "$FX/out" 2> "$FX/err"
+assert_not_grep '沒登記' "$FX/err"
 
 # --- /archive 的 step 0 不先標這個 change 所屬的 PR 為 merged，由 step 6 在 opsx late 通過後才標（R2.1） ---
 sed -n '/^### 0\./,/^### 1\./p' "$OPSX_ROOT/skills/archive/SKILL.md" > "$FX/step0"

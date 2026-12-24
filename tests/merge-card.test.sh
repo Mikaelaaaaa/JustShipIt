@@ -46,9 +46,16 @@ printf '2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\tg1\n2026-11-09
 # 不是裁示的「你 已決定」列（rulings.py 的規則）：代跑 gate 的答案、帶代跑結果標記的、轉述的
 printf '## g-run\ntype: decision\nstatus: answered\nneeds: run\nby: coordinator\n' > "$CH/$RS/gates.md"
 printf '2026-11-09T10:01:00+08:00\t你\t已決定\tpush 的輸出一行\tg-run\n2026-11-09T10:02:00+08:00\t你\t已決定\t代跑結果：測試綠\t\n2026-11-09T10:03:00+08:00\t你\t已決定\t依使用者裁示：照舊\t\n' >> "$CH/$RS/decisions.tsv"
-assert_rc 0 opsx merge-card "$RS" --into "$TG" --repo "$A"
-assert_eq "$(tail -1 "$TD")" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\t'"$RS"':g1' "裁示列排在併入那一列之後、原時間不變，gate id 帶來源卡名"
-tail -2 "$TD" | head -1 | grep -q $'\t你\t已決定\t併進：a/'"$RS"$'\t' || fail "併入那一列在裁示列前面：$(tail -2 "$TD")"
+# 子殼的 opsx answer --sub 寫在子殼自己的 decisions.tsv：裁示一起搬，gate id 帶「<來源卡>--<子>」；子殼代跑 gate 的答案不搬
+mkdir -p "$CH/$RS/subs/api"
+printf '## g-sub-run\ntype: decision\nstatus: answered\nneeds: run\n' > "$CH/$RS/subs/api/gates.md"
+printf '2026-11-09T10:06:00+08:00\t你\t已決定\t子殼不改介面\tg2\n2026-11-09T10:07:00+08:00\t你\t已決定\t子殼代跑的輸出\tg-sub-run\n' > "$CH/$RS/subs/api/decisions.tsv"
+# 有 subs/ 的來源要 --folded（agent 已把子殼整理進目標）
+assert_rc 0 opsx merge-card "$RS" --into "$TG" --repo "$A" --folded
+assert_eq "$(tail -2 "$TD" | head -1)" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\t'"$RS"':g1' "裁示列排在併入那一列之後、原時間不變，gate id 帶來源卡名"
+assert_eq "$(tail -1 "$TD")" $'2026-11-09T10:06:00+08:00\t你\t已決定\t子殼不改介面\t'"$RS"'--api:g2' "子殼的裁示排在主殼之後，gate id 帶來源卡名與子殼名"
+assert_not_grep '子殼代跑的輸出' "$TD"
+tail -3 "$TD" | head -1 | grep -q $'\t你\t已決定\t併進：a/'"$RS"$'\t' || fail "併入那一列在裁示列前面：$(tail -3 "$TD")"
 assert_not_grep '跑過測試' "$TD"
 assert_not_grep 'push 的輸出一行' "$TD"
 assert_not_grep '代跑結果：測試綠' "$TD"

@@ -230,29 +230,29 @@ st_open_gates_drive() {
   printf '%s' "$n"
 }
 # <gates.md> <all|blocking|drive>：open gate 數，blocking 不算只問接站的，blocking 與 drive 都不算引述裁示的。
-# 引述裁示的 gate：holds: no、沒有 建議:、不是 approval、不是代跑（needs: 或 by: 行），而且 ruling: 的原文對得到卡的 inbox.md
-# 或使用者的裁示列（rulings.py backed）。少一樣就照算：worker 在使用者才能答的 gate 加一行躲不過 drive。
+# 引述裁示的 gate：holds: no、沒有 建議:、不是 approval、不是代跑（needs: 或 by: 行），而且 ruling: 的原文在它的問題行、
+# 也對得到卡 inbox.md 帶裁示標記的行或使用者的裁示列（rulings.py backed）。少一樣就照算：worker 在使用者才能答的 gate 加一行躲不過 drive。
 # 帶 blocks-from: apply 的（dispatch 開的 install-deps）在同目錄還沒有 tasks.md 時不算：explore／grill／propose 用不到依賴。gateowed.py 的 gates_in_force 同一條
 st_gates_file_count() {
-  local early=0 out card l n
+  local early=0 out l n
   local -a cands=()
   [ -f "${1%/*}/tasks.md" ] || early=1
   # 以位元組比對：寫到一半的 gates.md 結尾切在中文字中間時，UTF-8 locale 的 awk 會失敗。
-  # 最後一行是直接算的數；前面每行是一個候選引述裁示 gate 的 ruling 原文，由 rulings.py 對證據
+  # 最後一行是直接算的數；前面每行是一個候選引述裁示 gate 的 id，由 rulings.py 讀它的 ruling 與問題行對證據
   out="$(LC_ALL=C awk -v mode="$2" -v early="$early" '
     function flush() {
       if (open && !(early && later) && (mode == "all" || (mode == "blocking" && (!ask || appr)) || mode == "drive")) {
-        if (mode != "all" && holdsno && !advice && !appr && !run && ruling != "") print ruling
+        if (mode != "all" && holdsno && !advice && !appr && !run && ruling) print id
         else n++
       }
-      open = 0; ask = 0; appr = 0; later = 0; holdsno = 0; advice = 0; run = 0; ruling = ""
+      open = 0; ask = 0; appr = 0; later = 0; holdsno = 0; advice = 0; run = 0; ruling = 0
     }
-    /^## / { flush() }
+    /^## / { flush(); id = $0; sub(/^## /, "", id); sub(/[ \t\r]+$/, "", id) }
     /^status:[ \t]*open[ \t]*$/ { open = 1 }
     /^holds:[ \t]*no[ \t]*$/ { holdsno = 1 }
     /^建議:/ { advice = 1 }
     /^(needs|by):/ { run = 1 }
-    /^ruling:/ { ruling = $0; sub(/^ruling:[ \t]*/, "", ruling); sub(/[ \t\r]+$/, "", ruling) }
+    /^ruling:[ \t]*[^ \t\r]/ { ruling = 1 }
     /^blocks-from:[ \t]*apply[ \t]*$/ { later = 1 }
     /^type:[ \t]*approval[ \t]*$/ { appr = 1 }   # 核准只有人能答，不管問法
     /^(## |問題:).*要不要(接|派|繼續)([ ]*\/|[ ]*下一|\?|？|：|$)/ { ask = 1 }
@@ -260,11 +260,9 @@ st_gates_file_count() {
   ' "$1")"
   [[ "$out" == *$'\n'* ]] || { printf '%s' "$out"; return 0; }
   while IFS= read -r l; do cands+=("$l"); done <<< "${out%$'\n'*}"
-  # 子殼的 gates.md 也對主殼的 inbox.md 與 decisions.tsv：子殼沒有自己的
-  card="${1%/*}"
-  [ "$(basename "$(dirname "$card")")" != subs ] || card="$(dirname "$(dirname "$card")")"
+  # 子殼的 gate 由 rulings.py 往上找主殼的 inbox.md，裁示列讀主殼與每個子殼的 decisions.tsv。
   # 對不了證據（python 不在）就照算，寧可多停
-  if { [ -n "${OPSX_PY:-}" ] || opsx_python_load; } && n="$("$OPSX_PY" -I "$ST_LIB/rulings.py" backed "$card" "${cands[@]}" 2>/dev/null)"; then
+  if { [ -n "${OPSX_PY:-}" ] || opsx_python_load; } && n="$("$OPSX_PY" -I "$ST_LIB/rulings.py" backed "$1" "${cands[@]}" 2>/dev/null)"; then
     printf '%s' "$(( ${out##*$'\n'} + ${#cands[@]} - n ))"   # n：對得到證據的個數
   else
     printf '%s' "$(( ${out##*$'\n'} + ${#cands[@]} ))"

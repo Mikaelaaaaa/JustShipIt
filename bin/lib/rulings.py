@@ -134,43 +134,81 @@ def for_gate(sources, gate_dir, gate_id):
 
 # ruling: 的原文太短時（一兩個字）到處都對得到，不算證據
 MIN_QUOTE = 8
+# inbox.md 裡把決定記在使用者名下的句子（grill 認裁示的同一組寫法）；沒有標記的說明與 frontmatter 欄位不是裁示
+MARKED = re.compile(r"使用者裁示|使用者規則|使用者\s*[0-9]{1,4}[-/.][0-9]{1,2}(?:[-/.][0-9]{1,2})?\s*定")
 
 
-def backed(card_dir, quote):
-    """引述裁示 gate 的 ruling: 原文是否一字不差出現在卡的 inbox.md，或 decisions.tsv 裡 user_rulings 收的列。specs/ruling-gate-drive（D22）。"""
-    quote = quote.strip()
-    if len(quote) < MIN_QUOTE:
+def shells(card_dir):
+    """主殼加每個子殼目錄：子殼的 opsx answer --sub 寫在子殼自己的 decisions.tsv。"""
+    subs = os.path.join(card_dir, "subs")
+    names = sorted(os.listdir(subs)) if os.path.isdir(subs) else []
+    return [("", card_dir)] + [(n, os.path.join(subs, n)) for n in names if os.path.isdir(os.path.join(subs, n))]
+
+
+def inbox_rulings(text):
+    """inbox.md 在 frontmatter 以外、帶裁示標記的行。"""
+    lines = text.split("\n")
+    if lines and lines[0].strip() == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), len(lines) - 1)
+        lines = lines[end + 1:]
+    return [line for line in lines if MARKED.search(line)]
+
+
+def gate_field(section, name):
+    """gate 段落裡第一行 `<name>:` 的值，沒有回空字串。"""
+    m = re.search(r"(?m)^%s\s*[:：][ \t]*(.*?)[ \t\r]*$" % re.escape(name), section)
+    return m.group(1) if m else ""
+
+
+def backed(gates_path, gate_id):
+    """gates_path 裡 gate_id 那段引述裁示 gate 的 ruling: 原文，是否一字不差出現在它的問題行，
+    而且也出現在卡 inbox.md 帶裁示標記的行，或主殼與子殼 decisions.tsv 裡 user_rulings 收的列。specs/ruling-gate-drive（D22、D25）。"""
+    section = ""
+    for part in re.split(r"(?m)^(?=## )", read(gates_path)):
+        if part.startswith("## ") and part.split("\n", 1)[0][3:].strip() == gate_id:
+            section = part
+    quote = gate_field(section, "ruling")
+    if len(quote) < MIN_QUOTE or quote not in gate_field(section, "問題"):
         return False
-    if quote in read(os.path.join(card_dir, "inbox.md")):
+    card = os.path.dirname(os.path.abspath(gates_path))
+    if os.path.basename(os.path.dirname(card)) == "subs":
+        card = os.path.dirname(os.path.dirname(card))
+    if any(quote in line for line in inbox_rulings(read(os.path.join(card, "inbox.md")))):
         return True
-    skip = run_gate_ids(read(os.path.join(card_dir, "gates.md")))
-    return any(quote in r[3] for r in user_rulings(read(os.path.join(card_dir, "decisions.tsv")), skip))
+    for _, d in shells(card):
+        skip = run_gate_ids(read(os.path.join(d, "gates.md")))
+        if any(quote in r[3] for r in user_rulings(read(os.path.join(d, "decisions.tsv")), skip)):
+            return True
+    return False
 
 
 def carry(card_dir, slug):
-    """opsx merge-card 要搬到目標卡的列：來源 decisions.tsv 裡 user_rulings 收的原列，照原順序。
-    第 5 欄的 gate id 改成「<來源卡>:<id>」，不跟目標卡自己的 gate 撞名；已經帶來源卡名的（一路併過來的）不再加。specs D7。"""
-    text = read(os.path.join(card_dir, "decisions.tsv"))
-    keep = {r[0] for r in user_rulings(text, run_gate_ids(read(os.path.join(card_dir, "gates.md"))))}
+    """opsx merge-card 要搬到目標卡的列：來源主殼與子殼 decisions.tsv 裡 user_rulings 收的原列，照原順序（主殼先）。
+    第 5 欄的 gate id 改成「<來源卡>:<id>」（子殼的是「<來源卡>--<子>:<id>」），不跟目標卡自己的 gate 撞名；
+    已經帶來源卡名的（一路併過來的）不再加。specs/user-ruling-integrity（D24）。"""
     out = []
-    for n, line in enumerate(text.split("\n"), 1):
-        if n not in keep:
-            continue
-        r = line.split("\t")
-        if len(r) > 4 and r[4].strip() and ":" not in r[4]:
-            r[4] = "%s:%s" % (slug, r[4].strip())
-        out.append("\t".join(r))
+    for sub, d in shells(card_dir):
+        text = read(os.path.join(d, "decisions.tsv"))
+        keep = {r[0] for r in user_rulings(text, run_gate_ids(read(os.path.join(d, "gates.md"))))}
+        src = "%s--%s" % (slug, sub) if sub else slug
+        for n, line in enumerate(text.split("\n"), 1):
+            if n not in keep:
+                continue
+            r = line.split("\t")
+            if len(r) > 4 and r[4].strip() and ":" not in r[4]:
+                r[4] = "%s:%s" % (src, r[4].strip())
+            out.append("\t".join(r))
     return out
 
 
 if __name__ == "__main__":
     import sys
-    # rulings.py backed <卡目錄> <原文>…：印對得到證據的個數；stage.sh 的 drive 與 Stop hook 計數用
+    # rulings.py backed <gates.md> <gate id>…：印對得到證據的個數；stage.sh 的 drive 與 Stop hook 計數用
     # rulings.py carry <卡目錄> <卡名>：印 merge-card 要搬的列
     if len(sys.argv) >= 3 and sys.argv[1] == "backed":
-        print(sum(backed(sys.argv[2], q) for q in sys.argv[3:]))
+        print(sum(backed(sys.argv[2], g) for g in sys.argv[3:]))
     elif len(sys.argv) == 4 and sys.argv[1] == "carry":
         for row in carry(sys.argv[2], sys.argv[3]):
             print(row)
     else:
-        sys.exit("用法：rulings.py backed <卡目錄> <原文>… | rulings.py carry <卡目錄> <卡名>")
+        sys.exit("用法：rulings.py backed <gates.md> <gate id>… | rulings.py carry <卡目錄> <卡名>")
