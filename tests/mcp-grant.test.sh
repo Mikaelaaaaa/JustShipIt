@@ -186,6 +186,25 @@ assert_eq "$(pending)" NONE "relaunch 失敗也清掉 relaunch_pending"
 assert_grep '^## relaunch-failed-1$' "$C/gates.md"
 assert_grep '只對 idle、blocked 或 done 動手' "$C/gates.md"
 assert_grep "opsx relaunch c --repo $R" "$C/gates.md"
+ended_of() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["opsx-workflow/c"].get("drive_ended") or "NONE")' "$J"; }
+# relaunch 失敗、開題撞鎖試滿 3 次停下（D10）：drive 在 relaunch 前已放掉 drive_pid，收工原因照樣記下，協調者不再補 drive 重跑 relaunch
+fresh g1 "$READ"; pane_status working; set_pending; : > "$OPSX_FAKE_LOG"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$C/gates.md" 60
+out="$(OPSX_DRIVE_MAX=1 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c 2>&1)"; assert_eq "$?" 0 "relaunch 失敗、開題撞鎖到上限: $out"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+case "$(ended_of)" in *鎖*) ;; *) fail "撞鎖停下要記 drive_ended：$(cat "$J")" ;; esac
+[ "$(pending)" != NONE ] || fail "題沒寫成要留著 relaunch_pending：$(cat "$J")"
+assert_not_grep '^## relaunch-failed' "$C/gates.md"
+rm -f "$C/gates.md.lock"
+# relaunch 失敗、題因為鎖以外的原因寫不進去（gates.md 是 symlink）：照樣清記號並記收工原因（D12），不再每輪 relaunch
+fresh g1 "$READ"; pane_status working; set_pending
+rm -f "$C/gates.md"; ln -s "$FX/nowhere-gates" "$C/gates.md"
+out="$(OPSX_DRIVE_MAX=1 OPSX_DRIVE_POLL=0 bash "$OPSX_ROOT/bin/opsx" drive c 2>&1)"; assert_eq "$?" 0 "relaunch 失敗、題寫不進去: $out"
+assert_eq "$(pending)" NONE "題寫不進去也清掉 relaunch_pending"
+[ "$(ended_of)" != NONE ] || fail "題寫不進去要記 drive_ended：$(cat "$J")"
+assert_no_file "$FX/nowhere-gates"
+rm -f "$C/gates.md"
 
 # --- drive 被人手動停（D30）：有待 relaunch 就清記號、開 relaunch-failed gate；沒有就不寫 ---
 printf 'touch "%s/waiting"; n=0; while [ ! -e "%s/release" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done\n' "$FX" "$FX" > "$FX/hold.sh"

@@ -67,7 +67,8 @@ opsx_drive() {
     fi
     # answer 准了 MCP 工具時 pane 還在工作，relaunch 被拒，留了 relaunch_pending；pane 已經閒下來，現在補。
     # relaunch 會 kill 登記的 drive，所以先放掉自己的 pid；成功時它起新的 drive。
-    # 失敗時重試多半撞同一個錯，所以寫 gate 交人看；題寫成才清記號，沒寫成時記號留著
+    # 失敗時重試多半撞同一個錯，所以寫 gate 交人看。鎖被占試滿上限時 drive_append_gate 自己停下、記號留著（D10）；
+    # 鎖以外的原因寫不進去時重試也是同一個錯，照樣清記號、記收工原因，協調者不再補 drive 重跑 relaunch（D12）
     if drive_relaunch_pending "$repo" "$slug"; then
       drive_unregister "$repo/$slug"
       say "drive: $slug 有待 relaunch（准了 MCP 工具），pane 閒下來了，跑 opsx relaunch"
@@ -78,7 +79,9 @@ opsx_drive() {
         drive_clear_pending "$repo/$slug"
         say "drive: $slug 的 relaunch 失敗，寫了 gate 等人：$relaunch_out"
       else
-        say "drive: $slug 的 relaunch 失敗，gate 也沒寫進 gates.md，留著待 relaunch 記號：$relaunch_out"
+        drive_clear_pending "$repo/$slug"
+        DRIVE_ENDED="relaunch 失敗，relaunch gate 也寫不進 gates.md"
+        say "drive: $slug 的 relaunch 失敗，gate 也寫不進 gates.md，結束、不再補：$relaunch_out"
       fi
       return 0
     fi
@@ -428,6 +431,7 @@ def put(d):
 jsonfile.update(sys.argv[1], put)
 PY
 }
+# drive_pid 已空時也記收工原因：補 relaunch 前 drive 先放掉自己的 pid，之後刻意收工（撞鎖到上限、relaunch 題寫不進去）不記的話，協調者會每輪補 drive 重跑 relaunch
 drive_unregister() { # <repo/slug>：只清自己的 pid，被 stop 或換人之後不動別人的；刻意收工的原因寫進 drive_ended
   [ -f "$OPSX_STATE_DIR/dispatch.json" ] || return 0
   OPSX_KEY="$1" OPSX_PID="$$" OPSX_ENDED="${DRIVE_ENDED:-}" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
@@ -435,7 +439,7 @@ import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
 def put(d):
     card = d.get(os.environ["OPSX_KEY"])
-    if card is not None and card.get("drive_pid") == int(os.environ["OPSX_PID"]):
+    if card is not None and card.get("drive_pid") in (None, int(os.environ["OPSX_PID"])):
         card["drive_pid"] = None
         if os.environ["OPSX_ENDED"]:
             card["drive_ended"] = os.environ["OPSX_ENDED"]
