@@ -62,6 +62,12 @@ holds: no;$IN;needs: run|=|1|1|needs: run 是代跑
 holds: no;$IN;by: coordinator|=|1|1|by: coordinator 是代跑
 ROWS
 
+# 兩段同標題的引述裁示 gate：前一段是使用者才能答的題，後一段引真裁示；同標題就全部照算（D32）
+printf '## dup\ntype: decision\nstatus: open\n問題: 照裁示「工作樹的改動一律分兩個 commit 收」？要不要改 Y\nholds: no\n%s\n\n## dup\ntype: decision\nstatus: open\n問題: 照裁示「工作樹的改動一律分兩個 commit 收」？\nholds: no\n%s\n' "$IN" "$IN" > "$D/gates.md"
+rm -f "$D/subs/api/gates.md"
+assert_eq "$(bash_fn st_open_gates_drive "$D")" 2 "drive 計數（同標題兩段全部照算）"
+assert_eq "$(bash_fn st_open_gates_blocking "$D")" 2 "Stop hook 計數（同標題兩段全部照算）"
+
 # 主殼與子殼各一個：只有一般 gate 算；子殼的引述裁示 gate 對主殼的 inbox.md 與子殼自己的 decisions.tsv
 printf '## r\ntype: decision\nstatus: open\n問題: 「工作樹的改動一律分兩個 commit 收」？\nholds: no\n%s\n' "$IN" > "$D/gates.md"
 printf '## n\ntype: decision\nstatus: open\n' > "$D/subs/api/gates.md"

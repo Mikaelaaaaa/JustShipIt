@@ -174,10 +174,11 @@ def backed(gates_path, gate_id):
     """gates_path 裡 gate_id 那段引述裁示 gate 的 ruling: 原文，是否一字不差出現在它的問題行，
     而且等於卡 inbox.md 某行帶標記裁示的整句（whole_rulings），或主殼與子殼 decisions.tsv 裡 user_rulings 收的列的整欄文字；
     只引裁示的一段不算。specs/ruling-gate-drive（D22、D25、D29）。"""
-    section = ""
-    for part in re.split(r"(?m)^(?=## )", read(gates_path)):
-        if part.startswith("## ") and part.split("\n", 1)[0][3:].strip() == gate_id:
-            section = part
+    same = [part for part in re.split(r"(?m)^(?=## )", read(gates_path))
+            if part.startswith("## ") and part.split("\n", 1)[0][3:].strip() == gate_id]
+    if len(same) != 1:   # 同標題兩段以上分不出是哪一段，全部照算（D32）
+        return False
+    section = same[0]
     quote = gate_field(section, "ruling").strip()
     if len(quote) < MIN_QUOTE or quote not in gate_field(section, "問題"):
         return False
