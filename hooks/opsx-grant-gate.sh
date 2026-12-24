@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash / Edit / Write / codex 的 apply_patch)：autopilot 模式下的授權閘門。要求檔 §3.6 授權三級、§8.5。
-#   第三級（永遠要人）一律 deny；第二級查 grants.toml（repo 永遠）與 dispatch.json（這張卡）；
+#   第三級（永遠要人）一律 deny；第二級查受保護位置的 grants.toml（repo 永遠）與 authz.json（這張卡、這次）；
 #   互動模式或不在卡上就不管。deny 訊息要 worker 寫 gates.md 然後做能做的。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/_env-file.sh"
@@ -24,12 +24,13 @@ dispatch_broken() {
   deny "opsx 授權閘門：$OPSX_STATE_DIR/dispatch.json 不是合法 JSON，讀不到 $repo 的卡的模式，先擋下。修好這個檔案"
 }
 if [ -n "$slug" ]; then
-  mode="$(card_mode "$repo" "$slug")" || dispatch_broken
+  mode="$(card_mode "$repo" "$slug" 寫回)" || dispatch_broken
 fi
-# dispatch.json 的 key 是派工時的名字，也就是 worktree 名（feature session 是 feature 名），可以跟 branch 的卡不同：兩個有一個受管就照受管的那個
+# dispatch.json 的 key 是派工時的名字，也就是 worktree 名（feature session 是 feature 名），可以跟 branch 的卡不同：兩個有一個受管就照受管的那個。
+# 這個 key 也要記進受保護位置，否則 worker 改寬它就逃出閘門
 case "$mode" in autopilot|drive) ;; *)
   if [ -n "$wt" ] && [ "$wt" != "$slug" ]; then
-    wmode="$(card_mode "$repo" "$wt" || true)"
+    wmode="$(card_mode "$repo" "$wt" 寫回 || true)"
     case "$wmode" in autopilot|drive) slug="$wt"; mode="$wmode" ;; esac
   fi ;;
 esac
@@ -85,12 +86,22 @@ PY
 # autopilot 用 dontAsk 起，不在 settings allow 的指令 Claude 直接拒；所以有授權的動作要由這裡明說 allow，
 # 板上事後給的「這次 / 這張卡」授權才生效。等整條指令所有檢查都過了才 allow，一段有授權不能替後面那段放行。
 GRANTED=0; MERGE_GATED=0
-GRANTED_ACTIONS=()   # 這條指令已查過、有授權的 action；「這次」授權查一次就用掉，逐段涵蓋只看這份清單，不再問授權
-allow() { jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",permissionDecisionReason:"opsx 授權閘門：有授權"}}'; exit 0; }
+GRANTED_ACTIONS=()   # 這條指令已查過、有授權的 action；逐段涵蓋只看這份清單，不再問授權
+# 「這次」授權只在確定放行時才用掉：查的時候只看不用，後面任一段被擋就整個沒用到（codex 卡沒有 settings 檔，串起來的指令一定會被擋）
+allow() {
+  local a rc used=" "
+  for a in ${GRANTED_ACTIONS[@]+"${GRANTED_ACTIONS[@]}"}; do
+    case "$used" in *" $a "*) continue ;; esac
+    used="$used$a "
+    rc=0; has_grant "$repo" "$slug" "$a" || rc=$?
+    case "$rc" in 0) ;; 3) deny "opsx 授權閘門：「${a}」的「這次」授權在放行前被別的指令用掉了，沒有授權可用。gate 寫 action: ${a}。$GATE_MSG" ;; *) deny "$PY_FAIL" ;; esac
+  done
+  jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",permissionDecisionReason:"opsx 授權閘門：有授權"}}'; exit 0
+}
 
 level2() { # <action> <label> [<擋下時多說的一句>]
   local rc=0
-  has_grant "$repo" "$slug" "$1" || rc=$?
+  has_grant "$repo" "$slug" "$1" peek || rc=$?
   case "$rc" in 0) GRANTED=1; GRANTED_ACTIONS+=("$1"); return 0 ;; 3) ;; *) deny "$PY_FAIL" ;; esac
   deny "opsx 授權閘門：「$2」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: $1。${3:-}$GATE_MSG"
 }
@@ -164,9 +175,10 @@ def skeleton(*opts):
 
 NET = ("curl", "wget", "http", "https")
 RUNNERS = ("xargs", "find", "watch", "parallel", "eval", "sh", "bash", "zsh", "dash", "ssh")
-# 這幾個的參數常只是搜尋字或檔名：擋下時多印一行記號，訊息說怎麼改寫（記號以 # 開頭，跟真正的段對不上）
+# 這幾個的參數常只是搜尋字或檔名，看不到的程式碼也只能看原文：擋下時多印一行記號，訊息說怎麼改寫（記號以 # 開頭，跟真正的段對不上）
 ARG_RUNNERS = ("xargs", "find", "watch", "parallel")
 ARG_HINT = "#arg-runner"
+HIDDEN_HINT = "#hidden-code"
 # 帶 -c／-e 跑內嵌程式碼的直譯器：程式碼在骨架裡是空引號，看不到要叫什麼，只能看整條原文有沒有網路指令字
 INTERP = re.compile(r"(python[0-9.]*|node|nodejs|perl|ruby|php|deno|bun)")
 INLINE = re.compile(r"-[A-Za-z]*[ce]|--eval|--print|-p")
@@ -188,7 +200,38 @@ REDIRECT = {
     "curl": {"-x", "--proxy", "--preproxy", "--resolve", "--connect-to", "-K", "--config", "--socks4", "--socks4a", "--socks5",
              "--socks5-hostname", "--url-query"},
     "wget": {"-e", "--execute", "-i", "--input-file", "-B", "--base", "--config"},
+    "http": {"--proxy"},
+    "https": {"--proxy"},
 }
+SHELLS = ("sh", "bash", "zsh", "dash")
+SHELL_VALUED = ("-o", "-O", "+o", "+O", "--rcfile", "--init-file")
+
+def shell_reads_unseen(args):
+    """shell 跑的程式碼不在骨架裡：腳本檔之前有 -c／-s，或沒有腳本檔（從管線讀）。重導向與它的目標、吃值選項的值不是腳本檔；
+    here-string（<<<）的字串就是程式碼；/dev/stdin、/dev/fd/* 與 cmdsegments split 換成單獨 X 的 $(…)、<(…) 也是看不到的來源。
+    腳本檔之後的字是腳本自己的參數，不看。"""
+    rest = iter(args)
+    for w in rest:
+        if w.lstrip("0123456789").startswith("<<<"):
+            return True
+        if cs.REDIRECT_OP.fullmatch(w) or w in SHELL_VALUED:
+            next(rest, None)
+        elif cs.REDIRECT_OP.match(w):
+            continue
+        elif w.startswith("-") or w.startswith("+"):
+            if re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", w):
+                return True
+        else:
+            # 名叫 X 的腳本檔也當看不到，寧可多擋
+            return w in ("/dev/stdin", "X") or w.startswith("/dev/fd/")
+    return True
+
+def hidden_code(words):
+    """words[0] 跑的程式碼在骨架裡看不到：shell 見 shell_reads_unseen，直譯器帶內嵌程式碼選項"""
+    name, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if name in SHELLS:
+        return shell_reads_unseen(args)
+    return bool(INTERP.fullmatch(name)) and any(INLINE.fullmatch(w) for w in args)
 
 def local_url(word):
     m = re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/?#]*)(?:[/?#].*)?", word)
@@ -199,13 +242,13 @@ def external(segment):
     words = cs.command_words(segment.split())
     words = words[cs.run_command_index(words):]
     name = words[0].rsplit("/", 1)[-1] if words else ""
+    # 寧可多擋：看不到的程式碼（sh -c 的字串、管線進 shell、find -exec perl -e）只要同一條指令別處提到網路指令字就算外部
+    if words and any(hidden_code(words[i:]) for i in range(len(words) if name in RUNNERS else 1)):
+        return HIDDEN_HINT if RAW_NET.search(os.environ["OPSX_CMD"]) else False
     # 這些指令把後面的字當指令跑（find 的 -exec／-ok、sh -c 的字串、ssh 遠端指令）：後面任一字是網路指令就算外部呼叫。
     # 寧可多擋：find -name curl 這種只是當參數提到的也擋，要放行改寫成不提網路指令名的寫法
     if name in RUNNERS:
         return any(w.strip("'\"").rsplit("/", 1)[-1] in NET for w in words[1:])
-    # 寧可多擋：同一條指令別段提到網路指令字，這段的內嵌程式碼也算外部
-    if INTERP.fullmatch(name) and any(INLINE.fullmatch(w) for w in words[1:]):
-        return bool(RAW_NET.search(os.environ["OPSX_CMD"]))
     if name not in NET:
         return False
     valued, redirect = VALUED.get(name, set()), REDIRECT.get(name, set())
@@ -260,8 +303,11 @@ def arg_runner(segment):
     return bool(words) and words[0].rsplit("/", 1)[-1] in ARG_RUNNERS
 
 for seg, m in zip(segs, msegs):
-    if external(m):
+    verdict = external(m)
+    if verdict:
         print(seg)
+        if verdict == HIDDEN_HINT:
+            print(HIDDEN_HINT)
         if arg_runner(m):
             print(ARG_HINT)
 PY
@@ -272,8 +318,11 @@ PY
   [ $# = 0 ] && return 0
   printf '%s\n' "$URL_SEGS" | grep -qxF -- "$1"
 }
-# find、xargs、watch、parallel 參數裡的網路指令字照擋（寧可多擋），擋下時告訴 agent 不提網路指令名的寫法
+# 看不到的程式碼與 find、xargs、watch、parallel 參數裡的網路指令字照擋（寧可多擋），擋下時告訴 agent 不提網路指令名的寫法
 url_hint() {
+  if printf '%s\n' "$URL_SEGS" | grep -qxF -- '#hidden-code'; then
+    printf '%s' "sh -c 的字串、管線進 shell 的內容、直譯器 -c／-e 的內嵌程式碼，閘門看不到內容，整條指令只要提到 curl、wget、http 或 https 就當外部呼叫。不是要連網的話把那段程式碼直接寫成一條指令，不經 shell 或直譯器，或改寫成不提這些字的寫法，例如 'cur[l]'。"
+  fi
   printf '%s\n' "$URL_SEGS" | grep -qxF -- '#arg-runner' || return 0
   printf '%s' "find、xargs、watch、parallel 後面的字有 curl、wget、http 或 https，就算只是搜尋字或檔名也當外部呼叫。不是要連網的話改寫成不提這些字的寫法，例如 find . -name 'cur[l]'、grep -l 'wge[t]'，或把那段拆成單獨一條不經這幾個指令的指令。"
 }
@@ -327,9 +376,10 @@ testpath_needs_grant() { # <絕對路徑>
   local file="$1" wtop base missing real tracked
   wtop="$(git -C "$(hook_cwd)" rev-parse --show-toplevel 2>/dev/null || true)"
   [ -n "$wtop" ] || return 1
-  case "$file" in /*) ;; *) deny "opsx 授權閘門：file_path 不是絕對路徑（${file}），分不出它在哪個 worktree，先擋下。用絕對路徑" ;; esac
+  # 訊息不寫 file_path：codex 的 apply_patch 沒有這個欄位，只有標頭裡的路徑
+  case "$file" in /*) ;; *) deny "opsx 授權閘門：要寫的測試檔路徑不是絕對路徑（${file}），分不出它在哪個 worktree，先擋下。改用絕對路徑；要問人的話，$GATE_MSG" ;; esac
   # 下面往上找目錄是逐段剪字串，`..` 會讓它爬到跟檔案實際位置不同的地方
-  case "$file" in */../*|*/..) deny "opsx 授權閘門：file_path 含 ..（${file}），分不出它實際在哪個 worktree，先擋下。用不含 .. 的絕對路徑" ;; esac
+  case "$file" in */../*|*/..) deny "opsx 授權閘門：要寫的測試檔路徑含 ..（${file}），分不出它實際在哪個 worktree，先擋下。改用不含 .. 的路徑；要問人的話，$GATE_MSG" ;; esac
   # 目錄還不存在時往上找最近存在的那層，用它判斷屬於哪個 worktree；進不去就擋，不讓 git 默默失敗後放行
   base="${file%/*}"; missing=0
   while [ -n "$base" ] && [ ! -d "$base" ]; do base="${base%/*}"; missing=1; done
@@ -425,20 +475,32 @@ state_target_check() { # <寫檔目標>
   return 0
 }
 # Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算。sed -i 它認不得，另看 sed 那一段的檔案參數（design D8）。只讀不擋
+# sed 原地改檔：這段任一旗標含 i（-i、-Ei、-E -i、-i.bak）或是 --in-place。旗標可以排在別的旗標後面
+RE_SED_INPLACE='(^|\s)sed(\s+-[a-zA-Z]+)*\s+(-[a-zA-Z]*i|--in-place)'
 bash_state_write_checks() {
-  local targets t segs seg w words
+  local targets t segs seg w words prev i j left
   printf '%s' "$l3" | grep -qiE '(dispatch\.json|grants\.toml)' || return 0
   [ -n "$OPSX_PY" ] || level3 "改 opsx 的授權狀態（讀不到 python，分不出這條指令寫不寫這兩個檔）"
-  if printf '%s' "$l3" | grep -qE 'sed\s+(-[a-zA-Z]*i|--in-place)'; then
+  if printf '%s' "$l3" | grep -qE "$RE_SED_INPLACE"; then
     segs="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)" || deny "opsx 授權閘門：讀不懂指令的分段（cmdsegments.py split 失敗），先擋下"
     while IFS= read -r seg; do
-      printf '%s' "$seg" | grep -qE '(^|\s)sed\s+(-[a-zA-Z]*i|--in-place)' || continue
+      printf '%s' "$seg" | grep -qE "$RE_SED_INPLACE" || continue
       read -ra words <<< "$seg"
-      for w in ${words[@]+"${words[@]}"}; do
+      prev=''
+      for ((i = 0; i < ${#words[@]}; i++)); do
+        w="${words[$i]}"
         case "$w" in
-          '""') state_target_check "$w" ;;
+          # 緊接在 -i 後面的空字串，後面還有至少兩個不是選項的字時才是 BSD sed 的備份後綴（design D16）；
+          # 否則它可能是含空白或 $ 的腳本（骨架換成空字串），腳本可以用 w 寫檔，照目標檢查
+          '""'|"''")
+            left=0
+            for ((j = i + 1; j < ${#words[@]}; j++)); do
+              case "${words[$j]}" in -*) ;; *) left=$((left + 1)) ;; esac
+            done
+            case "$prev" in -i|-[a-zA-Z]*i) [ "$left" -ge 2 ] || state_target_check "$w" ;; *) state_target_check "$w" ;; esac ;;
           *[Dd][Ii][Ss][Pp][Aa][Tt][Cc][Hh].[Jj][Ss][Oo][Nn]|*[Gg][Rr][Aa][Nn][Tt][Ss].[Tt][Oo][Mm][Ll]) state_target_check "$w" ;;
         esac
+        prev="$w"
       done
     done <<< "$segs"
   fi
@@ -621,12 +683,12 @@ if [ "$tool" = "Bash" ]; then
   # 單行、只有 rm 一段、旗標只有 -v／-i、參數只含一般路徑字元且不以 - 開頭；其他寫法不出聲，交給 dontAsk 拒
   RE_PLAIN_RM='^rm( -[vi]+)*( [A-Za-z0-9._/@+=,:][A-Za-z0-9._/@+=,:-]*)+$'
   if [ -n "${OPSX_CARD:-}" ] && [[ $cmd =~ $RE_PLAIN_RM ]]; then
-    # 工作目錄外的檔（state 目錄的 dispatch.json 一刪閘門就失效）、Edit／Write 要授權或第三級的 .env 與 secrets，都不在這裡放行。
+    # 工作目錄外的檔、Edit／Write 要授權的 .env 不在這裡放行；secrets（照字面與真實路徑比）是第三級，明說 deny。
     # 形狀已排除 glob 與引號，照空白拆參數是安全的。secrets 照 cwd 解成絕對路徑判斷，cwd 在 secrets/ 裡的 rm foo 也算
     held=0
     for a in ${cmd#rm }; do
       case "$a" in /*|..|../*|*/..|*/../*) held=1; continue ;; esac
-      is_secrets_path "$(hook_cwd)/$a" && held=1
+      is_secrets_path "$(hook_cwd)/$a" && level3 "改 CI / secrets（刪 ${a}）"
       is_env_file "$a" && held=1
     done
     # feature 派出的 session 在 dispatch.json 只有 <repo>/@<feature> 這筆
@@ -683,15 +745,7 @@ if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ] || [ "$tool" = "apply_patch" ];
     testpath_needs_grant "$f" && test_need="$test_need $f"
   done
   [ -z "$test_need" ] || test_label="測試檔寫進沒有既有測試的目錄（${test_need# }）"
-  # 先全部只查不用：有一項沒授權就整個 patch 擋下，其他項的「這次」不能先被用掉（design D5）。都有了才逐項用掉
-  if [ -n "$env_label" ]; then
-    rc=0; has_grant "$repo" "$slug" env peek || rc=$?
-    case "$rc" in 0) ;; 3) level2 env "$env_label" ;; *) deny "$PY_FAIL" ;; esac
-  fi
-  if [ -n "$test_label" ]; then
-    rc=0; has_grant "$repo" "$slug" test-path peek || rc=$?
-    case "$rc" in 0) ;; 3) level2 test-path "$test_label" ;; *) deny "$PY_FAIL" ;; esac
-  fi
+  # 第二級的檢查只查不用：有一項沒授權就整個 patch 擋下，其他項的「這次」不會先被用掉（design D5）；allow 時才逐項用掉
   [ -z "$env_label" ] || level2 env "$env_label"
   [ -z "$test_label" ] || level2 test-path "$test_label"
   [ "$GRANTED" = 1 ] && allow

@@ -79,7 +79,12 @@ has '不要帶 `--source`' "$FX/row6"
 # --- me-20261111-1326：worktree 沒有 openspec/，openspec 指令走主 checkout；測試一律 bash tests/run.sh，不帶前綴環境變數 ---
 has '主 checkout' "$SK"
 has 'bash tests/run.sh' "$SK"
-has 'cd <worktree root>' "$SK"
+# guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes「openspec 指令用子殼」「不再教 cd 過去再 cd 回來」
+grep -F 'A dispatch worktree has no `openspec/`' "$SK" > "$FX/apply-step2"; [ -s "$FX/apply-step2" ] || fail "step 2 dispatch worktree 那句不見了"
+has '(cd <主 checkout> && openspec' "$FX/apply-step2"
+has 'run `pwd` first' "$FX/apply-step2"
+! grep -qF 'cd <worktree root>' "$FX/apply-step2" || fail "step 2 不該再教 cd 回 worktree"
+! grep -qF 'back in the next command' "$FX/apply-step2" || fail "step 2 不該再教下一個指令 cd 回來"
 ! grep -qE '^[[:space:]]*(`)?OPSX_ROOT=' "$SK" || fail "apply SKILL.md 不能有 OPSX_ROOT= 開頭的測試指令範例"
 # agent-20261116-1405 Scenario：skill 的測試步驟依 repo
 has 'When the repo has `tests/run.sh` (only the file name counts, not its content), the command is `bash tests/run.sh' "$SK"
@@ -394,4 +399,17 @@ assert_file "$DEV"
 has 'A migration with a RAISE guard check, or one that deletes or updates existing rows, needs dev／prod 唯讀計數 before the MR opens' "$DEV"
 has 'without both counts the MR does not open: write a `type: decision` gate with `needs: run`' "$DEV"
 has 'A migration that only adds a column or a table and touches no existing data needs no count.' "$DEV"
+
+# --- guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes ---
+# Scenario：規格卡逐子句附出處（skeleton step 10 那列；chore 列與 step 3b 同一條規則）
+has '逐子句附 file:line' "$FX/apply10"
+has '已知缺口 → 卡' "$FX/apply10"
+grep -E '^\| \*\*3b\*\* \|' "$SK" > "$FX/apply3b"; has 'tell that row apart' "$FX/apply3b"
+grep -E '^\| chore \|' "$SK" > "$FX/chore"; has '逐子句附 file:line' "$FX/chore"
+# Scenario：安全發現排在範圍外規則開頭（skeleton row 6 的第一句）
+grep -F "A problem outside this card's scope" "$SK" > "$FX/row6"
+R6_FIRST="$(sed -E 's/^\| 6 \| //; s/\. .*//' "$FX/row6")"
+grep -qF '閘門繞過' <<< "$R6_FIRST" || fail "第 6 列第一句要提閘門繞過: $R6_FIRST"
+# design D17（review R2.2）：資料遺失也照 incident 開，跟 review Step 4 一致
+grep -qF 'data-loss' <<< "$R6_FIRST" || fail "第 6 列第一句要提資料遺失: $R6_FIRST"
 echo ok

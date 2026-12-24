@@ -79,14 +79,11 @@ init_global() {
 # comment_time = "createdAt"
 # comment_body = "body"
 '
-  write_if_missing "$state/grants.toml" '# 「這個 repo 永遠」那級的授權。每 repo 一個表：push / mr / migrate 三個布林。merge 永遠不可寫。
-# [repos."Acmecorp-AI"]
-# push = true
-# mr = true
-# migrate = false
-# MCP 工具每支一個鍵，寫完整工具名、不寫整台 server；只進 autopilot claude pane 的 allow：
-# mcp__claude_ai_Claude_Docs__read = true
-'
+  # 「這個 repo 永遠」的授權只在受保護位置（bin/lib/authz.py）；state 目錄的舊 grants.toml 搬過去，之後不再讀
+  local moved
+  moved="$("$py" -I "$OPSX_ROOT/bin/lib/authz.py" migrate "$state")" || die "init --global: 搬舊 grants.toml 失敗"
+  [ -z "$moved" ] || say "$moved"
+  write_if_missing "${state%/}-protected/grants.toml" "$("$py" -I "$OPSX_ROOT/bin/lib/authz.py" header)"$'\n'
   write_if_missing "$state/workspaces.toml" '# repo ↔ herdr workspace。opsx init 在 repo 裡跑時問一次；指派時也會自動記。
 [repos]
 '
@@ -399,6 +396,9 @@ init_repo() {
   refuse_broad_writable "$top"
   [ -f "$OPSX_STATE_DIR/sources.toml" ] || printf '# opsx 同步來源\n' > "$OPSX_STATE_DIR/sources.toml"
   [ -f "$OPSX_STATE_DIR/workspaces.toml" ] || printf '# repo ↔ herdr workspace\n[repos]\n' > "$OPSX_STATE_DIR/workspaces.toml"
+  # design D9：沙盒外第一次跑 opsx init（不只 --global）就把 state 目錄的舊 grants.toml 搬進受保護位置
+  local moved; moved="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/authz.py" migrate "$OPSX_STATE_DIR")" || die "init: 搬舊 grants.toml 失敗"
+  [ -z "$moved" ] || say "$moved"
 
   local name; name="$(basename "$top")"
 

@@ -5,6 +5,8 @@ set -u
 TMP_BASE="${TMPDIR:-/tmp}"
 FX="$(mktemp -d "${TMP_BASE%/}/opsx-test.XXXXXX")"
 export OPSX_STATE_DIR="$FX/state"
+# 「這個 repo 永遠」的授權只從受保護位置讀（bin/lib/authz.py grants_path）
+PGRANTS="$FX/state-protected/grants.toml"; mkdir -p -m 700 "$FX/state-protected"
 export OPSX_BIN_DIR="$FX/bin"
 # collect 與 timeline 預設掃 $HOME/code/*；測試背景起的 coordinate 不能讀到真的卡與真的 MR 網址
 export OPSX_CODE_ROOT="$FX/code"; mkdir -p "$OPSX_CODE_ROOT"

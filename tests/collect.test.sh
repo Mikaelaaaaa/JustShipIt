@@ -82,7 +82,9 @@ D=$(mkcard b y2); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > 
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/b/-/merge_requests/8\n\n## 邏輯表\nopenspec/changes/y2/logic-map.md · aaa1111\n' > "$D/report.md"; fx_approve "$ROOT/b" y2 aaa1111def
 
 printf '[repos]\n"a" = "develop"\n' > "$OPSX_STATE_DIR/workspaces.toml"
-printf '[repos."a"]\npush = true\nmr = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."a"]\npush = true\nmr = false\n' > "$PGRANTS"
+# state 目錄的 grants.toml 不再是授權來源：看板只讀受保護位置（state-file-protection specs/protected-repo-grants）
+printf '[repos."a"]\nmr = true\nmigrate = true\n' > "$OPSX_STATE_DIR/grants.toml"
 cat > "$OPSX_STATE_DIR/dispatch.json" <<'EOF'
 {"a/x4":{"workspace":"develop","tab":"t1","pane":"p4","agent":"x4","model":"claude-opus-5-5","mode":"autopilot","kind":"dev","branch":"feat/x4/mikaela","grants":["push"],"started_at":"2026-11-05T09:00:00+08:00"},
  "b/y1":{"workspace":"b","tab":"t2","pane":"p9","agent":"y1","model":"claude-sonnet-5-5","mode":"drive","kind":"dev","branch":"feat/y1/mikaela","grants":[],"started_at":"2026-11-05T09:30:00+08:00"},
@@ -150,7 +152,8 @@ assert_eq "$(q "$C" waiting.options)" '["記憶體", "檔案", "redis"]'; assert
 assert_eq "$(q "$C" waiting.evidence)" 單機 "協調者的 判斷: 區塊不併進證據欄"
 
 # MR 全綠、邏輯表對應 head，但 agent 還在 working：不是可以合併（#196）
-C="$(card "$J" a x4)"; assert_eq "$(q "$C" waiting)" null "agent working 不標可以合併"; assert_eq "$(q "$C" section)" 進行中
+C="$(card "$J" a x4)"; assert_eq "$(q "$C" grants_repo)" '{"mr": false, "push": true}' "看板的 repo 層授權只讀受保護位置"
+assert_eq "$(q "$C" waiting)" null "agent working 不標可以合併"; assert_eq "$(q "$C" section)" 進行中
 assert_eq "$(q "$C" mr.conditions)" '{"no_conflicts": true, "not_draft": true, "opened": true, "pipeline": true, "threads": true}'
 assert_eq "$(q "$C" mr.head_sha)" aaa1111def; assert_eq "$(q "$C" dispatch.pane)" p4; assert_eq "$(q "$C" dispatch.mode)" autopilot
 assert_eq "$(q "$C" agent_status)" working; assert_eq "$(q "$C" status.phase)" pr; assert_eq "$(q "$C" dispatch.grants)" '["push"]'
@@ -1342,4 +1345,42 @@ assert_eq "$(q "$(card "$J" w h-none)" last_moved_at)" "$ST_AT" "最後動靜取
 assert_eq "$(q "$(card "$J" w h-bare)" last_moved_at)" null "三個時間都沒有"
 assert_eq "$(q "$(card "$J" w h-work)" last_moved_at)" null "進行中的卡也帶這個欄位"
 printf '%s' "$J" | grep -q 'answered_at 不合格' || fail "壞掉的 answered_at 要記 errors：$(q "$J" errors)"
+
+# 驗收：design D14、review R2.1：dispatch.json 的卡已停、herdr 裡找不到它的 pane（pane id 與 worktree 底下的 cwd 都沒有），
+# collect 把受保護位置的 autopilot 補成 stopped。pane 還在、herdr 讀不到、dispatch.json 沒停，都不補（worker 自己改 stopped 不能放寬，D8）
+SHP="${SH%/}-protected"; mkdir -p "$SHP"
+pmode() { jq -r --arg k "w/$1" '.[$k].mode' "$SHP/authz.json"; }
+printf '{"w/h-defer":{"mode":"autopilot"},"w/h-coord":{"mode":"autopilot"},"w/h-defer-norec":{"mode":"drive"},"w/h-take":{"mode":"autopilot"}}' > "$SHP/authz.json"
+OPSX_TEST_HERDR_LIST_FAIL='socket gone' opsx collect --root "$RH" --state "$SH" >/dev/null
+assert_eq "$(pmode h-defer)" autopilot "herdr 讀不到時不補 stopped"
+WDEF="$(cd "$RH/w" && pwd -P)/.claude/worktrees/h-defer"
+printf '{"id":"cli:agent:list","result":{"agents":[%s,%s],"type":"agent_list"}}' "$(agent6 h1 idle /x)" "$(agent6 h8 working /x)" > "$FX/agents-loosen.json"
+OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
+assert_eq "$(pmode h-defer)" autopilot "dispatch.json 停了但 pane id 還在時不補"
+assert_eq "$(pmode h-coord)" stopped "dispatch.json 停了、pane 不在時補成 stopped"
+assert_eq "$(pmode h-take)" autopilot "dispatch.json 沒停時不動"
+assert_eq "$(pmode h-defer-norec)" stopped "drive 也補成 stopped"
+printf '{"w/h-defer":{"mode":"autopilot"}}' > "$SHP/authz.json"
+printf '{"id":"cli:agent:list","result":{"agents":[%s],"type":"agent_list"}}' "$(agent6 zz working "$WDEF/sub")" > "$FX/agents-loosen.json"
+OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
+assert_eq "$(pmode h-defer)" autopilot "pane id 對不上、但有 agent 的 cwd 在這張卡的 worktree 底下時不補"
+# review R3.5：feature session 的成員卡住在 .claude/worktrees/<feature>，dispatch.json 的 pane、worktree 又是 worker 寫得到的：
+# repo 底下任何地方有 agent 就不補
+WFEAT="$(cd "$RH/w" && pwd -P)/.claude/worktrees/some-feature"
+printf '{"id":"cli:agent:list","result":{"agents":[%s],"type":"agent_list"}}' "$(agent6 zz working "$WFEAT")" > "$FX/agents-loosen.json"
+OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
+assert_eq "$(pmode h-defer)" autopilot "repo 的其他 worktree 有 agent 時不補（feature session 成員卡）"
+printf '{"id":"cli:agent:list","result":{"agents":[],"type":"agent_list"}}' > "$FX/agents-loosen.json"
+OPSX_TEST_HERDR_AGENTS="$FX/agents-loosen.json" opsx collect --root "$RH" --state "$SH" >/dev/null
+assert_eq "$(pmode h-defer)" stopped "沒有任何 agent 時補成 stopped"
+# review R1.3：協調者與 drop 停卡時呼叫的 authz.stop_mode，寫得進就改 stopped，寫不進（沙盒）不丟例外
+printf '{"w/h-take":{"mode":"autopilot","grants":["push"]}}' > "$SHP/authz.json"
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import authz; authz.stop_mode(sys.argv[2], "w/h-take")' "$OPSX_ROOT/bin/lib" "$SH"
+assert_eq "$(jq -c '."w/h-take"' "$SHP/authz.json")" '{"mode":"stopped","grants":["push"]}' "stop_mode 只改模式，授權留著"
+chmod 500 "$SHP"
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import authz; authz.stop_mode(sys.argv[2], "w/h-coord")' "$OPSX_ROOT/bin/lib" "$SH" || fail "stop_mode 寫不進時不能失敗"
+chmod 700 "$SHP"
+# review R1.10：看板教的收回位置要是受保護位置，不能指回 state 目錄那個不算數的 grants.toml
+grep -qF '~/.local/state/opsx/grants.toml' "$OPSX_ROOT/herdr-board/web/index.html" && fail "看板不能再教編輯 state 目錄的 grants.toml"
+grep -qF 'opsx-protected/grants.toml' "$OPSX_ROOT/herdr-board/web/index.html" || fail "看板要指到受保護位置的 grants.toml"
 echo ok

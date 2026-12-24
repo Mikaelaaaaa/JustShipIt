@@ -21,6 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from argslost import args_lost, claude_argv  # noqa: E402
 import attempts  # noqa: E402
+import authz  # noqa: E402
 import chain  # noqa: E402
 import coordq  # noqa: E402
 import dedup  # noqa: E402
@@ -462,6 +463,7 @@ class Round:
                 self.log("DRY dispatch.json %s 標 stopped" % key)
             else:
                 jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(mark_stopped, key=key, at=self.now.isoformat(timespec="seconds")))
+                authz.stop_mode(self.state, key)
             return True
         # 沒記 worktree 的是早期派的卡，當時 worktree 一律開在這裡
         wt = entry["worktree"] if entry and entry.get("worktree") else os.path.join(top, ".claude", "worktrees", c["slug"])
@@ -599,6 +601,7 @@ class Round:
             self.log("DRY dispatch.json %s 標 stopped" % key)
         else:
             jsonfile.update(os.path.join(self.state, "dispatch.json"), functools.partial(mark_stopped, key=key, at=self.now.isoformat(timespec="seconds")))
+            authz.stop_mode(self.state, key)
         members = chain.session_members(top, c["repo"], feature, self.dispatch_file)
         if members:
             self.log("-- %s 的 session %s 還在做 %s，不關 session" % (key, session_key, "、".join(members)))

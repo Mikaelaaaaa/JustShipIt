@@ -84,7 +84,7 @@ if not isinstance(scripts,dict): raise SystemExit(f"{pkg}: scripts 要是物件�
 if "docs:api" in scripts: allow.append("Bash(pnpm docs:api:*)")
 deny=["Bash(git push --force:*)","Bash(git push -f:*)","Bash(deploy.sh:*)","Bash(sops:*)","Bash(rm -rf /:*)"]
 try:
-    g=tomllib.load(open(os.path.join(sd,"grants.toml"),"rb")).get("repos",{}).get(repo,{})
+    g=tomllib.load(open(authz.grants_path(sd),"rb")).get("repos",{}).get(repo,{})
 except FileNotFoundError: g={}
 if g.get("push"): allow.append("Bash(git push:*)")
 if g.get("mr"): allow+=["Bash(glab mr create:*)","Bash(glab mr update:*)","Bash(glab mr note create:*)","Bash(glab mr note list:*)","Bash(gh pr create:*)","Bash(gh pr edit:*)","Bash(glab issue note:*)","Bash(glab issue comment:*)","Bash(gh issue comment:*)"]   # gh pr comment 與 glab api 不進 allow：規則放行形狀之外的寫法（-R other/repo、merge?x=/notes/1）

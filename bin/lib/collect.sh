@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx collect [--root <dir>] [--state <dir>]：看板唯一的資料來源，印一份 JSON，不寫檔（mr.sh 的 cache/ 除外）。
-# 讀三處：<root>/*/openspec/changes/*/（含 archive/）、<state>/{dispatch.json,grants.toml,workspaces.toml,unfiled/*.md}、
+# 讀三處：<root>/*/openspec/changes/*/（含 archive/）、<state>/{dispatch.json,workspaces.toml,unfiled/*.md} 與 <state>-protected/grants.toml、
 # herdr agent list（不看 HERDR_ENV，叫不通記 errors）與 glab / gh（經 mr_json）。specs/board-collect/spec.md。
 #
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
@@ -129,6 +129,7 @@ import gaterule
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
+import authz
 import inboxmerge
 import priority
 
@@ -160,7 +161,7 @@ repo_paths = dict(l.split("\t", 1) for l in read(os.path.join(work, "repos")).sp
 repos = list(repo_paths)
 worktrees = [r for r in read(os.path.join(work, "worktrees")).split("\n") if r]
 workspaces = load_toml(os.path.join(state, "workspaces.toml")).get("repos", {})
-grants = load_toml(os.path.join(state, "grants.toml")).get("repos", {})
+grants = load_toml(authz.grants_path(state)).get("repos", {})
 dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
@@ -780,6 +781,40 @@ for k, e in dispatch.items():
     if gateowed.waits_for_review(c, e): continue
     live_panes.add(str(e.get("pane")))
     if e.get("via"): live_panes.add(str((dispatch.get("%s/%s" % (key[0], e["via"])) or {}).get("pane")))
+
+# 授權閘門信的卡模式（受保護位置）只有沙盒外寫得進，協調者在沙盒裡停卡時留在 autopilot（design D14）。
+# collect 在沙盒外跑：dispatch.json 那張卡已停、而且 herdr 裡找不到它的 pane 時補成 stopped。
+# pane 還在就不補，worker 自己把 dispatch.json 改成 stopped 不能放寬（D8）。dispatch.json 的 pane、worktree、via 都是 worker 寫得到的，
+# feature session 的成員卡也不住在 .claude/worktrees/<卡名>，所以只信 herdr：那個 repo（主 checkout 與底下所有 worktree）裡
+# 有任何 agent 就不補，寧可晚一點放寬。repo 路徑不知道、herdr 讀不到時都不補。
+def pane_gone(key, e):
+    if any(str(a.get("pane_id")) == str(e.get("pane")) for a in agents): return False
+    top = repo_paths.get(key.split("/", 1)[0])
+    if not top: return False
+    root = os.path.realpath(top)
+    cwds = {os.path.realpath(p) for a in agents for p in (a.get("cwd"), a.get("foreground_cwd")) if p}
+    return not any(c == root or c.startswith(root + "/") for c in cwds)
+
+MANAGED = ("autopilot", "drive")
+if agents is not None:
+    loosen = [k for k, pe in authz.load(state).items()
+              if isinstance(pe, dict) and pe.get("mode") in MANAGED and isinstance(dispatch.get(k), dict)
+              and dispatch[k].get("mode") == "stopped" and pane_gone(k, dispatch[k])]
+    if loosen:
+        def to_stopped(d):
+            # 快照之後卡可能已重派：在受保護位置的鎖裡重讀 dispatch.json，那筆仍是 stopped、pane 沒換才改
+            try:
+                now = json.load(open(os.path.join(state, "dispatch.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                return
+            for k in loosen:
+                cur = now.get(k) if isinstance(now, dict) else None
+                if not (isinstance(cur, dict) and cur.get("mode") == "stopped" and cur.get("pane") == dispatch[k].get("pane")): continue
+                if isinstance(d.get(k), dict) and d[k].get("mode") in MANAGED: d[k]["mode"] = "stopped"
+        try:
+            authz.update(state, to_stopped)
+        except SystemExit as e:
+            errors.append({"source": "authz", "message": str(e)})
 
 orphans = []
 for a in (agents or []):

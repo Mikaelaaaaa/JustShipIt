@@ -52,7 +52,7 @@ PY
   # pane_closed_at：這個 pane id 已經被關掉了。之後 herdr 若把同一個 id 發給別的 pane，collect 靠它不把新的 pane 當成這張卡的孤兒
   OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_CLOSED="$closed" OPSX_BY="$by" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY'
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, jsonfile
 def put(d):
     e = d[os.environ["OPSX_KEY"]]
     # 停之前的模式留給 collect 判 gate 歸誰答，誰停的留給 collect 分欄；再停一次不能蓋掉第一次的。
@@ -64,6 +64,8 @@ def put(d):
     e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
     if os.environ["OPSX_CLOSED"]: e["pane_closed_at"] = os.environ["OPSX_AT"]
 jsonfile.update(sys.argv[1], put)
+# 授權閘門也看受保護位置的卡模式（hooks/_lib.sh card_mode）；沙盒裡停的（協調者）寫不進去，閘門那邊照較嚴的判
+authz.stop_mode(os.path.dirname(sys.argv[1]), os.environ["OPSX_KEY"])
 PY
   case "$slug" in
     @*) reap_row "$repo/$slug" "停止 session（成員條目不動）" ;;

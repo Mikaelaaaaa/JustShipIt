@@ -34,12 +34,12 @@ python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["permissions"];ass
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["env"]=={"OPSX_CARD":"retry-backoff","VITEST_MAX_FORKS":"2","VITEST_MAX_THREADS":"1"},d' "$SI" || fail "interactive settings 要帶 env OPSX_CARD 與 vitest worker 上限"
 assert_file "$S"   # 另一個模式那份不被蓋掉
 # repo 層准過的 MCP 工具只進 autopilot 的 allow，interactive 照舊只有可寫目錄（mcp-grant）
-printf '[repos."Acmecorp-CS"]\nmcp__claude_ai_Claude_Docs__read = true\n' > "$SD/grants.toml"
+printf '[repos."Acmecorp-CS"]\nmcp__claude_ai_Claude_Docs__read = true\n' > "$PGRANTS"
 launch_args claude claude-opus-5-5 interactive Acmecorp-CS retry-backoff "$TOP"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["permissions"];assert d=={"additionalDirectories":[sys.argv[2],sys.argv[3]]},d' "$SI" "$TOP/openspec" "$SD" || fail "interactive 不寫 MCP allow"
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-CS retry-backoff "$TOP"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert a.count("mcp__claude_ai_Claude_Docs__read")==1,a' "$S" || fail "autopilot 要帶 repo 層准過的 MCP 工具"
-rm -f "$SD/grants.toml"
+rm -f "$PGRANTS"
 
 # --- config.toml 的 vitest_queue_repos 列到的 repo 帶 OPSX_VITEST_QUEUE=1，沒列、沒有這個鍵都不帶 ---
 queue_env() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get("OPSX_VITEST_QUEUE","none"))' "$1"; }
@@ -117,10 +117,18 @@ rm -f "$TOP/package.json"
 # --- migrate 授權：filter 寫法只在 grants.toml 開 migrate 時出現 ---
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI no-grant "$TOP"
 assert_eq "$(grep -c 'db:migrate' "$SD/settings/Acmecorp-AI-no-grant-autopilot.json")" 0 "沒有 migrate 授權就沒有 migrate 規則"
-printf '[repos.Acmecorp-AI]\nmigrate = true\n' > "$SD/grants.toml"
+printf '[repos.Acmecorp-AI]\nmigrate = true\n' > "$PGRANTS"
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI with-grant "$TOP"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(pnpm --filter * run db:migrate:*)" in a and "Bash(pnpm db:migrate:*)" in a,a' "$SD/settings/Acmecorp-AI-with-grant-autopilot.json" || fail "migrate 授權要放行 filter 寫法與原本的 db:migrate"
-rm -f "$SD/grants.toml"
+rm -f "$PGRANTS"
+# 驗收：state-file-protection specs/protected-repo-grants「state 目錄的 grants.toml 不再給授權」「受保護位置的 repo 層授權生效」（派工產生的設定檔）
+printf '[repos.Acmecorp-AI]\npush = true\n' > "$SD/grants.toml"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI state-grant "$TOP"
+assert_eq "$(grep -c 'Bash(git push:\*)' "$SD/settings/Acmecorp-AI-state-grant-autopilot.json")" 0 "state 目錄的 grants.toml 不放行 push"
+rm -f "$SD/grants.toml"; printf '[repos.Acmecorp-AI]\npush = true\n' > "$PGRANTS"
+launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI protected-grant "$TOP"
+assert_eq "$(grep -c 'Bash(git push:\*)' "$SD/settings/Acmecorp-AI-protected-grant-autopilot.json")" 1 "受保護位置的 push 授權要進 allow"
+rm -f "$PGRANTS"
 
 # --- pane-env：協調者寫的 pane-env/<repo>-<卡>.json 併進 env 與 allow，已有的 allow 不重複 ---
 # 沒有 pane-env 檔（反例）：先記下沒有這個檔時的設定，有檔的卡另取名，兩份互不影響
@@ -198,7 +206,7 @@ GLAB_EXCLUDED='["glab mr *", "glab ci *", "glab issue *", "opsx mr-update *"]'
 # Scenario Outline：有授權且有 gitlab remote 時放行該主機（一般＋邊界）
 # 欄位：授權 | 卡名 | remotes（以 ; 分隔）| 放行主機
 while IFS='|' read -r grant card remotes host; do
-  printf '[repos.Forge]\n%b\n' "$grant" > "$SD/grants.toml"
+  printf '[repos.Forge]\n%b\n' "$grant" > "$PGRANTS"
   IFS=';' read -r -a rs <<< "$remotes"
   forge_repo "$FX/forge-$card" "${rs[@]}"
   launch_args claude claude-sonnet-5-5 autopilot Forge "$card" "$FX/forge-$card"
@@ -210,7 +218,7 @@ push = true\nmr = true|g-scp|gitlab=git@gitlab.example.com:acme/app.git|gitlab.e
 push = true|g-port|gitlab=https://gitlab.example.com:8443/acme/app.git|gitlab.example.com
 mr = true|g-user|gitlab=https://user@gitlab.example.com/acme/app.git|gitlab.example.com
 ROWS
-rm -f "$SD/grants.toml"
+rm -f "$PGRANTS"
 
 # 卡層 push／mr 授權（受保護位置 authz.json 這張卡的 grants）也寫 sandbox 區塊，只開主要 remote 的主機（gate card-grant-sandbox）
 PD="${SD}-protected"; mkdir -p "$PD"
@@ -236,7 +244,7 @@ assert_eq "$(sandbox_of "$SD/settings/Forge-g-none-autopilot.json")" '"MISSING"'
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert not [x for x in a if "glab mr note" in x],a;assert not [x for x in a if "glab api" in x],a' "$SD/settings/Forge-g-push-autopilot.json" || fail "只有 push 授權不放行 glab mr note 與 glab api"
 
 # Scenario：沒有 gitlab remote 時用 origin 的主機
-printf '[repos.Forge]\npush = true\n' > "$SD/grants.toml"
+printf '[repos.Forge]\npush = true\n' > "$PGRANTS"
 forge_repo "$FX/forge-origin" origin=https://github.com/acme/app.git
 launch_args claude claude-sonnet-5-5 autopilot Forge origin-only "$FX/forge-origin"
 assert_eq "$(sandbox_of "$SD/settings/Forge-origin-only-autopilot.json")" "{\"excludedCommands\": $GLAB_EXCLUDED, \"network\": {\"allowedDomains\": [\"github.com\"]}}" "只有 origin 時放行 origin 的主機"
@@ -245,7 +253,7 @@ assert_eq "$(sandbox_of "$SD/settings/Forge-origin-only-autopilot.json")" "{\"ex
 python3 -I -c 'import json,sys;e=json.load(open(sys.argv[1]))["sandbox"]["excludedCommands"];assert not [x for x in e if x.startswith("git")],e;assert "glab api *" not in e and "glab *" not in e,e' "$SD/settings/Forge-origin-only-autopilot.json" || fail "excludedCommands 不能有 git、glab api 或整個 glab"
 
 # Scenario：沒有 remote 時不寫沙盒設定（反例）
-printf '[repos.Forge]\npush = true\nmr = true\n' > "$SD/grants.toml"
+printf '[repos.Forge]\npush = true\nmr = true\n' > "$PGRANTS"
 forge_repo "$FX/forge-none"
 assert_rc 0 launch_args claude claude-sonnet-5-5 autopilot Forge no-remote "$FX/forge-none"
 assert_eq "$(sandbox_of "$SD/settings/Forge-no-remote-autopilot.json")" '"MISSING"' "沒有 remote 不寫 sandbox"
@@ -267,21 +275,21 @@ launch_args claude claude-opus-5-5 interactive Forge inter "$FX/forge-inter"
 assert_eq "$(sandbox_of "$SD/settings/Forge-inter-interactive.json")" '"MISSING"' "interactive 不寫 sandbox"
 
 # Scenario：沒有授權時不寫沙盒設定（反例）
-printf '[repos.Forge]\nmigrate = true\n' > "$SD/grants.toml"
+printf '[repos.Forge]\nmigrate = true\n' > "$PGRANTS"
 launch_args claude claude-sonnet-5-5 autopilot Forge no-grant "$FX/forge-inter"
 assert_eq "$(sandbox_of "$SD/settings/Forge-no-grant-autopilot.json")" '"MISSING"' "沒有 push / mr 授權不寫 sandbox"
-rm -f "$SD/grants.toml"
+rm -f "$PGRANTS"
 
 # --- autopilot-local-ops：本地小操作不看授權都放行；interactive 不放行；不放過寬的寫法 ---
 LOCAL_OPS='["Bash(chmod +x:*)","Bash(git switch:*)","Bash(bash evals/prepare-run.sh:*)","Bash(git mv:*)","Bash(git rm:*)"]'
 has_local_ops() { python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];m=[r for r in json.loads(sys.argv[2]) if r not in a];assert not m,m' "$1" "$LOCAL_OPS"; }
-printf '[repos.Other]\npush = true\n' > "$SD/grants.toml"
+printf '[repos.Other]\npush = true\n' > "$PGRANTS"
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI no-entry "$TOP"
 has_local_ops "$SD/settings/Acmecorp-AI-no-entry-autopilot.json" || fail "grants.toml 沒有這個 repo 也要放行本地小操作"
-printf '[repos.Acmecorp-AI]\npush = true\nmr = true\nmigrate = true\n' > "$SD/grants.toml"
+printf '[repos.Acmecorp-AI]\npush = true\nmr = true\nmigrate = true\n' > "$PGRANTS"
 launch_args claude claude-sonnet-5-5 autopilot Acmecorp-AI all-grant "$TOP"
 has_local_ops "$SD/settings/Acmecorp-AI-all-grant-autopilot.json" || fail "有其他授權時照樣放行本地小操作"
-rm -f "$SD/grants.toml"
+rm -f "$PGRANTS"
 has_local_ops "$S" || fail "沒有 grants.toml 也要放行本地小操作"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["permissions"];assert "allow" not in d,d' "$SI" || fail "interactive 不放行本地小操作"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];w=[r for r in ("Bash(rm:*)","Bash(chmod:*)","Bash(bash evals/:*)","Bash(bash evals/run-candidate.sh:*)") if r in a];assert not w,w' "$S" || fail "不放行 rm 字首或過寬的 chmod、evals 寫法"

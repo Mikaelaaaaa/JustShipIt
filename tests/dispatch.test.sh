@@ -33,7 +33,7 @@ mkdir -p "$R/openspec/changes/retry-backoff" "$OPSX_STATE_DIR"
 printf 'schema: opsx\ncreated: 2026-11-05\n' > "$R/openspec/changes/retry-backoff/.openspec.yaml"
 printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$R/openspec/changes/retry-backoff/explore.md"
 printf '[repos]\n"Acmecorp-CS" = "acmecorp-ai"\n' > "$OPSX_STATE_DIR/workspaces.toml"   # label，dispatch 用 workspace list 換成 w1
-printf '[repos."Acmecorp-CS"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-CS"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
 
 # --- 邊界：slug 不合法 / 卡不存在 / mode 不對 → rc 2，不碰 herdr ---
 cd "$R"
@@ -193,57 +193,115 @@ opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before redispatch"
 out="$(opsx dispatch retry-backoff --agent codex --mode interactive 2>&1)" || fail "redispatch: $out"
 assert_grep '^agent start retry-backoff --kind codex --pane w1:pE -- -a on-request -s workspace-write --add-dir '"$R"'/openspec --add-dir '"$OPSX_STATE_DIR"' -c shell_environment_policy.set.OPSX_CARD="retry-backoff"$' "$OPSX_FAKE_LOG"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert d["agent"]=="codex" and d["model"]=="gpt-5" and d["mode"]=="interactive",d' "$OPSX_STATE_DIR/dispatch.json" || fail "redispatch must rewrite the entry"
+# 沙盒外重派成 interactive：受保護位置的模式跟著改寬，閘門才會放寬（state-file-protection 2.1「沙盒外把卡改寬後閘門放寬」）
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".mode' "${OPSX_STATE_DIR}-protected/authz.json")" interactive "重派要把受保護位置的模式寫成 interactive"
 # 上面的 interactive 派成功時，假 codex 回的是空清單（沒裝 opsx plugin）：interactive 不檢查 hook 信任
 
 # --- codex autopilot：opsx hook 要已信任（codex app-server hooks/list 的 trustStatus），否則不開 worktree、不碰 herdr ---
 mkdir -p "$R/openspec/changes/codex-card"; printf 'schema: opsx\nkind: dev\n' > "$R/openspec/changes/codex-card/.openspec.yaml"
 CODEX_PLUGIN_COPY="$FX/codex-plugin"
 mkdir "$CODEX_PLUGIN_COPY"
-cp -R "$OPSX_ROOT/hooks" "$CODEX_PLUGIN_COPY/hooks"
-cp -R "$OPSX_ROOT/bin" "$CODEX_PLUGIN_COPY/bin"
-cp -R "$OPSX_ROOT/skills" "$CODEX_PLUGIN_COPY/skills"
-codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled>：寫一份 hooks/list 的 data，另帶一個別的 plugin 的未信任 hook（不該影響判斷）
-  printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$1" "$2" "$CODEX_PLUGIN_COPY/hooks/hooks.json" > "$FX/codex-hooks.json"
+PLUGIN_DIRS=(hooks bin skills references templates schemas)   # codex_trust.py 比對副本的六個目錄
+for d in "${PLUGIN_DIRS[@]}"; do cp -R "$OPSX_ROOT/$d" "$CODEX_PLUGIN_COPY/$d"; done
+codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled> [<trustStatus of opsx Stop>]：寫一份 hooks/list 的 data，另帶一個別的 plugin 的未信任 hook（不該影響判斷）
+  printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$1" "$2" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "${3:-trusted}" > "$FX/codex-hooks.json"
 }
 export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
-refused() { # <label>：拒派要非 0、說要重新信任，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json
+# <label> <這列獨有的訊息> <trust|noanswer>：拒派要非 0，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json。
+# trust（信任、啟用、副本不成立）要叫人選 Trust all；noanswer（問不到 codex）要說問不到、不叫人選 Trust all
+refused() {
   : > "$OPSX_FAKE_LOG"
   out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)"; [ $? -ne 0 ] || fail "$1: 要拒派"
-  echo "$out" | grep -q '信任' || fail "$1: 訊息要說去 codex 信任 opsx hook: $out"
+  [[ "$out" == *"$2"* ]] || fail "$1: 訊息要含「$2」: $out"
+  if [ "$3" = trust ]; then
+    [[ "$out" == *'Trust all'* ]] || fail "$1: 信任類的拒派要說選 Trust all: $out"
+  else
+    [[ "$out" == *'問不到 codex'* && "$out" != *'Trust all'* && "$out" != *Traceback* ]] || fail "$1: 問不到 codex 要說問不到、不叫人選 Trust all、不 traceback: $out"
+  fi
   assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "$1: 拒派不碰 herdr"
   [ ! -d "$R/.claude/worktrees/codex-card" ] || fail "$1: 拒派不開 worktree"
   python3 -I -c 'import json,sys;assert "Acmecorp-CS/codex-card" not in json.load(open(sys.argv[1]))' "$OPSX_STATE_DIR/dispatch.json" || fail "$1: 拒派不寫 dispatch.json"
 }
-codex_hooks untrusted true; refused "沒信任"
-codex_hooks modified true; refused "hook 改版後信任失效"
-codex_hooks trusted false; refused "opsx hook 被停用"
-printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin"
+codex_hooks untrusted true; refused "沒信任" "是 untrusted" trust
+codex_hooks modified true; refused "hook 改版後信任失效" "是 modified" trust
+codex_hooks trusted false; refused "opsx hook 被停用" "被停用" trust
+codex_hooks trusted true untrusted; refused "PreToolUse 已信任但 Stop 沒信任" "是 untrusted" trust
+printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin" "沒有載入" trust
 # 問不到 codex（PATH 上沒有）不能當成已信任
-out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R")"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
+out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
+[[ "$out" == *'PATH 上找不到 codex'* && "$out" != *Traceback* ]] || fail "沒有 codex 要說 PATH 上找不到、不 traceback: $out"
 # codex 一啟動就結束（舊版沒有 app-server），或 PATH 上的 codex 沒有執行權限：回 2 並印原因，不 traceback
 out="$(OPSX_TEST_CODEX_EXIT=1 python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 提前結束要回 2: $out"
-[[ -n "$out" && "$out" != *Traceback* ]] || fail "codex 提前結束要印原因、不 traceback: $out"
+[[ "$out" == *'結束'* && "$out" != *Traceback* ]] || fail "codex 提前結束要印原因、不 traceback: $out"
+export OPSX_TEST_CODEX_EXIT=1; refused "codex 提前結束" "結束" noanswer; unset OPSX_TEST_CODEX_EXIT
 mkdir -p "$FX/noexec-bin"; printf '#!/bin/sh\n' > "$FX/noexec-bin/codex"; chmod 644 "$FX/noexec-bin/codex"
 out="$(PATH="$FX/noexec-bin:/usr/bin:/bin" python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "codex 不可執行要回 2: $out"
-[[ -n "$out" && "$out" != *Traceback* ]] || fail "codex 不可執行要印原因、不 traceback: $out"
+[[ "$out" == *'codex 跑不起來'* && "$out" != *Traceback* ]] || fail "codex 不可執行要印原因、不 traceback: $out"
+# 同兩列經 dispatch 驗拒派：PATH 上每個有 codex 的目錄（假 codex 與機器上真的 codex）換成不含 codex 的連結目錄，
+# 其餘工具照舊找得到；不可執行的 codex 放最前面時，後面沒有別的 codex 可以接手
+path_without_codex() {
+  local out="" d f i=0 IFS=:
+  for d in $PATH; do
+    if [ -e "$d/codex" ]; then
+      i=$((i+1)); mkdir -p "$FX/nocodex-$i"
+      for f in "$d"/*; do [ "${f##*/}" = codex ] || ln -sf "$f" "$FX/nocodex-$i/"; done
+      d="$FX/nocodex-$i"
+    fi
+    out="${out:+$out:}$d"
+  done
+  printf '%s' "$out"
+}
+NOCODEX_PATH="$(path_without_codex)"; SAVED_PATH="$PATH"
+PATH="$NOCODEX_PATH"; refused "PATH 上沒有 codex" "PATH 上找不到 codex" noanswer
+PATH="$FX/noexec-bin:$NOCODEX_PATH"; refused "codex 沒有執行權限" "codex 跑不起來" noanswer
+PATH="$SAVED_PATH"
+# app-server 不回應：逾時回 2（逾時秒數縮短，不讓測試等 20 秒）
+codex_hooks trusted true
+# review R1.4：OPSX_CODEX_TRUST_TIMEOUT 不是整數（30s）時退回預設，不在 import 時丟例外
+out="$(OPSX_CODEX_TRUST_TIMEOUT=30s python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "逾時值不是整數時退回預設: $out"
+export OPSX_TEST_CODEX_HANG=1 OPSX_CODEX_TRUST_TIMEOUT=2
+out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "app-server 不回應要回 2: $out"
+[[ "$out" == *'秒內沒回 hooks/list'* && "$out" != *Traceback* ]] || fail "逾時要說秒內沒回、不 traceback: $out"
+refused "app-server 不回應" "秒內沒回 hooks/list" noanswer
+unset OPSX_TEST_CODEX_HANG OPSX_CODEX_TRUST_TIMEOUT
+# stdout 不是 UTF-8：回 2，不 traceback
+export OPSX_TEST_CODEX_BAD_UTF8=1
+out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "stdout 不是 UTF-8 要回 2: $out"
+[[ "$out" == *'問不到 codex'* && "$out" != *Traceback* ]] || fail "解碼失敗要說問不到 codex、不 traceback: $out"
+refused "stdout 不是 UTF-8" "問不到 codex" noanswer
+unset OPSX_TEST_CODEX_BAD_UTF8
+# stderr 先寫 1 MiB 再回答：邊讀 stderr，逾時前回 0
+export OPSX_TEST_CODEX_STDERR_BYTES=1048576 OPSX_CODEX_TRUST_TIMEOUT=10
+out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "stderr 大量輸出時照常讀到回答: $(printf '%s' "$out" | cut -c1-300)"
+unset OPSX_TEST_CODEX_STDERR_BYTES OPSX_CODEX_TRUST_TIMEOUT
+# trustStatus managed（組織管理的信任）也算信任
+codex_hooks managed true
+out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "managed 要算信任: $out"
 codex_hooks trusted true
 printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/hooks/opsx-grant-gate.sh"
-refused "信任的 hook 腳本過期"
+refused "信任的 hook 腳本過期" "不一致" trust
 [[ "$out" == *'codex plugin add'* ]] || fail "過期副本要提示重裝: $out"
 cp "$OPSX_ROOT/hooks/opsx-grant-gate.sh" "$CODEX_PLUGIN_COPY/hooks/"
 printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/bin/opsx"
-refused "信任的 bin 腳本過期"
+refused "信任的 bin 腳本過期" "不一致" trust
 cp "$OPSX_ROOT/bin/opsx" "$CODEX_PLUGIN_COPY/bin/"
 # design D7：codex worker 照副本的 skills/ 做卡，skill 舊了也要拒派
 printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
-refused "副本的 skill 過期"
+refused "副本的 skill 過期" "不一致" trust
 [[ "$out" == *'codex plugin add'* ]] || fail "skill 過期要提示重裝: $out"
 cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
+# skill 讀的 references、templates、schemas 改了也要拒派（每個目錄挑一個追蹤的檔改）
+for d in references templates schemas; do
+  f="$(git -C "$OPSX_ROOT" ls-files -- "$d" | head -1)"; [ -n "$f" ] || fail "$d 底下要有追蹤的檔"
+  printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/$f"
+  refused "副本的 $d 過期" "不一致" trust
+  cp "$OPSX_ROOT/$f" "$CODEX_PLUGIN_COPY/$f"
+done
 # design D13：只比 git 追蹤的檔，副本多一個 .DS_Store 不是程式，不拒派
 printf 'x' > "$CODEX_PLUGIN_COPY/skills/.DS_Store"
 out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "副本多一個沒追蹤的檔仍算一致: $out"
 # opsx 根目錄不是 git checkout、列不出追蹤的檔時，退回整目錄比對：同一個 .DS_Store 算不一致
-mkdir "$FX/nogit-opsx"; cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$FX/nogit-opsx/"
+mkdir "$FX/nogit-opsx"; for d in "${PLUGIN_DIRS[@]}"; do cp -R "$OPSX_ROOT/$d" "$FX/nogit-opsx/"; done
 out="$(python3 -I "$FX/nogit-opsx/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 3 "不是 git checkout 時整目錄比對，多一個檔算不一致: $out"
 rm "$CODEX_PLUGIN_COPY/skills/.DS_Store"
 
@@ -254,8 +312,7 @@ malformed_hooks() { # <field> <jq filter>
   out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"
   assert_eq "$?" 2 "回應缺欄位 $1: $out"
   [[ "$out" == *"回應缺欄位 $1"* && "$out" != *Traceback* ]] || fail "要印欄位 $1: $out"
-  refused "回應缺欄位 $1"
-  [[ "$out" == *"回應缺欄位 $1"* ]] || fail "拒派訊息要印欄位 $1: $out"
+  refused "回應缺欄位 $1" "回應缺欄位 $1" noanswer
 }
 OPSX_TEST_CODEX_NO_RESULT=1 malformed_hooks result '.'
 malformed_hooks data 'null'
@@ -327,7 +384,7 @@ assert_grep '^workspace create --label scam-guard' "$OPSX_FAKE_LOG"
 assert_grep '^"scam-guard" = "scam-guard"$' "$OPSX_STATE_DIR/workspaces.toml"
 cp "$FX/ws.real" "$OPSX_STATE_DIR/workspaces.toml"   # 下面再測一次沒掛 workspace 的成功派工
 : > "$OPSX_FAKE_LOG"
-printf '[repos."scam-guard"]\nmr = true\n' >> "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."scam-guard"]\nmr = true\n' >> "$PGRANTS"
 opsx dispatch rdap-timeout --agent claude --mode autopilot --kind dev >/dev/null 2>&1 || fail "dispatch unmapped repo"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];miss=[x for x in ["Bash(glab mr create:*)","Bash(glab mr note create:*)","Bash(glab mr note list:*)","Bash(gh pr create:*)","Bash(glab issue note:*)","Bash(glab issue comment:*)","Bash(gh issue comment:*)"] if x not in a];assert not miss,miss' "$OPSX_STATE_DIR/settings/scam-guard-rdap-timeout-autopilot.json" || fail "mr 授權的 allow 要含 issue 留言"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert not any("gh pr comment" in x or "glab api" in x for x in a),a;assert "Bash(git -C:*)" not in a,a' "$OPSX_STATE_DIR/settings/scam-guard-rdap-timeout-autopilot.json" || fail "mr 授權的 allow 不含任何 gh pr comment、glab api 規則與 git -C"

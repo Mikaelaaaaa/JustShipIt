@@ -2,7 +2,7 @@
 # opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
-# 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
+# 先驗 gate，再把授權落檔（都寫受保護位置 bin/lib/authz.py：repo 寫 grants.toml，card 與 this 寫 authz.json 的 grants / once，閘門用掉 once 就刪），
 # 把 gates.md 那段改成 answered，在 decisions.tsv 記一行（log_row），最後 herdr agent prompt 送給 agent。
 # claude 卡的 push／mr 卡層授權（card、this）先 opsx relaunch，讓 pane 讀到帶 sandbox 區塊的新 settings 再送。卡沒派出就不送，agent 派出時會讀 gates.md；已交接的母卡（handed_to）照寫檔但不送。
 # action 是 MCP 工具名清單（bin/lib/mcpgrant.py）時只收 card 與 repo，codex 卡不收 card；autopilot 的 claude 卡准了也 relaunch，讓 allow 帶上那些工具。
@@ -134,6 +134,10 @@ if mcp and grant == "this":
     fail("answer: gate「%s」是 MCP 工具授權，只給「這張卡」或「這個 repo 永遠」，不給「這次」" % gate)
 acts = mcp or [action]
 
+moved = authz.migrate_grants(sd)
+if moved:
+    print(moved, file=sys.stderr)
+
 dispatch_path = os.path.join(sd, "dispatch.json")
 dispatch = jsonfile.load(dispatch_path)
 dispatched = key in dispatch and dispatch[key].get("mode") != "stopped"
@@ -145,7 +149,7 @@ def add_card_grant(dd):
         a in gl or gl.append(a)
 def add_once(dd): ol = dd.setdefault(key, {}).setdefault("once", []); action in ol or ol.append(action)
 if grant == "repo":
-    gp = os.path.join(sd, "grants.toml")
+    gp = authz.grants_path(sd)
     try:
         g = tomllib.load(open(gp, "rb"))
     except FileNotFoundError:
@@ -163,14 +167,14 @@ if grant == "repo":
     try:
         old = open(gp, encoding="utf-8").read()
     except FileNotFoundError:
-        old = "# 「這個 repo 永遠」那級的授權。每 repo 一個表：push / mr / migrate … 布林。merge 永遠不可寫。\n"
+        old = authz.GRANTS_HEADER
     head = re.split(r'(?m)^\[repos\.', old, maxsplit=1)[0].rstrip("\n")
     lines = [head] if head else []
     for r, acts in repos.items():
         lines.append('\n[repos."%s"]' % r)
         for a, v in acts.items():
             lines.append("%s = %s" % (a, "true" if v else "false"))
-    safefile.write_atomic(gp, "\n".join(lines) + "\n")
+    authz.write_grants(sd, "\n".join(lines) + "\n")
 elif grant == "card":
     if not dispatched:
         fail("answer: 「這張卡」的授權要有 agent 才有意義，但 %s 沒派出（不在 dispatch.json）；用 --grant repo 或不帶 --grant" % key)

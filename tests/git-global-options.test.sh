@@ -201,10 +201,10 @@ out="$(sdc "git -\\-git-dir $MAINR/.git push origin HEAD")"; assert_eq "$(decisi
 reason "$out" | grep -qF 'Do not push directly' || fail "跳脫的 --git-dir 指向停在 main 的 repo，理由要是 push main: $(reason "$out")"
 out="$(sdc 'git -\-no-pager commit -m "fix: clean"')"; assert_eq "$(decision "$out")" allow "夾跳脫選項的乾淨 commit 要放行: $(reason "$out")"
 # 驗收：同一份 spec「授權閘門第二級認得跳脫選項的 push」
-printf '[repos."Acmecorp-AI"]\npush = false\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\npush = false\nmr = false\nmigrate = false\n' > "$PGRANTS"
 out="$(gg 'git -\-no-pager push origin feat')"; assert_eq "$(decision "$out")" deny "沒有 push 授權，跳脫選項的 push 要擋: $(reason "$out")"
 reason "$out" | grep -qF '第二級' || fail "要說這是第二級的 push: $(reason "$out")"
-printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
 
 in_repo() { run_hook security-guard.sh "$(j "$1" Bash "$(cmdj "$2")")"; }
 # 驗收：同一份 spec「括號、管線與路徑後面的 git 照樣檢查」。SECR 停在 feature 分支，暫存區有一把金鑰

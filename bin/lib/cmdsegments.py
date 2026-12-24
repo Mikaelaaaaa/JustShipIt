@@ -98,6 +98,9 @@ SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob", "nocorrect", "-")
 SED_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place(=.*)?")
+SED_BARE_IN_PLACE = re.compile(r"-[A-Za-z]*i")
+# 一眼看得出是 sed 腳本的字：可帶位址（行號、$、/re/）與 !，接 s 或 y 替換，或單字母命令。檔名（.env、app.yml）對不上
+SED_SCRIPT_SHAPE = re.compile(r"(?:[0-9$]+(?:,[0-9$]+)?|/[^/]*/)?!?(?:[sy]([^\w\s\\]).*\1.*\1[A-Za-z0-9]*|[dpqgGhHxnNDPl=])")
 # -e、-f 前面可以併不吃值的短選項（-ne）；-i 後面的字是備份副檔名，所以 i 不在裡面。長選項可以縮成前綴（--expr=）
 SED_SCRIPT_FLAG = re.compile(r"(?:-[nErsuz]*[ef]|--(?:e[a-z]*|fi[a-z]*)(?==|$))=?(?P<value>.*)")
 YQ_IN_PLACE = re.compile(r"-[A-Za-z]*i[A-Za-z]*|--in-?place(=.*)?")
@@ -278,18 +281,28 @@ def target_dirs(tokens: list[str]) -> list[str]:
 
 
 def sed_files(tokens: list[str]) -> list[str]:
-    """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。"""
-    files, scripted, skip = [], False, False
+    """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。
+    緊接在 -i（或結尾是 i 的合併旗標）後面的空字串分不出意思：可能是 BSD sed 的備份後綴，也可能是骨架換掉的、含空白或 $ 的腳本
+    （sed -i "s/a/$V/" .env 的骨架是 sed -i "" .env）。有 -e／-f 時它一定是後綴；沒有時（design D16）它不是寫檔目標，
+    下一個不是選項的字長得像 sed 腳本（s/a/b/、/re/d、1d）就是腳本，否則取兩種讀法的聯集：後面每個不是選項的字都當寫檔目標，寧可多擋。"""
+    files, scripted, skip, prev, ambiguous = [], False, False, "", False
     for t in tokens:
         if skip:
             skip = False
-            continue
-        m = SED_SCRIPT_FLAG.fullmatch(t)
-        if m:
-            scripted, skip = True, not m.group("value")
-        elif not t.startswith("-"):
-            files.append(t)
-    return files if scripted else files[1:]
+        elif t in ('""', "''") and SED_BARE_IN_PLACE.fullmatch(prev):
+            ambiguous = True
+        else:
+            m = SED_SCRIPT_FLAG.fullmatch(t)
+            if m:
+                scripted, skip = True, not m.group("value")
+            elif not t.startswith("-"):
+                files.append(t)
+        prev = t
+    if scripted:
+        return files
+    if ambiguous and not (files and SED_SCRIPT_SHAPE.fullmatch(files[0])):
+        return files
+    return files[1:]
 
 
 def rewrites_in_place(word: str, tokens: list[str]) -> bool:
@@ -1459,6 +1472,8 @@ GIT_SHORT_FLAG = re.compile(r"-[A-Za-z]")
 GIT_RUN_WRAPPERS = RUN_WRAPPERS | {"xargs", "watch", "parallel"}
 # find 這幾個動作後面接的是它要跑的指令
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
+# 收 --名=值 寫法的吃值選項；-C、-c 只收下一個字當值
+GIT_EQ_VALUED = frozenset(GIT_VALUED) - {"-C", "-c"} | {"--list-cmds"}
 # 命令字是展開、展開出來的就是 git：${G:-git}、${G:=git}（預設值可帶路徑）、$(echo git)、$(command -v git)、$(which git)。
 # $(git var GIT_EDITOR) 這種裡面跑 git 子指令的，展開出來是別的程式，不算；G=git; $G 要追賦值，不認
 EXPANDED_GIT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](?:[^{}\s]*/)?git\}"
@@ -1475,7 +1490,7 @@ def unknown_global_option(options: list[str]) -> str:
             i += 2
             continue
         if not (word in GIT_FLAGS or GIT_SHORT_FLAG.fullmatch(word)
-                or ("=" in word and (name in GIT_VALUED[2:] or name == "--list-cmds"))):
+                or ("=" in word and name in GIT_EQ_VALUED)):
             return word
         i += 1
     return ""

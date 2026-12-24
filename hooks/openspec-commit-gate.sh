@@ -54,10 +54,53 @@ bare_export_re="${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[
 # git 字後面接空白、指令分隔、重導向、反引號或行尾才是 git 指令（/tmp/gitcfg、git-lfs 不算）
 git_cmd_re="${git_word}([[:space:];&|)<>\`]|\$)"
 [[ "$sk" =~ $bare_export_re && "$sk" =~ $git_cmd_re ]] && is_alias=1
-alias_is_commit() { # <子命令>：git 設定裡這個名字的別名展開是 commit；別名可以接到另一個別名，最多追 5 層
+join_dir() { case "$2" in /*) printf '%s' "$2" ;; *) printf '%s/%s' "$1" "$2" ;; esac; }
+unreadable_dir() { case "$1" in *[\"\'\$\`~\\]*|*[*?\[\{]*) return 0 ;; esac; return 1; }
+check_dir() { # <路徑>：讀不出來就記進 bad_dirs
+  case "$1" in
+    '""'|"''") bad_dirs="$bad_dirs 引號包住的路徑" ;;
+    -) bad_dirs="$bad_dirs 'cd -'（上一個目錄讀不出來）" ;;
+    *) if unreadable_dir "$1"; then bad_dirs="$bad_dirs '$1'"; fi ;;
+  esac
+}
+walk_opts() { # <全域選項>：依序走過，-C 的目錄照順序收進 c_dirs，--git-dir、--work-tree 的值存進 gitdir_v、wt_v，讀不出的目錄記進 bad_dirs
+  local rest="$1"
+  c_dirs=(); gitdir_v=''; wt_v=''
+  while [ -n "${rest//[[:space:]]/}" ]; do
+    if [[ "$rest" =~ ^[[:space:]]+-C[[:space:]]+(${tok}) ]]; then
+      check_dir "${BASH_REMATCH[1]}"; c_dirs+=("${BASH_REMATCH[1]}")
+    elif [[ "$rest" =~ ^[[:space:]]+--git-dir(=|[[:space:]]+)(${tok}) ]]; then
+      check_dir "${BASH_REMATCH[2]}"; gitdir_v="${BASH_REMATCH[2]}"
+    elif [[ "$rest" =~ ^[[:space:]]+--work-tree(=|[[:space:]]+)(${tok}) ]]; then
+      check_dir "${BASH_REMATCH[2]}"; wt_v="${BASH_REMATCH[2]}"
+    elif [[ "$rest" =~ ^[[:space:]]+(${valued})[[:space:]]+${tok} ]]; then :
+    elif [[ "$rest" =~ ^[[:space:]]+--[a-z][a-z-]*(=${tok})? ]]; then :
+    elif [[ "$rest" =~ ^[[:space:]]+-[A-Za-z] ]]; then :
+    elif [[ "$rest" =~ ^[[:space:]]+${redir} ]]; then :
+    else break; fi
+    rest="${rest:${#BASH_REMATCH[0]}}"
+  done
+}
+alias_target_is_commit() { # <全域選項> <子命令>：照這條 git 的 -C、--git-dir 指到的 repo 讀別名
+  local bad_dirs='' dir d gd builtins
+  walk_opts "$1"
+  if [ -n "$bad_dirs" ]; then
+    # 目錄讀不出就不知道那個 repo 的別名；git 自己的命令（內建與 exec-path 裡 git-submodule 這類腳本）不會被別名蓋掉，其餘一律當 commit（寧可誤擋）。
+    # PATH 上的 git-* 不算：指令前面帶 PATH= 就找不到它，git 改跑同名別名
+    builtins="$(git --list-cmds=main 2>/dev/null)"
+    ! grep -qxF -- "$2" <<< "$builtins"; return
+  fi
+  dir="$(hook_cwd)"
+  for d in "${c_dirs[@]+"${c_dirs[@]}"}"; do dir="$(join_dir "$dir" "$d")"; done
+  gd=''; [ -z "$gitdir_v" ] || gd="$(join_dir "$dir" "$gitdir_v")"
+  alias_is_commit "$2" "$dir" "$gd"
+}
+alias_is_commit() { # <子命令> <目錄> [<git-dir>]：那個 repo 設定裡這個名字的別名展開是 commit；別名可以接到另一個別名，最多追 5 層
   local name="$1" v _k w i
+  local -a repo=(-C "$2")
+  [ -z "${3:-}" ] || repo+=(--git-dir "$3")
   for _k in 1 2 3 4 5; do
-    v="$(git -C "$(hook_cwd)" config --get "alias.${name}" 2>/dev/null)" || return 1
+    v="$(git "${repo[@]}" config --get "alias.${name}" 2>/dev/null)" || return 1
     if [ "${v:0:1}" = '!' ]; then
       [[ "$v" =~ (^|[^[:alnum:]_-])commit([^[:alnum:]_-]|$) ]]; return
     fi
@@ -85,20 +128,18 @@ elif [[ "$sk" =~ $alias_re ]]; then
   pre="${sk%%"$m0"*}"; from="${sk:${#pre}}"
   [[ "$from" =~ ^${git_word}(([[:space:]]+(${opt}))*) ]] && opts="${BASH_REMATCH[3]}"
 else
-  # 設定裡既有的別名（alias.ci=commit）：骨架裡沒有 commit，照 session 所在目錄讀得到的設定展開
+  # 設定裡既有的別名（alias.ci=commit）：骨架裡沒有 commit，照這條 git 作用的 repo 的設定展開
   sub_re="${git_word}(([[:space:]]+(${opt}))*)[[:space:]]+([[:alnum:]][[:alnum:]_.-]*)([[:space:];&|)<>]|\$)"
   rest_a="$sk"
   while [[ "$rest_a" =~ $sub_re ]]; do
     m="${BASH_REMATCH[0]}"; o="${BASH_REMATCH[3]}"; s="${BASH_REMATCH[${#BASH_REMATCH[@]} - 2]}"
     rest_a="${rest_a#*"$m"}"
-    if alias_is_commit "$s"; then m0="$m"; opts="$o"; alias_commit=1; break; fi
+    if alias_target_is_commit "$o" "$s"; then m0="$m"; opts="$o"; alias_commit=1; break; fi
   done
   [ "$alias_commit" = 1 ] || [ "$is_alias" = 1 ] || exit 0
 fi
 
 # commit 實際作用的目錄決定對卡，不是 session cwd；hook_cwd 認 OPSX_CWD
-join_dir() { case "$2" in /*) printf '%s' "$2" ;; *) printf '%s/%s' "$1" "$2" ;; esac; }
-unreadable_dir() { case "$1" in *[\"\'\$\`~\\]*|*[*?\[\{]*) return 0 ;; esac; return 1; }
 in_quotes() { # <文字>：讀到結尾時還在引號裡就成立。單引號裡不認跳脫，雙引號裡與引號外認 \ 跳脫
   local s="$1" q='' i c
   for ((i = 0; i < ${#s}; i++)); do
@@ -112,13 +153,6 @@ in_quotes() { # <文字>：讀到結尾時還在引號裡就成立。單引號�
     fi
   done
   [ -n "$q" ]
-}
-check_dir() { # <路徑>：讀不出來就記進 bad_dirs
-  case "$1" in
-    '""'|"''") bad_dirs="$bad_dirs 引號包住的路徑" ;;
-    -) bad_dirs="$bad_dirs 'cd -'（上一個目錄讀不出來）" ;;
-    *) if unreadable_dir "$1"; then bad_dirs="$bad_dirs '$1'"; fi ;;
-  esac
 }
 unset OPSX_CWD
 bad_dirs=''
@@ -201,24 +235,8 @@ done
 # popd 回到哪個目錄要追目錄堆疊，讀不出來
 popd_re='(^|[[:space:];&|(])popd([[:space:];&|)]|$)'
 [[ "$before" =~ $popd_re ]] && bad_dirs="$bad_dirs 'popd'（回到哪個目錄讀不出來）"
-# 依序走過全域選項：-C 的目錄照順序收；--git-dir 與 --work-tree 決定作用的 repo
-c_dirs=()
-gitdir_v=''; wt_v=''
-rest="$opts"
-while [ -n "${rest//[[:space:]]/}" ]; do
-  if [[ "$rest" =~ ^[[:space:]]+-C[[:space:]]+(${tok}) ]]; then
-    check_dir "${BASH_REMATCH[1]}"; c_dirs+=("${BASH_REMATCH[1]}")
-  elif [[ "$rest" =~ ^[[:space:]]+--git-dir(=|[[:space:]]+)(${tok}) ]]; then
-    check_dir "${BASH_REMATCH[2]}"; gitdir_v="${BASH_REMATCH[2]}"
-  elif [[ "$rest" =~ ^[[:space:]]+--work-tree(=|[[:space:]]+)(${tok}) ]]; then
-    check_dir "${BASH_REMATCH[2]}"; wt_v="${BASH_REMATCH[2]}"
-  elif [[ "$rest" =~ ^[[:space:]]+(${valued})[[:space:]]+${tok} ]]; then :
-  elif [[ "$rest" =~ ^[[:space:]]+--[a-z][a-z-]*(=${tok})? ]]; then :
-  elif [[ "$rest" =~ ^[[:space:]]+-[A-Za-z] ]]; then :
-  elif [[ "$rest" =~ ^[[:space:]]+${redir} ]]; then :
-  else break; fi
-  rest="${rest:${#BASH_REMATCH[0]}}"
-done
+# --git-dir 與 --work-tree 決定作用的 repo
+walk_opts "$opts"
 if [ -z "$bad_dirs" ]; then
   target="$(hook_cwd)"
   for d in "${cd_dirs[@]+"${cd_dirs[@]}"}"; do target="$(join_dir "$target" "$d")"; done
