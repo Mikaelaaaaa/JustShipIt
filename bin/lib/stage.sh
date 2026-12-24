@@ -292,7 +292,8 @@ st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
 # 檔是 tasks.md 出現的每個 openspec/… 路徑（相對 <top>），去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。
 # 路徑到空白、引號、反引號、, | [ ] ( ) 或全形標點為止（中文檔名整條算，逗號串起的兩條路徑分開算），
 # 再去掉結尾的 #錨點、:行號（review 寫 R task 的 path:line）、粗體的 **（單個 * 是佔位）、> 與句尾標點；之後還含 < * { 的是佔位寫法，不算。
-# 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 與別張卡會改的本卡 report.md、status.json、decisions.tsv、gates.md 與 openspec/workplan.yaml。
+# 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 會改的本卡 report.md、status.json、decisions.tsv、gates.md。
+# openspec/workplan.yaml 照算：只調依賴順序的卡改的就是它，不算進去這種卡確認後再改也不會重審。
 # 不存在的檔那一行是「路徑<TAB>missing」：刪檔或搬檔照樣讓雜湊變，review 確認過刪掉後的狀態就對得上。
 # 回 0 印雜湊；有一個檔在卻讀不了回 1，stderr 印那個路徑（Stop hook 當作沒涵蓋）；沒點名任何檔回 3 不印（沒有內容可確認）。
 # opsx content-hash 與 Stop hook 都呼叫這一份，review 寫的跟 hook 算的才會一樣。
@@ -301,7 +302,7 @@ st_content_hash() { # <top> <card dir>
   [ -f "$2/tasks.md" ] || return 1
   while IFS= read -r p; do
     case "$p" in
-      "$card"/report.md|"$card"/status.json|"$card"/decisions.tsv|"$card"/gates.md|openspec/workplan.yaml) continue ;;
+      "$card"/report.md|"$card"/status.json|"$card"/decisions.tsv|"$card"/gates.md) continue ;;
     esac
     [ -d "$1/$p" ] && continue
     if [ ! -e "$1/$p" ]; then

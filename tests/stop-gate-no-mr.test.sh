@@ -131,15 +131,28 @@ printf '# report\n\n### 待修（範圍內）\n- openspec/specs/foo/spec.md:1 x 
 out="$(sg)"
 case "$(reason "$out")" in */opsx-workflow:apply*) ;; *) fail "待修有項目時要回 apply：$out" ;; esac
 
-# 正例（R1.7）：tasks.md 點名本卡的 report.md、status.json、decisions.tsv、gates.md 與 workplan.yaml 時，這些檔不算進雜湊
+# 正例（R1.7）：tasks.md 點名本卡的 report.md、status.json、decisions.tsv、gates.md 時，這些檔不算進雜湊
 cp "$C/tasks.md" "$C/tasks.md.bak"
-printf '  - 備註：結果記進 openspec/changes/spec-only/report.md、openspec/changes/spec-only/status.json、openspec/changes/spec-only/decisions.tsv、openspec/changes/spec-only/gates.md 與 openspec/workplan.yaml\n' >> "$C/tasks.md"
+printf '  - 備註：結果記進 openspec/changes/spec-only/report.md、openspec/changes/spec-only/status.json、openspec/changes/spec-only/decisions.tsv、openspec/changes/spec-only/gates.md\n' >> "$C/tasks.md"
 : > "$C/decisions.tsv"; : > "$C/gates.md"
 assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "review 會寫的檔不算進雜湊"
 confirm_report "content:$(spec_hash)"; printf 'x\n' >> "$C/decisions.tsv"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "寫進確認行與 decisions.tsv 後不該要求重審：$out" ;; esac
 mv "$C/tasks.md.bak" "$C/tasks.md"; rm -f "$C/decisions.tsv" "$C/gates.md"
+
+# R6.1（D24）：tasks.md 點名 openspec/workplan.yaml 時它算進雜湊，確認後改了依賴順序就要重審
+cp "$C/tasks.md" "$C/tasks.md.bak"; cp "$R/openspec/workplan.yaml" "$FX/workplan.bak"
+printf '  - 備註：調 openspec/workplan.yaml 的依賴順序\n' >> "$C/tasks.md"
+wp_hash="$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)"
+[ "$wp_hash" != "content:$(spec_hash)" ] || fail "workplan.yaml 要算進雜湊：$wp_hash"
+confirm_report "$wp_hash"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認後 workplan.yaml 沒改不該重審：$out" ;; esac
+printf '# 調了順序\n' >> "$R/openspec/workplan.yaml"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後改了 workplan.yaml 要重審：$out" ;; esac
+cp "$FX/workplan.bak" "$R/openspec/workplan.yaml"; mv "$C/tasks.md.bak" "$C/tasks.md"
 
 # R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
 mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"

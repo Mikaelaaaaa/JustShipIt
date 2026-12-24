@@ -24,7 +24,7 @@ POST /api/archive {slug, repo} 在 repo 根跑 `openspec archive <slug> -y`；�
                  （dispatch 是 null 或 agent_status 是 unknown）的活卡，不符回 422、不叫 openspec。specs/board-actions「歸檔已合併的卡」。
 POST /api/priority {repo, slug, level, reason} 轉 `opsx priority <slug> --set <level> --reason <理由> --repo <repo>`；
                  level 不是 P0/P1/P2 或理由空白回 400，不叫 opsx。
-POST /api/paste {name, text, repo?, not_security?, files: [{name, data(base64)}]} 把檔寫進暫存資料夾，轉呼叫 `opsx new --name <卡名> [--repo] [--not-security <理由>] --attach <檔>… -- <一句話>`，
+POST /api/paste {name, text, repo?, not_security?, files: [{name, data(base64)}]} 把檔寫進暫存資料夾，轉呼叫 `opsx new --name <卡名> [--repo] [--not-security <理由>] [--evidence <多行貼上的全文>] --attach <檔>… -- <一句話>`，
                  跑完刪暫存。body 上限 PASTE_MAX_BODY，其他 POST 是 MAX_BODY。
 
 /api/* 要 header X-Opsx-Token 等於 <state>/board-token（第一次啟動時產生，之後重用）。只聽 127.0.0.1。
@@ -80,6 +80,7 @@ NAME_MAX = 128
 NAME_MAX_BYTES = 255   # 多數檔案系統的單一檔名上限是 255 bytes，CJK 一字三 bytes
 # 一句話會進 argv，太長的一行（壓縮過的 JSON、log）會讓 exec 回 E2BIG；全文另存在 paste.md
 ONE_LINER_MAX = 200
+EVIDENCE_MAX = 4000   # 2 MB 的貼上整段當參數會超過系統的參數長度上限
 MAX_FILE = 60_000   # 卡內單檔超過就只回大小，不回內文
 FILE_ORDER = ("inbox.md", "explore.md", "grill.md", "proposal.md", "design.md", "tasks.md",
               "report.md", "logic-map.md", "gates.md", "mr.md")
@@ -357,9 +358,12 @@ def paste_parts(body: dict) -> tuple[list[str], list[tuple[str, bytes]], str]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines and not decoded:
         raise ValueError("text 與 files 至少要有一個非空")
-    # 多行或第一行太長時，一句話取第一行開頭，全文另存成附件，opsx new 的單行規則就不必放寬
+    # 多行或第一行太長時，一句話取第一行開頭，全文另存成附件，opsx new 的單行規則就不必放寬。
+    # 全文去掉換行另當 --evidence，守衛字眼在第二行以後 opsx new 才看得到
+    evidence = ""
     if len(lines) > 1 or (lines and len(lines[0]) > ONE_LINER_MAX):
         decoded.insert(0, ("paste.md", text.encode("utf-8")))
+        evidence = " ".join(lines)[:EVIDENCE_MAX]
     one_liner = lines[0][:ONE_LINER_MAX] if lines else "附件：%s" % decoded[0][0]
     repo = body.get("repo")
     flag_args = ["--name", card_name]
@@ -372,7 +376,10 @@ def paste_parts(body: dict) -> tuple[list[str], list[tuple[str, bytes]], str]:
         if not isinstance(reason, str) or not FLAG_RE["not_security"].match(reason):
             raise ValueError("not_security 不合格：%r" % reason)
         flag_args += ["--not-security", reason]
-    flag_args += security_args(body, one_liner)
+    security = security_args(body, evidence or one_liner)
+    if evidence and not security:
+        flag_args += ["--evidence", evidence]
+    flag_args += security
     return flag_args, decoded, one_liner
 
 

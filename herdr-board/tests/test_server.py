@@ -164,13 +164,26 @@ class ServerTest(unittest.TestCase):
         text = "第一行\nhttps://example.com/x\n第三行"
         status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": []}, token=self.token)
         self.assertEqual(status, 200, body)
-        d = self.paste_dir(r"new --source me --name x --attach (\S+)/paste\.md -- 第一行")
+        d = self.paste_dir(r"new --source me --name x --evidence 第一行 https://example\.com/x 第三行 --attach (\S+)/paste\.md -- 第一行")
         self.assertEqual((self.attached / "paste.md").read_text(encoding="utf-8"), text)
         self.assertFalse(d.exists())
         self.log.write_text("")
         status, _, body = self.req("/api/paste", {"name": "x", "text": "\n  標題  \n內文", "files": [{"name": "a.txt", "data": b64(b"a")}]}, token=self.token)
         self.assertEqual(status, 200, body)
-        self.paste_dir(r"new --source me --name x --attach (\S+)/paste\.md --attach \S+/a\.txt -- 標題")
+        self.paste_dir(r"new --source me --name x --evidence 標題 內文 --attach (\S+)/paste\.md --attach \S+/a\.txt -- 標題")
+
+    def test_paste_multiline_hands_every_line_to_guard_check(self):
+        # R6.2（D25）：守衛字眼在第三行也要讓 opsx new 看到，一句話只取第一行，所以全文當 --evidence
+        text = "commit 閘門判錯\n細節\n這條指令繞過了 grant-gate"
+        status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": []}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.paste_dir(r"new --source me --name x --evidence commit 閘門判錯 細節 這條指令繞過了 grant-gate --attach (\S+)/paste\.md -- commit 閘門判錯")
+        self.log.write_text("")
+        status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": [], "security": True}, token=self.token)
+        self.assertEqual(status, 200, body)
+        line = self.log.read_text().strip()
+        self.assertEqual(line.count("--evidence "), 1, line)
+        self.assertIn("--impact security --evidence commit 閘門判錯 細節 這條指令繞過了 grant-gate --attach", line)
 
     def test_paste_single_line_with_file_has_no_paste_md(self):
         self.req("/api/paste", {"name": "x", "text": "  一行  \n\n", "files": [{"name": "a.txt", "data": b64(b"a")}]}, token=self.token)
@@ -209,9 +222,11 @@ class ServerTest(unittest.TestCase):
         text = "x" * (2 * 1024 * 1024)
         status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": []}, token=self.token)
         self.assertEqual(status, 200, body)
-        m = re.fullmatch(r"new --source me --name x --attach \S+/paste\.md -- (x+)", self.log.read_text().strip())
+        m = re.fullmatch(r"new --source me --name x --evidence (x+) --attach \S+/paste\.md -- (x+)", self.log.read_text().strip())
         self.assertIsNotNone(m)
-        self.assertLessEqual(len(m.group(1)), 200)
+        self.assertLessEqual(len(m.group(2)), 200)
+        # 證據截在 4000 字：整段 2 MB 當參數會超過系統的參數長度上限
+        self.assertEqual(len(m.group(1)), 4000)
         self.assertEqual((self.attached / "paste.md").read_text(encoding="utf-8"), text)
 
     def test_paste_rejects_bad_names_and_data(self):
