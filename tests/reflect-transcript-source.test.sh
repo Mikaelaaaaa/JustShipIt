@@ -163,6 +163,41 @@ assert_grep '摘要來源：找不到卡的紀錄（找過 <every folder you loo
 assert_not_grep '<the folder you looked in>' "$CARD"
 assert_grep 'listing the card'"'"'s folder and every `subs/<sub>/` folder you looked in' "$CARD"
 
+# 句意綁死（R4.1）：片語斷言擋不住加一句改掉意思，改比整句；用改壞的副本證明會紅
+sentence() { # <檔> <句中片語>：印出含該片語的整句（以「. 」切句）
+  awk -v k="$2" '{ n = split($0, a, /\. /); for (i = 1; i <= n; i++) if (index(a[i], k)) print a[i] }' "$1"
+}
+SUBS_S='When this pane works a card, look for the card'"'"'s `report.md`, `decisions.tsv`, `gates.md` and `tasks.md` in the card'"'"'s folder and, when that folder has a `subs/` folder, in each `subs/<sub>/` folder under it as well'
+NONE_S='When none of the four exists in any folder you looked in, have the reviewed agent write a tight digest of the session instead, and open both with `摘要來源：找不到卡的紀錄（找過 <every folder you looked in>），被審 agent 自述，未對照 transcript`, listing the card'"'"'s folder and every `subs/<sub>/` folder you looked in, so a wrong folder shows in the label.'
+sentences_ok() { # <有卡段>
+  [ "$(sentence "$1" 'when that folder has a `subs/` folder')" = "$SUBS_S" ] \
+    && [ "$(awk -v RS= '{ i = index($0, "When none of the four exists"); if (i) print substr($0, i) }' "$1")" = "$NONE_S" ]
+}
+sentences_ok "$CARD" || fail "有卡段的「沒有 subs 不多交」與「找不到紀錄列出找過的資料夾」兩句要跟規格的句子一字不差"
+sed 's/ in each `subs\/<sub>\/` folder under it as well/ in each `subs\/<sub>\/` folder under it as well, and with no `subs\/` folder in every sibling card folder/' "$CARD" > "$FX/card-mut-subs"
+sed 's/listing the card'"'"'s folder and every `subs\/<sub>\/` folder you looked in/listing only the card'"'"'s folder and every `subs\/<sub>\/` folder you looked in/' "$CARD" > "$FX/card-mut-none"
+cmp -s "$CARD" "$FX/card-mut-subs" && fail "改壞副本（沒有 subs）沒改到"
+cmp -s "$CARD" "$FX/card-mut-none" && fail "改壞副本（找過的資料夾）沒改到"
+sentences_ok "$FX/card-mut-subs" && fail "沒 subs 時多找別的卡資料夾，整句斷言仍過"
+sentences_ok "$FX/card-mut-none" && fail "標籤只列卡資料夾，整句斷言仍過"
+
+# 抽取段與退路段的有卡條件只有「works a card」，由「Does this pane work a card?」定義（R4.1）
+EXP_S='When this pane works a card, run `opsx transcript-extract <card slug> --prompt '"'"'<first line of the opening prompt>'"'"'` as its own Bash command'
+cond_ok() { # <抽取段> <有卡段> <沒卡段>
+  [ "$(sentence "$1" 'opsx transcript-extract <card slug> --prompt')" = "$EXP_S" ] \
+    && case "$(head -c 40 "$2")" in 'When this pane works a card, look for '*) true ;; *) false ;; esac \
+    && case "$(head -c 70 "$3")" in 'Without a card, have the reviewed agent'*) true ;; *) false ;; esac
+}
+cond_ok "$EXP" "$CARD" "$NOCARD" || fail "抽取段、退路有卡段、沒卡段要以「works a card」／「Without a card」直接開頭，不另加條件"
+sed 's/^When this pane works a card, run/When this pane works a card and the router line has `autopilot：`, run/' "$EXP" > "$FX/exp-mut"
+sed 's/^When this pane works a card, look for/When this pane works a card and was dispatched, look for/' "$CARD" > "$FX/card-mut-cond"
+cmp -s "$EXP" "$FX/exp-mut" && fail "改壞副本（抽取段條件）沒改到"
+cmp -s "$CARD" "$FX/card-mut-cond" && fail "改壞副本（有卡段條件）沒改到"
+cond_ok "$FX/exp-mut" "$CARD" "$NOCARD" && fail "抽取段加上 autopilot 條件，有卡條件斷言仍過"
+cond_ok "$EXP" "$FX/card-mut-cond" "$NOCARD" && fail "有卡段加上派工條件，有卡條件斷言仍過"
+assert_grep 'Does this pane work a card?\*\* It does when the newest router line names one' "$CD"
+assert_eq "$(grep -c 'works a card' "$S1" | tr -d ' ')" "2" "「works a card」只出現在抽取段與退路有卡段：$(grep -n 'works a card' "$S1")"
+
 # 驗收：卡上的退路讓 reviewer 與 synthesizer 用得到卡檔（R1.1）
 S2="$FX/reflect-s2"; S3="$FX/reflect-s3"
 awk '/^## 2\./{on=1;next} /^## 3\./{on=0} on' "$OPSX_ROOT/skills/reflect/SKILL.md" > "$S2"

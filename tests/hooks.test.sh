@@ -87,12 +87,17 @@ case "$r" in *"interactive："*) fail "router: autopilot 卡不該有 interactiv
 for tok in "不寫迴圈" "賦值" "命令替換" "{ } 群組" "source" "bash -c" '印 $?' "一個 Bash 呼叫做一件事" "opsx log"; do
   case "$r" in *"$tok"*) ;; *) fail "router: autopilot 的 Bash 寫法規則缺「${tok}」: $r" ;; esac
 done
+# reflect-sub-and-interactive D3、D7：reflect 從同一行讀卡名與派工模式，點名卡時不能掉規則
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"
+reason "$out" | grep -q '^opsx 平行流程：reflect · 卡 eval-core · Read .*autopilot：要問人的事寫 gates.md' || fail "router: autopilot 卡的平行流程行同一行帶卡名與 autopilot 規則: $(reason "$out")"
 printf '{"Acmecorp-AI/eval-core":{"mode":"drive"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'autopilot：' || fail "router: drive 讀成 autopilot: $(reason "$out")"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "/babysit 看一下 MR")")"; reason "$out" | grep -q 'autopilot：' || fail "router: 平行流程也要附規則: $(reason "$out")"
 printf '{"Acmecorp-AI/eval-core":{"mode":"interactive"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; reason "$out" | grep -q 'interactive：要授權就直接問' || fail "router: interactive 規則: $(reason "$out")"
 reason "$out" | grep -q '不寫迴圈' && fail "router: interactive 卡不附 Bash 寫法規則: $(reason "$out")"
+out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "reflect")")"
+reason "$out" | grep -q '^opsx 平行流程：reflect · 卡 eval-core · Read .*interactive：要授權就直接問' || fail "router: interactive 卡的平行流程行同一行帶卡名與 interactive 規則: $(reason "$out")"
 printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(run_hook openspec-router.sh "$(j "$R" "" '{}' "下一步")")"; r="$(reason "$out")"
 case "$r" in *"autopilot："*|*"interactive："*|*"不寫迴圈"*) fail "router: 沒派過不附規則: $r" ;; esac
