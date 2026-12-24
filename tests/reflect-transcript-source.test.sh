@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # reflect §1 取得被審 transcript 的順序：原檔，讀不動就抽取（卡上跑 opsx transcript-extract、沒卡交 ! sh），做不到才用標明來源的自述摘要。
-# 驗收：openspec/changes/agent-20261126-1119-4/specs/reflect-transcript-source/spec.md；卡上改跑 opsx transcript-extract 見
-# tests/reflect-transcript.test.sh（opsx-runtime-fixes 6.4、6.7）
+# 驗收：openspec/changes/reflect-extract-cmd/specs/reflect-transcript-source/spec.md（退路交卡的紀錄檔、讀不動時先抽取不停下）；
+# 卡上跑 opsx transcript-extract、不開 gate 的斷言見 tests/reflect-transcript.test.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 S1="$FX/reflect-s1"
@@ -21,7 +21,11 @@ assert_grep '~/.claude' "$H"
 assert_grep 'jq ' "$S1"
 assert_grep 'When Read cannot open the transcript' "$S1"
 assert_grep 'When Read can open it, pass that file to the reviewers' "$S1"
-assert_grep 'opsx transcript-extract <slug>' "$S1"
+# 卡名與 projects 資料夾的 <slug> 分開（reflect-extract-cmd R1.3）
+assert_grep 'opsx transcript-extract <card slug>' "$S1"
+assert_grep '`<card slug>` is the card name on the router line' "$S1"
+assert_not_grep 'opsx transcript-extract <slug>' "$S1"
+assert_not_grep 'openspec/changes/<slug>/' "$S1"
 # 輸出檔寫成展開後的絕對路徑：跑指令的人（協調者或使用者終端機）跟讀檔的 pane 的 $TMPDIR 可能不同
 assert_grep '<absolute tmp dir>/<session>-text.jsonl' "$S1"
 assert_not_grep '> \$TMPDIR/' "$S1"
@@ -52,8 +56,19 @@ label_line=$(grep -n '摘要來源：被審 agent 自述' "$S1" | head -1 | cut 
 [ "$extract_line" -lt "$label_line" ] || fail "自述摘要（第 $label_line 行）要寫在抽取（第 $extract_line 行）之後"
 first_digest=$(grep -n 'digest' "$S1" | head -1 | cut -d: -f1)
 [ "$first_digest" -gt "$extract_line" ] || fail "抽取（第 $extract_line 行）之前不能提 digest（第 $first_digest 行）"
-FB="$FX/fallback"
-grep -F '摘要來源：被審 agent 自述' "$S1" > "$FB"
+# 退路從「Only when the transcript cannot be used」那段起：第一段是條件，之後有卡、沒卡各一段
+FBR="$FX/fallback-region"
+awk '/^Only when the transcript cannot be used/{on=1} on' "$S1" > "$FBR"
+[ -s "$FBR" ] || fail "§1 要有「Only when the transcript cannot be used」開頭的退路段"
+FB="$FX/fallback"; CARD="$FX/fallback-card"; NOCARD="$FX/fallback-nocard"
+awk -v RS= 'NR==1' "$FBR" > "$FB"
+split_branches() { # <退路段> <有卡段輸出> <沒卡段輸出>
+  awk -v RS= '/^When this pane works a card/' "$1" > "$2"
+  awk -v RS= '/^Without a card/' "$1" > "$3"
+}
+split_branches "$FBR" "$CARD" "$NOCARD"
+[ -s "$CARD" ] || fail "退路要有「When this pane works a card」開頭的有卡段"
+[ -s "$NOCARD" ] || fail "退路要有「Without a card」開頭的沒卡段"
 assert_grep 'no candidate matches' "$FB"
 assert_grep 'extracted file is missing' "$FB"
 assert_grep 'does not run' "$FB"
@@ -63,6 +78,69 @@ assert_grep 'no `EXTRACT_OK`' "$FB"
 assert_grep 'opsx transcript-extract` exits non-zero' "$FB"
 assert_grep 'extracted file is missing or empty' "$FB"
 assert_not_grep 'too large to read in parts' "$S1"
+
+# 驗收：卡上的退路交卡的紀錄檔（正例）、沒卡時退路只有自述（反例）（reflect-extract-cmd D1）
+assert_grep '`report.md`, `decisions.tsv`, `gates.md` and `tasks.md`' "$CARD"
+assert_grep '<main checkout>/openspec/changes/<card slug>/' "$CARD"
+assert_grep 'absolute paths' "$CARD"
+assert_grep 'short digest' "$CARD"
+assert_grep 'in parts with `offset` and `limit`' "$CARD"
+assert_grep '摘要來源：卡的 <the files you passed> 與被審 agent 自述，未對照 transcript' "$CARD"
+card_line=$(grep -n '摘要來源：卡的' "$S1" | head -1 | cut -d: -f1)
+[ "$extract_line" -lt "$card_line" ] || fail "卡上退路（第 $card_line 行）要寫在抽取（第 $extract_line 行）之後"
+# 有卡段不用沒卡的標籤，沒卡段不交卡檔；把兩段對調要紅
+branches_ok() {
+  grep -qF '摘要來源：卡的 <the files you passed>' "$1" && ! grep -qF '摘要來源：被審 agent 自述' "$1" \
+    && grep -qF '摘要來源：被審 agent 自述，未對照 transcript' "$2" && ! grep -qF 'report.md' "$2" \
+    && ! grep -qF '摘要來源：卡的' "$2" && ! grep -qF '找不到卡的紀錄' "$2"
+}
+branches_ok "$CARD" "$NOCARD" || fail "有卡段要交卡檔、用卡的標籤；沒卡段只有自述標籤"
+# 把退路段的有卡、沒卡兩段開頭對調成副本，用同一套切段與斷言跑，要失敗（R2.2）
+SWAP="$FX/fallback-swapped"
+sed -e 's/^When this pane works a card/@@NOCARD@@/' -e 's/^Without a card/When this pane works a card/' -e 's/^@@NOCARD@@/Without a card/' "$FBR" > "$SWAP"
+cmp -s "$FBR" "$SWAP" && fail "對調副本跟原退路段一樣，沒對調到"
+split_branches "$SWAP" "$FX/swap-card" "$FX/swap-nocard"
+[ -s "$FX/swap-card" ] && [ -s "$FX/swap-nocard" ] || fail "對調副本切不出兩段"
+branches_ok "$FX/swap-card" "$FX/swap-nocard" && fail "有卡段與沒卡段對調後仍過，斷言分不出兩條分支"
+# 驗收：卡的紀錄檔有缺時只交存在的（Scenario Outline）（D2）
+# 四份都在：四個檔都列在標籤可填的清單裡
+assert_grep 'pass only those that exist' "$CARD"
+# 缺 report.md：標籤只列交出的檔
+assert_grep 'listing only the files you passed' "$CARD"
+# 四份都缺：有卡段用寫明找過哪裡的標籤（D6，gate logic-map-undecided-r1 1A）
+assert_grep 'none of the four exists' "$CARD"
+assert_grep '摘要來源：找不到卡的紀錄（找過 <the folder you looked in>），被審 agent 自述，未對照 transcript' "$CARD"
+
+# 驗收：卡上的退路讓 reviewer 與 synthesizer 用得到卡檔（R1.1）
+S2="$FX/reflect-s2"; S3="$FX/reflect-s3"
+awk '/^## 2\./{on=1;next} /^## 3\./{on=0} on' "$OPSX_ROOT/skills/reflect/SKILL.md" > "$S2"
+awk '/^## 3\./{on=1;next} /^## 4\./{on=0} on' "$OPSX_ROOT/skills/reflect/SKILL.md" > "$S3"
+assert_grep 'On the card fallback of §1, put the absolute paths of the card files you passed in `<ABSOLUTE_PATH>`, one per line' "$S2"
+assert_grep 'the §1 label followed by the short digest in `<DIGEST IF FILE PATH UNAVAILABLE>`' "$S2"
+assert_not_grep 'substituting the transcript path or digest where marked' "$S2"
+assert_grep 'On the card fallback of §1, put the §1 label on its own line right above `Reviewer outputs:`' "$S3"
+for lens in judgment divergent tooling; do
+  TPL="$OPSX_ROOT/skills/reflect/references/$lens-reviewer.md"
+  assert_grep 'When the digest below opens with `摘要來源：卡的`, <ABSOLUTE_PATH> lists the card'"'"'s record files instead of a transcript' "$TPL"
+  assert_grep 'Read each file in parts with `offset` and `limit`' "$TPL"
+  # 只認紀錄寫明跑過的，只被提到的與併入項原文不算（D7，gate logic-map-undecided-r2 1A）
+  assert_grep 'a skill also counts as used when the card'"'"'s records show it ran: a stage row in `decisions.tsv` or a checked item in `tasks.md`' "$TPL"
+  assert_grep 'A skill the records only mention does not count' "$TPL"
+  assert_grep 'a `decisions.tsv` row whose actor is `系統` and whose text starts with `併入`' "$TPL"
+  assert_not_grep 'names it' "$TPL"
+done
+SYN="$OPSX_ROOT/skills/reflect/references/synthesizer.md"
+grep -F 'Skill-was-used' "$SYN" > "$FX/syn-used"
+# synthesizer 看標籤的位置跟 §3 放標籤的位置是同一個（R2.1）
+where=$(grep -oF 'right above `Reviewer outputs:`' "$S3" | head -1)
+[ -n "$where" ] || fail "§3 要寫明標籤放在 Reviewer outputs: 正上方"
+assert_grep "When the line $where starts with \`摘要來源：卡的\`" "$FX/syn-used"
+assert_not_grep 'input opens with' "$FX/syn-used"
+assert_grep 'counts as invoked' "$FX/syn-used"
+assert_grep 'records show it ran' "$FX/syn-used"
+assert_grep 'only mention' "$FX/syn-used"
+assert_grep '`併入`' "$FX/syn-used"
+assert_not_grep 'names, or' "$FX/syn-used"
 
 # 抽取指令真的能跑：留文字、tool_use 名稱與截短的 tool_result，content 缺漏也不中止
 long=$(printf '%0600d' 0)

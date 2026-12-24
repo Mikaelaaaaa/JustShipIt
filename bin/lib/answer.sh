@@ -218,15 +218,17 @@ else:
     print("-")
 print(title_of(sec))
 print(field("opened_at"))
+print(field("建議"))
 print(out)
 PY
 )" || exit 2
-  local needs_run title opened_at unrecorded=""
+  local needs_run title opened_at suggestion unrecorded=""
   needs_run="${result%%$'\n'*}"; result="${result#*$'\n'}"
   title="${result%%$'\n'*}"; result="${result#*$'\n'}"
   opened_at="${result%%$'\n'*}"; result="${result#*$'\n'}"
+  suggestion="${result%%$'\n'*}"; result="${result#*$'\n'}"
   if [ "${needs_run%% *}" = needs-run ]; then
-    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}")"
+    unrecorded="$(answer_record_output "$top" "$slug${sub:+--$sub}" "$answer" "$title" "$opened_at" "${needs_run#needs-run}" "$suggestion")"
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
@@ -271,18 +273,19 @@ PY
 # needs: run 的答案若貼了測試輸出，用紀錄 hook 同一套解析器寫成 source answer 的紀錄，指紋取卡 worktree 當下。
 # 開 gate 之後內容變了也不寫：貼回的輸出測的不是現在的內容。認不得的答案（只說跑過、交給 CI）不寫，gate 在講測試時說一聲（design D37）。
 # 沒寫成時印一行原因，給 stderr 與送給 agent 的話用；這一步失敗不擋答案，一律回 0。
-answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空>
+answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> <" test" 或空> <gate 的建議>
   local wt rc=0 err
   if ! wt="$(st_card_worktree "$1" "$2")"; then
     printf '找不到 %s 的 worktree，貼回的輸出沒寫成測試紀錄' "$2"
     return 0
   fi
-  err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
+  # 建議原文交給 add，由它取出測試指令判斷格式與 ::（design D5）
+  err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$7" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
-    0) ;;
+    0) case "$err" in *不算任何檔*) printf '%s' "$err" ;; esac ;;
     3)
       case "$err" in
-        *對不上*|*沒有每檔結果*) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
+        *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
         *) [ "${6:-}" != " test" ] || printf '答案裡沒有測試輸出，沒寫成紀錄；要算數就貼回完整的測試輸出' ;;
       esac ;;
     *) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;

@@ -8,9 +8,13 @@ PY="$(cat "$OPSX_STATE_DIR/python")"
 
 R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
-mkdir -p "$R/tests"
+# 紀錄裡的檔要存在才寫得進去：fixture 輸出提到的檔都要真的在
+V="packages/db/src/queries/__tests__"
+mkdir -p "$R/tests" "$R/$V"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
-git -C "$R" add tests
+printf 'test("a", () => {})\n' > "$R/a.test.ts"
+printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
+git -C "$R" add tests a.test.ts packages
 git -C "$R" commit -qm tests
 mk_change "$R" demo-card
 C="$R/openspec/changes/demo-card"
@@ -19,14 +23,9 @@ mkdir -p "$OPSX_STATE_DIR"
 printf '{"demo/demo-card":{"mode":"autopilot","pane":"p4","agent":"claude","grants":[],"worktree":"%s"}}' "$R" > "$OPSX_STATE_DIR/dispatch.json"
 cd "$R"
 
-gates() { cat > "$C/gates.md" <<'EOF'
-## ring3-run
-type: decision
-status: open
-needs: run
-問題: 跑 ring3
-建議: pnpm vitest run --project ring3 a.test.ts
-
+gates() { # [建議]：貼回的輸出照建議裡的指令解析，預設是 a.test.ts 的 vitest
+  printf '## ring3-run\ntype: decision\nstatus: open\nneeds: run\n問題: 跑 ring3\n建議: %s\n\n' "${1:-pnpm vitest run --project ring3 a.test.ts}" > "$C/gates.md"
+  cat >> "$C/gates.md" <<'EOF'
 ## pick
 type: decision
 status: open
@@ -47,8 +46,8 @@ counts() { jq -r "$1"' | "\(.passed) \(.skipped) \(.failed)"'; }
 FP="$("$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$R")"
 
 # ---------- 貼回的輸出寫成紀錄（每列）----------
-while IFS='|' read -r fx want; do
-  gates; opened
+while IFS='|' read -r fx want suggestion; do
+  gates "$suggestion"; opened
   n="$(lines "$J")"
   opsx answer demo-card --gate ring3-run -- "$(cat "$F/$fx")" >/dev/null || fail "answer 退出非 0：$fx"
   assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$fx"
@@ -58,9 +57,9 @@ while IFS='|' read -r fx want; do
   assert_eq "$(printf '%s' "$rec" | jq -r .fingerprint)" "$FP" "指紋取卡 worktree 當下：$fx"
   assert_grep '^status: answered' "$C/gates.md"
 done <<'EOF'
-vitest-pass.txt|3 0 0
-vitest-skipped.txt|0 5 0
-pytest-default.txt|4 1 0
+vitest-pass.txt|3 0 0|pnpm vitest run --project ring3 a.test.ts
+vitest-skipped.txt|0 5 0|pnpm vitest run --project ring3 record-visibility.integration.test.ts
+pytest-default.txt|4 1 0|pytest tests/test_a.py
 EOF
 
 # 紀錄寫進去之後 verdict 讀得到
@@ -81,12 +80,28 @@ ring3-run|跑過了，綠
 ring3-run|ring3 不在本機跑，交給 GitLab CI
 EOF
 # 貼回的是測試輸出、但只有總數沒有每檔結果：不寫，送給 agent 的話要說怎麼重跑，不能說成沒有測試輸出
-gates; opened
+# 建議指名一個檔也一樣：貼回的總數不能算給建議裡的檔，人跑的不一定是它
+gates 'pytest -q tests/test_a.py'; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
 err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-q.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：pytest -q"
 assert_eq "$(lines "$J")" "$n" "只有總數不寫紀錄"
 printf '%s' "$err" | grep -q '輸出沒有每檔結果' || fail "stderr 要說沒有每檔結果：$err"
 grep -q '輸出沒有每檔結果' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有每檔結果：$(cat "$OPSX_FAKE_LOG")"
+# 貼回的輸出裡有不存在的檔（測試印出的假檔行）：不寫，原因交給 stderr 與 agent
+gates 'pytest -q -s tests/test_a.py'; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-qs-fake.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：假檔行"
+assert_eq "$(lines "$J")" "$n" "不存在的檔不寫紀錄"
+printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄' || fail "stderr 要說沒寫成紀錄：$err"
+printf '%s' "$err" | grep -qF 'tests/test_never.py' || fail "stderr 要寫出不存在的檔：$err"
+grep -qF 'tests/test_never.py' "$OPSX_FAKE_LOG" || fail "agent 要知道哪個檔不存在：$(cat "$OPSX_FAKE_LOG")"
+# 貼回的輸出每檔加總對不上總數（測試印出的假檔行）：不寫，原因交給 stderr 與 agent
+gates; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-fake-file.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：對不上"
+assert_eq "$(lines "$J")" "$n" "對不上不寫紀錄"
+printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄：.*對不上' || fail "stderr 要說對不上：$err"
+grep -q '對不上' "$OPSX_FAKE_LOG" || fail "agent 要知道對不上：$(cat "$OPSX_FAKE_LOG")"
 # needs: run 但不是在講測試（push）：答案沒有測試輸出是正常的，不提
 cat > "$C/gates.md" <<'EOF'
 ## push-run
@@ -105,6 +120,48 @@ n="$(lines "$J")"
 opsx answer demo-card --gate pick -- "$(cat "$F/vitest-pass.txt")" >/dev/null || fail "answer 退出非 0：pick"
 assert_eq "$(lines "$J")" "$n" "非 needs: run 的 gate 不寫紀錄"
 assert_grep '^status: answered' "$C/gates.md"
+
+# ---------- 依 gate 建議的指令判斷格式與是不是只挑案例跑（D5）----------
+while IFS='|' read -r suggestion dots total want; do
+  gates "$suggestion"; opened
+  n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+  err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py %s                 [100%%]\n\n======= %s in 0.01s =======\n' "$dots" "$total")" 2>&1 >/dev/null)" || fail "answer 退出非 0：$suggestion"
+  assert_eq "$(lines "$J")" "$((n + 1))" "要寫一筆紀錄：$suggestion → $err"
+  if [ "$want" = - ]; then
+    assert_eq "$(tail -n 1 "$J" | jq '.files | length')" 0 "不寫每檔紀錄：$suggestion"
+    printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$suggestion → $err"
+    grep -q '不算任何檔' "$OPSX_FAKE_LOG" || fail "agent 要收到不算任何檔：$suggestion → $(cat "$OPSX_FAKE_LOG")"
+  else
+    assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_a.py"]')" "$want" "tests/test_a.py 的計數：$suggestion"
+  fi
+done <<'EOF'
+跑 `pytest tests/test_a.py` 把輸出貼回|..|2 passed|2 0 0
+跑 `pytest tests/test_a.py::test_one` 把輸出貼回|.|1 passed|-
+請在沙盒外跑 ring3 測試，把輸出貼回|.|1 passed|-
+用 `pytest` 跑 `pytest tests/test_a.py::test_one` 把輸出貼回|.|1 passed|-
+`pytest` tests/test_a.py::x|.|1 passed|-
+先跑 `pytest tests/test_a.py`，失敗時只跑 `pytest tests/test_a.py::test_one`|.|1 passed|-
+跑 `pytest tests/test_a.py` 或 `pytest tests`|..|2 passed|-
+EOF
+# 好幾條指令（不帶 ::）只記總數，原因要說是好幾條指令（D12）
+gates '跑 `pytest tests/test_a.py` 或 `pytest tests`'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py ..                 [100%%]\n\n======= 2 passed in 0.01s =======\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：好幾條指令"
+printf '%s' "$err" | grep -q '好幾條測試指令' || fail "stderr 要說好幾條測試指令：$err"
+# 建議裡的 :: 不在 pytest 指令裡（IPv6 位址）不算挑案例，照寫每檔紀錄
+gates '跑 `TEST_HOST=[::1]:5532 pnpm vitest run a.test.ts`'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：IPv6 建議"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["a.test.ts"] != null')" true "vitest 建議帶 [::1] 照寫 a.test.ts：$err"
+# 貼回的輸出不是建議指令的格式：照總結行認格式，只記總數並說明；有失敗時列到的檔寫紅（D15）
+gates '跑 `pytest tests/test_a.py`'; opened
+n="$(lines "$J")"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：格式不同"
+assert_eq "$(lines "$J")" "$((n + 1))" "格式不同的貼回照寫一筆：$err"
+assert_eq "$(tail -n 1 "$J" | jq '.files | length')" 0 "格式不同的通過貼回不寫每檔紀錄"
+printf '%s' "$err" | grep -q '格式' || fail "stderr 要說格式不同：$err"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+gates '跑 `pytest tests/test_a.py`'; opened
+opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-fail.txt")" >/dev/null 2>&1 || fail "answer 退出非 0：格式不同且失敗"
+assert_eq "$(opsx test-record verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "格式不同的失敗貼回讓 a.test.ts 判紅"
 
 # ---------- 開 gate 之後內容變了，貼回的輸出測的不是現在的內容：不寫，stderr 與送給 agent 的話都說明，答案照寫 ----------
 gates; opened

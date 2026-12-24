@@ -88,11 +88,12 @@ assert_no_file "$OPSX_STATE_DIR/transcripts/Acmecorp-AI-none.jsonl"
 assert_rc 2 opsx transcript-extract
 assert_rc 2 opsx transcript-extract c d --repo "$R"
 
-# reflect 在卡上用這個子命令，不再請協調者代跑抽取
+# reflect 在卡上用這個子命令，不再請協調者代跑抽取。
+# 也驗 reflect-extract-cmd 的 Scenario「卡上讀不動時跑 opsx transcript-extract」「卡上抽取不開 gate、不停下」
 RS="$OPSX_ROOT/skills/reflect/SKILL.md"
 assert_fixed() { grep -qF -- "$1" "$2" || fail "'$1' not in $2"; }
 assert_not_fixed() { ! grep -qF -- "$1" "$2" || fail "'$1' should not be in $2"; }
-assert_fixed "run \`opsx transcript-extract <slug> --prompt '<first line of the opening prompt>'\` as its own Bash command" "$RS"
+assert_fixed "run \`opsx transcript-extract <card slug> --prompt '<first line of the opening prompt>'\` as its own Bash command" "$RS"
 assert_fixed 'Read the file at the path it prints' "$RS"
 assert_not_fixed 'Inside autopilot the extraction command is denied' "$RS"
 assert_not_fixed '## reflect-extract' "$RS"

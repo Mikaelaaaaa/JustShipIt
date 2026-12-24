@@ -1,0 +1,10 @@
+ RUN  v3.2.4 /Users/dev/code/demo
+
+
+ ✓ b.test.ts (2 tests)
+··
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  10:51:54
+   Duration  271ms (transform 34ms, setup 0ms, collect 31ms, tests 2ms, environment 0ms, prepare 66ms)

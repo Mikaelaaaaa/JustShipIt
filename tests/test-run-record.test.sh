@@ -8,27 +8,52 @@ PY="$(cat "$OPSX_STATE_DIR/python")"
 # 真的 opsx repo 用 .git/info/exclude 排除 openspec/，fixture 照做
 R="$(mk_repo demo)"
 printf 'openspec/\n' >> "$R/.git/info/exclude"
-mkdir -p "$R/src" "$R/tests"
+# 紀錄裡的檔要存在才寫得進去：fixture 輸出提到的檔都要真的在
+V="packages/db/src/queries/__tests__"
+mkdir -p "$R/src" "$R/tests/slow" "$R/$V"
 printf 'echo a\n' > "$R/src/a.sh"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
-git -C "$R" add src tests
+printf 'def test_b():\n    pass\n' > "$R/tests/test_b.py"
+# 選項的值是存在的資料夾，才看得出它不會把範圍縮成那個資料夾
+printf 'def test_s():\n    pass\n' > "$R/tests/slow/test_s.py"
+printf 'exit 0\n' > "$R/tests/hooks.test.sh"
+printf 'exit 0\n' > "$R/tests/fine.test.sh"
+printf 'test("a", () => {})\n' > "$R/a.test.ts"
+printf 'test("b", () => {})\n' > "$R/b.test.ts"
+printf 'test("u", () => {})\n' > "$R/src/UserCard.test.ts"
+# vitest 印相對 project root 的路徑（ring0-dom 的 root 是 apps/web）；dup.test.ts 有兩個同結尾的檔
+mkdir -p "$R/apps/web/components" "$R/apps/a" "$R/apps/b"
+printf 'test("x", () => {})\n' > "$R/apps/web/components/x.test.tsx"
+printf 'test("d", () => {})\n' > "$R/apps/a/dup.test.ts"
+printf 'test("d", () => {})\n' > "$R/apps/b/dup.test.ts"
+# 帶值選項的值剛好是存在的資料夾（-m e2e、--cache-dir .pytest_cache）
+mkdir -p "$R/e2e" "$R/.pytest_cache"
+printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
+# 選項帶的設定檔真的存在，才看得出它不會被當成路徑參數縮小範圍
+printf '[tool.pytest.ini_options]\n' > "$R/pyproject.toml"
+printf 'export default {}\n' > "$R/vitest.config.ts"
+printf 'def test_sub(subtests):\n    pass\n' > "$R/test_sub.py"
+printf 'def test_subok(subtests):\n    pass\n' > "$R/test_subok.py"
+printf 'test("t", () => {})\n' > "$R/a.test-d.ts"
+git -C "$R" add src tests packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
 STORE="$OPSX_STATE_DIR-protected/test-runs/demo"
 J="$STORE/demo-card.jsonl"
 
-payload() { # <cwd> <event> <command> <輸出檔>：PostToolUse 的輸出在 tool_response，PostToolUseFailure 的在 error（第一行 Exit code N）
+payload() { # <cwd> <event> <command> <輸出檔> [<stderr 檔>]：PostToolUse 的輸出在 tool_response，PostToolUseFailure 的在 error（第一行 Exit code N）
   "$PY" -I -c '
 import json, sys
 cwd, event, cmd, path = sys.argv[1:5]
 out = open(path, encoding="utf-8").read()
+err = open(sys.argv[5], encoding="utf-8").read() if len(sys.argv) > 5 else ""
 d = {"session_id": "s1", "cwd": cwd, "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": cmd}}
 if event == "PostToolUseFailure":
     d["error"] = "Exit code 1\n" + out
     d["is_interrupt"] = False
 else:
-    d["tool_response"] = {"stdout": out, "stderr": "", "interrupted": False, "isImage": False}
+    d["tool_response"] = {"stdout": out, "stderr": err, "interrupted": False, "isImage": False}
 print(json.dumps(d))' "$@"
 }
 hook() { payload "$@" | bash "$OPSX_ROOT/hooks/test-run-record.sh"; }
@@ -44,7 +69,11 @@ F1="$(fp)"
 while IFS='|' read -r cmd fx event want file fwant; do
   n="$(lines "$J")"
   out="$(hook "$R" "$event" "$cmd" "$F/$fx")" || fail "hook 退出非 0：$cmd"
-  assert_eq "$out" "" "hook 不輸出東西：$cmd"
+  if [ "$file" = - ]; then
+    printf '%s' "$out" | grep -q '不算任何檔' || fail "沒有每檔結果的紀錄要告訴 agent 不算任何檔：$cmd → $out"
+  else
+    assert_eq "$out" "" "hook 不輸出東西：$cmd"
+  fi
   assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$cmd"
   rec="$(tail -n 1 "$J")"
   assert_eq "$(printf '%s' "$rec" | counts .totals)" "$want" "totals：$cmd"
@@ -59,7 +88,7 @@ while IFS='|' read -r cmd fx event want file fwant; do
   fi
 done <<'EOF'
 pnpm vitest run a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
-pnpm vitest run --project ring3 r.integration.test.ts|vitest-skipped.txt|PostToolUse|0 5 0|packages/db/src/queries/__tests__/record-visibility.integration.test.ts|0 5 0
+pnpm vitest run --project ring3 record-visibility.integration.test.ts|vitest-skipped.txt|PostToolUse|0 5 0|packages/db/src/queries/__tests__/record-visibility.integration.test.ts|0 5 0
 bash tests/run.sh hooks|runsh-pass.txt|PostToolUse|1 0 0|hooks|1 0 0
 pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 uv run pytest -q tests/test_a.py|pytest-q.txt|PostToolUse|4 0 0|tests/test_a.py|4 0 0
@@ -71,7 +100,50 @@ bash tests/run.sh nomatch|runsh-none.txt|PostToolUse|0 0 0|-|-
 pytest tests/test_a.py tests/test_b.py|pytest-wrapped.txt|PostToolUse|12 0 0|tests/test_a.py|10 0 0
 pytest tests|pytest-modskip.txt|PostToolUse|3 1 0|tests/test_a.py|3 0 0
 pytest tests|pytest-rerun.txt|PostToolUse|3 0 0|tests/test_b.py|1 0 0
+pytest tests|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest -k slow tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest -c pyproject.toml|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pnpm vitest run --config vitest.config.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pytest --ignore tests/slow|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest --cov src|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pnpm vitest run ./a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pnpm vitest run A.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pnpm vitest run a.test.ts:12|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
+pytest -m e2e|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
+pytest --cache-dir .pytest_cache|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 EOF
+# 檔名有大寫、篩選字小寫：比對兩邊都不分大小寫
+sed 's/ a\.test\.ts/ src\/UserCard.test.ts/' "$F/vitest-pass.txt" > "$FX/vitest-usercard.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run usercard.test.ts' "$FX/vitest-usercard.txt" >/dev/null || fail "hook 退出非 0：大寫檔名"
+assert_eq "$(lines "$J")" "$((n + 1))" "大寫檔名、小寫篩選字也要寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["src/UserCard.test.ts"]')" "3 0 0" "src/UserCard.test.ts 的計數"
+# vitest 印相對 project root 的路徑（實跑 ring0-dom 印 components/...）：換成 cwd 底下結尾相同的唯一一個檔
+sed 's#✓ a\.test\.ts#✓ |ring0-dom| components/x.test.tsx#' "$F/vitest-pass.txt" > "$FX/vitest-project-root.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run --project ring0-dom apps/web/components/x.test.tsx' "$FX/vitest-project-root.txt" >/dev/null || fail "hook 退出非 0：project root 相對路徑"
+assert_eq "$(lines "$J")" "$((n + 1))" "相對 project root 的路徑也要寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["apps/web/components/x.test.tsx"]')" "3 0 0" "鍵換成相對 worktree 根的 apps/web/components/x.test.tsx"
+# 結尾相同的檔有兩個：不猜，照原樣交給存在性檢查擋
+printf ' ✓ dup.test.ts (2 tests) 1ms\n\n Test Files  1 passed (1)\n      Tests  2 passed (2)\n' > "$FX/vitest-dup.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-dup.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "同結尾兩個檔 add 退出 3"
+assert_grep 'dup.test.ts' "$FX/err"
+assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "同結尾兩個檔不寫紀錄"
+# 從子資料夾跑、點開頭但不是 ./ 的篩選字：照原樣比對子字串，不換算成路徑
+sed 's#packages/db/##' "$F/vitest-skipped.txt" > "$FX/vitest-skipped-sub.txt"
+n="$(lines "$J")"
+hook "$R/packages/db" PostToolUse 'pnpm vitest run .integration.test' "$FX/vitest-skipped-sub.txt" >/dev/null || fail "hook 退出非 0：子資料夾的點開頭篩選字"
+assert_eq "$(lines "$J")" "$((n + 1))" "子資料夾的點開頭篩選字也要寫"
+assert_eq "$(tail -n 1 "$J" | counts ".files[\"$V/record-visibility.integration.test.ts\"]")" "0 5 0" "子資料夾跑時 record-visibility 的計數"
+# 絕對路徑的篩選字換成相對 worktree 根再比對
+n="$(lines "$J")"
+hook "$R" PostToolUse "pnpm vitest run $R/a.test.ts" "$F/vitest-pass.txt" >/dev/null || fail "hook 退出非 0：絕對路徑"
+assert_eq "$(lines "$J")" "$((n + 1))" "絕對路徑的篩選字也要寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "絕對路徑時 a.test.ts 的計數"
 # vitest-queue 改寫時用 printf %q（反斜線跳脫空白），一樣認得
 n="$(lines "$J")"
 hook "$R" PostToolUse 'opsx vitest-queue pnpm\ vitest\ run\ a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 退出非 0：%q 形式"
@@ -94,6 +166,9 @@ rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run a
 assert_eq "$rc" 3 "加總對不上 add 退出 3"
 assert_grep '每檔加總 7' "$FX/err"
 assert_grep '總數 2' "$FX/err"
+# 分項也印出來，才看得出是哪一類對不上
+assert_grep 'passed 7、skipped 0、failed 0' "$FX/err"
+assert_grep 'passed 2、skipped 0、failed 0' "$FX/err"
 assert_eq "$(lines "$J")" "$n" "加總對不上不寫紀錄"
 out="$(hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-fake-file.txt")" || fail "加總對不上 hook 不能報錯"
 printf '%s' "$out" | grep -q '每檔加總 7' || fail "加總對不上要把數字告訴 agent：$out"
@@ -103,20 +178,91 @@ printf 'tests/test_a.py ..                 [ 50%%]\ntests/test_b.py ..          
 opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/test_b.py -m "not db"' < "$FX/desel2.txt" || fail "兩個檔加 deselected 要寫得出紀錄"
 assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_b.py"]')" "2 3 0" "deselected 照舊加到每個檔"
 
+# ---------- 紀錄裡有不存在或範圍外的檔，不寫紀錄：真行不在時，假檔行補上的數字對照擋不住 ----------
+while IFS='|' read -r cmd fx file; do
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 3 "範圍外或不存在的檔 add 退出 3：$cmd $fx"
+  grep -qF "$file" "$FX/err" || fail "訊息要寫出 ${file}：$cmd $fx → $(cat "$FX/err")"
+  assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
+  assert_eq "$(lines "$J")" "$n" "範圍外或不存在的檔不寫紀錄：$cmd $fx"
+done <<'EOF'
+pytest -q -s tests/test_a.py|pytest-qs-fake.txt|tests/test_never.py
+pytest -s tests/test_a.py|pytest-s-fake.txt|tests/test_never.py
+pnpm vitest run --reporter=dot a.test.ts|vitest-dot-fake.txt|src/never2.test.ts
+pytest -q -s tests/test_a.py|pytest-qs-fake-b.txt|tests/test_b.py
+pnpm vitest run --reporter=dot a.test.ts|vitest-dot-fake-b.txt|b.test.ts
+pytest -q -s|pytest-qs-fake.txt|tests/test_never.py
+pnpm vitest run --reporter=dot|vitest-dot-fake.txt|src/never2.test.ts
+bash tests/run.sh|runsh-fake-never.txt|never
+bash tests/run.sh hooks|runsh-fake-fine.txt|fine
+EOF
+# hook 把原因原樣交給 agent，不叫它前景重跑同一條指令
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py' "$F/pytest-qs-fake.txt")" || fail "範圍外 hook 不能報錯"
+printf '%s' "$out" | grep -qF 'tests/test_never.py' || fail "hook 要把檔名告訴 agent：$out"
+printf '%s' "$out" | grep -q '不存在或不在這次指令的範圍內' || fail "hook 要把原因告訴 agent：$out"
+! printf '%s' "$out" | grep -q '要前景單獨跑同一條測試指令' || fail "範圍外不是重跑能解的：$out"
+assert_eq "$(lines "$J")" "$n" "hook 遇到範圍外的檔也不寫"
+
+# ---------- hook 只讀 stdout：stderr 的假檔行與假總結行不算 ----------
+printf ' ✓ b.test.ts (5 tests)\n      Tests  8 passed (8)\n' > "$FX/fake-stderr.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run' "$F/vitest-pass.txt" "$FX/fake-stderr.txt" >/dev/null || fail "stderr 有假行 hook 不能報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "stdout 的真結果照寫"
+assert_eq "$(tail -n 1 "$J" | counts .totals)" "3 0 0" "總數只從 stdout 取"
+assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["a.test.ts"]' "stderr 的假檔行不算"
+# stderr 只有測試自己印的雜訊：stdout 的結果照寫
+printf 'stderr | a.test.ts > a\nboom\n' > "$FX/noise-stderr.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" "$FX/noise-stderr.txt" >/dev/null || fail "stderr 有雜訊 hook 不能報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "stderr 有雜訊照寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "stderr 有雜訊時 a.test.ts 的計數"
+
+# ---------- vitest 的總數只取最後一行讀得出數字的 Tests：真總結行永遠最後印 ----------
+# 測試印出 Tests 開頭的句子：前面的被真總結行蓋掉，後面的（teardown）跳過
+printf 'Tests for user module start\n' > "$FX/vitest-sentence.txt"
+cat "$F/vitest-pass.txt" >> "$FX/vitest-sentence.txt"
+printf 'Tests done, cleaning up\n' >> "$FX/vitest-sentence.txt"
+n="$(lines "$J")"
+opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/vitest-sentence.txt" || fail "Tests 開頭的句子不能讓輸出變成認不得"
+assert_eq "$(lines "$J")" "$((n + 1))" "Tests 開頭的句子照寫"
+assert_eq "$(tail -n 1 "$J" | counts .totals)" "3 0 0" "總數是真總結行"
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "a.test.ts 的計數"
+# 測試用 console.log 在 stdout 印一對假檔行與假 Tests 行：總數是最後的真總結行 3，每檔加總 7
+printf 'stdout | a.test.ts > one\n ✓ b.test.ts (4 tests)\n      Tests  4 passed (4)\n' > "$FX/vitest-fake-pair.txt"
+cat "$F/vitest-pass.txt" >> "$FX/vitest-fake-pair.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-fake-pair.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "假檔行加假 Tests 行 add 退出 3"
+assert_grep '每檔加總 7' "$FX/err"
+assert_grep '總數 3' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "假檔行加假 Tests 行不寫紀錄"
+# monorepo 一條指令印兩段結果：已知缺口，對不上、不寫紀錄
+printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n ✓ b.test.ts (2 tests) 2ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "兩段結果 add 退出 3"
+assert_grep '每檔加總 5' "$FX/err"
+assert_grep '總數 2' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "兩段結果不寫紀錄"
+
 # ---------- 輸出讀不出任何檔，不寫紀錄（hook 與 answer 兩個來源）----------
 n="$(lines "$J")"
 out="$(hook "$R" PostToolUse 'pytest -q' "$F/pytest-q.txt")" || fail "讀不出檔 hook 不能報錯"
 printf '%s' "$out" | grep -q '輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑' || fail "讀不出檔要告訴 agent 怎麼重跑：$out"
 assert_eq "$(lines "$J")" "$n" "hook 讀不出檔不寫"
-while IFS='|' read -r source cmd; do
-  rc=0; opsx test-record add --source "$source" --card demo-card --repo "$R" --cmd "$cmd" < "$F/pytest-q.txt" 2>"$FX/err" || rc=$?
-  assert_eq "$rc" 3 "讀不出檔 add 退出 3：${source}「${cmd}」"
-  assert_grep '輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑' "$FX/err"
-  assert_eq "$(lines "$J")" "$n" "讀不出檔不寫：${source}「${cmd}」"
-done <<'EOF'
-hook|pytest -q
-answer|
-EOF
+rc=0; opsx test-record add --source hook --card demo-card --repo "$R" --cmd 'pytest -q' < "$F/pytest-q.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "讀不出檔 add 退出 3"
+assert_grep '輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑' "$FX/err"
+assert_eq "$(lines "$J")" "$n" "讀不出檔不寫"
+# answer 的建議裡取不到測試指令：不知道跑的範圍，只記總數，告訴 agent 不算任何檔（D5、D4）
+rc=0; opsx test-record add --source answer --card demo-card --repo "$R" --cmd '請在沙盒外跑，把輸出貼回' < "$F/pytest-q.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "answer 取不到指令照寫：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$((n + 1))" "answer 取不到指令也寫一筆"
+assert_eq "$(tail -n 1 "$J" | jq '.files | length')" 0 "answer 取不到指令不寫每檔紀錄"
+assert_grep '不算任何檔' "$FX/err"
+n="$(lines "$J")"
 # 只有 pytest 的 :: 是挑案例跑；vitest 的 -t 裡出現 :: 不算，沒有每檔結果一樣不寫
 printf '\n      Tests  3 passed (3)\n' > "$FX/vitest-dot.txt"
 rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "pnpm vitest run --reporter=dot -t 'Foo::bar'" < "$FX/vitest-dot.txt" 2>"$FX/err" || rc=$?
@@ -128,6 +274,134 @@ rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run -
 assert_eq "$rc" 3 "vitest dot 沒有每檔結果要退出 3"
 assert_grep 'vitest 用預設 reporter' "$FX/err"
 assert_eq "$(lines "$J")" "$n" "vitest dot 沒有每檔結果不寫"
+
+# ---------- pytest subtests：u 不算案例，- 與 y 算 skipped，總結行的 subtests passed 不算（D1、D8）----------
+# 預設 verbosity 下失敗的 subtest 印 u，母案例印 F，總結行把 u 也算進 failed：每檔加總對不上，失敗的執行照寫成紅
+printf 'test_sub.py uF.                    [ 75%%]\ntest_subok.py .                    [100%%]\n\n======= 2 failed, 2 passed in 0.02s =======\n' > "$FX/sub-fail.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUseFailure 'pytest test_sub.py test_subok.py' "$FX/sub-fail.txt" >/dev/null || fail "subtest 失敗 hook 報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "subtest 失敗的執行要寫紀錄"
+tail -n 1 "$J" | jq -e '.files["test_sub.py"]' >/dev/null || fail "紀錄裡要有 test_sub.py：$(tail -n 1 "$J")"
+assert_eq "$(verdict demo-card --repo "$R" test_sub.py | cut -f2)" red "subtest 失敗的檔判紅"
+while IFS='|' read -r progress summary p s; do
+  printf '%s                    [100%%]\n\n%s\n' "$progress" "$summary" > "$FX/subok.txt"
+  n="$(lines "$J")"
+  out="$(hook "$R" PostToolUse 'pytest -q test_subok.py' "$FX/subok.txt")" || fail "hook 報錯：$progress"
+  assert_eq "$(lines "$J")" "$((n + 1))" "subtests 輸出要寫紀錄：$progress / $summary → $out"
+  assert_eq "$(tail -n 1 "$J" | counts '.files["test_subok.py"]')" "$p $s 0" "test_subok.py 的計數：$progress / $summary"
+done <<'EOF'
+test_subok.py uu.|1 passed, 2 subtests passed in 0.00s|1|0
+test_subok.py u-.|1 passed, 1 skipped, 1 subtests passed in 0.00s|1|1
+test_subok.py y.|1 passed, 1 xfailed in 0.00s|1|1
+test_subok.py -.|1 passed, 1 subtests skipped in 0.00s|1|1
+EOF
+# 總結行的 subtests failed 也認得：失敗的執行照寫（design D11）
+printf 'test_subok.py F                    [100%%]\n\n======= 1 failed, 1 subtests failed in 0.01s =======\n' > "$FX/subfailed.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUseFailure 'pytest test_subok.py' "$FX/subfailed.txt" >/dev/null || fail "subtests failed hook 報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "總結行有 subtests failed 也要寫紀錄"
+assert_eq "$(verdict demo-card --repo "$R" test_subok.py | cut -f2)" red "subtests failed 的檔判紅"
+# pytest 9.0.3 實跑的 subtests 輸出（預設 verbosity 與 -q），subtest 失敗都判紅
+while IFS='|' read -r cmd fx; do
+  n="$(lines "$J")"
+  hook "$R" PostToolUseFailure "$cmd" "$F/$fx" >/dev/null || fail "hook 報錯：$fx"
+  assert_eq "$(lines "$J")" "$((n + 1))" "實跑輸出要寫紀錄：$fx"
+  assert_eq "$(verdict demo-card --repo "$R" test_sub.py | cut -f2)" red "實跑 subtest 失敗判紅：$fx"
+done <<'EOF'
+pytest test_sub.py|pytest-subtests-default.txt
+pytest -q test_sub.py|pytest-subtests-q.txt
+EOF
+# 認不得的進度字元：那行不算任何檔，加總對得上也不能讓檔變綠。跑的是資料夾，-q 的「只有一個檔就算給它」不適用
+printf 'tests/test_a.py .Q\n\n======= 1 passed in 0.01s =======\n' > "$FX/badchar.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests' < "$FX/badchar.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "認不得的進度字元退出 3"
+assert_eq "$(lines "$J")" "$n" "認不得的進度字元不寫紀錄"
+[ "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" != green ] || fail "認不得的進度字元不能讓 tests/test_a.py 變綠"
+
+# ---------- 沒有每檔結果的紀錄照寫、退出 0，hook 告訴 agent 不算任何檔（D4）----------
+printf 'tests/test_a.py .                  [100%%]\n\n======= 1 passed in 0.01s =======\n' > "$FX/one-file.txt"
+printf '.                                  [100%%]\n\n======= 1 passed in 0.01s =======\n' > "$FX/one-node.txt"
+while IFS='|' read -r cmd fx; do
+  n="$(lines "$J")"
+  out="$(hook "$R" PostToolUse "$cmd" "$fx")" || fail "hook 報錯：$cmd"
+  assert_eq "$(lines "$J")" "$((n + 1))" "只有總數照寫：$cmd"
+  printf '%s' "$out" | grep -q '不算任何檔' || fail "agent 要收到不算任何檔：$cmd → $out"
+done <<EOF
+pytest tests/test_a.py::test_one|$FX/one-node.txt
+bash tests/run.sh nomatch|$F/runsh-none.txt
+EOF
+out="$(hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/one-file.txt")" || fail "hook 報錯：有每檔結果"
+assert_eq "$out" "" "有每檔結果的紀錄不提醒"
+
+# ---------- vitest 的其他真實檔行：todo 與 typecheck ----------
+# vitest 3.2.4：檔行的 skipped 含 todo，總結行另印 N todo
+# vitest 的檔行與總結行本身有 |，這裡用 ; 分欄
+while IFS=';' read -r cmd fileline summary file want; do
+  printf ' %s 4ms\n\n      Tests  %s\n' "$fileline" "$summary" > "$FX/vitest-row.txt"
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$FX/vitest-row.txt" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 0 "要寫得進去：$fileline → $(cat "$FX/err")"
+  assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆：$fileline"
+  assert_eq "$(tail -n 1 "$J" | counts ".files[\"$file\"]")" "$want" "$file 的計數：$fileline"
+done <<'EOF'
+pnpm vitest run a.test.ts;✓ a.test.ts (3 tests | 1 skipped);2 passed | 1 todo (3);a.test.ts;2 1 0
+pnpm vitest run a.test-d.ts;✓  TS  a.test-d.ts (2 tests);2 passed (2);a.test-d.ts;2 0 0
+pnpm vitest run a.test-d.ts;✓  TS  |types| a.test-d.ts (2 tests);2 passed (2);a.test-d.ts;2 0 0
+EOF
+
+# ---------- answer 來源：總結行 failed > 0 時，每檔加總對不上也照寫成紅（followups D10）----------
+printf ' ✓ src/other.test.ts (5 tests) 1ms\n × a.test.ts (2 tests | 1 failed) 4ms\n\n      Tests  1 failed | 1 passed (2)\n' > "$FX/answer-red.txt"
+n="$(lines "$J")"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/answer-red.txt" 2>"$FX/err" || fail "failed > 0 對不上要照寫：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$((n + 1))" "answer 來源 failed > 0 對不上照寫"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "answer 來源 failed > 0 列到的檔判紅"
+# 假檔行列到的檔自己沒有失敗，靠整次執行以失敗結束判紅
+assert_eq "$(verdict demo-card --repo "$R" src/other.test.ts | cut -f2,3)" "red	整次執行以失敗結束" "假檔行列到的檔也判紅"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "對不上的失敗執行帶 run_failed"
+
+# ---------- answer 取不到指令、輸出有失敗：列到的檔照寫成紅，不讓較舊的綠繼續算數 ----------
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" green "前提：a.test.ts 綠"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd '請在沙盒外跑 ring3，把輸出貼回' < "$F/vitest-fail.txt" 2>"$FX/err" || fail "取不到指令的失敗輸出要照寫：$(cat "$FX/err")"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "取不到指令的失敗輸出讓 a.test.ts 判紅"
+# 失敗輸出裡另一個通過的檔：自己沒有失敗，靠整次執行以失敗結束判紅
+printf ' ❯ a.test.ts (1 test | 1 failed) 4ms\n ✓ src/other.test.ts (2 tests) 1ms\n\n      Tests  1 failed | 2 passed (3)\n' > "$FX/answer-two.txt"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd '請在沙盒外跑 ring3，把輸出貼回' < "$FX/answer-two.txt" 2>"$FX/err" || fail "取不到指令的兩檔失敗輸出要照寫：$(cat "$FX/err")"
+assert_eq "$(verdict demo-card --repo "$R" src/other.test.ts | cut -f2,3)" "red	整次執行以失敗結束" "失敗輸出裡通過的檔也判紅"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "取不到指令的失敗輸出帶 run_failed"
+
+# ---------- pytest 用 :: 挑案例跑：失敗時列到的檔照寫成紅，通過時只記總數 ----------
+printf 'tests/test_a.py .                  [100%%]\n\n======= 1 passed in 0.01s =======\n' > "$FX/a-pass.txt"
+printf 'tests/test_a.py F                  [100%%]\n\n======= 1 failed in 0.01s =======\n' > "$FX/a-pick-fail.txt"
+hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/a-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" green "前提：tests/test_a.py 綠"
+hook "$R" PostToolUseFailure 'pytest tests/test_a.py::test_one' "$FX/a-pick-fail.txt" >/dev/null || fail "hook 報錯：挑案例失敗"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "hook 挑案例跑失敗讓整檔判紅"
+hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/a-pass.txt" >/dev/null || fail "hook 報錯"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd '跑 `pytest tests/test_a.py::test_one` 把輸出貼回' < "$FX/a-pick-fail.txt" 2>"$FX/err" || fail "answer 挑案例失敗要照寫：$(cat "$FX/err")"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "answer 挑案例跑失敗讓整檔判紅"
+
+# ---------- vitest 檔行的符號是 ❯ 或 ×：那個檔失敗了，括號裡沒寫失敗數也寫成紅 ----------
+printf ' ❯  TS  a.test-d.ts (2 tests) 4ms\n\n Type Errors  1 failed\n      Tests  2 passed (2)\n' > "$FX/vitest-ts-fail.txt"
+printf ' ✓  TS  a.test-d.ts (2 tests) 4ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-ts-pass.txt"
+while IFS='|' read -r cmd; do
+  hook "$R" PostToolUse 'pnpm vitest run a.test-d.ts' "$FX/vitest-ts-pass.txt" >/dev/null || fail "hook 報錯"
+  opsx test-record add --source answer --card demo-card --repo "$R" --cmd "$cmd" < "$FX/vitest-ts-fail.txt" 2>"$FX/err" || fail "失敗符號的檔 answer 要寫紅：$cmd → $(cat "$FX/err")"
+  assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2)" red "失敗符號的檔 answer 判紅：$cmd"
+done <<'EOF'
+pnpm vitest run a.test-d.ts
+請在沙盒外跑型別檢查，把輸出貼回
+EOF
+hook "$R" PostToolUseFailure 'pnpm vitest run a.test-d.ts' "$FX/vitest-ts-fail.txt" >/dev/null || fail "hook 報錯：失敗符號"
+# 括號裡沒寫失敗數時，那個檔的案例全部算失敗（design D13）
+assert_eq "$(tail -n 1 "$J" | counts '.files["a.test-d.ts"]')" "0 0 2" "失敗符號的檔案例全部算失敗"
+assert_eq "$(verdict demo-card --repo "$R" a.test-d.ts | cut -f2,3)" "red	failed 2" "失敗符號的檔判紅"
+# 載入失敗的檔印 (0 test)：passed 不能是負數
+printf ' ✓ a.test.ts (1 test) 1ms\n ❯ src/other.test.ts (0 test)\n\n      Tests  1 passed (1)\n' > "$FX/vitest-zero.txt"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-zero.txt" 2>"$FX/err" || fail "(0 test) 的失敗要照寫：$(cat "$FX/err")"
+assert_eq "$(tail -n 1 "$J" | counts '.files["src/other.test.ts"]')" "0 0 1" "(0 test) 的檔 passed 0、failed 1"
+assert_eq "$(verdict demo-card --repo "$R" src/other.test.ts | cut -f2)" red "(0 test) 的檔判紅"
 
 # ---------- 失敗的執行對不上也要寫紅：不能讓同內容較舊的綠紀錄繼續算數 ----------
 hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
@@ -355,6 +629,8 @@ rc=0; bash "$FX/runner/tests/run.sh" > "$FX/runsh-skip.txt" 2>&1 || rc=$?
 grep -qE '^SKIP skipped \([0-9]+s\)$' "$FX/runsh-skip.txt" || missed="$missed"$'\n'"  run.sh 要印 SKIP skipped：$(cat "$FX/runsh-skip.txt")"
 grep -q '^    no database$' "$FX/runsh-skip.txt" || missed="$missed"$'\n'"  跳過的原因要印出來"
 [ "$(tail -n 1 "$FX/runsh-skip.txt")" = "pass=1 fail=0 skip=1" ] || missed="$missed"$'\n'"  總結行要有 skip 數：$(tail -n 1 "$FX/runsh-skip.txt")"
+# 紀錄寫在 $R 上，run.sh 的檔名要在 $R/tests 底下找得到
+cp "$FX/runner/tests/skipped.test.sh" "$FX/runner/tests/fine.test.sh" "$R/tests/"
 add_r 'bash tests/run.sh' "$FX/runsh-skip.txt"
 expect "run.sh 跳過" tests/skipped.test.sh "red skipped 1"
 expect "run.sh 通過" tests/fine.test.sh "green passed 1"
