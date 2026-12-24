@@ -288,6 +288,38 @@ st_no_mr_why() { # <top> <slug>
   return 1
 }
 st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
+# mr: none 卡 review 確認的內容雜湊（印不帶 content: 的雜湊）。openspec/ 不在 git 裡、HEAD 不會動，只能看檔的內容。
+# 檔是 tasks.md 出現的每個 openspec/… 路徑（相對 <top>），去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。
+# 反引號包起來的路徑整條算（檔名含中文時要這樣寫）；沒包的路徑到空白、引號、反引號、, | [ ] ( )、全形標點或中文字為止
+# （「spec.md的需求」算 spec.md，逗號串起的兩條路徑分開算），
+# 再去掉結尾的 #錨點、:行號（review 寫 R task 的 path:line）、粗體的 **（單個 * 是佔位）、> 與句尾標點；之後還含 < * { 的是佔位寫法，不算。
+# 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 會改的本卡 report.md、status.json、decisions.tsv、gates.md。
+# openspec/workplan.yaml 照算：只調依賴順序的卡改的就是它，不算進去這種卡確認後再改也不會重審。
+# 不存在的檔那一行是「路徑<TAB>missing」：刪檔或搬檔照樣讓雜湊變，review 確認過刪掉後的狀態就對得上。
+# 回 0 印雜湊；有一個檔在卻讀不了、或抽路徑的 perl 失敗回 1，stderr 寫原因（Stop hook 當作沒涵蓋）；沒點名任何檔回 3 不印（沒有內容可確認）。
+# opsx content-hash 與 Stop hook 都呼叫這一份，review 寫的跟 hook 算的才會一樣。
+st_content_hash() { # <top> <card dir>
+  local p h paths lines="" card="${2#"$1"/}"
+  [ -f "$2/tasks.md" ] || return 1
+  # perl 跑不起來時是算不出，不是沒點名檔：回 1 讓 Stop hook 要求重跑 review（D34）
+  paths="$(perl -CSD -Mutf8 -ne 'while (m{`(openspec/[^`\s]+)`|(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』\p{Han}]+)}g) { (my $p = $1 // $2) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md")" \
+    || { printf '從 tasks.md 抽不出路徑（perl 失敗）\n' >&2; return 1; }
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in
+      "$card"/report.md|"$card"/status.json|"$card"/decisions.tsv|"$card"/gates.md) continue ;;
+    esac
+    [ -d "$1/$p" ] && continue
+    if [ ! -e "$1/$p" ]; then
+      h=missing
+    else
+      h="$(git hash-object --no-filters "$1/$p" 2>/dev/null)" || { printf '讀不了 %s\n' "$p" >&2; return 1; }
+    fi
+    lines+="$p"$'\t'"$h"$'\n'
+  done < <(printf '%s\n' "$paths" | awk '!seen[$0]++')
+  [ -n "$lines" ] || return 3
+  printf '%s' "$lines" | git hash-object --stdin
+}
 # 這一站能不能送 /opsx-workflow:<stage> 給 agent：一般各站可以；archive 只有沒 MR、還沒歸檔的卡可以，workplan 已 merged 的卡沒東西要送
 st_sendable_stage() { # <top> <slug> <stage>
   case "$3" in

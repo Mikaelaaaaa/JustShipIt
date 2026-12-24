@@ -92,13 +92,24 @@ def check(top: str, slug: str) -> tuple:
     if not os.path.isdir(card):
         raise Unreadable("沒有這張卡：%s" % card)
     dropped, unmatched = [], []
-    for delta in sorted(glob.glob(os.path.join(glob.escape(card), "specs", "*", "spec.md"))):
-        text = read(delta)
+    # 有子 change 的卡，規格寫在 subs/<子>/specs/
+    deltas = glob.glob(os.path.join(glob.escape(card), "specs", "*", "spec.md"))
+    deltas += glob.glob(os.path.join(glob.escape(card), "subs", "*", "specs", "*", "spec.md"))
+    texts = {delta: read(delta) for delta in sorted(deltas)}
+    # 另一個子 change ADDED 的 requirement 歸檔後才進主規格，MODIFIED 要跟它比
+    added = {}
+    for delta, text in texts.items():
+        added.setdefault(os.path.basename(os.path.dirname(delta)), {}).update(requirements(text, "ADDED"))
+    for delta, text in texts.items():
         modified = requirements(text, "MODIFIED")
         if not modified:
             continue
         cap = os.path.basename(os.path.dirname(delta))
-        main = requirements(read(os.path.join(top, "openspec", "specs", cap, "spec.md")))
+        main_path = os.path.join(top, "openspec", "specs", cap, "spec.md")
+        if os.path.exists(main_path) or not added.get(cap):
+            main = {**added.get(cap, {}), **requirements(read(main_path))}
+        else:
+            main = added[cap]
         old_name = renames(text)
         for name, scenarios in modified.items():
             was = old_name.get(name, name)
@@ -106,7 +117,8 @@ def check(top: str, slug: str) -> tuple:
                 unmatched.append('"%s" 在主規格 %s 找不到，沒比 scenario' % (name, cap))
                 continue
             dropped += ['"%s" 少了 scenario "%s"' % (name, s) for s in main[was] if s not in scenarios]
-    return dropped, unmatched
+    # 主殼 specs/ 是子殼規格的聯集（propose 複製過去），同一行只留第一次
+    return list(dict.fromkeys(dropped)), list(dict.fromkeys(unmatched))
 
 
 def missing(top: str, slug: str) -> list:
@@ -123,6 +135,9 @@ def main() -> None:
         lines = missing(sys.argv[1], sys.argv[2])
     except Unreadable as e:
         print("scenario-check: %s" % e, file=sys.stderr)
+        sys.exit(2)
+    except Exception as e:   # 比對沒跑完：退出 1 會被當成「少了 scenario」只印不擋，要回 2 算缺項
+        print("scenario-check: 比對失敗：%s: %s" % (type(e).__name__, e), file=sys.stderr)
         sys.exit(2)
     for line in lines:
         print(line)

@@ -59,4 +59,186 @@ workplan pending "mr: none"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "HEAD 有 report 之後的自己的 commit 要求重審：$out" ;; esac
 
+# 驗收 openspec/changes/spec-card-archive-mechanisms/subs/confirm-content-hash/specs/stop-gate/spec.md「mr: none 卡的 review 確認看點名檔的內容」
+R="$(mk_repo Specco git@gitlab.example.com:acmecorp/Specco.git)"
+git -C "$R" update-ref refs/remotes/origin/main HEAD
+git -C "$R" branch feat/code-card/mikaela
+C="$R/openspec/changes/spec-only"; mk_change "$R" spec-only
+printf 'features:\n  - name: f\n    prs:\n      - name: spec-only\n        branch: feat/spec-only/mikaela\n        status: pending\n        mr: none\n        changes:\n          - name: spec-only\n            status: pending\n      - name: code-card\n        branch: feat/code-card/mikaela\n        status: pending\n        changes:\n          - name: code-card\n            status: pending\n' > "$R/openspec/workplan.yaml"
+printf 'schema: opsx\ncreated: 2026-12-23\nkind: chore\n' > "$C/.openspec.yaml"
+# 同一個檔點名兩次只算一次；路徑後面接的標點不算進路徑
+printf '## 1. x\n\n- [x] 1.1 改 `openspec/specs/foo/spec.md`\n  - 驗收：openspec/specs/foo/spec.md.\n  - 測試：無 · 文件\n' > "$C/tasks.md"
+printf '{"phase":"review","step":2,"total":2,"label":"x","tests":"green","at":"2026-12-23T14:00:00+08:00"}' > "$C/status.json"
+mkdir -p "$R/openspec/specs/foo"
+printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+# 照 design 的算法獨立算：每個點名檔一行「路徑<TAB>git hash-object」，整串再 hash-object
+spec_hash() { printf 'openspec/specs/foo/spec.md\t%s\n' "$(git hash-object --no-filters "$R/openspec/specs/foo/spec.md")" | git hash-object --stdin; }
+confirm_report() { printf '# report\n\n確認: %s\n\n### 待修（範圍內）\n\n### 範圍外\n' "$1" > "$C/report.md"; }
+
+# opsx content-hash 跟 hook 用同一份實作，印出的要等於上面獨立算的
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "opsx content-hash 印 content:<雜湊>"
+
+# 點名的是目錄（例如說明文字裡的 openspec/changes/）不是檔：不算進雜湊，也不算讀不到
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf '  - 備註：archive 會搬到 openspec/changes/ 底下\n' >> "$C/tasks.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "點名的目錄不算進雜湊"
+mv "$C/tasks.md.bak" "$C/tasks.md"
+
+# 正例：確認後規格沒改就放行
+confirm_report "content:$(spec_hash)"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "規格沒改不該要求重審：$out" ;; esac
+case "$(reason "$out")" in */opsx-workflow:archive*) ;; *) fail "規格沒改照舊推去 archive：$out" ;; esac
+
+# 正例：確認後規格又改就要求重跑 review（沒有 commit，不能靠 commit 時間判）
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後規格改了要求重審：$out" ;; esac
+
+# R4.1（D21）：點名的檔被刪掉時，雜湊照樣算得出（那一行是「路徑<TAB>missing」），跟刪前不同，要求重跑 review 一次；
+# review 用新雜湊寫確認行後放行
+confirm_report "content:$(spec_hash)"
+rm -f "$R/openspec/specs/foo/spec.md"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔被刪要求重審：$out" ;; esac
+gone_hash="$(printf 'openspec/specs/foo/spec.md\tmissing\n' | git hash-object --stdin)"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$gone_hash" "被刪的檔以 路徑<TAB>missing 算進雜湊"
+confirm_report "content:$gone_hash"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認過刪掉後的狀態不該再要求重審：$out" ;; esac
+printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+# 反例：檔在但讀不了時算不出，退出 1、stderr 有路徑，Stop hook 要求重審
+chmod 000 "$R/openspec/specs/foo/spec.md"
+rc=0; bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "檔在但讀不了退出 1"
+assert_grep 'openspec/specs/foo/spec.md' "$FX/ch.err"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "點名的檔讀不了要求重審：$out" ;; esac
+chmod 644 "$R/openspec/specs/foo/spec.md"
+
+# 反例（R15.1，D34）：抽路徑的 perl 跑不起來時算不出，不當成沒點名檔：退出 1、寫明抽取失敗，Stop hook 要求重審
+mkdir -p "$FX/noperl"
+REAL_PERL="$(command -v perl)"
+printf '#!/usr/bin/env bash\ncase " $* " in *" -CSD "*) echo "perl: 壞掉了" >&2; exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_PERL" > "$FX/noperl/perl"
+chmod +x "$FX/noperl/perl"
+confirm_report "content:$(spec_hash)"
+rc=0; PATH="$FX/noperl:$PATH" bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "perl 跑不起來時退出 1"
+assert_grep '抽不出' "$FX/ch.err"
+! grep -q '沒點名' "$FX/ch.err" || fail "perl 跑不起來不能說成沒點名：$(cat "$FX/ch.err")"
+rm -rf "$STOP_STATE"
+out="$(PATH="$FX/noperl:$PATH" sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "perl 跑不起來要求重審：$out" ;; esac
+
+# 反例（R1.6）：mr: none 卡點名了 openspec 檔，report.md 卻沒有 content 確認行，或寫成 sha：規格改了也看不出來，要求重跑 review
+confirm_report "$(git -C "$R" rev-parse HEAD)"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "mr: none 卡確認行是 sha 要求重審：$out" ;; esac
+printf '# report\n\n### 待修（範圍內）\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "mr: none 卡沒有確認行要求重審：$out" ;; esac
+# 待修還有項目時先回 apply 修，不要求重審（review 這時本來就不寫確認行）
+printf '# report\n\n### 待修（範圍內）\n- openspec/specs/foo/spec.md:1 x · task R1.1\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in */opsx-workflow:apply*) ;; *) fail "待修有項目時要回 apply：$out" ;; esac
+
+# 正例（R1.7）：tasks.md 點名本卡的 report.md、status.json、decisions.tsv、gates.md 時，這些檔不算進雜湊
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf '  - 備註：結果記進 openspec/changes/spec-only/report.md、openspec/changes/spec-only/status.json、openspec/changes/spec-only/decisions.tsv、openspec/changes/spec-only/gates.md\n' >> "$C/tasks.md"
+: > "$C/decisions.tsv"; : > "$C/gates.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "review 會寫的檔不算進雜湊"
+confirm_report "content:$(spec_hash)"; printf 'x\n' >> "$C/decisions.tsv"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "寫進確認行與 decisions.tsv 後不該要求重審：$out" ;; esac
+mv "$C/tasks.md.bak" "$C/tasks.md"; rm -f "$C/decisions.tsv" "$C/gates.md"
+
+# R6.1（D24）：tasks.md 點名 openspec/workplan.yaml 時它算進雜湊，確認後改了依賴順序就要重審
+cp "$C/tasks.md" "$C/tasks.md.bak"; cp "$R/openspec/workplan.yaml" "$FX/workplan.bak"
+printf '  - 備註：調 openspec/workplan.yaml 的依賴順序\n' >> "$C/tasks.md"
+wp_hash="$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)"
+[ "$wp_hash" != "content:$(spec_hash)" ] || fail "workplan.yaml 要算進雜湊：$wp_hash"
+confirm_report "$wp_hash"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認後 workplan.yaml 沒改不該重審：$out" ;; esac
+printf '# 調了順序\n' >> "$R/openspec/workplan.yaml"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後改了 workplan.yaml 要重審：$out" ;; esac
+cp "$FX/workplan.bak" "$R/openspec/workplan.yaml"; mv "$C/tasks.md.bak" "$C/tasks.md"
+
+# R10.1（D27）：是不是無 MR 卡只看 workplan 的 mr: none；本地沒有主線時照樣比對內容確認行
+confirm_report "content:$(spec_hash)"; git -C "$R" update-ref -d refs/remotes/origin/main; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) fail "沒有主線、規格沒改不該要求重審：$out" ;; esac
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "沒有主線時確認後規格改了要求重審：$out" ;; esac
+git -C "$R" update-ref refs/remotes/origin/main HEAD; printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
+# R11.1（D28）：確認行是 content: 時，report 之後又有 commit 不看 sha 那一關，只看內容雜湊
+confirm_report "content:$(spec_hash)"; touch -t 202601010000 "$C/report.md"
+git -C "$R" commit -q --allow-empty -m merged-main-after-confirm; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"在 report.md 之後又有新 commit"*) fail "content 確認後又有 commit、規格沒改不該被 sha 那一關擋：$out" ;; esac
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "content 確認後又有 commit、規格改了要求重審：$out" ;; esac
+git -C "$R" update-ref refs/remotes/origin/main HEAD; printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
+# R11.2（D27）：workplan 是 mr: none 時，report.md 留著舊的 ## MR 段落也照樣比對內容確認行
+printf '# report\n\n確認: content:%s\n\n### 待修（範圍內）\n\n### 範圍外\n\n## MR\nhttps://gitlab.example.com/acmecorp/Specco/-/merge_requests/3 · 已關閉\n' "$(spec_hash)" > "$C/report.md"
+printf 'one more line\n' >> "$R/openspec/specs/foo/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) ;; *) fail "mr: none 卡留著舊 ## MR 段落時規格改了要求重審：$out" ;; esac
+printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+
+# R12.1（D29）：卡改成要開 MR（workplan 拿掉 mr: none）後，content: 確認行不再跳過 sha 那一關，report 之後的新 commit 要求重審
+cp "$R/openspec/workplan.yaml" "$FX/wp-r12.bak"; sed -i.tmp '/mr: none/d' "$R/openspec/workplan.yaml"
+confirm_report "content:$(spec_hash)"; touch -t 202601010000 "$C/report.md"
+git -C "$R" commit -q --allow-empty -m code-after-switch-to-mr; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"在 report.md 之後又有新 commit"*) ;; *) fail "改開 MR 的卡 content 確認後又有 commit 要求重審：$out" ;; esac
+cp "$FX/wp-r12.bak" "$R/openspec/workplan.yaml"; git -C "$R" update-ref refs/remotes/origin/main HEAD
+
+# R1.8：中文檔名整條算進雜湊；`k-r<N>` 這種佔位寫法不算；讀不了時 stderr 寫出是哪個路徑
+mkdir -p "$R/openspec/specs/看板"; printf '# board\n' > "$R/openspec/specs/看板/spec.md"
+cp "$C/tasks.md" "$C/tasks.md.bak"
+# R9.1（D26）：中文檔名用反引號包起來才整條算；沒包的路徑遇到中文字就結束，「spec.md的需求」算 spec.md
+printf '  - 備註：也改 `openspec/specs/看板/spec.md`，並改 openspec/specs/foo/spec.md的需求。之後的卡叫 openspec/changes/k-r<N>，或 openspec/changes/k-r*\n' >> "$C/tasks.md"
+two_hash() { printf 'openspec/specs/foo/spec.md\t%s\nopenspec/specs/看板/spec.md\t%s\n' "$(git hash-object --no-filters "$R/openspec/specs/foo/spec.md")" "$(git hash-object --no-filters "$R/openspec/specs/看板/spec.md")" | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(two_hash)" "中文檔名算進雜湊、佔位不算"
+chmod 000 "$R/openspec/specs/看板/spec.md"
+rc=0; bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "中文檔名讀不了退出 1"
+assert_grep 'openspec/specs/看板/spec.md' "$FX/ch.err"
+chmod 644 "$R/openspec/specs/看板/spec.md"
+mv "$C/tasks.md.bak" "$C/tasks.md"
+
+# R3.1：review 寫的 R task（path:行號）、粗體、連結、錨點、逗號串接、後接全形標點，都對回同一個檔
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf -- '- [x] R1.1 openspec/specs/foo/spec.md:12 改掉；也見 openspec/specs/foo/spec.md:3-9、**openspec/specs/foo/spec.md**、[規格](openspec/specs/foo/spec.md)\n' >> "$C/tasks.md"
+printf -- '  - 備註：openspec/specs/foo/spec.md#L3、openspec/specs/foo/spec.md,openspec/specs/foo/spec.md、openspec/specs/foo/spec.md|x、<openspec/specs/foo/spec.md>、openspec/specs/foo/spec.md！【openspec/specs/foo/spec.md】\n' >> "$C/tasks.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "各種寫法都對回同一個檔"
+mv "$C/tasks.md.bak" "$C/tasks.md"
+
+# R3.2：確認行後面接空白或範本的同行註解，照樣算對上
+printf '# report\n\n確認: content:%s   <!-- 範本的註解 -->\n\n### 待修（範圍內）\n\n### 範圍外\n' "$(spec_hash)" > "$C/report.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認行帶註解不該要求重審：$out" ;; esac
+
+# 反例：有 commit 的卡照舊看 sha；tasks.md 點名的 openspec 檔不存在也不影響（沒去讀）
+git -C "$R" checkout -q feat/code-card/mikaela
+C="$R/openspec/changes/code-card"; mkdir -p "$C"
+printf 'schema: opsx\ncreated: 2026-12-23\nkind: chore\n' > "$C/.openspec.yaml"
+printf '## 1. x\n\n- [x] 1.1 改 openspec/specs/missing/spec.md\n  - 驗收：R\n  - 測試：無 · 文件\n' > "$C/tasks.md"
+printf '{"phase":"review","step":2,"total":2,"label":"x","tests":"green","at":"2026-12-23T14:00:00+08:00"}' > "$C/status.json"
+git -C "$R" commit -q --allow-empty -m code
+confirm_report "$(git -C "$R" rev-parse HEAD)"
+touch -t 202601010000 "$C/report.md"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "有 commit 的卡確認行是 HEAD 不該要求重審：$out" ;; esac
+
 echo "stop-gate-no-mr ok"

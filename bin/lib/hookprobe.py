@@ -1,0 +1,134 @@
+"""問 hooks/ 底下的 PreToolUse hook 對一條指令的判決，不執行那條指令。specs/hook-probe。
+
+用法：
+    $OPSX_PY -I hookprobe.py probe <plugin 根> <hook 名> <cwd> <指令>
+        印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，
+        輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」；hook 退出 2 印「deny：<stderr>」，
+        其他非零碼印「allow：hook 退出 <n>，指令照樣會執行：<stderr>」；以上都退出 0。
+        stderr 印實際跑的 hook 路徑。hook 不存在、不在 hooks/ 底下、不是 hooks.json 的 PreToolUse Bash hook、
+        跑不起來，或退出 0 但輸出不是 JSON 時 stderr 印原因，退出 2。
+    $OPSX_PY -I hookprobe.py input <cwd> <tool_name> <tool_input JSON>
+        印 hook 讀的 PreToolUse 輸入。
+    $OPSX_PY -I hookprobe.py decision|reason
+        stdin 是 hook 的輸出，印判決或原因；空輸出是 allow。
+
+tests/grant-gate-fixture.sh 也叫 input、decision 與 reason：測試餵給 hook 的跟 probe 餵的是同一份。
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+
+class Broken(Exception):
+    """hook 找不到、不能跑，或輸出讀不懂：沒有判決可印。"""
+
+
+def hook_input(cwd: str, tool_name: str, tool_input: dict) -> str:
+    return json.dumps(dict(cwd=cwd, tool_name=tool_name, tool_input=tool_input, prompt="", hook_event_name="PreToolUse"))
+
+
+def verdict(out: str) -> tuple:
+    """(判決, 原因)。hook 什麼都沒印、或 JSON 沒有判決欄位就是放行，跟 Claude Code 一樣。"""
+    decision, reason = stated(out)
+    return decision or "allow", reason
+
+
+def stated(out: str) -> tuple:
+    """(hook 明說的判決或 None, 原因)。None 是沒輸出或 JSON 裡沒有判決欄位。"""
+    if not out.strip():
+        return None, ""
+    try:
+        data = json.loads(out)
+    except ValueError as e:
+        raise Broken("輸出不是 JSON：%s" % out.strip()[:200]) from e
+    if not isinstance(data, dict):
+        raise Broken("輸出不是 JSON 物件：%s" % out.strip()[:200])
+    specific = data.get("hookSpecificOutput") or {}
+    decision = specific.get("permissionDecision") or data.get("decision") or None
+    reason = specific.get("permissionDecisionReason") or data.get("reason") or ""
+    return decision, reason
+
+
+def bash_pretooluse(hooks: str) -> set:
+    """hooks.json 裡掛在 PreToolUse、matcher 含 Bash 的 hook 檔名。別的檔（_lib.sh、Stop hook）沒有 Bash 判決可問。"""
+    try:
+        with open(os.path.join(hooks, "hooks.json"), encoding="utf-8") as f:
+            entries = json.load(f).get("hooks", {}).get("PreToolUse", [])
+    except (OSError, ValueError, AttributeError) as e:
+        raise Broken("讀不了 %s/hooks.json：%s" % (hooks, e)) from e
+    names = set()
+    for entry in entries:
+        if "Bash" not in str(entry.get("matcher", "")).split("|"):
+            continue
+        for h in entry.get("hooks", []):
+            names.add(os.path.basename(str(h.get("command", "")).strip('"')))
+    return names
+
+
+def resolve(root: str, name: str) -> str:
+    """hook 名只收 hooks/ 正下方、hooks.json 掛在 PreToolUse Bash 的檔：probe 不能拿來跑任意腳本。"""
+    hooks = os.path.realpath(os.path.join(root, "hooks"))
+    path = os.path.realpath(os.path.join(hooks, name))
+    if os.path.dirname(path) != hooks:
+        raise Broken("%s 不在 %s/ 底下" % (name, hooks))
+    if not os.path.isfile(path):
+        raise Broken("沒有這支 hook：%s" % path)
+    if os.path.basename(path) not in bash_pretooluse(hooks):
+        raise Broken("%s 不是 hooks.json 裡 PreToolUse Bash 的 hook" % name)
+    return path
+
+
+def probe(root: str, name: str, cwd: str, command: str) -> tuple:
+    path = resolve(root, name)
+    cwd = os.path.abspath(cwd)
+    print("probe-hook: 跑 %s" % path, file=sys.stderr)
+    env = dict(os.environ)
+    env["CLAUDE_PLUGIN_ROOT"] = root   # 判的是這次 opsx 的版本，不是環境裡已安裝那份的 _lib.sh（D20）
+    env["OPSX_PROBE"] = "1"   # has_grant 只查不用，「這次」授權留給真的那一次
+    try:
+        run = subprocess.run(["bash", path], input=hook_input(cwd, "Bash", {"command": command}),
+                             capture_output=True, text=True, cwd=cwd, env=env, check=False)
+    except OSError as e:
+        raise Broken("%s 跑不起來：%s" % (name, e)) from e
+    err = run.stderr.strip()[:500]
+    # Claude Code 只在 hook 退出 2 時擋下（stderr 是原因）；其他非零碼只是 hook 出錯，指令照樣執行（D31）
+    if run.returncode == 2:
+        return "deny", err
+    if run.returncode != 0:
+        return "allow", "hook 退出 %d，指令照樣會執行%s" % (run.returncode, "：" + err if err else "")
+    if not run.stdout.strip():
+        # 守衛放行時本來就不印東西，但沒做判斷就 exit 0 也長這樣：寫明，讓 reviewer 自己判斷（D5）
+        return "allow", "hook 沒有輸出"
+    try:
+        decision, reason = stated(run.stdout)
+    except Broken as e:
+        raise Broken("%s %s" % (name, e)) from e
+    if decision is None:
+        return "allow", "hook 沒有判決欄位"   # Claude Code 也當放行，但跟明說 allow 分開寫（D19）
+    return decision, reason
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    try:
+        if args[:1] == ["probe"] and len(args) == 5:
+            decision, reason = probe(*args[1:])
+            print(decision + ("：" + reason if reason else ""))
+        elif args[:1] == ["input"] and len(args) == 4:
+            print(hook_input(args[1], args[2], json.loads(args[3])))
+        elif args in (["decision"], ["reason"]):
+            decision, reason = verdict(sys.stdin.read())
+            print(decision if args[0] == "decision" else reason)
+        else:
+            print("用法：hookprobe.py probe <根> <hook> <cwd> <指令> | input <cwd> <tool> <JSON> | decision | reason", file=sys.stderr)
+            sys.exit(2)
+    except Broken as e:
+        print("probe-hook: %s" % e, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

@@ -5,9 +5,11 @@ H="$OPSX_ROOT/hooks"
 export CLAUDE_PLUGIN_ROOT="$OPSX_ROOT"
 
 run_hook() { printf '%s' "$2" | bash "$H/$1" 2>"$FX/hook.err"; true; }
-j() { python3 -I -c 'import json,sys;print(json.dumps(dict(cwd=sys.argv[1],tool_name=sys.argv[2],tool_input=json.loads(sys.argv[3]),prompt="",hook_event_name="PreToolUse")))' "$1" "$2" "$3"; }
-decision() { [ -z "$1" ] && { echo allow; return; }; printf '%s' "$1" | jq -r '.hookSpecificOutput.permissionDecision // .decision // "allow"'; }
-reason() { printf '%s' "$1" | jq -r '.hookSpecificOutput.permissionDecisionReason // .reason // ""'; }
+# 組 hook 輸入與讀判決用 opsx probe-hook 同一份程式：測試釘住的就是 probe 餵給 hook 的
+PROBE_PY="$(cat "$OPSX_STATE_DIR/python")"
+j() { "$PROBE_PY" -I "$OPSX_ROOT/bin/lib/hookprobe.py" input "$1" "$2" "$3"; }
+decision() { printf '%s' "$1" | "$PROBE_PY" -I "$OPSX_ROOT/bin/lib/hookprobe.py" decision; }
+reason() { printf '%s' "$1" | "$PROBE_PY" -I "$OPSX_ROOT/bin/lib/hookprobe.py" reason; }
 cmdj() { printf '{"command":%s}' "$(printf '%s' "$1" | jq -Rs .)"; }
 
 R="$(mk_repo Acmecorp-AI git@gitlab.example.com:acmecorp/Acmecorp-AI.git)"

@@ -43,6 +43,7 @@ opsx <command> [args]
   new --name <卡名> [--repo <path>] -- <一句話>   ＋新增收件卡（source: me），卡名就是 slug；不給 repo 就進 <state>/unfiled/ 待分類，印 slug；提到同一個檔案的未開發卡列在新卡的 ## 候選，不自動併
   new --name <卡名> [--standalone <理由>] [--type … --evidence … --kind-of-work … --impact …] -- <一句話>   agent 開卡：寫回自己的卡（派工指示；有 tasks.md 再加一個 task），印自己的 slug；--standalone 才另開一張
   candidates <slug> [--repo]           唯讀：explore.md 的 ## 會改的檔案 跟別張沒做完的卡共用的檔案，一張卡一行，附兩邊要改的函式；開發中的標「改成依賴它」
+  content-hash <slug> [--repo]         唯讀：mr: none 卡 review 確認行的 content:<雜湊>（tasks.md 點名的 openspec 檔，不存在的檔記成 missing）；檔在卻讀不了退出 1
   spec-paths <slug> [--repo]           唯讀：inbox.md 的 spec: 展開成要讀的規格檔，一行一個絕對路徑，每份文件取最新的版本；讀不到退出 1、stderr 印路徑
   file <slug> --repo <path>            待分類搬進 repo：unfiled/<slug>.md 原樣變成殼的 inbox.md
   drop <slug> [--repo <path>] -- <理由>  捨棄：歸檔並標 outcome: declined；不給 repo 就把待分類移到 unfiled/dropped/
@@ -60,6 +61,7 @@ opsx <command> [args]
   priority <slug> [--set P0|P1|P2 --reason <理由>] [--repo]   印卡的等級與理由（依事實算）；--set 由使用者覆寫，記 decisions.tsv
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 自動採用 已指派 已停止 已合併 同步 驗證）
   log --sync <source> <新卡數> <文字>   在 <state>/sync.log 記一次同步
+  probe-hook <hook 名> [--cwd <dir>] -- '<指令>'   唯讀：把整條指令（單引號包成一個參數）當一次 Bash 的 PreToolUse 交給 hooks/<hook 名>，印 allow 或 deny：<原因>，不執行指令；hook 不在、不是 hooks.json 的 PreToolUse Bash hook 或壞掉退出 2
   scenario-check <slug> [--repo <path>]   唯讀：delta spec 的 MODIFIED 比主規格同名 requirement 少掉的 scenario（照 RENAMED 對回），一行一個；有少退出 1，讀不了退出 2
   transcript-extract <slug> [--repo <path>]   卡的 pane 最新的 claude transcript 抽成對話文字，寫進 <state>/transcripts/<repo>-<slug>.jsonl 並印路徑；找不到退出 2
   timeline [--root ~/code] [--state …] [--since <iso>]   跨卡時間軸：所有卡的 decisions.tsv，印一份 JSON（不寫檔）

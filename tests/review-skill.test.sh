@@ -195,6 +195,12 @@ for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 
   'While an item is still open, write no such line.'; do
   assert_fixed "$k" "$FX/confirm"
 done
+# R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
+assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"
+assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
+# R9.1（D26）：說明的路徑規則要跟 st_content_hash 一樣，中文字結束路徑、反引號裡整條算
+assert_fixed 'A path inside backticks counts whole' "$SK"
+assert_not_fixed 'so a file name in Chinese counts whole' "$SK"
 assert_fixed '### 確認時看到的其他 bug' "$STEP5"
 assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$STEP5"
 # review 不產邏輯表，brief 也不帶；舊的多輪寫法不能回來
@@ -265,6 +271,16 @@ assert_fixed "A reviewer's \`UNCHECKED:\` lines go into no bucket: copy them und
 assert_fixed '### 沒查完' "$STEP5"
 assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
 [ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
+
+# --- 重現守衛繞過：整條指令單引號包成一個參數；session 守衛擋下 probe 不是判決，發現維持沒證實（spec-card-archive-mechanisms D14、D15）---
+assert_fixed "-- '<the command>'" "$STEP3"
+assert_fixed "When this session's own guard blocks the \`opsx probe-hook\` call itself, the finding stays unverified, as for an exit 2" "$STEP3"
+assert_fixed 'Write in the evidence which hook blocked it.' "$STEP3"
+! grep -qF -- 'the block is the verdict' "$SK" || fail "session 守衛擋下 probe 不能再寫成判決"
+assert_fixed '`allow：hook 沒有輸出`' "$STEP3"
+# hook 非零退出照 Claude Code 規則：2 是 deny，其他非零指令照樣執行，是已證實的繞過（D31）
+assert_fixed '`allow：hook 退出 <n>，指令照樣會執行`' "$STEP3"
+assert_fixed 'Claude Code blocks a command only when the hook exits 2' "$STEP3"
 
 # --- No CI 的探查指令要過得了 grant hook：授權閘門只擋寫入 CI 檔，唯讀探查直接點名 CI 路徑（untested-tests-cannot-pass D7）---
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'

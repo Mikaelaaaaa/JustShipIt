@@ -679,4 +679,38 @@ printf '## 背景\n\nx\n\n## 決策\n\n- D5 用 A\n  - 理由：x\n- D6 用 B\n 
 rc=0; out="$(cd "$B" && opsx check nodec 2>&1)" || rc=$?
 assert_eq "$rc" 1 "沒有決定段時 D5 缺依據要非零: $out"
 assert_eq "$(printf '%s\n' "$out" | grep -E '^design\.md')" 'design.md D5: 缺依據' "沒有決定段時整份找 D，只報 D5: $out"
+
+# --- 會掉的 scenario：驗收 openspec/changes/spec-card-archive-mechanisms/subs/check-scenario-drop/specs/archive-scenario-drop-check/spec.md「opsx check 提早印出會掉的 scenario」 ---
+SC="$(mk_repo scen)"
+SD="$SC/openspec/changes/sc"; mkdir -p "$SD/specs/cap" "$SC/openspec/specs/cap"
+printf 'schema: opsx\nkind: dev\nspec_format: when-then\n' > "$SD/.openspec.yaml"
+printf '## Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n\n#### Scenario: b\n- **WHEN** b\n' > "$SC/openspec/specs/cap/spec.md"
+# 正例：MODIFIED 少了 b，只印不擋
+printf '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n' > "$SD/specs/cap/spec.md"
+rc=0; out="$(cd "$SC" && opsx check sc 2>&1)" || rc=$?
+assert_eq "$rc" 0 "少了 scenario 只印不算缺項: $out"
+assert_eq "$out" '"R" 少了 scenario "b"' "印出會掉的 scenario"
+# 反例：都保留時不多印
+printf '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n\n#### Scenario: b\n- **WHEN** b\n' > "$SD/specs/cap/spec.md"
+out="$(cd "$SC" && opsx check sc 2>&1)" || fail "沒少 scenario 要回 0: $out"
+case "$out" in *"少了 scenario"*) fail "沒少不該印: $out" ;; esac
+# 反例：delta spec 讀不了，印原因並算缺項
+printf '\377\n' > "$SD/specs/cap/spec.md"
+rc=0; out="$(cd "$SC" && opsx check sc 2>&1)" || rc=$?
+assert_eq "$rc" 1 "比對跑不成算缺項: $out"
+case "$out" in *"specs/cap/spec.md"*"讀不了"*) ;; *) fail "要印讀不了的原因: $out" ;; esac
+# 反例（R1.9）：比對丟出沒預期的例外、或以 0、1、2 以外的碼退出，一樣算缺項（design D4）
+printf '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: a\n- **WHEN** a\n' > "$SD/specs/cap/spec.md"
+FR="$FX/fake-root"; mkdir -p "$FR/bin/lib"
+for e in hooks schemas references skills; do ln -s "$OPSX_ROOT/$e" "$FR/$e"; done
+ln -s "$OPSX_ROOT/bin/opsx" "$FR/bin/opsx"
+for f in "$OPSX_ROOT"/bin/lib/*; do [ "$(basename "$f")" = scenariocheck.py ] || ln -s "$f" "$FR/bin/lib/"; done
+printf 'import sys\nsys.path.insert(0, %s)\nimport scenariocheck as s\ndef boom(*a):\n    raise RuntimeError("boom")\ns.missing = boom\ns.main()\n' "'$OPSX_ROOT/bin/lib'" > "$FR/bin/lib/scenariocheck.py"
+rc=0; out="$(cd "$SC" && OPSX_ROOT="$FR" bash "$FR/bin/opsx" check sc 2>&1)" || rc=$?
+assert_eq "$rc" 1 "比對丟出例外算缺項: $out"
+case "$out" in *boom*) ;; *) fail "要印例外: $out" ;; esac
+printf 'import sys\nsys.exit(5)\n' > "$FR/bin/lib/scenariocheck.py"
+rc=0; out="$(cd "$SC" && OPSX_ROOT="$FR" bash "$FR/bin/opsx" check sc 2>&1)" || rc=$?
+assert_eq "$rc" 1 "比對退出 5 算缺項: $out"
+case "$out" in *"scenario-check 退出 5"*) ;; *) fail "要印退出碼: $out" ;; esac
 echo ok

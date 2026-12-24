@@ -164,13 +164,26 @@ class ServerTest(unittest.TestCase):
         text = "第一行\nhttps://example.com/x\n第三行"
         status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": []}, token=self.token)
         self.assertEqual(status, 200, body)
-        d = self.paste_dir(r"new --source me --name x --attach (\S+)/paste\.md -- 第一行")
+        d = self.paste_dir(r"new --source me --name x --evidence 第一行 https://example\.com/x 第三行 --attach (\S+)/paste\.md -- 第一行")
         self.assertEqual((self.attached / "paste.md").read_text(encoding="utf-8"), text)
         self.assertFalse(d.exists())
         self.log.write_text("")
         status, _, body = self.req("/api/paste", {"name": "x", "text": "\n  標題  \n內文", "files": [{"name": "a.txt", "data": b64(b"a")}]}, token=self.token)
         self.assertEqual(status, 200, body)
-        self.paste_dir(r"new --source me --name x --attach (\S+)/paste\.md --attach \S+/a\.txt -- 標題")
+        self.paste_dir(r"new --source me --name x --evidence 標題 內文 --attach (\S+)/paste\.md --attach \S+/a\.txt -- 標題")
+
+    def test_paste_multiline_hands_every_line_to_guard_check(self):
+        # R6.2（D25）：守衛字眼在第三行也要讓 opsx new 看到，一句話只取第一行，所以全文當 --evidence
+        text = "commit 閘門判錯\n細節\n這條指令繞過了 grant-gate"
+        status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": []}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.paste_dir(r"new --source me --name x --evidence commit 閘門判錯 細節 這條指令繞過了 grant-gate --attach (\S+)/paste\.md -- commit 閘門判錯")
+        self.log.write_text("")
+        status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": [], "security": True}, token=self.token)
+        self.assertEqual(status, 200, body)
+        line = self.log.read_text().strip()
+        self.assertEqual(line.count("--evidence "), 1, line)
+        self.assertIn("--impact security --evidence commit 閘門判錯 細節 這條指令繞過了 grant-gate --attach", line)
 
     def test_paste_single_line_with_file_has_no_paste_md(self):
         self.req("/api/paste", {"name": "x", "text": "  一行  \n\n", "files": [{"name": "a.txt", "data": b64(b"a")}]}, token=self.token)
@@ -209,9 +222,11 @@ class ServerTest(unittest.TestCase):
         text = "x" * (2 * 1024 * 1024)
         status, _, body = self.req("/api/paste", {"name": "x", "text": text, "files": []}, token=self.token)
         self.assertEqual(status, 200, body)
-        m = re.fullmatch(r"new --source me --name x --attach \S+/paste\.md -- (x+)", self.log.read_text().strip())
+        m = re.fullmatch(r"new --source me --name x --evidence (x+) --attach \S+/paste\.md -- (x+)", self.log.read_text().strip())
         self.assertIsNotNone(m)
-        self.assertLessEqual(len(m.group(1)), 200)
+        self.assertLessEqual(len(m.group(2)), 200)
+        # 證據截在 4000 字：整段 2 MB 當參數會超過系統的參數長度上限
+        self.assertEqual(len(m.group(1)), 4000)
         self.assertEqual((self.attached / "paste.md").read_text(encoding="utf-8"), text)
 
     def test_paste_rejects_bad_names_and_data(self):
@@ -383,6 +398,52 @@ class ServerTest(unittest.TestCase):
         status, _, body = self.req("/api/paste", {"name": "long-log", "text": "第一行\n第二行", "files": []}, token=self.token)
         self.assertEqual(status, 200, body)
         self.assertIn("--name long-log ", self.log.read_text())
+
+    def test_new_and_paste_forward_not_security_reason(self):
+        # 一句話含「放行」這類守衛字眼時 opsx new 要理由；看板的選填欄位有填才傳 --not-security（spec-card-archive-mechanisms D7）
+        status, _, body = self.req("/api/new", {"name": "board-btn", "text": "看板的放行按鈕沒反應", "not_security": "按鈕壞掉不是守衛"}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.log.read_text().strip(), "new --source me --name board-btn --not-security 按鈕壞掉不是守衛 -- 看板的放行按鈕沒反應")
+        self.log.write_text("")
+        status, _, body = self.req("/api/paste", {"name": "board-btn", "text": "放行\n第二行", "files": [], "not_security": "按鈕壞掉不是守衛"}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertIn("--name board-btn --not-security 按鈕壞掉不是守衛 ", self.log.read_text())
+        self.log.write_text("")
+        for path, body_ in (("new", {"name": "x", "text": "x", "not_security": ""}), ("paste", {"name": "x", "text": "x", "files": [], "not_security": ""})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 200, body)
+            self.assertNotIn("--not-security", self.log.read_text(), "沒填就不帶")
+            self.log.write_text("")
+        for path, body_ in (("new", {"name": "x", "text": "x", "not_security": "a\nb"}), ("paste", {"name": "x", "text": "x", "files": [], "not_security": "a\nb"}),
+                            ("paste", {"name": "x", "text": "x", "files": [], "not_security": 3})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 400, (path, body_, body))
+        self.assertEqual(self.log.read_text(), "")
+
+    def test_new_and_paste_mark_security_incident(self):
+        # 勾「是安全問題」：帶三個事故旗標，證據是一句話，不帶 --not-security（spec-card-archive-mechanisms D17）
+        status, _, body = self.req("/api/new", {"name": "gate-bypass", "text": "grant-gate 放行了 git push", "security": True}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.log.read_text().strip(),
+                         "new --source me --name gate-bypass --kind-of-work incident --impact security --evidence grant-gate 放行了 git push -- grant-gate 放行了 git push")
+        self.log.write_text("")
+        status, _, body = self.req("/api/paste", {"name": "gate-bypass", "text": "grant-gate 放行了\n重現：git push", "files": [], "security": True}, token=self.token)
+        self.assertEqual(status, 200, body)
+        self.assertIn("--name gate-bypass --kind-of-work incident --impact security --evidence grant-gate 放行了 ", self.log.read_text())
+        self.log.write_text("")
+        for path, body_ in (("new", {"name": "x", "text": "x", "security": False}), ("paste", {"name": "x", "text": "x", "files": [], "security": False})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 200, body)
+            self.assertNotIn("--kind-of-work", self.log.read_text(), "沒勾就不帶")
+            self.log.write_text("")
+        # 兩個都給，或 security 不是布林：400，不叫 opsx
+        for path, body_ in (("new", {"name": "x", "text": "x", "security": True, "not_security": "不是"}),
+                            ("paste", {"name": "x", "text": "x", "files": [], "security": True, "not_security": "不是"}),
+                            ("new", {"name": "x", "text": "x", "security": "yes"}),
+                            ("paste", {"name": "x", "text": "x", "files": [], "security": 1})):
+            status, _, body = self.req("/api/" + path, body_, token=self.token)
+            self.assertEqual(status, 400, (path, body_, body))
+        self.assertEqual(self.log.read_text(), "")
 
     def test_new_and_paste_reject_missing_or_bad_card_name(self):
         for path, body_ in (("new", {"text": "x"}), ("new", {"name": "", "text": "x"}), ("new", {"name": "Bad Name", "text": "x"}),
