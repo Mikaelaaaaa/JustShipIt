@@ -316,6 +316,8 @@ if [ "$nc_in_msg" = 0 ] && [[ "$hd_line" == *$'\n'* && "${hd_line%%$'\n'*}" =~ $
   done <<< "${hd_line#*$'\n'}"
 fi
 if [ "$nc_in_msg" = 1 ]; then
+  # opsx probe-hook 只問判決、不執行 commit，記下來就成了沒發生過的繞過
+  [ -n "${OPSX_PROBE:-}" ] && { ctx PreToolUse "opsx：[no-change] 逃生口放行（試問，不記 bypass.log）"; exit 0; }
   mkdir -p "$OPSX_STATE_DIR"
   printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(repo_name)" "$(branch)" "$(printf '%s' "$cmd" | tr '\n' ' ' | cut -c1-200)" | opsx_append "$OPSX_STATE_DIR/bypass.log"
   ctx PreToolUse "opsx：[no-change] 逃生口放行，記在 $OPSX_STATE_DIR/bypass.log"; exit 0

@@ -181,6 +181,10 @@ rm -f "$OPSX_STATE_DIR/bypass.log"; printf 'keep me\n' > "$FX/victim"; ln -s "$F
 cg 'git commit -m "chore: bump [no-change] 再一次"' >/dev/null 2>&1 || true
 assert_eq "$(cat "$FX/victim")" "keep me" "commit: bypass.log 不能附加到 symlink 的目標"
 rm -f "$OPSX_STATE_DIR/bypass.log"
+# R5.1（D22）：probe 試問帶 [no-change] 的 commit 照樣判放行，但不寫 bypass.log
+out="$(opsx probe-hook openspec-commit-gate.sh --cwd "$R" -- 'git commit -m "chore: bump [no-change] 試問"' 2> "$FX/probe.err")"
+case "$out" in allow*) ;; *) fail "commit: probe 試問 [no-change] 要放行：$out" ;; esac
+[ ! -e "$OPSX_STATE_DIR/bypass.log" ] || fail "commit: probe 試問不能寫 bypass.log：$(cat "$OPSX_STATE_DIR/bypass.log")"
 # commit-gate-cwd：session cwd 在 main，commit 實際作用的目錄（git -C / cd）在卡的 branch 上 → 看那個目錄
 git -C "$R" worktree add -q "$FX/wt" feat/eval-core/mikaela
 out="$(cg "git -C $FX/wt commit -m x")"; assert_eq "$(decision "$out")" allow "commit: git -C 指到 worktree 要看 worktree 的 branch"

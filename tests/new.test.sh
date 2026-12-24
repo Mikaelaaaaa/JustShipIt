@@ -598,4 +598,12 @@ assert_eq "$?" 2 "英文字眼不分大小寫：$out"
 out="$(cd "$GF" && opsx new --name gf-user --repo "$GF" -- security-guard 繞過 2>&1)"
 assert_eq "$?" 2 "使用者開的卡也要說：$out"
 case "$out" in *"--impact security"*"--not-security"*) ;; *) fail "使用者開的卡拒絕訊息要說帶哪一個：$out" ;; esac
+# R5.2（D23）：說是安全事故又說不是，兩個只能帶一個；有沒有守衛字眼都拒絕
+out="$(agent_new --name gf-both --kind-of-work incident --impact security --evidence 重現指令 --not-security 不是 --repo "$GF" -- hooks/opsx-grant-gate.sh 的 http 代理可繞過)"
+assert_eq "$?" 2 "security 與 --not-security 同時帶要拒絕：$out"
+case "$out" in *"--not-security"*) ;; *) fail "拒絕訊息要說 --not-security：$out" ;; esac
+[ ! -d "$GF/openspec/changes/gf-both" ] || fail "同時帶兩個不能建殼"
+out="$(agent_new --name gf-both2 --kind-of-work incident --impact data,security --evidence x --not-security 不是 --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 2 "沒有守衛字眼也拒絕：$out"
+[ ! -d "$GF/openspec/changes/gf-both2" ] || fail "沒有守衛字眼同時帶兩個也不能建殼"
 echo ok

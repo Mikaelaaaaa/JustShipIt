@@ -87,6 +87,9 @@ opsx_new() {
     case "$standalone" in *$'\n'*|*$'\r'*) die "new: --standalone 的理由不能有換行" ;; esac
   fi
   case "$not_security" in *$'\n'*|*$'\r'*) die "new: --not-security 的理由不能有換行" ;; esac
+  if [ -n "$not_security_set" ] && [[ ",${impact//[[:space:]]/}," == *,security,* ]]; then
+    die "new: --impact security 說是安全問題，--not-security 說不是，兩個只能帶一個"
+  fi
   [ -n "$name_set" ] || die "new: 要補 --name <卡名>（kebab-case：小寫英文開頭，小寫英數以單一 - 連接，最多 32 字）"
   # 跟 openspec new change 收的名字同一套；單一 - 也擋掉子殼分隔 --
   local name_re='^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
