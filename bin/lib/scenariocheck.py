@@ -6,6 +6,8 @@
         子殼 spec 沒抄進主殼 specs/ 的需求與 scenario 也一項一行。
     $OPSX_PY -I scenariocheck.py --unsynced <repo 根> <slug>
         只印子殼沒抄進主殼的（opsx check 用），gates.md 已對同一份清單答了刻意不收就不印；退出碼同上。
+    $OPSX_PY -I scenariocheck.py --subs-gate <repo 根> <slug>
+        印這份沒抄清單的 gate id（沒有漏抄不印），退出 0；archive skill 用它記刻意不收。
 
 MODIFIED 在歸檔時整條換掉主規格的同名 requirement，所以主規格有、delta 沒寫的 scenario 會消失。
 同一份 delta 的 RENAMED 先套用，MODIFIED 寫的是新名字，要照 FROM→TO 回到主規格的舊名字比。
@@ -122,8 +124,9 @@ def sections(lines: list) -> dict:
             "REMOVED": set(requirements(lines, "REMOVED")), "RENAMED": renames(lines)}
 
 
-def sub_order(top: str, slug: str, names: list) -> list:
-    """子殼疊上主殼的順序：workplan 裡 PR <slug> 的 changes[]，跟 opsx stack 疊 commit 的順序一樣。"""
+def sub_order(top: str, slug: str, names: list) -> tuple:
+    """子殼疊上主殼的順序：workplan 裡 PR <slug> 的 changes[]，跟 opsx stack 疊 commit 的順序一樣。
+    回 (順序, 不在 changes[] 的子殼)；不在的照目錄名排在後面。"""
     path = os.path.join(top, "openspec", "workplan.yaml")
     listed = []
     if os.path.exists(path):
@@ -133,8 +136,13 @@ def sub_order(top: str, slug: str, names: list) -> list:
             listed = [c.get("name") for c in (pr or {}).get("changes") or [] if c.get("name") in names]
         except (OSError, ValueError, IndexError, AttributeError, TypeError) as e:
             raise Unreadable("%s 讀不了：%s" % (path, e)) from e
-    # shortcut: 不在 workplan 的子殼照目錄名排，彼此改同一條需求時可能疊錯；要準就把它們寫進 workplan 的 changes[]
-    return listed + sorted(n for n in names if n not in listed)
+    unlisted = sorted(n for n in names if n not in listed)
+    return listed + unlisted, set(unlisted)
+
+
+def touched(sec: dict) -> set:
+    """一份 delta 動到的需求名：四段的名字，RENAMED 的新舊名都算。"""
+    return set(sec["ADDED"]) | set(sec["MODIFIED"]) | sec["REMOVED"] | set(sec["RENAMED"]) | set(sec["RENAMED"].values())
 
 
 def folded(subs: list) -> tuple:
@@ -176,11 +184,21 @@ def unsynced(top: str, slug: str) -> list:
         cap = os.path.basename(os.path.dirname(path))
         sub = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
         found.setdefault(sub, {})[cap] = path
-    caps = {}
-    for sub in sub_order(top, slug, list(found)):
+    caps, guessed = {}, {}
+    order, unlisted = sub_order(top, slug, list(found))
+    for sub in order:
         for cap, path in sorted(found[sub].items()):
-            caps.setdefault(cap, []).append(("subs/%s/specs/%s" % (sub, cap), sections(read(path))))
+            sec = sections(read(path))
+            caps.setdefault(cap, []).append(("subs/%s/specs/%s" % (sub, cap), sec))
+            if sub in unlisted:
+                for name in touched(sec):
+                    guessed.setdefault((cap, name), []).append("subs/" + sub)
     out = []
+    # 兩個以上不在 workplan 的子殼改同一條需求，疊的順序只能照目錄名猜（design D12）
+    for (cap, name), subs in sorted(guessed.items()):
+        if len(subs) > 1:
+            out.append('%s: 都改了 "%s"（%s），不在 workplan 的 changes[]，疊的順序照目錄名猜；寫進 workplan 的 changes[] 再比'
+                       % ("、".join(subs), name, cap))
     for cap in sorted(caps):
         shell = os.path.join(card, "specs", cap, "spec.md")
         main = sections(read(shell) if os.path.exists(shell) else [])
@@ -246,12 +264,20 @@ def missing(top: str, slug: str) -> list:
     return dropped + unmatched + unsynced(top, slug)
 
 
+def gate_id(top: str, slug: str) -> list:
+    """--subs-gate：這份沒抄清單的 gate id，沒有漏抄回空的。"""
+    lines = unsynced(top, slug)
+    return [subs_gate(lines)] if lines else []
+
+
 def main() -> None:
     args, compare = sys.argv[1:], missing
     if args[:1] == ["--unsynced"]:
         args, compare = args[1:], unsynced_open
+    elif args[:1] == ["--subs-gate"]:
+        args, compare = args[1:], gate_id
     if len(args) != 2:
-        print("用法：scenariocheck.py [--unsynced] <repo 根> <slug>", file=sys.stderr)
+        print("用法：scenariocheck.py [--unsynced|--subs-gate] <repo 根> <slug>", file=sys.stderr)
         sys.exit(2)
     try:
         lines = compare(*args)
@@ -260,7 +286,8 @@ def main() -> None:
         sys.exit(2)
     for line in lines:
         print(line)
-    sys.exit(1 if lines else 0)
+    # 印 gate id 不算查到問題
+    sys.exit(1 if lines and compare is not gate_id else 0)
 
 
 if __name__ == "__main__":

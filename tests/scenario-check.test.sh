@@ -95,6 +95,19 @@ assert_grep 'subs/s/specs/cap/spec.md' "$ERR"
 
 # --- 疊起來的子殼改同一條需求：主殼照最終狀態收成 ADDED 就算抄了（R1.1）---
 subn() { mkdir -p "$C/subs/$1/specs/cap"; printf '%b' "$2" > "$C/subs/$1/specs/cap/spec.md"; }
+plan() { printf 'features:\n  - name: f\n    prs:\n      - name: c\n        changes:\n' > "$A/openspec/workplan.yaml"; local n; for n in "$@"; do printf '          - name: %s\n' "$n" >> "$A/openspec/workplan.yaml"; done; }
+# 不在 workplan 的 a、b 都改 R：疊的順序是猜的，印一行要求寫進 changes[]（R6.1）；主殼本身是對的
+main_spec '## Requirements\n\n### Requirement: 別的\n\n#### Scenario: A\n'
+delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+subn a '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
+subn b '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
+check; assert_eq "$?" 1 "不在 workplan 的兩個子殼改同一條要退出 1：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" 'subs/a、subs/b: 都改了 "R"（cap），不在 workplan 的 changes[]，疊的順序照目錄名猜；寫進 workplan 的 changes[] 再比' "印猜順序的那一行"
+# 只有 b 不在 workplan：順序確定（列出的先疊），不印
+plan a
+check; assert_eq "$?" 0 "只有一個不在 workplan：$(cat "$OUT")"
+# 後面的疊加案例都寫進 workplan
+plan a b c
 main_spec '## Requirements\n\n### Requirement: 別的\n\n#### Scenario: A\n'
 # a ADDED R、b MODIFIED R 多一個 scenario B，主殼 ADDED R 含 A、B：不印
 delta '## ADDED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n#### Scenario: B\n'
@@ -183,6 +196,12 @@ delta '## RENAMED Requirements\n\n- FROM: `### Requirement: 別的`\n- TO: `### 
 sub '## RENAMED Requirements\n\n- FROM: `### Requirement: 舊`\n- TO: `### Requirement: 新`\n'
 check; assert_eq "$?" 1 "FROM 對不上要退出 1：$(cat "$ERR")"
 assert_eq "$(cat "$OUT")" 'subs/s/specs/cap: "新" 沒抄進主殼 specs/cap' "FROM 對不上算沒抄"
+
+# --- --subs-gate 印這份沒抄清單的 gate id，跟協調者開的題同一個（R5.1）；沒有漏抄不印 ---
+want="scenario-subs-$(printf '%s' 'subs/s/specs/cap: "新" 沒抄進主殼 specs/cap' | shasum -a 1 | cut -c1-8)"
+assert_eq "$(opsx scenario-check c --subs-gate 2>&1)" "$want" "--subs-gate 印清單的 gate id"
+sub '## RENAMED Requirements\n\n- FROM: `### Requirement: 別的`\n- TO: `### Requirement: 新`\n'
+out="$(opsx scenario-check c --subs-gate 2>&1)"; assert_eq "$?" 0 "沒有漏抄退出 0"; assert_eq "$out" "" "沒有漏抄不印"
 
 # --- 讀不了規格：退出 2，stderr 寫哪個檔 ---
 delta '## MODIFIED Requirements\n\n### Requirement: R\n\n#### Scenario: A\n'
