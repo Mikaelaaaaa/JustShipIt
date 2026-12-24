@@ -83,7 +83,9 @@ done
 # 交審訊息列出表沒涵蓋的改動：寫訊息前單獨跑 --from-map，列出檔就加「邏輯表停在」一段，照業務一項一行，不重產表
 assert_fixed 'Before you write the message, run `opsx post-review <slug> --from-map --repo <main checkout>` from this checkout as its own Bash command.' "$HAND"
 assert_fixed '邏輯表停在 <sha>，之後改了：' "$HAND"
-assert_fixed 'When it lists files, read their diff (`git diff <map sha>..HEAD -- <file>`, and `git show --remerge-diff <merge>` for a conflict) and add the part that starts `邏輯表停在 <sha>，之後改了：`, with one line per change in business language.' "$HAND"
+# R1.3：讀 diff 排除 main 帶進來的改動，不用兩點 git diff
+assert_fixed 'When it lists files, read what the card changed in them (`git log -p --no-merges <map sha>..HEAD ^<remote>/main -- <file>`, and `git show --remerge-diff <merge>` for a conflict) and add the part that starts `邏輯表停在 <sha>，之後改了：`, with one line per change in business language.' "$HAND"
+assert_not_fixed 'git diff <map sha>..HEAD' "$HAND"
 assert_fixed 'Do not rebuild the map for these changes, and leave the `## 邏輯表` line as it is.' "$HAND"
 [ "$(grep -nF 'opsx post-review <slug> --from-map' "$SK" | head -1 | cut -d: -f1)" -lt "$(grep -nF '<MR 網址>' "$SK" | head -1 | cut -d: -f1)" ] || fail "--from-map 要在訊息樣板之前跑"
 # 表之後沒有改動就不加這一段
@@ -98,7 +100,16 @@ assert_fixed 'nobody builds it again when the head moves' "$MAP"
 assert_fixed '不算數的實跑（要重跑嗎？回「重跑」或「不用」）' "$HAND"
 assert_fixed '- <實跑的 sha> · <涵蓋的檔> · <過期標的 sha> 之後改過，沒重跑' "$HAND"
 assert_fixed 'List under 不算數的實跑 every line under `## 實跑` in report.md that ends with `過期（…）`, one line each, and ask whether to rerun them.' "$HAND"
-assert_fixed 'When no line there ends with `過期（…）`, or report.md has no `## 實跑`, leave that part out.' "$HAND"
+# R1.5（design D5）：MR 開了不再進 review，交審前自己搬子行、標過期
+assert_fixed 'Before you write the message, bring `## 實跑` up to date yourself, since the card does not go back to review once the MR is open: copy the `實跑：` sub-lines of tasks.md into it and mark the stale lines exactly as the **Real runs gone stale** bullet of `../review/SKILL.md` Step 4 says.' "$HAND"
+assert_not_fixed "The review's confirm pass marked them" "$HAND"
+# 回過「不用」的、以及同一組涵蓋檔有較新沒過期實跑的舊行，不列
+assert_fixed 'Leave out a line that ends with ` · 不重跑`, and a stale line whose covered files are all covered by a newer line that is not stale.' "$HAND"
+assert_fixed 'When nothing is left to list, or report.md has no `## 實跑`, leave that part out.' "$HAND"
+# 使用者的兩種回答
+assert_fixed 'When the user answers 「不用」, append ` · 不重跑` to the end of every line listed.' "$HAND"
+assert_fixed 'When the user answers 「重跑」, add one task per listed line to a new `## R<k>. 實跑重跑` group in tasks.md, numbered after the largest `## R<k>.` group already there, with `驗收：` naming the run and `測試：無 · 實跑`, and continue to `/opsx-workflow:apply <slug>`.' "$HAND"
+[ "$(grep -nF 'bring `## 實跑` up to date yourself' "$SK" | head -1 | cut -d: -f1)" -gt "$(grep -nF '不算數的實跑（要重跑嗎' "$SK" | head -1 | cut -d: -f1)" ] || fail "搬實跑的規則寫在訊息樣板之後的說明段"
 
 # 審的是哪個版本要寫在訊息裡；推之前先拿掉舊訊息，斷在半路的卡才會回 pr，不會停在等你審
 assert_fixed "審的版本：<MR head sha 前 7 碼>" "$HAND"

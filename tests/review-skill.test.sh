@@ -243,26 +243,35 @@ assert_fixed 'it carries those two over, and every item under `### 待修（範�
 # --- logic-map-own-diff-rebuild specs/review-once「review 重寫報告時保留實跑段」---
 assert_grep '^## 實跑$' "$STEP5"
 assert_fixed '- <sha 前 7 碼> · <涵蓋的檔，逗號分隔> · <結果>' "$STEP5"
-assert_fixed 'Both the review and the confirm pass keep the `## 實跑` section as it is, the same way as `## MR` and `## 邏輯表`: a rewrite from the template carries it over line for line, and only the confirm pass changes a line of it, by Step 4.' "$STEP5"
+assert_fixed 'Both the review and the confirm pass keep the `## 實跑` section as it is, the same way as `## MR` and `## 邏輯表`: a rewrite from the template carries it over line for line, and only the stale check of Step 4 and step 6 of `../pr/SKILL.md` change a line of it.' "$STEP5"
 # Scenario：review 把 tasks.md 記的實跑搬進報告；已經在的行不重複加；第一次 review 與確認那一步都搬
-assert_fixed 'Whenever review writes report.md, in this step and in the confirm pass, copy every `- 實跑：<sha> · <files> · <result>` sub-line in tasks.md whose sha is not already on a line under `## 實跑` into that section as `- <sha> · <files> · <result>`.' "$STEP5"
-assert_fixed 'A sha already listed is never added a second time.' "$STEP5"
+assert_fixed 'Whenever review writes report.md, in this step and in the confirm pass, copy every `- 實跑：<sha> · <files> · <result>` sub-line in tasks.md that is not already under `## 實跑` into that section as `- <sha> · <files> · <result>`.' "$STEP5"
+# R1.2：去重看 sha 加涵蓋檔，同一個 sha 涵蓋不同檔的兩次實跑都搬；過期標記裡的 sha 不算已經在
+assert_fixed 'A sub-line is already there when a line under `## 實跑` starts with the same sha and the same covered files; the result and a trailing ` · 過期（…）` or ` · 不重跑` mark are not compared.' "$STEP5"
+assert_fixed 'A sha that appears only inside a ` · 過期（…）` mark does not count, and two runs on the same sha with different covered files are two lines.' "$STEP5"
+assert_not_fixed 'A sha already listed is never added a second time.' "$STEP5"
 
 # --- logic-map-own-diff-rebuild specs/review-once「改到實跑涵蓋的檔就標過期」（Examples 每一列）、「已經過期的再被改到只換 sha」---
 grep -F -- '- **Real runs gone stale**' "$STEP4" > "$FX/stale"; [ -s "$FX/stale" ] || fail "Step 4 找不到 Real runs gone stale 段"
 # 先把 tasks.md 的實跑搬進報告再比對，R task 記的實跑也會被檢查
 assert_fixed 'Before the stale check, copy every `實跑：` sub-line of tasks.md into `## 實跑` as Step 5 says, so a run recorded under an `R` task is checked too.' "$FX/stale"
-# 一般確認與合 main 後的確認都做；段落在兩種確認之後
-assert_fixed 'In both confirm passes above, the ordinary one and the base-merge one' "$FX/stale"
+# 第一次 review 與兩種確認都做；段落在兩種確認之後（R1.1：實跑之後、第一次 review 之前改的也標得到）
+assert_fixed 'Run this check whenever review writes report.md: in the review itself and in both confirm passes above, the ordinary one and the base-merge one.' "$FX/stale"
 [ "$(line_of '- **Base-merge confirm pass**' "$SK")" -lt "$(line_of '- **Real runs gone stale**' "$SK")" ] || fail "過期段要在兩種確認之後"
-# 改了涵蓋檔 skills/grill/SKILL.md：行尾標過期，sha 是改到它的最後一個 commit
-assert_fixed 'When that diff changes a covered file of a line, append ` · 過期（<sha> 後未重跑）` to the end of the line, where `<sha>` is the first 7 characters of the last commit in that diff that changed one of the line'"'"'s covered files.' "$FX/stale"
+# R1.1：只算實跑 sha 之後的 commit，不看確認那一步讀到的 diff；排除 main 帶進來的
+assert_fixed 'list the commits after the run that changed one of its covered files (the second field, comma-separated) with `git log --no-merges --format=%h <run sha>..HEAD ^<remote>/main -- <covered files>`.' "$FX/stale"
+assert_fixed 'The commit the run was made on and every commit before it mark nothing, so a run made on the fix it verifies stays valid.' "$FX/stale"
+assert_not_fixed 'When that diff changes a covered file of a line' "$FX/stale"
+# 改了涵蓋檔 skills/grill/SKILL.md：行尾標過期，sha 是最新那個 commit
+assert_fixed 'When that command lists a commit, append ` · 過期（<sha> 後未重跑）` to the end of the line, where `<sha>` is the first 7 characters of the newest commit it lists.' "$FX/stale"
 # 改了 skills/review/SKILL.md（不是涵蓋檔）：不變
-assert_fixed 'A line none of whose covered files the diff changed stays as it is.' "$FX/stale"
+assert_fixed 'A line for which it lists nothing stays as it is.' "$FX/stale"
 # 只改測試檔：不變
-assert_fixed 'A test file is not rule text a real run covers, so a diff that changes only tests marks nothing.' "$FX/stale"
-# 只是合進 main：不變
-assert_fixed 'What a merge brought in from main is not this card'"'"'s fix and marks nothing; a conflict resolution that changes a covered file does.' "$FX/stale"
+assert_fixed 'A test file is not rule text a real run covers, so a commit that changes only tests marks nothing.' "$FX/stale"
+# 只是合進 main：不變；衝突解法改到涵蓋檔要標
+assert_fixed 'What a merge brought in from main is not this card'"'"'s fix and marks nothing; a conflict resolution that changes a covered file does, so check each merge commit in `<run sha>..HEAD` with `git show --remerge-diff <merge> -- <covered files>`.' "$FX/stale"
+# 使用者回過「不用」的行不再動
+assert_fixed 'A line that ends with ` · 不重跑` stays as it is.' "$FX/stale"
 # 已經過期的再被改到只換 sha，不疊第二個過期（
 assert_fixed 'A line that already ends with ` · 過期（<old sha> 後未重跑）` gets only its sha replaced, so a line never has two `過期（`.' "$FX/stale"
 # 不重派實跑
