@@ -330,8 +330,19 @@ for c in $'echo ${x:-$(echo a #\'\n)}\ngit status\necho \'x\'' $'echo $(( $(echo
   $'cat <<\'A\'\n${\nA\necho x # <<B\ngit status\nB' $'cat <<\'A\'\n((\nA\necho x # <<B\ngit status\nB' \
   'echo `echo a >#b`; git status' 'echo `cat <#b`; git status' 'echo `echo a #b`; git status' \
   'echo ${x:-`echo a #b`}; git status' 'if(( #1 )); then :; fi; git status' 'while(( #1 )); do :; done; git status' \
-  'for((i=0; i< #1; i++)); do :; done; git status'; do
+  'for((i=0; i< #1; i++)); do :; done; git status' \
+  $'cat <<"A"\n${\nA\necho x # } <<B\ngit status\nB' $'cat <<"A"\n`\nA\necho x # ` <<B\ngit status\nB' \
+  $'cat <<"A"\n((\nA\necho x # )) <<B\ngit status\nB' $'cat <<"A"\n$((\nA\necho x # )) <<B\ngit status\nB' \
+  $'echo ${x:-$(case a in a) : #\'\n;; esac)}\ngit status\necho \'x\'' $'((echo `: #))` ) #\'\n)\ngit status\necho \'x\'' \
+  $'((echo $(: #)))\n) ) #\'\n)\ngit status\necho \'x\'' $'echo `: #\\`x`; : # ` <<B\ngit status\nB' \
+  $'echo `true # \\` \'`\ngit status\necho \'x\''; do
   case "$(shell_only "$c")" in *'git status'*) ;; *) fail "--shell-only 要留下 bash 會執行的 git status：$c" ;; esac
+  case "$(printf '%s' "$c" | perl "$SK")" in *'git status'*) ;; *) fail "骨架要留下 bash 會執行的 git status：$c" ;; esac
+done
+# 框裡的字首 # 到換行之間有引號、反引號或 << 時，整條指令原樣交給守衛（多擋，不漏擋）
+for c in $'echo $(: # it\'s\n); ls' $'echo ${x:-$(: # <<E\n)}; ls' $'cat <<"A"\n${\nA\necho x # } <<B\ngit status\nB' \
+  $'echo `: #\\`x`; : # ` <<B\ngit status\nB'; do
+  assert_eq "$(shell_only "$c")" "$c" "--shell-only 框裡註解有引號或 << 時原樣輸出：$c"
 done
 # 驗收：同上 spec「真的註解照舊丟掉」
 # 註解丟掉之後留下的空白與換行不算：比對去掉結尾空白後的整段骨架
@@ -340,6 +351,8 @@ for row in 'echo x #c status|echo x' $'true # it\'s\n|true' $'echo x \\\n#c stat
   $'\\\n#x status|' '(( 1 )) #x; git status|0' '(( (1+2)*3 )) #x; git status|0'; do
   assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 真的註解要丟掉：${row%|*}"
 done
+# $(…) 裡的巢狀括號不收命令替換：(true) 的 ) 之後 #b 仍是註解
+assert_eq "$(trimmed $'echo ${x:-$( (true) #b\n)}; git status')" $'echo ${x:-$( (true) \n)}; git status' "--shell-only \$(…) 裡的巢狀括號"
 # 轉向符號之後的 # 跟 bash 一樣開註解
 # 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/comment-start-contexts/specs/skeleton-comment-start/spec.md「轉向符號後的 # 開註解」
 for row in 'echo a >#b; git status|echo a >' 'cat <#b; git status|cat <' 'echo a 2>#b; git status|echo a 2>'; do

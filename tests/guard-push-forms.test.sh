@@ -63,7 +63,12 @@ for c in $'echo ${x:-$(echo a #\'\n)}\ngit push origin main\necho \'x\'' $'echo 
   $'echo ${x:-$((echo a) )} #<<B\ngit push origin main\nB' $'cat <<\'A\'\n${\nA\necho x # <<B\ngit push origin main\nB' \
   $'cat <<\'A\'\n((\nA\necho x # <<B\ngit push origin main\nB' 'echo `echo a >#b`; git push origin main' \
   'echo `cat <#b`; git push origin main' 'echo `echo a #b`; git push origin main' \
-  'for((i=0; i< #1; i++)); do :; done; git push origin main' 'if(( #1 )); then :; fi; git push origin main'; do
+  'for((i=0; i< #1; i++)); do :; done; git push origin main' 'if(( #1 )); then :; fi; git push origin main' \
+  $'cat <<"A"\n${\nA\necho x # } <<B\ngit push origin main\nB' $'cat <<"A"\n`\nA\necho x # ` <<B\ngit push origin main\nB' \
+  $'cat <<"A"\n((\nA\necho x # )) <<B\ngit push origin main\nB' $'cat <<"A"\n$((\nA\necho x # )) <<B\ngit push origin main\nB' \
+  $'echo ${x:-$(case a in a) : #\'\n;; esac)}\ngit push origin main\necho \'x\'' \
+  $'((echo `: #))` ) #\'\n)\ngit push origin main\necho \'x\'' $'((echo $(: #)))\n) ) #\'\n)\ngit push origin main\necho \'x\'' \
+  $'echo `: #\\`x`; : # ` <<B\ngit push origin main\nB' $'echo `true # \\` \'`\ngit push origin main\necho \'x\''; do
   expect_deny "$c" 'git push origin main'
 done
 

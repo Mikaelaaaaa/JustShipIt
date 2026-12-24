@@ -152,14 +152,23 @@ sub code_mask {
     my $word_start = 1;
     # The expansions still open at $i, innermost last. Bash opens no comment directly inside 'a' (((…)) and $((…))),
     # 'p' (a parenthesis inside arithmetic) or 'b' (${…}), and one that is never closed runs to the end of the input.
-    # Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as at the top, and
-    # a comment inside `…` ends at the closing backtick.
-    # shortcut: a case pattern's ) closes $(…) early, so inside ${…} the rest of that $(…) opens no comment; count case and esac if a real command needs that comment
-    # shortcut: paren_match reads # as text, so a quote in a comment inside $(…) inside $((…)) makes it two subshells; skip comments inside $( in paren_match if a real command needs that
+    # Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as at the top.
+    # These frames follow bash only roughly, so a word-start # inside any of them whose rest of line holds a quote, a
+    # backtick or << sets $raw: read as code where bash reads a comment, that character would hide the lines after it,
+    # and the caller hands the whole command to the guards instead (design D16). A comment inside `…` that bash ends
+    # at the closing backtick is one of these.
+    # shortcut: a case pattern's ) closes $(…) early, which $raw turns into over-blocking; count case and esac if a real command needs that comment
+    # shortcut: paren_match reads # as text, so a quote in a comment inside $(…) inside $((…)) can make it two subshells, which $raw turns into over-blocking; skip comments inside $( in paren_match if a real command needs that
     my (@open, %match);
-    my $ticks = 0;
+    my ($ticks, $raw, $clean_to) = (0, 0, -1);
     while ($i < $n) {
         my $c = substr $s, $i, 1;
+        if ($c eq '#' && $word_start && @open && $i > $clean_to) {
+            my $nl = index $s, "\n", $i;
+            $nl = $n if $nl < 0;
+            if (substr($s, $i, $nl - $i) =~ /['"`]|<</) { $raw = 1; last }
+            $clean_to = $nl;    # each line is scanned once, so the check stays linear
+        }
         if ($c eq '\\') {
             substr($mask, $i + 1, 1) = '0' if $i + 1 < $n;
             $word_start = 0 unless substr($s, $i + 1, 1) eq "\n";
@@ -176,8 +185,6 @@ sub code_mask {
             $end = skip_dq($s, $i);
         } elsif ($c eq '#' && $word_start && (!@open || $open[-1] =~ /[cqt]/)) {
             ($end, $mark) = (index($s, "\n", $i), 'c');
-            my $tick = $ticks ? index($s, '`', $i) : -1;
-            $end = $tick - 1 if $tick >= 0 && ($end < 0 || $tick < $end);
         } else {
             my $top = @open ? $open[-1] : '';
             my $in_arith = $top eq 'a' || $top eq 'p';
@@ -233,7 +240,7 @@ sub code_mask {
         $word_start = $mark eq 'c';    # a comment ends at its newline; a quote ends inside a word
         $i = $end + 1;
     }
-    return wantarray ? ($mask, $exp) : $mask;
+    return wantarray ? ($mask, $exp, $raw) : $mask;
 }
 
 # heredoc 的分隔字照 bash：整個字去掉引號與反斜線之後的樣子（'E'F、E\OF 都是 EF 與 EOF，EOF-X 就是 EOF-X）
@@ -411,9 +418,13 @@ sub has_escaped_blank {
 sub skeleton {
     my ($s, $depth) = @_;
     return $s if $depth > MAX_DEPTH;
+    my $orig = $s;
+    return $orig if (code_mask($s))[2];    # code_mask's $raw: a # it cannot place, so the guards get every line
     $s = strip_heredocs($s, $depth);
     my ($out, $i, $n) = ('', 0, length $s);
-    my ($dq_open, $esc_end, $mask) = (0, -1, code_mask($s));
+    my ($mask, undef, $raw) = code_mask($s);
+    return $orig if $raw;
+    my ($dq_open, $esc_end) = (0, -1);
     my $lit_end = -1;    # 最後一個引號或跳脫片段在 $out 裡的結尾
     my $word_end = 0;    # 會執行的字串位置上，已經看過有沒有跳脫空白的字到哪裡結束；同一個字只看一次
     # 整個字只由空引號組成（''、""、''""）時 shell 仍給程式一個空字；去掉它，後面每個字都錯位（git -C '' 吃掉子命令），
