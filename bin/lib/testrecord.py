@@ -3,7 +3,7 @@
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
         輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條或建議帶 :: 時只記總數，輸出有失敗則列到的檔照寫成紅。
-        寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
+        寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句；pytest 有檔整檔跳過、沒加 -rs 看不出是哪個時也一樣，那句含「整檔跳過」。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
@@ -61,6 +61,8 @@ PYTEST_CONT = re.compile(r"^([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
 # import 時就整個模組 skip 的檔只在 collected 行留下數字，沒有進度字元
 PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
 PYTEST_MODULE_SKIPPED = re.compile(r"(\d+) skipped")
+# -rs／-ra 的 short summary 才印，整檔跳過的檔只有這裡寫得出檔名
+PYTEST_SKIPPED_LINE = re.compile(r"^SKIPPED \[(\d+)\] (\S+\.py):\d+: ")
 # xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
                 "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped",
@@ -200,7 +202,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             c["failed"] = max(1, int(m.group(3)) - c["skipped"])
         c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
         add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
-    return files, totals, 0, 0
+    return files, totals, 0, 0, set()
 
 
 def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
@@ -232,7 +234,7 @@ def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             add_counts(files, m.group(2), {**zero(), RUNSH_WORDS[m.group(1)]: 1})
     if totals is None:
         return None
-    return files, totals, 0, 0
+    return files, totals, 0, 0, set()
 
 
 def picks_cases(args: list) -> bool:
@@ -256,12 +258,17 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
     files = {}
     # 一個檔的進度字元太多時 pytest 會換行，接續行只有進度字元、沒有檔名，算給緊接在上面的檔；
     # 同一個檔也可能在好幾行帶著檔名出現，加總
-    current, module_skipped = None, 0
+    current, module_skipped, skipped_lines = None, 0, {}
     for line in output.splitlines():
         m = PYTEST_COLLECTED.match(line)
         if m is not None:
             s = PYTEST_MODULE_SKIPPED.search(m.group(1))
             module_skipped = int(s.group(1)) if s else 0
+        m = PYTEST_SKIPPED_LINE.match(line)
+        if m is not None:
+            k = rel(m.group(2), cwd, wt)
+            skipped_lines[k] = skipped_lines.get(k, 0) + int(m.group(1))
+            continue
         m = PYTEST_FILE.match(line)
         if m is not None:
             current, chars = rel(m.group(1), cwd, wt), m.group(2)
@@ -277,14 +284,21 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
             if PYTEST_CHARS[ch] is not None:
                 c[PYTEST_CHARS[ch]] += 1
         add_counts(files, current, c)
-    if files:
+    # 路徑在檔行裡的是案例層級的 skip，已經算過。其餘的加起來不超過標頭的 K 才是整檔跳過的檔；
+    # 超過表示有案例層級的 skip 記在檔行以外（conftest 的 fixture），分不出哪些是整檔跳過，一個都不記成檔
+    whole = {k: n for k, n in skipped_lines.items() if k not in files}
+    if sum(whole.values()) > module_skipped:
+        whole = {}
+    module_skipped -= sum(whole.values())
+    if files or whole:
         m = PYTEST_DESELECTED.search(body)
-        return files, totals, int(m.group(1)) if m else 0, module_skipped
+        return {**files, **{k: {**zero(), "skipped": n} for k, n in whole.items()}}, totals, \
+            int(m.group(1)) if m else 0, module_skipped, set(whole)
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if trust_args and len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
-    return files, totals, 0, 0
+    return files, totals, 0, 0, set()
 
 
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
@@ -499,8 +513,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
-    # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
-    files, totals, unattributed, unlisted = parsed
+    # unlisted 是整個模組在 import 時 skip 掉、又對不到檔名的數目，只在比對總數時補上，不算到列出的檔；
+    # whole 是對到檔名的整檔跳過的檔，它們沒有收進任何案例，篩掉的案例不會在裡面
+    files, totals, unattributed, unlisted, whole = parsed
     # 檔行的失敗符號（vitest ❯／×）可能是總數沒算到的失敗，也算這次有失敗
     failed_seen = totals["failed"] > 0 or any(c["failed"] for c in files.values())
     # 只記總數的紀錄看不出跑的範圍，不能讓檔變綠；但輸出有失敗時列到的檔照寫成紅，不讓同內容較舊的綠繼續算數
@@ -532,8 +547,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
                   % ("、".join(bad), cmd), file=sys.stderr)
             return NOT_RECOGNISED
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
-    for c in files.values():
-        c["skipped"] += unattributed
+    for k, c in files.items():
+        if k not in whole:
+            c["skipped"] += unattributed
     fp = fingerprint(wt)
     if gate_id:
         was = opened_fingerprint(gates_path(main_top, card), gate_id, opened_at)
@@ -549,6 +565,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if not files:
         print("opsx test-record: 已記下總數，但這筆不算任何檔（%s），commit 閘門認不到；要算數就用跑整個測試檔的指令重跑"
               % (uncounted or "這次一個案例都沒跑"), file=sys.stderr)
+    if unlisted:
+        print("opsx test-record: 有 %d 個檔在載入時整檔跳過，輸出看不出是哪個，它們沒有紀錄；加 -rs 重跑，被跳過的檔才會記成 skipped" % unlisted,
+              file=sys.stderr)
     return 0
 
 
