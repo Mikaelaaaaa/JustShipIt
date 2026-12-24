@@ -26,10 +26,13 @@ assert_fixed 'Its 建議 runs the file in a checkout made with `git worktree add
 assert_fixed 'Do not list that file as `main 也紅` until the answer comes back. An answer that ran on `<remote>/main` and exited non-zero makes it `main 也紅`; one that exited 0 makes it this card'"'"'s failure.' "$S6B"
 assert_fixed 'When it can run here, run it yourself and write no gate.' "$S6B"
 ! grep -qF 'gate with the id `main-red-<sha7>`, `needs: run` and `by: coordinator`' "$S6B" || fail "main-red gate 不能交協調者"
+# 有補問題時讀號碼最大的那題（D38）
+assert_fixed 'When gates.md also has `## main-red-<sha7>-<n>` gates, read the one with the largest `<n>` in place of `main-red-<sha7>`, by the same open and answered rules.' "$S6B"
 # 答案沒附 commit 或退出碼不採信（D34）
 assert_fixed 'An answer that names no commit, or gives no exit code, counts for neither: do not list the file as `main 也紅`, and write a new gate with the id `main-red-<sha7>-<n>` that asks for the missing commit or exit code.' "$S6B"
 # 開著時不重跑全套
-assert_fixed 'Before running the suite, look in gates.md for the gate `## main-red-<sha7>` of this head. While it is open, write `全套：pending（等 main 比對：<file>, …；pass=<n> fail=<m>） · <sha7>` under `## MR`, with the counts of the run that opened it, and do not run the suite again.' "$S6B"
+assert_fixed 'Before running the suite, look in gates.md for the gate `## main-red-<sha7>` of this head.' "$S6B"
+assert_fixed 'While it is open, write `全套：pending（等 main 比對：<file>, …；pass=<n> fail=<m>） · <sha7>` under `## MR`, with the counts of the run that opened it, and do not run the suite again.' "$S6B"
 assert_fixed 'Once it is answered, take the result of each file from its answer and write the `全套：` line from those counts, without running the suite again.' "$S6B"
 assert_before "$S6B" 'look in gates.md for the gate `## main-red-<sha7>`' 'Otherwise (no such line' "找 gate 要在決定重跑全套之前"
 

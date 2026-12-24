@@ -22,7 +22,7 @@
 
 ### 3. 確認來源分支沒有落下的 commit
 
-對每張來源卡，先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出。有輸出代表 pane 還有沒 commit 的改動，記下 sha 之後它們不會跟過去：不跑指令，開一個 `type: decision` gate 寫出那些檔。接著記下要交給目標的 `<來源 sha>`（`git rev-parse <來源分支>`）。先 `git fetch <remote>`，再跑 `git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`。有輸出時再跑 `git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>`：退出 0 代表遠端分支沒有比這個 sha 新的 commit。指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`，問要交哪一個。歸檔後就沒人會再找來源分支，落下的 commit 會一起丟掉。
+對每張來源卡，先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出。有輸出代表 pane 還有沒 commit 的改動，記下 sha 之後它們不會跟過去：不跑指令，開一個 `type: decision` gate 寫出那些檔。接著記下要交給目標的 `<來源 sha>`（`git rev-parse <來源分支>`）。先 `git fetch <remote>`。`git fetch <remote>` 失敗時不跑指令：開一個 `type: decision` gate 寫出 fetch 的錯誤，本機記得的遠端分支可能是舊的。fetch 成功再跑 `git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`。有輸出時再跑 `git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>`：退出 0 代表遠端分支沒有比這個 sha 新的 commit。指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`，問要交哪一個。歸檔後就沒人會再找來源分支，落下的 commit 會一起丟掉。
 
 跑完指令後，用 `opsx note <目標> --repo <top>` 把第二段交給目標卡的 pane，寫明每張來源卡的分支與 `<來源 sha>`、第 1 步定的順序，以及「Read references/absorb-cards.md 的第二段照做」。
 
