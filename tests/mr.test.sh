@@ -253,13 +253,20 @@ PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev
 wait_unlock "$CACHE.lock"
 # 快取年紀對到的錯誤欄位（Scenario Outline）：超過 10 倍 TTL 時 error 寫秒數與重抓一直沒成功，其餘欄位照快取
 # 599 那列用 598：設 mtime 到 mr_age 讀之間可能跨過一秒；同樣原因，error 裡的秒數容許多 2 秒
+age_secs_ok() { # <error 文字> <期待秒數>
+  printf '%s\n' "$1" | grep -qE "(^|[^0-9])($2|$(( $2 + 1 ))|$(( $2 + 2 ))) 秒"
+}
+# 多出前導數字的秒數不算符合（Scenario Outline 反例）
+age_secs_ok "MR 狀態是 1600 秒前的快取，重抓一直沒成功" 600 && fail "1600 秒不該符合期待的 600 秒"
+age_secs_ok "MR 狀態是 13600 秒前的快取，重抓一直沒成功" 3600 && fail "13600 秒不該符合期待的 3600 秒"
+age_secs_ok "MR 狀態是 1602 秒前的快取，重抓一直沒成功" 600 && fail "1602 秒不該符合期待的 600 秒"
 age_row() { # <秒> <error 要不要有>
   wait_unlock "$CACHE.lock"
   printf '%s\n' '{"url": "x", "state": "ready", "head_sha": "old111", "error": null}' > "$CACHE"; aged "$1" "$CACHE"
   j="$(OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"
   assert_eq "$(field "$j" head_sha)" old111 "$1 秒的快取照回 head_sha：$j"
   if [ "$2" = null ]; then assert_eq "$(field "$j" error)" null "$1 秒還沒到 10 倍 TTL：$j"
-  else field "$j" error | grep -qE "($1|$(( $1 + 1 ))|$(( $1 + 2 ))) 秒" || fail "$1 秒的 error 要寫秒數：$j"
+  else age_secs_ok "$(field "$j" error)" "$1" || fail "$1 秒的 error 要寫秒數：$j"
     field "$j" error | grep -q '重抓一直沒成功' || fail "$1 秒的 error 要說重抓一直沒成功：$j"; fi
 }
 age_row 30 null; age_row 120 null; age_row 540 null; age_row 598 null; age_row 600 err; age_row 3600 err
