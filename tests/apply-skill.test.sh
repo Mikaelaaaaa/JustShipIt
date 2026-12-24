@@ -286,6 +286,10 @@ FF="$(grep -F 'A fetch of a dependency branch fails' "$MM")"
 for k in 'type: decision' 'stderr' 'then stop' 'do not fall back to merging the target branch'; do
   printf '%s\n' "$FF" | grep -qF -- "$k" || fail "fetch 失敗那一條要有「${k}」：$FF"
 done
+# D12：opsx target-branch 非零退出、目標分支 fetch 失敗也照同一條處理，不照本機的 ref 繼續 merge
+for k in '`opsx target-branch` exits non-zero' 'the fetch of the target branch fails' 'never merge the local'; do
+  printf '%s\n' "$FF" | grep -qF -- "$k" || fail "fetch 失敗那一條要有「${k}」（D12）：$FF"
+done
 # 有一行 open 照舊不開工；mr-open 的規則排在 open 之後、merge main 那條之前
 op="$(grep -nF 'Any line is `open`' "$MM" | head -1 | cut -d: -f1)"
 mo="$(grep -nF 'Any line is `mr-open`' "$MM" | head -1 | cut -d: -f1)"
