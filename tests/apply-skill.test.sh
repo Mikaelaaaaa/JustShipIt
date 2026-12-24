@@ -398,8 +398,9 @@ has 'A migration that only adds a column or a table and touches no existing data
 # --- open-tasks-hidden-by-mr D10、D19：apply 的五句（Scenario Outline）與前景跑測試那句（反例：照舊在）---
 TA="$FX/test-agent"; section "Test agent" > "$TA"; [ -s "$TA" ] || fail "section missing: Test agent"
 has 'Do not check a task off or commit before the Test agent reports `STATUS`.' "$TA"
-has 'Write each filter as the full file name ending in `.test.sh`, so it matches that one file.' "$TA"
-has 'For every file the change touches, `git grep -l -F <file name> tests/` finds more related tests' "$TA"
+# 兩句只對有 tests/run.sh 的 repo 成立（review r1 R1.8）
+has 'With `tests/run.sh`, write each filter as the full file name ending in `.test.sh`, so it matches that one file.' "$TA"
+has 'With `tests/run.sh`, for every file the change touches, `git grep -l -F <file name> tests/` finds more related tests' "$TA"
 has 'run the test files tasks.md names in the foreground, with no pipe or redirect after the command' "$TA"
 SETUP="$FX/setup"; section "Setup (both modes)" > "$SETUP"
 has 'compare the loaded copy of `skills/` and `bin/` with the branch copy' "$SETUP"

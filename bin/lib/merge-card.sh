@@ -45,10 +45,11 @@ opsx_merge-card() {
   [ -z "$files" ] || die "merge-card: 來源 $src 的 attachments/ 有附件，附件隨來源歸檔，併進去拆不回來，兩張卡都沒動：${files}"
   closing_ready merge-card "$top" "$src"
 
-  # 來源的使用者裁示要跟到目標：協調者答目標卡的 gate 時只讀目標的 decisions.tsv。進度與指派列屬於來源自己，不搬。
-  # 歸檔會把來源整個搬走，所以先讀出來
+  # 來源的使用者裁示要跟到目標：協調者答目標卡的 gate 時只讀目標的 decisions.tsv。哪些列算裁示照 rulings.py，
+  # 代跑 gate 的指令輸出、轉述與併進紀錄不搬。歸檔會把來源整個搬走，所以先讀出來
   local rc=0 left rulings=""
-  [ ! -f "$ch/$src/decisions.tsv" ] || rulings="$(awk -F'\t' '$2 == "你" && $3 == "已決定"' "$ch/$src/decisions.tsv")"
+  rulings="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/rulings.py" carry "$ch/$src" "$src")" \
+    || die "merge-card: 讀不出來源 $src 的使用者裁示（上面是原因），兩張卡都沒動"
   closing_argv "$top" "$src" "併到 $repo/$into" merged-into
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cardmerge.py" "$top" "$src" "$into" "$(now_iso)" "${flags#,}" -- "${CLOSING_ARGV[@]}" || rc=$?
   case "$rc" in

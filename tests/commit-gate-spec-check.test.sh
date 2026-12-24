@@ -41,5 +41,29 @@ good_spec; mkdir -p "$C/subs/api/specs/cap"
 printf '## ADDED Requirements\n\n### Requirement: 子殼的丙\n系統 SHALL 做丙。\n\n#### Scenario: 不做丙（反例）\n- **WHEN** 叫丁\n- **THEN** 沒有做丙\n' > "$C/subs/api/specs/cap/spec.md"
 out="$(cg)"; assert_eq "$(decision "$out")" deny "子殼規格錯也要擋：$(reason "$out")"
 reason "$out" | grep -qF '子殼的丙' || fail "訊息要點名子殼的 Requirement：$(reason "$out")"
+reason "$out" | grep -qF '改好 spec 再 commit' || fail "主卡分支照舊叫它改好再 commit：$(reason "$out")"
+
+# 子 change 分支：subagent 改不到 subs/ 的規格，要它停下回報主 session，不叫它改好再 commit
+printf '## 1. s\n\n- [ ] 1.1 s\n  - 測試：tests/a.test.sh\n' > "$C/subs/api/tasks.md"
+git -C "$R" checkout -q -b feat/demo-card--api/mikaela
+out="$(cg)"; assert_eq "$(decision "$out")" deny "子 change 分支規格錯也要擋：$(reason "$out")"
+reason "$out" | grep -qF '回報' || fail "子 change 分支要叫 subagent 回報：$(reason "$out")"
+reason "$out" | grep -qF 'subs/api/specs/' || fail "子 change 分支要點名子殼 spec 路徑：$(reason "$out")"
+reason "$out" | grep -qF '改好 spec 再 commit' && fail "子 change 分支不該叫它改好再 commit：$(reason "$out")"
+git -C "$R" checkout -q feat/demo-card/mikaela
+rm -rf "$C/subs"
+
+# 規格檢查本身跑不起來（插件缺禁用詞清單）：放行，但提示沒查
+BR="$FX/broken-root"; mkdir -p "$BR/schemas/opsx"
+for e in "$OPSX_ROOT"/*; do [ "$(basename "$e")" = schemas ] || ln -s "$e" "$BR/$(basename "$e")"; done
+grep -v '禁用模糊詞：' "$OPSX_ROOT/schemas/opsx/artifacts-specs.yaml" > "$BR/schemas/opsx/artifacts-specs.yaml"
+out="$(printf '%s' "$(j "$R" "git commit -m 'feat: a'")" | CLAUDE_PLUGIN_ROOT="$BR" bash "$BR/hooks/openspec-commit-gate.sh" 2>"$FX/br.err"; true)"
+assert_eq "$(decision "$out")" allow "清單讀不到要放行：$(reason "$out")"
+reason "$out" | grep -qF '規格檢查沒跑' || fail "清單讀不到要提示規格檢查沒跑：[$out] $(cat "$FX/br.err")"
+reason "$out" | grep -qF 'artifacts-specs.yaml' || fail "提示要帶原因第一行：$(reason "$out")"
+
+# 清單正常、規格對：放行，沒有「沒跑」提示
+out="$(cg)"; assert_eq "$(decision "$out")" allow "規格對要放行：$(reason "$out")"
+reason "$out" | grep -qF '規格檢查沒跑' && fail "清單正常時不該提示沒跑：$(reason "$out")"
 
 echo ok

@@ -43,10 +43,16 @@ archived "$M" >/dev/null
 export OPSX_TEST_NOW="2026-11-10 09:03"; RS="$(opsx new --name has-ruling --repo "$A" -- 有裁示的)"; TG="$(opsx new --name ruling-target --repo "$A" -- 收裁示的)"
 TD="$CH/$TG/decisions.tsv"
 printf '2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\tg1\n2026-11-09T10:05:00+08:00\tclaude\t驗證\t跑過測試\t\n' >> "$CH/$RS/decisions.tsv"
+# 不是裁示的「你 已決定」列（rulings.py 的規則）：代跑 gate 的答案、帶代跑結果標記的、轉述的
+printf '## g-run\ntype: decision\nstatus: answered\nneeds: run\nby: coordinator\n' > "$CH/$RS/gates.md"
+printf '2026-11-09T10:01:00+08:00\t你\t已決定\tpush 的輸出一行\tg-run\n2026-11-09T10:02:00+08:00\t你\t已決定\t代跑結果：測試綠\t\n2026-11-09T10:03:00+08:00\t你\t已決定\t依使用者裁示：照舊\t\n' >> "$CH/$RS/decisions.tsv"
 assert_rc 0 opsx merge-card "$RS" --into "$TG" --repo "$A"
-assert_eq "$(tail -1 "$TD")" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\tg1' "裁示列排在併入那一列之後、原時間不變"
+assert_eq "$(tail -1 "$TD")" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\t'"$RS"':g1' "裁示列排在併入那一列之後、原時間不變，gate id 帶來源卡名"
 tail -2 "$TD" | head -1 | grep -q $'\t你\t已決定\t併進：a/'"$RS"$'\t' || fail "併入那一列在裁示列前面：$(tail -2 "$TD")"
 assert_not_grep '跑過測試' "$TD"
+assert_not_grep 'push 的輸出一行' "$TD"
+assert_not_grep '代跑結果：測試綠' "$TD"
+assert_not_grep '依使用者裁示：照舊' "$TD"
 # 來源只有 claude 的列：目標只多出併入那一列
 export OPSX_TEST_NOW="2026-11-10 09:04"; NR="$(opsx new --name no-ruling --repo "$A" -- 沒裁示的)"
 printf '2026-11-09T11:00:00+08:00\tclaude\t已決定\tagent 的決定\t\n' >> "$CH/$NR/decisions.tsv"
@@ -56,7 +62,10 @@ assert_eq "$(wc -l < "$TD" | tr -d ' ')" "$((n_before + 1))" "沒有裁示時只
 assert_not_grep 'agent 的決定' "$TD"
 # 收裁示的卡再併進 Y：裁示跟著一路帶過去；後面的案例只留 Y 一張卡
 assert_rc 0 opsx merge-card "$TG" --into "$Y" --repo "$A"
-assert_grep $'\t你\t已決定\t不改 log.sh\tg1$' "$CH/$Y/decisions.tsv"
+assert_grep $'\t你\t已決定\t不改 log.sh\t'"$RS"':g1$' "$CH/$Y/decisions.tsv"
+# 中間那張卡的「併進：」列是 merge-card 寫的，不是裁示，不跟到 Y
+assert_not_grep "併進：a/$RS" "$CH/$Y/decisions.tsv"
+assert_not_grep "併進：a/$NR" "$CH/$Y/decisions.tsv"
 
 # --- 目標證據段是空的（opsx new 剛建）：證據行接在標題後的空行之後 ---
 export OPSX_TEST_NOW="2026-11-10 09:05"; E="$(opsx new --name empty-target --repo "$A" -- 空證據的目標)"

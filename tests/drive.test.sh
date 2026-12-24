@@ -91,10 +91,11 @@ assert_grep '^agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wa
 assert_eq "$(sed -n 3p "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "gate 回完要先等 agent settle 再送 prompt"
 unset OPSX_TEST_ON_WAIT
 
-# --- 引述使用者裁示的 gate（holds: no、沒有建議）：不等人，直接送下一站；gate 留著給人看 ---
+# --- 引述使用者裁示的 gate（holds: no、沒有建議、ruling: 的原文在 inbox.md）：不等人，直接送下一站；gate 留著給人看 ---
 : > "$OPSX_FAKE_LOG"
 printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"
-printf '## ruling\ntype: decision\nstatus: open\nholds: no\n問題: 使用者裁示「不改 X」還要維持嗎？\n預設: 照裁示\n' > "$C/gates.md"
+printf '\n使用者裁示：不改 X，這張卡維持原本的寫法\n' >> "$C/inbox.md"
+printf '## ruling\ntype: decision\nstatus: open\nholds: no\nruling: 不改 X，這張卡維持原本的寫法\n問題: 使用者裁示「不改 X」還要維持嗎？\n預設: 照裁示\n' > "$C/gates.md"
 out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ ruling gate: $out"
 assert_eq "$(sed -n 2p "$OPSX_FAKE_LOG")" "agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wait" "引述裁示的 gate 不讓 drive 停"
 assert_not_grep '--until working' "$OPSX_FAKE_LOG"
