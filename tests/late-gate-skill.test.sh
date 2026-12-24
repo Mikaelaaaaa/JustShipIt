@@ -21,6 +21,9 @@ assert_fixed 'Otherwise, while that fetch gate is open, write no new gate and st
 # fetch 失敗那條路的答覆只算一次（D49）
 assert_fixed 'An answer on this path holds for one archive attempt only: once you act on it, add the line `用過: <date>` under that `late-check-<name>-fetch-<n>` gate, so the next failed fetch opens a new one.' "$S4B"
 ! grep -qF 'late-check-<name>-fetch-archive' "$S4B" || fail "不查就歸檔題的 id 要帶 <n>"
+# -user 答覆沒有退出碼時開題補上（D52）
+assert_fixed 'When a `-user` answer gives no exit code, write a new gate with the id `late-check-<name>-<sha7>-user-<n>`, `<n>` one more than the largest such number in gates.md, that asks for the exit code, and stop; read the `-user-<n>` gate with the largest `<n>` in place of `-user`, by the same rules.' "$S4B"
+! grep -qF 'any other answer stops without archiving' "$S4B" || fail "-user 答覆沒有退出碼時不能只停下不開題"
 # 算出 sha7 之後才找 -archive 題（D37、D46）
 assert_fixed 'Run that fetch first. Once it succeeds and `<sha7>` is known, look for `## late-check-<name>-<sha7>-archive` before anything else: when it is answered, archive or stop as its answer says; while it is open, stop.' "$S4B"
 ! grep -qF 'Before anything else on exit 2, look for `## late-check-<name>-<sha7>-archive`' "$S4B" || fail "-archive 題不能在算出 sha7 之前找"
@@ -36,7 +39,7 @@ assert_fixed 'When the gate it finds is still open, write no new gate and stop.'
 # 答了：照退出碼處理；仍是退出 2 或沒有退出碼就開新 id 的 gate 給使用者（反例）
 assert_fixed 'When `late-check-<name>-<sha7>` is answered with exit 0, continue; with exit 1, show it and stop.' "$S4B"
 assert_fixed 'When its answer carries exit 2 again, or no exit code, write a new `type: decision` gate with the id `late-check-<name>-<sha7>-user` and `needs: run` but no `by: coordinator`, saying the forge cannot be reached from the sandbox or by the coordinator, with the full command as its 建議, and stop; do not read the old answer again.' "$S4B"
-assert_fixed 'When `late-check-<name>-<sha7>-user` is answered, handle its exit code the same way; any other answer stops without archiving.' "$S4B"
+assert_fixed 'When `late-check-<name>-<sha7>-user` is answered, handle its exit code the same way.' "$S4B"
 # 舊的寫法不留
 ! grep -qF 'never open a second gate yourself' "$S4B" || fail "答案仍是退出 2 時要開新 id 的 gate 給使用者"
 ! grep -qF 'Exit 2: it could not tell (the message names the missing field); show it and stop.' "$S4B" || fail "退出 2 不能只顯示後停下"
