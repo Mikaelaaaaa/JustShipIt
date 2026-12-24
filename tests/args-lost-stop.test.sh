@@ -133,7 +133,7 @@ mode autopilot
 fresh; rm -rf "$OPSX_STATE_DIR/args-lost"
 out="$(OPSX_FAKE_PS="claude --model m" stop)"
 [ -z "$out" ] || fail "子殼分支、主卡參數遺失要放行：$out"
-assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core--s" 2>/dev/null)" "參數遺失，跑 opsx relaunch eval-core" "子殼分支的停住紀錄：relaunch 主卡"
+assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-eval-core" 2>/dev/null)" "參數遺失，跑 opsx relaunch eval-core" "子殼分支的停住紀錄寫在主卡名下：relaunch 主卡"
 assert_eq "$(grep -cx 'channel t1 \[eval-core--s\] 停住：參數遺失，跑 opsx relaunch eval-core' "$CL")" 1 "子殼分支的回報前綴是當前卡、relaunch 主卡：$(cat "$CL")"
 assert_file "$OPSX_STATE_DIR/args-lost/Acmecorp-AI-eval-core"
 fresh; mkdir -p "$OPSX_STATE_DIR/stop-chain"

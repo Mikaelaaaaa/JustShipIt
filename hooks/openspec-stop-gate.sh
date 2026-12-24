@@ -258,10 +258,11 @@ case "$stage" in
   *) exit 0 ;;
 esac
 
-# 計數與停住紀錄是這個分支各自的，用當前卡；查 dispatch.json 用派工鍵：子殼 <主>--<子> 跟主卡共用 pane，只有主卡有條目
-state="$OPSX_STATE_DIR/stop-chain/$(repo_name)-$slug"
-said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$slug"
+# 子殼 <主>--<子> 跟主卡共用 pane，只有主卡有 dispatch.json 條目，查它用派工鍵。
+# 計數是這個分支各自的，用當前卡；停住紀錄是給看板和協調者看這個 pane 為什麼停，他們用主卡名讀，所以用派工鍵
 key="${slug%%--*}"
+state="$OPSX_STATE_DIR/stop-chain/$(repo_name)-$slug"
+said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$key"
 
 # 討論卡 propose 完跑了 opsx release：這個 pane 等 reap 收，apply 由 coordinate 另開 pane 派，不逼它接站
 if [ -n "$(jq -r --arg k "$(repo_name)/$key" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
