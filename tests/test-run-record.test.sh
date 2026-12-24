@@ -39,6 +39,14 @@ printf 'def test_ok():\n    pass\n' > "$R/cfgini/tests/check_ok.py"
 printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgini/tests/check_skipmod.py"
 printf 'def test_ok():\n    pass\n' > "$R/cfgtoml/tests/check_ok.py"
 printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgtoml/tests/check_skipmod.py"
+# 指令用 -c 指定的設定（cfgc/ci/pytest.ini，往上只找得到沒設 python_files 的根 pyproject.toml），與 -o 蓋過目錄裡的設定（cfgo）
+mkdir -p "$R/cfgc/ci" "$R/cfgc/tests" "$R/cfgo/tests"
+printf '[pytest]\npython_files = check_*.py\n' > "$R/cfgc/ci/pytest.ini"
+printf '[pytest]\npython_files = test_*.py\n' > "$R/cfgo/pytest.ini"
+printf 'def test_ok():\n    pass\n' > "$R/cfgc/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgc/tests/check_skipmod.py"
+printf 'def test_ok():\n    pass\n' > "$R/cfgo/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgo/tests/check_skipmod.py"
 # 選項的值是存在的資料夾，才看得出它不會把範圍縮成那個資料夾
 printf 'def test_s():\n    pass\n' > "$R/tests/slow/test_s.py"
 printf 'exit 0\n' > "$R/tests/hooks.test.sh"
@@ -60,7 +68,7 @@ printf 'export default {}\n' > "$R/vitest.config.ts"
 printf 'def test_sub(subtests):\n    pass\n' > "$R/test_sub.py"
 printf 'def test_subok(subtests):\n    pass\n' > "$R/test_subok.py"
 printf 'test("t", () => {})\n' > "$R/a.test-d.ts"
-git -C "$R" add src tests cfgini cfgtoml packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
+git -C "$R" add src tests cfgini cfgtoml cfgc cfgo packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
@@ -478,6 +486,30 @@ done <<'EOF'
 cfgini|pytest-pyfiles-ini-rs.txt
 cfgtoml|pytest-pyfiles-toml-rs.txt
 EOF
+# 指令指定的設定照 pytest 的規則認（D9）：-c 的三種寫法只讀那份，-o python_files= 蓋過目錄裡的設定
+while IFS='|' read -r dir cmd fx; do
+  rc=0; opsx test-record add --card demo-card --repo "$R/$dir" --cmd "$cmd" < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 0 "指令指定的設定照寫：$cmd $(cat "$FX/err")"
+  assert_eq "$(tail -n 1 "$J" | counts ".files[\"$dir/tests/check_skipmod.py\"]")" "0 1 0" "指令指定的 python_files 認得整檔跳過：$cmd"
+  assert_eq "$(cat "$FX/err")" "" "指令指定的 python_files 認得就不提醒：$cmd"
+done <<'EOF'
+cfgc|pytest -c ci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgc|pytest -cci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgc|pytest --config-file=ci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgc|pytest --config-file ci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgo|pytest -o 'python_files=check_*.py' -rs tests|pytest-pyfiles-override-rs.txt
+cfgo|pytest -opython_files=check_*.py -rs tests|pytest-pyfiles-override-rs.txt
+cfgo|pytest --override-ini=python_files=check_*.py -rs tests|pytest-pyfiles-override-rs.txt
+EOF
+# 沒有指定設定時，cfgo 目錄裡的 test_*.py 設定照用：check_skipmod.py 認不出、要提醒
+rc=0; opsx test-record add --card demo-card --repo "$R/cfgo" --cmd 'pytest -rs tests' < "$F/pytest-pyfiles-override-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "沒有 -o 照寫：$(cat "$FX/err")"
+assert_grep '對不出' "$FX/err"
+# 只記總數（:: 挑案例）的紀錄加了 -rs 也記不上被跳過的檔，不叫人加 -rs 重跑（D8）
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests/test_ok.py::test_ok tests' < "$F/pytest-modskip-nors.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 ":: 挑案例照寫總數：$(cat "$FX/err")"
+assert_grep '不算任何檔' "$FX/err"
+assert_not_grep '加 -rs' "$FX/err"
 
 # ---------- vitest 的其他真實檔行：todo 與 typecheck ----------
 # vitest 3.2.4：檔行的 skipped 含 todo，總結行另印 N todo

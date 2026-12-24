@@ -254,7 +254,7 @@ def pytest_section(path: str) -> dict | None:
     if not os.path.isfile(path):
         return None
     try:
-        if name == "pyproject.toml":
+        if name.endswith(".toml"):
             import tomllib
             with open(path, "rb") as f:
                 tool = tomllib.load(f).get("tool", {}).get("pytest")
@@ -269,8 +269,33 @@ def pytest_section(path: str) -> dict | None:
     return {} if name in ("pytest.ini", ".pytest.ini") else None
 
 
+def pytest_opt_values(args: list, short: str, long: str) -> list:
+    """一個帶值選項的每個值，四種寫法都認：-c x、-cx、--config-file=x、--config-file x。"""
+    values = []
+    for prev, a in zip([""] + args, args):
+        if prev in (short, long):
+            values.append(a)
+        elif a.startswith(long + "="):
+            values.append(a[len(long) + 1:])
+        elif a.startswith(short) and a != short and not a.startswith("--"):
+            values.append(a[len(short):])
+    return values
+
+
+def python_files_value(section: dict) -> list:
+    value = section.get("python_files") or PYTEST_DEFAULT_FILES
+    return value.split() if isinstance(value, str) else list(value)
+
+
 def pytest_python_files(args: list, cwd: str) -> list:
-    """照 pytest 找設定檔的方式：從參數路徑的共同上層往上，每層依序看 PYTEST_CONFIG_FILES，第一個有 pytest 設定的就是（design D6）。"""
+    """照 pytest 找設定的規則（design D6、D9）：-o python_files= 蓋過一切；-c 指定的設定只讀那份；
+    否則從參數路徑的共同上層往上，每層依序看 PYTEST_CONFIG_FILES，第一個有 pytest 設定的就是。"""
+    overrides = [v.split("=", 1)[1] for v in pytest_opt_values(args, "-o", "--override-ini") if v.startswith("python_files=")]
+    if overrides:
+        return overrides[-1].split()
+    configs = pytest_opt_values(args, "-c", "--config-file")
+    if configs:
+        return python_files_value(pytest_section(os.path.join(cwd, configs[-1])) or {})
     paths = [os.path.abspath(os.path.join(cwd, a)) for prev, a in zip([""] + args, args)
              if prev not in PYTEST_VALUE_OPTS and not a.startswith("-") and os.path.exists(os.path.join(cwd, a))]
     d = os.path.commonpath(paths) if paths else os.path.abspath(cwd)
@@ -279,8 +304,7 @@ def pytest_python_files(args: list, cwd: str) -> list:
         for name in PYTEST_CONFIG_FILES:
             section = pytest_section(os.path.join(d, name))
             if section is not None:
-                value = section.get("python_files") or PYTEST_DEFAULT_FILES
-                return value.split() if isinstance(value, str) else list(value)
+                return python_files_value(section)
         if os.path.dirname(d) == d:
             return PYTEST_DEFAULT_FILES
         d = os.path.dirname(d)
@@ -380,7 +404,7 @@ def under(key: str, root: str) -> bool:
 # 範圍猜不準時一律往放寬的方向猜，合法的跑法不能被擋。
 PYTEST_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
                      "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config",
-                     "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--tb", "-n", "--durations"}
+                     "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--override-ini", "--tb", "-n", "--durations"}
 
 
 def pytest_in_scope(args: list, cwd: str, wt: str):
@@ -636,7 +660,8 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if not files:
         print("opsx test-record: 已記下總數，但這筆不算任何檔（%s），commit 閘門認不到；要算數就用跑整個測試檔的指令重跑"
               % (uncounted or "這次一個案例都沒跑"), file=sys.stderr)
-    if unlisted:
+    # 只記總數的紀錄加了 -rs 重跑也記不上被跳過的檔，上面那句已經說了怎麼重跑才算數（D8）
+    if unlisted and not uncounted:
         print("opsx test-record: %s" % module_skip_note(unlisted, output), file=sys.stderr)
     return 0
 
