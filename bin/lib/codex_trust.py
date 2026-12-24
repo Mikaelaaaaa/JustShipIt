@@ -15,11 +15,14 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 PLUGIN = "opsx-workflow"
 OK_STATUS = ("trusted", "managed")
-TIMEOUT_S = 20
+# 比對副本的目錄：hooks/ 與 bin/ 是 codex 跑的閘門，skills/ 是 codex worker 照著做卡的規則，其餘三個是 skill 讀的檔（design D7）
+PLUGIN_DIRS = ("hooks", "bin", "skills", "references", "templates", "schemas")
+TIMEOUT_S = int(os.environ.get("OPSX_CODEX_TRUST_TIMEOUT") or 20)
 
 
 class NoAnswer(Exception):
@@ -30,12 +33,29 @@ def on_alarm(signum, frame):
     raise NoAnswer("codex app-server %d 秒內沒回 hooks/list" % TIMEOUT_S)
 
 
-def send(proc: subprocess.Popen, msg: dict) -> None:
+class StderrTail:
+    """另一條執行緒一直讀 codex 的 stderr：不讀的話 codex 寫滿管線就卡住，等到逾時才誤報沒回答。只留最後 500 個字給訊息用。"""
+
+    def __init__(self, stream):
+        self.tail = b""
+        self.thread = threading.Thread(target=self.drain, args=(stream,), daemon=True)
+        self.thread.start()
+
+    def drain(self, stream) -> None:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            self.tail = (self.tail + chunk)[-500:]
+
+    def text(self) -> str:
+        self.thread.join(timeout=1)
+        return self.tail.decode("utf-8", "replace").strip()
+
+
+def send(proc: subprocess.Popen, err: StderrTail, msg: dict) -> None:
     try:
-        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.write((json.dumps(msg) + "\n").encode())
         proc.stdin.flush()
     except OSError as e:
-        raise NoAnswer("codex app-server 提前結束（%s）：%s" % (e, proc.stderr.read().strip()[-500:])) from e
+        raise NoAnswer("codex app-server 提前結束（%s）：%s" % (e, err.text())) from e
 
 
 def response_field(obj: dict, field: str, expected: type):
@@ -47,8 +67,12 @@ def response_field(obj: dict, field: str, expected: type):
     return value
 
 
-def reply(proc: subprocess.Popen, want_id: int) -> dict:
-    for line in proc.stdout:
+def reply(proc: subprocess.Popen, err: StderrTail, want_id: int) -> dict:
+    for raw in proc.stdout:
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise NoAnswer("問不到 codex（app-server 的回答不是 UTF-8：%s）" % e) from e
         try:
             msg = json.loads(line)
         except json.JSONDecodeError as e:
@@ -60,25 +84,26 @@ def reply(proc: subprocess.Popen, want_id: int) -> dict:
         if "error" in msg:
             raise NoAnswer("codex app-server 回錯誤：%s" % msg["error"])
         return response_field(msg, "result", dict)
-    raise NoAnswer("codex app-server 沒回答就結束了：%s" % proc.stderr.read().strip()[-500:])
+    raise NoAnswer("codex app-server 沒回答就結束了：%s" % err.text())
 
 
 def list_hooks(cwd: str) -> list:
     try:
         proc = subprocess.Popen(["codex", "app-server"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
+                                stderr=subprocess.PIPE)
     except FileNotFoundError as e:
         raise NoAnswer("PATH 上找不到 codex") from e
     except OSError as e:
         raise NoAnswer("codex 跑不起來：%s" % e) from e
+    err = StderrTail(proc.stderr)
     signal.signal(signal.SIGALRM, on_alarm)
     signal.alarm(TIMEOUT_S)
     try:
-        send(proc, {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "opsx", "version": "0"}}})
-        reply(proc, 1)
-        send(proc, {"method": "initialized"})
-        send(proc, {"id": 2, "method": "hooks/list", "params": {"cwds": [cwd]}})
-        data = response_field(reply(proc, 2), "data", list)
+        send(proc, err, {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "opsx", "version": "0"}}})
+        reply(proc, err, 1)
+        send(proc, err, {"method": "initialized"})
+        send(proc, err, {"id": 2, "method": "hooks/list", "params": {"cwds": [cwd]}})
+        data = response_field(reply(proc, err, 2), "data", list)
     finally:
         signal.alarm(0)
         proc.kill()
@@ -105,7 +130,7 @@ def list_hooks(cwd: str) -> list:
 def tracked_files(root: Path) -> list | None:
     # design D13：.DS_Store、編輯器暫存檔不是程式。根目錄不是 git checkout（或列不出檔）時回 None，退回整目錄比對
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "hooks", "bin", "skills"],
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *PLUGIN_DIRS],
                              capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -123,8 +148,7 @@ def tracked_plugin_files(root: Path, names: list) -> dict:
 
 def plugin_files(root: Path) -> dict:
     files = {}
-    # hooks/ 與 bin/ 是 codex 跑的閘門，skills/ 是 codex worker 照著做卡的規則（design D7）
-    for name in ("hooks", "bin", "skills"):
+    for name in PLUGIN_DIRS:
         for directory, subdirs, filenames in os.walk(root / name, onerror=raise_walk_error):
             # Python generates these independently in the checkout and the installed copy.
             if "__pycache__" in subdirs:

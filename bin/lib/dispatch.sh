@@ -88,9 +88,14 @@ PY
   # codex autopilot 沒人按 hook 的信任提示：opsx hook 沒被 codex 信任（或 plugin 內容改版後失效）就等於沒有閘門，不派。
   # interactive 有人在 pane 上，看得到提示，不檢查
   if [ "$agent" = codex ] && [ "$mode" = autopilot ]; then
-    local why
-    why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" \
-      || die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive"
+    local why rc=0
+    why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" || rc=$?
+    case "$rc" in
+      0) ;;
+      # 2 是問不到 codex：叫人去按 Trust all 沒用，舊版 codex 按了也一樣
+      2) die "dispatch: 問不到 codex，確認不了 opsx hook 有沒有生效（${why}），不派。先確認 PATH 上的 codex 裝好、codex app-server 跑得起來，或改用 --mode interactive" ;;
+      *) die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive" ;;
+    esac
   fi
 
   if [ -n "$feature" ]; then

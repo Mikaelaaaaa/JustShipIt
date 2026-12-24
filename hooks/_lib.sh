@@ -19,13 +19,26 @@ hook_file() { jqr '.tool_input.file_path'; }
 hook_cwd()  { local c; c="${OPSX_CWD:-$(jqr '.cwd')}"; printf '%s' "${c:-$PWD}"; }
 # 這次呼叫要寫的檔，一行一個。codex 的 apply_patch 沒有 file_path，只給整段 patch（tool_input.command），
 # 檔名在 Add File / Update File / Delete File / Move to 那幾行，相對於 cwd。標頭前後的空白與 CR 先去掉，
-# 不然 `.env ` 這種寫法比對不到規則，閘門就被繞過
+# 不然 `.env ` 這種寫法比對不到規則，閘門就被繞過。
+# 整段 patch 可以一起縮排：第一個非空行的縮排是整段的縮排，每行最多剪掉這麼多（縮排比它少的行照樣讀，不會被剪壞而漏掉標頭）。
+# 進了第一個檔的段落之後，剪完縮排以 +、- 或「一個空白接非空白」開頭的是 hunk 的內容行，像標頭也不算
 hook_files() {
   [ "$(hook_tool)" = apply_patch ] || { hook_file; return; }
   local cwd f; cwd="$(hook_cwd)"
   while IFS= read -r f; do
     case "$f" in /*) printf '%s\n' "$f" ;; *) printf '%s\n' "$cwd/$f" ;; esac
-  done < <(hook_cmd | tr -d '\r' | sed -nE 's/^[[:space:]]*\*\*\*[[:space:]]*(Add File|Update File|Delete File|Move to):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2/p')
+  done < <(hook_cmd | tr -d '\r' | awk '
+    !set && /[^[:space:]]/ { match($0, /^[[:space:]]*/); base = RLENGTH; set = 1 }
+    set {
+      match($0, /^[[:space:]]*/); cut = RLENGTH < base ? RLENGTH : base
+      line = substr($0, cut + 1)
+      if (insec && (line ~ /^[+-]/ || line ~ /^ [^[:space:]]/)) next
+      if (match(line, /^[[:space:]]*\*\*\*[[:space:]]*(Add File|Update File|Delete File|Move to):[[:space:]]*/)) {
+        name = substr(line, RLENGTH + 1); sub(/[[:space:]]+$/, "", name)
+        if (name != "") print name
+        insec = 1
+      }
+    }')
 }
 hook_prompt() { jqr '.prompt'; }
 # 指令骨架：只留真的會執行的部分（引號字串、heredoc 本體不算；bash -c、eval、$(…) 內的算）。比對指令用它，不要對原始字串 grep。

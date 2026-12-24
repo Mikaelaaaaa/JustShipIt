@@ -86,12 +86,22 @@ PY
 # autopilot 用 dontAsk 起，不在 settings allow 的指令 Claude 直接拒；所以有授權的動作要由這裡明說 allow，
 # 板上事後給的「這次 / 這張卡」授權才生效。等整條指令所有檢查都過了才 allow，一段有授權不能替後面那段放行。
 GRANTED=0; MERGE_GATED=0
-GRANTED_ACTIONS=()   # 這條指令已查過、有授權的 action；「這次」授權查一次就用掉，逐段涵蓋只看這份清單，不再問授權
-allow() { jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",permissionDecisionReason:"opsx 授權閘門：有授權"}}'; exit 0; }
+GRANTED_ACTIONS=()   # 這條指令已查過、有授權的 action；逐段涵蓋只看這份清單，不再問授權
+# 「這次」授權只在確定放行時才用掉：查的時候只看不用，後面任一段被擋就整個沒用到（codex 卡沒有 settings 檔，串起來的指令一定會被擋）
+allow() {
+  local a rc used=" "
+  for a in ${GRANTED_ACTIONS[@]+"${GRANTED_ACTIONS[@]}"}; do
+    case "$used" in *" $a "*) continue ;; esac
+    used="$used$a "
+    rc=0; has_grant "$repo" "$slug" "$a" || rc=$?
+    case "$rc" in 0) ;; 3) deny "opsx 授權閘門：「${a}」的「這次」授權在放行前被別的指令用掉了，沒有授權可用。gate 寫 action: ${a}。$GATE_MSG" ;; *) deny "$PY_FAIL" ;; esac
+  done
+  jq -n '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",permissionDecisionReason:"opsx 授權閘門：有授權"}}'; exit 0
+}
 
 level2() { # <action> <label> [<擋下時多說的一句>]
   local rc=0
-  has_grant "$repo" "$slug" "$1" || rc=$?
+  has_grant "$repo" "$slug" "$1" peek || rc=$?
   case "$rc" in 0) GRANTED=1; GRANTED_ACTIONS+=("$1"); return 0 ;; 3) ;; *) deny "$PY_FAIL" ;; esac
   deny "opsx 授權閘門：「$2」要授權（第二級），$repo 沒有長期授權、這張卡也沒有。gate 寫 action: $1。${3:-}$GATE_MSG"
 }
@@ -339,9 +349,10 @@ testpath_needs_grant() { # <絕對路徑>
   local file="$1" wtop base missing real tracked
   wtop="$(git -C "$(hook_cwd)" rev-parse --show-toplevel 2>/dev/null || true)"
   [ -n "$wtop" ] || return 1
-  case "$file" in /*) ;; *) deny "opsx 授權閘門：file_path 不是絕對路徑（${file}），分不出它在哪個 worktree，先擋下。用絕對路徑" ;; esac
+  # 訊息不寫 file_path：codex 的 apply_patch 沒有這個欄位，只有標頭裡的路徑
+  case "$file" in /*) ;; *) deny "opsx 授權閘門：要寫的測試檔路徑不是絕對路徑（${file}），分不出它在哪個 worktree，先擋下。改用絕對路徑；要問人的話，$GATE_MSG" ;; esac
   # 下面往上找目錄是逐段剪字串，`..` 會讓它爬到跟檔案實際位置不同的地方
-  case "$file" in */../*|*/..) deny "opsx 授權閘門：file_path 含 ..（${file}），分不出它實際在哪個 worktree，先擋下。用不含 .. 的絕對路徑" ;; esac
+  case "$file" in */../*|*/..) deny "opsx 授權閘門：要寫的測試檔路徑含 ..（${file}），分不出它實際在哪個 worktree，先擋下。改用不含 .. 的路徑；要問人的話，$GATE_MSG" ;; esac
   # 目錄還不存在時往上找最近存在的那層，用它判斷屬於哪個 worktree；進不去就擋，不讓 git 默默失敗後放行
   base="${file%/*}"; missing=0
   while [ -n "$base" ] && [ ! -d "$base" ]; do base="${base%/*}"; missing=1; done
@@ -696,15 +707,7 @@ if [ "$tool" = "Edit" ] || [ "$tool" = "Write" ] || [ "$tool" = "apply_patch" ];
     testpath_needs_grant "$f" && test_need="$test_need $f"
   done
   [ -z "$test_need" ] || test_label="測試檔寫進沒有既有測試的目錄（${test_need# }）"
-  # 先全部只查不用：有一項沒授權就整個 patch 擋下，其他項的「這次」不能先被用掉（design D5）。都有了才逐項用掉
-  if [ -n "$env_label" ]; then
-    rc=0; has_grant "$repo" "$slug" env peek || rc=$?
-    case "$rc" in 0) ;; 3) level2 env "$env_label" ;; *) deny "$PY_FAIL" ;; esac
-  fi
-  if [ -n "$test_label" ]; then
-    rc=0; has_grant "$repo" "$slug" test-path peek || rc=$?
-    case "$rc" in 0) ;; 3) level2 test-path "$test_label" ;; *) deny "$PY_FAIL" ;; esac
-  fi
+  # 第二級的檢查只查不用：有一項沒授權就整個 patch 擋下，其他項的「這次」不會先被用掉（design D5）；allow 時才逐項用掉
   [ -z "$env_label" ] || level2 env "$env_label"
   [ -z "$test_label" ] || level2 test-path "$test_label"
   [ "$GRANTED" = 1 ] && allow

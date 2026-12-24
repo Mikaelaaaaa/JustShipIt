@@ -350,6 +350,25 @@ printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env \n+A=1\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 檔名尾端空白的 .env"
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\r\n*** Update File: .gitlab-ci.yml\r\n@@\r\n-a\r\n+b\r\n*** End Patch\r\n')")"; assert_eq "$(decision "$out")" deny "grant: CRLF 的 CI 檔"
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n  *** Update File: .github/workflows/x.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 縮排標頭的 workflows"
+# 驗收：codex-trust-and-apply-patch specs/codex-gate-hook「內容行像標頭時不算」「整段縮排的標頭照舊認得」
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: docs/a.md\n@@\n *** Add File: .env\n-old\n+new\n*** End Patch')")"; assert_eq "$out" "" "grant: hunk 的內容行像標頭不算"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: docs/b.md\n+*** Add File: .env\n*** End Patch')")"; assert_eq "$out" "" "grant: Add File 的 + 內容行像標頭不算"
+out="$(gg apply_patch "$(cmdj $'  *** Begin Patch\n  *** Update File: .github/workflows/x.yml\n  @@\n  -a\n  +b\n  *** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 整段縮排兩格的標頭照舊認得"
+reason "$out" | grep -q '第三級' || fail "grant: 整段縮排的 workflows 要說第三級: $(reason "$out")"
+# 縮排比整段少的標頭也照認，不因為剪掉整段縮排而漏掉
+out="$(gg apply_patch "$(cmdj $'  *** Begin Patch\n  *** Update File: docs/a.md\n  @@\n  -a\n  +b\n*** Update File: .github/workflows/x.yml\n  @@\n  -a\n  +b\n  *** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 縮排比整段少的標頭照認"
+# 驗收：specs/codex-gate-hook「test-path deny 附開 gate 的方法」「test-path deny 不提 file_path」（含 .. 的路徑那條也一樣）
+printf '{}' > "$PD/authz.json"
+for p in tests/newdir/a.test.ts tests/x/../newdir/a.test.ts; do
+  out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch' "$p")")")"; assert_eq "$(decision "$out")" deny "grant: apply_patch 新增測試檔沒授權要擋（${p}）"
+  reason "$out" | grep -qF 'gates.md' || fail "grant: test-path deny 要說怎麼開 gate（${p}）: $(reason "$out")"
+  reason "$out" | grep -qF 'file_path' && fail "grant: apply_patch 的 test-path deny 不提 file_path（${p}）: $(reason "$out")"
+done
+# 既有規格「一次授權放行整個 patch」：env 與 test-path 兩種「這次」授權都有，放行並各用掉一次
+printf '{"Acmecorp-AI/eval-core":{"once":["env","test-path"]}}' > "$PD/authz.json"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** Add File: tests/newdir/a.test.ts\n+x\n*** End Patch')")"; assert_eq "$(decision "$out")" allow "grant: env 與 test-path 都有授權的 patch 放行"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "grant: 兩種「這次」授權各用掉一次"
+printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
 out="$(gg apply_patch "$(cmdj 'echo not a patch')")"; assert_eq "$(decision "$out")" deny "grant: 解析不出檔名要擋"
 reason "$out" | grep -q '讀不出' || fail "grant: 要說讀不出改哪些檔: $(reason "$out")"
 # worker 不能改自己的授權：state dir 的 dispatch.json / grants.toml 是第三級，不論 Edit / Write / apply_patch / shell；讀可以
@@ -374,6 +393,8 @@ out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: config/dispatc
 out="$(gg Write "{\"file_path\":\"$R/config/grants.toml\",\"content\":\"x\"}")"; [ "$(decision "$out")" != deny ] || fail "grant: Write 專案的 grants.toml 不擋: $(reason "$out")"
 out="$(gg Bash "$(cmdj 'printf x > config/dispatch.json')")"; [ "$(decision "$out")" != deny ] || fail "grant: shell 寫專案的 dispatch.json 不擋: $(reason "$out")"
 out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/../state/dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 含 .. 解開後是 state 目錄的 dispatch.json 照擋"
+# 中間那層不存在：cd 解不開，只有先照字串解開 ..（resolve_dots）才認得出是 state 目錄
+out="$(gg apply_patch "$(cmdj "$(printf '*** Begin Patch\n*** Update File: %s/nosuch/../dispatch.json\n@@\n-a\n+b\n*** End Patch' "$OPSX_STATE_DIR")")")"; assert_eq "$(decision "$out")" deny "grant: 經不存在的目錄再 .. 回 state 目錄照擋"
 # design D8：sed -i 只看它改的檔是不是 state 目錄的授權狀態檔
 out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ config/dispatch.json")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改專案的 dispatch.json 不擋: $(reason "$out")"
 out="$(gg Bash "$(cmdj "sed -i '' s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")")"; [ "$(decision "$out")" != deny ] || fail "grant: sed -i 改 README 再讀 grants.toml 不擋: $(reason "$out")"
@@ -387,6 +408,23 @@ out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\
 reason "$out" | grep -q 'apply_patch' || fail "grant: deny 訊息要提到 apply_patch 也能寫 gates.md: $(reason "$out")"
 # hooks.json 要把 apply_patch 送進 grant gate
 jq -e '[.hooks.PreToolUse[] | select(.matcher | split("|") | index("apply_patch")) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "hooks.json: apply_patch 要進 grant gate"
+# 既有規格「工具進對應的 hook」：Bash、Edit、Write 也都進 grant gate
+for t in Bash Edit Write; do
+  jq -e --arg t "$t" '[.hooks.PreToolUse[] | select(.matcher | split("|") | index($t)) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "hooks.json: $t 要進 grant gate"
+done
+# codex 0.174 實錄的 PreToolUse payload：shell 的 tool_name 是 Bash，apply_patch 的 patch 在 tool_input.command。
+# 只把 cwd 換成測試 repo，其餘照原樣餵，確認 matcher 對得上、閘門讀得到欄位
+CPT="$OPSX_ROOT/tests/fixtures/codex-pretooluse"
+cpt() { jq -c --arg cwd "$R" '.cwd = $cwd' "$CPT/$1"; }
+for f in event-1798102257837105000.json event-1798102276035743000.json; do
+  jq -e --slurpfile ev "$CPT/$f" '[.hooks.PreToolUse[] | select(.matcher | split("|") | index($ev[0].tool_name)) | .hooks[].command | select(test("opsx-grant-gate"))] | length == 1' "$OPSX_ROOT/hooks/hooks.json" >/dev/null || fail "codex 實錄 ${f}：tool_name 要對得上 grant gate 的 matcher"
+done
+assert_eq "$(jq -r .tool_name "$CPT/event-1798102257837105000.json")" Bash "codex 實錄：shell 的 tool_name 是 Bash"
+assert_eq "$(jq -r .tool_name "$CPT/event-1798102276035743000.json")" apply_patch "codex 實錄：apply_patch 的 tool_name"
+out="$(run_hook opsx-grant-gate.sh "$(cpt event-1798102257837105000.json)")"; assert_eq "$out" "" "codex 實錄：shell 讀檔不出聲"
+out="$(run_hook opsx-grant-gate.sh "$(cpt event-1798102276035743000.json)")"; assert_eq "$out" "" "codex 實錄：apply_patch 改一般檔不出聲"
+out="$(run_hook opsx-grant-gate.sh "$(cpt event-1798102276035743000.json | jq -c '.tool_input.command |= sub("docs/a.md"; ".gitlab-ci.yml")')")"; assert_eq "$(decision "$out")" deny "codex 實錄：apply_patch 改 CI 第三級"
+out="$(run_hook opsx-grant-gate.sh "$(cpt event-1798102257837105000.json | jq -c '.tool_input.command = "git push --force origin main"')")"; assert_eq "$(decision "$out")" deny "codex 實錄：shell 的 force push 第三級"
 
 # 字樣只在引號 / heredoc 內 → 不管；字串裡真的在執行的仍照第三級擋
 out="$(gg Bash "$(cmdj 'git commit -m "docs: 說明 glab mr merge 與 gh pr merge 的核准流程"')")"; assert_eq "$out" "" "grant: commit 訊息提到 merge 不觸發"
@@ -712,6 +750,16 @@ printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STA
 printf '{"Acmecorp-AI/eval-core":{"once":["push"]}}' > "$PD/authz.json"
 out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" allow "grant: once 放行一次"
 assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "once 用掉就刪"
+# 驗收：codex-trust-and-apply-patch specs/codex-gate-hook「後段被擋時不用掉授權」：codex 卡沒有 settings 檔，串起來的指令被擋，once 不動
+SF="$OPSX_STATE_DIR/settings/Acmecorp-AI-eval-core-autopilot.json"; mv "$SF" "$FX/settings.bak"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","agent":"codex","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","once":["push"]}}' > "$PD/authz.json"
+out="$(gg Bash "$(cmdj 'git commit -m x && git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: codex 卡沒有 settings 檔，串起來的指令要擋"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '["push"]' "後段被擋時「這次」授權不能被用掉"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" allow "grant: codex 卡單獨 push 用 once 放行"
+assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "放行時用掉一次"
+mv "$FX/settings.bak" "$SF"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 printf '{"Acmecorp-AI/eval-core":{"grants":["mr"]}}' > "$PD/authz.json"
 out="$(gg Bash "$(cmdj 'glab mr create -F desc.md')")"; assert_eq "$(decision "$out")" allow "grant: 受保護位置的卡授權放行"
 out="$(gg Bash "$(cmdj 'glab issue note 12 -m x')")"; assert_eq "$(decision "$out")" allow "grant: mr 授權放行 glab issue note"
@@ -802,6 +850,9 @@ out="$(ugg "$UW2" 'glab mr merge 212')"; assert_eq "$(decision "$out")" deny "un
 out="$(ugg "$UW2" 'git push origin HEAD')"; assert_eq "$(decision "$out")" allow "unmapped: 第二級放行"
 out="$(run_hook opsx-grant-gate.sh "$(j "$UW1" Write '{"file_path":"/x/.gitlab-ci.yml","content":"a"}')")"; assert_eq "$(decision "$out")" deny "unmapped: 改 CI 第三級"
 out="$(run_hook opsx-grant-gate.sh "$(j "$UW1" Write '{"file_path":"/x/.env.local","content":"A=1"}')")"; assert_eq "$(decision "$out")" allow "unmapped: 寫 .env 屬第二級放行"
+# 既有規格「一次授權放行整個 patch」的 UNMAPPED 列：apply_patch 也只擋第三級，第二級（env、test-path）不判
+out="$(run_hook opsx-grant-gate.sh "$(j "$UW1" apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: .gitlab-ci.yml\n@@\n-a\n+b\n*** End Patch')")")"; assert_eq "$(decision "$out")" deny "unmapped: apply_patch 改 CI 第三級"
+out="$(run_hook opsx-grant-gate.sh "$(j "$UW1" apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: .env.local\n+A=1\n*** Add File: tests/newdir/a.test.ts\n+x\n*** End Patch')")")"; assert_eq "$out" "" "unmapped: apply_patch 寫 .env 與新目錄的測試檔不判"
 printf '{"Acmecorp-AI/eval-core":{"mode":"stopped"},"Acmecorp-AI/x":{"mode":"interactive"},"Other/y":{"mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
 # 人按停止時 opsx stop 也把受保護位置的模式寫成 stopped（bin/lib/stop.sh）；只改 dispatch.json 的話閘門照受保護位置把關
 printf '{"Acmecorp-AI/eval-core":{"mode":"stopped"}}' > "$PD/authz.json"

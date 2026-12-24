@@ -14,6 +14,11 @@ while IFS= read -r line; do
   case "$method" in
     initialize) printf '{"id":%s,"result":{"userAgent":"fake"}}\n' "$id" ;;
     hooks/list)
+      # 回答前先在 stderr 寫這麼多位元組：呼叫端沒邊讀 stderr 的話，管線塞滿，這裡就卡住
+      [ -z "${OPSX_TEST_CODEX_STDERR_BYTES:-}" ] || head -c "$OPSX_TEST_CODEX_STDERR_BYTES" /dev/zero | tr '\0' x >&2
+      # 演不回應的 app-server
+      if [ "${OPSX_TEST_CODEX_HANG:-}" = 1 ]; then sleep 30; continue; fi
+      if [ "${OPSX_TEST_CODEX_BAD_UTF8:-}" = 1 ]; then printf '{"id":%s,"result":{"data":[],"x":"\377"}}\n' "$id"; continue; fi
       if [ "${OPSX_TEST_CODEX_NO_RESULT:-}" = 1 ]; then printf '{"id":%s}\n' "$id"; continue; fi
       printf '{"id":%s,"result":{"data":%s}}\n' "$id" "$(printf '%s' "$data" | jq -c .)" ;;
   esac
