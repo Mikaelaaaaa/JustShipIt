@@ -109,6 +109,18 @@ B="$(mk_repo BuildTestOnly)"
 printf '{"scripts":{"build":"tsc","test":"vitest"}}\n' > "$B/package.json"
 gone "$(rule_autopilot "$B")" 'pnpm docs:api'
 
+# open-tasks-hidden-by-mr D9：禁用寫法點名四種會出錯的改檔寫法（Scenario Outline），原本的照舊在
+for w in '`perl -pi`' '`sed -i`' '`git for-each-ref --format=%(…)`' '沒加引號的 glob'; do has "$r" "$w"; done
+for w in 'heredoc 追加寫檔' '`VAR=… 指令` 前綴賦值'; do has "$r" "$w"; done
+# D9：記錄寫法是完整指令，照字面跑會被 opsx log 接受；不再把「依使用者既定規則」寫得像 tag
+has "$r" '`opsx log <slug> <你的名字> 自動採用 "…"`'
+has "$r" '`opsx log <slug> <你的名字> 已決定 "依使用者既定規則：…"`'
+gone "$r" '記「依使用者既定規則」'
+gone "$r" '記「自動採用」'
+L="$(mk_repo LogRule)"; mk_change "$L" card
+( cd "$L" && opsx log card claude 自動採用 "採 Recommended" ) > /dev/null || fail "自動採用的寫法要被 opsx log 接受"
+( cd "$L" && opsx log card claude 已決定 "依使用者既定規則：一張卡" ) > /dev/null || fail "依使用者既定規則的寫法要被 opsx log 接受"
+
 # Scenario：沒給 repo 根目錄就失敗
 assert_rc 1 rule_autopilot
 rule_autopilot 2>&1 | grep -q 'repo 根目錄' || fail "沒給參數的錯誤訊息要說缺 repo 根目錄"

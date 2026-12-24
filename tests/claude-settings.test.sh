@@ -183,3 +183,10 @@ out="$(run --file "$FX/env/bad.json" --template "$TE" 2>&1)"; rc=$?
 case "$out" in *"$FX/env/bad.json"*env*) ;; *) fail "訊息要含檔名與 env：$out" ;; esac
 assert_eq "$(cat "$FX/env/bad.json")" "$before" "env 不是物件時檔案被改了"
 assert_no_file "$FX/env/bad.json.opsx-bak"
+
+# --- 真範本的沙盒例外：opsx 開頭的只有 opsx mr-update * 與 opsx late *（open-tasks-hidden-by-mr D15）---
+opsx_excl="$(python3 -I -c '
+import json, sys
+c = json.load(open(sys.argv[1]))["sandbox"]["excludedCommands"]
+print(" | ".join(x for x in c if x.startswith("opsx")))' "$OPSX_ROOT/templates/settings.opsx.json")"
+assert_eq "$opsx_excl" "opsx mr-update * | opsx late *" "範本的 opsx 例外"

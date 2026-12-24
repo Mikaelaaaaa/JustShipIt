@@ -81,8 +81,8 @@ opsx_drive() {
       fi
       return 0
     fi
-    if [ "$(st_open_gates "$d")" -gt 0 ]; then
-      say "drive: $slug 有 $(st_open_gates "$d") 個 gate 等人，等板上回覆"
+    if [ "$(st_open_gates_drive "$d")" -gt 0 ]; then
+      say "drive: $slug 有 $(st_open_gates_drive "$d") 個 gate 等人，等板上回覆"
       drive_gate_content "$d"
       if [ -z "$watch" ]; then   # 答案送進 agent 之前記基準指紋，答完驗「重做」有沒有動
         watch="$(drive_gate_open "$d")"; [ -z "$watch" ] || watch_fp="$(stage_fingerprint "$top" "$slug")"

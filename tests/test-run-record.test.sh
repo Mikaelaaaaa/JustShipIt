@@ -133,6 +133,26 @@ assert_eq "$rc" 3 "同結尾兩個檔 add 退出 3"
 assert_grep 'dup.test.ts' "$FX/err"
 assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
 assert_eq "$(lines "$J")" "$n" "同結尾兩個檔不寫紀錄"
+# run.sh 每個參數都是過濾字：兩個過濾字各命中一檔，兩檔都在範圍內；帶 tests/ 的完整檔名跟只寫檔名一樣
+printf 'START fine\nPASS fine (0s)\nSTART hooks\nPASS hooks (0s)\n----\npass=2 fail=0 skip=0\n' > "$FX/runsh-two.txt"
+printf 'START hooks\nPASS hooks (0s)\n----\npass=1 fail=0 skip=0\n' > "$FX/runsh-one.txt"
+while IFS='|' read -r cmd fx want; do
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$FX/$fx" 2>"$FX/err" || rc=$?
+  if [ "$want" = keep ]; then
+    assert_eq "$rc" 0 "run.sh 範圍內要寫紀錄：${cmd}：$(cat "$FX/err")"
+    assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：${cmd}"
+  else
+    assert_eq "$rc" 3 "run.sh 範圍外 add 退出 3：${cmd}"
+    assert_grep '不存在或不在這次指令的範圍內' "$FX/err"
+  fi
+done <<'EOF'
+bash tests/run.sh hooks fine|runsh-two.txt|keep
+bash tests/run.sh hooks.test.sh fine.test.sh|runsh-two.txt|keep
+bash tests/run.sh tests/hooks.test.sh|runsh-one.txt|keep
+bash tests/run.sh hooks.test.sh|runsh-two.txt|drop
+bash tests/run.sh tests/hooks.test.sh|runsh-two.txt|drop
+EOF
 # 從子資料夾跑、點開頭但不是 ./ 的篩選字：照原樣比對子字串，不換算成路徑
 sed 's#packages/db/##' "$F/vitest-skipped.txt" > "$FX/vitest-skipped-sub.txt"
 n="$(lines "$J")"

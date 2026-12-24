@@ -228,3 +228,14 @@ args_lost_status() { # <repo> <slug> <mode>
   esac
   return "$rc"
 }
+
+# Stop hook 與 commit 閘門共用的規格格式檢查，呼叫端要先 source bin/lib/check.sh。規格都對時什麼都不印；
+# check_gherkin 讀不到禁用模糊詞清單時回非 0，放不放行由呼叫端決定
+spec_format_msg() { # <卡目錄> <slug> <最後一句：改好之後做什麼>
+  local missing
+  missing="$(check_gherkin "$1")" || return 1
+  [ -n "$missing" ] || return 0
+  printf '%s' "opsx：${2} 的 spec 不合 Gherkin 寫法（opsx check ${2}）：
+$missing
+$3"
+}

@@ -45,6 +45,7 @@ opsx_merge-card() {
   [ -z "$files" ] || die "merge-card: 來源 $src 的 attachments/ 有附件，附件隨來源歸檔，併進去拆不回來，兩張卡都沒動：${files}"
   closing_ready merge-card "$top" "$src"
 
+  # 來源的使用者裁示（rulings.py 認的列）由 cardmerge.py 在歸檔前寫進目標：協調者答目標卡的 gate 時只讀目標的 decisions.tsv
   local rc=0 left
   closing_argv "$top" "$src" "併到 $repo/$into" merged-into
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cardmerge.py" "$top" "$src" "$into" "$(now_iso)" "${flags#,}" -- "${CLOSING_ARGV[@]}" || rc=$?

@@ -270,6 +270,17 @@ assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'
 grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令"
 ! grep -qF -- 'even a read' "$FX/noci" || fail "No CI 段不該再寫 hook 連讀都擋的繞路說明"
+
+# --- open-tasks-hidden-by-mr D8：Agent A 查 light flow 的假設有沒有違反使用者裁示，違反算 MUST_FIX（文字契約）---
+grep -F '**Agent A, spec conformance**' "$SK" > "$FX/agent-a"
+[ -s "$FX/agent-a" ] || fail "review 少 Agent A 段"
+assert_fixed 'When proposal.md'"'"'s What Changes ends in 假設 sentences (the light flow of a chore or bug-fix card), check each 假設 against the user'"'"'s rulings' "$FX/agent-a"
+assert_fixed 'A 假設 that contradicts a ruling is MUST_FIX, and the finding quotes the ruling.' "$FX/agent-a"
+# D20：哪些列算裁示照 rulings.py，不只看 who 與 tag
+assert_fixed 'the decisions.tsv rows the plugin'"'"'s `bin/lib/rulings.py` counts as user rulings' "$FX/agent-a"
+assert_fixed 'not a row with 代跑結果, 依使用者裁示： or 使用者既定規則 in it, not a 併進： row, and not the answer to a gate with `needs: run` or `by: coordinator`' "$FX/agent-a"
+grep -qF 'whose who is 你 and whose tag is 已決定' "$FX/agent-a" && fail "review Agent A 不能只看 who 與 tag"
+assert_fixed 'The lead writes the main checkout paths of inbox.md and decisions.tsv into the brief.' "$FX/agent-a"
 # grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的；這段要留在檔尾
 rm -rf "$FX"
 source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"

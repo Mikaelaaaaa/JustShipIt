@@ -17,7 +17,7 @@ assert cols[1:] == ["claude", "替你決定", "選了 SQLite", "bench.txt"], col
 PY
 
 # 證據省略：第五欄在，是空字串
-opsx log eval-core 你 已停止 停止 || fail "no evidence rc"
+opsx log eval-core claude 已停止 停止 || fail "no evidence rc"
 assert_eq "$(tail -1 "$T" | awk -F'\t' '{print NF "|" $5}')" "5|"
 
 # 文字裡的 tab 與換行換成空白
@@ -31,11 +31,11 @@ opsx log eval-core claude 隨便 "x" 2> "$FX/err"; assert_eq $? 2; assert_grep '
 assert_rc 2 opsx log eval-core "" 已決定 "x"
 assert_rc 2 opsx log eval-core claude 已決定
 cmp -s "$T" "$FX/before.tsv" || fail "decisions 不該變"
-assert_rc 2 opsx log nope 你 已決定 "x"
+assert_rc 2 opsx log nope claude 已決定 "x"
 assert_no_file "$R/openspec/changes/nope"
 
 # --repo：不在 repo 裡也能寫
-cd "$FX"; opsx log eval-core 你 已決定 "從外面寫" --repo "$R" || fail "--repo"
+cd "$FX"; opsx log eval-core claude 已決定 "從外面寫" --repo "$R" || fail "--repo"
 assert_eq "$(tail -1 "$T" | cut -f4)" "從外面寫"
 
 # symlink-safe-writes：decisions.tsv、sync.log 是 symlink → 拒絕、非 0、訊息含路徑、目標不變
@@ -106,4 +106,25 @@ cmp -s "$M" "$FX/m-before.tsv" || fail "不認得的 tag 不該寫 decisions"
 opsx log m agent 自動採用 "x" || fail "自動採用 rc"
 assert_eq "$(tail -1 "$M" | cut -f2-4)" $'agent\t自動採用\tx' "自動採用寫成一列"
 assert_eq "$(wc -l < "$M" | tr -d ' ')" 2 "自動採用只多一列"
+
+# who 是「你」或「系統」：worker 不能用 opsx log 寫出使用者裁示或系統紀錄（open-tasks-hidden-by-mr D12）
+# <who>|<結束碼 0 或 2>|<寫進去的 who，- 是不寫>
+while IFS='|' read -r who want got; do
+  cp "$M" "$FX/who-before.tsv"
+  opsx log m "$who" 已決定 "某個決定" 2> "$FX/err"; rc=$?
+  assert_eq "$rc" "$want" "who「${who}」的結束碼"
+  if [ "$got" = - ]; then
+    cmp -s "$M" "$FX/who-before.tsv" || fail "who「${who}」不該寫進 decisions.tsv"
+    assert_grep '使用者' "$FX/err"
+    grep -q coordinator "$FX/err" && fail "who「${who}」的拒收訊息不該列 coordinator（D33）"
+  else
+    assert_eq "$(tail -1 "$M" | cut -f2)" "$got" "who「${who}」寫進去的 who"
+  fi
+done <<'ROWS'
+claude|0|claude
+你|2|-
+系統|2|-
+ 你 |2|-
+你們|0|你們
+ROWS
 echo ok
