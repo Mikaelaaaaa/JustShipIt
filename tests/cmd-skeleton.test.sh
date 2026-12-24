@@ -46,7 +46,7 @@ has_commit "$(printf 'echo "a <<b" ; cat <<EOF\ngit commit -m x\nEOF')" && fail 
 has_commit $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF' || fail "ANSI-C 引號內的 <<EOF 吞掉了 commit：$(skel $'echo $\'\\\'<<EOF\'\ngit commit -m x\nEOF')"
 # --- 骨架耗時對長度是線性的（hook 逾時等於放行）：2n 的最短 CPU 時間 < n 的 3 倍 + 0.2 秒 ---
 # 量的是骨架程序的 CPU 時間，不含排程等待，機器忙不忙判定都一樣；heredoc、distinct 換行讓每個開頭都走到 code_mask 查表
-# 驗收：openspec/changes/skeleton-ratio-flaky/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/ratio-spec-sync/specs/command-gate-bypass/spec.md「骨架耗時對長度線性，以 CPU 時間判定」
 for kind in heredoc dollar arith distinct; do
   got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$SK" "$kind" "$FX")" || fail "skeleton-ratio.pl ${kind} 沒跑完"
   case "$got" in
@@ -54,9 +54,9 @@ for kind in heredoc dollar arith distinct; do
     *) fail "${kind} 的骨架耗時不是線性或 git commit 不見（n 秒 2n 秒 判定）：${got}" ;;
   esac
 done
-# sys 時間二次方成長、user 時間很少的骨架要判成 slow：比例腳本只算 user 時這支會判成 ok
-# 放在 user 為主的二次方骨架前面，量法退回只算 user 時先由這條報錯
-# 驗收：openspec/changes/skeleton-ratio-cpu-gaps/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
+# sys 時間二次方成長、user 時間很少的骨架要判成 slow：比例腳本只算 user 時這支會判成 ok，sys 算兩次時由 n 秒數區間報錯
+# 後面那支空轉的二次方骨架每圈呼叫 times，sys 約佔 43%，它靠 n 秒數下限 0.5 抓只算 user 或只算 sys
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/ratio-spec-sync/specs/command-gate-bypass/spec.md「sys 時間二次方成長的骨架判成 slow（正例）」
 # 讀失敗就 die：停止條件只看 sys 時間，讀不到時會在 user 時間裡空轉不停
 # user 時間超過目標的 25% 也 die：平台把讀 /dev/zero 記成 user 時，只算 user 的量法也會判 slow，這條就分不出來了
 cat > "$FX/sys-quad-skeleton.pl" <<'EOF'
@@ -72,6 +72,8 @@ print $in;
 EOF
 got="$(perl "$OPSX_ROOT/tests/skeleton-ratio.pl" "$FX/sys-quad-skeleton.pl" arith "$FX")" || fail "skeleton-ratio.pl 對 sys 二次方骨架沒跑完"
 case "$got" in *" slow both") ;; *) fail "sys 時間二次方成長的骨架要判成 slow（n 秒 2n 秒 判定）：${got}" ;; esac
+# 實測 n 那次約 0.64 秒；sys 算兩次時約 1.25，判定照樣是 slow，只有秒數分得出來
+perl -e 'exit !($ARGV[0] >= 0.5 && $ARGV[0] <= 1.0)' "${got%% *}" || fail "sys 二次方骨架 n 那次的 CPU 秒數要在 0.5 到 1.0 之間，量法把 sys 算兩次或只算 user 時會落在外面：${got}"
 # 反例：耗時隨長度二次方成長的骨架要判成 slow
 # 空轉到自己的 CPU 時間到 0.6 ×（長度 / 16000）² 秒為止，不寫死次數：機器多快 n 那次都約 0.6 秒，+ 0.2 的寬限蓋不掉 4 倍
 cat > "$FX/quad-skeleton.pl" <<'EOF'
@@ -307,14 +309,62 @@ done
 # --- # 只在 shell 拼好的字開頭才開註解：續行拿掉後、跳脫字元之後的 # 留在字裡 ---
 # 驗收：openspec/changes/skeleton-continuation-hash/specs/skeleton-comment-start/spec.md「續行或跳脫空白後的 # 留在字裡」
 for row in $'git -C x\\\n#y status a|git -C x#y status a' 'echo a\ #b; git status|echo a\ #b; git status' \
-  $'echo y\\\n\\\n#d e|echo y#d e' 'echo a\;#b; git status|echo a\;#b; git status'; do
+  $'echo y\\\n\\\n#d e|echo y#d e' 'echo a\;#b; git status|echo a\;#b; git status' \
+  $'echo \'a\'\\\n#b status|echo a#b status' $'echo "a"\\\n#b status|echo a#b status'; do
   assert_eq "$(shell_only "${row%%|*}")" "${row#*|}" "--shell-only 續行與跳脫後的 #：${row%%|*}"
 done
+# 算術與參數展開裡的 # 不開註解，沒有結尾時一路到輸入結尾；${x:-"a}"#b}、${x:-${y}#b} 照 bash 實跑：# 留在字裡
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/comment-start-contexts/specs/skeleton-comment-start/spec.md「算術與參數展開裡的 # 留在字裡」
+for row in '(( #1 )); git status|0; git status' 'echo ${x:-a #b}; git status|echo ${x:-a #b}; git status' \
+  '(( 2>#1 )); git status|0; git status' 'for (( i=0; i<#1; i++ )); do :; done; git status|for 0; do :; done; git status' \
+  'echo ${x:-(#b}; git status|echo ${x:-(#b}; git status' 'echo ${x/>#a/Z}; git status|echo ${x/ > #a/Z}; git status' \
+  'echo ${x:-a #b|echo ${x:-a #b' 'echo `#x`; git status|echo `#x`; git status' \
+  'echo $(( #1 )); git status|echo 0; git status' 'echo ${x:-"a}" #b}; git status|echo ${x:-a} #b}; git status' \
+  'echo ${x:-${y} #b}; git status|echo ${x:-${y} #b}; git status' '(( (1) + #1 )); git status|0; git status'; do
+  assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 算術與參數展開裡的 #：${row%|*}"
+done
+# bash 當成註解的文字不能被當成程式碼：裡面的引號或 <<B 會吞掉後面真的指令。每列照 bash 實跑，git status 都會執行
+for c in $'echo ${x:-$(echo a #\'\n)}\ngit status\necho \'x\'' $'echo $(( $(echo 1 #\'\n) ))\ngit status\necho \'x\'' \
+  'echo ${x:-$(echo }) #}; git status' $'echo $${ #\'\ngit status\necho \'x\'' $'((true) #\'\n)\ngit status\necho \'x\'' \
+  $'((echo a) #<<E\n)\ngit status\nE' $'echo ${x:-$((echo a) )} #<<B\ngit status\nB' \
+  $'cat <<\'A\'\n${\nA\necho x # <<B\ngit status\nB' $'cat <<\'A\'\n((\nA\necho x # <<B\ngit status\nB' \
+  'echo `echo a >#b`; git status' 'echo `cat <#b`; git status' 'echo `echo a #b`; git status' \
+  'echo ${x:-`echo a #b`}; git status' 'if(( #1 )); then :; fi; git status' 'while(( #1 )); do :; done; git status' \
+  'for((i=0; i< #1; i++)); do :; done; git status' \
+  $'cat <<"A"\n${\nA\necho x # } <<B\ngit status\nB' $'cat <<"A"\n`\nA\necho x # ` <<B\ngit status\nB' \
+  $'cat <<"A"\n((\nA\necho x # )) <<B\ngit status\nB' $'cat <<"A"\n$((\nA\necho x # )) <<B\ngit status\nB' \
+  $'echo ${x:-$(case a in a) : #\'\n;; esac)}\ngit status\necho \'x\'' $'((echo `: #))` ) #\'\n)\ngit status\necho \'x\'' \
+  $'((echo $(: #)))\n) ) #\'\n)\ngit status\necho \'x\'' $'echo `: #\\`x`; : # ` <<B\ngit status\nB' \
+  $'echo `true # \\` \'`\ngit status\necho \'x\''; do
+  case "$(shell_only "$c")" in *'git status'*) ;; *) fail "--shell-only 要留下 bash 會執行的 git status：$c" ;; esac
+  case "$(printf '%s' "$c" | perl "$SK")" in *'git status'*) ;; *) fail "骨架要留下 bash 會執行的 git status：$c" ;; esac
+done
+# 沒關上的 (( 與 $((：bash 整段報錯、什麼都不跑，所以 --shell-only 可以丟掉後面；守衛讀的骨架照樣留著 git status（design D5）
+for c in '(( #1 ; git status' 'echo $(( #1 ; git status'; do
+  case "$(printf '%s' "$c" | perl "$SK")" in *'git status'*) ;; *) fail "沒關上的算術：骨架要留著後面的 git status：$c" ;; esac
+done
+# 框裡的字首 # 到換行之間有引號、反引號或 << 時，整條原文交給守衛，後面再接上照常產生的骨架（多擋，不漏擋；design D16、D17）
+for c in $'echo $(: # it\'s\n); ls' $'echo ${x:-$(: # <<E\n)}; ls' $'cat <<"A"\n${\nA\necho x # } <<B\ngit status\nB' \
+  $'echo `: #\\`x`; : # ` <<B\ngit status\nB'; do
+  out="$(shell_only "$c")"
+  assert_eq "${out:0:${#c}}" "$c" "--shell-only 框裡註解有引號或 << 時開頭是原文：$c"
+  [ "${#out}" -gt "${#c}" ] || fail "--shell-only 原文後面要接上骨架：$c"
+done
+# 原文裡的跳脫不拆，靠骨架那一份才看得到拆好的指令名
+has_commit $'echo $(: # it\'s now\n); git c\\ommit -m wip' || fail "原文輸出時骨架那一份要有 git commit：$(skel $'echo $(: # it\'s now\n); git c\\ommit -m wip')"
 # 驗收：同上 spec「真的註解照舊丟掉」
-for cmd in 'echo x #c status' $'true # it\'s\n' $'echo x \\\n#c status' $'echo a;\\\n#b status' $'\\\n#x status'; do
-  word=status
-  case "$cmd" in *"it's"*) word="it's" ;; esac
-  case "$(shell_only "$cmd")" in *"$word"*) fail "--shell-only 真的註解要丟掉：$cmd → $(shell_only "$cmd")" ;; esac
+# 註解丟掉之後留下的空白與換行不算：比對去掉結尾空白後的整段骨架
+trimmed() { local s; s="$(shell_only "$1")"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+for row in 'echo x #c status|echo x' $'true # it\'s\n|true' $'echo x \\\n#c status|echo x' $'echo a;\\\n#b status|echo a;' \
+  $'\\\n#x status|' '(( 1 )) #x; git status|0' '(( (1+2)*3 )) #x; git status|0'; do
+  assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 真的註解要丟掉：${row%|*}"
+done
+# $(…) 裡的巢狀括號不收命令替換：(true) 的 ) 之後 #b 仍是註解
+assert_eq "$(trimmed $'echo ${x:-$( (true) #b\n)}; git status')" $'echo ${x:-$( (true) \n)}; git status' "--shell-only \$(…) 裡的巢狀括號"
+# 轉向符號之後的 # 跟 bash 一樣開註解
+# 驗收：openspec/changes/live-spec-skeleton-cpu-sync/subs/comment-start-contexts/specs/skeleton-comment-start/spec.md「轉向符號後的 # 開註解」
+for row in 'echo a >#b; git status|echo a >' 'cat <#b; git status|cat <' 'echo a 2>#b; git status|echo a 2>'; do
+  assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 轉向符號後的 #：${row%|*}"
 done
 
 case "$(shell_only $'python3 - <<\'EOF\'\nprint(a & b)\nEOF\nls')" in *'&'*) fail "--shell-only：python 的 heredoc 本體要丟掉" ;; esac
