@@ -117,8 +117,12 @@ resume_agent A 5 > "$T"; assert_rc 0 bg
 
 # --- 取檔案大小：GNU stat 的 -f 是檔案系統狀態，先在 stdout 印多行再失敗；要只讀尾端 8 MB ---
 mkdir -p "$FX/gnubin"
-printf '#!/usr/bin/env bash\ncase "$1" in\n  -f) printf "  File: \\"%%s\\"\\n    ID: 0 Namelen: 255 Type: apfs\\n" "$3"; exit 1 ;;\n  -c) exec /usr/bin/stat -f %%z "$3" ;;\nesac\nexit 1\n' > "$FX/gnubin/stat"; chmod +x "$FX/gnubin/stat"
+printf '#!/usr/bin/env bash\ncase "$1" in\n  -f) printf "  File: \\"%%s\\"\\n    ID: 0 Namelen: 255 Type: apfs\\n" "$3"; exit 1 ;;\n  -c) wc -c < "$3" | tr -d " " ;;\nesac\n' > "$FX/gnubin/stat"; chmod +x "$FX/gnubin/stat"
 bgp() { ( PATH="$1:$PATH"; source "$OPSX_ROOT/bin/lib/stage.sh"; st_background_running "$T" ); }
+# Monitor 在尾端 8 MB 裡：大小讀對才找得到（大小讀不到時一樣回 1，所以這一段才分得出 stat 的順序）
+{ yes '{"type":"assistant","message":"filler"}' | head -c 8200000; printf '\n'; start_monitor job1; } > "$T"
+assert_rc 0 bgp "$FX/gnubin"
+# Monitor 在開頭、超出尾端 8 MB：只讀尾端就看不到
 { start_monitor job1; yes '{"type":"assistant","message":"filler"}' | head -c 8200000; } > "$T"
 assert_rc 1 bgp "$FX/gnubin"
 # 大小不是整數（stat 只印出別的東西）：當作沒有背景工作
