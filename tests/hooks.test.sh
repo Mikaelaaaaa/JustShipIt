@@ -1070,6 +1070,9 @@ while IFS='|' read -r warn suggestion; do
   if [ "$warn" = warn ]; then
     printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext' | grep -q '不會算任何檔' || fail "gate-q: 建議帶 quiet 要提醒：$suggestion → $out"
     grep -q "\"gate\": \"q$qn\"" "$GJ" || fail "gate-q: 提醒時指紋也要記下：$suggestion → $(cat "$GJ" 2>/dev/null)"
+    # 提醒講輸出的樣子，不點名 -q（design D8）
+    printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext' | grep -q '沒有每檔一行' || fail "gate-q: 提醒要說輸出沒有每檔一行：$suggestion → $out"
+    ! printf '%s' "$out" | grep -q 'pytest -q' || fail "gate-q: 提醒不點名 pytest -q：$suggestion → $out"
   else
     ! printf '%s' "$out" | grep -q '不會算任何檔' || fail "gate-q: 建議不帶 quiet 不提醒：$suggestion → $out"
   fi
@@ -1080,9 +1083,14 @@ warn|跑 `pytest -q tests/test_a.py` 把輸出貼回
 warn|跑 `uv run pytest --quiet tests/test_a.py` 把輸出貼回
 warn|跑 `pytest -sq tests/test_a.py` 把輸出貼回
 warn|跑 `pytest -qq tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --cov -q tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -v tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbose tests/test_a.py` 把輸出貼回
 -|跑 `pytest tests/test_a.py` 把輸出貼回
 -|跑 `pnpm vitest run a.test.ts` 把輸出貼回
 -|請在沙盒外跑 ring3 測試，把輸出貼回
+-|跑 `pytest -kquery tests/test_a.py` 把輸出貼回
+-|跑 `pytest -mquick tests/test_a.py` 把輸出貼回
 -|跑 `pytest -k quick tests/test_a.py` 把輸出貼回
 EOF
 # 同一個 gate 再寫一次 gates.md：指紋已記過，不重印提醒

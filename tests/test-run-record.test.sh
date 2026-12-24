@@ -330,6 +330,9 @@ EOF
 # 真的 -q 單檔輸出照舊把總數補給那個檔；-q 失敗時的 traceback 行與短摘要不算檔行
 printf '....  [100%%]\n4 passed in 0.01s\n' > "$FX/q-only.txt"
 printf '.F  [100%%]\n=================================== FAILURES ===================================\n___________________________________ test_b ___________________________________\n\n    def test_b():\n>       assert False\nE       assert False\n\ntests/test_a.py:5: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_a.py::test_b\n1 failed, 1 passed in 0.01s\n' > "$FX/q-fail.txt"
+# pytest-cov 的表格行（路徑後面是數字欄和百分比）不是檔行，-q 單檔照舊補
+printf '....  [100%%]\n\n---------- coverage: platform darwin, python 3.12.4-final-0 ----------\nName              Stmts   Miss  Cover   Missing\n-----------------------------------------------\nsrc/app.py           10      2    80%%   5-6\ntests/test_a.py       8      0   100%%\n-----------------------------------------------\nTOTAL                18      2    89%%\n\n4 passed in 0.01s\n' > "$FX/q-cov.txt"
+printf '.F  [100%%]\n\n---------- coverage: platform darwin, python 3.12.4-final-0 ----------\nName              Stmts   Miss  Cover\n-------------------------------------\nsrc/app.py           10      0   100%%\n-------------------------------------\nTOTAL                10      0   100%%\n\n1 failed, 1 passed in 0.01s\n' > "$FX/q-cov-fail.txt"
 while IFS='|' read -r event cmd fx want verdict_want; do
   n="$(lines "$J")"
   hook "$R" "$event" "$cmd" "$fx" >/dev/null || fail "hook 報錯：$cmd"
@@ -340,6 +343,8 @@ done <<EOF
 PostToolUse|pytest -q tests/test_a.py|$FX/q-only.txt|4 0 0|green
 PostToolUse|pytest tests/test_a.py|$FX/q-only.txt|4 0 0|green
 PostToolUseFailure|pytest -q tests/test_a.py|$FX/q-fail.txt|1 0 1|red
+PostToolUse|pytest -q --cov=src tests/test_a.py|$FX/q-cov.txt|4 0 0|green
+PostToolUseFailure|pytest -q --cov=src tests/test_a.py|$FX/q-cov-fail.txt|1 0 1|red
 EOF
 
 # ---------- 沒有每檔結果的紀錄照寫、退出 0，hook 告訴 agent 不算任何檔（D4）----------

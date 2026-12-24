@@ -4,7 +4,7 @@
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
         輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條、建議帶 :: 或貼回的 pytest 輸出沒有每檔一行時只記總數，輸出有失敗則列到的檔（或建議裡那個檔）照寫成紅。
         寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
-    $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋；新記的 gate 建議用 pytest -q 時 stderr 印含「不會算任何檔」的一句
+    $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋；新記的 gate 建議的 pytest 帶 -q 或 -v 時 stderr 印含「不會算任何檔」的一句
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
 <cwd> 是指令跑的目錄：指紋取它所在的 worktree，輸出裡的相對路徑從它算。卡是 slug，子殼是 <主>--<子>。
@@ -59,6 +59,8 @@ PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
 PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
 # 不管進度字元認不認得，以 .py 路徑加空白開頭的就是檔行；-q 的 traceback（.py:5:）與短摘要（FAILED …）不是
 PYTEST_FILE_SHAPE = re.compile(r"^\S+\.py\s")
+# pytest-cov 的表格行：路徑後面是數字欄再接百分比（term-missing 還有 Missing 欄），不是檔行
+PYTEST_COV_ROW = re.compile(r"^\S+\.py(?:\s+\d+)+\s+\d+(?:\.\d+)?%(?:\s.*)?$")
 PYTEST_CONT = re.compile(r"^([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
 # import 時就整個模組 skip 的檔只在 collected 行留下數字，沒有進度字元
 PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
@@ -285,7 +287,8 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄。
     # 輸出裡有檔行形狀的行卻解析不出檔時，那是字元認不得的檔行，不是 -q 格式，不補（design D3）
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
-    if len(paths) == 1 and next(iter(paths)).endswith(".py") and not any(PYTEST_FILE_SHAPE.match(line) for line in output.splitlines()):
+    shaped = any(PYTEST_FILE_SHAPE.match(line) and not PYTEST_COV_ROW.match(line) for line in output.splitlines())
+    if len(paths) == 1 and next(iter(paths)).endswith(".py") and not shaped:
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
     return files, totals, 0, 0, bool(files)
 
@@ -300,7 +303,6 @@ def under(key: str, root: str) -> bool:
 
 # 每種格式一個：給指令參數，回「紀錄裡這個檔存在、且在這次指令的範圍內」的判斷。
 # 範圍猜不準時一律往放寬的方向猜，合法的跑法不能被擋。
-PYTEST_QUIET_SHORT = re.compile(r"^-[A-Za-z]*q[A-Za-z]*$")
 PYTEST_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
                      "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config",
                      "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--tb", "-n", "--durations"}
@@ -435,21 +437,23 @@ def gate(main_top: str, cwd: str, card: str, gates_md: str) -> int:
         fp = fingerprint(worktree_top(cwd))
         for g in new:
             append_record(path, {"gate": g["id"], "opened_at": g.get("opened_at", ""), "fingerprint": fp, "at": now_iso()})
-            # 趁 agent 還能改建議時告訴它，不擋 gate：目標 repo 的 addopts = -q 本來就抓不到（design D7）
-            if suggests_quiet_pytest(g.get("建議", "")):
-                print("opsx test-record: gate %s 的建議用 pytest -q，貼回的 -q 輸出不會算任何檔，改成不帶 -q 的指令" % g["id"], file=sys.stderr)
+            # 趁 agent 還能改建議時告訴它，不擋 gate：目標 repo 的 addopts = -q 本來就抓不到（design D7、D8）
+            if suggests_no_file_lines(g.get("建議", "")):
+                print("opsx test-record: gate %s 建議的 pytest 指令改了輸出格式，貼回的輸出沒有每檔一行，不會算任何檔；改成預設格式（不帶 -q、-v）的指令" % g["id"], file=sys.stderr)
     return 0
 
 
-def suggests_quiet_pytest(text: str) -> bool:
-    """建議裡的測試指令是 pytest 且帶 --quiet 或含 q 的短選項組合（-q、-qq、-sq）；帶值選項的值（-k quick）不算。"""
+# 不帶值、能跟別的短選項黏在一起的旗標；-k、-m 這類帶值選項黏著值（-kquery）時第一個字母不在裡面
+PYTEST_VERBOSITY_SHORT = re.compile(r"^-[sxlqv]*[qv][sxlqv]*$")
+
+
+def suggests_no_file_lines(text: str) -> bool:
+    """建議裡的測試指令是 pytest 且改了 verbosity（-q、-v、--quiet、--verbose，或含 q、v 的短旗標組合），輸出就不會有每檔一行。"""
     cmd, _ = suggested_command(text)
     kind = command_kind(cmd) if cmd else None
     if kind is None or kind[0] != "pytest":
         return False
-    args = kind[1]
-    return any(a == "--quiet" or PYTEST_QUIET_SHORT.match(a)
-               for prev, a in zip([""] + args, args) if prev not in PYTEST_VALUE_OPTS)
+    return any(a in ("--quiet", "--verbose") or PYTEST_VERBOSITY_SHORT.match(a) for a in kind[1])
 
 
 def suggested_command(text: str) -> tuple:
@@ -516,9 +520,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             return NOT_RECOGNISED
     # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
     files, totals, unattributed, unlisted, from_args = parsed
-    # 貼回的 -q 輸出沒列出檔，看不出人跑的是整個檔還是單一案例，總數不算給建議裡的檔（design D1、D2）
+    # 貼回的輸出沒列出檔（-q、-v），看不出人跑的是整個檔還是單一案例，總數不算給建議裡的檔（design D1、D2、D8）
     if source == "answer" and from_args and not uncounted:
-        uncounted = "貼回的輸出沒有每檔一行（pytest -q），看不出跑了整個檔"
+        uncounted = "貼回的輸出沒有每檔一行，看不出跑了整個檔；改用預設格式（不帶 -q、-v）重跑"
     # 檔行的失敗符號（vitest ❯／×）可能是總數沒算到的失敗，也算這次有失敗
     failed_seen = totals["failed"] > 0 or any(c["failed"] for c in files.values())
     # 只記總數的紀錄看不出跑的範圍，不能讓檔變綠；但輸出有失敗時列到的檔照寫成紅，不讓同內容較舊的綠繼續算數

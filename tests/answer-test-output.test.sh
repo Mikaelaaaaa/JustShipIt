@@ -89,6 +89,19 @@ assert_eq "$rc" 0 "-q 通過的貼回 add 退出 0：$err"
 assert_eq "$(lines "$J")" "$((n + 1))" "-q 通過的貼回寫一筆只記總數的紀錄"
 assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] == null')" true "紀錄裡沒有 tests/test_a.py"
 printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任何檔：$err"
+# 說明講輸出的樣子，不點名 -q：-v 貼回也走這段（design D8）
+printf '%s' "$err" | grep -q '沒有每檔一行' || fail "stderr 要說輸出沒有每檔一行：$err"
+! printf '%s' "$err" | grep -q 'pytest -q' || fail "stderr 不點名 pytest -q：$err"
+# -v 單檔貼回：每案例一行（檔::案例）不是每檔一行，同樣只記總數，說明一樣不點名 -q（design D8）
+gates '跑 `pytest -v tests/test_a.py` 把輸出貼回'; opened
+n="$(lines "$J")"
+rc=0; err="$(printf 'tests/test_a.py::test_a PASSED                  [100%%]\n\n======= 1 passed in 0.01s =======\n' | opsx test-record add --source answer --card demo-card --repo "$R" --cmd '跑 `pytest -v tests/test_a.py` 把輸出貼回' 2>&1 >/dev/null)" || rc=$?
+assert_eq "$rc" 0 "-v 通過的貼回 add 退出 0：$err"
+assert_eq "$(lines "$J")" "$((n + 1))" "-v 通過的貼回寫一筆只記總數的紀錄"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] == null')" true "-v 貼回的紀錄裡沒有 tests/test_a.py"
+printf '%s' "$err" | grep -q '沒有每檔一行' || fail "-v 貼回 stderr 要說輸出沒有每檔一行：$err"
+! printf '%s' "$err" | grep -q 'pytest -q' || fail "-v 貼回 stderr 不點名 pytest -q：$err"
+gates '跑 `pytest -q tests/test_a.py` 把輸出貼回'; opened
 n="$(lines "$J")"
 err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-q.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：pytest -q"
 assert_eq "$(lines "$J")" "$((n + 1))" "answer 貼回 -q 通過也寫一筆"
