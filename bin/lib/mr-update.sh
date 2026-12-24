@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# opsx mr-update <slug> [--repo <top>] [--title <title>]：用卡的 mr.md 換掉 MR 描述；report.md 還沒有 MR 網址、或那張已合併／關閉時，從目前分支開一張到 main。
+# opsx mr-update <slug> [--repo <top>] [--title <title>]：用卡的 mr.md 換掉 MR 描述；report.md 還沒有 MR 網址、或那張已合併／關閉時，從目前分支開一張到 remote 上最新的週分支，沒有週分支就到 main。
 # glab 沒有讀檔參數，而 --description "$(cat mr.md)" 的寫法過不了 MR 閘門，所以內文在這裡讀進來，當一個參數交給 glab。
 # 送出前檢查格式，送出後讀回比對；任一步失敗都非 0 結束、說出哪一步，不重試。不碰 auto-merge：合併類動作是第三級。
 # 授權由 hooks/opsx-grant-gate.sh 把這條指令當第二級 mr 查。
 
 # shellcheck source=/dev/null
-source "$OPSX_ROOT/bin/lib/mr.sh"   # mr_forge：forge CLI 限時
+source "$OPSX_ROOT/bin/lib/target-branch.sh"   # weekly_branch；它也載入 mr.sh 的 mr_forge（forge CLI 限時）
 
 opsx_mr-update() {
   : "${OPSX_MR_TIMEOUT:=60}"
@@ -123,17 +123,20 @@ mr_update_edit() { # <forge> <url> <mr.md> <內文> <標題，可空>
 
 # 印新 MR 的網址（forge 輸出裡最後一個 MR 網址）
 mr_update_create() { # <top> <mr.md> <內文> <標題>
-  local remote rurl proj branch out re='https?://[^[:space:]]+/(merge_requests|pull)/[0-9]+'
+  local remote rurl proj branch target out re='https?://[^[:space:]]+/(merge_requests|pull)/[0-9]+'
   remote="$(primary_remote "$1")"
   rurl="$(git -C "$1" remote get-url "$remote" 2>/dev/null)" || die "mr-update: $1 沒有 remote ${remote}，不知道 MR 開在哪" 1
   proj="$(mr_update_remote_proj "$rurl")"
   # 分支取目前目錄：git_toplevel 回主 checkout，在 dispatch worktree 裡用 git -C "$1" 會拿到 main
   branch="$(git_branch)"
-  case "$branch" in ""|HEAD|main|master) die "mr-update: 目前分支是「${branch}」，不能從它開 MR 到 main；到卡的分支上再跑" 1 ;; esac
+  case "$branch" in ""|HEAD|main|master) die "mr-update: 目前分支是「${branch}」，不能從它開 MR；到卡的分支上再跑" 1 ;; esac
+  # 不問舊 MR 的目標：已合併的舊 MR 可能指向已收尾的那一週。
+  # stderr 丟掉：fetch 失敗時照本機的 ref 選，呼叫端把 2>&1 的輸出當 MR 網址讀
+  target="$(weekly_branch "$remote" 2>/dev/null)"
   # 開新 MR 還沒有網址可看，只能看 remote：github.com 用 gh，其餘用 glab，自架 GitHub 會走到 glab 而失敗
   case "$rurl" in
-    *github.com*) out="$(mr_update_forge gh pr create -R "$proj" --head "$branch" --base main --title "$4" --body-file "$2" 2>&1)" || die "mr-update: gh pr create -R $proj 失敗：$out" 1 ;;
-    *) out="$(mr_update_forge glab mr create -R "$proj" --source-branch "$branch" --target-branch main --title "$4" --description "$3" --yes 2>&1)" \
+    *github.com*) out="$(mr_update_forge gh pr create -R "$proj" --head "$branch" --base "$target" --title "$4" --body-file "$2" 2>&1)" || die "mr-update: gh pr create -R $proj 失敗：$out" 1 ;;
+    *) out="$(mr_update_forge glab mr create -R "$proj" --source-branch "$branch" --target-branch "$target" --title "$4" --description "$3" --yes 2>&1)" \
          || die "mr-update: glab mr create -R $proj 失敗：${out}。remote 是自架 GitHub 的話：自架 GitHub 不支援開新 MR，到網頁手動開，把網址寫進 report.md 的 ## MR 段再跑 opsx mr-update" 1 ;;
   esac
   local url=""

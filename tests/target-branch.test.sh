@@ -31,13 +31,13 @@ GH_URL="https://github.com/acme/proj/pull/12"
 run() { (cd "$R" && opsx target-branch own --repo "$R" 2>"$FX/err"); }
 
 # --- 一般場景 ---
-# MR 已開，目標 2612W5；origin 有 2612W4、2612W5
+# MR 已開，目標 2612W4；origin 有 2612W4、2612W5：MR 的目標比最新週分支舊，MR 那一層壞掉時這列會紅
 set_weekly 2612W4 2612W5
 report_with "$GL_URL"
-printf '{"state":"opened","target_branch":"2612W5"}' > "$OPSX_TEST_GLAB_JSON"
+printf '{"state":"opened","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
 out="$(run)"; rc=$?
-assert_eq "$rc" 0 "MR 目標 2612W5：$(cat "$FX/err")"
-assert_eq "$out" 2612W5 "MR 已開時印它的目標分支"
+assert_eq "$rc" 0 "MR 目標 2612W4：$(cat "$FX/err")"
+assert_eq "$out" 2612W4 "MR 已開時印它的目標分支，不取最新週分支"
 assert_eq "$(cat "$FX/err")" "" "MR 查得到時 stderr 是空的"
 assert_grep '^mr view 431 -R gitlab.example.com/acme/proj -F json$' "$OPSX_FAKE_LOG"
 
@@ -104,6 +104,12 @@ assert_eq "$out" 2612W5 "壞 JSON 當作沒有 MR"
 printf '{"state":"opened"}' > "$OPSX_TEST_GLAB_JSON"
 out="$(run)"; rc=$?
 assert_eq "$out" 2612W5 "沒有 target_branch 欄位當作沒有 MR"
+# forge 掛住：逾時後往下找，stderr 說逾時
+printf '{"state":"opened","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+out="$(OPSX_MR_TIMEOUT=1 OPSX_TEST_GLAB_SLEEP=5 bash -c 'cd "$1" && opsx target-branch own --repo "$1" 2>"$2"' _ "$R" "$FX/err")"; rc=$?
+assert_eq "$rc" 0 "glab 逾時不讓查詢失敗：$(cat "$FX/err")"
+assert_eq "$out" 2612W5 "glab 逾時時往下找週分支"
+assert_grep "逾時" "$FX/err"
 
 # --- forge CLI 不在時往下找（反例）：PATH 上沒有 glab 也沒有 gh，origin 沒有週分支 ---
 set_weekly
@@ -117,6 +123,7 @@ out="$(PATH="$NOFORGE_PATH" bash -c 'if command -v glab || command -v gh; then e
 assert_eq "$rc" 0 "沒有 forge CLI：$(cat "$FX/err")"
 assert_eq "$out" main "沒有 forge CLI、沒有週分支時印 main"
 assert_grep "main" "$FX/err"
+assert_grep "找不到 glab" "$FX/err"
 
 # --- fetch 失敗只警告，照本機的 ref 找 ---
 set_weekly 2612W5
@@ -135,6 +142,17 @@ out="$(run)"; rc=$?
 assert_eq "$out" 2612W5 "gitlab remote 上的週分支"
 g rev-parse -q --verify refs/remotes/gitlab/2612W5 >/dev/null || fail "有 gitlab remote 時 fetch 的是 gitlab"
 g remote remove gitlab
+
+# --- remote 的 fetch 設定只含 main：照樣找得到週分支；remote 上已刪的週分支不被選 ---
+g config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+set_weekly 2612W5
+g update-ref -d refs/remotes/origin/2612W5
+g update-ref refs/remotes/origin/2701W1 refs/remotes/origin/main
+out="$(run)"; rc=$?
+assert_eq "$rc" 0 "fetch 設定只含 main：$(cat "$FX/err")"
+assert_eq "$out" 2612W5 "fetch 設定只含 main 時也抓到 2612W5，remote 上沒有的 2701W1 被 prune"
+g rev-parse -q --verify refs/remotes/origin/2701W1 >/dev/null && fail "remote 上已刪的 2701W1 要被 prune"
+g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 # --- 用法錯：沒給 slug ---
 (cd "$R" && opsx target-branch >/dev/null 2>&1); rc=$?

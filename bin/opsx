@@ -54,7 +54,7 @@ opsx <command> [args]
   dedup --candidates --repo <path>     列出沒記號的收件匣卡（P0、P1、P2 都算）：<slug><TAB><提到同一個檔案的其他收件匣卡，逗號分隔>
   sync [--source gitlab|github|debt|obsidian]   撈 sources.toml 的 issue、shortcut: 註解與 obsidian 收件夾進收件匣，去重；每次在 <state>/sync.log 記一行
   mr <card dir> [--refresh]            印卡的 MR 狀態（mr_json）；--refresh 跳過快取重抓並寫快取（collect 的背景重抓用）
-  mr-update <slug> [--repo] [--title]  用卡的 mr.md 換掉 MR 描述並讀回比對；report.md 沒有 MR 網址時用 --title 從目前分支開一張到 main（不碰 auto-merge）
+  mr-update <slug> [--repo] [--title]  用卡的 mr.md 換掉 MR 描述並讀回比對；report.md 沒有 MR 網址時用 --title 從目前分支開一張到 remote 上最新的週分支，沒有就到 main（不碰 auto-merge）
   approve <slug> [--repo] [--sha <使用者看的版本>] [--auto-merge|--no-auto-merge] [--show]   使用者審過 MR：report.md 記審過的版本、記要不要自動合併，卡從下一站繼續（沒有 pane 就重新起）；卡的 agent 不能跑；--show 只印現在的核准
   post-review <slug> [--repo]          唯讀：列出使用者審過之後可能改了行為的檔，一行一個；main 帶進來的、測試檔、產生檔（.gitattributes 標的、openspec/config.yaml 的 generated:）、只改編號的 migration 不列
   merge <slug> [--repo]                核准合併：重驗五條件、dispatch.json 寫一次性核准、叫 agent /opsx-workflow:babysit merge（不自己 glab mr merge）

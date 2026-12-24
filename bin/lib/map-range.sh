@@ -5,7 +5,7 @@
 # 卡在 workplan 的依賴（遞移）裡沒有還沒合的分支：<remote>/<目標分支>...HEAD。
 # 有：HEAD 跟 <remote>/<目標分支>、跟每個 <remote>/<依賴分支> 的 merge-base 合成一個基準 commit，印 <基準>..HEAD。
 # 這些 merge-base 都是 HEAD 的祖先，合出來的樹只有 HEAD 已經有的內容，範圍只剩這張卡自己的改動。
-# 算之前先 fetch 每個依賴分支：本機的遠端分支停在舊位置時，這張卡已經合進來的依賴新 commit 會被算成這張卡的。
+# 算之前先 fetch 目標分支和每個依賴分支，fetch 失敗就非零退出：本機的遠端分支停在舊位置時，這張卡已經合進來的依賴新 commit 會被算成這張卡的。
 # fetch 失敗（依賴分支在 remote 上找不到、連不上）：非零退出、stdout 空，不退回 <remote>/<目標分支>...HEAD（那會把依賴的程式放回表上）。
 # 依賴跟 main 衝突：用 merge-tree 照樣寫出的樹（衝突檔帶標記）當基準，衝突檔因此留在範圍內；解衝突是這張卡做的事。
 # 兩個未合依賴互相衝突：非零退出、stdout 空。拿帶標記的樹當基準，表上會多出依賴的程式。
@@ -28,10 +28,8 @@ opsx_map-range() {
   remote="$(primary_remote .)"
   branches="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" open-dep-branches "$top" "$slug")" || exit 1
   target="$(target_branch "$top" "$slug" "$remote")"
-  # MR 那一層只問 forge 不 fetch：MR 指向的分支本機可能還沒有遠端 ref，範圍會指到不存在的 ref
-  if ! git rev-parse -q --verify "refs/remotes/$remote/$target" >/dev/null; then
-    git fetch -q "$remote" "+refs/heads/$target:refs/remotes/$remote/$target" </dev/null || die "map-range: fetch $remote/$target 失敗（目標分支在 remote 上找不到，或連不上）"
-  fi
+  # 每次都 fetch：本機的 ref 不在或停在舊位置時，目標分支上別人新合的 commit 會被算成這張卡的
+  git fetch -q "$remote" "+refs/heads/$target:refs/remotes/$remote/$target" </dev/null || die "map-range: fetch $remote/$target 失敗（目標分支在 remote 上找不到，或連不上）"
   if [ -z "$branches" ]; then
     printf '%s/%s...HEAD\n' "$remote" "$target"
     return 0

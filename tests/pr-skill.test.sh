@@ -51,6 +51,8 @@ for k in 'Without `spec:`, leave that line out and the prompt is five lines.' 'n
 done
 # map-range-weekly-branch：範圍的基準是卡的目標分支（opsx target-branch），不寫死 main
 assert_not_fixed '<remote>/main...HEAD' "$FX/build"
+# R1.1：目標分支由 map-range 自己 fetch，step 1 不只講 stale main
+assert_fixed '`opsx map-range` fetches the target branch itself' "$FX/build"
 
 # --- 產表失敗停在 gate（Examples 每列）、答完怎麼接 ---
 row() { grep -F -- "$1" "$FX/failed" > "$FX/row"; [ -s "$FX/row" ] || fail "失敗段缺：$1"; shift; for k in "$@"; do assert_fixed "$k" "$FX/row"; done; }
@@ -114,8 +116,15 @@ assert_fixed 'no `問題:` line' "$S3"
 S1B="$FX/step1c"
 awk '/^1c\. /{on=1} /^2\. /{on=0} on' "$SK" > "$S1B"
 [ -s "$S1B" ] || fail "skills/pr/SKILL.md 沒有步 1c"
-assert_fixed 'git merge <primary remote>/main' "$S1B"
-assert_fixed 'git fetch <primary remote> main' "$S1B"
+# map-range-weekly-branch R1.4：合的是新 MR 要開去的目標分支，不寫死 main
+assert_fixed 'opsx target-branch <slug> --repo <main checkout>' "$S1B"
+assert_fixed 'git fetch <primary remote> +refs/heads/<target>:refs/remotes/<primary remote>/<target>' "$S1B"
+assert_fixed 'git merge <primary remote>/<target>' "$S1B"
+assert_not_fixed 'git merge <primary remote>/main' "$S1B"
+S4="$FX/step4"; awk '/^4\. /{on=1} /^4b\. /{on=0} on' "$SK" > "$S4"
+[ -s "$S4" ] || fail "skills/pr/SKILL.md 沒有步 4"
+assert_not_fixed 'from the current branch to main' "$S4"
+assert_fixed 'from the current branch to the newest `YYMMW[1-5]` weekly branch on the remote, else to main' "$S4"
 assert_fixed "related tests" "$S1B"
 assert_fixed 'do not push' "$S1B"
 assert_fixed 'never rebase, never force push' "$S1B"

@@ -4,6 +4,8 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes glab gh
 export OPSX_FAKE_LOG="$FX/fake.log"
+# 開新 MR 前會 fetch remote 找週分支：只准本機 file 協定，fake 的 https remote 立刻失敗、不碰網路，週分支用本機的 ref 模擬
+export GIT_ALLOW_PROTOCOL=file
 export OPSX_TEST_GLAB_JSON="$FX/mr.json" OPSX_TEST_GH_JSON="$FX/pr.json"
 
 R="$(mk_repo app https://gitlab.example.com/acme/app.git)"; mk_change "$R" x; C="$R/openspec/changes/x"
@@ -73,6 +75,14 @@ run x --title "feat(x): add y"; assert_eq "$rc" 0 "開新 MR：$out"
 assert_eq "$out" "$OPSX_TEST_CREATE_URL"
 assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch main --title feat(x): add y --description # Summary$' "$OPSX_FAKE_LOG"
 assert_grep '^mr view 77 -R gitlab.example.com/acme/app -F json$' "$OPSX_FAKE_LOG"
+
+# --- 開新 MR，remote 有週分支：目標是最新的週分支，不是 main（map-range-weekly-branch R1.4）---
+git -C "$R" update-ref refs/remotes/origin/2612W4 HEAD
+git -C "$R" update-ref refs/remotes/origin/2612W5 HEAD
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "週分支開新 MR：$out"
+assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch 2612W5 --title feat(x): add y --description # Summary$' "$OPSX_FAKE_LOG"
+git -C "$R" update-ref -d refs/remotes/origin/2612W4
+git -C "$R" update-ref -d refs/remotes/origin/2612W5
 
 # --- 開新 MR 沒給標題 ---
 run x; [ "$rc" -ne 0 ] || fail "沒給 --title 要失敗"
@@ -160,6 +170,11 @@ run x --title "feat(x): add y"; assert_eq "$rc" 0 "github 開新 PR：$out"
 assert_eq "$out" "https://github.com/acme/app/pull/12"
 assert_grep "^pr create -R acme/app --head feat/x/mikaela --base main --title feat(x): add y --body-file $H/openspec/changes/x/mr.md$" "$OPSX_FAKE_LOG"
 assert_grep '^pr view 12 -R acme/app --json body,state,title$' "$OPSX_FAKE_LOG"
+# GitHub 一樣：有週分支時 --base 是它
+git -C "$H" update-ref refs/remotes/origin/2612W5 HEAD
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "github 週分支開新 PR：$out"
+assert_grep "^pr create -R acme/app --head feat/x/mikaela --base 2612W5 --title feat(x): add y --body-file $H/openspec/changes/x/mr.md$" "$OPSX_FAKE_LOG"
+git -C "$H" update-ref -d refs/remotes/origin/2612W5
 cd "$R"
 OPSX_TEST_CREATE_URL="Creating merge request: done"
 run x --title t; [ "$rc" -ne 0 ] || fail "輸出沒有網址要失敗"

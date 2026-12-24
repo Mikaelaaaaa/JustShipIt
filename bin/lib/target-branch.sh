@@ -4,11 +4,13 @@
 # 否則主要 remote 上名稱完整符合 YYMMW[1-5] 的週分支取名稱排序最後一條（YYMM 開頭，字串排序就是時間排序，跨年也一樣）；
 # 兩者都沒有印 main。forge 查不到（CLI 不在、非零退出、逾時、回的不是分支名）只在 stderr 說改用哪一層，不讓查詢失敗。
 # --repo 只決定卡的 report.md 在哪（dispatch worktree 沒有 openspec/）；git 跟 map-range 一樣在目前目錄跑。
-# 「目標分支」只在這裡決定：map-range 的範圍與 apply 合依賴前的同步都用它，兩邊才不會一個比 main、一個比週分支。
+# 「目標分支」只在這裡決定：map-range 的範圍、apply 合依賴前的同步、mr-update 開新 MR 的目標都用它，才不會一個比 main、一個比週分支。
 source "$(dirname "${BASH_SOURCE[0]}")/mr.sh"   # mr_url_parts、mr_forge
 
 target_branch() { # <top> <slug> <remote>
-  local url raw rc=0 b="" why="" ref layer
+  local url raw rc=0 b="" why="" layer
+  # 沒設上限時 forge 掛住，map-range 和 apply 會一起卡住
+  local OPSX_MR_TIMEOUT="${OPSX_MR_TIMEOUT:-30}"
   url="$(st_mr_url "$(st_card_dir "$1" "$2")")"
   if [ -n "$url" ]; then
     mr_url_parts "$url"
@@ -29,22 +31,30 @@ if isinstance(v, str) and v and not any(c.isspace() for c in v):
       [ -n "$b" ] || why="$MR_FORGE 回的資料裡沒有目標分支"
     else
       case "$rc" in
-        124) why="查 MR 逾時（${OPSX_MR_TIMEOUT:-} 秒）" ;;
+        124) why="查 MR 逾時（${OPSX_MR_TIMEOUT} 秒）" ;;
         127) why="找不到 $([ "$MR_FORGE" = github ] && printf gh || printf glab)" ;;
         *) why="查 MR 退出碼 $rc" ;;
       esac
     fi
     if [ -n "$b" ]; then printf '%s\n' "$b"; return 0; fi
   fi
+  b="$(weekly_branch "$3")"
+  if [ "$b" = main ]; then layer="main（$3 上沒有週分支）"; else layer="$3 上最新的週分支 $b"; fi
+  [ -z "$why" ] || warn "target-branch: 讀不到 $url 的目標分支（${why}），改用${layer}"
+  printf '%s\n' "$b"
+}
+
+# 不看 MR 的那兩層：remote 上最新的週分支，沒有就 main。mr-update 開新 MR 時直接用它，舊 MR 的目標可能是已收尾的那一週
+weekly_branch() { # <remote>
+  local ref b=""
+  # 寫明 refspec：remote 的 fetch 設定只含 main 時也抓得到週分支；--prune 清掉 remote 上已刪的週分支。
   # fetch 失敗時本機的 ref 可能是舊的，但仍比直接退回 main 準
-  git fetch -q "$3" </dev/null 2>/dev/null || warn "target-branch: fetch $3 失敗，照本機的 $3/* 找週分支"
+  git fetch -q --prune "$1" "+refs/heads/*:refs/remotes/$1/*" </dev/null 2>/dev/null || warn "target-branch: fetch $1 失敗，照本機的 $1/* 找週分支"
   while IFS= read -r ref; do
     [[ $ref =~ ^[0-9]{4}W[1-5]$ ]] || continue
     if [ -z "$b" ] || [[ $ref > $b ]]; then b="$ref"; fi
-  done < <(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/$3/")
-  if [ -n "$b" ]; then layer="$3 上最新的週分支 $b"; else b=main; layer="main（$3 上沒有週分支）"; fi
-  [ -z "$why" ] || warn "target-branch: 讀不到 $url 的目標分支（${why}），改用${layer}"
-  printf '%s\n' "$b"
+  done < <(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/$1/")
+  printf '%s\n' "${b:-main}"
 }
 
 opsx_target-branch() {

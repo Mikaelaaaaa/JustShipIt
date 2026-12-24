@@ -14,7 +14,7 @@
 #   OPSX_MR_STALE_OK=1（只有 collect 帶）：過期的快取照樣回，重抓丟到背景；沒有快取時照舊同步抓。
 # gh 沒有未解 thread 的欄位（reviewThreads 不是 --json 的欄位），threads 條件用 reviewDecision != CHANGES_REQUESTED 近似。
 
-# forge CLI 的時間上限：OPSX_MR_TIMEOUT 秒，沒設就不限時（只有 Stop hook 會設，它自己只有 10 秒）。
+# forge CLI 的時間上限：OPSX_MR_TIMEOUT 秒，沒設就不限時（Stop hook 會設，它自己只有 10 秒；target-branch 沒設時用 30 秒）。
 # 逾時先 SIGTERM、1 秒後 SIGKILL：gh / glab 是 Go 程式，runtime 接住 SIGALRM 不處理，alarm 殺不掉。
 # 退出碼：124 逾時、127 找不到 perl 或那支 CLI；其餘照 CLI 的。
 mr_forge() {

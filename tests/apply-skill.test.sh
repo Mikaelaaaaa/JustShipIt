@@ -241,12 +241,17 @@ awk '/^### 2b\. /{on=1;print;next} on && /^#{2,3} /{on=0} on' "$SK" > "$MM"
 [ -s "$MM" ] || fail "section missing: ### 2b."
 # 正例：那一步含 depends-on、opsx target-branch、git fetch、git merge，寫在寫測試的步驟（Per task: the skeleton）之前
 # map-range-weekly-branch specs/apply-merge-main-after-deps：merge 的是 opsx target-branch 印的目標分支，不寫死 main
-for k in 'depends-on' 'opsx deps <name> --repo' 'opsx target-branch <name> --repo <主 checkout absolute path>' 'git fetch <primary remote> <target>' 'git merge <primary remote>/<target>' 'before writing any test or code'; do has "$k" "$MM"; done
-for k in 'git fetch <primary remote> main' 'git merge <primary remote>/main'; do assert_not_grep "$k" "$MM"; done
-# 先問目標分支再 fetch：第一個 opsx target-branch 排在第一個 git fetch <primary remote> <target> 前面
-tb="$(grep -nF 'opsx target-branch <name>' "$MM" | head -1 | cut -d: -f1)"
-tf="$(grep -nF 'git fetch <primary remote> <target>' "$MM" | head -1 | cut -d: -f1)"
-[ -n "$tb" ] && [ -n "$tf" ] && [ "$tb" -le "$tf" ] || fail "2b 要先跑 opsx target-branch 再 fetch 目標分支：$(cat "$MM")"
+TFETCH='git fetch <primary remote> +refs/heads/<target>:refs/remotes/<primary remote>/<target>'
+for k in 'depends-on' 'opsx deps <name> --repo' 'opsx target-branch <name> --repo <主 checkout absolute path>' "$TFETCH" 'git merge <primary remote>/<target>' 'before writing any test or code'; do has "$k" "$MM"; done
+for k in 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'git fetch <primary remote> <target>'; do assert_not_grep "$k" "$MM"; done
+# 先問目標分支再 fetch：在「every line is merged or archived」那一條裡，opsx target-branch 排在 fetch 目標分支前面
+MA="$(grep -F 'every line is `merged` or `archived`' "$MM")"
+tb="$(printf '%s\n' "$MA" | grep -boF 'opsx target-branch <name>' | head -1 | cut -d: -f1)"
+tf="$(printf '%s\n' "$MA" | grep -boF "$TFETCH" | head -1 | cut -d: -f1)"
+[ -n "$tb" ] && [ -n "$tf" ] && [ "$tb" -lt "$tf" ] || fail "merged／archived 那一條要先跑 opsx target-branch 再 fetch 目標分支：$MA"
+# 2a 的 merge 把分出點移到最新的目標分支，不寫死 main
+has 'its merge moves the branch point to the newest commit of the target branch' "$SK"
+assert_not_grep 'moves the branch point to the newest main' "$SK"
 [ "$(grep -n '^### 2b\. ' "$SK" | cut -d: -f1)" -lt "$(grep -n '^## Per task: the skeleton' "$SK" | cut -d: -f1)" ] || fail "merge main 那一步要在 Per task 之前"
 # 反例：合不乾淨 abort、開 decision gate 停下，不叫 agent 自己改衝突接著做
 for k in 'git merge --abort' 'type: decision' 'conflicting file' 'then stop'; do has "$k" "$MM"; done
@@ -267,7 +272,7 @@ e0="$(grep -nF 'exits 0 and prints nothing' "$MM" | head -1 | cut -d: -f1)"
 # 已經 merge 過的依賴分支不再 merge（D4：review 退回再 apply 也一樣）；fetch 失敗開 decision gate 停
 MO="$(grep -F 'Any line is `mr-open`' "$MM")"
 [ -n "$MO" ] || fail "2b 要有 mr-open 那一條：$(cat "$MM")"
-for k in 'opsx deps <name> --branches --repo' 'opsx target-branch <name>' 'git fetch <primary remote> <target>' 'git merge <primary remote>/<target>' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' "git log --merges -E --grep=\"<primary remote>/<branch>('|\$)\""; do
+for k in 'opsx deps <name> --branches --repo' 'opsx target-branch <name>' "$TFETCH" 'git merge <primary remote>/<target>' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' "git log --merges -E --grep=\"<primary remote>/<branch>('|\$)\""; do
   printf '%s\n' "$MO" | grep -qF -- "$k" || fail "mr-open 那一條要有「${k}」：$MO"
 done
 # 比對完整分支名（D16）：子字串比對會把 feat/x 當成 feat/x-2 合過

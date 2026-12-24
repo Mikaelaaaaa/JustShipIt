@@ -226,6 +226,8 @@ assert_fixed '產表失敗' "$STEP1"
 assert_fixed 'opsx target-branch <slug>' "$STEP1"
 assert_fixed 'do not fall back to a range against the target branch alone' "$STEP1"
 assert_not_fixed 'a range against main alone' "$STEP1"
+# R1.1：目標分支由 map-range 自己 fetch
+assert_fixed '`opsx map-range` fetches the target branch itself' "$STEP1"
 for f in "$STEP1" "$STEP3"; do grep -qF 'main...HEAD' "$f" && fail "reviewer diff 與範圍判定段不能寫死 main...HEAD：$(grep -F 'main...HEAD' "$f")"; done
 assert_fixed 'git diff --name-only <remote>/main...HEAD' "$CONT"
 for f in "$SK" "$CONT"; do
