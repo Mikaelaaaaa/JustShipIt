@@ -427,6 +427,7 @@ shape_refused() { # <說明> <訊息要含> <workplan 的各行…>：drop 回�
   printf '%s\n' "$@" > "$S2/openspec/workplan.yaml"
   local before; before="$(find "$SCH" -type f -exec shasum {} + | sort; shasum "$S2/openspec/workplan.yaml")"
   local rc=0 out; out="$(opsx drop "$SX" --repo "$S2" -- 不要了 2>&1)" || rc=$?
+  SHAPE_OUT="$out"
   [ "$rc" -ne 0 ] || fail "${what}：形狀不對要拒絕：$out"
   case "$out" in *"$word"*) ;; *) fail "${what}：訊息要提到 ${word}：$out" ;; esac
   case "$out" in *"沒有捨棄"*) ;; *) fail "${what}：要說沒有捨棄：$out" ;; esac
@@ -440,12 +441,14 @@ pr_lines() { # <PR 名> [depends-on 的值]
   printf '%s\n' '        changes:' "          - name: $1" '            status: pending'
 }
 shape_refused "features 是字串" features 'features: abc'
-shape_refused "PR 的 depends-on 是字串" depends-on 'features:' '  - name: fs' '    prs:' "$(pr_lines wx wy)"
+# depends-on 三列比對只有形狀錯才有的「<哪一層> 的 depends-on 不是 list」：wx-2 那列換成「改不乾淨」的錯也會提到 depends-on
+shape_refused "PR 的 depends-on 是字串" "PR wx 的 depends-on 不是 list" 'features:' '  - name: fs' '    prs:' "$(pr_lines wx wy)"
 shape_refused "最上層是 list" 最上層 '- features'
 shape_refused "prs 是 mapping" prs 'features:' '  - name: fs' '    prs:' '      wx: pending'
 shape_refused "changes 的元素是字串" changes 'features:' '  - name: fs' '    prs:' '      - name: wx' '        branch: feat/wx/m' '        status: pending' '        changes: [wx]'
-shape_refused "feature 的 depends-on 是字串" depends-on 'features:' '  - name: fs' '    depends-on: fz' '    prs:' "$(pr_lines wx)"
-shape_refused "無關 PR 的 depends-on 是字串 wx-2" depends-on 'features:' '  - name: fs' '    prs:' "$(pr_lines wx)" "$(pr_lines wy wx-2)"
+shape_refused "feature 的 depends-on 是字串" "feature fs 的 depends-on 不是 list" 'features:' '  - name: fs' '    depends-on: fz' '    prs:' "$(pr_lines wx)"
+shape_refused "無關 PR 的 depends-on 是字串 wx-2" "PR wy 的 depends-on 不是 list" 'features:' '  - name: fs' '    prs:' "$(pr_lines wx)" "$(pr_lines wy wx-2)"
+case "$SHAPE_OUT" in *"改不乾淨"*) fail "無關 PR 的 depends-on 是字串 wx-2：要在形狀檢查擋下，不是走到改不乾淨：$SHAPE_OUT" ;; esac
 # 形狀對：照常捨棄，依賴改寫照舊
 printf '%s\n' 'features:' '  - name: fs' '    prs:' "$(pr_lines wx)" "$(pr_lines wy '[wx]')" > "$S2/openspec/workplan.yaml"
 out="$(opsx drop "$SX" --repo "$S2" -- 不要了 2>&1)"; assert_eq "$?" 0 "形狀對的 workplan 照常捨棄：$out"

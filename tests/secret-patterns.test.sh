@@ -55,4 +55,16 @@ H="$FX/root/hooks"
 out="$(at)"
 assert_eq "$(decision "$out")" deny "讀不到 pattern 檔要擋：$(reason "$out") $(cat "$FX/hook.err")"
 reason "$out" | grep -qF 'secret-patterns.txt' || fail "理由要說讀不到 secret-patterns.txt：$(reason "$out")"
+
+# pattern 檔存成 CRLF（每行尾多一個 \r）：commit 掃描照樣擋、抽取照樣遮，不能因為 \r 讓 14 條全對不到
+perl -pe 's/\n/\r\n/' "$P" > "$H/secret-patterns.txt"
+grep -q $'\r' "$H/secret-patterns.txt" || fail "測試用的 pattern 檔要真的是 CRLF"
+GH="$(sample_of 'GitHub PAT')"
+printf 'key = %s\n' "$GH" > "$REPO/k.txt"; git -C "$REPO" add k.txt
+out="$(at)"
+assert_eq "$(decision "$out")" deny "CRLF 的 pattern 檔也要擋下 GitHub PAT：$(reason "$out") $(cat "$FX/hook.err")"
+reason "$out" | grep -qF 'GitHub PAT' || fail "CRLF 時理由也要列出 GitHub PAT：$(reason "$out")"
+ext="$(jq -nc --arg c "key $GH" '{type:"user",message:{content:$c}}' | jq -c -R --rawfile pats "$H/secret-patterns.txt" -f "$OPSX_ROOT/bin/lib/transcript-filter.jq")"
+case "$ext" in *"$GH"*) fail "CRLF 的 pattern 檔抽取時也要遮：$ext" ;; esac
+case "$ext" in *'[REDACTED]'*) ;; *) fail "CRLF 時抽取要換成 [REDACTED]：$ext" ;; esac
 echo ok

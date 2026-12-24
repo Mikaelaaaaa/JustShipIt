@@ -110,6 +110,7 @@ LATE="ghp_$(rep b 36)"
 SECRETS=("AKIA""ABCDEFGHIJKLMNOP" "ghp_$(rep a 36)" "sk-ant-$(rep a 80)" "postgres:""//user:pw@host:5432/db"
   "password = ${q}hunter2hunter2${q}" "-----BEGIN OPENSSH ""PRIVATE KEY-----")
 HF="hf_$(rep c 34)"
+USR="AKIA""QRSTUVWXYZ234567"; TXT="ghp_$(rep d 36)"; ARR="hf_$(rep e 34)"
 {
   printf '%s\n' '{"type":"user","message":{"content":"抽密鑰"}}'
   for s in "${SECRETS[@]}"; do tool "run $s now"; done
@@ -118,13 +119,18 @@ HF="hf_$(rep c 34)"
   jq -nc --arg c "token is $HF" '{type:"user",message:{content:[{type:"tool_result",content:$c}]}}'
   # text 是 null 的區塊：照舊當空字串，不讓整次抽取失敗
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":null},{"type":"text","text":"null 之後的話"}]}}'
+  # 使用者直接貼在提問裡（content 是字串）、assistant 在回覆文字裡重複、tool_result 的 content 是陣列
+  jq -nc --arg c "貼了 $USR" '{type:"user",message:{content:$c}}'
+  jq -nc --arg c "key $TXT" '{type:"assistant",message:{content:[{type:"text",text:$c}]}}'
+  jq -nc --arg c "found $ARR" '{type:"user",message:{content:[{type:"tool_result",content:[{type:"text",text:$c}]}]}}'
 } > "$SPROJ/s.jsonl"
 sout="$(cd "$R" && opsx transcript-extract sec 2>"$FX/err")" || fail "有密鑰的 transcript 要回 0: $(cat "$FX/err")"
-for s in "${SECRETS[@]}" "$HF"; do
+assert_grep '"c":"貼了 \[REDACTED\]"' "$sout"; assert_grep '"c":"key \[REDACTED\]"' "$sout"
+for s in "${SECRETS[@]}" "$HF" "$USR" "$TXT" "$ARR"; do
   grep -qF -- "$s" "$sout" && fail "抽出檔不能含密鑰樣本 ${s}：$(cat "$sout")"
 done
 grep -qF 'ghp_b' "$sout" && fail "跨過截斷點的密鑰前半段不能漏出：$(cat "$sout")"
-assert_eq "$(jq -r 'select(.c | contains("[REDACTED]")) | .c' "$sout" | grep -c '^\[')" 8 "八則都要遮成 [REDACTED]：$(cat "$sout")"
+assert_eq "$(jq -r 'select(.c | contains("[REDACTED]")) | .c' "$sout" | grep -c '^\[')" 9 "工具的九則都要遮成 [REDACTED]：$(cat "$sout")"
 assert_grep '\[tool\] Bash' "$sout"; assert_grep '\[result\] token is \[REDACTED\]' "$sout"
 assert_grep 'null 之後的話' "$sout"
 

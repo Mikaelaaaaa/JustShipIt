@@ -3,7 +3,8 @@
 # 用法：jq -c -R --rawfile pats <opsx root>/hooks/secret-patterns.txt -f <這個檔> <transcript>
 # $pats 是 commit 密鑰掃描用的同一份 pattern 檔（label:::regex 一行一條）。命中的片段換成 [REDACTED]。
 # 遮在每個字串上、tostring 之前：tostring 後引號會變成 \"，帶引號的 pattern 就對不到；也在截斷之前，密鑰切在截斷點上時前半段不會漏出。
-[$pats | split("\n")[] | select(. != "") | split(":::") | last] as $res
+# 行尾的 \r（檔案存成 CRLF）先去掉，不然每條 regex 都多一個 \r、全部對不到
+[$pats | split("\n")[] | rtrimstr("\r") | select(. != "") | split(":::") | last] as $res
 # 一條規則都沒有時什麼都遮不到，跟 commit 掃描一樣擋下，不寫出未遮的檔
 | if ($res | length) == 0 then error("secret-patterns.txt 沒有任何規則，遮不了密鑰") else . end
 | def redact: reduce $res[] as $re (.; gsub($re; "[REDACTED]"));

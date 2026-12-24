@@ -3297,6 +3297,11 @@ printf 'status: answered\nanswer: 我來處理\n' >> "$MG"; fixround '"idle"' "$
 assert_eq "$(prd) $(stuck_gates)" "0 1" "等 agent 修答我來處理：不再送 pr：$(cat "$OPSX_FAKE_LOG")"
 perl -pi -e 's/^answer: .*/answer: 再試 2 次/' "$MG"; fixround '"idle"' "$DN"
 assert_eq "$(prd) $(stuck_gates)" "1 1" "等 agent 修答再試：從 0 算，送 pr 一次：$(cat "$OPSX_FAKE_LOG")"
+# 從 0 算：舊的 2 次與 gate 都清掉，只剩這一輪的 1 次；沒清的話每輪都會照舊答案再送、永遠不再開 gate
+assert_eq "$(jq -r '."demo/m".reasons["邏輯表要改"] | "\(.n) \(.gate // "無")"' "$ATT")" "1 無" "答再試後次數從 0 算、不帶舊 gate：$(cat "$ATT")"
+# 重新叫滿：開第 2 題，不送
+hb '邏輯表要改' 2 11 > "$ATT"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "0 2" "答再試後重新叫滿：開第 2 題 gate、不送 pr：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---

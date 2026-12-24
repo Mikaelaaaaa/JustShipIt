@@ -441,6 +441,8 @@ if [[ "$ALIAS_COMMIT" == 1 ]] || git_runs commit; then
   PATTERNS=()
   if [[ -r "$PATTERN_FILE" ]]; then
     while IFS= read -r entry || [[ -n "$entry" ]]; do
+      # 存成 CRLF 時行尾的 \r 會黏在 regex 後面，每條都對不到卻不報錯
+      entry="${entry%$'\r'}"
       [[ -n "$entry" ]] && PATTERNS+=("$entry")
     done < "$PATTERN_FILE"
   fi
