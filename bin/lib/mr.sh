@@ -14,7 +14,7 @@
 #   OPSX_MR_STALE_OK=1（只有 collect 帶）：過期的快取照樣回，重抓丟到背景；沒有快取時照舊同步抓。
 # gh 沒有未解 thread 的欄位（reviewThreads 不是 --json 的欄位），threads 條件用 reviewDecision != CHANGES_REQUESTED 近似。
 
-# forge CLI 的時間上限：OPSX_MR_TIMEOUT 秒，沒設就不限時（只有 Stop hook 會設，它自己只有 10 秒）。
+# forge CLI 的時間上限：OPSX_MR_TIMEOUT 秒，沒設就不限時（Stop hook 會設，它自己只有 10 秒；target-branch 沒設時用 30 秒）。
 # 逾時先 SIGTERM、1 秒後 SIGKILL：gh / glab 是 Go 程式，runtime 接住 SIGALRM 不處理，alarm 殺不掉。
 # 退出碼：124 逾時、127 找不到 perl 或那支 CLI；其餘照 CLI 的。
 mr_forge() {
@@ -29,6 +29,18 @@ mr_forge() {
     my $s = $?;
     exit($hit ? 124 : ($s & 127) ? 128 + ($s & 127) : $s >> 8);
   ' "$OPSX_MR_TIMEOUT" "$@"
+}
+
+# report.md 的 MR 網址拆成 forge 的 -R 參數，放進呼叫端可讀的 MR_FORGE（github | gitlab）、MR_PROJ、MR_IID。
+# mr_json 與 target-branch 共用，URL 只在這裡解析
+mr_url_parts() { # <url>
+  local host
+  MR_IID="$(printf '%s' "$1" | grep -oE '[0-9]+$')"
+  host="$(printf '%s' "$1" | sed -E 's#^https?://([^/]+)/.*#\1#')"
+  case "$1" in
+    *github.com/*) MR_FORGE=github; MR_PROJ="$(printf '%s' "$1" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#')" ;;
+    *) MR_FORGE=gitlab; MR_PROJ="$host/$(printf '%s' "$1" | sed -E 's#^https?://[^/]+/(.*)/-/merge_requests/.*#\1#')" ;;
+  esac
 }
 
 mr_cache() { # <url>
@@ -88,7 +100,7 @@ opsx_mr() {
 }
 
 mr_json() { # <card dir>
-  local d="$1" url ttl cache raw rc=0 forge iid proj host path out tmp
+  local d="$1" url ttl cache raw rc=0 forge iid proj out tmp
   url="$(st_mr_url "$d")"
   if [ -z "$url" ]; then
     printf '{"url": null, "state": "none", "head_sha": null, "conditions": null, "blocked_on": null, "pipeline_status": null, "stuck": null, "error": null, "created_at": null, "merged_at": null}\n'; return
@@ -99,13 +111,10 @@ mr_json() { # <card dir>
     if [ "$(mr_age "$cache")" -lt "$ttl" ]; then cat "$cache"; return; fi
     if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$cache" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
   fi
-  iid="$(printf '%s' "$url" | grep -oE '[0-9]+$')"
-  host="$(printf '%s' "$url" | sed -E 's#^https?://([^/]+)/.*#\1#')"
-  case "$url" in
-    *github.com/*) forge=github; proj="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#')"
-      raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>/dev/null)" || rc=$? ;;
-    *) forge=gitlab; path="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/(.*)/-/merge_requests/.*#\1#')"; proj="$host/$path"
-      raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>/dev/null)" || rc=$? ;;
+  mr_url_parts "$url"; forge="$MR_FORGE"; proj="$MR_PROJ"; iid="$MR_IID"
+  case "$forge" in
+    github) raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>/dev/null)" || rc=$? ;;
+    *) raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>/dev/null)" || rc=$? ;;
   esac
   out="$(OPSX_MR_RAW="$raw" OPSX_MR_RC="$rc" "$OPSX_PY" -I - "$url" "$forge" "$proj" "$iid" <<'PY'
 import json, os, sys

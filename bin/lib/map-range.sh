@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # opsx map-range <slug> [--repo <top>]：唯讀，印一行產表範圍，給 review 產邏輯表的 range: 行用。
 # --repo 只決定讀哪裡的 openspec/workplan.yaml（dispatch worktree 沒有 openspec/，要給主 checkout）；git 一律在目前目錄跑，HEAD 是這個 checkout 的。
-# 卡在 workplan 的依賴（遞移）裡沒有還沒合的分支：<remote>/main...HEAD。
-# 有：HEAD 跟 <remote>/main、跟每個 <remote>/<依賴分支> 的 merge-base 合成一個基準 commit，印 <基準>..HEAD。
+# <目標分支> 是 target-branch.sh 給的（MR 的目標、remote 上最新的週分支、main 依序取）；目標是 main 時輸出跟以前逐字相同。
+# 卡在 workplan 的依賴（遞移）裡沒有還沒合的分支：<remote>/<目標分支>...HEAD。
+# 有：HEAD 跟 <remote>/<目標分支>、跟每個 <remote>/<依賴分支> 的 merge-base 合成一個基準 commit，印 <基準>..HEAD。
 # 這些 merge-base 都是 HEAD 的祖先，合出來的樹只有 HEAD 已經有的內容，範圍只剩這張卡自己的改動。
-# 算之前先 fetch 每個依賴分支：本機的遠端分支停在舊位置時，這張卡已經合進來的依賴新 commit 會被算成這張卡的。
-# fetch 失敗（依賴分支在 remote 上找不到、連不上）：非零退出、stdout 空，不退回 <remote>/main...HEAD（那會把依賴的程式放回表上）。
+# 算之前先 fetch 目標分支和每個依賴分支，fetch 失敗就非零退出：本機的遠端分支停在舊位置時，這張卡已經合進來的依賴新 commit 會被算成這張卡的。
+# fetch 失敗（依賴分支在 remote 上找不到、連不上）：非零退出、stdout 空，不退回 <remote>/<目標分支>...HEAD（那會把依賴的程式放回表上）。
 # 依賴跟 main 衝突：用 merge-tree 照樣寫出的樹（衝突檔帶標記）當基準，衝突檔因此留在範圍內；解衝突是這張卡做的事。
 # 兩個未合依賴互相衝突：非零退出、stdout 空。拿帶標記的樹當基準，表上會多出依賴的程式。
 # <remote> 跟 pr skill step 1 同一條：有 gitlab remote 用 gitlab，否則 origin。基準 commit 不掛 ref，每次產表重算。
+source "$(dirname "${BASH_SOURCE[0]}")/target-branch.sh"
 
 opsx_map-range() {
-  local slug="" top="" remote branches base b ref mb other keep merge_base merged rc tree i j f files in_i in_j
+  local slug="" top="" remote target out notes="" git_err branches base b ref mb other keep merge_base merged rc tree i j f files in_i in_j
   local -a names=() mbs=() tips=() tip_names=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -23,18 +25,27 @@ opsx_map-range() {
   [ -n "$slug" ] || die "map-range: 用法 opsx map-range <slug> [--repo <path>]"
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "map-range: 不在 git repo 裡，或給 --repo"
-  if git remote get-url gitlab >/dev/null 2>&1; then remote=gitlab; else remote=origin; fi
+  remote="$(primary_remote .)"
   branches="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/chain.py" open-dep-branches "$top" "$slug")" || exit 1
+  # target-branch 的警告和 git 自己的訊息先留著：logic-map 只引 stderr 第一行，失敗原因要排在它們前面
+  out="$(target_branch "$top" "$slug" "$remote" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+  target="${out##*$'\n'}"
+  [ "$target" = "$out" ] || notes="${out%$'\n'*}"
+  # 每次都 fetch：本機的 ref 不在或停在舊位置時，目標分支上別人新合的 commit 會被算成這張卡的
+  git_err="$(git fetch -q "$remote" "+refs/heads/$target:refs/remotes/$remote/$target" 2>&1 </dev/null)" \
+    || range_die "map-range: fetch $remote/$target 失敗（目標分支在 remote 上找不到，或連不上）" "$git_err"
   if [ -z "$branches" ]; then
-    printf '%s/main...HEAD\n' "$remote"
+    [ -z "$notes" ] || printf '%s\n' "$notes" >&2
+    printf '%s/%s...HEAD\n' "$remote" "$target"
     return 0
   fi
-  base="$(git merge-base HEAD "$remote/main")" || die "map-range: 找不到 HEAD 跟 $remote/main 的 merge-base"
+  base="$(git merge-base HEAD "$remote/$target")" || range_die "map-range: 找不到 HEAD 跟 $remote/$target 的 merge-base"
   while IFS= read -r b; do
     ref="$remote/$b"
     # 寫明 refspec：remote 的 fetch 設定只含 main 時，只給分支名不會更新 refs/remotes/<remote>/<b>
-    git fetch -q "$remote" "+refs/heads/$b:refs/remotes/$ref" </dev/null || die "map-range: fetch $ref 失敗（remote 上找不到這個分支，或連不上）"
-    mb="$(git merge-base HEAD "$ref")" || die "map-range: 找不到 HEAD 跟 $ref 的 merge-base"
+    git_err="$(git fetch -q "$remote" "+refs/heads/$b:refs/remotes/$ref" 2>&1 </dev/null)" \
+      || range_die "map-range: fetch $ref 失敗（remote 上找不到這個分支，或連不上）" "$git_err"
+    mb="$(git merge-base HEAD "$ref")" || range_die "map-range: 找不到 HEAD 跟 $ref 的 merge-base"
     mbs+=("$mb"); names+=("$b")
   done <<< "$branches"
   # 只合各條依賴鏈的末端：另一條依賴已經包含的 merge-base 再合一次，會跟末端已解好的衝突重新衝突，結果隨 depends-on 順序不同
@@ -51,7 +62,7 @@ opsx_map-range() {
     for ((j = i + 1; j < ${#tips[@]}; j++)); do
       rc=0
       merged="$(git -c core.quotePath=false merge-tree --write-tree --no-messages --name-only "${tips[i]}" "${tips[j]}")" || rc=$?
-      [ "$rc" -le 1 ] || die "map-range: git merge-tree 比對 ${tip_names[i]} 與 ${tip_names[j]} 失敗（退出碼 ${rc}）"
+      [ "$rc" -le 1 ] || range_die "map-range: git merge-tree 比對 ${tip_names[i]} 與 ${tip_names[j]} 失敗（退出碼 ${rc}）"
       [ "$rc" = 1 ] || continue
       files=""
       while IFS= read -r f; do
@@ -61,17 +72,26 @@ opsx_map-range() {
         git diff --quiet "$base...${tips[j]}" -- ":(top,literal)$f" || in_j=1
         [ "$in_i" != "$in_j" ] || files="${files:+${files}、}$f"
       done <<< "${merged#*$'\n'}"
-      [ -z "$files" ] || die "map-range: 未合的依賴 ${tip_names[i]} 與 ${tip_names[j]} 互相衝突（${files}），等其中一張進 main 再產表"
+      [ -z "$files" ] || range_die "map-range: 未合的依賴 ${tip_names[i]} 與 ${tip_names[j]} 互相衝突（${files}），等其中一張進 main 再產表"
     done
   done
   for mb in "${tips[@]}"; do
-    merge_base="$(git merge-base "$base" "$mb")" || die "map-range: 找不到 $base 跟 $mb 的共同祖先"
+    merge_base="$(git merge-base "$base" "$mb")" || range_die "map-range: 找不到 $base 跟 $mb 的共同祖先"
     # 退出碼 0 是乾淨合併、1 是有衝突，兩種都在第一行印出寫好的樹；其他退出碼才是 merge-tree 自己出錯
     rc=0
     merged="$(git merge-tree --write-tree --no-messages --merge-base="$merge_base" "$base" "$mb")" || rc=$?
-    [ "$rc" -le 1 ] || die "map-range: git merge-tree 失敗（退出碼 ${rc}，--merge-base 要 git 2.40 以上）"
+    [ "$rc" -le 1 ] || range_die "map-range: git merge-tree 失敗（退出碼 ${rc}，--merge-base 要 git 2.40 以上）"
     tree="${merged%%$'\n'*}"
-    base="$(git commit-tree "$tree" -p "$base" -p "$mb" -m "opsx map-range base")" || die "map-range: commit-tree 失敗"
+    base="$(git commit-tree "$tree" -p "$base" -p "$mb" -m "opsx map-range base")" || range_die "map-range: commit-tree 失敗"
   done
+  [ -z "$notes" ] || printf '%s\n' "$notes" >&2
   printf '%s..HEAD\n' "$base"
+}
+
+# 失敗原因印在第一行，之後才是先留著的 target-branch 警告與 git 的訊息（notes 是 opsx_map-range 的 local）
+range_die() { # <原因> [git 的訊息]
+  printf 'opsx: %s\n' "$1" >&2
+  [ -z "${notes:-}" ] || printf '%s\n' "$notes" >&2
+  [ -z "${2:-}" ] || printf '%s\n' "$2" >&2
+  exit 2
 }

@@ -45,10 +45,14 @@ if len(lines) != 6 or not all(l.startswith(w) for l, w in zip(lines, want)) or "
     sys.exit("prompt：%r" % lines)
 PY
 for k in 'Without `spec:`, leave that line out and the prompt is five lines.' 'no proposal, report, tasks, explore, grill, conversation, PR title or description' \
-  'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/main...HEAD`' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
+  'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/<target branch>...HEAD`' 'opsx target-branch <slug>' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
   'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>'; do
   assert_fixed "$k" "$FX/build"
 done
+# map-range-weekly-branch：範圍的基準是卡的目標分支（opsx target-branch），不寫死 main
+assert_not_fixed '<remote>/main...HEAD' "$FX/build"
+# R1.1：目標分支由 map-range 自己 fetch，step 1 不只講 stale main
+assert_fixed '`opsx map-range` fetches the target branch itself' "$FX/build"
 
 # --- 產表失敗停在 gate（Examples 每列）、答完怎麼接 ---
 row() { grep -F -- "$1" "$FX/failed" > "$FX/row"; [ -s "$FX/row" ] || fail "失敗段缺：$1"; shift; for k in "$@"; do assert_fixed "$k" "$FX/row"; done; }
@@ -112,8 +116,21 @@ assert_fixed 'no `問題:` line' "$S3"
 S1B="$FX/step1c"
 awk '/^1c\. /{on=1} /^2\. /{on=0} on' "$SK" > "$S1B"
 [ -s "$S1B" ] || fail "skills/pr/SKILL.md 沒有步 1c"
-assert_fixed 'git merge <primary remote>/main' "$S1B"
-assert_fixed 'git fetch <primary remote> main' "$S1B"
+# map-range-weekly-branch R1.4：合的是新 MR 要開去的目標分支，不寫死 main
+assert_fixed 'opsx target-branch <slug> --repo <main checkout>' "$S1B"
+assert_fixed 'git fetch <primary remote> +refs/heads/<target>:refs/remotes/<primary remote>/<target>' "$S1B"
+assert_fixed 'git merge <primary remote>/<target>' "$S1B"
+assert_not_fixed 'git merge <primary remote>/main' "$S1B"
+# D12：target-branch 或目標分支 fetch 失敗時寫 gate 停，不 merge 本機的 ref、不 push
+assert_fixed 'When `opsx target-branch` exits non-zero or that fetch fails' "$S1B"
+assert_fixed 'write a `type: decision` gate with its stderr pasted in and stop: do not merge the local' "$S1B"
+S4="$FX/step4"; awk '/^4\. /{on=1} /^4b\. /{on=0} on' "$SK" > "$S4"
+[ -s "$S4" ] || fail "skills/pr/SKILL.md 沒有步 4"
+assert_not_fixed 'from the current branch to main' "$S4"
+# D10：新 MR 開到 opsx target-branch 印的分支，跟 1c merge 的同一條
+assert_fixed 'from the current branch to the branch `opsx target-branch <slug>` prints' "$S4"
+assert_fixed 'the same branch step 4 opens the MR to' "$S1B"
+assert_not_fixed 'the newest `YYMMW[1-5]` weekly branch on the remote, else `main`, the branch step 4 opens the MR to' "$S1B"
 assert_fixed "related tests" "$S1B"
 assert_fixed 'do not push' "$S1B"
 assert_fixed 'never rebase, never force push' "$S1B"

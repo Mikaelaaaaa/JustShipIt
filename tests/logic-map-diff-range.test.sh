@@ -5,6 +5,8 @@
 # 驗收：openspec/changes/logic-map-findings-format/specs/logic-map-diff-range/spec.md
 #   「有未合依賴時只含自己的改動」「沒有未合依賴時範圍照舊」「遞移依賴也排除」「依賴分支外的改動不被排除」「先 fetch 依賴的最新位置」
 #   「依賴順序不影響範圍」「合成失敗不退回」「依賴名稱在 workplan 找不到 PR 時產表失敗」「合成有衝突時衝突檔留在範圍」
+#   openspec/changes/map-range-weekly-branch/specs/logic-map-diff-range/spec.md
+#   「週分支 repo 的範圍以週分支為基準」「週分支 repo 有未合依賴時也以週分支為基準」「有週分支時不退回 main」
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # 一個 bare repo 當 origin，工作 repo 的 main、dep、mid 都推上去；本分支 own 不推也行，範圍的 HEAD 端是本地
@@ -357,6 +359,113 @@ assert_eq "$rc" 0 "c1 已進 main：$(cat "$FX/err")"
 assert_eq "$(cat "$FX/err")" "" "c1 已進 main 時 stderr 是空的"
 assert_eq "$(g -c core.quotePath=false diff --name-only "$out")" "shared.txt
 共用.txt" "只剩手解過的衝突檔"
+
+# --- 週分支 repo（map-range-weekly-branch specs/logic-map-diff-range）：基準是 opsx target-branch 的分支，不是 main ---
+# origin 上的 2612W5 比 main 多了別人的 w.txt；wk 從 2612W5 分出加 wk.txt，沒有依賴、沒有 report.md
+g switch -q main
+g switch -q -c 2612W5
+commit_file w.txt w
+g push -q origin 2612W5
+g switch -q -c feat/wk/m
+commit_file wk.txt wk
+g fetch -q origin
+mkdir -p "$R/openspec/changes/wk" "$R/openspec/changes/wdep" "$R/openspec/changes/wown"
+cat > "$R/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: w
+    prs:
+      - name: wk
+        branch: feat/wk/m
+        status: pending
+        depends-on: []
+      - name: wdep
+        branch: feat/wdep/m
+        status: pending
+        depends-on: []
+      - name: wown
+        branch: feat/wown/m
+        status: pending
+        depends-on: [wdep]
+EOF
+out="$(cd "$R" && opsx map-range wk 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "週分支、沒有依賴：$(cat "$FX/err")"
+assert_eq "$out" "origin/2612W5...HEAD" "沒有依賴時範圍以週分支為基準"
+[ "$out" != "origin/main...HEAD" ] || fail "有週分支時不退回 origin/main...HEAD"
+assert_eq "$(files_in "$out")" "wk.txt" "週分支上別人的 w.txt 不算 wk 的"
+# 有未合依賴：wdep 從 2612W5 分出加 wdep.txt；wown 從 wdep 分出加 wown.txt。
+# 之後 2612W5 又多了 w2.txt，wown 照 apply 的規則 merge 了 origin/2612W5：基準要從週分支算，w2.txt 才不會算成 wown 的
+g switch -q -c feat/wdep/m 2612W5
+commit_file wdep.txt wdep
+g push -q origin feat/wdep/m
+g switch -q -c feat/wown/m
+commit_file wown.txt wown
+g switch -q 2612W5
+commit_file w2.txt w2
+g push -q origin 2612W5
+g switch -q feat/wown/m
+g fetch -q origin
+g merge -q --no-edit origin/2612W5
+out="$(cd "$R" && opsx map-range wown 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "週分支、有未合依賴：$(cat "$FX/err")"
+case "$out" in *..HEAD) ;; *) fail "有未合依賴時範圍要是 <sha>..HEAD：$out" ;; esac
+assert_eq "$(files_in "$out")" "wown.txt" "週分支的 w.txt、w2.txt 與依賴的 wdep.txt 都排除"
+# MR 已開、目標 2612W4（比 remote 上最新的 2612W5 舊）。wk4 從 2612W4 分出加 wk4.txt；
+# 之後 2612W4 多了 w4b.txt，wk4 merge 了它
+g switch -q main
+g switch -q -c 2612W4
+commit_file w4.txt w4
+g push -q origin 2612W4
+old_w4="$(g rev-parse HEAD)"
+g switch -q -c feat/wk4/m
+commit_file wk4.txt wk4
+g switch -q 2612W4
+commit_file w4b.txt w4b
+g push -q origin 2612W4
+g switch -q feat/wk4/m
+g merge -q --no-edit 2612W4
+mkdir -p "$R/openspec/changes/wk4"
+cat > "$R/openspec/workplan.yaml" <<'EOF'
+features:
+  - name: w
+    prs:
+      - name: wk4
+        branch: feat/wk4/m
+        status: pending
+        depends-on: []
+EOF
+use_fakes glab
+export OPSX_FAKE_LOG="$FX/glab.log" OPSX_TEST_GLAB_JSON="$FX/mr.json"
+printf '{"state":"opened","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+printf '# r\n\n## MR\nhttps://gitlab.example.com/acme/proj/-/merge_requests/7\n' > "$R/openspec/changes/wk4/report.md"
+# 目標分支本機還沒有遠端 ref：map-range 先 fetch 那條，範圍才不會指到不存在的 ref
+g update-ref -d refs/remotes/origin/2612W4
+out="$(cd "$R" && opsx map-range wk4 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "MR 目標本機沒有 ref：$(cat "$FX/err")"
+assert_eq "$out" "origin/2612W4...HEAD" "MR 的目標分支當基準，不取最新週分支"
+assert_eq "$(files_in "$out")" "wk4.txt" "fetch 回來的週分支當基準，只剩 wk4.txt"
+# 本機的 origin/2612W4 停在舊位置：map-range 每次都 fetch，W4 較新的 w4b.txt 不算 wk4 的
+g update-ref refs/remotes/origin/2612W4 "$old_w4"
+out="$(cd "$R" && opsx map-range wk4 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "本機目標 ref 舊了：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "wk4.txt" "目標分支在 remote 上新的 commit 不算 wk4 的"
+# 目標分支本機有 ref、remote 上已經沒有：fetch 失敗就非零退出，不拿本機的舊 ref 算
+printf '{"state":"opened","target_branch":"2612W3"}' > "$OPSX_TEST_GLAB_JSON"
+g update-ref refs/remotes/origin/2612W3 "$old_w4"
+out="$(cd "$R" && opsx map-range wk4 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "目標分支在 remote 上找不到要非零退出：$out"
+assert_eq "$out" "" "fetch 目標分支失敗時 stdout 要空"
+assert_grep "2612W3" "$FX/err"
+first="$(head -n 1 "$FX/err")"
+[[ $first == "opsx: map-range: fetch origin/2612W3 失敗"* ]] || fail "失敗原因要在 stderr 第一行（logic-map 只引第一行），第一行是 [$first]"
+# 沒有 MR、找週分支的 fetch 失敗：map-range 非零退出，不照本機的週分支算（D14）
+rm -f "$R/openspec/changes/wk4/report.md"
+g remote set-url origin "$FX/no-such-origin.git"
+out="$(cd "$R" && opsx map-range wk4 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "找週分支 fetch 失敗要非零退出：$out"
+assert_eq "$out" "" "找週分支 fetch 失敗時 stdout 要空"
+first="$(head -n 1 "$FX/err")"
+[[ $first == "opsx: target-branch: "*"失敗"* ]] || fail "找週分支失敗的原因要在 stderr 第一行，第一行是 [$first]"
+g remote set-url origin "$ORIGIN"
 
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?
