@@ -41,6 +41,18 @@ assert_eq "$out" 2612W4 "MR 已開時印它的目標分支，不取最新週分�
 assert_eq "$(cat "$FX/err")" "" "MR 查得到時 stderr 是空的"
 assert_grep '^mr view 431 -R gitlab.example.com/acme/proj -F json$' "$OPSX_FAKE_LOG"
 
+# MR 已合併或關閉、目標 2612W4；origin 有 2612W4、2612W5：不再合進任何分支，往下找週分支（D7）
+printf '{"state":"merged","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+out="$(run)"; rc=$?
+assert_eq "$rc" 0 "MR 已合併：$(cat "$FX/err")"
+assert_eq "$out" 2612W5 "MR 已合併時往下找最新週分支"
+printf '{"state":"closed","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+out="$(run)"; rc=$?
+assert_eq "$out" 2612W5 "MR 關閉時往下找最新週分支"
+printf '{"target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+out="$(run)"; rc=$?
+assert_eq "$out" 2612W5 "讀不到 MR 狀態時往下找最新週分支"
+
 # report.md 沒有 MR 連結；origin 有 2612W4、2612W5（本機還沒 fetch 過）
 set_weekly 2612W4 2612W5
 printf '# r\n\n## MR\n（還沒開）\n' > "$C/report.md"
@@ -64,14 +76,17 @@ out="$(run)"; rc=$?
 assert_eq "$rc" 0 "MR 目標 main：$(cat "$FX/err")"
 assert_eq "$out" main "MR 指向 main 時不改用週分支"
 
-# GitHub 的 PR：gh pr view <n> -R <owner/repo> --json baseRefName
+# GitHub 的 PR：gh pr view <n> -R <owner/repo> --json baseRefName,state
 report_with "$GH_URL"
-printf '{"baseRefName":"main"}' > "$OPSX_TEST_GH_JSON"
+printf '{"baseRefName":"main","state":"OPEN"}' > "$OPSX_TEST_GH_JSON"
 : > "$OPSX_FAKE_LOG"
 out="$(run)"; rc=$?
 assert_eq "$rc" 0 "GitHub PR：$(cat "$FX/err")"
 assert_eq "$out" main "GitHub PR 讀 baseRefName"
-assert_grep '^pr view 12 -R acme/proj --json baseRefName$' "$OPSX_FAKE_LOG"
+assert_grep '^pr view 12 -R acme/proj --json baseRefName,state$' "$OPSX_FAKE_LOG"
+printf '{"baseRefName":"main","state":"MERGED"}' > "$OPSX_TEST_GH_JSON"
+out="$(run)"; rc=$?
+assert_eq "$out" 2612W5 "GitHub PR 已合併時往下找週分支"
 
 # --- 邊界場景 ---
 # 沒有 report.md；origin 有 2612W5、2701W1：跨年時名稱排序仍是最新一條
