@@ -311,8 +311,10 @@ def pytest_python_files(args: list, cwd: str) -> list:
 
 
 def is_test_module(key: str, patterns: list) -> bool:
-    # pytest 的樣式不帶 / 時比對檔名，帶 / 時比對路徑
-    return any(fnmatch.fnmatch(key if "/" in p else os.path.basename(key), p) for p in patterns)
+    # 照 pytest 的 fnmatch_ex（design D10）：樣式不帶 / 時比對檔名；帶 / 時在前面補 */ 比對完整路徑，
+    # 前面可以有任意上層資料夾。pytest 比的是絕對路徑，key 是相對路徑，所以 key 前面補 / 才比得到最上層的檔
+    return any(fnmatch.fnmatch("/" + key, "*/" + p) if "/" in p else fnmatch.fnmatch(os.path.basename(key), p)
+               for p in patterns)
 
 
 def module_level(path: str, line: int) -> bool:

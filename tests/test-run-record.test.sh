@@ -47,6 +47,11 @@ printf 'def test_ok():\n    pass\n' > "$R/cfgc/tests/check_ok.py"
 printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgc/tests/check_skipmod.py"
 printf 'def test_ok():\n    pass\n' > "$R/cfgo/tests/check_ok.py"
 printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgo/tests/check_skipmod.py"
+# 樣式帶資料夾（tests/check_*.py）：pytest 在前面補 */，子資料夾 pkg/tests 裡的檔也算
+mkdir -p "$R/cfgsub/pkg/tests"
+printf '[pytest]\npython_files = tests/check_*.py\n' > "$R/cfgsub/pytest.ini"
+printf 'def test_ok():\n    pass\n' > "$R/cfgsub/pkg/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgsub/pkg/tests/check_skipmod.py"
 # 選項的值是存在的資料夾，才看得出它不會把範圍縮成那個資料夾
 printf 'def test_s():\n    pass\n' > "$R/tests/slow/test_s.py"
 printf 'exit 0\n' > "$R/tests/hooks.test.sh"
@@ -68,7 +73,7 @@ printf 'export default {}\n' > "$R/vitest.config.ts"
 printf 'def test_sub(subtests):\n    pass\n' > "$R/test_sub.py"
 printf 'def test_subok(subtests):\n    pass\n' > "$R/test_subok.py"
 printf 'test("t", () => {})\n' > "$R/a.test-d.ts"
-git -C "$R" add src tests cfgini cfgtoml cfgc cfgo packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
+git -C "$R" add src tests cfgini cfgtoml cfgc cfgo cfgsub packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
@@ -501,6 +506,11 @@ cfgo|pytest -o 'python_files=check_*.py' -rs tests|pytest-pyfiles-override-rs.tx
 cfgo|pytest -opython_files=check_*.py -rs tests|pytest-pyfiles-override-rs.txt
 cfgo|pytest --override-ini=python_files=check_*.py -rs tests|pytest-pyfiles-override-rs.txt
 EOF
+# 樣式帶資料夾時照 pytest 比對完整路徑，前面可以有任意上層資料夾（D10）
+rc=0; opsx test-record add --card demo-card --repo "$R/cfgsub" --cmd 'pytest -rs pkg' < "$F/pytest-pyfiles-dirpattern-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "帶資料夾的樣式照寫：$(cat "$FX/err")"
+assert_eq "$(tail -n 1 "$J" | counts '.files["cfgsub/pkg/tests/check_skipmod.py"]')" "0 1 0" "帶資料夾的樣式認得子資料夾裡的整檔跳過"
+assert_eq "$(cat "$FX/err")" "" "帶資料夾的樣式認得就不提醒"
 # 沒有指定設定時，cfgo 目錄裡的 test_*.py 設定照用：check_skipmod.py 認不出、要提醒
 rc=0; opsx test-record add --card demo-card --repo "$R/cfgo" --cmd 'pytest -rs tests' < "$F/pytest-pyfiles-override-rs.txt" 2>"$FX/err" || rc=$?
 assert_eq "$rc" 0 "沒有 -o 照寫：$(cat "$FX/err")"
