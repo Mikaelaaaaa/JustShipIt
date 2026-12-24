@@ -34,6 +34,8 @@ assert_fixed 'When it has a `late-check-<name>-fetch-<n>-archive` gate, read tha
 assert_fixed 'When it is answered with exit 2, write a `type: decision` gate with the id `late-check-<name>-fetch-<n>-archive`, the same `<n>`, that asks whether to archive without the late-commit check, and stop.' "$S4B"
 # -user 也退出 2 時問要不要不查就歸檔（D33）
 assert_fixed 'When `late-check-<name>-<sha7>-user` is answered with exit 2 again, write a `type: decision` gate with the id `late-check-<name>-<sha7>-archive` that asks whether to archive without the late-commit check, and archive only when its answer says so.' "$S4B"
+# 兩種 -archive 題只等使用者答（D69）
+assert_fixed 'Both `-archive` gates, `late-check-<name>-<sha7>-archive` and `late-check-<name>-fetch-<n>-archive`, have no `建議:` line, no `(Recommended)` option and no `by: coordinator` line: archiving without the late-commit check lets through commits nobody has looked at, so only the user answers them, as with `-user`.' "$S4B"
 # 第一次退出 2 交協調者（正例）
 assert_fixed 'When there is neither, write a `type: decision` gate with the id `late-check-<name>-<sha7>`, `needs: run` and `by: coordinator` whose 建議 is the full command `opsx late <name>`, and stop: do not archive, do not touch the workplan.' "$S4B"
 # 開著就不再開
