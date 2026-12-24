@@ -134,7 +134,8 @@ $missing
     fi
     # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：待修清空後確認行一定要是點名檔現在的內容雜湊，
     # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何 openspec 檔（st_content_hash 回 3）時沒有內容可確認，不擋
-    if st_no_mr_done "$(repo_top)" "$slug"; then
+    # 有 ## MR 的卡不是無 MR 卡：先看 report.md，省下讀 workplan，forge 掛住時 hook 才留得出時間放行
+    if ! grep -q '^## MR' "$d/report.md" && st_no_mr_done "$(repo_top)" "$slug"; then
       hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
       if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then
         printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、刪掉、讀不了，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
