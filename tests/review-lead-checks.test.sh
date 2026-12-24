@@ -5,6 +5,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SK="$OPSX_ROOT/skills/review/SKILL.md"
 assert_file "$SK"
 assert_fixed() { grep -qF -- "$1" "$2" || fail "'$1' not in $(basename "$2")"; }
+# 同一行裡 $2 在 $3 之前
+assert_before() { # assert_before <file> <先> <後> <訊息>
+  local r; r="$(awk -v a="$2" -v b="$3" 'BEGIN{r="no"} { i = index($0, a); j = index($0, b); if (i > 0 && j > 0 && i < j) r="yes" } END{print r}' "$1")"
+  assert_eq "$r" yes "$4"
+}
 section() { awk -v h="## $1" 'index($0,h)==1{on=1;print;next} /^## (Step|Guardrails)/{on=0} on' "$SK"; }
 STEP1="$FX/step1"; STEP2="$FX/step2"; STEP3="$FX/step3"; STEP5="$FX/step5"
 section "Step 1" > "$STEP1"; section "Step 2" > "$STEP2"; section "Step 3" > "$STEP3"; section "Step 5" > "$STEP5"
@@ -49,6 +54,8 @@ assert_fixed 'A finding dismissed as an accepted trade-off needs a D or Risks li
 
 # 共用檔使用者沒查完時 lead 收尾
 assert_fixed 'When an `UNCHECKED:` line is a user of a shared file this change modified, check it yourself before writing report.md; when you cannot finish, name that file in your final reply. Other `UNCHECKED:` lines are only copied.' "$STEP3"
+# lead 查完的行不留在沒查完，改寫查的結果（D57）
+assert_fixed 'A line you checked to the end does not go under `### 沒查完`: write what you read and found under `## Ledger` instead.' "$STEP3"
 
 # agent 不自己接受 Consider
 assert_fixed 'No agent writes `· 接受` on a Consider item, whatever it judges the item to be; only the user'"'"'s answer, written back by `../babysit/SKILL.md` step 1, adds it.' "$STEP5"

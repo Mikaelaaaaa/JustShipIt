@@ -21,6 +21,8 @@ assert_fixed 'Otherwise, while that fetch gate is open, write no new gate and st
 # fetch 失敗那條路的答覆只算一次（D49）
 assert_fixed 'An answer on this path holds for one archive attempt only: once you act on it, add the line `用過: <date>` under that `late-check-<name>-fetch-<n>` gate, so the next failed fetch opens a new one.' "$S4B"
 ! grep -qF 'late-check-<name>-fetch-archive' "$S4B" || fail "不查就歸檔題的 id 要帶 <n>"
+# 開 fetch-<n>-archive 不算照答覆做完，那題答了才標用過（D58）
+assert_fixed 'Opening the `late-check-<name>-fetch-<n>-archive` gate is not acting on the exit-2 answer: add `用過:` only after that gate is answered and you have archived or stopped as it says.' "$S4B"
 # -user 答覆沒有退出碼時開題補上（D52）
 assert_fixed 'When a `-user` answer gives no exit code, write a new gate with the id `late-check-<name>-<sha7>-user-<n>`, `<n>` one more than the largest such number in gates.md, that asks for the exit code, and stop; read the `-user-<n>` gate with the largest `<n>` in place of `-user`, by the same rules.' "$S4B"
 ! grep -qF 'any other answer stops without archiving' "$S4B" || fail "-user 答覆沒有退出碼時不能只停下不開題"

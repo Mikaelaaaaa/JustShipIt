@@ -14,7 +14,7 @@
 
 ### 2. 確認來源分支沒有落下的 commit
 
-這一步在動目標的 design.md 與 specs/ 之前做：沒過時目標卡還沒改，什麼都不用退。對每張來源卡，先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出。有輸出代表 pane 還有沒 commit 的改動，記下 sha 之後它們不會跟過去：不跑指令，開一個 `type: decision` gate 寫出那些檔。接著記下要交給目標的 `<來源 sha>`（`git rev-parse <來源分支>`）。先 `git fetch <remote>`。`git fetch <remote>` 失敗時不跑指令：開一個 `type: decision` gate 寫出 fetch 的錯誤，本機記得的遠端分支可能是舊的。fetch 成功再跑 `git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`。有輸出時再跑 `git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>`：退出 0 代表遠端分支沒有比這個 sha 新的 commit。指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`，問要交哪一個。歸檔後就沒人會再找來源分支，落下的 commit 會一起丟掉。
+這一步在動目標的 design.md 與 specs/ 之前做：沒過時目標卡還沒改，什麼都不用退。對每張來源卡，先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出。有輸出代表 pane 還有沒 commit 的改動，記下 sha 之後它們不會跟過去：不跑指令，開一個 `type: decision` gate 寫出那些檔。接著記下要交給目標的 `<來源 sha>`（`git rev-parse <來源分支>`）。先 `git fetch <remote>`。`git fetch <remote>` 失敗時不跑指令：開一個 `type: decision` gate 寫出 fetch 的錯誤，本機記得的遠端分支可能是舊的。fetch 成功再跑 `git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`。有輸出時再跑 `git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>`：退出 0 代表遠端分支沒有比這個 sha 新的 commit。指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`，問要交哪一個。歸檔後就沒人會再找來源分支，落下的 commit 會一起丟掉。這一步任何一項沒過而開 gate 時，gate 裡寫明來源卡的 pane 已經停掉，不併時要用 `opsx dispatch` 把它派回來。
 
 例：沒有實例。
 
@@ -30,7 +30,7 @@
 
 ## 第二段：指令跑完之後，目標卡的 pane 做
 
-照 note 寫的順序，一張來源卡做完 4 再做下一張；全部做完再做 5。
+照 note 寫的順序，一張來源卡做完 4 再做下一張；全部做完再做 5。開始第 4 步前先看 `git status --porcelain`：要沒有輸出。有輸出代表目標卡還有沒 commit 的改動，第 4 步用 `git checkout HEAD --` 拿掉測試時會一起蓋掉：不往下，開 `type: decision` gate 寫出那些檔。
 
 ### 4. 先套測試、看紅，再套程式
 

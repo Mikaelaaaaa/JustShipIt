@@ -105,7 +105,7 @@ Read `../interrogate/references/lead-judgment.md`. Merge: same file:line from tw
 
 Evidence you cannot verify downgrades the finding one level, so an unverifiable finding in scope goes to Consider, not back to apply.
 
-A reviewer's `UNCHECKED:` lines go into no bucket: copy them under `### 沒查完` in report.md, and never write those parts up as checked and clean. When an `UNCHECKED:` line is a user of a shared file this change modified, check it yourself before writing report.md; when you cannot finish, name that file in your final reply. Other `UNCHECKED:` lines are only copied.
+A reviewer's `UNCHECKED:` lines go into no bucket: copy them under `### 沒查完` in report.md, and never write those parts up as checked and clean. When an `UNCHECKED:` line is a user of a shared file this change modified, check it yourself before writing report.md; when you cannot finish, name that file in your final reply. Other `UNCHECKED:` lines are only copied. A line you checked to the end does not go under `### 沒查完`: write what you read and found under `## Ledger` instead.
 
 Find every change in the diff to a number a guard test pins: a count, a ceiling or an allowlist entry, such as a census going from 78 to 79. Such a change is not folded into Act on as a routine fix: list each one under `## 守門數字` in report.md.
 
