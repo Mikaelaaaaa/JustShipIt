@@ -57,8 +57,9 @@ RUNSH_PY_DIR = "herdr-board/tests"
 
 PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
 PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
-# 不管進度字元認不認得，以 .py 路徑加空白開頭的就是檔行；-q 的 traceback（.py:5:）與短摘要（FAILED …）不是
-PYTEST_FILE_SHAPE = re.compile(r"^\S+\.py\s")
+# 不管進度字元認不認得，以 .py 路徑加空白開頭的就是檔行；-q 的 traceback（.py:5:）、短摘要（FAILED …）
+# 與 -v 的案例行（檔::案例，參數 id 裡可能有 .py 加空白）不是
+PYTEST_FILE_SHAPE = re.compile(r"^[^\s:]+\.py\s")
 # pytest-cov 的表格行：路徑後面是數字欄再接百分比（term-missing 還有 Missing 欄），不是檔行
 PYTEST_COV_ROW = re.compile(r"^\S+\.py(?:\s+\d+)+\s+\d+(?:\.\d+)?%(?:\s.*)?$")
 PYTEST_CONT = re.compile(r"^([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
@@ -285,10 +286,11 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
         m = PYTEST_DESELECTED.search(body)
         return files, totals, int(m.group(1)) if m else 0, module_skipped, False
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄。
-    # 輸出裡有檔行形狀的行卻解析不出檔時，那是字元認不得的檔行，不是 -q 格式，不補（design D3）
+    # 輸出裡有檔行形狀的行卻解析不出檔時，那是字元認不得的檔行或測試印出的字，不是 -q 格式，通過的不補（design D3）；
+    # 有失敗的照樣補，補出來只會判紅，不讓同內容較舊的綠留下（design D2）
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     shaped = any(PYTEST_FILE_SHAPE.match(line) and not PYTEST_COV_ROW.match(line) for line in output.splitlines())
-    if len(paths) == 1 and next(iter(paths)).endswith(".py") and not shaped:
+    if len(paths) == 1 and next(iter(paths)).endswith(".py") and (totals["failed"] or not shaped):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
     return files, totals, 0, 0, bool(files)
 
@@ -443,17 +445,27 @@ def gate(main_top: str, cwd: str, card: str, gates_md: str) -> int:
     return 0
 
 
-# 不帶值、能跟別的短選項黏在一起的旗標；-k、-m 這類帶值選項黏著值（-kquery）時第一個字母不在裡面
-PYTEST_VERBOSITY_SHORT = re.compile(r"^-[sxlqv]*[qv][sxlqv]*$")
+# 短旗標組合從頭讀到第一個帶值的字母（r、k、m、p、n、o、W、c）為止，後面是那個選項的值：-vrA、-qrf、-vk 算，-kquery、-rA 不算
+PYTEST_VERBOSITY_SHORT = re.compile(r"^-[sxl]*[qv]")
+PYTEST_VERBOSITY_LONG = re.compile(r"^--verbosity(?:=(.*))?$")
 
 
 def suggests_no_file_lines(text: str) -> bool:
-    """建議裡的測試指令是 pytest 且改了 verbosity（-q、-v、--quiet、--verbose，或含 q、v 的短旗標組合），輸出就不會有每檔一行。"""
+    """建議裡的測試指令是 pytest 且改了 verbosity（-q、-v、--quiet、--verbose、--verbosity 非 0，或從頭有 q、v 的短旗標組合），輸出就不會有每檔一行（design D8、D9）。"""
     cmd, _ = suggested_command(text)
     kind = command_kind(cmd) if cmd else None
     if kind is None or kind[0] != "pytest":
         return False
-    return any(a in ("--quiet", "--verbose") or PYTEST_VERBOSITY_SHORT.match(a) for a in kind[1])
+    args = kind[1]
+    for i, a in enumerate(args):
+        if a in ("--quiet", "--verbose") or PYTEST_VERBOSITY_SHORT.match(a):
+            return True
+        m = PYTEST_VERBOSITY_LONG.match(a)
+        if m:
+            value = m.group(1) if m.group(1) is not None else (args[i + 1] if i + 1 < len(args) else "0")
+            if value.strip() not in ("0", "+0", "-0"):
+                return True
+    return False
 
 
 def suggested_command(text: str) -> tuple:

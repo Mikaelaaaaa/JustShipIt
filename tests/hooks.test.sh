@@ -1086,6 +1086,14 @@ warn|跑 `pytest -qq tests/test_a.py` 把輸出貼回
 warn|跑 `pytest --cov -q tests/test_a.py` 把輸出貼回
 warn|跑 `pytest -v tests/test_a.py` 把輸出貼回
 warn|跑 `pytest --verbose tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbosity=2 tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbosity=-1 tests/test_a.py` 把輸出貼回
+warn|跑 `pytest --verbosity 2 tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -vrA tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -qrf tests/test_a.py` 把輸出貼回
+warn|跑 `pytest -vk foo tests/test_a.py` 把輸出貼回
+-|跑 `pytest --verbosity=0 tests/test_a.py` 把輸出貼回
+-|跑 `pytest -rA tests/test_a.py` 把輸出貼回
 -|跑 `pytest tests/test_a.py` 把輸出貼回
 -|跑 `pnpm vitest run a.test.ts` 把輸出貼回
 -|請在沙盒外跑 ring3 測試，把輸出貼回
