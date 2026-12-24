@@ -68,7 +68,9 @@ for c in "git add . ':(exclude).env'" "git add . ':!.env'" "git add . ':^.env'" 
 done
 # 排除 pathspec 旁邊另有讀不全又提到 env 的路徑，照舊擋；attr 魔術裡的 exclude 是屬性名，不是排除；跳脫的引號不能讓 include 被當成排除
 for c in "git add ':(top).env'" "git add ':(exclude)a.txt' \"\$ENV_FILE\"" "git add ':(attr:!exclude).env'" \
-  "git add ':(top,attr:exclude).env'" "echo \\\":! ; git add \":(top).env\"" "git add ':!.env' \"\$ENV_FILE\""; do
+  "git add ':(top,attr:exclude).env'" "echo \\\":! ; git add \":(top).env\"" "git add ':!.env' \"\$ENV_FILE\"" \
+  "git add \"\$ENV_FILE\" # git add ':(exclude)a b'" "echo git add ':(exclude)a b' && git add \"\$ENV_FILE\"" \
+  $'cat <<EOF\ngit add \':(exclude)a b\'\nEOF\ngit add "$ENV_FILE"'; do
   out="$(at "$c")"
   assert_eq "$(decision "$out")" deny "不是排除的讀不全 env 路徑要擋（${c}）: $(reason "$out")"
 done
