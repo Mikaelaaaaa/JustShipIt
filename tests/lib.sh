@@ -54,7 +54,8 @@ use_fake_oneshot() {
   : > "$OPSX_FAKE_CLAUDE_DIR/hold"
 }
 # 假 sandbox-exec（coordinate 代跑包在它裡面，design D16）：參數記一行到 $FX/sbx.calls（-p 的 profile 字串記成 <profile>，
-# 其他參數照原樣記，好讓測試看得出有人改回 -f），-p 的字串存到 $FX/sbx.profile，拿掉前兩個參數照跑後面的指令。
+# 其他參數照原樣記，好讓測試看得出有人改回 -f）。-p 的字串存檔：預檢（後面接 /usr/bin/true）存到 $FX/sbx.profile.pre，
+# 其餘存到 $FX/sbx.profile，分開存測試才比得出兩次是不是同一份。拿掉前兩個參數照跑後面的指令。
 # 真的 sandbox-exec 在測試的沙盒裡起不來（巢狀沙盒，exit 71）。
 # $FX/sbx-fail 存在時照真的 sandbox-exec 拒收 profile 那樣印錯、exit 65，不跑後面的指令
 use_fake_sandbox() {
@@ -63,7 +64,7 @@ use_fake_sandbox() {
 #!/usr/bin/env bash
 if [ "\$1" = -p ]; then printf -- '-p <profile> %s\n' "\${*:3}" >> "$FX/sbx.calls"; else printf '%s\n' "\$*" >> "$FX/sbx.calls"; fi
 if [ -f "$FX/sbx-fail" ]; then echo "sandbox-exec: invalid profile" >&2; exit 65; fi
-if [ "\$1" = -p ]; then printf '%s' "\$2" > "$FX/sbx.profile"; fi
+if [ "\$1" = -p ] && [ "\$3" = /usr/bin/true ]; then printf '%s' "\$2" > "$FX/sbx.profile.pre"; elif [ "\$1" = -p ]; then printf '%s' "\$2" > "$FX/sbx.profile"; fi
 shift 2
 exec "\$@"
 EOF

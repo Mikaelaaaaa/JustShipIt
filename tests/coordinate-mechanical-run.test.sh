@@ -73,11 +73,14 @@ pnpm vitest|不執行
 ROWS
 
 # ========== 代跑經 sandbox-exec，profile 跟 agent pane 同級（design D16，正例）==========
-run_gate "pnpm vitest run a.test.ts"; rm -f "$FX/sbx.calls" "$FX/sbx.profile"
+run_gate "pnpm vitest run a.test.ts"; rm -f "$FX/sbx.calls" "$FX/sbx.profile" "$FX/sbx.profile.pre"
 round || fail "沙盒 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "沙盒裡跑完要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 grep -q -- '^-p <profile> pnpm vitest run a\.test\.ts$' "$FX/sbx.calls" || fail "要經 sandbox-exec -p <profile 字串> 跑：$(cat "$FX/sbx.calls" 2>&1)"
-grep -q -- '^-p <profile> /usr/bin/true$' "$FX/sbx.calls" || fail "預檢也要用 -p 的同一份 profile：$(cat "$FX/sbx.calls" 2>&1)"
+grep -q -- '^-p <profile> /usr/bin/true$' "$FX/sbx.calls" || fail "預檢也要用 -p 帶 profile：$(cat "$FX/sbx.calls" 2>&1)"
+# 預檢過了才代表正式那次套得上：兩次要是同一份，而且不是空的
+grep -qF -- '(deny default)' "$FX/sbx.profile.pre" || fail "預檢的 profile 要是真的 profile：$(cat "$FX/sbx.profile.pre" 2>&1)"
+cmp -s "$FX/sbx.profile.pre" "$FX/sbx.profile" || fail "預檢與正式執行要用同一份 profile：$(diff "$FX/sbx.profile.pre" "$FX/sbx.profile" 2>&1)"
 # profile 不落地（反例）：agent pane 寫得進 state，落地的 profile 在排隊期間可被換掉
 ! grep -q -- '^-f ' "$FX/sbx.calls" || fail "sandbox-exec 不能收到 -f：$(cat "$FX/sbx.calls")"
 assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.sb' | wc -l | tr -d ' ')" 0 "state 的 mechrun 底下不能有 .sb 檔：$(ls "$OPSX_STATE_DIR/mechrun")"
