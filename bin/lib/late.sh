@@ -7,7 +7,8 @@
 # shellcheck source=/dev/null
 source "$OPSX_ROOT/bin/lib/mr.sh"
 
-# <實體路徑>：是 sync.scan_repos 收的 repo 回 0；sources.toml 壞了只看 code root 底下，跟 collect 一樣
+# <實體路徑>：是 sync.scan_repos 收的 repo 回 0；sources.toml 壞了只看 code root 底下，跟 collect 一樣，
+# 並把讀不了的原因印到 stderr，被拒時看得出是清單壞了（D28）
 late_registered() {
   OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "${OPSX_CODE_ROOT:-$HOME/code}" "$OPSX_STATE_DIR" "$1" <<'PY'
 import os, pathlib, sys
@@ -15,7 +16,8 @@ sys.path.insert(0, os.environ["OPSX_LIB"])
 import sync
 try:
     sources = sync.source_paths(pathlib.Path(sys.argv[2]))
-except ValueError:
+except ValueError as e:
+    print("opsx: late: 登記清單讀不了，只認 code root 底下的 repo：%s" % e, file=sys.stderr)
     sources = []
 repos, _, _, _ = sync.scan_repos(pathlib.Path(sys.argv[1]), sources)
 want = os.path.realpath(sys.argv[3])

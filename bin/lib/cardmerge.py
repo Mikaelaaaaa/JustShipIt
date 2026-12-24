@@ -1,4 +1,4 @@
-"""opsx merge-card 的寫入端：先把要寫的內容全部算好、驗過，再依序寫目標的 tasks.md、inbox.md、workplan，最後才歸檔來源。
+"""opsx merge-card 的寫入端：先把要寫的內容全部算好、驗過，再依序寫目標的 decisions.tsv（來源的使用者裁示）、tasks.md、inbox.md、workplan，最後才歸檔來源。
 歸檔退不回來，所以排最後；前面每一步都認得自己做過了，中途失敗後再跑一次同一個指令會接著做完。specs/card-folding、specs/board-actions「併進既有的卡」。
 
 用法：
@@ -20,6 +20,7 @@ import cardwork  # noqa: E402
 import chain  # noqa: E402
 import inboxmerge  # noqa: E402
 import priority  # noqa: E402
+import rulings  # noqa: E402
 import safefile  # noqa: E402
 import workplanwrite  # noqa: E402
 
@@ -122,6 +123,16 @@ def refuse_developing(top: str, prs: list, slugs: tuple) -> None:
         raise ValueError("%s 的分支已有自己的 commit，開發中的卡不併；使用者說要併才帶 --in-progress（由使用者或協調者跑）" % "、".join(busy))
 
 
+def carry_rulings(src_dir: str, src: str, into_dir: str) -> None:
+    """來源的使用者裁示（rulings.py carry）補進目標的 decisions.tsv，跳過目標已有的列。"""
+    path = os.path.join(into_dir, "decisions.tsv")
+    have = set(read(path).split("\n")) if os.path.exists(path) else set()
+    rows = [r for r in rulings.carry(src_dir, src) if r not in have]
+    if rows:
+        with safefile.open_append(path) as f:
+            f.write("".join(r + "\n" for r in rows))
+
+
 def merge(top: str, src: str, into: str, when: str, flags: set, argv: list) -> int:
     changes = os.path.join(top, "openspec", "changes")
     src_dir, into_dir = os.path.join(changes, src), os.path.join(changes, into)
@@ -161,6 +172,8 @@ def merge(top: str, src: str, into: str, when: str, flags: set, argv: list) -> i
             # 證據行是「併過了」的記號，inbox.md 排在 tasks.md 後面寫，記號在就代表兩個檔都寫完
             writes.append((inbox, text))
         workplanwrite.fold_card(top, src, into, dry=True)
+        # 裁示列在驗完、動任何一張卡之前寫：寫不進去就照「兩張卡都沒動」退出，重跑時已在目標的列不再寫
+        carry_rulings(src_dir, src, into_dir)
         if remind:
             print("opsx: merge-card: %s" % remind, file=sys.stderr)
 

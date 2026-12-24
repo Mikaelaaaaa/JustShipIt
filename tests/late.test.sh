@@ -162,6 +162,14 @@ assert_not_grep '沒登記' "$FX/err"
 # 沒給 --repo 時取 git toplevel，一樣比登記清單
 (cd "$FAKE" && bash "$OPSX_ROOT/bin/opsx" late g) > "$FX/out" 2> "$FX/err"
 assert_not_grep '沒登記' "$FX/err"
+# sources.toml 寫壞：照舊只認 code root 底下，root 外的拒絕，但 stderr 要說清單讀不了與原因（D28）
+cp "$OPSX_STATE_DIR/sources.toml" "$FX/sources.ok"
+printf '[[source]\npath = \n' > "$OPSX_STATE_DIR/sources.toml"
+bash "$OPSX_ROOT/bin/opsx" late g --repo "$FAKE" > "$FX/out" 2> "$FX/err"; rc=$?
+assert_eq "$rc" 2 "清單壞了時 root 外的 repo 要退出 2：$(cat "$FX/out" "$FX/err")"
+assert_grep '沒登記' "$FX/err"
+assert_grep 'sources.toml TOML 壞了' "$FX/err"
+cp "$FX/sources.ok" "$OPSX_STATE_DIR/sources.toml"
 
 # --- /archive 的 step 0 不先標這個 change 所屬的 PR 為 merged，由 step 6 在 opsx late 通過後才標（R2.1） ---
 sed -n '/^### 0\./,/^### 1\./p' "$OPSX_ROOT/skills/archive/SKILL.md" > "$FX/step0"

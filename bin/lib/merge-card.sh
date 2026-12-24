@@ -45,11 +45,8 @@ opsx_merge-card() {
   [ -z "$files" ] || die "merge-card: 來源 $src 的 attachments/ 有附件，附件隨來源歸檔，併進去拆不回來，兩張卡都沒動：${files}"
   closing_ready merge-card "$top" "$src"
 
-  # 來源的使用者裁示要跟到目標：協調者答目標卡的 gate 時只讀目標的 decisions.tsv。哪些列算裁示照 rulings.py，
-  # 代跑 gate 的指令輸出、轉述與併進紀錄不搬。歸檔會把來源整個搬走，所以先讀出來
-  local rc=0 left rulings=""
-  rulings="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/rulings.py" carry "$ch/$src" "$src")" \
-    || die "merge-card: 讀不出來源 $src 的使用者裁示（上面是原因），兩張卡都沒動"
+  # 來源的使用者裁示（rulings.py 認的列）由 cardmerge.py 在歸檔前寫進目標：協調者答目標卡的 gate 時只讀目標的 decisions.tsv
+  local rc=0 left
   closing_argv "$top" "$src" "併到 $repo/$into" merged-into
   "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cardmerge.py" "$top" "$src" "$into" "$(now_iso)" "${flags#,}" -- "${CLOSING_ARGV[@]}" || rc=$?
   case "$rc" in
@@ -61,6 +58,5 @@ opsx_merge-card() {
   esac
   closing_done merge-card "$repo" "$src"
   log_row "$ch/$into" 你 已決定 "併進：$repo/$src"
-  [ -z "$rulings" ] || printf '%s\n' "$rulings" | opsx_append "$ch/$into/decisions.tsv" || die "merge-card: 來源的使用者裁示寫不進 $ch/$into/decisions.tsv"
   say "merge-card: $repo/$src 已併進 $repo/$into"
 }

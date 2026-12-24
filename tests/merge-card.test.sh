@@ -52,10 +52,10 @@ printf '## g-sub-run\ntype: decision\nstatus: answered\nneeds: run\n' > "$CH/$RS
 printf '2026-11-09T10:06:00+08:00\t你\t已決定\t子殼不改介面\tg2\n2026-11-09T10:07:00+08:00\t你\t已決定\t子殼代跑的輸出\tg-sub-run\n' > "$CH/$RS/subs/api/decisions.tsv"
 # 有 subs/ 的來源要 --folded（agent 已把子殼整理進目標）
 assert_rc 0 opsx merge-card "$RS" --into "$TG" --repo "$A" --folded
-assert_eq "$(tail -2 "$TD" | head -1)" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\t'"$RS"':g1' "裁示列排在併入那一列之後、原時間不變，gate id 帶來源卡名"
-assert_eq "$(tail -1 "$TD")" $'2026-11-09T10:06:00+08:00\t你\t已決定\t子殼不改介面\t'"$RS"'--api:g2' "子殼的裁示排在主殼之後，gate id 帶來源卡名與子殼名"
+assert_eq "$(tail -3 "$TD" | head -1)" $'2026-11-09T10:00:00+08:00\t你\t已決定\t不改 log.sh\t'"$RS"':g1' "裁示列在歸檔前先寫、原時間不變，gate id 帶來源卡名"
+assert_eq "$(tail -2 "$TD" | head -1)" $'2026-11-09T10:06:00+08:00\t你\t已決定\t子殼不改介面\t'"$RS"'--api:g2' "子殼的裁示排在主殼之後，gate id 帶來源卡名與子殼名"
 assert_not_grep '子殼代跑的輸出' "$TD"
-tail -3 "$TD" | head -1 | grep -q $'\t你\t已決定\t併進：a/'"$RS"$'\t' || fail "併入那一列在裁示列前面：$(tail -3 "$TD")"
+tail -1 "$TD" | grep -q $'\t你\t已決定\t併進：a/'"$RS"$'\t' || fail "併入那一列在歸檔後寫，排在裁示列後面：$(tail -3 "$TD")"
 assert_not_grep '跑過測試' "$TD"
 assert_not_grep 'push 的輸出一行' "$TD"
 assert_not_grep '代跑結果：測試綠' "$TD"
@@ -73,6 +73,21 @@ assert_grep $'\t你\t已決定\t不改 log.sh\t'"$RS"':g1$' "$CH/$Y/decisions.ts
 # 中間那張卡的「併進：」列是 merge-card 寫的，不是裁示，不跟到 Y
 assert_not_grep "併進：a/$RS" "$CH/$Y/decisions.tsv"
 assert_not_grep "併進：a/$NR" "$CH/$Y/decisions.tsv"
+# 目標的 decisions.tsv 寫不進去：裁示在歸檔前寫，所以失敗時來源還在、目標沒多任何列；修好後重跑就併完，裁示不重複（D27）
+WS="$(opsx new --name ws-src --repo "$A" -- 寫不進去的來源)"; WT="$(opsx new --name ws-dst --repo "$A" -- 唯讀的目標)"
+printf '2026-11-09T12:00:00+08:00\t你\t已決定\t唯讀目標也要收到的裁示\tg5\n' >> "$CH/$WS/decisions.tsv"
+touch "$CH/$WT/decisions.tsv"; ws_before="$(cat "$CH/$WT/decisions.tsv")"
+chmod 444 "$CH/$WT/decisions.tsv"
+err="$(opsx merge-card "$WS" --into "$WT" --repo "$A" 2>&1)" && fail "目標 decisions.tsv 寫不進去要退出非零"
+chmod 644 "$CH/$WT/decisions.tsv"
+[ -f "$CH/$WS/inbox.md" ] || fail "裁示寫不進去時來源不能已歸檔：$err"
+assert_eq "$(cat "$CH/$WT/decisions.tsv")" "$ws_before" "裁示寫不進去時目標沒多任何列"
+# 上一次寫到一半（裁示已進目標）再重跑：同一列不寫第二次
+printf '2026-11-09T12:00:00+08:00\t你\t已決定\t唯讀目標也要收到的裁示\t%s:g5\n' "$WS" >> "$CH/$WT/decisions.tsv"
+assert_rc 0 opsx merge-card "$WS" --into "$WT" --repo "$A"
+assert_eq "$(grep -c '唯讀目標也要收到的裁示' "$CH/$WT/decisions.tsv")" 1 "重跑後裁示只有一列"
+[ ! -f "$CH/$WS/inbox.md" ] || fail "重跑後來源要歸檔"
+rm -rf "$CH/$WT"
 
 # --- 目標證據段是空的（opsx new 剛建）：證據行接在標題後的空行之後 ---
 export OPSX_TEST_NOW="2026-11-10 09:05"; E="$(opsx new --name empty-target --repo "$A" -- 空證據的目標)"
