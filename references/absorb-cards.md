@@ -14,13 +14,13 @@
 
 ### 2. 確認來源分支沒有落下的 commit
 
-這一步在動目標的 design.md 與 specs/ 之前做：沒過時目標卡還沒改，什麼都不用退。對每張來源卡，先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出。有輸出代表 pane 還有沒 commit 的改動，記下 sha 之後它們不會跟過去：不跑指令，開一個 `type: decision` gate 寫出那些檔。接著記下要交給目標的 `<來源 sha>`（`git rev-parse <來源分支>`）。先 `git fetch <remote>`。`git fetch <remote>` 失敗時不跑指令：開一個 `type: decision` gate 寫出 fetch 的錯誤，本機記得的遠端分支可能是舊的。fetch 成功再跑 `git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`。有輸出時再跑 `git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>`：退出 0 代表遠端分支沒有比這個 sha 新的 commit。指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`，問要交哪一個。歸檔後就沒人會再找來源分支，落下的 commit 會一起丟掉。這一步任何一項沒過而開 gate 時，gate 裡寫明來源卡的 pane 已經停掉，不併時要用 `opsx dispatch` 把它派回來。
+這一步在動目標的 design.md 與 specs/ 之前做：沒過時目標卡還沒改，什麼都不用退。先比對每張來源卡與目標卡的 design.md：兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案往下。這時還沒停來源卡的 pane，兩張卡也都還沒被改，什麼都不用退。接著對每張來源卡，先用 `opsx stop <來源> --repo <top>` 停掉來源卡的 pane，再看 `git -C <來源 worktree> status --porcelain`：要沒有輸出。有輸出代表 pane 還有沒 commit 的改動，記下 sha 之後它們不會跟過去：不跑指令，開一個 `type: decision` gate 寫出那些檔。接著記下要交給目標的 `<來源 sha>`（`git rev-parse <來源分支>`）。先 `git fetch <remote>`。`git fetch <remote>` 失敗時不跑指令：開一個 `type: decision` gate 寫出 fetch 的錯誤，本機記得的遠端分支可能是舊的。fetch 成功再跑 `git rev-parse --verify --quiet refs/remotes/<remote>/<來源分支>`：沒有輸出代表沒推過，遠端沒有落下的 commit，直接用 `<來源 sha>`。有輸出時再跑 `git merge-base --is-ancestor <remote>/<來源分支> <來源 sha>`：退出 0 代表遠端分支沒有比這個 sha 新的 commit。指令最後會歸檔來源卡，所以沒過就不跑指令：開一個 `type: decision` gate，寫出來源分支、`<remote>/<來源分支>` 的 sha 與 `<來源 sha>`，問要交哪一個。歸檔後就沒人會再找來源分支，落下的 commit 會一起丟掉。停掉來源卡的 pane 之後，任何一項沒過而開 gate 時，gate 裡寫明來源卡的 pane 已經停掉，不併時要用 `opsx dispatch` 把它派回來。
 
 例：沒有實例。
 
 ### 3. 併 design 與 spec，帶 --folded
 
-來源卡的 D 接在目標 design.md 最大的 D 後面重新編號，每條的 理由／否決／依據 照抄，再加一行 `來源：<來源卡> D<n>`，讓 review 對得回原本的決定。兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案整理再往下。
+來源卡的 D 接在目標 design.md 最大的 D 後面重新編號，每條的 理由／否決／依據 照抄，再加一行 `來源：<來源卡> D<n>`，讓 review 對得回原本的決定。D 有沒有矛盾第 2 步已經比對過，這裡照比對的結果與答案整理。
 
 來源卡的 `specs/<capability>/spec.md` 搬進目標的 specs/；兩張卡改同一個 capability 時，把 Requirement 併成一份，同名 Scenario 不能留兩條。併完跑 `opsx check <目標>`，它沒有輸出才往下；`openspec validate <目標> --strict` 看退出碼：退出 0 才往下，它成功時也會印一行。`opsx check` 有輸出或 `openspec validate` 退出非 0 時，先修掉再跑；同一行修了兩輪還在，就開 `type: decision` gate 寫出那一行與試過的做法，停下不跑指令。整理完才帶 `--folded` 跑 `opsx merge-card --in-progress`，沒帶時指令會列出還要整理的檔並拒跑。
 

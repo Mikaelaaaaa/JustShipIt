@@ -42,13 +42,20 @@ assert_fixed '`git rev-parse --verify --quiet refs/remotes/<remote>/<來源分�
 # 先查來源分支再動目標的 design 與 spec（D51）
 assert_fixed '這一步在動目標的 design.md 與 specs/ 之前做：沒過時目標卡還沒改，什麼都不用退。' "$P1"
 # 檢查沒過開 gate 時寫明要把來源 pane 開回來（D54）
-assert_fixed '這一步任何一項沒過而開 gate 時，gate 裡寫明來源卡的 pane 已經停掉，不併時要用 `opsx dispatch` 把它派回來。' "$P1"
+assert_fixed '停掉來源卡的 pane 之後，任何一項沒過而開 gate 時，gate 裡寫明來源卡的 pane 已經停掉，不併時要用 `opsx dispatch` 把它派回來。' "$P1"
 # 第二段開始前確認目標 worktree 乾淨（D55）
 assert_fixed '開始第 4 步前先看 `git status --porcelain`：要沒有輸出。有輸出代表目標卡還有沒 commit 的改動，第 4 步用 `git checkout HEAD --` 拿掉測試時會一起蓋掉：不往下，開 `type: decision` gate 寫出那些檔。' "$P2"
 # 主線原本就有的測試檔只拿掉來源卡加的案例（D59）
 assert_fixed '丟掉的重複來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。' "$P2"
-# D 互相矛盾時開題就停、不跑併卡（D63）
-assert_fixed '兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案整理再往下。' "$P1"
+# D 互相矛盾時開題就停、不跑併卡（D63）；這個檢查在第 2 步最前面、停來源 pane 與動目標卡之前（D68）
+S2D="$FX/s2d"; awk 'index($0,"### 2. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S2D"
+assert_fixed '先比對每張來源卡與目標卡的 design.md：兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate 問使用者，停下不跑 `opsx merge-card`，答了照答案往下。這時還沒停來源卡的 pane，兩張卡也都還沒被改，什麼都不用退。' "$S2D"
+S3D="$FX/s3d"; awk 'index($0,"### 3. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S3D"
+! grep -qF '互相矛盾時不自己挑' "$S3D" || fail "D 矛盾檢查要在第 2 步，不能留在第 3 步動目標 design.md 之後"
+order4="$(awk '{ if (index($0, "互相矛盾時不自己挑") && !d) d = NR; if (index($0, "opsx stop <來源>") && !s) s = NR } END { print (d && s && d <= s) ? "yes" : "no" }' "$S2D")"
+order4b="$(awk '{ i = index($0, "互相矛盾時不自己挑"); j = index($0, "opsx stop <來源>"); if (i && j) print (i < j) ? "yes" : "no" }' "$S2D" | grep -c no)"
+assert_eq "$order4" yes "D 矛盾檢查要在停來源 pane 之前"
+[ "$order4b" -eq 0 ] || fail "D 矛盾檢查要在停來源 pane 之前（同一行）"
 # 每張來源卡做完第 4 步就 commit（D64）
 assert_fixed '每張來源卡做完第 4 步就 commit 一次（`git commit -m "<訊息>" -- <這張改到的檔…>`），套回的改過測試與拿掉的重複測試才不會被下一張來源卡拿掉測試那一步蓋掉。' "$P2"
 # 來源卡沒列測試檔時不跑 git diff、跳過看紅並寫明（D65）
