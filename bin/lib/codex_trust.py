@@ -22,7 +22,10 @@ PLUGIN = "opsx-workflow"
 OK_STATUS = ("trusted", "managed")
 # 比對副本的目錄：hooks/ 與 bin/ 是 codex 跑的閘門，skills/ 是 codex worker 照著做卡的規則，其餘三個是 skill 讀的檔（design D7）
 PLUGIN_DIRS = ("hooks", "bin", "skills", "references", "templates", "schemas")
-TIMEOUT_S = int(os.environ.get("OPSX_CODEX_TRUST_TIMEOUT") or 20)
+try:
+    TIMEOUT_S = int(os.environ.get("OPSX_CODEX_TRUST_TIMEOUT") or 20)
+except ValueError:
+    TIMEOUT_S = 20
 
 
 class NoAnswer(Exception):

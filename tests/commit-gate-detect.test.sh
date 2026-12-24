@@ -408,6 +408,10 @@ out="$(cgin "$S" "git -C $O ci -m x")"; assert_eq "$(decision "$out")" deny "目
 git -C "$O" config --remove-section alias
 out="$(cgin "$S" 'git -C "$D" ci -m x')"; assert_eq "$(decision "$out")" deny "目標目錄是變數，讀不出就當 commit: $(reason "$out")"
 reason "$out" | grep -q '讀不出' || fail "deny 要說目錄讀不出: $(reason "$out")"
+# review R1.9：目錄讀不出時，git 自己的腳本命令（submodule、request-pull 不在 builtins 裡）別名蓋不掉，不當 commit
+for c in 'git -C "$D" submodule status' 'git -C "$D" request-pull v1 origin'; do
+  out="$(cgin "$S" "$c")"; [ "$(decision "$out")" != deny ] || fail "git 的腳本命令不當成 commit：${c}｜$(reason "$out")"
+done
 git -C "$S" config alias.ci commit
 git -C "$O" config alias.ci status
 for c in "git -C $O ci" "git -C $O st"; do

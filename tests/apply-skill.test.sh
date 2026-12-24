@@ -410,4 +410,6 @@ grep -E '^\| chore \|' "$SK" > "$FX/chore"; has '逐子句附 file:line' "$FX/ch
 grep -F "A problem outside this card's scope" "$SK" > "$FX/row6"
 R6_FIRST="$(sed -E 's/^\| 6 \| //; s/\. .*//' "$FX/row6")"
 grep -qF '閘門繞過' <<< "$R6_FIRST" || fail "第 6 列第一句要提閘門繞過: $R6_FIRST"
+# design D17（review R2.2）：資料遺失也照 incident 開，跟 review Step 4 一致
+grep -qF 'data-loss' <<< "$R6_FIRST" || fail "第 6 列第一句要提資料遺失: $R6_FIRST"
 echo ok

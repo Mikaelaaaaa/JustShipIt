@@ -21,7 +21,8 @@ hook_cwd()  { local c; c="${OPSX_CWD:-$(jqr '.cwd')}"; printf '%s' "${c:-$PWD}";
 # 檔名在 Add File / Update File / Delete File / Move to 那幾行，相對於 cwd。標頭前後的空白與 CR 先去掉，
 # 不然 `.env ` 這種寫法比對不到規則，閘門就被繞過。
 # 整段 patch 可以一起縮排：第一個非空行的縮排是整段的縮排，每行最多剪掉這麼多（縮排比它少的行照樣讀，不會被剪壞而漏掉標頭）。
-# 進了第一個檔的段落之後，剪完縮排以 +、- 或「一個空白接非空白」開頭的是 hunk 的內容行，像標頭也不算
+# 剪完縮排後，哪些行是內容（像標頭也不算）看所在段落（design D15）：Add File 段只有 + 開頭的行；Update File（含 Move to）段是
+# +、- 與「一個空白接非空白」開頭的行；Delete File 段沒有內容行。其餘像標頭的行一律當標頭，寧可多擋
 hook_files() {
   [ "$(hook_tool)" = apply_patch ] || { hook_file; return; }
   local cwd f; cwd="$(hook_cwd)"
@@ -32,11 +33,15 @@ hook_files() {
     set {
       match($0, /^[[:space:]]*/); cut = RLENGTH < base ? RLENGTH : base
       line = substr($0, cut + 1)
-      if (insec && (line ~ /^[+-]/ || line ~ /^ [^[:space:]]/)) next
+      if (sec == "Add File" && line ~ /^\+/) next
+      if ((sec == "Update File" || sec == "Move to") && (line ~ /^[+-]/ || line ~ /^ [^[:space:]]/)) next
       if (match(line, /^[[:space:]]*\*\*\*[[:space:]]*(Add File|Update File|Delete File|Move to):[[:space:]]*/)) {
-        name = substr(line, RLENGTH + 1); sub(/[[:space:]]+$/, "", name)
+        head = substr(line, 1, RLENGTH); name = substr(line, RLENGTH + 1); sub(/[[:space:]]+$/, "", name)
         if (name != "") print name
-        insec = 1
+        if (head ~ /Add File/) sec = "Add File"
+        else if (head ~ /Delete File/) sec = "Delete File"
+        else if (head ~ /Move to/) sec = "Move to"
+        else sec = "Update File"
       }
     }')
 }
@@ -209,28 +214,34 @@ stricter_mode() { # <dispatch.json 的模式> <受保護位置的模式>
   for m in "$1" "$2"; do [ "$m" = stopped ] && { echo stopped; return; }; done
   printf '%s\n' "${1:-$2}"
 }
+managed_mode() { case "$1" in autopilot|drive) return 0 ;; esac; return 1; }
 # 用 jq 不用 python：python 沒記或壞掉時，閘門仍要分得出哪些卡歸它管。
-card_mode() { # <repo> <slug>：印 interactive、autopilot、drive、stopped，沒派過就空；dispatch.json 不是合法 JSON 時回非 0
+# dispatch.json 讀不了（壞掉、是陣列）時照受保護位置判：那裡記著受管就印它，否則回非 0 交給呼叫端處理。
+card_mode() { # <repo> <slug> [寫回]：印 interactive、autopilot、drive、stopped，沒派過就空
   local f="$OPSX_STATE_DIR/dispatch.json" p dm="" pm=""
   p="$(protected_authz)"
   [ ! -f "$p" ] || pm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$p" 2>/dev/null || true)"
-  if [ -f "$f" ]; then dm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null)" || return 1; fi
+  if [ -f "$f" ] && ! dm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null)"; then
+    managed_mode "$pm" && { printf '%s\n' "$pm"; return 0; }
+    return 1
+  fi
+  [ -z "${3:-}" ] || record_card_mode "$1/$2" "$dm" "$pm"
   stricter_mode "$dm" "$pm"
 }
-# 受保護位置還沒有這張卡的模式、dispatch.json 有時，把它抄過去（授權閘門在沙盒外跑，寫得進）。抄寫失敗不擋：這次照兩處較嚴的判。
-record_card_mode() { # <repo> <slug>
-  local f="$OPSX_STATE_DIR/dispatch.json" p dm
-  p="$(protected_authz)"
-  [ -f "$f" ] && [ -n "$OPSX_PY" ] || return 0
-  [ -f "$p" ] && jq -e --arg k "$1/$2" '.[$k].mode // empty | length > 0' "$p" >/dev/null 2>&1 && return 0
-  dm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null)" || return 0
-  [ -n "$dm" ] || return 0
-  OPSX_KEY="$1/$2" OPSX_MODE="$dm" OPSX_SD="$OPSX_STATE_DIR" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '
+# 把 dispatch.json 的模式抄進受保護位置（授權閘門在沙盒外跑，寫得進），只往嚴的方向：受保護位置還沒記，或 dispatch.json 受管而受保護位置不是。
+# 往寬的方向只有人在沙盒外的動作能改（stop、dispatch、看板 collect）。抄寫失敗不擋：這次照兩處較嚴的判。
+record_card_mode() { # <repo>/<slug> <dispatch.json 的模式> <受保護位置的模式>
+  [ -n "$2" ] && [ -n "$OPSX_PY" ] || return 0
+  if [ -n "$3" ]; then managed_mode "$2" && ! managed_mode "$3" || return 0; fi
+  OPSX_KEY="$1" OPSX_MODE="$2" OPSX_SD="$OPSX_STATE_DIR" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '
 import os, sys
 sys.path.insert(0, os.environ["OPSX_LIB"]); import authz
+MANAGED = ("autopilot", "drive")
 def put(d):
     e = d.setdefault(os.environ["OPSX_KEY"], {})
-    e.setdefault("mode", os.environ["OPSX_MODE"])
+    new = os.environ["OPSX_MODE"]
+    if not e.get("mode") or (new in MANAGED and e["mode"] not in MANAGED):
+        e["mode"] = new
 authz.update(os.environ["OPSX_SD"], put)' >/dev/null 2>&1 || true
 }
 # 人按了停止：卡名條目、卡條目所屬 session 的 <repo>/@<feature> 條目、或 worktree 名（跟卡名不同時）的條目任一是 stopped

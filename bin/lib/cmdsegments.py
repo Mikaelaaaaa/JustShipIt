@@ -280,12 +280,14 @@ def target_dirs(tokens: list[str]) -> list[str]:
 
 def sed_files(tokens: list[str]) -> list[str]:
     """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。
-    緊接在 -i（或結尾是 i 的合併旗標）後面的空字串是 BSD sed 的備份後綴，不是腳本也不是檔。"""
+    緊接在 -i（或結尾是 i 的合併旗標）後面的空字串，後面還有至少兩個不是選項的字時，才是 BSD sed 的備份後綴（design D16）：
+    骨架把含空白或 $ 的腳本也換成空字串，sed -i "s/a/$V/" .env 的骨架是 sed -i "" .env，那個空字串是腳本。"""
     files, scripted, skip, prev = [], False, False, ""
-    for t in tokens:
+    for i, t in enumerate(tokens):
         if skip:
             skip = False
-        elif t in ('""', "''") and SED_BARE_IN_PLACE.fullmatch(prev):
+        elif (t in ('""', "''") and SED_BARE_IN_PLACE.fullmatch(prev)
+              and sum(not w.startswith("-") for w in tokens[i + 1:]) >= 2):
             pass
         else:
             m = SED_SCRIPT_FLAG.fullmatch(t)

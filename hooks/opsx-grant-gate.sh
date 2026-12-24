@@ -24,13 +24,13 @@ dispatch_broken() {
   deny "opsx 授權閘門：$OPSX_STATE_DIR/dispatch.json 不是合法 JSON，讀不到 $repo 的卡的模式，先擋下。修好這個檔案"
 }
 if [ -n "$slug" ]; then
-  record_card_mode "$repo" "$slug"
-  mode="$(card_mode "$repo" "$slug")" || dispatch_broken
+  mode="$(card_mode "$repo" "$slug" 寫回)" || dispatch_broken
 fi
-# dispatch.json 的 key 是派工時的名字，也就是 worktree 名（feature session 是 feature 名），可以跟 branch 的卡不同：兩個有一個受管就照受管的那個
+# dispatch.json 的 key 是派工時的名字，也就是 worktree 名（feature session 是 feature 名），可以跟 branch 的卡不同：兩個有一個受管就照受管的那個。
+# 這個 key 也要記進受保護位置，否則 worker 改寬它就逃出閘門
 case "$mode" in autopilot|drive) ;; *)
   if [ -n "$wt" ] && [ "$wt" != "$slug" ]; then
-    wmode="$(card_mode "$repo" "$wt" || true)"
+    wmode="$(card_mode "$repo" "$wt" 寫回 || true)"
     case "$wmode" in autopilot|drive) slug="$wt"; mode="$wmode" ;; esac
   fi ;;
 esac
@@ -203,13 +203,29 @@ REDIRECT = {
     "https": {"--proxy"},
 }
 SHELLS = ("sh", "bash", "zsh", "dash")
+REDIR_OP = re.compile(r"[0-9]*(?:<<?|>>?|>&|&>|<&)")
+
+def script_file(args):
+    """shell 的腳本檔參數，沒有就回 None。重導向與它的目標、-o／-O 的值不算；/dev/stdin、/dev/fd/*、<(…) 是從管線或程序替換讀，也不算"""
+    rest = iter(args)
+    for w in rest:
+        if REDIR_OP.fullmatch(w) or w in ("-o", "-O", "+o", "+O"):
+            next(rest, None)
+        elif REDIR_OP.match(w) or w.startswith("-") or w.startswith("+"):
+            continue
+        # cmdsegments split 把 $(…)、<(…) 換成單獨的 X（SPLIT_SUBST）；寧可多擋，名叫 X 的腳本檔也當看不到
+        elif w in ("/dev/stdin", "X") or w.startswith("/dev/fd/") or w.startswith("<("):
+            return None
+        else:
+            return w
+    return None
 
 def hidden_code(words):
-    """words[0] 跑的程式碼在骨架裡看不到：shell 帶 -c 或沒有腳本檔（從管線讀），直譯器帶內嵌程式碼選項"""
+    """words[0] 跑的程式碼在骨架裡看不到：shell 帶 -c、-s 或沒有腳本檔（從管線讀），直譯器帶內嵌程式碼選項"""
     name, args = words[0].rsplit("/", 1)[-1], words[1:]
     if name in SHELLS:
-        return (any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", w) for w in args)
-                or not any(not w.startswith("-") for w in args))
+        return (any(re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", w) for w in args)
+                or script_file(args) is None)
     return bool(INTERP.fullmatch(name)) and any(INLINE.fullmatch(w) for w in args)
 
 def local_url(word):

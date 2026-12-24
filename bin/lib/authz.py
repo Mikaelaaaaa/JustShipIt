@@ -50,6 +50,14 @@ def update(state_dir: str, mutate) -> dict:
         raise _denied(d, e)
 
 
+def stop_mode(state_dir: str, key: str) -> None:
+    """停卡時把受保護位置的卡模式也改成 stopped。在沙盒裡跑寫不進就略過：看板的 collect 會在 pane 不在後補（design D14）。"""
+    try:
+        update(state_dir, lambda d: d.setdefault(key, {}).update(mode="stopped"))
+    except SystemExit:
+        pass
+
+
 def grants_path(state_dir: str) -> str:
     return os.path.join(protected_dir(state_dir), "grants.toml")
 
@@ -73,9 +81,8 @@ def migrate_grants(state_dir: str) -> str:
     if not os.path.lexists(old):
         return ""
     gone = old + ".migrated"
-    if os.path.exists(grants_path(state_dir)):
-        os.replace(old, gone)
-        return "opsx: 受保護位置已有 grants.toml，舊的 %s 沒有搬，已改名成 %s" % (old, gone)
+    if _has_repo_grants(grants_path(state_dir)):
+        return "opsx: 受保護位置已有 grants.toml，舊的 %s 沒有搬，%s" % (old, _retire(old, gone))
     try:
         text = open(old, encoding="utf-8").read()
         repos = tomllib.loads(text).get("repos", {})
@@ -86,10 +93,29 @@ def migrate_grants(state_dir: str) -> str:
     except SystemExit as e:
         # 在沙盒裡跑的 opsx answer（協調者）寫不進受保護位置：舊檔留著，等沙盒外那次再搬，作答照常
         return "%s；舊的 %s 沒有搬" % (e, old)
-    os.replace(old, gone)
     given = ["%s：%s" % (r, "、".join(a for a, v in t.items() if v is True) or "無")
              for r, t in repos.items() if isinstance(t, dict)]
-    return "opsx: 已把 %s 搬進 %s（%s），舊檔改名成 %s" % (old, grants_path(state_dir), "；".join(given) or "沒有授權", gone)
+    return "opsx: 已把 %s 搬進 %s（%s），%s" % (old, grants_path(state_dir), "；".join(given) or "沒有授權", _retire(old, gone))
+
+
+def _has_repo_grants(p: str) -> bool:
+    """受保護位置的 grants.toml 有任何 [repos.*] 表。init 建的只有檔頭的檔不算，舊檔壞掉、修好重跑時才搬得進去。
+    讀不了的檔當成有，不拿舊檔蓋掉它。"""
+    if not os.path.exists(p):
+        return False
+    try:
+        return bool(tomllib.loads(open(p, encoding="utf-8").read()).get("repos"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return True
+
+
+def _retire(old: str, gone: str) -> str:
+    """舊檔改名成 .migrated；沙盒裡（templates/settings.opsx.json 不准寫 state 目錄的 grants.toml）改不了名就留著，不擋作答。"""
+    try:
+        os.replace(old, gone)
+    except OSError as e:
+        return "舊檔沒改名（%s），它不給任何授權" % e
+    return "舊檔改名成 %s" % gone
 
 
 if __name__ == "__main__":

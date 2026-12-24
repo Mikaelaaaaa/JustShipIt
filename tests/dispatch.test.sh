@@ -239,6 +239,8 @@ out="$(PATH="$FX/noexec-bin:/usr/bin:/bin" python3 -I "$OPSX_ROOT/bin/lib/codex_
 [[ "$out" == *'codex 跑不起來'* && "$out" != *Traceback* ]] || fail "codex 不可執行要印原因、不 traceback: $out"
 # app-server 不回應：逾時回 2（逾時秒數縮短，不讓測試等 20 秒）
 codex_hooks trusted true
+# review R1.4：OPSX_CODEX_TRUST_TIMEOUT 不是整數（30s）時退回預設，不在 import 時丟例外
+out="$(OPSX_CODEX_TRUST_TIMEOUT=30s python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "逾時值不是整數時退回預設: $out"
 export OPSX_TEST_CODEX_HANG=1 OPSX_CODEX_TRUST_TIMEOUT=2
 out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "app-server 不回應要回 2: $out"
 [[ "$out" == *'秒內沒回 hooks/list'* && "$out" != *Traceback* ]] || fail "逾時要說秒內沒回、不 traceback: $out"

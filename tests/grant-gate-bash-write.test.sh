@@ -175,4 +175,9 @@ for c in "sed -E -i s/a/b/ $OPSX_STATE_DIR/grants.toml" "sed -n -Ei s/a/b/ $OPSX
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "sed 改 state 目錄的授權狀態檔要擋（${c}）"
   reason "$out" | grep -qF '改 opsx 的授權狀態' || fail "要擋在改 opsx 的授權狀態（${c}）: $(reason "$out")"
 done
+# design D16（review R1.7）：腳本含空白或 $ 時骨架也是空字串，sed -i 後只剩一個參數時那個空字串是腳本，後面的檔照判
+for c in 'sed -i "s/KEY=.*/KEY=$V/" .env' "sed -i 's/a b/c/' .env" 'sed -i "s/a/$V/" config/secrets/app.yml'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "sed -i 的腳本含空白或 \$ 時改的檔照判（${c}）: $(reason "$out")"
+done
+out="$(gg "sed -i '' 's/a/b/' README.md")"; [ "$(decision "$out")" != deny ] || fail "BSD 寫法 sed -i '' 腳本 檔 照舊不擋: $(reason "$out")"
 echo "grant-gate-bash-write ok"

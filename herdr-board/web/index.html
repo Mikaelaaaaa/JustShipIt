@@ -1150,7 +1150,7 @@ function repoGrantsHtml(){
   if(F.scope!=='repo')return '';
   const c=data.cards.find(c=>c.repo===F.srepo);const g=c&&c.grants_repo||{};
   const on=Object.keys(g).filter(k=>g[k]===true);
-  return `<div class="repo-grants"><b>此 repo 長期授權</b>${on.length?on.map(k=>`<span class="on">${esc(GRANT_LABEL[k]||k)}</span>`).join('<span class="faint">·</span>'):'<span class="faint">無</span>'}<span class="faint mono" style="font-size:11px;margin-left:auto" title="合併永遠要問；收回：編輯 ~/.local/state/opsx/grants.toml">grants.toml</span></div>`;
+  return `<div class="repo-grants"><b>此 repo 長期授權</b>${on.length?on.map(k=>`<span class="on">${esc(GRANT_LABEL[k]||k)}</span>`).join('<span class="faint">·</span>'):'<span class="faint">無</span>'}<span class="faint mono" style="font-size:11px;margin-left:auto" title="合併永遠要問；授權存在 ~/.local/state/opsx-protected/grants.toml（沙盒寫不進去），收回在沙盒外的終端機編輯那個檔；state 目錄的 grants.toml 不算數">grants.toml</span></div>`;
 }
 
 /* ---------- 卡片細節頁 ---------- */

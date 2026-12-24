@@ -396,6 +396,9 @@ init_repo() {
   refuse_broad_writable "$top"
   [ -f "$OPSX_STATE_DIR/sources.toml" ] || printf '# opsx 同步來源\n' > "$OPSX_STATE_DIR/sources.toml"
   [ -f "$OPSX_STATE_DIR/workspaces.toml" ] || printf '# repo ↔ herdr workspace\n[repos]\n' > "$OPSX_STATE_DIR/workspaces.toml"
+  # design D9：沙盒外第一次跑 opsx init（不只 --global）就把 state 目錄的舊 grants.toml 搬進受保護位置
+  local moved; moved="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/authz.py" migrate "$OPSX_STATE_DIR")" || die "init: 搬舊 grants.toml 失敗"
+  [ -z "$moved" ] || say "$moved"
 
   local name; name="$(basename "$top")"
 

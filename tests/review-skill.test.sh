@@ -289,6 +289,9 @@ grep -qF '閘門繞過' <<< "$OUT_FIRST" || fail "範圍外第一句要提閘門
 # 反例：安全規則不藏在括號裡
 ! grep -qE '\([^)]*閘門繞過[^)]*\)' <<< "$OUT_FIRST" || fail "閘門繞過不能寫在括號裡: $OUT_FIRST"
 ! grep -qF '(a security or data-loss incident' "$FX/outscope" || fail "範圍外不該再用括號帶安全規則"
+# review R1.11：opsx new 不再併進別張卡；沒帶 --standalone 時寫回本卡，範圍外要說清楚
+grep -qF 'Without `--standalone`, the content is written back into this card' "$FX/outscope" || fail "範圍外要說沒帶 --standalone 時寫回本卡"
+! grep -qF '併進 <target>' "$FX/outscope" || fail "範圍外不該再教 opsx new 的併進輸出"
 
 # grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的；這段要留在檔尾
 rm -rf "$FX"

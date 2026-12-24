@@ -782,6 +782,31 @@ for k, e in dispatch.items():
     live_panes.add(str(e.get("pane")))
     if e.get("via"): live_panes.add(str((dispatch.get("%s/%s" % (key[0], e["via"])) or {}).get("pane")))
 
+# 授權閘門信的卡模式（受保護位置）只有沙盒外寫得進，協調者在沙盒裡停卡時留在 autopilot（design D14）。
+# collect 在沙盒外跑：dispatch.json 那張卡已停、而且 herdr 裡找不到它的 pane 時補成 stopped。
+# pane 還在就不補，worker 自己把 dispatch.json 改成 stopped 不能放寬（D8）；pane id 與 dispatch.json 的 worktree 都是 worker 寫得到的，
+# 所以 repo 的 .claude/worktrees/<卡名> 底下有 agent 也算還在。herdr 讀不到時不補。
+def pane_gone(key, e):
+    if any(str(a.get("pane_id")) == str(e.get("pane")) for a in agents): return False
+    repo_, slug_ = key.split("/", 1)
+    roots = {os.path.realpath(r) for r in (e.get("worktree"), repo_paths.get(repo_) and os.path.join(repo_paths[repo_], ".claude", "worktrees", slug_)) if r}
+    cwds = {os.path.realpath(p) for a in agents for p in (a.get("cwd"), a.get("foreground_cwd")) if p}
+    return not any(c == r or c.startswith(r + "/") for c in cwds for r in roots)
+
+MANAGED = ("autopilot", "drive")
+if agents is not None:
+    loosen = [k for k, pe in authz.load(state).items()
+              if isinstance(pe, dict) and pe.get("mode") in MANAGED and isinstance(dispatch.get(k), dict)
+              and dispatch[k].get("mode") == "stopped" and pane_gone(k, dispatch[k])]
+    if loosen:
+        def to_stopped(d):
+            for k in loosen:
+                if isinstance(d.get(k), dict) and d[k].get("mode") in MANAGED: d[k]["mode"] = "stopped"
+        try:
+            authz.update(state, to_stopped)
+        except SystemExit as e:
+            errors.append({"source": "authz", "message": str(e)})
+
 orphans = []
 for a in (agents or []):
     if str(a.get("pane_id")) in live_panes: continue

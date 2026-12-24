@@ -85,8 +85,8 @@ alias_target_is_commit() { # <全域選項> <子命令>：照這條 git 的 -C�
   local bad_dirs='' dir d gd builtins
   walk_opts "$1"
   if [ -n "$bad_dirs" ]; then
-    # 目錄讀不出就不知道那個 repo 的別名；git 內建命令不會被別名蓋掉，其餘一律當 commit（寧可誤擋）
-    builtins="$(git --list-cmds=builtins 2>/dev/null)"
+    # 目錄讀不出就不知道那個 repo 的別名；git 自己的命令（內建、git-submodule 這類腳本、PATH 上的 git-*）不會被別名蓋掉，其餘一律當 commit（寧可誤擋）
+    builtins="$(git --list-cmds=main,others 2>/dev/null)"
     ! grep -qxF -- "$2" <<< "$builtins"; return
   fi
   dir="$(hook_cwd)"

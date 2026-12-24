@@ -353,6 +353,10 @@ out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n  *** Update File: .github/work
 # 驗收：codex-trust-and-apply-patch specs/codex-gate-hook「內容行像標頭時不算」「整段縮排的標頭照舊認得」
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Update File: docs/a.md\n@@\n *** Add File: .env\n-old\n+new\n*** End Patch')")"; assert_eq "$out" "" "grant: hunk 的內容行像標頭不算"
 out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: docs/b.md\n+*** Add File: .env\n*** End Patch')")"; assert_eq "$out" "" "grant: Add File 的 + 內容行像標頭不算"
+# design D15（review R1.5）：Add File 段只有 + 行是內容、Delete File 段沒有內容行，後面接一個空白的標頭照認
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Delete File: junk.txt\n *** Update File: .gitlab-ci.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: Delete File 段後一個空白的 CI 標頭照認"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: a.txt\n+x\n *** Update File: .gitlab-ci.yml\n@@\n-a\n+b\n*** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: Add File 段後一個空白的 CI 標頭照認"
+out="$(gg apply_patch "$(cmdj $'*** Begin Patch\n*** Add File: a.txt\n+x\n -*** Add File: .env\n*** End Patch')")"; [ "$(decision "$out")" != deny ] || fail "grant: Add File 段的空白開頭行不是標頭寫法時不誤認: $(reason "$out")"
 out="$(gg apply_patch "$(cmdj $'  *** Begin Patch\n  *** Update File: .github/workflows/x.yml\n  @@\n  -a\n  +b\n  *** End Patch')")"; assert_eq "$(decision "$out")" deny "grant: 整段縮排兩格的標頭照舊認得"
 reason "$out" | grep -q '第三級' || fail "grant: 整段縮排的 workflows 要說第三級: $(reason "$out")"
 # 縮排比整段少的標頭也照認，不因為剪掉整段縮排而漏掉
@@ -750,6 +754,16 @@ printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STA
 printf '{"Acmecorp-AI/eval-core":{"once":["push"]}}' > "$PD/authz.json"
 out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" allow "grant: once 放行一次"
 assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '[]' "once 用掉就刪"
+# review R1.12：peek 看到「這次」授權之後、allow 用掉之前，別的指令先用掉了：要 deny 並寫 action: push，不能放行
+REALPY="$(head -n1 "$OPSX_STATE_DIR/python")"; cp "$OPSX_STATE_DIR/python" "$FX/python.bak"
+printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\nif [ "${OPSX_PEEK:-}" = peek ] && [ "${OPSX_ACTION:-}" = push ]; then printf %s > "%s"; fi\nexit $rc\n' \
+  "$REALPY" "'{\"Acmecorp-AI/eval-core\":{\"once\":[]}}'" "$PD/authz.json" > "$FX/racepy"; chmod 755 "$FX/racepy"
+printf '%s\n' "$FX/racepy" > "$OPSX_STATE_DIR/python"
+printf '{"Acmecorp-AI/eval-core":{"once":["push"]}}' > "$PD/authz.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: once 在 peek 之後被用掉要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: push' || fail "grant: 被搶先用掉要說 action: push: $(reason "$out")"
+reason "$out" | grep -qF '被別的指令用掉' || fail "grant: 要說被別的指令用掉: $(reason "$out")"
+cp "$FX/python.bak" "$OPSX_STATE_DIR/python"
 # 驗收：codex-trust-and-apply-patch specs/codex-gate-hook「後段被擋時不用掉授權」：codex 卡沒有 settings 檔，串起來的指令被擋，once 不動
 SF="$OPSX_STATE_DIR/settings/Acmecorp-AI-eval-core-autopilot.json"; mv "$SF" "$FX/settings.bak"
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","agent":"codex","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
@@ -816,6 +830,27 @@ out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "
 printf '{"Acmecorp-AI/eval-core":{"mode":"interactive"}}' > "$PD/authz.json"
 printf '{"Acmecorp-AI/eval-core":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; [ "$(decision "$out")" != deny ] || fail "grant: 沙盒外改寬後不擋: $(reason "$out")"
+# 驗收：design D8，review R1.1：受保護位置留著較寬的舊模式（stopped、interactive），協調者在沙盒裡重派成 autopilot（寫不進受保護位置），
+# 閘門要把它補成 autopilot；之後 worker 把 dispatch.json 改寬，push 照擋
+for old in stopped interactive; do
+  printf '{"Acmecorp-AI/eval-core":{"mode":"%s"}}' "$old" > "$PD/authz.json"
+  printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+  gg Bash "$(cmdj 'ls')" >/dev/null
+  assert_eq "$(jq -r '."Acmecorp-AI/eval-core".mode' "$PD/authz.json")" autopilot "受保護位置是 ${old}、dispatch.json 重派成 autopilot 時要補成 autopilot"
+  printf '{"Acmecorp-AI/eval-core":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+  out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: 受保護位置原是 ${old}，重派 autopilot 後 dispatch.json 改寬照擋"
+done
+# 只往嚴的方向補：dispatch.json 是 interactive、受保護位置是 autopilot 時不改
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot"}}' > "$PD/authz.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+gg Bash "$(cmdj 'ls')" >/dev/null
+assert_eq "$(jq -r '."Acmecorp-AI/eval-core".mode' "$PD/authz.json")" autopilot "dispatch.json 比受保護位置寬時不改受保護位置"
+# 驗收：design D8，review R1.2：dispatch.json 不是合法 JSON 或是 []，受保護位置記著 autopilot 時照受管判，第三級也照擋
+printf 'x' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 寫壞、受保護位置是 autopilot 時 push 照擋"
+out="$(gg Bash "$(cmdj 'git push --force origin main')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 寫壞時 force push main 照擋"
+printf '[]' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 是 []、受保護位置是 autopilot 時 push 照擋"
 printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"; printf '{}' > "$PD/authz.json"
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 # 在 dispatch 開的 linked worktree 裡：repo 名要是主 repo，gate 照樣生效
@@ -835,7 +870,18 @@ assert_eq "$(jq -r '."Acmecorp-AI/eval-core".merge_approved' "$PD/authz.json")" 
 # 沒有核准 → deny
 printf '{}' > "$PD/authz.json"
 out="$(gg Bash "$(cmdj 'gh pr merge 12 --squash')")"; assert_eq "$(decision "$out")" deny "grant: 沒核准 deny"
-printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "$OPSX_STATE_DIR/dispatch.json"; rm -f "$C/report.md"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"; rm -f "$C/report.md"
+# 驗收：design D8，review R1.1（邏輯表 R01）：dispatch.json 只用 worktree 名記這張卡，分支的卡名不同；閘門要把 worktree 名那筆也記進受保護位置，
+# worker 改寬那筆之後照擋（repo 層 mr = false）
+git -C "$R" worktree add -q "$R/.claude/worktrees/wkey" -b feat/eval-core/wkey
+WK="$(cd "$R/.claude/worktrees/wkey" && pwd -P)"
+printf '{"Acmecorp-AI/wkey":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"; printf '{}' > "$PD/authz.json"
+out="$(run_hook opsx-grant-gate.sh "$(j "$WK" Bash "$(cmdj 'glab mr create -F desc.md')")")"; assert_eq "$(decision "$out")" deny "grant: 只用 worktree 名記的 autopilot 卡要擋"
+assert_eq "$(jq -r '."Acmecorp-AI/wkey".mode' "$PD/authz.json")" autopilot "worktree 名那筆也要記進受保護位置"
+printf '{"Acmecorp-AI/wkey":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(run_hook opsx-grant-gate.sh "$(j "$WK" Bash "$(cmdj 'glab mr create -F desc.md')")")"; assert_eq "$(decision "$out")" deny "grant: worktree 名那筆被改寬照擋"
+git -C "$R" worktree remove --force "$WK"; printf '{}' > "$PD/authz.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "$OPSX_STATE_DIR/dispatch.json"
 
 # ---------- grant gate：對不到卡（grant-gate-unmapped-branch）----------
 # subagent 的 worktree-agent-<id> 與 fanout 子分支 feat/<主>--<子>/<user> 對不到 dispatch.json 的卡
