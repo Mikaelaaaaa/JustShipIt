@@ -145,9 +145,9 @@ ctx() { # 注入一段 context（PreToolUse / UserPromptSubmit / SessionStart �
 }
 stop_block() { jq -n --arg reason "$1" '{decision:"block",reason:$reason}'; exit 0; }
 
-# grants：grants.toml [repos."<repo>"] <action> = true（這個 repo 永遠）、受保護位置（bin/lib/authz.py）這張卡的 grants 含 action（這張卡）、
-# 或受保護位置這張卡的 once 含 action（這次：用掉就刪；不記的話 agent 重試還是被 deny，等於沒答）。
-# dispatch.json 的 grants / once 沙盒內寫得到，一律不看。grants.toml 壞掉時當成沒授權，不放行。
+# grants：受保護位置（bin/lib/authz.py）的 grants.toml [repos."<repo>"] <action> = true（這個 repo 永遠）、這張卡的 grants 含 action（這張卡）、
+# 或這張卡的 once 含 action（這次：用掉就刪；不記的話 agent 重試還是被 deny，等於沒答）。
+# state 目錄的 grants.toml 與 dispatch.json 的 grants / once 沙盒內寫得到，一律不看。grants.toml 壞掉時當成沒授權，不放行。
 # 第四個參數 peek：只查不用，「這次」授權留著（一個 apply_patch 要好幾種授權時先全部查過，才逐項用掉）
 has_grant() { # <repo> <slug> <action> [peek]：0 有授權、3 沒授權，其他值是 python 本身失敗
   OPSX_REPO="$1" OPSX_SLUG="$2" OPSX_ACTION="$3" OPSX_PEEK="${4:-}" OPSX_SD="$OPSX_STATE_DIR" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - <<'PY'
@@ -157,7 +157,7 @@ sd = os.environ["OPSX_SD"]; repo = os.environ["OPSX_REPO"]; slug = os.environ["O
 peek = os.environ["OPSX_PEEK"] == "peek"
 key = "%s/%s" % (repo, slug)
 try:
-    g = tomllib.load(open(os.path.join(sd, "grants.toml"), "rb")).get("repos", {}).get(repo, {})
+    g = tomllib.load(open(authz.grants_path(sd), "rb")).get("repos", {}).get(repo, {})
     if g.get(act) is True: sys.exit(0)
 except FileNotFoundError:
     pass
@@ -176,18 +176,49 @@ authz.update(sd, consume)
 sys.exit(0 if consumed["ok"] else 3)
 PY
 }
-# repo 有沒有 autopilot / drive 的卡：0 有、1 沒有（含沒有 dispatch.json）、其他值是 dispatch.json 讀不了。
+# 卡模式另記一份在受保護位置的 authz.json（bin/lib/authz.py）：dispatch.json 沙盒內寫得到，worker 刪掉它或改寬自己的模式，閘門照受保護位置那份把關
+protected_authz() { printf '%s-protected/authz.json' "${OPSX_STATE_DIR%/}"; }
+LIVE_JQ='any(to_entries[]; (.key | startswith($p)) and (.key | startswith($s) | not) and (.value | type == "object") and (.value.mode == "autopilot" or .value.mode == "drive"))'
+# repo 有沒有 autopilot / drive 的卡：0 有、1 沒有、其他值是 dispatch.json 讀不了。dispatch.json 或受保護位置任一處記著就算有。
 # session 條目（<repo>/@<feature>）不是卡，session 在跑時它的成員卡條目自己帶 mode
 repo_has_live_card() { # <repo>
-  local f="$OPSX_STATE_DIR/dispatch.json"
+  local f="$OPSX_STATE_DIR/dispatch.json" p
+  p="$(protected_authz)"
+  if [ -f "$p" ] && jq -e --arg p "$1/" --arg s "$1/@" "$LIVE_JQ" "$p" >/dev/null 2>&1; then return 0; fi
   [ -f "$f" ] || return 1
-  jq -e --arg p "$1/" --arg s "$1/@" 'any(to_entries[]; (.key | startswith($p)) and (.key | startswith($s) | not) and (.value | type == "object") and (.value.mode == "autopilot" or .value.mode == "drive"))' "$f" >/dev/null 2>&1
+  jq -e --arg p "$1/" --arg s "$1/@" "$LIVE_JQ" "$f" >/dev/null 2>&1
+}
+# 兩處的模式取較嚴的：任一處是 autopilot／drive 就受管（dispatch.json 那處優先）；否則任一處 stopped 就是 stopped；否則 interactive 或空。
+# stopped 在授權閘門是「不受管」，所以排在受管之後：worker 把自己改成 stopped 也逃不出閘門。
+stricter_mode() { # <dispatch.json 的模式> <受保護位置的模式>
+  local m
+  for m in "$1" "$2"; do case "$m" in autopilot|drive) printf '%s\n' "$m"; return ;; esac; done
+  for m in "$1" "$2"; do [ "$m" = stopped ] && { echo stopped; return; }; done
+  printf '%s\n' "${1:-$2}"
 }
 # 用 jq 不用 python：python 沒記或壞掉時，閘門仍要分得出哪些卡歸它管。
 card_mode() { # <repo> <slug>：印 interactive、autopilot、drive、stopped，沒派過就空；dispatch.json 不是合法 JSON 時回非 0
-  local f="$OPSX_STATE_DIR/dispatch.json"
-  [ -f "$f" ] || return 0
-  jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null
+  local f="$OPSX_STATE_DIR/dispatch.json" p dm="" pm=""
+  p="$(protected_authz)"
+  [ ! -f "$p" ] || pm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$p" 2>/dev/null || true)"
+  if [ -f "$f" ]; then dm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null)" || return 1; fi
+  stricter_mode "$dm" "$pm"
+}
+# 受保護位置還沒有這張卡的模式、dispatch.json 有時，把它抄過去（授權閘門在沙盒外跑，寫得進）。抄寫失敗不擋：這次照兩處較嚴的判。
+record_card_mode() { # <repo> <slug>
+  local f="$OPSX_STATE_DIR/dispatch.json" p dm
+  p="$(protected_authz)"
+  [ -f "$f" ] && [ -n "$OPSX_PY" ] || return 0
+  [ -f "$p" ] && jq -e --arg k "$1/$2" '.[$k].mode // empty | length > 0' "$p" >/dev/null 2>&1 && return 0
+  dm="$(jq -r --arg k "$1/$2" '.[$k].mode // empty' "$f" 2>/dev/null)" || return 0
+  [ -n "$dm" ] || return 0
+  OPSX_KEY="$1/$2" OPSX_MODE="$dm" OPSX_SD="$OPSX_STATE_DIR" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I -c '
+import os, sys
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz
+def put(d):
+    e = d.setdefault(os.environ["OPSX_KEY"], {})
+    e.setdefault("mode", os.environ["OPSX_MODE"])
+authz.update(os.environ["OPSX_SD"], put)' >/dev/null 2>&1 || true
 }
 # 人按了停止：卡名條目、卡條目所屬 session 的 <repo>/@<feature> 條目、或 worktree 名（跟卡名不同時）的條目任一是 stopped
 card_stopped() { # <repo> <slug> <worktree 名，可空>

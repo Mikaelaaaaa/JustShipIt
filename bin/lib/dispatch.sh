@@ -249,7 +249,7 @@ PY
   written="$(OPSX_REPO="$repo" OPSX_FEATURE="$feature" OPSX_PLAN="$plan" OPSX_WS="$ws" OPSX_WSID="$ws_id" OPSX_TAB="$tab" OPSX_PANE="$pane" OPSX_AGENT="$agent" OPSX_MODEL="$model" OPSX_MODE="$mode" OPSX_WT="$wt" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" \
   "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import account, chain, jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import account, authz, chain, jsonfile
 e = os.environ
 written = []
 def put(d):
@@ -278,6 +278,15 @@ def put(d):
         d["%s/%s" % (repo, card)] = entry
         written.append(card)
 jsonfile.update(sys.argv[1], put)
+# 授權閘門看受保護位置與 dispatch.json 兩處較嚴的模式（hooks/_lib.sh card_mode）：沙盒外派（看板）才寫得進受保護位置，
+# 重派成 interactive 時閘門才會放寬；沙盒裡派的（協調者）寫不進，閘門第一次見到卡時自己抄 dispatch.json 的模式
+def mark(d):
+    for card in written:
+        d.setdefault("%s/%s" % (e["OPSX_REPO"], card), {})["mode"] = e["OPSX_MODE"]
+try:
+    authz.update(os.path.dirname(sys.argv[1]), mark)
+except SystemExit:
+    pass
 print("\n".join(written))
 PY
 )" || exit 2

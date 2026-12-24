@@ -33,7 +33,7 @@ mkdir -p "$R/openspec/changes/retry-backoff" "$OPSX_STATE_DIR"
 printf 'schema: opsx\ncreated: 2026-11-05\n' > "$R/openspec/changes/retry-backoff/.openspec.yaml"
 printf '## 已知\n- x\n\n## 待決\n\n## 不做\n' > "$R/openspec/changes/retry-backoff/explore.md"
 printf '[repos]\n"Acmecorp-CS" = "acmecorp-ai"\n' > "$OPSX_STATE_DIR/workspaces.toml"   # label，dispatch 用 workspace list 換成 w1
-printf '[repos."Acmecorp-CS"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-CS"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
 
 # --- 邊界：slug 不合法 / 卡不存在 / mode 不對 → rc 2，不碰 herdr ---
 cd "$R"
@@ -193,6 +193,8 @@ opsx stop retry-backoff >/dev/null 2>&1 || fail "stop before redispatch"
 out="$(opsx dispatch retry-backoff --agent codex --mode interactive 2>&1)" || fail "redispatch: $out"
 assert_grep '^agent start retry-backoff --kind codex --pane w1:pE -- -a on-request -s workspace-write --add-dir '"$R"'/openspec --add-dir '"$OPSX_STATE_DIR"' -c shell_environment_policy.set.OPSX_CARD="retry-backoff"$' "$OPSX_FAKE_LOG"
 python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert d["agent"]=="codex" and d["model"]=="gpt-5" and d["mode"]=="interactive",d' "$OPSX_STATE_DIR/dispatch.json" || fail "redispatch must rewrite the entry"
+# 沙盒外重派成 interactive：受保護位置的模式跟著改寬，閘門才會放寬（state-file-protection 2.1「沙盒外把卡改寬後閘門放寬」）
+assert_eq "$(jq -r '."Acmecorp-CS/retry-backoff".mode' "${OPSX_STATE_DIR}-protected/authz.json")" interactive "重派要把受保護位置的模式寫成 interactive"
 # 上面的 interactive 派成功時，假 codex 回的是空清單（沒裝 opsx plugin）：interactive 不檢查 hook 信任
 
 # --- codex autopilot：opsx hook 要已信任（codex app-server hooks/list 的 trustStatus），否則不開 worktree、不碰 herdr ---
@@ -327,7 +329,7 @@ assert_grep '^workspace create --label scam-guard' "$OPSX_FAKE_LOG"
 assert_grep '^"scam-guard" = "scam-guard"$' "$OPSX_STATE_DIR/workspaces.toml"
 cp "$FX/ws.real" "$OPSX_STATE_DIR/workspaces.toml"   # 下面再測一次沒掛 workspace 的成功派工
 : > "$OPSX_FAKE_LOG"
-printf '[repos."scam-guard"]\nmr = true\n' >> "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."scam-guard"]\nmr = true\n' >> "$PGRANTS"
 opsx dispatch rdap-timeout --agent claude --mode autopilot --kind dev >/dev/null 2>&1 || fail "dispatch unmapped repo"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];miss=[x for x in ["Bash(glab mr create:*)","Bash(glab mr note create:*)","Bash(glab mr note list:*)","Bash(gh pr create:*)","Bash(glab issue note:*)","Bash(glab issue comment:*)","Bash(gh issue comment:*)"] if x not in a];assert not miss,miss' "$OPSX_STATE_DIR/settings/scam-guard-rdap-timeout-autopilot.json" || fail "mr 授權的 allow 要含 issue 留言"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert not any("gh pr comment" in x or "glab api" in x for x in a),a;assert "Bash(git -C:*)" not in a,a' "$OPSX_STATE_DIR/settings/scam-guard-rdap-timeout-autopilot.json" || fail "mr 授權的 allow 不含任何 gh pr comment、glab api 規則與 git -C"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash / Edit / Write / codex 的 apply_patch)：autopilot 模式下的授權閘門。要求檔 §3.6 授權三級、§8.5。
-#   第三級（永遠要人）一律 deny；第二級查 grants.toml（repo 永遠）與 dispatch.json（這張卡）；
+#   第三級（永遠要人）一律 deny；第二級查受保護位置的 grants.toml（repo 永遠）與 authz.json（這張卡、這次）；
 #   互動模式或不在卡上就不管。deny 訊息要 worker 寫 gates.md 然後做能做的。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/_env-file.sh"
@@ -24,6 +24,7 @@ dispatch_broken() {
   deny "opsx 授權閘門：$OPSX_STATE_DIR/dispatch.json 不是合法 JSON，讀不到 $repo 的卡的模式，先擋下。修好這個檔案"
 }
 if [ -n "$slug" ]; then
+  record_card_mode "$repo" "$slug"
   mode="$(card_mode "$repo" "$slug")" || dispatch_broken
 fi
 # dispatch.json 的 key 是派工時的名字，也就是 worktree 名（feature session 是 feature 名），可以跟 branch 的卡不同：兩個有一個受管就照受管的那個
@@ -436,20 +437,25 @@ state_target_check() { # <寫檔目標>
   return 0
 }
 # Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算。sed -i 它認不得，另看 sed 那一段的檔案參數（design D8）。只讀不擋
+# sed 原地改檔：這段任一旗標含 i（-i、-Ei、-E -i、-i.bak）或是 --in-place。旗標可以排在別的旗標後面
+RE_SED_INPLACE='(^|\s)sed(\s+-[a-zA-Z]+)*\s+(-[a-zA-Z]*i|--in-place)'
 bash_state_write_checks() {
-  local targets t segs seg w words
+  local targets t segs seg w words prev
   printf '%s' "$l3" | grep -qiE '(dispatch\.json|grants\.toml)' || return 0
   [ -n "$OPSX_PY" ] || level3 "改 opsx 的授權狀態（讀不到 python，分不出這條指令寫不寫這兩個檔）"
-  if printf '%s' "$l3" | grep -qE 'sed\s+(-[a-zA-Z]*i|--in-place)'; then
+  if printf '%s' "$l3" | grep -qE "$RE_SED_INPLACE"; then
     segs="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" split)" || deny "opsx 授權閘門：讀不懂指令的分段（cmdsegments.py split 失敗），先擋下"
     while IFS= read -r seg; do
-      printf '%s' "$seg" | grep -qE '(^|\s)sed\s+(-[a-zA-Z]*i|--in-place)' || continue
+      printf '%s' "$seg" | grep -qE "$RE_SED_INPLACE" || continue
       read -ra words <<< "$seg"
+      prev=''
       for w in ${words[@]+"${words[@]}"}; do
         case "$w" in
-          '""') state_target_check "$w" ;;
+          # 緊接在 -i 後面的空字串是 BSD sed 的備份後綴，不是寫檔目標
+          '""'|"''") case "$prev" in -i|-[a-zA-Z]*i) ;; *) state_target_check "$w" ;; esac ;;
           *[Dd][Ii][Ss][Pp][Aa][Tt][Cc][Hh].[Jj][Ss][Oo][Nn]|*[Gg][Rr][Aa][Nn][Tt][Ss].[Tt][Oo][Mm][Ll]) state_target_check "$w" ;;
         esac
+        prev="$w"
       done
     done <<< "$segs"
   fi
@@ -628,12 +634,12 @@ if [ "$tool" = "Bash" ]; then
   # 單行、只有 rm 一段、旗標只有 -v／-i、參數只含一般路徑字元且不以 - 開頭；其他寫法不出聲，交給 dontAsk 拒
   RE_PLAIN_RM='^rm( -[vi]+)*( [A-Za-z0-9._/@+=,:][A-Za-z0-9._/@+=,:-]*)+$'
   if [ -n "${OPSX_CARD:-}" ] && [[ $cmd =~ $RE_PLAIN_RM ]]; then
-    # 工作目錄外的檔（state 目錄的 dispatch.json 一刪閘門就失效）、Edit／Write 要授權或第三級的 .env 與 secrets，都不在這裡放行。
+    # 工作目錄外的檔、Edit／Write 要授權的 .env 不在這裡放行；secrets（照字面與真實路徑比）是第三級，明說 deny。
     # 形狀已排除 glob 與引號，照空白拆參數是安全的。secrets 照 cwd 解成絕對路徑判斷，cwd 在 secrets/ 裡的 rm foo 也算
     held=0
     for a in ${cmd#rm }; do
       case "$a" in /*|..|../*|*/..|*/../*) held=1; continue ;; esac
-      is_secrets_path "$(hook_cwd)/$a" && held=1
+      is_secrets_path "$(hook_cwd)/$a" && level3 "改 CI / secrets（刪 ${a}）"
       is_env_file "$a" && held=1
     done
     # feature 派出的 session 在 dispatch.json 只有 <repo>/@<feature> 這筆

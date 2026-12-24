@@ -82,7 +82,9 @@ D=$(mkcard b y2); printf '## 1\n\n- [x] 1.1 a\n  - 測試：無 · fixture\n' > 
 printf '# report\n\n## MR\nhttps://gitlab.example.com/acmecorp/b/-/merge_requests/8\n\n## 邏輯表\nopenspec/changes/y2/logic-map.md · aaa1111\n' > "$D/report.md"; fx_approve "$ROOT/b" y2 aaa1111def
 
 printf '[repos]\n"a" = "develop"\n' > "$OPSX_STATE_DIR/workspaces.toml"
-printf '[repos."a"]\npush = true\nmr = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."a"]\npush = true\nmr = false\n' > "$PGRANTS"
+# state 目錄的 grants.toml 不再是授權來源：看板只讀受保護位置（state-file-protection specs/protected-repo-grants）
+printf '[repos."a"]\nmr = true\nmigrate = true\n' > "$OPSX_STATE_DIR/grants.toml"
 cat > "$OPSX_STATE_DIR/dispatch.json" <<'EOF'
 {"a/x4":{"workspace":"develop","tab":"t1","pane":"p4","agent":"x4","model":"claude-opus-5-5","mode":"autopilot","kind":"dev","branch":"feat/x4/mikaela","grants":["push"],"started_at":"2026-11-05T09:00:00+08:00"},
  "b/y1":{"workspace":"b","tab":"t2","pane":"p9","agent":"y1","model":"claude-sonnet-5-5","mode":"drive","kind":"dev","branch":"feat/y1/mikaela","grants":[],"started_at":"2026-11-05T09:30:00+08:00"},
@@ -150,7 +152,8 @@ assert_eq "$(q "$C" waiting.options)" '["記憶體", "檔案", "redis"]'; assert
 assert_eq "$(q "$C" waiting.evidence)" 單機 "協調者的 判斷: 區塊不併進證據欄"
 
 # MR 全綠、邏輯表對應 head，但 agent 還在 working：不是可以合併（#196）
-C="$(card "$J" a x4)"; assert_eq "$(q "$C" waiting)" null "agent working 不標可以合併"; assert_eq "$(q "$C" section)" 進行中
+C="$(card "$J" a x4)"; assert_eq "$(q "$C" grants_repo)" '{"mr": false, "push": true}' "看板的 repo 層授權只讀受保護位置"
+assert_eq "$(q "$C" waiting)" null "agent working 不標可以合併"; assert_eq "$(q "$C" section)" 進行中
 assert_eq "$(q "$C" mr.conditions)" '{"no_conflicts": true, "not_draft": true, "opened": true, "pipeline": true, "threads": true}'
 assert_eq "$(q "$C" mr.head_sha)" aaa1111def; assert_eq "$(q "$C" dispatch.pane)" p4; assert_eq "$(q "$C" dispatch.mode)" autopilot
 assert_eq "$(q "$C" agent_status)" working; assert_eq "$(q "$C" status.phase)" pr; assert_eq "$(q "$C" dispatch.grants)" '["push"]'

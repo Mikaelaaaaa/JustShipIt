@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx collect [--root <dir>] [--state <dir>]：看板唯一的資料來源，印一份 JSON，不寫檔（mr.sh 的 cache/ 除外）。
-# 讀三處：<root>/*/openspec/changes/*/（含 archive/）、<state>/{dispatch.json,grants.toml,workspaces.toml,unfiled/*.md}、
+# 讀三處：<root>/*/openspec/changes/*/（含 archive/）、<state>/{dispatch.json,workspaces.toml,unfiled/*.md} 與 <state>-protected/grants.toml、
 # herdr agent list（不看 HERDR_ENV，叫不通記 errors）與 glab / gh（經 mr_json）。specs/board-collect/spec.md。
 #
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
@@ -129,6 +129,7 @@ import gaterule
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
+import authz
 import inboxmerge
 import priority
 
@@ -160,7 +161,7 @@ repo_paths = dict(l.split("\t", 1) for l in read(os.path.join(work, "repos")).sp
 repos = list(repo_paths)
 worktrees = [r for r in read(os.path.join(work, "worktrees")).split("\n") if r]
 workspaces = load_toml(os.path.join(state, "workspaces.toml")).get("repos", {})
-grants = load_toml(os.path.join(state, "grants.toml")).get("repos", {})
+grants = load_toml(authz.grants_path(state)).get("repos", {})
 dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}

@@ -114,7 +114,7 @@ On FAIL: read the log, fix, with a scope guard (a fix that needs files outside t
 | | Interactive (default) | Autopilot (`--auto`) |
 |---|---|---|
 | Ambiguity | ask with **AskUserQuestion** | decide, log it in decisions.tsv |
-| Level-two actions (push, MR, migrate, install, delete, external API, `.env`, a test file in a directory with no tracked tests: `test-path`) | ask | the grant hook decides from grants.toml / dispatch.json; denied → gate (step 5) |
+| Level-two actions (push, MR, migrate, install, delete, external API, `.env`, a test file in a directory with no tracked tests: `test-path`) | ask | the grant hook decides from the protected grants.toml and authz.json; denied → gate (step 5) |
 | Commit | after the user says so | after the change's tests are green |
 | Pausing | on unclear task, design issue, error | never; a design issue becomes a gate or an inbox card, not a stop |
 

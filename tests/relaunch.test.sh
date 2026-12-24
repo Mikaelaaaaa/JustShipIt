@@ -236,9 +236,9 @@ kill -0 "$OLD" || fail "fixture 的 drive 行程沒起來"
 export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive retry-backoff --repo $R"   # 假 ps：這個 pid 看起來是這張卡的 drive
 put_entry Acmecorp-CS/retry-backoff "$(printf '%s' "$CARD" | sed "s/\"drive_pid\":null/\"drive_pid\":$OLD/")"
 # 壞的 grants.toml：寫 settings 失敗要在送鍵、kill drive 之前就停
-printf 'repos = [\n' > "$OPSX_STATE_DIR/grants.toml"; : > "$OPSX_FAKE_LOG"
+printf 'repos = [\n' > "$PGRANTS"; : > "$OPSX_FAKE_LOG"
 out="$(opsx relaunch retry-backoff 2>&1)"; [ $? -ne 0 ] || fail "壞 grants.toml 要失敗: $out"
-rm -f "$OPSX_STATE_DIR/grants.toml"
+rm -f "$PGRANTS"
 no_keys_sent "壞 grants.toml 不能送鍵"
 kill -0 "$OLD" || fail "壞 grants.toml 時 drive 不能被 kill"
 python3 -I -c 'import json,sys;e=json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"];assert "relaunching_at" not in e,e' "$J" || fail "沒動手不該留標記"

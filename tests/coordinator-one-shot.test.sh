@@ -359,7 +359,7 @@ wait_for "$LOG" '一次性結束' || fail "一次性要結束：$(cat "$LOG")"
 wait_unlocked
 grep -A2 '^## ap1' "$A/gates.md" | grep -q '^status: open' || fail "一次性不能答 approval：$(cat "$A/gates.md") $(cat "$FX/try-grant.log" "$FX/try-approval.log")"
 grep -q '^status: open' "$B/gates.md" || fail "一次性不能答別張卡的題：$(cat "$B/gates.md") $(cat "$FX/try-other.log")"
-[ ! -f "$OPSX_STATE_DIR/grants.toml" ] || ! grep -q push "$OPSX_STATE_DIR/grants.toml" || fail "一次性不能給 repo 授權：$(cat "$OPSX_STATE_DIR/grants.toml")"
+[ ! -f "$PGRANTS" ] || ! grep -q push "$PGRANTS" || fail "一次性不能給 repo 授權：$(cat "$PGRANTS")"
 grep -q '一次性' "$FX/try-grant.log" || fail "--grant 被拒要說是一次性：$(cat "$FX/try-grant.log")"
 grep -q '一次性' "$FX/try-other.log" || fail "別張卡被拒要說是一次性：$(cat "$FX/try-other.log")"
 grep -A3 '^## g2' "$A/gates.md" | grep -q '^status: answered' || fail "交辦的 g2 要答得進去：$(cat "$FX/try-own.log")"

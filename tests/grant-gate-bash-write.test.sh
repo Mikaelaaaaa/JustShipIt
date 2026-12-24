@@ -122,7 +122,8 @@ for t in Write Edit; do
 done
 out="$(gg 'printf x > s/prod.yaml')"; assert_eq "$(decision "$out")" deny "Bash：經 symlink 寫 secrets 要當第三級擋: $(reason "$out")"
 export OPSX_CARD=eval-core
-out="$(gg 'rm s/prod.yaml')"; [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] || fail "經 symlink 刪 secrets 不能明說放行"
+out="$(gg 'rm s/prod.yaml')"; assert_eq "$(decision "$out")" deny "經 symlink 刪 secrets 要擋: $(reason "$out")"
+reason "$out" | grep -qF '改 CI / secrets' || fail "經 symlink 刪 secrets 要擋在第三級改 CI / secrets: $(reason "$out")"
 out="$(gg 'rm build/out.txt')"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" allow "一般檔案的 rm 照舊放行: $(reason "$out")"
 unset OPSX_CARD
 
@@ -162,5 +163,13 @@ done
 for c in '(( 1 )) && echo x > app/.en*' 'echo [[ > app/.en* ]]' '[[ -f a ]] > app/.en*' $'bash <<\'EOF\'\necho K=v > app/.en*\nEOF' \
   "cp a 'x['*"; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "真的寫到萬用字元的檔要擋（${c}）"
+done
+# 驗收：state-file-protection specs/codex-gate-hook「專案裡同名的檔與只讀不擋」「寫進 state 目錄的授權狀態檔擋第三級」的 sed 列
+out="$(gg "sed -i \"\" s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")"; [ "$(decision "$out")" != deny ] || fail "sed -i 後的 \"\" 是備份後綴，改的是 README 不擋: $(reason "$out")"
+out="$(gg "sed -i '' s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")"; [ "$(decision "$out")" != deny ] || fail "sed -i 後的 '' 是備份後綴，改的是 README 不擋: $(reason "$out")"
+for c in "sed -E -i s/a/b/ $OPSX_STATE_DIR/grants.toml" "sed -n -Ei s/a/b/ $OPSX_STATE_DIR/dispatch.json" "sed -i '' s/a/b/ $OPSX_STATE_DIR/grants.toml" \
+  'sed -i "" s/a/b/ "$OPSX_STATE_DIR/grants.toml"'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "sed 改 state 目錄的授權狀態檔要擋（${c}）"
+  reason "$out" | grep -qF '改 opsx 的授權狀態' || fail "要擋在改 opsx 的授權狀態（${c}）: $(reason "$out")"
 done
 echo "grant-gate-bash-write ok"

@@ -96,6 +96,7 @@ SPLIT_SUBST = " X "     # 切段時外層留一個獨立的 token
 WRITE_SUBST = "$S"      # 找寫檔目標時黏在路徑上：$S/a.test.ts 的目錄含 $，呼叫者會當成讀不到
 COMMAND_PREFIXES = ("command", "env", "sudo", "exec", "nohup", "time", "noglob", "nocorrect", "-")
 SED_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place(=.*)?")
+SED_BARE_IN_PLACE = re.compile(r"-[A-Za-z]*i")
 # -e、-f 前面可以併不吃值的短選項（-ne）；-i 後面的字是備份副檔名，所以 i 不在裡面。長選項可以縮成前綴（--expr=）
 SED_SCRIPT_FLAG = re.compile(r"(?:-[nErsuz]*[ef]|--(?:e[a-z]*|fi[a-z]*)(?==|$))=?(?P<value>.*)")
 YQ_IN_PLACE = re.compile(r"-[A-Za-z]*i[A-Za-z]*|--in-?place(=.*)?")
@@ -271,17 +272,21 @@ def target_dirs(tokens: list[str]) -> list[str]:
 
 
 def sed_files(tokens: list[str]) -> list[str]:
-    """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。"""
-    files, scripted, skip = [], False, False
+    """sed -i 改寫的檔：-e／-f 帶的值是腳本（值可以黏在後面：-es/a/b/、--expression=…），沒有 -e／-f 時第一個參數是腳本，其餘都是檔。
+    緊接在 -i（或結尾是 i 的合併旗標）後面的空字串是 BSD sed 的備份後綴，不是腳本也不是檔。"""
+    files, scripted, skip, prev = [], False, False, ""
     for t in tokens:
         if skip:
             skip = False
-            continue
-        m = SED_SCRIPT_FLAG.fullmatch(t)
-        if m:
-            scripted, skip = True, not m.group("value")
-        elif not t.startswith("-"):
-            files.append(t)
+        elif t in ('""', "''") and SED_BARE_IN_PLACE.fullmatch(prev):
+            pass
+        else:
+            m = SED_SCRIPT_FLAG.fullmatch(t)
+            if m:
+                scripted, skip = True, not m.group("value")
+            elif not t.startswith("-"):
+                files.append(t)
+        prev = t
     return files if scripted else files[1:]
 
 

@@ -29,6 +29,8 @@ out="$(opsx stop retry-backoff 2>&1)"; assert_eq "$?" 0 "stop: $out"
 dies "$PID" || fail "是 drive 的 pid 要被 kill：$out"
 case "$out" in *"已 kill"*) ;; *) fail "訊息要說已 kill: $out" ;; esac
 assert_stopped
+# 授權閘門取兩處較嚴的模式：沙盒外的 stop 也要把受保護位置寫成 stopped，閘門才會放開（state-file-protection 2.1）
+assert_eq "$(jq -r --arg k "$KEY" '.[$k].mode' "${OPSX_STATE_DIR}-protected/authz.json")" stopped "stop 要把受保護位置的模式寫成 stopped"
 
 # --- 正例：手動跑的 opsx drive <slug> 沒有 --repo，也是這張卡的 drive ---
 PID="$(spawn)"

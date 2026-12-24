@@ -274,7 +274,7 @@ out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "
 PD="${OPSX_STATE_DIR}-protected"; mkdir -p "$PD"   # 這張卡 / 這次 / 合併的授權只信這裡（protected-authorization）；dispatch.json 的同名欄位一律忽略
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
-printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
 out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" allow "grant: repo 永遠 push"
 out="$(gg Bash "$(cmdj 'glab mr create -F desc.md')")"; assert_eq "$(decision "$out")" deny "grant: mr 沒授權"
 reason "$out" | grep -q 'gates.md' || fail "grant: deny 要叫它寫 gate"
@@ -653,7 +653,7 @@ many="$(printf 'cat > f <<EOF\n%.0s' $(seq 1 1500))"
 out="$(gg Bash "$(cmdj "$many")")"; assert_eq "$(decision "$out")" allow "grant 容器: 一堆沒有結尾的 heredoc opener 不會拖到逾時"
 
 # 第二級 deny 帶精確的 action 值，agent 照抄寫 gate（grant-action）；一個授權都沒有的狀態下九個動作各擋一次
-printf '# grants\n' > "$OPSX_STATE_DIR/grants.toml"; printf '{}' > "$PD/authz.json"
+printf '# grants\n' > "$PGRANTS"; printf '{}' > "$PD/authz.json"
 for pair in "push|git push gitlab feat/eval-core/mikaela" "mr|glab mr create -F desc.md" "migrate|pnpm db:migrate" "delete|rm -rf build" \
             "install|pnpm add left-pad" "rebase|git rebase main" "external|curl https://api.example.com/x"; do
   out="$(gg Bash "$(cmdj "${pair#*|}")")"; assert_eq "$(decision "$out")" deny "grant-action: ${pair%%|*}"
@@ -666,7 +666,7 @@ out="$(gg Write "{\"file_path\":\"$R/src/newdir/foo.test.ts\",\"content\":\"x\"}
 assert_eq "$(reason "$out" | grep -oE 'action: [a-z-]+')" "action: test-path" "grant-action: test-path 只帶自己的 action：$(reason "$out")"
 out="$(gg Bash "$(cmdj 'git push --force gitlab main')")"
 reason "$out" | grep -qF 'action:' && fail "grant-action: 第三級不帶 action：$(reason "$out")"
-printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
 printf '{"Acmecorp-AI/eval-core":{"grants":["migrate"]}}' > "$PD/authz.json"
 
 # ---------- grant gate：合併的一次性核准（herdr-board D5 / 3.3）----------
@@ -704,7 +704,7 @@ out="$(gg Bash "$(cmdj 'glab mr merge 999 --squash')")"; assert_eq "$(decision "
 reason "$out" | grep -q '999' || fail "grant: 要指出號碼不同: $(reason "$out")"
 out="$(gg Bash "$(cmdj 'glab mr merge 212 && git push --force origin main')")"; assert_eq "$(decision "$out")" deny
 # 「這次」授權：repo 永遠關掉，只靠 once
-printf '[repos."Acmecorp-AI"]\npush = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\npush = false\n' > "$PGRANTS"
 # dispatch.json 偽造的 once / grants 不放行
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["push"],"once":["push"]}}' > "$OPSX_STATE_DIR/dispatch.json"; printf '{}' > "$PD/authz.json"
 out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 的 once / grants 不放行"
@@ -732,9 +732,44 @@ out="$(gg Bash "$(cmdj 'glab mr create -F desc.md')")"; assert_eq "$(decision "$
 out="$(gg Bash "$(cmdj 'glab issue note 12 -m x')")"; assert_eq "$(decision "$out")" deny "grant: once mr 用掉後 issue note deny"
 reason "$out" | grep -qF 'action: mr' || fail "grant: once mr 用掉後的 deny 要帶 action: mr：$(reason "$out")"
 # grants.toml 壞掉：當成沒授權，不是放行
-printf 'this is not toml ===\n' > "$OPSX_STATE_DIR/grants.toml"
+printf 'this is not toml ===\n' > "$PGRANTS"
 out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: 壞 toml deny"
-printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+# 驗收：openspec/changes/guard-target-repo-gaps/subs/state-file-protection/specs/protected-repo-grants/spec.md
+# 「state 目錄的 grants.toml 不再給授權」：受保護位置沒授權時，state 目錄寫著 push = true（直接寫、python 寫、經 symlink）都 deny
+printf '# grants\n' > "$PGRANTS"; printf '{}' > "$PD/authz.json"
+printf '[repos."Acmecorp-AI"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: state 目錄的 grants.toml 不給授權"
+python3 -I -c 'import sys; open(sys.argv[1],"w").write("[repos.\"Acmecorp-AI\"]\npush = true\n")' "$OPSX_STATE_DIR/grants.toml"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: python 寫進 state 的 grants.toml 不給授權"
+rm -f "$OPSX_STATE_DIR/grants.toml"; printf '[repos."Acmecorp-AI"]\npush = true\n' > "$FX/forged.toml"; ln -s "$FX/forged.toml" "$OPSX_STATE_DIR/grants.toml"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: 經 symlink 的 state grants.toml 不給授權"
+rm -f "$OPSX_STATE_DIR/grants.toml"
+# 「受保護位置的 repo 層授權生效」：state 目錄沒有 grants.toml，受保護位置給 push
+printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" allow "grant: 受保護位置的 repo 層授權放行"
+# 驗收：state-file-protection specs/protected-repo-grants「第一次見到的卡把模式記進受保護位置」
+printf '# grants\n' > "$PGRANTS"; printf '{}' > "$PD/authz.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+gg Bash "$(cmdj 'ls')" >/dev/null
+assert_eq "$(jq -r '."Acmecorp-AI/eval-core".mode' "$PD/authz.json")" autopilot "閘門第一次見到卡要把模式記進受保護位置"
+# 「刪掉 dispatch.json 閘門照樣把關」：受保護位置記著 autopilot，dispatch.json 被刪、條目被刪、模式被改寬、整檔是 {}，push 都 deny
+rm -f "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 被刪也照受保護位置把關"
+printf '{"Acmecorp-AI/other":{"mode":"interactive"}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 的條目被刪也照受保護位置把關"
+printf '{"Acmecorp-AI/eval-core":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 把模式改成 interactive 不放寬"
+printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 是空物件也照受保護位置把關"
+# 受管贏過 stopped：worker 把自己改成 stopped 也逃不出閘門（stopped 在閘門是「不受管」）
+printf '{"Acmecorp-AI/eval-core":{"mode":"stopped","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; assert_eq "$(decision "$out")" deny "grant: dispatch.json 改成 stopped 不逃出閘門"
+# 「沙盒外把卡改寬後閘門放寬」：看板重派成 interactive，受保護位置與 dispatch.json 都是 interactive
+printf '{"Acmecorp-AI/eval-core":{"mode":"interactive"}}' > "$PD/authz.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(gg Bash "$(cmdj 'git push gitlab feat/eval-core/mikaela')")"; [ "$(decision "$out")" != deny ] || fail "grant: 沙盒外改寬後不擋: $(reason "$out")"
+printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"; printf '{}' > "$PD/authz.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 # 在 dispatch 開的 linked worktree 裡：repo 名要是主 repo，gate 照樣生效
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"; printf '{}' > "$PD/authz.json"
 git -C "$R" worktree add -q "$R/.claude/worktrees/eval-core" -b feat/eval-core/wt   # 主 checkout 已在 mikaela 那條，worktree 另開一條同 slug 的
@@ -768,6 +803,8 @@ out="$(ugg "$UW2" 'git push origin HEAD')"; assert_eq "$(decision "$out")" allow
 out="$(run_hook opsx-grant-gate.sh "$(j "$UW1" Write '{"file_path":"/x/.gitlab-ci.yml","content":"a"}')")"; assert_eq "$(decision "$out")" deny "unmapped: 改 CI 第三級"
 out="$(run_hook opsx-grant-gate.sh "$(j "$UW1" Write '{"file_path":"/x/.env.local","content":"A=1"}')")"; assert_eq "$(decision "$out")" allow "unmapped: 寫 .env 屬第二級放行"
 printf '{"Acmecorp-AI/eval-core":{"mode":"stopped"},"Acmecorp-AI/x":{"mode":"interactive"},"Other/y":{"mode":"autopilot"}}' > "$OPSX_STATE_DIR/dispatch.json"
+# 人按停止時 opsx stop 也把受保護位置的模式寫成 stopped（bin/lib/stop.sh）；只改 dispatch.json 的話閘門照受保護位置把關
+printf '{"Acmecorp-AI/eval-core":{"mode":"stopped"}}' > "$PD/authz.json"
 out="$(ugg "$UW1" 'git push --force origin main')"; assert_eq "$(decision "$out")" allow "unmapped: repo 沒有在跑的卡就放行"
 printf '{"Acmecorp-AI/@g":{"mode":"autopilot"},"Acmecorp-AI/m1":{"mode":"stopped","feature":"g","via":"@g"}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(ugg "$UW1" 'git push --force origin main')"; assert_eq "$(decision "$out")" allow "unmapped: session 條目不是卡，成員都停了就放行"
@@ -832,9 +869,9 @@ mkdir -p "$R/locked"; chmod 000 "$R/locked"
 out="$(tw "$R/locked/x.test.ts")"; chmod 755 "$R/locked"
 assert_eq "$(decision "$out")" deny "test-path: 進不去的目錄要 deny"
 # 有授權：repo 永遠、這張卡
-printf '[repos."Acmecorp-AI"]\ntest-path = true\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\ntest-path = true\n' > "$PGRANTS"
 out="$(tw "$R/src/newdir/foo.test.ts")"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" allow "test-path: grants.toml 有授權要明說 allow"
-printf '# grants\n' > "$OPSX_STATE_DIR/grants.toml"; printf '{"Acmecorp-AI/eval-core":{"grants":["test-path"]}}' > "$PD/authz.json"
+printf '# grants\n' > "$PGRANTS"; printf '{"Acmecorp-AI/eval-core":{"grants":["test-path"]}}' > "$PD/authz.json"
 out="$(tw "$R/src/newdir/foo.test.ts")"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" allow "test-path: 這張卡的授權要明說 allow"
 printf '{}' > "$PD/authz.json"
 # 只看 hook cwd 所在的 worktree
@@ -845,11 +882,12 @@ out="$(tw "$WT/tests/b.test.sh" "$WT")"; assert_eq "$(decision "$out")" deny "te
 out="$(tw "$R/src/newdir/x.test.ts" "$WT")"; assert_eq "$out" "" "test-path: worktree 裡寫主 checkout 的檔不判"
 out="$(tw "$UW1/src/newdir/x.test.ts" "$UW1")"; assert_eq "$out" "" "test-path: 對不到卡放行"
 printf '{"Acmecorp-AI/eval-core":{"mode":"interactive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+printf '{"Acmecorp-AI/eval-core":{"mode":"interactive"}}' > "$PD/authz.json"   # 沙盒外重派成 interactive 兩處都改（bin/lib/dispatch.sh）
 out="$(tw "$R/src/newdir/foo.test.ts")"; assert_eq "$out" "" "test-path: 互動模式不判"
 # 對外發話（grant-outbound-speech）：閘門不判，沒被其他規則分級的發話類指令照舊不出聲
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
 out="$(gg Bash "$(cmdj 'mail -s "進度" customer@example.com < note.txt')")"; assert_eq "$out" "" "outbound: 寄信的本機 CLI 判定不變"
-printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '[repos."Acmecorp-AI"]\npush = true\nmr = false\nmigrate = false\n' > "$PGRANTS"
 printf '{"Acmecorp-AI/eval-core":{"mode":"autopilot","grants":["migrate"]}}' > "$OPSX_STATE_DIR/dispatch.json"
 
 # ---------- mr format gate ----------
@@ -1998,7 +2036,8 @@ hc_all() { # 印 router、Bash 閘門、Stop gate 三個數字；Stop gate 連�
     "$(j "$HC" Bash "$(cmdj 'git status')" "" PreToolUse | hc_count "${BASH_HOOKS[@]}")" \
     "$(printf '{"cwd":"%s","stop_hook_active":false}' "$HC" | hc_count openspec-stop-gate.sh)"
 }
-hc_cards 10; base="$(hc_all)"
+# 授權閘門第一次見到 hc 時起一次 python 把模式抄進受保護位置（hooks/_lib.sh record_card_mode），之後不再起：先跑一輪再量
+hc_cards 10; hc_all > /dev/null; base="$(hc_all)"
 hc_cards 60; assert_eq "$(hc_all)" "$base" "60 張卡時 router／Bash 閘門／Stop gate 起 python 的次數要跟 10 張相同；Stop gate 最後一次起的：$(cut -c1-200 "$FX/py-count.log")"
 hc_cards 1; assert_eq "$(hc_all | cut -d' ' -f2)" "$(printf '%s' "$base" | cut -d' ' -f2)" "1 張卡時 Bash 閘門起 python 的次數要跟 10 張相同"
 hc_cards 60

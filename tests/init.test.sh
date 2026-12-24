@@ -403,7 +403,11 @@ assert_eq "$(cat "$OPSX_STATE_DIR/python")" "$PY" "init --global 要記下 pytho
 case "$outg" in *"$PY"*) ;; *) fail "輸出要說寫了哪個 python：$outg" ;; esac
 case "$outg" in *"herdr plugin link"*) ;; *) fail "should say plugin linked: $outg" ;; esac
 case "$outg" in *'"linked"'*) fail "herdr JSON leaked into output: $outg" ;; esac
-assert_file "$OPSX_STATE_DIR/grants.toml"
+# repo 層授權的檔建在受保護位置，state 目錄不再有 grants.toml；檔頭教用 opsx answer 給授權，不教手改（state-file-protection 1.3）
+assert_no_file "$OPSX_STATE_DIR/grants.toml"
+assert_file "$PGRANTS"
+assert_grep 'opsx answer' "$PGRANTS"
+assert_not_grep '^# \[repos\.' "$PGRANTS"
 assert_file "$OPSX_STATE_DIR/workspaces.toml"
 # codex 不在 PATH 上：只印一行，說之後裝了 codex 要重跑 init 或照 docs/setup.md 裝（design D11）。
 # 開發機可能真的裝了 codex：含 codex 的 PATH 目錄換成影子目錄，裡面連結除了 codex 以外的每個檔
@@ -436,10 +440,21 @@ assert_dir "${OPSX_STATE_DIR}-protected"
 assert_eq "$(stat -f %Lp "${OPSX_STATE_DIR}-protected" 2>/dev/null || stat -c %a "${OPSX_STATE_DIR}-protected")" 700 "受保護目錄要 0700"
 echo '{"k":1}' > "${OPSX_STATE_DIR}-protected/authz.json"
 # 重跑：symlink 不報錯、檔案不清空
-echo 'x = 1' >> "$OPSX_STATE_DIR/grants.toml"
+echo 'x = 1' >> "$PGRANTS"
 opsx init --global >/dev/null 2>&1 || fail "global rerun"
-assert_grep "x = 1" "$OPSX_STATE_DIR/grants.toml"
+assert_grep "x = 1" "$PGRANTS"
 assert_grep '"k":1' "${OPSX_STATE_DIR}-protected/authz.json"   # 重跑不清授權
+
+# 驗收：state-file-protection specs/protected-repo-grants「舊 grants.toml 搬進受保護位置」「沒有舊檔時不搬」
+rm -f "$PGRANTS"; printf '[repos."R"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+outm="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global 搬遷 rc: $outm"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["R"]["push"] is True, g' "$PGRANTS" || fail "受保護位置要給 R push：$(cat "$PGRANTS")"
+assert_no_file "$OPSX_STATE_DIR/grants.toml"; assert_file "$OPSX_STATE_DIR/grants.toml.migrated"
+case "$outm" in *R*push*) ;; *) fail "搬遷要印出 repo 與授權：$outm" ;; esac
+cp "$PGRANTS" "$FX/pgrants-before"
+outm2="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global 沒舊檔 rc: $outm2"
+case "$outm2" in *搬*) fail "沒有舊檔時不提搬遷：$outm2" ;; esac
+cmp -s "$PGRANTS" "$FX/pgrants-before" || fail "沒有舊檔時受保護位置的檔案不變"
 
 # --- config.toml：terminal_app 依 TERM_PROGRAM 預填（specs/opsx-init「--global 建 config.toml 並預填終端機 app」）---
 CT="$OPSX_STATE_DIR/config.toml"
