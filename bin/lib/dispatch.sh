@@ -354,7 +354,7 @@ write_install_gate() { # <card dir> <worktree> <reason>：同一張卡再寫時 
     printf '證據: %s\n' "$why"
     printf '風險: 不裝的話 apply 跑測試時缺依賴\n'
     printf '預設: explore／grill／propose 照常往下；卡寫出 tasks.md 時還沒回，就停在 apply 等你\n'
-  } >> "$d/gates.md"
+  } | opsx_append_gate "$d/gates.md" || say "dispatch: $d 的 install-deps gate 沒寫進去（上面是原因），依賴要自己裝：$cmd"
 }
 
 send_to_session() { # <top> <repo> <slug> <feature> <note>：人停的成員卡交回活著的 session，不開 pane

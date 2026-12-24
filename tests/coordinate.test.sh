@@ -1505,6 +1505,19 @@ grep -q 'opsx drive --bg 失敗：boom' "$R/openspec/changes/u/gates.md" || fail
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive') $(count '補 drive 起不來')" "0 0" "開過 gate 不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
+# drive-down 要開時 gates.md.lock 被占著（revive-relaunch-in-flight，反例）：不在鎖外寫、這輪不通知、記 ??；下一輪拿到鎖才開 gate、通知
+UG="$R/openspec/changes/u/gates.md"; printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"; before="$(cat "$UG")"
+hold_gates_lock "$UG" 30
+export OPSX_GATES_LOCK_SECONDS=1
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+unset OPSX_GATES_LOCK_SECONDS
+assert_eq "$(cat "$UG")" "$before" "鎖被占著時 gates.md 不變"
+assert_eq "$(count '補 drive 起不來')" 0 "gate 沒開成就不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || fail "log 要有 ?? 說 drive-down 的鎖被占著：$(cat "$LOG")"
+release_gates_lock
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$UG") $(count '補 drive 起不來')" "1 1" "鎖放掉的下一輪開 gate、通知一次：$(cat "$UG") $(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
 # 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
 # drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
 nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }

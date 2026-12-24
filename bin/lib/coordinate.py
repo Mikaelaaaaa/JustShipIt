@@ -510,8 +510,7 @@ class Round:
             self.log("-- %s delta 少了 scenario，gate %s 答了刻意拿掉：%s" % (key, gate_id, "；".join(lines)))
             return named
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
-        if status is None:
-            self.supersede_scenario_gates(gates_path, gate_id)
+        if status is None and self.supersede_scenario_gates(gates_path, gate_id):
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
         return False
@@ -548,23 +547,39 @@ class Round:
             gate_id = "%s-r%d" % (base, n)
 
     def supersede_scenario_gates(self, gates_path, new_id):
-        """少掉的情境清單變了、要開 new_id 這題前，把還開著的舊 scenario-drop 題標成被取代並關掉，看板上只剩新題等人答。"""
+        """少掉的情境清單變了、要開 new_id 這題前，把還開著的舊 scenario-drop 題標成被取代並關掉，看板上只剩新題等人答。
+        在 gates.md.lock 內重讀再寫；拿不到鎖記 ?? 回 False，呼叫端這輪不開新題。"""
         if self.dry or not os.path.exists(gates_path):
-            return
-        with open(gates_path, encoding="utf-8") as f:
-            parts = re.split(r"(?m)^(?=## )", f.read())
-        now, changed = self.now.isoformat(timespec="seconds"), False
-        for i, part in enumerate(parts):
-            gid = part.split("\n", 1)[0][3:].strip()
-            if not gid.startswith(SCENARIO_DROP_GATE) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
-                continue
-            body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
-            tail = len(body) - len(body.rstrip("\n"))
-            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
-            self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
-            changed = True
-        if changed:
-            safefile.write_atomic(gates_path, "".join(parts))
+            return True
+        try:
+            with safefile.gates_lock(gates_path):
+                with open(gates_path, encoding="utf-8") as f:
+                    parts = re.split(r"(?m)^(?=## )", f.read())
+                now, changed = self.now.isoformat(timespec="seconds"), False
+                for i, part in enumerate(parts):
+                    gid = part.split("\n", 1)[0][3:].strip()
+                    if not gid.startswith(SCENARIO_DROP_GATE) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
+                        continue
+                    body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
+                    tail = len(body) - len(body.rstrip("\n"))
+                    parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
+                    self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
+                    changed = True
+                if changed:
+                    safefile.write_atomic(gates_path, "".join(parts))
+        except safefile.GatesLockBusy as e:
+            self.log("?? 舊的 scenario gate 這輪沒標被取代、%s 沒開：%s" % (new_id, e))
+            return False
+        return True
+
+    def write_gate(self, c, gates_path, gate_id, text):
+        """協調者開 gate 都走這裡：拿不到 gates.md.lock 就記 ?? 回 False，呼叫端這輪不通知；開 gate 前都會先查題在不在，下一輪重來不會開兩題。"""
+        try:
+            append_gate(gates_path, text)
+        except safefile.GatesLockBusy as e:
+            self.log("?? %s gate %s 這輪沒開，下一輪再開：%s" % (card_key(c), gate_id, e))
+            return False
+        return True
 
     def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
@@ -572,10 +587,11 @@ class Round:
         gates_path = os.path.join(card_dir, "gates.md")
         if self.dry or late.gate_status(gates_path, gate_id) is not None:
             return
-        append_gate(gates_path, (
+        if not self.write_gate(c, gates_path, gate_id, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n問題: %s\n已確認: %s\n選項: %s\n"
             "證據: opsx scenario-check %s --repo %s\n風險: 沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario\n預設: 不回答就不歸檔\n"
-        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top))
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top)):
+            return
         self.notify(c, "gate", gate_id, "歸檔前 scenario 比對擋下", "看板：%s 的 gate %s" % (c["slug"], gate_id))
 
     def archive_member(self, top, c, entry, session_key):
@@ -1084,9 +1100,18 @@ class Round:
         if self.dry:
             return
         try:
-            oneshot.mark_user(gate_dir, gate_id)
+            status = oneshot.mark_user(gate_dir, gate_id)
+            if status is None:
+                self.log("?? %s gate %s 加不了 by: user：gates.md 沒有這題" % (label, gate_id))
+        except safefile.GatesLockBusy as e:
+            self.log("?? %s gate %s 這輪不轉給你，題還 open：%s" % (label, gate_id, e))
+            return
         except (OSError, UnicodeDecodeError, StopIteration) as e:
+            status = None
             self.log("?? %s gate %s 加不了 by: user：%s" % (label, gate_id, str(e) or "gates.md 沒有這題"))
+        # 使用者在這之前答掉了：不轉、不通知
+        if status not in (None, "open"):
+            return
         # 轉給使用者的題直接發桌面，不先送協調者頻道，跟 oneshot.run 轉人一致（D27）；鍵只記一次，段落找不到時每輪都會來。
         # 標題與鍵用含子 change 的標籤，子 change 同名的 gate 才不共用一則通知（D36）
         key = "%s/unbuildable/%s" % (label, gate_id)
@@ -1153,7 +1178,12 @@ class Round:
         if self.dry:
             self.log("DRY %s MR 卡在%s，會交回 agent 或開 gate" % (key, spaced(reason)))
             return True
-        step = attempts.next_step(self.state, key, c["path"], head, reason, c["mr"]["url"])
+        try:
+            step = attempts.next_step(self.state, key, c["path"], head, reason, c["mr"]["url"])
+        except safefile.GatesLockBusy as e:
+            # 叫滿了要開 gate 卻拿不到鎖：attempts 還沒記開過，下一輪再開；這輪當成已交回，不通知
+            self.log("?? %s MR 卡在%s，babysit-stuck gate 這輪沒開：%s" % (key, spaced(reason), e))
+            return True
         if step != "call":
             self.log("-- %s MR 卡在%s，同一個版本叫過 %d 次，%s" % (key, spaced(reason), attempts.LIMIT, "開 gate 等使用者" if step == "gate" else "等使用者"))
             return True
@@ -1215,13 +1245,14 @@ class Round:
             self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate handed-done 沒開" % card_key(c))
             return
         names = "、".join(kids)
-        append_gate(gates_path, (
+        if not self.write_gate(c, gates_path, "handed-done", (
             "## handed-done\ntype: decision\nstatus: open\nopened_at: %s\n"
             "問題: 母卡交接的子卡 %s 都已歸檔，母卡要歸檔嗎？\n"
             "已確認: 子卡都在 openspec/changes/archive/；協調者不重派母卡\n"
             "選項: 母卡歸檔（/opsx-workflow:archive %s） | 母卡還有事要做，留著\n"
             "風險: 不處理的話母卡一直以已交接的狀態留在看板上\n預設: 不回答就一直停著\n"
-        ) % (self.now.isoformat(timespec="seconds"), names, c["slug"]))
+        ) % (self.now.isoformat(timespec="seconds"), names, c["slug"])):
+            return
         self.log("-- %s 交接的子卡 %s 都已歸檔，開 gate handed-done" % (card_key(c), names))
         self.notify(c, "gate", "handed-done", "子卡全歸檔，母卡可以歸檔", "看板：母卡在待處理，gate handed-done")
 
@@ -1244,14 +1275,15 @@ class Round:
             return
         gate_id = "handed-missing-" + self.now.strftime("%Y%m%d%H%M%S") if asked else "handed-missing"
         names = "、".join(missing)
-        append_gate(gates_path, (
+        if not self.write_gate(c, gates_path, gate_id, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
             "問題: 母卡交接的子卡 %s 在 changes/ 與 archive/ 都找不到（名字寫錯或被刪），這張母卡要怎麼收？\n"
             "已確認: dispatch.json 的 handed_to 是 %s；協調者不重派母卡\n"
             "選項: 改正 dispatch.json 的 handed_to | 子卡不做了，母卡歸檔 | 重開子卡\n"
             "證據: %s\n風險: 不處理的話母卡一直停在交接狀態，沒人推也沒人收\n預設: 不回答就一直停著\n"
         ) % (gate_id, self.now.isoformat(timespec="seconds"), names, "、".join(c["dispatch"]["handed_to"]),
-             os.path.join(self.state, "dispatch.json")))
+             os.path.join(self.state, "dispatch.json"))):
+            return
         self.log("?? %s 交接的子卡 %s 找不到，開 gate %s" % (card_key(c), names, gate_id))
         self.notify(c, "gate", gate_id, "交接的子卡 %s 找不到" % names, "看板：母卡在待處理，gate %s" % gate_id)
 
@@ -1483,8 +1515,8 @@ class Round:
             "證據: %s\n風險: 停掉的話背景工作做到一半的結果會丟。\n預設: 不回答就一直停著\n"
         ) % (gate_id, self.now.isoformat(timespec="seconds"), s["reason"], hours, s["at"], STALE_WAIT_SECONDS,
              os.path.join(self.state, "stop-said", "%s-%s" % (c["repo"], c["slug"])))
-        append_gate(gates_path, text)
-        self.log("?? %s 停在%s超過 %d 小時，開 gate %s" % (key, s["reason"], hours, gate_id))
+        if self.write_gate(c, gates_path, gate_id, text):
+            self.log("?? %s 停在%s超過 %d 小時，開 gate %s" % (key, s["reason"], hours, gate_id))
 
     def session_siblings(self, key, top):
         """同 feature 還活著的其他卡的 key（chain.session_siblings）。"""
@@ -1842,8 +1874,10 @@ class Round:
         key = card_key(c)
         gate_id = "drive-down-" + datetime.datetime.fromisoformat(at).strftime("%Y%m%d%H%M%S")
         drive_log = os.path.join(self.state, "drive-%s-%s.log" % (c["repo"], c["slug"]))
+        # gate 沒寫成就不通知、不記鍵：通知鍵在，restart_drive 就不再補也不再開
+        if not self.open_drive_down_gate(c, top, gate_id, confirmed, drive_log):
+            return
         self.log("?? %s %s，開 gate %s" % (key, title, gate_id))
-        self.open_drive_down_gate(c, top, gate_id, confirmed, drive_log)
         self.notify(c, "drive-down", at, title, body)
         # collect 的 open_gates 看不到這輪才開的題：記進 drove_now，revive 這輪就不重派，免得再起一支 drive（D50）
         self.drove_now.add(key)
@@ -1853,15 +1887,16 @@ class Round:
             self.memo["_notified"]["%s/gate/%s" % (key, gate_id)] = sent
 
     def open_drive_down_gate(self, c, top, gate_id, confirmed, drive_log):
-        """補的 drive 起不來：在卡的 gates.md 開一個交人的 gate（gaterule.STUCK_GATE），卡進待處理。"""
+        """補的 drive 起不來：在卡的 gates.md 開一個交人的 gate（gaterule.STUCK_GATE），卡進待處理。
+        只有 gates.md.lock 拿不到時回 False；dry、題已在、卡目錄不在都照舊回 True。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
         if self.dry or late.gate_status(gates_path, gate_id) is not None:
-            return
+            return True
         if not os.path.isdir(card_dir):
             self.log("?? %s 的卡目錄不在（collect 之後歸檔或刪了），gate %s 沒開" % (card_key(c), gate_id))
-            return
-        append_gate(gates_path, (
+            return True
+        return self.write_gate(c, gates_path, gate_id, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
             "問題: 協調者補 drive 起不來，協調者不再補，這張卡要怎麼接？\n"
             "已確認: %s\n"
@@ -2899,10 +2934,11 @@ def subagent_running(card_dir, now):
 
 
 def append_gate(gates_path, text):
-    """協調者自己開的 gate 接在卡的 gates.md 最後，跟前一段空一行。"""
-    prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
-    with safefile.open_append(gates_path) as f:
-        f.write(prefix + text)
+    """協調者自己開的 gate 接在卡的 gates.md 最後，跟前一段空一行。在 gates.md.lock 內追加，拿不到丟 safefile.GatesLockBusy。"""
+    with safefile.gates_lock(gates_path):
+        prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
+        with safefile.open_append(gates_path) as f:
+            f.write(prefix + text)
 
 
 def gate_answer(gates_path, gate_id):

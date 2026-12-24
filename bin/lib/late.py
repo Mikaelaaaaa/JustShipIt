@@ -124,9 +124,10 @@ def open_gate(gates_path, gate_id, commits, branch, head_sha):
         "證據: git log %s..%s\n風險: 選不要了的話這些 commit 之後只存在 remote 分支上。\n預設: 不回答就不收尾、不歸檔這張卡。\n"
     ) % (gate_id, datetime.datetime.now().astimezone().isoformat(timespec="seconds"), GATE_QUESTION % len(commits),
          head_sha[:7], branch, lines, head_sha[:7], "<remote>/" + branch)
-    prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
-    with safefile.open_append(gates_path) as f:
-        f.write(prefix + text)
+    with safefile.gates_lock(gates_path):
+        prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
+        with safefile.open_append(gates_path) as f:
+            f.write(prefix + text)
 
 
 def run(top, slug, state, want_gate, mr):
@@ -153,7 +154,11 @@ def run(top, slug, state, want_gate, mr):
     for sha, title in commits:
         print("%s %s" % (sha[:7], title))
     if want_gate and status is None:
-        open_gate(gates_path, gate_id, commits, branch, mr["head_sha"])
+        try:
+            open_gate(gates_path, gate_id, commits, branch, mr["head_sha"])
+        except safefile.GatesLockBusy as e:
+            # 題還沒開，下次呼叫 status 仍是 None 會再開；照樣回 1，呼叫端不收尾
+            print("opsx late: gate %s 這次沒開：%s" % (gate_id, e), file=sys.stderr)
     return 1
 
 

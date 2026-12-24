@@ -111,6 +111,33 @@ release_pane_watch() {
 }
 hold_pane_watch
 
+# hold_gates_lock <gates.md> <秒> [answer]：另一個行程拿著 <gates.md>.lock <秒> 秒再放；帶 answer 時照 opsx answer 的順序，
+# 拿到鎖就讀、放鎖前把讀到的第一個 status: open 改成 answered 整份寫回，這段時間別人在鎖外寫的會被蓋掉。
+# 拿到鎖才回；跟 hold_pane_watch 一樣不當測試 shell 的子程序。等它放鎖用 wait_gates_lock
+hold_gates_lock() {
+  rm -f "$FX/gates-holder"
+  ( "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, re, sys, time
+sys.path.insert(0, sys.argv[1]); import safefile
+path, secs, act = sys.argv[2], float(sys.argv[3]), sys.argv[4]
+lock = safefile.open_lock(path + ".lock")
+fcntl.flock(lock, fcntl.LOCK_EX)
+src = open(path, encoding="utf-8").read() if act == "answer" else ""
+print("held", os.getpid(), flush=True)
+time.sleep(secs)
+if act == "answer":
+    safefile.write_atomic(path, re.sub(r"(?m)^status: open$", "status: answered\nanswer: 使用者答的", src, count=1))' \
+      "$OPSX_ROOT/bin/lib" "$1" "$2" "${3:-}" > "$FX/gates-holder" 2>&1 & )
+  local n=0; until grep -q '^held ' "$FX/gates-holder" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  grep -q '^held ' "$FX/gates-holder" || fail "gates.md.lock 沒拿到：$(cat "$FX/gates-holder")"
+  GATES_HOLDER="$(awk '/^held / { print $2 }' "$FX/gates-holder")"
+}
+# 反例用：持有者拿著很久，斷言完就收掉，不靠計時（機器忙時寫入者光是起 python 就可能超過持有的秒數）
+release_gates_lock() { kill "$GATES_HOLDER" 2>/dev/null; wait_gates_lock; }
+wait_gates_lock() {
+  local n=0; while kill -0 "$GATES_HOLDER" 2>/dev/null && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n + 1)); done
+  ! kill -0 "$GATES_HOLDER" 2>/dev/null || fail "gates.md.lock 的持有者沒結束"
+}
+
 # 建一個有 .git 的 fixture repo，可選 remote
 mk_repo() { # mk_repo <name> [remote-url]
   local d="$FX/$1"; mkdir -p "$d"; git -C "$d" init -q .

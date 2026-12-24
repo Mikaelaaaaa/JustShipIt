@@ -357,4 +357,19 @@ wait "$pb" || fail "g3 要答得進去: $(cat "$FX/race-b.out")"
 awk '/^## g2/{f=1} /^## g3/{f=0} f' "$Q/gates.md" | grep -q '^answer: 協調者判斷：甲。' || fail "g2 的答案要在: $(cat "$Q/gates.md")"
 awk '/^## g3/{f=1} f' "$Q/gates.md" | grep -q '^answer: 協調者判斷：乙。' || fail "g3 的答案要在: $(cat "$Q/gates.md")"
 assert_eq "$(grep -c '^status: answered' "$Q/gates.md")" 2 "g2 與 g3 都要 answered: $(cat "$Q/gates.md")"
+
+# --- gates.md 的鎖有時限（revive-relaunch-in-flight specs/gates-md-write-lock）---
+# opsx answer 拿不到鎖就結束（反例）：另一個行程拿著鎖不放，時限 1 秒
+printf '## g4\ntype: decision\nstatus: open\n問題: x\n' > "$Q/gates.md"; before="$(cat "$Q/gates.md")"
+hold_gates_lock "$Q/gates.md" 30
+out="$(OPSX_GATES_LOCK_SECONDS=1 opsx answer race --gate g4 --by coordinator -- "協調者判斷：甲。依據：x" 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] || fail "鎖被占著要非 0 結束: $out"
+echo "$out" | grep -qF 'gates.md 的鎖被占著' || fail "要說 gates.md 的鎖被占著: $out"
+assert_eq "$(cat "$Q/gates.md")" "$before" "拿不到鎖 gates.md 不變"
+release_gates_lock
+# 鎖在時限內放掉就照常寫（正例）：拿著 1 秒，時限 5 秒
+hold_gates_lock "$Q/gates.md" 1
+out="$(OPSX_GATES_LOCK_SECONDS=5 opsx answer race --gate g4 --by coordinator -- "協調者判斷：甲。依據：x" 2>&1)"; assert_eq "$?" 0 "鎖放掉後要寫得進去: $out"
+assert_grep '^status: answered' "$Q/gates.md"
+wait_gates_lock
 echo ok

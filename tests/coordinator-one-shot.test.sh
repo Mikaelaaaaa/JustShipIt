@@ -402,6 +402,28 @@ reset_claude
 round || fail "轉人後 rc：$(cat "$FX/out")"
 ! grep -q '起一次性' "$LOG" || fail "by: user 的題不再起一次性：$(cat "$LOG")"
 
+# ========== 轉人在 gates.md.lock 內重讀（revive-relaunch-in-flight specs/gates-md-write-lock）==========
+# 沿用上面的 job 與「claude 起不來」：一次性讀到 g2 open、要轉人時，使用者正拿著鎖作答
+oneshot_run() { env PATH="$FX/fakebin:/usr/bin:/bin" "$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/oneshot.py" run "$OPSX_STATE_DIR" > "$FX/nocl.out" 2>&1 || fail "run 要正常結束：$(cat "$FX/nocl.out")"; }
+# 使用者先答，mark_user 不蓋回 open（反例）：鎖內 5 秒後 g2 答成 answered 才放鎖
+gate g2 用哪個欄位 > "$A/gates.md"; : > "$OPSX_FAKE_LOG"; : > "$LOG"
+hold_gates_lock "$A/gates.md" 5 answer
+oneshot_run; wait_gates_lock
+grep -q '^status: answered' "$A/gates.md" || fail "使用者的答案要留著：$(cat "$A/gates.md")"
+grep -q '^answer: 使用者答的' "$A/gates.md" || fail "answer 要是使用者寫的：$(cat "$A/gates.md")"
+! grep -q '^by: user' "$A/gates.md" || fail "已答的題不加 by: user：$(cat "$A/gates.md")"
+assert_eq "$(count '轉給你')" 0 "已答的題不送轉給你：$(cat "$OPSX_FAKE_LOG")"
+# mark_user 拿不到鎖，這輪不轉人（反例）：鎖拿著不放，時限 1 秒
+gate g2 用哪個欄位 > "$A/gates.md"; : > "$OPSX_FAKE_LOG"; : > "$LOG"; before="$(cat "$A/gates.md")"
+hold_gates_lock "$A/gates.md" 30
+export OPSX_GATES_LOCK_SECONDS=1
+oneshot_run
+unset OPSX_GATES_LOCK_SECONDS
+assert_eq "$(cat "$A/gates.md")" "$before" "拿不到鎖 gates.md 不變"
+assert_eq "$(count '轉給你')" 0 "拿不到鎖不送轉給你：$(cat "$OPSX_FAKE_LOG")"
+grep 'g2' "$LOG" | grep -qF '鎖被占著' || fail "log 要說 g2 的鎖被占著：$(cat "$LOG")"
+release_gates_lock
+
 # ========== 用量再大，答完就不轉人（正例）：四個欄位只記 log ==========
 result 40000 false 已答
 ! grep -q '^by: user' "$A/gates.md" || fail "答完不加 by: user：$(cat "$A/gates.md")"

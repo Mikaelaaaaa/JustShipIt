@@ -149,6 +149,7 @@ opsx_drive() {
              case "$step" in
                gate) say "drive: $slug MR 卡在${why}，同一個版本叫過兩次 babysit，開了 gate 等使用者"; coordinate_kick "$slug"; continue ;;
                hold) say "drive: $slug MR 卡在${why}，使用者說自己處理，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;
+               busy) say "drive: $slug MR 卡在${why}，要開 gate 但 gates.md 的鎖被占著，等 $poll 秒再看"; drive_sleep "$poll"; settled=0; continue ;;
              esac
              say "drive: $slug MR 卡在 $mr → /opsx-workflow:babysit"; herdr_step "$slug" runtime_prompt "$DRIVE_REPO/$slug" "/opsx-workflow:babysit $slug" wait || return 0
              # 沒送進去時 herdr_step 已退避過或人剛處理完 pane，不再等 CI
