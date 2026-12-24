@@ -59,6 +59,20 @@ for c in 'cp /tmp/x "$OUT"' 'cp /tmp/x $OUT' 'echo k > $LOG' 'cp /tmp/x $(mktemp
   out="$(gg "$c")"; assert_eq "$out" "" "沒提 env 的讀不全目標不因 env 擋下（${c}）: $(reason "$out")"
 done
 
+# Scenario: 指令提到 venv、env 指令或 environments 目錄，讀不全的路徑照常放行（D7）
+for c in '.venv/bin/pytest > "$TMPDIR/out.log"' 'env FOO=1 make > "$LOG"' 'echo k > $ENVIRONMENT_LOG'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "沒有 env 檔名或 env 變數名的讀不全目標要放行（${c}）: $(reason "$out")"
+done
+for c in 'git add src/environments/*.ts' 'git add "$f" && .venv/bin/pytest'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" allow "沒有 env 檔名或 env 變數名要放行（${c}）: $(reason "$out")"
+done
+# 收窄後 env 變數名與 env 檔名照樣擋
+for c in 'git add "$MY_ENV"' 'git add ${ENV}/x' 'git add *.env'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" deny "env 變數名或 env 檔名要擋（${c}）: $(reason "$out")"
+done
+
 # Scenario: git add 的排除 pathspec 不是要加進去的檔
 for c in "git add . ':(exclude).env'" "git add . ':!.env'" "git add . ':^.env'" 'git add . :!.env' "git add -A -- ':(top,exclude).env.local'" \
   "git add . ':(exclude).env' && echo \"added x\"" "git commit -m \"fix (x)\" && git add . ':(exclude).env'" \
