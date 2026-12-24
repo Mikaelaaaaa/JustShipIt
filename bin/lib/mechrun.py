@@ -9,7 +9,6 @@ profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10�
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
