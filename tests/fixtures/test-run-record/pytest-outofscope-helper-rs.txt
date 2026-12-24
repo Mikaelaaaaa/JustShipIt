@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.15, pytest-9.0.3, pluggy-1.6.0
+rootdir: /Users/dev/code/demo
+plugins: asyncio-1.4.0, anyio-4.13.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 1 item / 1 skipped
+
+tests/unit/test_ok.py .                                                  [100%]
+
+=========================== short test summary info ============================
+SKIPPED [1] tests/other/test_fixtures.py:2: could not import 'nonexistent_mod_xyz': No module named 'nonexistent_mod_xyz'
+========================= 1 passed, 1 skipped in 0.12s =========================

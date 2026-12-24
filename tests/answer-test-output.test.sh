@@ -12,6 +12,7 @@ printf 'openspec/\n' >> "$R/.git/info/exclude"
 V="packages/db/src/queries/__tests__"
 mkdir -p "$R/tests" "$R/$V"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
+printf 'def test_ok():\n    pass\n' > "$R/tests/test_ok.py"
 printf 'test("a", () => {})\n' > "$R/a.test.ts"
 printf 'test("r", () => {})\n' > "$R/$V/record-visibility.integration.test.ts"
 git -C "$R" add tests a.test.ts packages
@@ -102,6 +103,13 @@ err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-fake-file.txt
 assert_eq "$(lines "$J")" "$n" "對不上不寫紀錄"
 printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄：.*對不上' || fail "stderr 要說對不上：$err"
 grep -q '對不上' "$OPSX_FAKE_LOG" || fail "agent 要知道對不上：$(cat "$OPSX_FAKE_LOG")"
+# 貼回的輸出有檔整檔跳過、沒加 -rs：紀錄照寫，提醒跟 hook 一樣交給 stderr 與 agent（module-skip D1）
+gates 'pytest tests'; opened
+n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-modskip-nors.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：整檔跳過"
+assert_eq "$(lines "$J")" "$((n + 1))" "整檔跳過的貼回照寫一筆：$err"
+printf '%s' "$err" | grep -q '整檔跳過' || fail "stderr 要說整檔跳過：$err"
+grep -q '整檔跳過' "$OPSX_FAKE_LOG" || fail "agent 要收到整檔跳過：$(cat "$OPSX_FAKE_LOG")"
 # needs: run 但不是在講測試（push）：答案沒有測試輸出是正常的，不提
 cat > "$C/gates.md" <<'EOF'
 ## push-run
