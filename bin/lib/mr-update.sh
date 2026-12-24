@@ -132,7 +132,7 @@ mr_update_create() { # <top> <mr.md> <內文> <標題> <slug>
   case "$branch" in ""|HEAD|main|master) die "mr-update: 目前分支是「${branch}」，不能從它開 MR；到卡的分支上再跑" 1 ;; esac
   # 跟 map-range、pr 1c 同一個目標分支；舊 MR 已合併或關閉時 target_branch 自己往下找週分支。
   target="$(target_branch "$1" "$5" "$remote")" \
-    || die "mr-update: 抓不到 $remote 的週分支（fetch 失敗），不知道 MR 該開到哪一條，沒有開 MR；連得上 $remote 後再跑" 1
+    || die "mr-update: 抓不到 $remote 的週分支（ls-remote 失敗），不知道 MR 該開到哪一條，沒有開 MR；連得上 $remote 後再跑" 1
   # 開新 MR 還沒有網址可看，只能看 remote：github.com 用 gh，其餘用 glab，自架 GitHub 會走到 glab 而失敗
   case "$rurl" in
     *github.com*) out="$(mr_update_forge gh pr create -R "$proj" --head "$branch" --base "$target" --title "$4" --body-file "$2" 2>&1)" || die "mr-update: gh pr create -R $proj 失敗：$out" 1 ;;

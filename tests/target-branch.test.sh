@@ -7,7 +7,7 @@ use_fakes glab gh
 export OPSX_FAKE_LOG="$FX/forge.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_TEST_GLAB_JSON="$FX/mr.json" OPSX_TEST_GH_JSON="$FX/pr.json"
 
-# 一個 bare repo 當 origin，上面有 main。週分支從另一個 clone 推上去，本機的 origin/* 要靠 target-branch 自己 fetch 才看得到
+# 一個 bare repo 當 origin，上面有 main。週分支從另一個 clone 推上去，本機沒有它們的 origin/* ref；target-branch 用 ls-remote 直接問 origin，不寫本機 ref（D15）
 ORIGIN="$FX/origin.git"; git init -q --bare "$ORIGIN"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
 R="$(mk_repo work "$ORIGIN")"
 g() { git -C "$R" "$@"; }
@@ -60,7 +60,12 @@ out="$(run)"; rc=$?
 assert_eq "$rc" 0 "沒有 MR 連結：$(cat "$FX/err")"
 assert_eq "$out" 2612W5 "沒有 MR 時取名稱排序最後的週分支"
 assert_eq "$(cat "$FX/err")" "" "沒有 MR 連結不算 forge 失敗，不警告"
-g rev-parse -q --verify refs/remotes/origin/2612W5 >/dev/null || fail "target-branch 要先 fetch，本機才有 origin/2612W5"
+g rev-parse -q --verify refs/remotes/origin/2612W5 >/dev/null && fail "target-branch 不寫本機 ref（D15），本機不該多出 origin/2612W5"
+# 別的 session 正在寫 origin/2612W5（留著 .lock）：只問 remote、不寫 ref，照樣找得到
+mkdir -p "$R/.git/refs/remotes/origin"; : > "$R/.git/refs/remotes/origin/2612W5.lock"
+out="$(run)"; rc=$?
+assert_eq "$rc $out" "0 2612W5" "ref 被別的 session 鎖著時照樣印 2612W5：$(cat "$FX/err")"
+rm -f "$R/.git/refs/remotes/origin/2612W5.lock"
 
 # report.md 沒有 MR 連結；origin 沒有週分支
 set_weekly
@@ -140,20 +145,20 @@ assert_eq "$out" main "沒有 forge CLI、沒有週分支時印 main"
 assert_grep "main" "$FX/err"
 assert_grep "找不到 glab" "$FX/err"
 
-# --- 找週分支的 fetch 失敗：非零退出，不照本機可能是舊的 ref 挑（D14）---
+# --- 找週分支時問不到 remote：非零退出，不照本機可能是舊的 ref 挑（D14、D15）---
 set_weekly 2612W5
 g fetch -q origin
 rm -f "$C/report.md"
 g remote set-url origin "$FX/no-such-origin.git"
 out="$(run)"; rc=$?
-[ "$rc" -ne 0 ] || fail "fetch 失敗要非零退出，印了 [$out]"
-assert_eq "$out" "" "fetch 失敗時 stdout 是空的"
-assert_grep "fetch" "$FX/err"
+[ "$rc" -ne 0 ] || fail "問不到 remote 要非零退出，印了 [$out]"
+assert_eq "$out" "" "問不到 remote 時 stdout 是空的"
+assert_eq "$(head -n 1 "$FX/err")" "opsx: target-branch: ls-remote origin 失敗，找不到 origin 上的週分支；連得上 origin 後再跑" "失敗原因在 stderr 第一行"
 # MR 開著時不找週分支，不受 fetch 失敗影響
 report_with "$GL_URL"
 printf '{"state":"opened","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
 out="$(run)"; rc=$?
-assert_eq "$rc $out" "0 2612W4" "MR 開著時 fetch 失敗也照舊印 MR 的目標"
+assert_eq "$rc $out" "0 2612W4" "MR 開著時 remote 連不上也照舊印 MR 的目標"
 rm -f "$C/report.md"
 g remote set-url origin "$ORIGIN"
 
@@ -161,18 +166,22 @@ g remote set-url origin "$ORIGIN"
 g remote add gitlab "$ORIGIN"
 out="$(run)"; rc=$?
 assert_eq "$out" 2612W5 "gitlab remote 上的週分支"
-g rev-parse -q --verify refs/remotes/gitlab/2612W5 >/dev/null || fail "有 gitlab remote 時 fetch 的是 gitlab"
+g remote set-url origin "$FX/no-such-origin.git"
+out="$(run)"; rc=$?
+assert_eq "$rc $out" "0 2612W5" "有 gitlab remote 時問的是 gitlab，origin 連不上也不影響：$(cat "$FX/err")"
+g remote set-url origin "$ORIGIN"
 g remote remove gitlab
 
-# --- remote 的 fetch 設定只含 main：照樣找得到週分支；remote 上已刪的週分支不被選 ---
+# --- remote 的 fetch 設定只含 main：照樣找得到週分支；本機留著、remote 上已刪的週分支不被選 ---
 g config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
 set_weekly 2612W5
 g update-ref -d refs/remotes/origin/2612W5
 g update-ref refs/remotes/origin/2701W1 refs/remotes/origin/main
 out="$(run)"; rc=$?
 assert_eq "$rc" 0 "fetch 設定只含 main：$(cat "$FX/err")"
-assert_eq "$out" 2612W5 "fetch 設定只含 main 時也抓到 2612W5，remote 上沒有的 2701W1 被 prune"
-g rev-parse -q --verify refs/remotes/origin/2701W1 >/dev/null && fail "remote 上已刪的 2701W1 要被 prune"
+assert_eq "$out" 2612W5 "fetch 設定只含 main 時也看得到 2612W5，本機留著、remote 上沒有的 2701W1 不被選"
+g rev-parse -q --verify refs/remotes/origin/2701W1 >/dev/null || fail "target-branch 不動本機 ref，2701W1 要留著"
+g update-ref -d refs/remotes/origin/2701W1
 g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
 # --- hotfix/ 分支、沒有開著的 MR：目標是 main，不找週分支（D13）---

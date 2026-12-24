@@ -455,13 +455,16 @@ out="$(cd "$R" && opsx map-range wk4 2>"$FX/err")"; rc=$?
 [ "$rc" -ne 0 ] || fail "目標分支在 remote 上找不到要非零退出：$out"
 assert_eq "$out" "" "fetch 目標分支失敗時 stdout 要空"
 assert_grep "2612W3" "$FX/err"
+first="$(head -n 1 "$FX/err")"
+[[ $first == "opsx: map-range: fetch origin/2612W3 失敗"* ]] || fail "失敗原因要在 stderr 第一行（logic-map 只引第一行），第一行是 [$first]"
 # 沒有 MR、找週分支的 fetch 失敗：map-range 非零退出，不照本機的週分支算（D14）
 rm -f "$R/openspec/changes/wk4/report.md"
 g remote set-url origin "$FX/no-such-origin.git"
 out="$(cd "$R" && opsx map-range wk4 2>"$FX/err")"; rc=$?
 [ "$rc" -ne 0 ] || fail "找週分支 fetch 失敗要非零退出：$out"
 assert_eq "$out" "" "找週分支 fetch 失敗時 stdout 要空"
-assert_grep "fetch" "$FX/err"
+first="$(head -n 1 "$FX/err")"
+[[ $first == "opsx: target-branch: "*"失敗"* ]] || fail "找週分支失敗的原因要在 stderr 第一行，第一行是 [$first]"
 g remote set-url origin "$ORIGIN"
 
 # --- 用法錯：沒給 slug ---

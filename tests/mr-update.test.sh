@@ -4,13 +4,13 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes glab gh
 export OPSX_FAKE_LOG="$FX/fake.log"
-# 開新 MR 前會 fetch remote 找週分支。remote 的網址是假的 https（MR 的 -R 從它解析），只准 file 協定，不碰網路；
-# 替身 git 把 fetch 的 remote 名換成 $OPSX_TEST_FETCH_FROM 這個本機 bare repo，週分支推到它上面。沒設就照原樣 fetch，也就是失敗
+# 開新 MR 前會用 ls-remote 問 remote 有哪些週分支。remote 的網址是假的 https（MR 的 -R 從它解析），只准 file 協定，不碰網路；
+# 替身 git 把 fetch、ls-remote 的 remote 名換成 $OPSX_TEST_FETCH_FROM 這個本機 bare repo，週分支推到它上面。沒設就照原樣跑，也就是失敗
 export GIT_ALLOW_PROTOCOL=file
 REMOTE_BARE="$FX/remote.git"; git init -q --bare "$REMOTE_BARE"
 REAL_GIT="$(command -v git)"
 mkdir -p "$FX/fetchbin"
-printf '#!/usr/bin/env bash\nif [ "$1" = fetch ] && [ -n "${OPSX_TEST_FETCH_FROM:-}" ]; then shift; a=(); for x in "$@"; do case "$x" in origin|gitlab) x="$OPSX_TEST_FETCH_FROM" ;; esac; a+=("$x"); done; exec "%s" fetch "${a[@]}"; fi\nexec "%s" "$@"\n' "$REAL_GIT" "$REAL_GIT" > "$FX/fetchbin/git"
+printf '#!/usr/bin/env bash\ncase "$1" in fetch|ls-remote) if [ -n "${OPSX_TEST_FETCH_FROM:-}" ]; then c="$1"; shift; a=(); for x in "$@"; do case "$x" in origin|gitlab) x="$OPSX_TEST_FETCH_FROM" ;; esac; a+=("$x"); done; exec "%s" "$c" "${a[@]}"; fi ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" "$REAL_GIT" > "$FX/fetchbin/git"
 chmod +x "$FX/fetchbin/git"
 export PATH="$FX/fetchbin:$PATH" OPSX_TEST_FETCH_FROM="$REMOTE_BARE"
 export OPSX_TEST_GLAB_JSON="$FX/mr.json" OPSX_TEST_GH_JSON="$FX/pr.json"
@@ -98,12 +98,11 @@ assert_eq "$rc" 0 "舊 MR 已合併開新 MR：$out"
 assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch 2612W5 ' "$OPSX_FAKE_LOG"
 rm "$C/report.md"
 readback "$OPSX_TEST_GLAB_JSON" description "$GOOD"
-# 抓週分支的 fetch 失敗：不開 MR、非零退出，不默默開到 main（D9）
-git -C "$R" update-ref -d refs/remotes/origin/2612W4
-git -C "$R" update-ref -d refs/remotes/origin/2612W5
+git -C "$R" rev-parse -q --verify refs/remotes/origin/2612W5 >/dev/null && fail "找週分支不寫本機 ref（D15），本機不該多出 origin/2612W5"
+# 問週分支的 ls-remote 失敗：不開 MR、非零退出，不默默開到 main（D9、D14）
 OPSX_TEST_FETCH_FROM="" run x --title "feat(x): add y"
-[ "$rc" -ne 0 ] || fail "fetch 失敗要非零退出：$out"
-grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "fetch 失敗不能開 MR：$(cat "$OPSX_FAKE_LOG")"
+[ "$rc" -ne 0 ] || fail "ls-remote 失敗要非零退出：$out"
+grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "ls-remote 失敗不能開 MR：$(cat "$OPSX_FAKE_LOG")"
 printf '%s' "$out" | grep -q '週分支' || fail "訊息要說抓不到週分支：$out"
 # hotfix/ 分支開新 MR：remote 有週分支照樣開到 main（D13）
 git -C "$R" switch -q -c hotfix/x
