@@ -105,6 +105,12 @@ OPSX_TEST_FETCH_FROM="" run x --title "feat(x): add y"
 [ "$rc" -ne 0 ] || fail "fetch 失敗要非零退出：$out"
 grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "fetch 失敗不能開 MR：$(cat "$OPSX_FAKE_LOG")"
 printf '%s' "$out" | grep -q '週分支' || fail "訊息要說抓不到週分支：$out"
+# hotfix/ 分支開新 MR：remote 有週分支照樣開到 main（D13）
+git -C "$R" switch -q -c hotfix/x
+run x --title "fix(x): hotfix y"; assert_eq "$rc" 0 "hotfix 分支開新 MR：$out"
+assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch hotfix/x --target-branch main ' "$OPSX_FAKE_LOG"
+git -C "$R" switch -q feat/x/mikaela
+git -C "$R" branch -q -D hotfix/x
 git -C "$R" push -q "$REMOTE_BARE" --delete 2612W4 2612W5
 
 # --- 開新 MR 沒給標題 ---

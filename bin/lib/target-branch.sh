@@ -2,7 +2,7 @@
 # opsx target-branch <slug> [--repo <top>]：唯讀，印一行卡的目標分支（這張卡要合進的分支，不帶 remote）。
 # 依序取：report.md ## MR 的 MR 查得到時用它的目標分支（glab target_branch／gh baseRefName）；
 # 否則主要 remote 上名稱完整符合 YYMMW[1-5] 的週分支取名稱排序最後一條（YYMM 開頭，字串排序就是時間排序，跨年也一樣）；
-# 兩者都沒有印 main。forge 查不到（CLI 不在、非零退出、逾時、回的不是分支名）只在 stderr 說改用哪一層，不讓查詢失敗。
+# 兩者都沒有印 main。目前分支是 hotfix/ 開頭、又沒有開著的 MR 時直接印 main，不找週分支。forge 查不到（CLI 不在、非零退出、逾時、回的不是分支名）只在 stderr 說改用哪一層，不讓查詢失敗。
 # --repo 只決定卡的 report.md 在哪（dispatch worktree 沒有 openspec/）；git 跟 map-range 一樣在目前目錄跑。
 # 「目標分支」只在這裡決定：map-range 的範圍、apply 合依賴前的同步、mr-update 開新 MR 的目標都用它，才不會一個比 main、一個比週分支。
 source "$(dirname "${BASH_SOURCE[0]}")/mr.sh"   # mr_url_parts、mr_forge
@@ -44,8 +44,13 @@ if isinstance(v, str) and v and not any(c.isspace() for c in v):
     fi
     if [ -n "$b" ]; then printf '%s\n' "$b"; return 0; fi
   fi
-  b="$(weekly_branch "$3" "${4:-}")" || return 1
-  if [ "$b" = main ]; then layer="main（$3 上沒有週分支）"; else layer="$3 上最新的週分支 $b"; fi
+  # 週分支發版的 hotfix 從 main 切、MR 對 main，不跟著週分支走
+  case "$(git_branch)" in
+    hotfix/*) b=main; layer="main（hotfix 分支）" ;;
+    *)
+      b="$(weekly_branch "$3" "${4:-}")" || return 1
+      if [ "$b" = main ]; then layer="main（$3 上沒有週分支）"; else layer="$3 上最新的週分支 $b"; fi ;;
+  esac
   [ -z "$why" ] || warn "target-branch: 讀不到 $url 的目標分支（${why}），改用${layer}"
   printf '%s\n' "$b"
 }

@@ -169,6 +169,31 @@ assert_eq "$out" 2612W5 "fetch 設定只含 main 時也抓到 2612W5，remote �
 g rev-parse -q --verify refs/remotes/origin/2701W1 >/dev/null && fail "remote 上已刪的 2701W1 要被 prune"
 g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 
+# --- hotfix/ 分支、沒有開著的 MR：目標是 main，不找週分支（D13）---
+set_weekly 2612W5
+rm -f "$C/report.md"
+orig="$(g branch --show-current)"
+g switch -q -c hotfix/x
+out="$(run)"; rc=$?
+assert_eq "$rc" 0 "hotfix 分支：$(cat "$FX/err")"
+assert_eq "$out" main "hotfix/ 分支沒有 MR 時目標是 main"
+# MR 開著時仍用 MR 的目標
+report_with "$GL_URL"
+printf '{"state":"opened","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+set_weekly 2612W4 2612W5
+out="$(run)"; rc=$?
+assert_eq "$out" 2612W4 "hotfix/ 分支 MR 開著時用 MR 的目標"
+# MR 已合併：不沿用舊目標，hotfix 規則照樣印 main
+printf '{"state":"merged","target_branch":"2612W4"}' > "$OPSX_TEST_GLAB_JSON"
+out="$(run)"; rc=$?
+assert_eq "$out" main "hotfix/ 分支 MR 已合併時目標是 main"
+rm -f "$C/report.md"
+# 只有開頭是 hotfix/ 才算
+g switch -q -c feat/hotfix-x
+out="$(run)"; rc=$?
+assert_eq "$out" 2612W5 "feat/hotfix-x 不是 hotfix 分支"
+g switch -q "$orig"
+
 # --- 用法錯：沒給 slug ---
 (cd "$R" && opsx target-branch >/dev/null 2>&1); rc=$?
 [ "$rc" -ne 0 ] || fail "沒給 slug 要非零退出"
