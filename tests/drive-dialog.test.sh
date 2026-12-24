@@ -149,6 +149,53 @@ assert_not_grep '^## dialog-' "$C/gates.md"
 release_gates_lock
 wait "$drv" || fail "drive 鎖放掉後 rc: $(cat "$FX/drive-busy.out")"
 assert_grep '^## dialog-1$' "$C/gates.md"
+
+wait_gone() { # <pid> <最多幾個 0.1 秒>：程序在時限內結束回 0
+  local n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt "$2" ]; do sleep 0.1; n=$((n + 1)); done
+  ! kill -0 "$1" 2>/dev/null
+}
+card_field() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("Acmecorp-CS/retry-backoff", {}).get(sys.argv[2]) or "")' "$OPSX_STATE_DIR/dispatch.json" "$1"; }
+
+# 等鎖重試時 opsx stop（TERM）停得掉：drive 幾秒內結束，鎖放掉後也不再往卡上寫題（反例）
+reset; export OPSX_DRIVE_GATE_TRIES=100
+printf '## g1\ntype: decision\nstatus: answered\nanswer: 舊題\n' > "$C/gates.md"
+hold_gates_lock "$C/gates.md" 60
+opsx drive retry-backoff --repo "$R" > "$FX/drive-term.out" 2>&1 &
+drv=$!
+n=0; until grep -q '鎖被占著' "$FX/drive-term.out" || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+kill -TERM "$drv"
+wait_gone "$drv" 50 || fail "drive 等鎖時收到 TERM 要在 5 秒內結束: $(cat "$FX/drive-term.out")"
+wait "$drv" 2>/dev/null || true
+release_gates_lock
+sleep 2
+assert_not_grep '^## dialog-' "$C/gates.md"
+
+# 等鎖時收到 TERM、卡上有待 relaunch：trap 裡撞鎖不睡覺，題沒寫成就留著 relaunch_pending（反例）
+reset
+printf '## g1\ntype: decision\nstatus: answered\nanswer: 舊題\n' > "$C/gates.md"
+hold_gates_lock "$C/gates.md" 60
+opsx drive retry-backoff --repo "$R" > "$FX/drive-pend.out" 2>&1 &
+drv=$!
+n=0; until grep -q '鎖被占著' "$FX/drive-pend.out" || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["Acmecorp-CS/retry-backoff"]["relaunch_pending"]=True; json.dump(d, open(p, "w"))' "$OPSX_STATE_DIR/dispatch.json"
+kill -TERM "$drv"
+wait_gone "$drv" 50 || fail "trap 裡撞鎖不能睡: $(cat "$FX/drive-pend.out")"
+wait "$drv" 2>/dev/null || true
+assert_eq "$(card_field relaunch_pending)" True "relaunch 題沒寫成要留著 relaunch_pending: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+assert_not_grep '^## relaunch-failed-' "$C/gates.md"
+release_gates_lock
+unset OPSX_DRIVE_GATE_TRIES
+
+# 鎖一直被占：重試到上限（3 次）就停下 drive、通知人，不無聲一直重試（design D10）
+reset
+printf '## g1\ntype: decision\nstatus: answered\nanswer: 舊題\n' > "$C/gates.md"
+hold_gates_lock "$C/gates.md" 60
+out="$(opsx drive retry-backoff --repo "$R" 2>&1)"; assert_eq "$?" 0 "drive 撞鎖到上限 rc: ${out}"
+printf '%s' "$out" | grep -q '試了 3 次' || fail "撞鎖到上限要說試了幾次: $out"
+assert_grep '^notification show .*retry-backoff' "$OPSX_FAKE_LOG"
+assert_not_grep '^## dialog-' "$C/gates.md"
+card_field drive_ended | grep -q '鎖' || fail "drive_ended 要記撞鎖停下: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+release_gates_lock
 unset OPSX_GATES_LOCK_SECONDS
 
 # gaterule：dialog-1 是要人跑的題，drive-apply-1 仍是卡住題

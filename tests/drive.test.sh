@@ -362,6 +362,13 @@ bs_row "CI 還在跑" running 0 0 - - "" 0 0
 bs_row "pane 顯示用量上限" failed 0 0 - - "API Error: HTTP 429 rate_limit" 0 0
 [ ! -f "$ATT" ] || fail "用量上限那次不記次數: $(cat "$ATT")"
 BS_STATE=closed bs_row "MR 已關閉" failed 0 0 - - "" 0 0
+# 叫滿兩次要開 babysit-stuck 但 gates.md 的鎖被占（attempts busy）：不送 /babysit、不在鎖外寫，記等下一次輪詢
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$C/gates.md" 60
+bs_row "CI 紅、叫過 2 次、鎖被占" failed 0 2 abc1234def "CI 紅" "" 0 0
+printf '%s' "$out" | grep -q 'gates.md 的鎖被占著' || fail "babysit-stuck 撞鎖要說等下一次輪詢: $out"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+rm -f "$C/gates.md.lock"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
 
 # herdr 回錯誤時 herdr_step 退避睡 poll 秒，睡完也要先重等；迴圈頂端的 wait 失敗不算 settled
