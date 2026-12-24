@@ -28,7 +28,7 @@ assert_eq "$(head -1 "$OUT" | cut -d '：' -f 1)" allow "once mr 放行：$(cat 
 assert_eq "$(jq -c '."Acmecorp-AI/eval-core".once' "$PD/authz.json")" '["mr"]' "probe 後 once 的 mr 還在"
 card_grants '[]'
 
-# 邊界場景：hook 不存在、不在 hooks/ 底下、不是 PreToolUse Bash hook、輸出壞掉且非零退出，一律退出 2 不印判決
+# 邊界場景：hook 不存在、不在 hooks/ 底下、不是 PreToolUse Bash hook、退出 0 但輸出讀不懂，一律退出 2 不印判決
 probe no-such-hook.sh --cwd "$R" -- 'git status'; assert_eq "$?" 2 "hook 不存在退出 2"
 assert_eq "$(cat "$OUT")" "" "hook 不存在不印判決"; assert_grep 'no-such-hook.sh' "$ERR"
 probe ../bin/opsx --cwd "$R" -- 'git status'; assert_eq "$?" 2 "hooks/ 外面的檔退出 2"
@@ -40,12 +40,19 @@ assert_eq "$(cat "$OUT")" "" "Stop hook 不印判決"
 
 BR="$FX/broken-root"; mkdir -p "$BR/hooks"
 for e in bin schemas references; do ln -s "$OPSX_ROOT/$e" "$BR/$e"; done
-printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/broken.sh"},{"type":"command","command":"x/hooks/garbled.sh"},{"type":"command","command":"x/hooks/silent.sh"},{"type":"command","command":"x/hooks/echo.sh"},{"type":"command","command":"x/hooks/nofield.sh"},{"type":"command","command":"x/hooks/root.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"x/hooks/stop.sh"}]}]}}' > "$BR/hooks/hooks.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/broken.sh"},{"type":"command","command":"x/hooks/garbled.sh"},{"type":"command","command":"x/hooks/silent.sh"},{"type":"command","command":"x/hooks/echo.sh"},{"type":"command","command":"x/hooks/nofield.sh"},{"type":"command","command":"x/hooks/root.sh"},{"type":"command","command":"x/hooks/blocker.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"x/hooks/stop.sh"}]}]}}' > "$BR/hooks/hooks.json"
 probe_br() { rc=0; (cd "$R" && OPSX_ROOT="$BR" opsx probe-hook "$@") > "$OUT" 2> "$ERR" || rc=$?; }
-printf '#!/usr/bin/env bash\necho not json\nexit 1\n' > "$BR/hooks/broken.sh"
+# hook 退出 1：Claude Code 照樣執行指令，所以印 allow 並寫明退出碼與 stderr（D31）
+printf '#!/usr/bin/env bash\necho not json\necho boom >&2\nexit 1\n' > "$BR/hooks/broken.sh"
 probe_br broken.sh -- 'git status'
-assert_eq "$rc" 2 "壞掉的 hook 退出 2：$(cat "$OUT")"
-assert_eq "$(cat "$OUT")" "" "壞掉的 hook 不印判決"; assert_grep 'broken.sh' "$ERR"
+assert_eq "$rc" 0 "hook 退出 1 時 probe 退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "allow：hook 退出 1，指令照樣會執行：boom" "hook 退出 1 印 allow 與退出碼"
+assert_grep 'broken.sh' "$ERR"
+# hook 退出 2：Claude Code 擋下，stderr 是原因（D31）
+printf '#!/usr/bin/env bash\necho "blocked by test" >&2\nexit 2\n' > "$BR/hooks/blocker.sh"
+probe_br blocker.sh -- 'git status'
+assert_eq "$rc" 0 "hook 退出 2 時 probe 退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "deny：blocked by test" "hook 退出 2 印 deny 與 stderr"
 # 退出 0 但輸出不是 JSON 也算讀不懂
 printf '#!/usr/bin/env bash\necho not json\n' > "$BR/hooks/garbled.sh"
 probe_br garbled.sh -- 'git status'

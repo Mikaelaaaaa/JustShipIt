@@ -3,9 +3,10 @@
 用法：
     $OPSX_PY -I hookprobe.py probe <plugin 根> <hook 名> <cwd> <指令>
         印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，
-        輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」，退出 0；
+        輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」；hook 退出 2 印「deny：<stderr>」，
+        其他非零碼印「allow：hook 退出 <n>，指令照樣會執行：<stderr>」；以上都退出 0。
         stderr 印實際跑的 hook 路徑。hook 不存在、不在 hooks/ 底下、不是 hooks.json 的 PreToolUse Bash hook、
-        非零退出或輸出不是 JSON 時 stderr 印原因，退出 2。
+        跑不起來，或退出 0 但輸出不是 JSON 時 stderr 印原因，退出 2。
     $OPSX_PY -I hookprobe.py input <cwd> <tool_name> <tool_input JSON>
         印 hook 讀的 PreToolUse 輸入。
     $OPSX_PY -I hookprobe.py decision|reason
@@ -92,8 +93,12 @@ def probe(root: str, name: str, cwd: str, command: str) -> tuple:
                              capture_output=True, text=True, cwd=cwd, env=env, check=False)
     except OSError as e:
         raise Broken("%s 跑不起來：%s" % (name, e)) from e
+    err = run.stderr.strip()[:500]
+    # Claude Code 只在 hook 退出 2 時擋下（stderr 是原因）；其他非零碼只是 hook 出錯，指令照樣執行（D31）
+    if run.returncode == 2:
+        return "deny", err
     if run.returncode != 0:
-        raise Broken("%s 退出 %d：%s" % (name, run.returncode, run.stderr.strip()[:500]))
+        return "allow", "hook 退出 %d，指令照樣會執行%s" % (run.returncode, "：" + err if err else "")
     if not run.stdout.strip():
         # 守衛放行時本來就不印東西，但沒做判斷就 exit 0 也長這樣：寫明，讓 reviewer 自己判斷（D5）
         return "allow", "hook 沒有輸出"
