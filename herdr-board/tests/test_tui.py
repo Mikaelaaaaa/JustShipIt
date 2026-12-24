@@ -747,7 +747,7 @@ class MainLoopTest(unittest.TestCase):
 
     def test_guard_word_refusal_asks_reason_and_retries(self):
         # opsx new 因守衛字眼拒絕時，TUI 問「不是安全問題的理由」，有填就帶 --not-security 重送（spec-card-archive-mechanisms D7）
-        refused = proc([], rc=2, err="opsx: new: … 不是就帶 --not-security \"<為什麼不是>\"（不能是空的）")
+        refused = proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…不是就帶 --not-security \"<為什麼不是>\"（不能是空的）")
         scr = FakeScr(["+", *"btn", "\n", *"放行壞了", "\n"])
         # 送出時緩衝會清掉：理由是理由框出現後才打的
         runs = Replies([refused, proc([], out="me-2\n")], after_first=lambda: scr.keys.extend([*"按鈕壞掉", "\n"]))
@@ -757,7 +757,7 @@ class MainLoopTest(unittest.TestCase):
                                  ["bash", opsx, "new", "--name", "btn", "--not-security", "按鈕壞掉", "--", "放行壞了"]])
 
     def test_guard_word_refusal_with_empty_reason_cancels(self):
-        refused = proc([], rc=2, err="不是就帶 --not-security \"<為什麼不是>\"")
+        refused = proc([], rc=2, err="要說是不是安全問題：不是就帶 --not-security \"<為什麼不是>\"")
         scr = FakeScr(["+", "b", "\n", "x", "\n"])
         argvs = drive(FakeFeed(WDATA), scr, Replies([refused], after_first=lambda: scr.keys.append("\n")))
         self.assertEqual(len(argvs), 1, "理由空的就取消，不重送")
@@ -765,7 +765,9 @@ class MainLoopTest(unittest.TestCase):
     def test_new_argv_not_security(self):
         self.assertEqual(tm.new_argv("/root", WDATA, None, "b", "x", "不是守衛"),
                          ["bash", "/root/bin/opsx", "new", "--name", "b", "--not-security", "不是守衛", "--", "x"])
-        self.assertTrue(tm.asks_not_security(proc([], rc=2, err="… --not-security \"<為什麼不是>\"")))
+        self.assertTrue(tm.asks_not_security(proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…不是就帶 --not-security \"<為什麼不是>\"")))
+        # 用法錯誤也列出 --not-security 旗標，不是守衛字眼的拒絕，不該問理由
+        self.assertFalse(tm.asks_not_security(proc([], rc=2, err="opsx: new: 用法 opsx new --name <卡名> [--not-security <理由>] -- <一句話>")))
         self.assertFalse(tm.asks_not_security(proc([], rc=2, err="new: 卡名不合格")))
         self.assertFalse(tm.asks_not_security(proc([], out="me-1\n")))
 

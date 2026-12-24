@@ -290,7 +290,8 @@ st_no_mr_why() { # <top> <slug>
 st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
 # mr: none 卡 review 確認的內容雜湊（印不帶 content: 的雜湊）。openspec/ 不在 git 裡、HEAD 不會動，只能看檔的內容。
 # 檔是 tasks.md 出現的每個 openspec/… 路徑（相對 <top>），去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。
-# 路徑到空白、引號、反引號或全形標點為止（中文檔名整條算），結尾的 . , : ; ) 不算（句尾標點）；含 < * { 的是佔位寫法，不算。
+# 路徑到空白、引號、反引號、, | [ ] ( ) 或全形標點為止（中文檔名整條算，逗號串起的兩條路徑分開算），
+# 再去掉結尾的 #錨點、:行號（review 寫 R task 的 path:line）、粗體的 **（單個 * 是佔位）、> 與句尾標點；之後還含 < * { 的是佔位寫法，不算。
 # 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 與別張卡會改的本卡 report.md、status.json、decisions.tsv、gates.md 與 openspec/workplan.yaml。
 # 回 0 印雜湊；有一個讀不到回 1，stderr 印那個路徑（Stop hook 當作沒涵蓋）；沒點名任何檔回 3 不印（沒有內容可確認）。
 # opsx content-hash 與 Stop hook 都呼叫這一份，review 寫的跟 hook 算的才會一樣。
@@ -304,7 +305,7 @@ st_content_hash() { # <top> <card dir>
     [ -d "$1/$p" ] && continue
     h="$(git hash-object --no-filters "$1/$p" 2>/dev/null)" || { printf '讀不到 %s\n' "$p" >&2; return 1; }
     lines+="$p"$'\t'"$h"$'\n'
-  done < <(perl -CSD -Mutf8 -ne 'while (m{(openspec/[^\s`"'\''，。、；：（）「」]+)}g) { (my $p = $1) =~ s/[.,:;)]+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md" | awk '!seen[$0]++')
+  done < <(perl -CSD -Mutf8 -ne 'while (m{(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』]+)}g) { (my $p = $1) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; print "$p\n" unless $p =~ /[<*{]/ }' "$2/tasks.md" | awk '!seen[$0]++')
   [ -n "$lines" ] || return 3
   printf '%s' "$lines" | git hash-object --stdin
 }

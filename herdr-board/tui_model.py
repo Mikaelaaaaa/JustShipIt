@@ -232,8 +232,9 @@ def new_argv(root: str, data: dict, scope: str | None, name: str, text: str, not
 
 
 def asks_not_security(r) -> bool:
-    """opsx new 因為一句話含守衛字眼而拒絕（要帶 --not-security 或標成安全事故）。"""
-    return r.returncode != 0 and "--not-security" in (r.stderr or "")
+    """opsx new 因為一句話含守衛字眼而拒絕（要帶 --not-security 或標成安全事故）。
+    比對拒絕訊息專有的字樣：用法錯誤的訊息也列出 --not-security 旗標（bin/lib/new.sh check_guard_finding）。"""
+    return r.returncode != 0 and "要說是不是安全問題" in (r.stderr or "")
 
 
 class LineInput:

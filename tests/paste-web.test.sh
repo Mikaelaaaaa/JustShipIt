@@ -55,6 +55,9 @@ assert.match(html, /data-act="new-attach"/, '附檔按鈕');
 assert.match(html, /\$\('#newbar'\)\.addEventListener\('drop'/, '拖放綁在 newbar');
 assert.match(html, /readAsDataURL/, '檔案用 FileReader 取 base64');
 assert.match(html, /\(e\.ctrlKey\|\|e\.metaKey\)&&e\.key==='Enter'/, 'Ctrl/⌘+Enter 送出');
+// 新增列的三個輸入欄都吃 Ctrl/⌘+Enter 與 Esc，理由欄是最後一欄（R3.3）
+const keyIds = (html.match(/if\(([^)]*e\.target\.id==='new-text'[^)]*)\)\{\s*if\(e\.isComposing\)/) || [])[1] || '';
+for (const id of ['new-text', 'new-name', 'new-not-security']) assert.ok(keyIds.includes(`'${id}'`), `${id} 要吃送出與取消鍵：${keyIds}`);
 JS
 
 # 送出與讀檔的實際接線：切出 toast 到 submitNew 整段，DOM、api、FileReader 都換成假的

@@ -1812,7 +1812,7 @@ document.addEventListener('change',e=>{
   const r=e.target.closest('[data-unfiled]');if(r&&e.target.matches('select'))ui.fileRepo[r.dataset.unfiled]=e.target.value;
 });
 document.addEventListener('keydown',e=>{
-  if(e.target.id==='new-text'||e.target.id==='new-name'){
+  if(e.target.id==='new-text'||e.target.id==='new-name'||e.target.id==='new-not-security'){
     if(e.isComposing)return;
     if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();submitNew();}
     else if(e.key==='Escape')closeNew();

@@ -139,6 +139,18 @@ assert_eq "$rc" 1 "中文檔名讀不到退出 1"
 assert_grep 'openspec/specs/看板/spec.md' "$FX/ch.err"
 mv "$C/tasks.md.bak" "$C/tasks.md"
 
+# R3.1：review 寫的 R task（path:行號）、粗體、連結、錨點、逗號串接、後接全形標點，都對回同一個檔
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf -- '- [x] R1.1 openspec/specs/foo/spec.md:12 改掉；也見 openspec/specs/foo/spec.md:3-9、**openspec/specs/foo/spec.md**、[規格](openspec/specs/foo/spec.md)\n' >> "$C/tasks.md"
+printf -- '  - 備註：openspec/specs/foo/spec.md#L3、openspec/specs/foo/spec.md,openspec/specs/foo/spec.md、openspec/specs/foo/spec.md|x、<openspec/specs/foo/spec.md>、openspec/specs/foo/spec.md！【openspec/specs/foo/spec.md】\n' >> "$C/tasks.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(spec_hash)" "各種寫法都對回同一個檔"
+mv "$C/tasks.md.bak" "$C/tasks.md"
+
+# R3.2：確認行後面接空白或範本的同行註解，照樣算對上
+printf '# report\n\n確認: content:%s   <!-- 範本的註解 -->\n\n### 待修（範圍內）\n\n### 範圍外\n' "$(spec_hash)" > "$C/report.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認行帶註解不該要求重審：$out" ;; esac
+
 # 反例：有 commit 的卡照舊看 sha；tasks.md 點名的 openspec 檔不存在也不影響（沒去讀）
 git -C "$R" checkout -q feat/code-card/mikaela
 C="$R/openspec/changes/code-card"; mkdir -p "$C"

@@ -116,7 +116,8 @@ $missing
     fi
     last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
     report_ts="$(stat -f %m "$d/report.md" 2>/dev/null || stat -c %Y "$d/report.md" 2>/dev/null || echo 0)"
-    confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
+    # 只取第一個詞：範本在同一行帶 <!-- 註解 -->，照抄時後面的字不算確認內容
+    confirmed="$(sed -n 's/^確認: *\([^ 	<]*\).*/\1/p' "$d/report.md" | head -1)"
     head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
     # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
     # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
