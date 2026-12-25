@@ -34,6 +34,7 @@ import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
 import reap  # noqa: E402
+import ring3  # noqa: E402
 import rulings  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
@@ -226,6 +227,8 @@ class Round:
         self.channel_keys = {}
         # 這輪 run_mechanical 自己會跑的 (卡, gate)：重開協調者也不處理，不算進斷線件數（D25）
         self.mech_handled = set()
+        # 這輪 coordinate 要交給使用者的 ring3 題：值是空字串表示交出去了，非空是 gates.md 改不了的原因（gate_human 照它通知）
+        self.ring3_out = {}
         self.coordinator_session = None
         self.coordinator_pane = None
 
@@ -990,7 +993,9 @@ class Round:
     def run_mechanical(self, items, repo_paths):
         """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
         跑完由子程序作答。這輪不等；這輪所有可代跑的題交給同一支子程序一題接一題跑，全機器已有代跑子程序在跑就這輪都不起（mechrun.start）。
-        不代跑的題由 gate_human 照一般代跑題交協調者。"""
+        不代跑的題由 gate_human 照一般代跑題交協調者。
+        ring3 形狀的題走 run_ring3，看板讀的標示寫進 <state>/ring3/status.json。"""
+        marks = {}
         jobs = []
         for label, gate, kind, rec in items:
             if kind != "run":
@@ -1001,6 +1006,14 @@ class Round:
             if not entry or entry.get("mode") == "stopped":
                 continue
             wt = entry.get("worktree")
+            # ring3 題歸 coordinate 跑（lead 不接）：worktree 不在時交使用者，不轉給協調者（D28）
+            if mechshape.ring3_files(rec) is not None and not (wt and os.path.isdir(wt)):
+                self.ring3_to_user(label, gate, repo_paths[repo], slug, sub, "卡沒有 worktree 可跑（dispatch.json 記 %s）" % wt)
+                continue
+            files = mechshape.auto_ring3(rec, wt)
+            if files is not None:
+                self.run_ring3(label, gate, files, repo_paths[repo], slug, sub, wt, marks)
+                continue
             argv = mechrun.runnable(rec, wt, self.state, label, gate)
             if argv is None:
                 if mechshape.command(rec) is not None:
@@ -1018,6 +1031,9 @@ class Round:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
             else:
                 jobs.append((repo_paths[repo], slug, sub, gate, wt, label, cmd))
+        if not self.dry:
+            os.makedirs(ring3.path(self.state, ""), exist_ok=True)
+            safefile.write_atomic(ring3.path(self.state, "status.json"), json.dumps(marks, ensure_ascii=False) + "\n")
         if not jobs:
             return
         if mechrun.start(self.state, jobs):
@@ -1029,6 +1045,70 @@ class Round:
             # 還是 coordinate 自己會跑的題（mech_handled），不算斷線件數、不進停線待辦（D25、D34）
             for _, _, _, gate, _, label, _ in jobs:
                 self.log("-- 代跑 %s %s：還有代跑在跑，等它跑完的下一輪再起" % (label, gate))
+
+    def ring3_db_left(self, key, db, want):
+        """已歸檔卡的測試庫名跟現在設定算出的對不上，程式不刪（D29）：通知使用者手動清。卡已歸檔、看板不列它的 gates.md，所以走通知。"""
+        self.send_notification("%s/ring3-drop/%s" % (key, db), "[%s] 測試庫沒刪" % key,
+                               "卡已歸檔，登記的測試庫 %s 跟現在 ring3.conf 算出的 %s 不同，程式不刪。要你手動刪庫 %s 與同名角色" % (db, want, db))
+
+    def ring3_to_user(self, label, gate, top, slug, sub, why):
+        """拿掉 ring3 題的 by: coordinator、寫明原因。gates.md 改不了時記下原因，gate_human 照它通知，卡才不會靜靜停著（D27）。"""
+        gates_md = os.path.join(top, "openspec", "changes", slug, *(["subs", sub] if sub else []), "gates.md")
+        if self.dry:
+            self.log("DRY ring3 %s gate %s 交使用者：%s" % (label, gate, why))
+            return
+        try:
+            ring3.hand_to_user(gates_md, gate, why)
+        except OSError as e:
+            self.ring3_out[(label, gate)] = "%s（%s）" % (why, e.strerror or e)
+            self.log("?? %s gate %s ring3 不自動跑，但 gates.md 改不了：%s" % (label, gate, e))
+            return
+        self.ring3_out[(label, gate)] = ""
+        self.log("?? %s gate %s ring3 不自動跑，交使用者：%s" % (label, gate, why))
+
+    def run_ring3(self, label, gate, files, top, slug, sub, wt, marks):
+        """這個 gate 正在跑：標程式在跑，其餘都不看（它跑完自己作答）。
+        設定不是本機測試庫、找不到 sandbox-exec、上次跑完答不進去、有檔已紅 3 次、讀不到剩餘記憶體：拿掉 by: coordinator 交使用者。
+        記憶體低於門檻或別張卡在跑：這輪不起，gate 留著。其餘拿 ring3 鎖起背景子程序（ring3.run），這輪不等。
+        marks 收這個 gate 在看板上的標示。"""
+        me = "%s\t%s" % (label, gate)
+        self.mech_handled.add((label, gate))
+        if ring3.holder(self.state) == me:
+            marks[me] = ring3.RUNNING
+            self.log("-- ring3 %s %s 還在跑，不重起：%s（%s）" % (label, gate, " ".join(files), wt))
+            return
+        base, why = ring3.base_url(self.state)
+        pct = None
+        if base is not None:
+            over = ring3.over_limit(self.state, label, files)
+            if mechshape.sandbox() is None:
+                why = "找不到 sandbox-exec"
+            elif os.path.exists(mechshape.failed_mark(self.state, label, gate, shlex.join(list(mechshape.RING3) + files))):
+                why = "上次代跑起不來或跑完答不進去"
+            elif over:
+                why = "%s 紅了 %d 次" % (over, ring3.RED_LIMIT)
+            else:
+                pct = ring3.free_percent()
+                why = "讀不到剩餘記憶體（memory_pressure -Q）" if pct is None else None
+        if why:
+            self.mech_handled.discard((label, gate))
+            self.ring3_to_user(label, gate, top, slug, sub, why)
+            return
+        floor = ring3.mem_floor()
+        if pct < floor:
+            marks[me] = ring3.QUEUED_MEM
+            self.log("-- %s gate %s %s（剩 %d%%，門檻 %d%%），下一輪再看" % (label, gate, ring3.QUEUED_MEM, pct, floor))
+            return
+        if self.dry:
+            self.log("DRY ring3 %s %s：%s" % (label, gate, " ".join(files)))
+            return
+        busy = ring3.start(self.state, top, slug, sub, gate, wt, label, files)
+        if busy is None or busy == me:
+            marks[me] = ring3.RUNNING
+            self.log(("ok   ring3 代跑 %s %s：%s（%s）" if busy is None else "-- ring3 %s %s 還在跑，不重起：%s（%s）") % (label, gate, " ".join(files), wt))
+        else:
+            marks[me] = ring3.QUEUED_LOCK
+            self.log("-- %s gate %s %s（%s）" % (label, gate, ring3.QUEUED_LOCK, busy.replace("\t", " ") or "鎖在別人手上"))
 
     def wake_one_shot(self, items, data):
         """judge 待辦交一次性 claude -p（oneshot），長駐協調者在不在忙都起：兩邊答同一題時 opsx answer 的鎖只讓一個寫進去（oneshot-load-limits D6、D7）。
@@ -1439,6 +1519,15 @@ class Round:
         wt = (self.dispatch_file.get("/".join(label.split("/")[:2])) or {}).get("worktree")
         if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, label, w["gate_id"]) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
+            return
+        out = self.ring3_out.get((label, w["gate_id"]))
+        if verdict == ("coordinator", "run") and out is not None:
+            # 交出去的題下一輪以使用者的題出現；gates.md 改不了的題不會出現，現在就通知（D27）
+            if out:
+                self.notify_gate(c, w, "ring3 不自動跑，gates.md 又改不了：%s" % out)
+            return
+        if verdict == ("coordinator", "run") and mechshape.auto_ring3(w.get("recommended"), wt) is not None:
+            self.log("-- %s gate %s 是 ring3，coordinate 自動跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
             return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
         line, why = GATE_HUMAN["coordinator-" + verdict[1] if verdict[0] == "coordinator" else verdict[1]]
@@ -3038,6 +3127,8 @@ def one_round(state, dry):
     repo_paths = data["repo_paths"]
     items = r.log_coordinator_todo(data)
     r.run_mechanical(items, repo_paths)
+    if not r.dry:
+        ring3.drop_archived(state, chain.is_archived, r.log, r.ring3_db_left)
     r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))

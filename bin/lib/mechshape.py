@@ -3,12 +3,15 @@
 """
 import hashlib
 import os
+import re
 import shlex
 import shutil
 
 SHELL_CHARS = set(";&|<>$`")
 # 白名單形狀：固定的前綴，後面接什麼
 FILES_AFTER = (("pnpm", "vitest", "run"), ("pnpm", "exec", "vitest", "run"))
+RING3 = ("pnpm", "vitest", "run", "--project", "ring3")
+TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 TSC = ("pnpm", "exec", "tsc", "--noEmit")
 BUDGET = ("pnpm", "typecheck:budget")
 
@@ -35,6 +38,31 @@ def command(text):
     if tuple(argv[:len(TSC)]) == TSC and len(argv) == len(TSC) + 2 and argv[len(TSC)] == "-p" and safe_path(argv[-1]):
         return argv
     return None
+
+
+def ring3_files(text):
+    """建議是 `pnpm vitest run --project ring3 <檔…>` 時回檔的清單，否則回 None。旗標與實際的庫由 coordinate 自己補（db-tests-auto-run D5）。"""
+    if not text or SHELL_CHARS & set(text):
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    rest = argv[len(RING3):]
+    if tuple(argv[:len(RING3)]) == RING3 and rest and all(ring3_file(f) for f in rest):
+        return rest
+    return None
+
+
+def ring3_file(p):
+    """一支測試檔，寫法正規化（D5）：`.`、目錄、檔名片段會讓 vitest 跑一整批，`./a` 與 `a` 兩種寫法會讓紅燈次數分開算。"""
+    return safe_path(p) and os.path.normpath(p) == p and TEST_FILE.search(p) is not None
+
+
+def auto_ring3(text, worktree):
+    """coordinate 自己接手這題 ring3（卡的 worktree 在）時回檔的清單，否則 None。設定不符或紅 3 次時 coordinate 拿掉 by: coordinator 交使用者。"""
+    files = ring3_files(text)
+    return files if files is not None and worktree and os.path.isdir(worktree) else None
 
 
 def sandbox():

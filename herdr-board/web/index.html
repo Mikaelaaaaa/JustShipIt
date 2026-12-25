@@ -777,7 +777,7 @@ function treeRows(s){
     /* herdr agent 名：dispatch.json 的 herdr_name，沒有這個欄位就是 slug（bin/lib/route.sh） */
     const who=m.dispatch?[m.dispatch.herdr_name||m.slug,m.agent_status].filter(Boolean).join(' '):'—';
     return [{main:m.slug,sub:null,waiting:m.waiting,text:`${who} · ${stage(m)}${gate(m)}`},
-      ...m.subs.map(x=>({main:m.slug,sub:x.slug,waiting:x.waiting,text:`${x.worker||'—'} · ${stage(x)}${gate(x)}`}))];
+      ...m.subs.map(x=>({main:m.slug,sub:x.slug,waiting:x.waiting,text:`${x.worker||'—'} · ${stage(x)}${x.hold?' · '+x.hold:''}${gate(x)}`}))];
   });
 }
 const answerBody=(main,sub,gate,text)=>sub?{slug:main,sub,gate,text}:{slug:main,gate,text};

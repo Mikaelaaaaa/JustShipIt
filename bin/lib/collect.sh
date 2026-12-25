@@ -126,6 +126,7 @@ import chain
 import coordq
 import gateowed
 import gaterule
+import mechshape
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
@@ -165,6 +166,8 @@ dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
 parked = memo.get("_parked", {})
+# coordinate 這輪給自己接手的 ring3 題的標示（程式在跑、排隊），鍵是 <repo>/<slug>[/<子>]\t<gate>（bin/lib/ring3.py）
+ring3_marks = load_json(os.path.join(state, "ring3", "status.json"), {}) or {}
 # coordinate 送不到協調者、只發了桌面通知叫人回的鍵（值帶 coordinate.DESKTOP_ONLY 的前綴 "desktop "）
 desktop_only = {k for k, v in memo.get("_notified", {}).items() if str(v).startswith("desktop ")}
 # 其餘的值是協調者經 channel 收下的時間：判斷題的寬限從這裡起算（design D28）
@@ -414,10 +417,18 @@ TAKEOVER = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 DEFERRED = "使用者往後排"
 
+# coordinate 寫的 ring3 標示，鍵跟它寫的一樣是 <repo>/<卡名>[/<子 change>]\t<gate>（子 change 的 card slug 已是 <主卡>/<子>，D30）。
+# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
+def ring3_hold(card, waiting):
+    mark = waiting and waiting["gate_id"] and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
+    return mark if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None else None
+
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
 def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
+    mark = ring3_hold(card, waiting)
+    if mark: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card.get("agent_fix"): return "等 agent 修"
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
@@ -559,7 +570,7 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting,
+            "waiting": waiting, "hold": ring3_hold(card, waiting),
             "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
 
 def main_node(repo, pr, by_key):
