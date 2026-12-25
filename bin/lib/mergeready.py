@@ -7,7 +7,7 @@ blockers(...) 回傳沒過的條件，空清單才是可以合併：
     tasks.md 沒有沒勾的 task：使用者裁了要改、還沒改完的卡不能合
     全套行通過：report.md `## MR` 有全套行時，它的 sha 是 MR head 的開頭，而且是 fail=0、找不到測試指令，
       或紅檔數等於（main 也紅：…）清單裡不重複的檔數；sha 後面可以接一段（…）備註（形狀見 NOTE）。沒有這一行不擋；
-      找到但讀不懂的行擋，原因是 `全套行讀不懂：「<那一行>」`，超過 80 字只帶前 80 字加「…」。背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
+      找到但讀不懂的行擋，原因是 `全套行讀不懂：「<那一行>」`，超過 80 字只帶前 40 字、「…」、後 40 字。背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
     邏輯表產好了：卡目錄有 logic-map.md，report.md `## 邏輯表` 那一行是本卡的路徑；使用者放行的 `skip：` 也算，這時不看表
     使用者審過這個版本：report.md `## MR` 段 `審過：` 的 sha（7 碼以上）是 MR head 的開頭，
       或 `審後：<sha> · 沒變|照裁示|已問` 的 sha 是 MR head 的開頭（審過之後的改動 babysit 判斷過）
@@ -127,8 +127,9 @@ def suite_blocker(report, head_sha):
     verdict = suite_verdict("全套：" + SUITE_FOUND.sub("", found, count=1).strip(), head_sha)
     if verdict != FULL_SUITE_UNREADABLE:
         return verdict
-    # 原因會推進協調者 pane：引文標成「」並截在 QUOTE_MAX 字，判斷照用完整的行
-    shown = found[:QUOTE_MAX] + "…" if len(found) > QUOTE_MAX else found
+    # 原因會推進協調者 pane：引文標成「」並限在 QUOTE_MAX 字；寫錯的多在行尾的 sha 或備註，所以頭尾各留一半，判斷照用完整的行
+    half = QUOTE_MAX // 2
+    shown = found[:half] + "…" + found[-half:] if len(found) > QUOTE_MAX else found
     return verdict + "「" + shown + "」"
 
 

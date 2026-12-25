@@ -89,11 +89,17 @@ REASON_ROWS = [
     ("全套：pass=226 fail=2（main 也紅：tests/collect.test.sh, tests/stop-gate-merge.test.sh）· abc1234（含 main（#386））", None),
     ("全套：pass=226 fail=2（main 也紅：tests/collect.test.sh, tests/stop-gate-merge.test.sh）· 9f8e7d6（含 main（#386））", FULL),
 ]
-# specs/babysit-full-suite「讀不懂的長行只帶前 80 字」：79、80 字整行帶出，81、300 字只帶前 80 字加「…」
+# specs/babysit-full-suite「讀不懂的長行只帶頭尾各 40 字」：79、80 字整行帶出，81、300 字帶前 40 字、「…」、後 40 字
 for length, cut in ((79, False), (80, False), (81, True), (300, True)):
-    line = "全套：" + "x" * (length - 3)
-    shown = line[:80] + "…" if cut else line
+    line = "全套：" + "".join(str(i % 10) for i in range(length - 3))
+    shown = line[:40] + "…" + line[-40:] if cut else line
     REASON_ROWS.append((line, UNREAD + "「" + shown + "」"))
+# specs/babysit-full-suite「長行行尾的錯處留在原因裡」
+LIST = "全套：pass=226 fail=2（main 也紅：tests/collect.test.sh, tests/stop-gate-merge.test.sh）· "
+for tail in ("abc1234（含 main（#386））（skip=1）", "abc1234 之後重跑"):
+    got = suite_reason(mergeready.blockers("x", MR, False, "idle", BASE.format(line=LIST + tail), "# 邏輯表\n")) or ""
+    if not (got.startswith(UNREAD + "「全套：pass=226 fail=2（main 也紅：tests/") and got.endswith(tail + "」")):
+        bad.append(f"行尾 {tail!r} 要留在原因裡：{got!r}")
 for line, want in REASON_ROWS:
     got = suite_reason(mergeready.blockers("x", MR, False, "idle", BASE.format(line=line), "# 邏輯表\n"))
     if got != want:

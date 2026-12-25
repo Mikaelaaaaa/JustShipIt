@@ -201,6 +201,9 @@ assert_fixed '`全套：pass=<n> fail=<m> · <sha7>`' "$STEP6B"
 assert_fixed 'A note goes after the sha as one full-width `（…）` and nothing follows it' "$STEP6B"
 assert_fixed 'Spaces may come before the note, and the note may hold at most one more level of full-width brackets' "$STEP6B"
 assert_fixed '`全套行讀不懂：「<line>」` means the line is malformed: rewrite it in this shape, do not wait for a run' "$STEP6B"
+# 長行帶頭尾各 40 字（design D4，gate quote-cut）
+assert_fixed 'A line longer than 80 characters shows only its first 40 and last 40 characters, with `…` between them.' "$STEP6B"
+assert_not_fixed 'shows only its first 80' "$SK"
 # 舊形狀不能留著（specs/babysit-full-suite「skill 文字不再寫舊形狀」）
 assert_not_fixed '`全套行讀不懂：<line>`' "$SK"
 assert_not_fixed 'A note goes right after the mark' "$SK"
