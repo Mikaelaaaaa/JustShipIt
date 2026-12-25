@@ -361,15 +361,39 @@ assert_eq "$rc" 0 "鎖目錄在取年齡前被刪，collect 不能失敗"
 assert_eq "$j" "$OLD" "鎖目錄被刪時回過期快取"
 assert_file "$FX/lock-age-read"
 wait_unlock "$CACHE.lock"
-# pid 檔在存在檢查之後、讀內容之前被刪：當還沒寫 pid，30 秒的鎖不接手、不開背景重抓
-pid_gone() { cat() { [ "${1:-}" != "$CACHE.lock/pid" ] || rm -f "$1"; command cat "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-stale_cache; mkdir "$CACHE.lock"; printf '%s\n' "$$" > "$CACHE.lock/pid"; aged 30 "$CACHE.lock"
+# 背景重抓不真的開：perl 的 setsid 呼叫直接回 0，其他 perl 照跑。有沒有接手看 lock/pid：接手一定會寫 pid
+no_spawn() { perl() { if [ "${1:-}" = -MPOSIX ]; then return 0; fi; command perl "$@"; }; }
+# pid 檔在存在檢查之後、讀內容之前被刪：當還沒寫 pid（不是當持有者已死），30 秒的鎖不接手、不開背景重抓
+( : ) & DEADPID=$!; wait "$DEADPID"
+pid_gone() { no_spawn; cat() { [ "${1:-}" != "$CACHE.lock/pid" ] || { touch "$FX/pid-read"; rm -f "$1"; }; command cat "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+inode() { perl -e '@s = stat shift or exit 1; print "$s[1]\n"' "$1"; }
+stale_cache; mkdir "$CACHE.lock"; printf '%s\n' "$DEADPID" > "$CACHE.lock/pid"; aged 30 "$CACHE.lock"; rm -f "$FX/pid-read"
+ino="$(inode "$CACHE.lock")"
 j="$(under_opsx pid_gone)"; rc=$?
 assert_eq "$rc" 0 "pid 檔在讀之前被刪，collect 不能失敗"
 assert_eq "$j" "$OLD" "pid 檔被刪時回過期快取"
-sleep 0.5; assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "當還沒寫 pid：30 秒的鎖不接手"
+assert_file "$FX/pid-read"
+assert_no_file "$CACHE.lock/pid"
 [ -d "$CACHE.lock" ] || fail "不接手就不能動別支的鎖"
+assert_eq "$(inode "$CACHE.lock")" "$ino" "不接手時鎖不能被重建（讀不到 pid 不是持有者已死）"
 rmdir "$CACHE.lock"
+# 取鎖年齡時舊鎖已放掉、另一支 collect 立刻建了新鎖：這支只試 mkdir，不刪那個新鎖、不開背景重抓
+lock_regrab() { no_spawn; file_mtime() { if [ "$1" = "$CACHE.lock" ]; then rmdir "$CACHE.lock"; orig_file_mtime "$@" || { mkdir "$CACHE.lock"; return 1; }; else orig_file_mtime "$@"; fi; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache; mkdir "$CACHE.lock"
+j="$(under_opsx lock_regrab)"; rc=$?
+assert_eq "$rc" 0 "別支剛建鎖時 collect 不能失敗"
+assert_eq "$j" "$OLD" "別支剛建鎖時回過期快取"
+[ -d "$CACHE.lock" ] || fail "不能刪掉別支剛建的鎖"
+assert_no_file "$CACHE.lock/pid"
+rmdir "$CACHE.lock"
+# 開背景重抓後、寫 pid 前，背景重抓已跑完拿掉鎖：寫不進 pid 不讓 collect 失敗
+pid_write_gone() { no_spawn; [() { local r=0; builtin [ "$@" || r=$?; if builtin [ "$r" = 0 ] && builtin [ "${1:-}" = -d ] && builtin [ "${2:-}" = "$CACHE.lock" ]; then touch "$FX/pid-write"; rmdir "$CACHE.lock"; fi; return "$r"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache; rm -f "$FX/pid-write"
+j="$(under_opsx pid_write_gone)"; rc=$?
+assert_eq "$rc" 0 "寫 pid 前鎖被拿掉，collect 不能失敗"
+assert_eq "$j" "$OLD" "寫 pid 前鎖被拿掉時回過期快取"
+assert_file "$FX/pid-write"
+assert_no_file "$CACHE.lock"
 
 # --- drive 仍能用 mr_state（它改成 source mr.sh）---
 grep -q 'bin/lib/mr.sh' "$OPSX_ROOT/bin/lib/drive.sh" || fail "drive.sh 要 source mr.sh，不自己留一份 mr_state"

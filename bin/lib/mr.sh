@@ -59,17 +59,18 @@ mr_refresh_bg() { # <card dir> <cache>
     # 持有者把自己的 pid 寫在 lock/pid：pid 已經不在就立即接手；pid 還活著也只讓它抓 120 秒（pid 可能被別的行程重用，
     # 活著的重抓有 OPSX_MR_TIMEOUT=60 秒的上限，不會超過這個時間）。
     # 讀不到 pid 是持有者剛 mkdir、還沒寫 pid 的空窗（或剛放鎖），等到 lock 超過 120 秒才當死鎖。
-    # lock 目錄已經不在（持有者剛放鎖）就直接試著拿
+    # lock 目錄已經不在（持有者剛放鎖）就只試 mkdir：先 rmdir 可能刪掉別支剛建的鎖
     local holder age
     holder="$(cat "$lock/pid" 2>/dev/null)" || holder=""
     if age="$(mr_age "$lock")"; then
       if [ -z "$holder" ] || kill -0 "$holder" 2>/dev/null; then [ "$age" -ge 120 ] || return 0; fi
+      rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
     fi
-    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; mkdir "$lock" 2>/dev/null || return 0
+    mkdir "$lock" 2>/dev/null || return 0
   fi
   OPSX_MR_TIMEOUT=60 perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash "$OPSX_ROOT/bin/opsx" mr "$1" --refresh "$lock" </dev/null >/dev/null 2>&1 &
-  # 背景行程可能已經跑完並拿掉 lock：目錄還在才寫
-  if [ -d "$lock" ]; then printf '%s\n' "$!" > "$lock/pid" 2>/dev/null; fi
+  # 背景行程可能已經跑完並拿掉 lock：目錄還在才寫，檢查之後才被拿掉也不算錯
+  if [ -d "$lock" ]; then { printf '%s\n' "$!" > "$lock/pid"; } 2>/dev/null || true; fi
 }
 
 # opsx mr <card dir> [--refresh [<lock>]]：印 mr_json；--refresh 跳過快取重抓、寫快取；帶 <lock> 時最後放掉那個鎖（mr_refresh_bg 拿的）
@@ -93,7 +94,7 @@ mr_json() { # <card dir>
   fi
   ttl="${OPSX_MR_CACHE_TTL:-60}"
   cache="$(mr_cache "$url")"
-  # 年齡與內容各讀一次：快取在中間被換掉或刪掉時當沒有快取，往下同步抓
+  # 年齡與內容各讀一次：快取在中間被刪掉時當沒有快取，往下同步抓（被背景重抓換掉時讀到的是新內容）
   if [ "$ttl" -gt 0 ] && [ "${OPSX_MR_REFRESH:-}" != 1 ] && age="$(mr_age "$cache")" && body="$(cat "$cache" 2>/dev/null)"; then
     if [ "$age" -lt "$ttl" ]; then printf '%s\n' "$body"; return; fi
     if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$body" "$age" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
