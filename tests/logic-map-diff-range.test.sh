@@ -445,6 +445,64 @@ assert_eq "$(cat "$FX/err")" "" "HEAD 跟 main 有兩個 merge-base：stderr 是
 assert_eq "$(files_in "$out")" "own.txt" "x 與 main 的檔、依賴 dep.txt 都排除，只剩 own.txt"
 parents_unique "${out%..HEAD}"
 
+# 情況三：main 的額外 merge-base 相對基準一定有自己的改動，不能當成「兩個未合依賴互相衝突」的一邊。
+# dep 與 x 都改 f.txt；本分支從 dep 分出，合 x 解衝突、合 main；x 合 main 後 main 再用 merge commit 合進 x。
+# HEAD 跟 main 有兩個 merge-base（main 的 m.txt 那個、x 那個），誰先列看 commit 時間，兩種都跑
+mb_crisscross() { # mb_crisscross <名稱> <main commit 的時間> <x commit 的時間>
+  ORIGIN="$FX/$1-origin.git"; git init -q --bare "$ORIGIN"
+  R="$(mk_repo "$1" "$ORIGIN")"
+  g branch -M main
+  commit_file base.txt base
+  commit_file f.txt c0
+  g push -q origin main
+  g switch -q -c feat/dep/m
+  commit_file f.txt dep
+  g push -q origin feat/dep/m
+  g switch -q main
+  g switch -q -c feat/x/m
+  GIT_COMMITTER_DATE="$3" commit_file f.txt x
+  g push -q origin feat/x/m
+  g switch -q main
+  GIT_COMMITTER_DATE="$2" commit_file m.txt m
+  g push -q origin main
+  g switch -q feat/dep/m
+  g switch -q -c feat/own/m
+  commit_file own.txt own
+  g merge -q --no-edit feat/x/m >/dev/null 2>&1
+  printf 'resolved\n' > "$R/f.txt"; g add f.txt; g commit -q --no-edit
+  g merge -q --no-edit main
+  g switch -q feat/x/m
+  g merge -q --no-edit main
+  commit_file x2.txt x2
+  g switch -q main
+  g merge -q --no-ff --no-edit feat/x/m
+  g push -q origin main
+  g switch -q feat/own/m
+  mkdir -p "$R/openspec/changes/own" "$R/openspec/changes/dep"
+  cat > "$R/openspec/workplan.yaml" <<WP
+features:
+  - name: f
+    prs:
+      - name: dep
+        branch: feat/dep/m
+        status: pending
+        depends-on: []
+      - name: own
+        branch: feat/own/m
+        status: pending
+        depends-on: [dep]
+WP
+  assert_eq "$(g merge-base --all HEAD origin/main | wc -l | tr -d ' ')" 2 "$1：HEAD 跟 main 有兩個 merge-base"
+  out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+  assert_eq "$rc" 0 "$1：main 有兩個 merge-base 且跟依賴改同一檔：$(cat "$FX/err")"
+  assert_eq "$(cat "$FX/err")" "" "$1：stderr 是空的"
+  assert_eq "$(files_in "$out")" "f.txt
+own.txt" "$1：解過衝突的 f.txt 與自己的 own.txt 在範圍內"
+  parents_unique "${out%..HEAD}"
+}
+mb_crisscross mb3a "2026-01-01T00:00:00" "2026-01-02T00:00:00"
+mb_crisscross mb3b "2026-01-02T00:00:00" "2026-01-01T00:00:00"
+
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] || fail "沒給 slug 要非零退出"

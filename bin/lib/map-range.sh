@@ -58,6 +58,8 @@ opsx_map-range() {
   done
   for ((i = 0; i < ${#tips[@]}; i++)); do
     for ((j = i + 1; j < ${#tips[@]}; j++)); do
+      # main 的額外 merge-base 不是依賴：它對依賴的衝突由下面合進基準的迴圈處理（衝突檔留在範圍）
+      [ "${tip_names[i]}" != "$remote/main" ] && [ "${tip_names[j]}" != "$remote/main" ] || continue
       rc=0
       merged="$(git -c core.quotePath=false merge-tree --write-tree --no-messages --name-only "${tips[i]}" "${tips[j]}")" || rc=$?
       [ "$rc" -le 1 ] || die "map-range: git merge-tree 比對 ${tip_names[i]} 與 ${tip_names[j]} 失敗（退出碼 ${rc}）"
