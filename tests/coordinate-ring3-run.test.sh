@@ -110,6 +110,10 @@ TEST_DATABASE_URL=postgres://x pnpm vitest run --project ring3 a.test.ts|不執�
 pnpm vitest run --project ring3 a.test.ts --reporter=json|不執行
 pnpm vitest run --project ring3 ../other/a.test.ts|不執行
 pnpm vitest run --project ring3 a.test.ts; rm -rf x|不執行
+pnpm vitest run --project ring3 .|不執行
+pnpm vitest run --project ring3 packages/db|不執行
+pnpm vitest run --project ring3 group-kind|不執行
+pnpm vitest run --project ring3 ./a.integration.test.ts|不執行
 ROWS
 
 # ========== 每次跑前先 migrate（正例）：建庫 → migrate → vitest，連線字串都指向卡自己的庫 ==========

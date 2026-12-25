@@ -417,13 +417,18 @@ TAKEOVER = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 DEFERRED = "使用者往後排"
 
+# coordinate 寫的 ring3 標示，鍵跟它寫的一樣是 <repo>/<卡名>[/<子 change>]\t<gate>（子 change 的 card slug 已是 <主卡>/<子>，D30）。
+# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
+def ring3_hold(card, waiting):
+    mark = waiting and waiting["gate_id"] and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
+    return mark if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None else None
+
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
 def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
-    # 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
-    mark = waiting and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
-    if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None: return mark
+    mark = ring3_hold(card, waiting)
+    if mark: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card.get("agent_fix"): return "等 agent 修"
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
@@ -565,7 +570,7 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting,
+            "waiting": waiting, "hold": ring3_hold(card, waiting),
             "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
 
 def main_node(repo, pr, by_key):
