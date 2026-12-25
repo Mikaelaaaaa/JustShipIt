@@ -2,6 +2,7 @@
 # coordinate 自己跑白名單形狀的 run 待辦：argv 比對、在卡的 worktree 背景跑、跑完照實 opsx answer；不在白名單的照舊交協調者 session。
 # 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md、
 # openspec/changes/oneshot-load-limits/specs/coordinate-mechanical-run/spec.md（全機器一個代跑槽、skip 加註）
+# openspec/changes/mechrun-todo-not-pass/specs/coordinate-mechanical-run/spec.md（todo 加註）
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
 # fake opsx 把這兩個子命令交給真的 opsx：gates.md 真的被答、vitest 鎖真的拿
@@ -250,8 +251,8 @@ done <<'ROWS'
 127|pnpm: command not found|exit 127；輸出尾段：pnpm: command not found
 ROWS
 
-# ========== 有 skip 的答案加註不算通過（Scenario Outline，正例＋反例）==========
-# exit@輸出（/ 分行）@加註（含 <skip 數> 或不含）：輸出裡有 |，欄位用 @ 分
+# ========== 有 skip 或 todo 的答案加註不算通過（Scenario Outline，正例＋反例）==========
+# exit@輸出（/ 分行）@加註（答案的結尾，或「不含」）：輸出裡有 |，欄位用 @ 分
 while IFS='@' read -r rc out want; do
   run_gate "pnpm vitest run a.test.ts"
   printf '%s' "$rc" > "$FX/pnpm-rc"
@@ -259,16 +260,20 @@ while IFS='@' read -r rc out want; do
   round || fail "[$out] rc：$(cat "$FX/out")"
   wait_for "$A/gates.md" '^status: answered' || fail "[$out] 要作答：$(cat "$LOG")"
   if [ "$want" = 不含 ]; then
-    case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 不能加註：$(answer_of)" ;; esac
+    case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 或 todo 不能加註：$(answer_of)" ;; esac
   else
-    case "$(answer_of)" in *"；有 ${want#含 } 個案例 skip，代跑沒驗到它們，這次不算通過") ;; *) fail "[$out] 答案最後要加註 ${want#含 } 個 skip、不算通過：$(answer_of)" ;; esac
+    case "$(answer_of)" in *"$want") ;; *) fail "[$out] 答案要以「${want}」結尾：$(answer_of)" ;; esac
     case "$(answer_of)" in *env*) fail "[$out] 加註不寫沒驗證過的原因：$(answer_of)" ;; esac
   fi
 done <<'ROWS'
-0@Test Files  1 skipped (1) / Tests  4 skipped (4)@含 4
+0@Test Files  1 skipped (1) / Tests  4 skipped (4)@；有 4 個案例 skip，代跑沒驗到它們，這次不算通過
 0@Test Files  1 passed (1) / Tests  3 passed (3)@不含
-0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@含 1
-1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@含 2
+0@Test Files  1 skipped (1) / Tests  3 todo (3)@；有 3 個案例 todo，代跑沒驗到它們，這次不算通過
+0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@；有 1 個案例 skip，代跑沒驗到它們，這次不算通過
+1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@；有 2 個案例 skip，代跑沒驗到它們，這次不算通過
+0@Test Files  1 passed (1) / Tests  2 passed | 1 todo (3)@；有 1 個案例 todo，代跑沒驗到它們，這次不算通過
+0@Test Files  1 passed (1) / Tests  1 passed | 2 skipped | 3 todo (6)@；有 2 個案例 skip、3 個案例 todo，代跑沒驗到它們，這次不算通過
+1@Test Files  1 failed (1) / Tests  1 failed | 1 todo (2)@；有 1 個案例 todo，代跑沒驗到它們，這次不算通過
 1@Test Files  1 failed (1) / Tests  1 failed (1)@不含
 0@Found 0 errors@不含
 ROWS
