@@ -174,8 +174,11 @@ done
 # 引號裡的命令替換不切斷外層指令：後面的目標照樣讀到
 out="$(gg 'cp "$(echo a)" app/.env')"; assert_eq "$(decision "$out")" deny "引號裡的命令替換之後的 env 目標要擋: $(reason "$out")"
 reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（cp \"\$(echo a)\" app/.env）: $(reason "$out")"
+# bash -c 字串裡不成對的 )（case 樣式）不讓寫檔目標消失
+out="$(gg "bash -c 'case x in x) cp s app/.env;; esac'")"; assert_eq "$(decision "$out")" deny "case 裡的 env 寫檔要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（bash -c case）: $(reason "$out")"
 # Scenario: cp 讀不全的來源、指令沒提 env 時不因 env 擋下
-for c in 'cp "$SRC" dist' 'mv "$f" out'; do
+for c in 'cp "$SRC" dist' 'mv "$f" out' 'cp "$LOG" out && npx vitest run src/a.test.ts' 'cp "$HOME/.local/state/opsx/dispatch.json" /tmp/d.json'; do
   out="$(gg "$c")"; assert_eq "$out" "" "讀不全的來源沒提 env 不該出聲（${c}）: $(reason "$out")"
 done
 echo "grant-gate-bash-write ok"

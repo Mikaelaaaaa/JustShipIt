@@ -135,12 +135,18 @@ for c in 'git add src/*.ts' 'git add docs/*.md' 'git add test_?.py' 'git add .e[
   out="$(at "$c")"
   assert_eq "$(decision "$out")" allow "萬用字元配不到 env 檔名要放行（${c}）: $(reason "$out")"
 done
-# Scenario: 寫檔目標的萬用字元配得到 env 樣本檔名就擋下
-out="$(gg 'cp /tmp/x .en?')"
-assert_eq "$(decision "$out")" deny "寫到配得到 env 的萬用字元要擋: $(reason "$out")"
+# Scenario: 寫檔目標的萬用字元配得到 env 樣本檔名就擋下。沒加引號的萬用字元目標早被「檔名帶萬用字元」那條擋，
+# 加引號的才走到 env_path_held，所以用加引號的寫法證明 grant-gate 讀的是同一份規則
+for c in 'cp /tmp/x .en?' "cp /tmp/x '.en?'"; do
+  out="$(gg "$c")"
+  assert_eq "$(decision "$out")" deny "寫到配得到 env 的萬用字元要擋（${c}）: $(reason "$out")"
+done
+reason "$out" | grep -qF '萬用字元配得到 env' || fail "加引號的萬用字元理由要說配得到 env 檔名: $(reason "$out")"
 # Scenario: 寫檔目標的萬用字元配不到 env 樣本檔名不因 env 擋下
 out="$(gg 'cp /tmp/x out/*.txt')"
 ! reason "$out" | grep -qiE 'env' || fail "配不到 env 的萬用字元不該因 env 擋下: $(reason "$out")"
+out="$(gg "cp /tmp/x 'out/*.txt'")"
+assert_eq "$out" "" "加引號、配不到 env 的字面檔名不該出聲: $(reason "$out")"
 
 # 兩支 hook 讀同一份規則：規則只寫在 hooks/_env-file.sh
 grep -q '_env-file.sh' "$H/security-guard.sh" || fail "security-guard 要讀 hooks/_env-file.sh"

@@ -424,10 +424,14 @@ state_target_check() { # <寫檔目標>
   is_state_file "$abs" && level3 "改 opsx 的授權狀態（${1}）"
   return 0
 }
-# $cmd 的寫檔目標（cmdsegments.py writes）。用 --subshells 的骨架：預設骨架把引號裡的 $(…) 攤成「 ; … ; 」，切斷外層指令，
-# cp "$(x)" app/.env 就讀不到 app/.env；包成 $(…) 時 writes 自己拆出本體，外層的字都留著
+# $cmd 的寫檔目標（cmdsegments.py writes），兩種骨架讀出來的聯集，任一種失敗就算失敗。預設骨架把引號裡的 $(…) 攤成
+# 「 ; … ; 」，切斷外層指令，cp "$(x)" app/.env 讀不到 app/.env；--subshells 骨架把 bash -c 字串包成 $(…)，字串裡不成對的 )
+# （case 樣式）會讓 writes 切錯段，bash -c 'case x in x) cp s app/.env;; esac' 讀不到 app/.env。
 bash_write_targets() {
-  printf '%s' "$cmd" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes
+  local plain nested
+  plain="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || return 1
+  nested="$(printf '%s' "$cmd" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || return 1
+  printf '%s\n%s\n' "$plain" "$nested"
 }
 # Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算。sed -i 它認不得，另看 sed 那一段的檔案參數（design D8）。只讀不擋
 bash_state_write_checks() {
@@ -560,6 +564,7 @@ bash_write_checks() {
         continue ;;
     esac
     if ! is_env_file "$name" && path_unreadable "$name" && env_path_held "$name" "$cmd"; then
+      glob_matches_env "$name" && deny "opsx 授權閘門：Bash 寫「${t}」，檔名的萬用字元配得到 env 檔名（.env、.env.local、prod.env），分不出是不是要授權的寫入，先擋下。改用字面檔名"
       deny "opsx 授權閘門：Bash 寫「${t}」，檔名含變數或命令替換，讀不到實際檔名，而指令提到 env，分不出是不是要授權的寫入，先擋下。改用不含變數的字面路徑"
     fi
     lname="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"   # macOS 預設的檔案系統不分大小寫，.Env 與 .env 是同一個檔

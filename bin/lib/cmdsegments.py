@@ -578,14 +578,15 @@ def bsd_positional(words: list[str]) -> list[str]:
 def copy_targets(args: list[str]) -> list[str]:
     """cp、mv 寫到的路徑：最後一個參數；它是目錄時（來源不只一個，或結尾是 /）再加上每個來源放進去的路徑。
     來源只有一個、結尾不是 / 時看不出目標是不是既有目錄（同一條指令可能先 mkdir），來源檔名不分大小寫含 .env，
-    或讀不全（引號、變數、命令替換：cp "$ENV_SRC" dist）時，目標本身與 <目標>/<來源檔名> 兩種都算；讀不全的那個交給
-    grant-gate 的引號檔名規則，指令提到 env 才擋。只含 env 的（test_env.py）不算，否則改名測試檔會多出一個像測試目錄的目標。
+    或讀不全（引號、變數、命令替換：cp "$ENV_SRC" dist）時，目標本身與 <目標>/<來源檔名> 兩種都算；讀不全的來源檔名寫成 $S，
+    grant-gate 只拿它去比 env（指令提到 env 才擋），不走引號檔名對測試檔與狀態檔的判斷，那些是給寫出來的目標用的。只含 env 的（test_env.py）不算，否則改名測試檔會多出一個像測試目錄的目標。
     shortcut: 只有檔名提到 env 或讀不全的來源才多算放進目錄的讀法（帶萬用字元的來源看 env），cp a.test.ts tests/a.test.ts、
     cp src/*.txt out/ 不加；萬用字元沒寫出 env 的（cp config/* deploy/ 帶走 prod.env）靠 .gitignore，真的有人這樣寫 env 檔再補。"""
     target, sources = args[-1], args[:-1]
     names = [source.rstrip("/").rsplit("/", 1)[-1] for source in sources]
     single = len(sources) == 1 and not target.endswith("/")
-    names = [name for name in names
+    names = [WRITE_SUBST if single and ".env" not in name.lower() and re.search(r"[\"'$`]", name) else name
+             for name in names
              if ("env" in name.lower() if re.search(r"[*?\[]", name)
                  else not single or ".env" in name.lower() or re.search(r"[\"'$`]", name))]
     return [target] + [target.rstrip("/") + "/" + name for name in names]
@@ -1216,10 +1217,10 @@ PY_MULTILINE_STRING = re.compile(r"\"\"\"|'''|\\\n")
 GIT_IN_STRING = re.compile(r"\bgit\b")
 GIT_WRITE_IN_STRING = re.compile(r"\b(?:push|commit|add)\b")
 STDIN_FILES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
-# 簡單指令的 stdin 從哪來（simple_commands 的第三欄）。後三種的文字 hook 讀不到
+# 簡單指令的 stdin 從哪來（simple_commands 的第二欄）。後三種的文字 hook 讀不到
 STDIN_NONE, STDIN_FILE, STDIN_HEREDOC, STDIN_PIPE, STDIN_HERE_STRING, STDIN_PROCSUB = "", "file", "heredoc", "pipe", "here-string", "procsub"
 STDIN_UNREADABLE = frozenset((STDIN_PIPE, STDIN_HERE_STRING, STDIN_PROCSUB))
-# fd 0 的輸入重導向：<、0<、<<<、<<、<<-；<&、<> 讀什麼看不出，當成檔案
+# fd 0 的輸入重導向：<、0<、<<<、<<、<<-；<&、<> 不算，stdin 來源照前面的
 STDIN_REDIRECT = re.compile(r"(0?)(<<<|<<-?|<(?![&>]))")
 # 會把讀進來的文字當指令跑的命令
 SOURCES = frozenset(("source", "."))
@@ -1340,6 +1341,8 @@ def stdin_source(before: str, tokens: list[str], openers: list[str] | None) -> s
             source = STDIN_HEREDOC
         else:
             target = token[m.end():] or (tokens[k + 1] if k + 1 < len(tokens) else "")
+            if target in STDIN_FILES:
+                continue    # < /dev/stdin 讀的還是原本的 stdin
             sub = LIFTED_NUMBERED.fullmatch(target)
             procsub = sub and (openers is None or openers[int(sub.group(1))] == "<(")
             source = STDIN_PROCSUB if procsub else STDIN_FILE
