@@ -6,8 +6,8 @@ blockers(...) 回傳沒過的條件，空清單才是可以合併：
   card_blockers(...) 的各條，只看卡目錄：
     tasks.md 沒有沒勾的 task：使用者裁了要改、還沒改完的卡不能合
     全套行通過：report.md `## MR` 有全套行時，它的 sha 是 MR head 的開頭，而且是 fail=0、找不到測試指令，
-      或紅檔數等於（main 也紅：…）清單裡不重複的檔數；sha 後面可以接一段（…）備註。沒有這一行不擋；
-      找到但讀不懂的行擋，原因是「全套行讀不懂：<那一行>」。背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
+      或紅檔數等於（main 也紅：…）清單裡不重複的檔數；sha 後面可以接一段（…）備註（形狀見 NOTE）。沒有這一行不擋；
+      找到但讀不懂的行擋，原因是 `全套行讀不懂：「<那一行>」`，超過 80 字只帶前 80 字加「…」。背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
     邏輯表產好了：卡目錄有 logic-map.md，report.md `## 邏輯表` 那一行是本卡的路徑；使用者放行的 `skip：` 也算，這時不看表
     使用者審過這個版本：report.md `## MR` 段 `審過：` 的 sha（7 碼以上）是 MR head 的開頭，
       或 `審後：<sha> · 沒變|照裁示|已問` 的 sha 是 MR head 的開頭（審過之後的改動 babysit 判斷過）
@@ -37,9 +37,9 @@ OPEN_REVIEW = "report.md 有留給人決定的項目"
 FULL_SUITE = "全套沒跑完、沒過或不是 MR 最新 head"
 FULL_SUITE_UNREADABLE = "全套行讀不懂："
 
-# 標記本體或 sha 後面可以接一段全形括號備註，例如 `· 接受（照規格字面）`
-NOTE = r"(?:（[^）]*）)?"
-HANDLED = re.compile(r"· (開卡 [^\s（]+|接受)" + NOTE + r"\s*$")
+# 標記本體或 sha 後面可以接一段全形括號備註，前面可以有空白，括號裡最多再一層括號，例如 `· 接受 （含 main（#386））`
+NOTE = r"\s*（(?:[^（）]|（[^（）]*）)*）"
+HANDLED = re.compile(r"· (開卡 [^\s（]+|接受)(?:" + NOTE + r")?\s*$")
 MAP_HANDLED = re.compile(r"· (開卡 \S+|已修 [0-9a-f]{7,40}|已裁 D\d+)$")
 FINDINGS_HEADING = "### Review Findings"
 SEPARATOR = re.compile(r"^\|[\s:|-]*-[\s:|-]*\|$")
@@ -50,7 +50,8 @@ APPROVED_LINE = re.compile(r"^審過：([0-9a-f]{7,40})(?:\s|$)")
 AFTER_LINE = re.compile(r"^審後：([0-9a-f]{7,40}) · (?:沒變|照裁示|已問)(?:\s|$)")
 SUITE_FOUND = re.compile(r"^(?:[-*]\s*)?全套\s*[:：]")
 # main 也紅的清單只能寫在 fail= 後面；寫到 sha 後面是放錯位置，不當備註，整行算讀不懂
-SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})(?:（(?!main 也紅)[^）]*）)?$")
+SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})(?:(?!\s*（main 也紅)" + NOTE + r")?$")
+QUOTE_MAX = 80
 SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?: skip=\d+)?(?:\s*（main 也紅：([^）]*)）)?$")
 
 
@@ -124,7 +125,11 @@ def suite_blocker(report, head_sha):
     if found is None:
         return None
     verdict = suite_verdict("全套：" + SUITE_FOUND.sub("", found, count=1).strip(), head_sha)
-    return verdict + found if verdict == FULL_SUITE_UNREADABLE else verdict
+    if verdict != FULL_SUITE_UNREADABLE:
+        return verdict
+    # 原因會推進協調者 pane：引文標成「」並截在 QUOTE_MAX 字，判斷照用完整的行
+    shown = found[:QUOTE_MAX] + "…" if len(found) > QUOTE_MAX else found
+    return verdict + "「" + shown + "」"
 
 
 def reason_kind(reason):

@@ -976,7 +976,7 @@ assert_eq "$(mwait carded waiting.type) $(mwait accepted waiting.type)" "可以�
 assert_eq "$(mwait acceptnote waiting.type)" "可以合併" "接受後面帶括號備註算處理過"
 assert_eq "$(mwait suitebad waiting.type) $(mwait suiterun waiting.type)" "report 待你決定 report 待你決定" "讀不懂的全套行跟還在跑一樣只差 report"
 # 證明全套行真的寫進 ## MR 並走到 reason_kind：看板的原因帶出讀不懂的那一行
-case "$(mwait suitebad waiting.question)" in *"全套行讀不懂：全套：跑到一半 · abc1234"*) ;; *) fail "suitebad 的原因要帶出讀不懂的全套行：$(mwait suitebad waiting.question)" ;; esac
+case "$(mwait suitebad waiting.question)" in *"全套行讀不懂：「全套：跑到一半 · abc1234」"*) ;; *) fail "suitebad 的原因要帶出讀不懂的全套行：$(mwait suitebad waiting.question)" ;; esac
 case "$(mwait suiterun waiting.question)" in *"全套沒跑完、沒過或不是 MR 最新 head"*) ;; *) fail "suiterun 的原因要是全套沒跑完：$(mwait suiterun waiting.question)" ;; esac
 # R1：pane blocked 是終端機等待輸入；子殼 open gate 擋；描述含「接受」不算處理過；縮排子項目跟著上一項；9 碼 sha 照認
 assert_eq "$(mwait blocked waiting.type)" "終端機等待輸入" "blocked 不標可以合併"

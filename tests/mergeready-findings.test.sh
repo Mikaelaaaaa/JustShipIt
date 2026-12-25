@@ -156,6 +156,14 @@ CONSIDER_ROWS = [
     ("- a.ts:3 測試沒蓋到空字串 · 接受（a）（b）", [mergeready.OPEN_REVIEW]),
     ("- a.ts:3 測試沒蓋到空字串 · 接受（a）之後（b）", [mergeready.OPEN_REVIEW]),
     ("- a.ts:3 測試沒蓋到空字串 · 開卡 foo（a）（b）", [mergeready.OPEN_REVIEW]),
+    # 標記與（之間可以有空白，括號裡可以再一層括號（design D1、D2）
+    ("- a.ts:3 測試沒蓋到空字串 · 接受 （照規格字面）", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 開卡 me-20261112-1015-3   （併入）", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（含 main（#386））", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受 （見（R1）與（R2））", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受 （a） （b）", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（a（b（c）））", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（含 main（#386）", [mergeready.OPEN_REVIEW]),
 ]
 for item, want in CONSIDER_ROWS:
     for heading in ("### Consider", "### 確認時看到的其他 bug"):
