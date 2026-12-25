@@ -22,6 +22,8 @@ for f in tests/a.test.sh tests/b.test.sh tests/hooks.test.sh tests/s.test.sh her
   tests/test_a.py tests/foo_test.py packages/db/src/kb.test.ts apps/web/lib/format.spec.ts; do
   printf 'x\n' > "$R/$f"
 done
+# pytest 紀錄裡的檔要有測試定義才寫得進去
+printf 'def test_x():\n    pass\n' | tee "$R/tests/test_a.py" > "$R/tests/foo_test.py"
 git -C "$R" add src tests herdr-board packages apps
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
@@ -37,7 +39,7 @@ rec() { # <卡> <PASS|FAIL> <名>…：tests/run.sh 的輸出寫成一筆紀錄
     if [ "$st" = PASS ]; then p=$((p + 1)); else f=$((f + 1)); fi
   done
   # run.sh 只認第一個參數當篩選字，好幾個檔一起跑就是不帶篩選字
-  printf '%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
+  printf '$ bash tests/run.sh\n%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
 }
 set_result() { # <名> <green|red|missing>
   case "$2" in
@@ -197,8 +199,8 @@ has "$out" "沒有別的測試檔" || fail "「無」只給這一行沒有別的
 vitest_out=$' RUN  v2.1.8 /x\n\n ✓ packages/db/src/kb.test.ts (2 tests) 3ms\n ✓ apps/web/lib/format.spec.ts (1 test) 1ms\n\n      Tests  3 passed (3)\n'
 pytest_out=$'tests/test_a.py ..                 [ 66%]\ntests/foo_test.py .                [100%]\n\n======= 3 passed in 0.02s =======\n'
 reset
-printf '%s' "$vitest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts' >/dev/null || fail "vitest add 失敗"
-printf '%s' "$pytest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/foo_test.py' >/dev/null || fail "pytest add 失敗"
+printf '$ pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts\n%s' "$vitest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts' >/dev/null || fail "vitest add 失敗"
+printf '$ pytest tests/test_a.py tests/foo_test.py\n%s' "$pytest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/foo_test.py' >/dev/null || fail "pytest add 失敗"
 rec demo-card PASS hooks
 for file in packages/db/src/kb.test.ts tests/hooks.test.sh tests/test_a.py apps/web/lib/format.spec.ts tests/foo_test.py; do
   printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$file" > "$C/tasks.md"

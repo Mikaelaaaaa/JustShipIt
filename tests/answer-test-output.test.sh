@@ -49,7 +49,7 @@ FP="$("$PY" -I "$OPSX_ROOT/bin/lib/testrecord.py" fingerprint "$R")"
 while IFS='|' read -r fx want suggestion; do
   gates "$suggestion"; opened
   n="$(lines "$J")"
-  opsx answer demo-card --gate ring3-run -- "$(cat "$F/$fx")" >/dev/null || fail "answer 退出非 0：$fx"
+  opsx answer demo-card --gate ring3-run -- "$(printf '$ %s\n' "$suggestion"; cat "$F/$fx")" >/dev/null || fail "answer 退出非 0：$fx"
   assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$fx"
   rec="$(tail -n 1 "$J")"
   assert_eq "$(printf '%s' "$rec" | jq -r .source)" answer "source：$fx"
@@ -83,14 +83,14 @@ EOF
 # 建議指名一個檔也一樣：貼回的總數不能算給建議裡的檔，人跑的不一定是它
 gates 'pytest -q tests/test_a.py'; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
-err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-q.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：pytest -q"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest -q tests/test_a.py\n'; cat "$F/pytest-q.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：pytest -q"
 assert_eq "$(lines "$J")" "$n" "只有總數不寫紀錄"
 printf '%s' "$err" | grep -q '輸出沒有每檔結果' || fail "stderr 要說沒有每檔結果：$err"
 grep -q '輸出沒有每檔結果' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有每檔結果：$(cat "$OPSX_FAKE_LOG")"
 # 貼回的輸出裡有不存在的檔（測試印出的假檔行）：不寫，原因交給 stderr 與 agent
 gates 'pytest -q -s tests/test_a.py'; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
-err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-qs-fake.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：假檔行"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest -q -s tests/test_a.py\n'; cat "$F/pytest-qs-fake.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：假檔行"
 assert_eq "$(lines "$J")" "$n" "不存在的檔不寫紀錄"
 printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄' || fail "stderr 要說沒寫成紀錄：$err"
 printf '%s' "$err" | grep -qF 'tests/test_never.py' || fail "stderr 要寫出不存在的檔：$err"
@@ -98,7 +98,7 @@ grep -qF 'tests/test_never.py' "$OPSX_FAKE_LOG" || fail "agent 要知道哪個�
 # 貼回的輸出每檔加總對不上總數（測試印出的假檔行）：不寫，原因交給 stderr 與 agent
 gates; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
-err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-fake-file.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：對不上"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pnpm vitest run --project ring3 a.test.ts\n'; cat "$F/vitest-fake-file.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：對不上"
 assert_eq "$(lines "$J")" "$n" "對不上不寫紀錄"
 printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄：.*對不上' || fail "stderr 要說對不上：$err"
 grep -q '對不上' "$OPSX_FAKE_LOG" || fail "agent 要知道對不上：$(cat "$OPSX_FAKE_LOG")"
@@ -125,7 +125,7 @@ assert_grep '^status: answered' "$C/gates.md"
 while IFS='|' read -r suggestion dots total want; do
   gates "$suggestion"; opened
   n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
-  err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py %s                 [100%%]\n\n======= %s in 0.01s =======\n' "$dots" "$total")" 2>&1 >/dev/null)" || fail "answer 退出非 0：$suggestion"
+  err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest tests/test_a.py\ntests/test_a.py %s                 [100%%]\n\n======= %s in 0.01s =======\n' "$dots" "$total")" 2>&1 >/dev/null)" || fail "answer 退出非 0：$suggestion"
   assert_eq "$(lines "$J")" "$((n + 1))" "要寫一筆紀錄：$suggestion → $err"
   if [ "$want" = - ]; then
     assert_eq "$(tail -n 1 "$J" | jq '.files | length')" 0 "不寫每檔紀錄：$suggestion"
@@ -149,7 +149,7 @@ err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py ..  
 printf '%s' "$err" | grep -q '好幾條測試指令' || fail "stderr 要說好幾條測試指令：$err"
 # 建議裡的 :: 不在 pytest 指令裡（IPv6 位址）不算挑案例，照寫每檔紀錄
 gates '跑 `TEST_HOST=[::1]:5532 pnpm vitest run a.test.ts`'; opened
-err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：IPv6 建議"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ TEST_HOST=[::1]:5532 pnpm vitest run a.test.ts\n'; cat "$F/vitest-pass.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：IPv6 建議"
 assert_eq "$(tail -n 1 "$J" | jq -r '.files["a.test.ts"] != null')" true "vitest 建議帶 [::1] 照寫 a.test.ts：$err"
 # 貼回的輸出不是建議指令的格式：照總結行認格式，只記總數並說明；有失敗時列到的檔寫紅（D15）
 gates '跑 `pytest tests/test_a.py`'; opened
@@ -162,6 +162,37 @@ printf '%s' "$err" | grep -q '不算任何檔' || fail "stderr 要說不算任�
 gates '跑 `pytest tests/test_a.py`'; opened
 opsx answer demo-card --gate ring3-run -- "$(cat "$F/vitest-fail.txt")" >/dev/null 2>&1 || fail "answer 退出非 0：格式不同且失敗"
 assert_eq "$(opsx test-record verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "格式不同的失敗貼回讓 a.test.ts 判紅"
+
+# ---------- 貼回的答案帶的指令要跟建議一樣，才寫每檔紀錄（D6）----------
+while IFS='|' read -r cmdline want; do
+  gates 'pytest tests/test_a.py'; opened
+  n="$(lines "$J")"
+  err="$(opsx answer demo-card --gate ring3-run -- "$(printf '%s\ntests/test_a.py .\n1 passed in 0.01s\n' "$cmdline")" 2>&1 >/dev/null)" || fail "answer 退出非 0：$cmdline"
+  assert_eq "$(lines "$J")" "$((n + 1))" "要多一筆紀錄：$cmdline → $err"
+  assert_eq "$(tail -n 1 "$J" | jq -r .source)" answer "source：$cmdline"
+  assert_eq "$(tail -n 1 "$J" | counts .totals)" "1 0 0" "totals：$cmdline"
+  assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] != null')" "$want" "有沒有 tests/test_a.py 的每檔紀錄：$cmdline → $err"
+done <<'EOF'
+$ pytest tests/test_a.py|true
+% pytest tests/test_a.py|true
+協調者代跑：pytest tests/test_a.py → exit 0|true
+$ pytest tests/test_a.py::test_one|false
+$ pytest tests/test_b.py|false
+跑過了|false
+$ pytest   tests/test_a.py|true
+$ uv run pytest tests/test_a.py|false
+$ pytest tests/test_a.py -q|false
+EOF
+# 沒帶指令：stderr 說不算任何檔、要連指令一起貼，答案照寫
+gates 'pytest tests/test_a.py'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py .\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：沒帶指令"
+printf '%s' "$err" | grep -q '不算任何檔' || fail "沒帶指令要說不算任何檔：$err"
+printf '%s' "$err" | grep -q '連指令一起貼' || fail "沒帶指令要說連指令一起貼：$err"
+assert_grep '^status: answered' "$C/gates.md"
+# 指令跟建議不一樣：原因寫明不一樣，不是沒帶
+gates 'pytest tests/test_a.py'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest tests/test_b.py\ntests/test_a.py .\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：指令不同"
+printf '%s' "$err" | grep -q '不一樣' || fail "指令不同要說不一樣：$err"
 
 # ---------- 開 gate 之後內容變了，貼回的輸出測的不是現在的內容：不寫，stderr 與送給 agent 的話都說明，答案照寫 ----------
 gates; opened

@@ -22,11 +22,11 @@ rc=0
 err="$(printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --source hook ${failed:+"$failed"} --card "$(card_slug)" --repo "$(hook_cwd)" --cmd "$cmd" 2>&1 >/dev/null)" || rc=$?
 # 退出 3 是不是測試指令或認不得輸出，本來就不寫；其中跑了測試卻帶 shell 運算子的（design D35），或指令認得、輸出認不得的
 # （放背景跑、逾時轉背景，design D38），agent 會以為記到了，當下就說。其他失敗要讓 agent 知道這次沒有紀錄
-# 每檔加總對不上總數、沒有每檔結果、或檔不存在或在範圍外的，原因只在 err 裡，要原樣交給 agent 才知道怎麼重跑。
+# 每檔加總對不上總數、沒有每檔結果、檔不存在或在範圍外、兩行以上總結行、或檔裡沒有測試定義的，原因只在 err 裡，要原樣交給 agent 才知道怎麼重跑。
 if [ "$rc" = 3 ]; then
   case "$err" in
     *shell\ 運算子*|*不認得的*輸出*) ctx "$ev" "opsx 測試紀錄：這次沒記到，要前景單獨跑同一條測試指令（不放背景，不接管線、重導、串接或 cd），commit 閘門才認得。" ;;
-    *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*) ctx "$ev" "opsx 測試紀錄：這次沒記到。${err}" ;;
+    *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*|*行總結行*|*沒有測試定義*) ctx "$ev" "opsx 測試紀錄：這次沒記到。${err}" ;;
   esac
 elif [ "$rc" != 0 ]; then
   ctx "$ev" "opsx 測試紀錄沒寫進去（退出 ${rc}）：${err}。這次測試不算數，修好後重跑同一條測試指令。"
