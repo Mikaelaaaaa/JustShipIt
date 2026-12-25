@@ -49,7 +49,8 @@ OPEN_TASK = re.compile(r"^\s*- \[ \]", re.M)
 APPROVED_LINE = re.compile(r"^審過：([0-9a-f]{7,40})(?:\s|$)")
 AFTER_LINE = re.compile(r"^審後：([0-9a-f]{7,40}) · (?:沒變|照裁示|已問)(?:\s|$)")
 SUITE_FOUND = re.compile(r"^(?:[-*]\s*)?全套\s*[:：]")
-SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})" + NOTE + r"$")
+# main 也紅的清單只能寫在 fail= 後面；寫到 sha 後面是放錯位置，不當備註，整行算讀不懂
+SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})(?:（(?!main 也紅)[^）]*）)?$")
 SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?: skip=\d+)?(?:\s*（main 也紅：([^）]*)）)?$")
 
 

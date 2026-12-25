@@ -67,6 +67,12 @@ REASON_ROWS = [
     # 讀不懂先於 sha：sha 舊又讀不懂時要說讀不懂，不說沒跑完
     ("全套：跑到一半 · 9f8e7d6", UNREAD + "全套：跑到一半 · 9f8e7d6"),
     ("全套：pass=140 fail=0", UNREAD + "全套：pass=140 fail=0"),
+    # design D7：main 也紅清單放到 sha 後面是放錯位置，算讀不懂，不當備註吞掉
+    ("全套：pass=5 fail=1 · abc1234（main 也紅：a.test.sh）", UNREAD + "全套：pass=5 fail=1 · abc1234（main 也紅：a.test.sh）"),
+    ("全套：pass=5 fail=0 · abc1234（main 也紅：a.test.sh）", UNREAD + "全套：pass=5 fail=0 · abc1234（main 也紅：a.test.sh）"),
+    ("全套：pass=5 fail=1 · 9f8e7d6（main 也紅：a.test.sh）", UNREAD + "全套：pass=5 fail=1 · 9f8e7d6（main 也紅：a.test.sh）"),
+    # 備註只是提到 main 也紅、不是以它開頭：照一般備註
+    ("全套：pass=5 fail=0 · abc1234（上一輪 main 也紅已修）", None),
 ]
 for line, want in REASON_ROWS:
     got = suite_reason(mergeready.blockers("x", MR, False, "idle", BASE.format(line=line), "# 邏輯表\n"))
