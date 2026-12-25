@@ -740,6 +740,17 @@ grep -q '解析不了' "$FX/err" || fail "語法錯誤要說解析不了：$(cat
 assert_eq "$(lines "$J")" "$n" "語法錯誤不寫紀錄"
 out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "語法錯誤 hook 不能報錯"
 printf '%s' "$out" | grep -q '解析不了' || fail "hook 要把解析不了告訴 agent：$out"
+# 檔存在但讀不了：原因照實說「讀不了」，hook 照樣轉告（D14）
+printf 'def test_x(): pass\n' > "$R/tests/test_nodef.py"
+chmod 000 "$R/tests/test_nodef.py"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -q -s tests/test_a.py tests/test_nodef.py' < "$FX/nodef.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "讀不了 add 退出 3"
+grep -q '讀不了' "$FX/err" || fail "讀不了要說讀不了：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$n" "讀不了不寫紀錄"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "讀不了 hook 不能報錯"
+chmod 644 "$R/tests/test_nodef.py"
+printf '%s' "$out" | grep -q '讀不了' || fail "hook 要把讀不了告訴 agent：$out"
 # hook 也把原因交給 agent
 printf 'def check_b(): assert False\n' > "$R/tests/test_nodef.py"
 out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "沒有測試定義 hook 不能報錯"

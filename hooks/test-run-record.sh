@@ -26,7 +26,7 @@ err="$(printf '%s\n' "$out" | bash "$OPSX_ROOT/bin/opsx" test-record add --sourc
 if [ "$rc" = 3 ]; then
   case "$err" in
     *shell\ 運算子*|*不認得的*輸出*) ctx "$ev" "opsx 測試紀錄：這次沒記到，要前景單獨跑同一條測試指令（不放背景，不接管線、重導、串接或 cd），commit 閘門才認得。" ;;
-    *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*|*行總結行*|*沒有測試定義*|*解析不了*) ctx "$ev" "opsx 測試紀錄：這次沒記到。${err}" ;;
+    *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*|*行總結行*|*沒有測試定義*|*解析不了*|*讀不了*) ctx "$ev" "opsx 測試紀錄：這次沒記到。${err}" ;;
   esac
 elif [ "$rc" != 0 ]; then
   ctx "$ev" "opsx 測試紀錄沒寫進去（退出 ${rc}）：${err}。這次測試不算數，修好後重跑同一條測試指令。"
