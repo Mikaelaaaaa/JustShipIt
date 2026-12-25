@@ -327,6 +327,50 @@ j="$(PATH="$FX/noperl:$PATH" OPSX_MR_TIMEOUT=1 mr_json "$C")"
 field "$j" error | grep -q 'perl' || fail "找不到 perl 要點名: $(field "$j" error)"
 field "$j" error | grep -q '沒登入' && fail "找不到 perl 不該說沒登入: $(field "$j" error)"
 
+# --- file_mtime：取修改時間不靠 stat 的平台旗標（specs/file-mtime「跨平台取檔案修改時間」）---
+MT="$FX/mtime-file"; : > "$MT"; perl -e 'utime(1767225600, 1767225600, $ARGV[0]) or die' "$MT"
+assert_eq "$(file_mtime "$MT")" 1767225600 "取存在檔案的修改時間"
+out="$(file_mtime "$FX/no-such-file")"; rc=$?
+assert_eq "$out" "" "檔案不在時不印"; [ "$rc" -ne 0 ] || fail "檔案不在時要回非 0"
+# GNU stat 的 -f 是檔案系統狀態：印多行文字再失敗。PATH 上放一支這樣的假 stat，結果不能變
+STATBIN="$FX/gnu-stat"; mkdir -p "$STATBIN"
+printf '#!/bin/sh\necho "  File: \\"%%m\\""\necho "    ID: 0 Namelen: 255 Type: apfs"\necho "Block size: 4096"\nexit 1\n' > "$STATBIN/stat"; chmod +x "$STATBIN/stat"
+assert_eq "$(PATH="$STATBIN:$PATH" file_mtime "$MT")" 1767225600 "PATH 上的 stat 印多行文字時不受影響"
+assert_eq "$(PATH="$STATBIN:$PATH" mr_age "$MT" | wc -l | tr -d ' ')" 1 "mr_age 不受 PATH 上的 stat 影響，只印一行"
+
+# --- 並行刪除不讓 collect 失敗（specs/file-mtime「MR 快取與背景重抓遇到並行刪除不讓 collect 失敗」）---
+# 跟 bin/opsx 一樣開 set -euo pipefail 跑；刪除由包住 file_mtime 或 cat 的函式在讀取那一刻做，不靠時序
+eval "orig_$(declare -f file_mtime)"
+under_opsx() { ( set -euo pipefail; "$@" ); }
+printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"new222","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
+# 快取還在 TTL 內：直接回快取，不叫 forge
+wait_unlock "$CACHE.lock"; printf '%s\n' "$OLD" > "$CACHE"; aged 10 "$CACHE"; : > "$OPSX_FAKE_LOG"
+assert_eq "$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")" "$OLD" "快取還在 TTL 內時直接回快取"
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "TTL 內不叫 forge"
+# 快取在取年齡前被刪：改走同步抓
+cache_gone() { file_mtime() { [ "$1" != "$CACHE" ] || rm -f "$CACHE"; orig_file_mtime "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache
+j="$(under_opsx cache_gone)"; rc=$?
+assert_eq "$rc" 0 "快取在取年齡前被刪，collect 不能失敗"
+assert_eq "$(field "$j" head_sha)" new222 "快取在取年齡前被刪，改走同步抓"
+# 鎖目錄在取年齡前被持有者刪掉：當已放鎖、走接手路徑，回過期快取
+lock_gone() { file_mtime() { [ "$1" != "$CACHE.lock" ] || { touch "$FX/lock-age-read"; rmdir "$CACHE.lock"; }; orig_file_mtime "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+wait_unlock "$CACHE.lock"; stale_cache; mkdir "$CACHE.lock"; rm -f "$FX/lock-age-read"
+j="$(under_opsx lock_gone)"; rc=$?
+assert_eq "$rc" 0 "鎖目錄在取年齡前被刪，collect 不能失敗"
+assert_eq "$j" "$OLD" "鎖目錄被刪時回過期快取"
+assert_file "$FX/lock-age-read"
+wait_unlock "$CACHE.lock"
+# pid 檔在存在檢查之後、讀內容之前被刪：當還沒寫 pid，30 秒的鎖不接手、不開背景重抓
+pid_gone() { cat() { [ "${1:-}" != "$CACHE.lock/pid" ] || rm -f "$1"; command cat "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache; mkdir "$CACHE.lock"; printf '%s\n' "$$" > "$CACHE.lock/pid"; aged 30 "$CACHE.lock"
+j="$(under_opsx pid_gone)"; rc=$?
+assert_eq "$rc" 0 "pid 檔在讀之前被刪，collect 不能失敗"
+assert_eq "$j" "$OLD" "pid 檔被刪時回過期快取"
+sleep 0.5; assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "當還沒寫 pid：30 秒的鎖不接手"
+[ -d "$CACHE.lock" ] || fail "不接手就不能動別支的鎖"
+rmdir "$CACHE.lock"
+
 # --- drive 仍能用 mr_state（它改成 source mr.sh）---
 grep -q 'bin/lib/mr.sh' "$OPSX_ROOT/bin/lib/drive.sh" || fail "drive.sh 要 source mr.sh，不自己留一份 mr_state"
 ! grep -q '^mr_state()' "$OPSX_ROOT/bin/lib/drive.sh" || fail "drive.sh 裡不該再定義 mr_state"

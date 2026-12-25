@@ -35,21 +35,20 @@ mr_cache() { # <url>
   printf '%s/cache/mr-%s.json\n' "$OPSX_STATE_DIR" "$(printf '%s' "$1" | shasum | cut -c1-12)"
 }
 
-mr_age() { # <path> 印距 mtime 幾秒
-  local mtime; mtime="$(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1")"
+mr_age() { # <path> 印距 mtime 幾秒；檔案不在時不印、回 1
+  local mtime; mtime="$(file_mtime "$1")" || return 1
   echo $(( $(date +%s) - mtime ))
 }
 
 # 過期快取照回；舊到 MR_STALE_FACTOR 倍 TTL 表示背景重抓一直沒寫回（讀不到時不寫快取），在 error 說出來，其餘欄位照快取
 MR_STALE_FACTOR=10
-mr_stale_out() { # <快取檔> <ttl>
-  local age; age="$(mr_age "$1")"
-  if [ "$age" -lt $(( $2 * MR_STALE_FACTOR )) ]; then cat "$1"; return; fi
-  OPSX_MR_ERR="MR 狀態是 ${age} 秒前的快取，重抓一直沒成功" "$OPSX_PY" -I -c '
+mr_stale_out() { # <快取內容> <快取年齡> <ttl>
+  if [ "$2" -lt $(( $3 * MR_STALE_FACTOR )) ]; then printf '%s\n' "$1"; return; fi
+  printf '%s\n' "$1" | OPSX_MR_ERR="MR 狀態是 ${2} 秒前的快取，重抓一直沒成功" "$OPSX_PY" -I -c '
 import json, os, sys
 d = json.load(sys.stdin)
 d["error"] = os.environ["OPSX_MR_ERR"]
-print(json.dumps(d))' < "$1"
+print(json.dumps(d))'
 }
 
 # 過期快取的背景重抓（只有 OPSX_MR_STALE_OK=1 的 collect 會走到）。一個 MR 同時只有一支：鎖是 <cache>.lock 目錄。
@@ -59,15 +58,14 @@ mr_refresh_bg() { # <card dir> <cache>
   if ! mkdir "$lock" 2>/dev/null; then
     # 持有者把自己的 pid 寫在 lock/pid：pid 已經不在就立即接手；pid 還活著也只讓它抓 120 秒（pid 可能被別的行程重用，
     # 活著的重抓有 OPSX_MR_TIMEOUT=60 秒的上限，不會超過這個時間）。
-    # 還沒有 pid 檔是持有者剛 mkdir、還沒寫 pid 的空窗，等到 lock 超過 120 秒才當死鎖
-    local holder=""
-    [ ! -f "$lock/pid" ] || holder="$(cat "$lock/pid")"
-    if [ -n "$holder" ]; then
-      if kill -0 "$holder" 2>/dev/null; then [ "$(mr_age "$lock")" -ge 120 ] || return 0; fi
-    else
-      [ "$(mr_age "$lock")" -ge 120 ] || return 0
+    # 讀不到 pid 是持有者剛 mkdir、還沒寫 pid 的空窗（或剛放鎖），等到 lock 超過 120 秒才當死鎖。
+    # lock 目錄已經不在（持有者剛放鎖）就直接試著拿
+    local holder age
+    holder="$(cat "$lock/pid" 2>/dev/null)" || holder=""
+    if age="$(mr_age "$lock")"; then
+      if [ -z "$holder" ] || kill -0 "$holder" 2>/dev/null; then [ "$age" -ge 120 ] || return 0; fi
     fi
-    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null; mkdir "$lock" 2>/dev/null || return 0
+    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; mkdir "$lock" 2>/dev/null || return 0
   fi
   OPSX_MR_TIMEOUT=60 perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash "$OPSX_ROOT/bin/opsx" mr "$1" --refresh "$lock" </dev/null >/dev/null 2>&1 &
   # 背景行程可能已經跑完並拿掉 lock：目錄還在才寫
@@ -88,16 +86,17 @@ opsx_mr() {
 }
 
 mr_json() { # <card dir>
-  local d="$1" url ttl cache raw rc=0 forge iid proj host path out tmp
+  local d="$1" url ttl cache raw rc=0 forge iid proj host path out tmp age body
   url="$(st_mr_url "$d")"
   if [ -z "$url" ]; then
     printf '{"url": null, "state": "none", "head_sha": null, "conditions": null, "blocked_on": null, "pipeline_status": null, "stuck": null, "error": null, "created_at": null, "merged_at": null}\n'; return
   fi
   ttl="${OPSX_MR_CACHE_TTL:-60}"
   cache="$(mr_cache "$url")"
-  if [ "$ttl" -gt 0 ] && [ -f "$cache" ] && [ "${OPSX_MR_REFRESH:-}" != 1 ]; then
-    if [ "$(mr_age "$cache")" -lt "$ttl" ]; then cat "$cache"; return; fi
-    if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$cache" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
+  # 年齡與內容各讀一次：快取在中間被換掉或刪掉時當沒有快取，往下同步抓
+  if [ "$ttl" -gt 0 ] && [ "${OPSX_MR_REFRESH:-}" != 1 ] && age="$(mr_age "$cache")" && body="$(cat "$cache" 2>/dev/null)"; then
+    if [ "$age" -lt "$ttl" ]; then printf '%s\n' "$body"; return; fi
+    if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$body" "$age" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
   fi
   iid="$(printf '%s' "$url" | grep -oE '[0-9]+$')"
   host="$(printf '%s' "$url" | sed -E 's#^https?://([^/]+)/.*#\1#')"
