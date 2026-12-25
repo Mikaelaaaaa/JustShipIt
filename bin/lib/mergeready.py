@@ -6,8 +6,8 @@ blockers(...) 回傳沒過的條件，空清單才是可以合併：
   card_blockers(...) 的各條，只看卡目錄：
     tasks.md 沒有沒勾的 task：使用者裁了要改、還沒改完的卡不能合
     全套行通過：report.md `## MR` 有全套行時，它的 sha 是 MR head 的開頭，而且是 fail=0、找不到測試指令，
-      或紅檔數等於（main 也紅：…）清單裡不重複的檔數；找到但讀不懂的行擋，沒有這一行不擋。
-      背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
+      或紅檔數等於（main 也紅：…）清單裡不重複的檔數；sha 後面可以接一段（…）備註。沒有這一行不擋；
+      找到但讀不懂的行擋，原因是「全套行讀不懂：<那一行>」。背景還在跑全套時 Stop hook 自己不推，所以放在這裡沒問題
     邏輯表產好了：卡目錄有 logic-map.md，report.md `## 邏輯表` 那一行是本卡的路徑；使用者放行的 `skip：` 也算，這時不看表
     使用者審過這個版本：report.md `## MR` 段 `審過：` 的 sha（7 碼以上）是 MR head 的開頭，
       或 `審後：<sha> · 沒變|照裁示|已問` 的 sha 是 MR head 的開頭（審過之後的改動 babysit 判斷過）
@@ -15,7 +15,8 @@ blockers(...) 回傳沒過的條件，空清單才是可以合併：
       不是時報 MAP_FORMAT 要重產
     邏輯表的 Review Findings 都處理了：表的每一列決定欄行尾都是「· 開卡 <slug>」「· 已修 <sha>」或「· 已裁 D<n>」（「· gate <id>」也擋），
       整段只寫「沒有待改的項目」時不擋
-    review 留給人決定的項處理完：`### 待修（範圍內）` 沒有項目，`### Consider` 與 `### 確認時看到的其他 bug` 每一項行尾都是「· 開卡 <slug>」或「· 接受」
+    review 留給人決定的項處理完：`### 待修（範圍內）` 沒有項目，`### Consider` 與 `### 確認時看到的其他 bug` 每一項行尾都是「· 開卡 <slug>」或「· 接受」，
+      標記後面可以接一段（…）備註
     依賴都合了：呼叫端傳進來的還沒合進 main 的依賴（chain.unmerged_deps），每個一條「依賴 <名> 還沒合」，
       被捨棄的寫「依賴 <名> 已捨棄，改 workplan 或捨棄本卡」
 """
@@ -34,8 +35,11 @@ UNHANDLED_FIX = "邏輯表有要改的列沒處理"
 MAP_FORMAT = "邏輯表格式不對，要重產"
 OPEN_REVIEW = "report.md 有留給人決定的項目"
 FULL_SUITE = "全套沒跑完、沒過或不是 MR 最新 head"
+FULL_SUITE_UNREADABLE = "全套行讀不懂："
 
-HANDLED = re.compile(r"· (開卡 \S+|接受)\s*$")
+# 標記本體或 sha 後面可以接一段全形括號備註，例如 `· 接受（照規格字面）`
+NOTE = r"(?:（[^）]*）)?"
+HANDLED = re.compile(r"· (開卡 [^\s（]+|接受)" + NOTE + r"\s*$")
 MAP_HANDLED = re.compile(r"· (開卡 \S+|已修 [0-9a-f]{7,40}|已裁 D\d+)$")
 FINDINGS_HEADING = "### Review Findings"
 SEPARATOR = re.compile(r"^\|[\s:|-]*-[\s:|-]*\|$")
@@ -45,7 +49,8 @@ OPEN_TASK = re.compile(r"^\s*- \[ \]", re.M)
 APPROVED_LINE = re.compile(r"^審過：([0-9a-f]{7,40})(?:\s|$)")
 AFTER_LINE = re.compile(r"^審後：([0-9a-f]{7,40}) · (?:沒變|照裁示|已問)(?:\s|$)")
 SUITE_FOUND = re.compile(r"^(?:[-*]\s*)?全套\s*[:：]")
-SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})$")
+# main 也紅的清單只能寫在 fail= 後面；寫到 sha 後面是放錯位置，不當備註，整行算讀不懂
+SUITE_LINE = re.compile(r"^全套：(.*?)\s*·\s*([0-9a-f]{7,40})(?:（(?!main 也紅)[^）]*）)?$")
 SUITE_COUNTS = re.compile(r"^pass=\d+ fail=(\d+)(?: skip=\d+)?(?:\s*（main 也紅：([^）]*)）)?$")
 
 
@@ -95,27 +100,36 @@ def approval_blocker(report, head_sha):
     return CHANGED_AFTER
 
 
-def suite_passed(line, head_sha):
+def suite_verdict(line, head_sha):
+    """全套行過了回 None；讀得懂但沒過（running、有紅、sha 不是 head）回 FULL_SUITE；讀不懂回 FULL_SUITE_UNREADABLE。"""
     m = SUITE_LINE.match(line)
-    if not (m and head_sha and head_sha.startswith(m[2])):
-        return False
-    if m[1].startswith("找不到測試指令"):
-        return True
+    if not m:
+        return FULL_SUITE_UNREADABLE
     c = SUITE_COUNTS.match(m[1])
+    if not (m[1] == "running" or m[1].startswith("找不到測試指令") or c):
+        return FULL_SUITE_UNREADABLE
+    if not (head_sha and head_sha.startswith(m[2])) or m[1] == "running":
+        return FULL_SUITE
     if not c:
-        return False
+        return None
     # shortcut: 只比紅檔數與清單檔數，不比對是哪些檔；babysit 照 6b 寫，人手改錯檔名時才會放錯，要防再改成比檔名
     main_red = {f.strip() for f in re.split(r"[,，、;；]", c[2] or "") if f.strip()}
-    return int(c[1]) == len(main_red)
+    return None if int(c[1]) == len(main_red) else FULL_SUITE
 
 
-def suite_blocks(report, head_sha):
-    """`## MR` 段裡第一行全套行（容許清單符號與半形冒號）；沒有就不擋，找到但讀不懂就擋。"""
+def suite_blocker(report, head_sha):
+    """`## MR` 段裡第一行全套行（容許清單符號與半形冒號）擋合併的原因；沒有這一行或過了是 None，
+    讀不懂時原因帶出那一行，跟「沒跑完」分開，看的人才知道要改格式而不是等。"""
     found = next((l.strip() for l in section_lines(report, "## MR") if SUITE_FOUND.match(l.strip())), None)
     if found is None:
-        return False
-    line = "全套：" + SUITE_FOUND.sub("", found, count=1).strip()
-    return not suite_passed(line, head_sha)
+        return None
+    verdict = suite_verdict("全套：" + SUITE_FOUND.sub("", found, count=1).strip(), head_sha)
+    return verdict + found if verdict == FULL_SUITE_UNREADABLE else verdict
+
+
+def reason_kind(reason):
+    """原因的種類，給拿原因做集合比對的呼叫端用：讀不懂的全套行帶著那一行，收成開頭的常數。"""
+    return FULL_SUITE_UNREADABLE if reason.startswith(FULL_SUITE_UNREADABLE) else reason
 
 
 def open_review_items(report):
@@ -168,8 +182,9 @@ def card_blockers(slug, report, map_text, head_sha, tasks_text="", unmerged_deps
     out = [unmerged_dep(name, declined) for name, declined in unmerged_deps]
     if OPEN_TASK.search(tasks_text):
         out.append(OPEN_TASKS)
-    if suite_blocks(report, head_sha):
-        out.append(FULL_SUITE)
+    suite = suite_blocker(report, head_sha)
+    if suite:
+        out.append(suite)
     map_line = logic_map_line(report) or ""
     if map_line.startswith(MAP_WAIVED):
         map_text = None

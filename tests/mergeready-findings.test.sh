@@ -140,6 +140,29 @@ for tail, want in (("", [mergeready.OPEN_REVIEW]), (" · 接受", []), (" · 開
     if got != want:
         bad.append(f"其他 bug 行尾 {tail!r}：blockers={got}，應該是 {want}")
 
+# specs/board-collect「標記帶括號備註算處理過」「標記後面接括號以外的字不算處理過」
+CONSIDER_ROWS = [
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（在本卡修，見 R5.1）", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（照規格字面）", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 開卡 me-20261112-1015-3（併入，id agent-20261112-1143）", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（照規格字面）   ", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（使用者 12-23 回 gate r3） · 接受", []),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受 在本卡修", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（在本卡修）之後再看", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受(在本卡修)", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 使用者不 · 接受度低（見 D2）", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 開卡 foo（併入）之後再看", [mergeready.OPEN_REVIEW]),
+    # 只容許一段：兩段備註、括號後面還有括號都不算
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（a）（b）", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（a）之後（b）", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 開卡 foo（a）（b）", [mergeready.OPEN_REVIEW]),
+]
+for item, want in CONSIDER_ROWS:
+    for heading in ("### Consider", "### 確認時看到的其他 bug"):
+        got = mergeready.card_blockers("x", REPORT + f"\n{heading}\n{item}\n", CLEAN, HEAD)
+        if got != want:
+            bad.append(f"{heading} {item!r}：blockers={got}，應該是 {want}")
+
 print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY
