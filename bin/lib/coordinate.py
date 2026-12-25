@@ -1791,8 +1791,11 @@ class Round:
         else:
             return
         moved = "最後動靜 %d 分鐘前" % minutes if minutes is not None else "讀不出最後動靜"
+        # pr 5c 看到 `## 邏輯表` 已指到本卡就不重產，revive 也不重派這種卡（D3、D9），所以推播直接寫出修法
+        todo = ("刪 report.md 的 ## 邏輯表 那一行，再跑 /opsx-workflow:pr %s" % c["slug"]
+                if hold.startswith("等協調者：邏輯表") else "看板上看它卡在哪")
         self.send_notification(prefix + hold, "[%s] 等待中：%s" % (card_key(c), hold),
-                               "%s，%s；pane %s，看板上看它卡在哪" % (why, moved, pane))
+                               "%s，%s；pane %s，%s" % (why, moved, pane, todo))
 
     def quiet_minutes(self, c):
         """最後動靜離現在幾分鐘（取整）：collect 的 last_moved_at，沒有就用 dispatch 的 started_at；都沒有記 ?? 回 None。"""
