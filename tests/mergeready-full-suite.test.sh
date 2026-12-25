@@ -32,12 +32,44 @@ ROWS = [
     ("全套：跑到一半 · abc1234", True),
     ("全套：pass=140 fail=0", True),
 ]
+FULL = mergeready.FULL_SUITE
+UNREAD = mergeready.FULL_SUITE_UNREADABLE
+
+
+def suite_reason(blockers):
+    """原因清單裡跟全套有關的那一條；沒有時是 None。"""
+    return next((b for b in blockers if b == FULL or b.startswith(UNREAD)), None)
+
+
 bad = []
 for line, want in ROWS:
     report = BASE.format(line=line or "")
-    got = mergeready.FULL_SUITE in mergeready.blockers("x", MR, False, "idle", report, "# 邏輯表\n")
+    got = suite_reason(mergeready.blockers("x", MR, False, "idle", report, "# 邏輯表\n")) is not None
     if got != want:
         bad.append(f"{line!r}: 擋={got}，應該 {want}")
+# specs/babysit-full-suite「全套行 sha 後面帶括號備註照常判斷」與「讀不懂的全套行報出那一行」：連原因一起比
+REASON_ROWS = [
+    ("全套：pass=226 fail=0 · abc1234（skip=1，run-candidate）", None),
+    ("全套：pass=226 fail=0 skip=1 · abc1234（含 main #386）", None),
+    ("全套：running · abc1234（dc4ad62 跑到 drive-dialog 為止全綠）", FULL),
+    ("全套：pass=225 fail=1 · abc1234（coordinate 紅）", FULL),
+    ("全套：pass=226 fail=0 · 9f8e7d6（skip=1）", FULL),
+    ("全套：pass=226 fail=0 · abc1234（skip=1）之後重跑", UNREAD + "全套：pass=226 fail=0 · abc1234（skip=1）之後重跑"),
+    ("全套：pass=226 fail=0 · abc1234 skip=1", UNREAD + "全套：pass=226 fail=0 · abc1234 skip=1"),
+    ("全套：跑到一半 · abc1234", UNREAD + "全套：跑到一半 · abc1234"),
+    ("- 全套：跑到一半 · abc1234", UNREAD + "- 全套：跑到一半 · abc1234"),
+    ("全套：pass=140 fail=0 · 9f8e7d6", FULL),
+    ("全套：running · abc1234", FULL),
+    ("全套：找不到測試指令，沒跑 · 9f8e7d6", FULL),
+]
+for line, want in REASON_ROWS:
+    got = suite_reason(mergeready.blockers("x", MR, False, "idle", BASE.format(line=line), "# 邏輯表\n"))
+    if got != want:
+        bad.append(f"{line!r}: 原因={got!r}，應該 {want!r}")
+# Stop hook 印 card_blockers 的第一條：讀不懂的行要原樣帶出
+first = mergeready.card_blockers("x", BASE.format(line="全套：跑到一半 · abc1234"), "# 邏輯表\n", "abc1234def")
+if UNREAD + "全套：跑到一半 · abc1234" not in first:
+    bad.append(f"card_blockers 要帶出讀不懂的那一行：{first}")
 # 全套行只看 ## MR 段：別段出現同樣的字不算
 other = "# report\n\n## 測試\n全套：running · abc1234\n\n## 邏輯表\nopenspec/changes/x/logic-map.md · abc1234\n"
 if mergeready.FULL_SUITE in mergeready.blockers("x", MR, False, "idle", other, "# 邏輯表\n"):

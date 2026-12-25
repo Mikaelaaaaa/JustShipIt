@@ -54,6 +54,9 @@ for s in 'With CI, the whole suite is CI'"'"'s job; do not ask for it.' \
   case "$D4" in *"$s"*) ;; *) fail "職責 4 缺：$s" ;; esac
 done
 case "$D4" in *"The whole suite is CI's job; do not ask for it."*) fail "職責 4 不能再把全套一律交給 CI" ;; esac
+# 板上「全套行讀不懂：<那一行>」是格式錯，不是全套還在跑（specs/babysit-full-suite「讀不懂的全套行報出那一行」）
+s='A board reason `全套行讀不懂：<line>` is a malformed line, not a suite still running: have the card rewrite that line in the shape of babysit step 6b instead of waiting'
+case "$D4" in *"$s"*) ;; *) fail "職責 4 缺：$s" ;; esac
 
 # 去重是協調者的職責（specs/card-auto-merge「協調者 skill 寫明去重」）：Duties 裡有一條含 opsx merge-card 與同一件事，只是改到同一個檔案不併
 DUTIES="$(sed -n '/^## Duties/,/^## Report format/p' "$F")"

@@ -921,6 +921,13 @@ mr21 consider "openspec/changes/consider/logic-map.md · abc1234" $'### 待修�
 mr21 pending "openspec/changes/pending/logic-map.md · abc1234" $'### 待修（範圍內）\n- a.ts:9 漏判 null · task R1.1\n### Consider\n' >/dev/null
 mr21 carded "openspec/changes/carded/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 開卡 me-20261117-1500\n### Noted\n- b.ts:1 命名\n' >/dev/null
 mr21 accepted "openspec/changes/accepted/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n以下留給人看。\n- a.ts:3 測試沒蓋到空字串 · 接受\n' >/dev/null
+# 標記後面帶一段全形括號備註也算處理過（specs/board-collect「標記帶括號備註算處理過」）
+mr21 acceptnote "openspec/changes/acceptnote/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 接受（照規格字面）\n' >/dev/null
+# 讀不懂的全套行仍算只差 report：旁邊有沒處理的 Consider 時照樣是 report 待你決定（specs/babysit-full-suite「讀不懂的全套行仍歸只差 report 那一類」）
+D=$(mr21 suitebad "openspec/changes/suitebad/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串\n')
+perl -0pi -e 's/(merge_requests\/21\n)/$1全套：跑到一半 · abc1234\n/' "$D/report.md"
+D=$(mr21 suiterun "openspec/changes/suiterun/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串\n')
+perl -0pi -e 's/(merge_requests\/21\n)/$1全套：running · abc1234\n/' "$D/report.md"
 # review 退回 R1：blocked、子殼 gate、描述含「接受」、縮排子項目、9 碼 sha、report.md 編碼壞掉
 mr21 blocked "openspec/changes/blocked/logic-map.md · abc1234" >/dev/null
 D=$(mr21 subgate "openspec/changes/subgate/logic-map.md · abc1234"); mkdir -p "$D/subs/a"
@@ -933,7 +940,7 @@ mr21 longsha "openspec/changes/longsha/logic-map.md · abc1234de" >/dev/null
 D=$(mr21 badreport "openspec/changes/badreport/logic-map.md · abc1234"); printf '\xe4\xb8\n' >> "$D/report.md"
 D=$(mr21 gate "openspec/changes/gate/logic-map.md · abc1234")
 printf '## logic-map-undecided-r4\ntype: decision\nstatus: open\n問題: 邏輯表有兩項沒經過決定\n選項: 照現在 (Recommended) | 改\n' > "$D/gates.md"
-printf '{"m/ok":{"pane":"m1","mode":"autopilot"},"m/working":{"pane":"m2","mode":"autopilot"},"m/stale":{"pane":"m1","mode":"autopilot"},"m/failed":{"pane":"m1","mode":"autopilot"},"m/nosec":{"pane":"m1","mode":"autopilot"},"m/short":{"pane":"m1","mode":"autopilot"},"m/unknown":{"pane":"m9","mode":"autopilot"},"m/done":{"pane":"m3","mode":"autopilot"},"m/gate":{"pane":"m1","mode":"autopilot"},"m/nomap":{"pane":"m1","mode":"autopilot"},"m/consider":{"pane":"m1","mode":"autopilot"},"m/pending":{"pane":"m1","mode":"autopilot"},"m/carded":{"pane":"m1","mode":"autopilot"},"m/accepted":{"pane":"m1","mode":"autopilot"},"m/blocked":{"pane":"m4","mode":"autopilot"},"m/subgate":{"pane":"m1","mode":"autopilot"},"m/subdeps":{"pane":"m1","mode":"autopilot"},"m/notaccept":{"pane":"m1","mode":"autopilot"},"m/indented":{"pane":"m1","mode":"autopilot"},"m/longsha":{"pane":"m1","mode":"autopilot"},"m/badreport":{"pane":"m1","mode":"autopilot"},"m/wait":{"pane":"m1","mode":"autopilot"},"m/waitbusy":{"pane":"m2","mode":"autopilot"}}' > "$SM/dispatch.json"
+printf '{"m/ok":{"pane":"m1","mode":"autopilot"},"m/working":{"pane":"m2","mode":"autopilot"},"m/stale":{"pane":"m1","mode":"autopilot"},"m/failed":{"pane":"m1","mode":"autopilot"},"m/nosec":{"pane":"m1","mode":"autopilot"},"m/short":{"pane":"m1","mode":"autopilot"},"m/unknown":{"pane":"m9","mode":"autopilot"},"m/done":{"pane":"m3","mode":"autopilot"},"m/gate":{"pane":"m1","mode":"autopilot"},"m/nomap":{"pane":"m1","mode":"autopilot"},"m/consider":{"pane":"m1","mode":"autopilot"},"m/pending":{"pane":"m1","mode":"autopilot"},"m/carded":{"pane":"m1","mode":"autopilot"},"m/accepted":{"pane":"m1","mode":"autopilot"},"m/acceptnote":{"pane":"m1","mode":"autopilot"},"m/suitebad":{"pane":"m1","mode":"autopilot"},"m/suiterun":{"pane":"m1","mode":"autopilot"},"m/blocked":{"pane":"m4","mode":"autopilot"},"m/subgate":{"pane":"m1","mode":"autopilot"},"m/subdeps":{"pane":"m1","mode":"autopilot"},"m/notaccept":{"pane":"m1","mode":"autopilot"},"m/indented":{"pane":"m1","mode":"autopilot"},"m/longsha":{"pane":"m1","mode":"autopilot"},"m/badreport":{"pane":"m1","mode":"autopilot"},"m/wait":{"pane":"m1","mode":"autopilot"},"m/waitbusy":{"pane":"m2","mode":"autopilot"}}' > "$SM/dispatch.json"
 printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"m1","agent_status":"idle"},{"agent":"claude","pane_id":"m2","agent_status":"working"},{"agent":"claude","pane_id":"m3","agent_status":"done"},{"agent":"claude","pane_id":"m4","agent_status":"blocked"}],"type":"agent_list"}}' > "$FX/agents-m.json"
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-m.json" opsx collect --root "$RM" --state "$SM")"; assert_eq "$?" 0 "可以合併 collect: $J"
 mwait() { q "$(card "$J" m "$1")" "$2"; }
@@ -966,6 +973,8 @@ assert_eq "$(mwait gate waiting.type) $(mwait gate waiting.gate_id)" "等待決�
 assert_eq "$(mwait nomap waiting)" "null"
 assert_eq "$(mwait consider waiting.type) $(mwait pending waiting.type)" "report 待你決定 report 待你決定"
 assert_eq "$(mwait carded waiting.type) $(mwait accepted waiting.type)" "可以合併 可以合併"
+assert_eq "$(mwait acceptnote waiting.type)" "可以合併" "接受後面帶括號備註算處理過"
+assert_eq "$(mwait suitebad waiting.type) $(mwait suiterun waiting.type)" "report 待你決定 report 待你決定" "讀不懂的全套行跟還在跑一樣只差 report"
 # R1：pane blocked 是終端機等待輸入；子殼 open gate 擋；描述含「接受」不算處理過；縮排子項目跟著上一項；9 碼 sha 照認
 assert_eq "$(mwait blocked waiting.type)" "終端機等待輸入" "blocked 不標可以合併"
 # 對到 pane、herdr 回 unknown：照舊算對到卡，不進 unmatched_agents（D13）

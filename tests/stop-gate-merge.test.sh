@@ -73,6 +73,14 @@ assert_eq "$(said)" "babysit 做完，全套沒跑完、沒過或不是 MR 最�
 printf "$SUITE_REPORT" '全套：pass=140 fail=0 · abc1234' > "$C/report.md"
 rm -rf "$STOP_STATE"; sg >/dev/null
 assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "全套行對到 head 且通過不推"
+# 讀不懂的全套行：推的停住帶出那一行，不說成沒跑完（specs/babysit-full-suite「讀不懂的全套行報出那一行」）
+printf "$SUITE_REPORT" '全套：跑到一半 · abc1234' > "$C/report.md"
+rm -rf "$STOP_STATE"; sg >/dev/null
+assert_eq "$(said)" "babysit 做完，全套行讀不懂：全套：跑到一半 · abc1234" "讀不懂的全套行要帶出那一行"
+# sha 後面帶一段（…）備註：照不帶備註判斷，通過就不推
+printf "$SUITE_REPORT" '全套：pass=140 fail=0 · abc1234（skip=1，run-candidate）' > "$C/report.md"
+rm -rf "$STOP_STATE"; sg >/dev/null
+assert_eq "$(said)" "babysit 一輪做完，等 MR 合併" "sha 後面帶括號備註且通過不推"
 
 # mr_json 失敗的訊息：兩者皆空寫退出碼與沒有輸出；有錯誤文字照印（hook 的 babysit 站用這一句）
 source "$OPSX_ROOT/bin/lib/mr.sh"
