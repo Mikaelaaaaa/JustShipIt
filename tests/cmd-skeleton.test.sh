@@ -320,7 +320,8 @@ for row in '(( #1 )); git status|0; git status' 'echo ${x:-a #b}; git status|ech
   'echo ${x:-(#b}; git status|echo ${x:-(#b}; git status' 'echo ${x/>#a/Z}; git status|echo ${x/ > #a/Z}; git status' \
   'echo ${x:-a #b|echo ${x:-a #b' \
   'echo $(( #1 )); git status|echo 0; git status' 'echo ${x:-"a}" #b}; git status|echo ${x:-a} #b}; git status' \
-  'echo ${x:-${y} #b}; git status|echo ${x:-${y} #b}; git status' '(( (1) + #1 )); git status|0; git status'; do
+  'echo ${x:-${y} #b}; git status|echo ${x:-${y} #b}; git status' '(( (1) + #1 )); git status|0; git status' \
+  'echo ${x:-"a}"#b}; git status|echo ${x:-a}#b}; git status' 'echo ${x:-${y}#b}; git status|echo ${x:-${y}#b}; git status'; do
   assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 算術與參數展開裡的 #：${row%|*}"
 done
 # bash 當成註解的文字不能被當成程式碼：裡面的引號或 <<B 會吞掉後面真的指令。每列照 bash 實跑，git status 都會執行
@@ -357,7 +358,8 @@ has_commit $'echo $(: # it\'s now\n); git c\\ommit -m wip' || fail "原文輸出
 for row in 'echo $((1))#x; git status|echo 0#x; git status' 'echo $(echo 1)#; git status|echo $(echo 1)#; git status' \
   'echo <(true)#x; git status|echo <(true)#x; git status' 'echo >(cat)#x; git status|echo >(cat)#x; git status' \
   'echo $(echo a)$((2))#z; git status|echo $(echo a)0#z; git status' \
-  'echo $(echo $(echo a))#x; git status|echo $(echo $(echo a))#x; git status' 'echo `echo 1`#x; git status|echo `echo 1`#x; git status'; do
+  'echo $(echo $(echo a))#x; git status|echo $(echo $(echo a))#x; git status' 'echo $(echo $((1))#x); git status|echo $(echo 0#x); git status' \
+  'echo `echo 1`#x; git status|echo `echo 1`#x; git status'; do
   assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 展開收尾後的 #：${row%|*}"
 done
 # 開頭反引號之後是字開頭，裡面的 # 開註解：沒有收尾反引號時到換行為止；收尾反引號被跳脫時不算收尾，之後的 # 留在字裡

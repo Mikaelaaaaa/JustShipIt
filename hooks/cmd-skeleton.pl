@@ -155,12 +155,10 @@ sub code_mask {
     # the end of the input. Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as
     # at the top. After the close of 'A', 'c' and 't' the word goes on, so a # there is text; after 'a' and a plain
     # subshell it starts a new word, and so does the text right after an opening backtick.
-    # A comment in `…` that bash ends at the closing backtick is not cut there: any # that has a backtick later on its
-    # line sets $raw below, so the guards read the whole line.
     # These frames follow bash only roughly, so a word-start # inside any of them whose rest of line holds a quote, a
     # backtick or << sets $raw: read as code where bash reads a comment, that character would hide the lines after it,
-    # and the caller hands the guards the whole command followed by its skeleton (design D16, D17). A comment inside `…` that bash ends
-    # at the closing backtick is one of these.
+    # and the caller hands the guards the whole command followed by its skeleton (design D16, D17). A comment inside `…`
+    # that bash ends at the closing backtick is one of these, so it is not cut there: the closing backtick is on its line.
     # shortcut: a case pattern's ) closes $(…) early, which $raw turns into over-blocking; count case and esac if a real command needs that comment
     # shortcut: paren_match reads # as text, so a quote in a comment inside $(…) inside $((…)) can make it two subshells, which $raw turns into over-blocking; skip comments inside $( in paren_match if a real command needs that
     my (@open, %match);
