@@ -548,6 +548,7 @@ bash_write_checks() {
       done <<< "$targets" ;;
   esac
   targets="$(bash_write_targets)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
+  local checked=$'\n'
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     case "$t" in /dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) continue ;; esac
@@ -575,11 +576,13 @@ bash_write_checks() {
     case "$dir" in
       *[\$\`\*\?\[\{~\\\"\']*|..|../*|*/..|*/../*) deny "opsx 授權閘門：Bash 寫「${t}」，目錄讀不到（含變數、命令替換、萬用字元、~ 或 ..），分不出它是不是 env 或沒有測試的目錄，先擋下。改用不含這些的字面路徑" ;;
     esac
-    # 同一個目標兩種骨架都會印，「這次」授權查一次就用掉，已放行的 action 不再查
+    # 兩種骨架會印同一個目標，「這次」授權查一次就用掉，所以同一個目標只查一次；不同的目標各查一次（design D10）
+    case "$checked" in *$'\n'"$t"$'\n'*) continue ;; esac
+    checked+="$t"$'\n'
     if [ "$env_file" = 1 ]; then
-      action_granted env || level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t")
+      level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t")
     elif testpath_needs_grant "$abs"; then
-      action_granted test-path || level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t")
+      level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t")
     fi
   done <<< "$targets"
 }

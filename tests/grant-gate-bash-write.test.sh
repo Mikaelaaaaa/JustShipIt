@@ -37,6 +37,9 @@ card_grants '[]'
 # 「這次」授權：同一個目標不因讀了兩種骨架被查兩次而用掉授權再擋下
 printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
 out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "once env 授權寫一次 env 檔要放行: $(reason "$out")"
+# 一次性授權只涵蓋一次寫入：同一條指令寫兩個不同的 env 檔，第二個照 main 擋下
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
+out="$(gg 'echo K=v >> app/.env && cp /tmp/x app/prod.env')"; assert_eq "$(decision "$out")" deny "once env 授權不涵蓋第二個 env 檔: $(reason "$out")"
 printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["test-path"]}}' > "$PD/authz.json"
 out="$(gg 'cp /tmp/a.test.ts src/newdir/a.test.ts')"; assert_eq "$(decision "$out")" allow "once test-path 授權寫一次測試檔要放行: $(reason "$out")"
 card_grants '[]'
