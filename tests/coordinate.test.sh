@@ -3274,6 +3274,34 @@ assert_eq "$(cantfix)" 0 "同一個 head 交不回只通知一次：$(cat "$OPSX
 fixw '"idle"' '{}' 0 1 "有 drive 交不回：通知一次" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":4242}'
 rm -f "$MG" "$ATT"
 
+# --- 每個 agent hold 交回它的 skill（suite-only-blocker-hidden D2、D4、D8）：產邏輯表送 pr，跑全套與判審後改動送 babysit；
+# 交不回照 D25 通知一次，pane 在做就不送 ---
+# 驗收：suite-only-blocker-hidden specs/opsx-coordinate/spec.md「每個 agent hold 送對應的指令」每一列、「交不回的卡通知人一次（反例）」「pane 在工作時不送（反例）」
+holdround() { # <hold> <agent_status JSON> <dispatch JSON>
+  cards '[{"slug":"m","section":"等待中","hold":"'"$1"'","stage":"babysit","dispatch":'"$3"',"agent_status":'"$2"',"mr":'"$(mrj ready absent)"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+}
+cantback() { count "\\[demo/m\\] $1但交不回 pane"; }
+holdw() { # <hold> <送 pr 次數> <送 babysit 次數>
+  rm -f "$MEMO" "$MG" "$ATT"
+  holdround "$1" '"idle"' "$DN"
+  assert_eq "$(prd) $(babysat) $(cantback "$1")" "$2 $3 0" "$1、idle、沒有 drive：$(cat "$OPSX_FAKE_LOG")"
+}
+holdw "等 agent 修" 1 0
+holdw "等 agent 產邏輯表" 1 0
+holdw "等 agent 跑全套" 0 1
+holdw "等 agent 判審後改動" 0 1
+rm -f "$MEMO" "$MG" "$ATT"
+holdround "等 agent 跑全套" '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+assert_eq "$(babysat) $(cantback '等 agent 跑全套')" "0 1" "互動模式交不回：不送，通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -F '[demo/m] 等 agent 跑全套但交不回 pane' "$OPSX_FAKE_LOG" | grep -qF '/opsx-workflow:babysit m' || fail "通知要說在 pane 跑哪個指令：$(cat "$OPSX_FAKE_LOG")"
+holdround "等 agent 跑全套" '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+assert_eq "$(babysat) $(cantback '等 agent 跑全套')" "0 0" "第二輪同一個 head 不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$MG" "$ATT"
+holdround "等 agent 跑全套" '"working"' "$DN"
+assert_eq "$(babysat) $(cantback '等 agent 跑全套')" "0 0" "pane 在做：不送不通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MG" "$ATT"
+
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---
 WREV='"waiting":{"type":"等你審","action":"approve","gate_id":null,"needs":null,"question":"看完按「審過了」","recommended":null,"options":["審過了"]}'
 wrev() { # <agent_status JSON> <mr JSON>

@@ -69,6 +69,33 @@ assert_eq "$(memo_get _notified waiting/demo/w1/等背景工作)" "" "離開等�
 rm -f "$MEMO"; cards "[$(w1 等協調者 1)]"
 expect_pushes 1 "等協調者立刻推"
 expect_pushes 0 "等協調者同一個 hold 只推一次"
+# 等協調者後面寫了原因的 hold 一樣沒有人在接，標題帶完整的 hold（suite-only-blocker-hidden D3）
+# 驗收：suite-only-blocker-hidden specs/opsx-coordinate/spec.md「邏輯表格式不對（正例）」「同一個 hold 不重複推（反例）」
+rm -f "$MEMO"; cards "[$(w1 '等協調者：邏輯表格式不對' 1)]"
+expect_pushes 1 "等協調者：邏輯表格式不對 立刻推"
+grep -F '[demo/w1] 等待中' "$OPSX_FAKE_LOG" | grep -F '等協調者：邏輯表格式不對' | grep -qF '沒有人在接' || fail "標題要帶完整的 hold：$(cat "$OPSX_FAKE_LOG")"
+expect_pushes 0 "等協調者：邏輯表格式不對 同一個 hold 只推一次"
+# 邏輯表的兩個協調者 hold 重派修不好（D3），推播內文寫出修法（D9）
+# 驗收：suite-only-blocker-hidden design D9
+FIX='刪 report.md 的 ## 邏輯表 那一行，再跑 /opsx-workflow:pr w1'
+for h in '等協調者：邏輯表格式不對' '等協調者：邏輯表沒產'; do
+  rm -f "$MEMO"; cards "[$(w1 "$h" 1)]"
+  expect_pushes 1 "$h 立刻推"
+  grep -F '[demo/w1] 等待中' "$OPSX_FAKE_LOG" | grep -F "$h" | grep -qF "$FIX" || fail "$h 的推播要寫修法：$(cat "$OPSX_FAKE_LOG")"
+done
+rm -f "$MEMO"; cards "[$(w1 等協調者 1)]"
+expect_pushes 1 "沒寫原因的等協調者"
+grep -F '[demo/w1] 等待中' "$OPSX_FAKE_LOG" | grep -qF '/opsx-workflow:pr' && fail "沒寫原因的等協調者不給邏輯表的修法：$(cat "$OPSX_FAKE_LOG")"
+# autopilot 卡等協調者滿 REDISPATCH_MINUTES：沒寫原因的照舊重派，邏輯表的兩個 hold 不重派（D9）
+EA='{"mode":"autopilot","agent":"claude","pane":"w5:pW","drive_pid":null,"drive_ended":"拆卡"}'
+printf '{"demo/w1":%s}' "$EA" > "$DISP"
+for h in 等協調者 '等協調者：邏輯表格式不對' '等協調者：邏輯表沒產'; do
+  printf '{"_stuck":{"demo/w1":"%s"}}' "$(ago 11)" > "$MEMO"; cards "[$(w1 "$h" 20 "$EA")]"
+  round || fail "$h autopilot rc: $(cat "$FX/out")"
+  want=0; [ "$h" = 等協調者 ] && want=1
+  assert_eq "$(count '^opsx dispatch w1')" "$want" "$h 滿 11 分鐘重派次數：$(cat "$OPSX_FAKE_LOG")"
+done
+printf '{"demo/w1":%s}' "$E" > "$DISP"
 cp "$SAMPLES/dead-empty-prompt-agents.txt" "$AR"
 rm -f "$MEMO"; cards "[$(w1 等背景工作 1)]"
 expect_pushes 1 "等背景工作、輸入框上方沒有在跑的 agent（下方 ← 3 agents 不算）"

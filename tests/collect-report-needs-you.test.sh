@@ -127,6 +127,7 @@ assert_eq "$(q "$C" waiting.type)" "report 待你決定" "兩條都在：$C"
 assert_eq "$(q "$C" waiting.question)" "邏輯表有沒經過決定的項目沒處理、report.md 有留給人決定的項目"
 # 舊格式只剩要重產：跟邏輯表過期一樣不標 report 待你決定，也不是可以合併
 assert_eq "$(q "$(card "$J" r no-old-format)" waiting)" null "舊格式邏輯表不是可以合併"
+assert_eq "$(q "$(card "$J" r no-old-format)" hold)" "等協調者：邏輯表格式不對" "舊格式邏輯表沒有 skill 能自己重產"
 
 # 疊在還沒合的依賴上（design D12）：依賴沒合只擋合併，邏輯表待決定的列照樣標 report 待你決定
 mkm stacked "$H"$'\n'"$(row R01 '待決定')"
@@ -165,4 +166,70 @@ assert_eq "$(q "$C" waiting.type)" "report 待你決定" "依賴沒合、邏輯�
 assert_eq "$(q "$C" waiting.question)" "依賴 upx 還沒合、邏輯表有沒經過決定的項目沒處理" "問題欄連同依賴那條列出"
 # 只剩依賴沒合：不是可以合併，也沒有要人決定的事
 assert_eq "$(q "$(card "$J" r stacked-clean)" waiting)" null "只有依賴沒合不標 report 待你決定"
+
+# 每條 report 類條件都有處理者，hold 寫出該做的動作（suite-only-blocker-hidden design D1–D4）
+# 驗收：suite-only-blocker-hidden specs/board-collect/spec.md「每條沒人認領的條件各有自己的 hold」一般與邊界場景、「旁邊有要人決定的項目時照舊要人看 report（反例）」
+mkr() { # <slug> <審後 sha> <## MR 多加的行> <## 邏輯表那一行> <Review Findings 段的內容，空字串是舊格式> <Consider 的項目>
+  mk "$1" 31
+  local d="$ROOT/r/openspec/changes/$1"
+  printf '# Review\n\n## 四桶\n### 待修（範圍內）\n### Consider\n%s\n\n## MR\nhttps://gitlab.example.com/acmecorp/r/-/merge_requests/31\n%s\n\n## 邏輯表\n%s\n' "$6" "$3" "$4" > "$d/report.md"; fx_approve "$ROOT/r" "$1" "$2"
+  if [ -n "$5" ]; then printf '# PR Review｜x\n\n### Review Findings\n\n%s\n' "$5" > "$d/logic-map.md"
+  else printf '# 邏輯表\n\n### ⚠ 要看的地方\n- 舊格式\n' > "$d/logic-map.md"; fi
+}
+OK_MAP() { printf 'openspec/changes/%s/logic-map.md · abc1234' "$1"; }
+FAIL_SUITE='全套：pass=9 fail=1 · abc1234'
+mkr h-suite abc1234def "$FAIL_SUITE" "$(OK_MAP h-suite)" '沒有待改的項目' ''
+mkr h-after 9999999 '' "$(OK_MAP h-after)" '沒有待改的項目' ''
+mkr h-map abc1234def '' "$(OK_MAP someone-else)" '沒有待改的項目' ''
+mkr h-fix abc1234def '' "$(OK_MAP h-fix)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
+mkr h-format abc1234def '' "$(OK_MAP h-format)" '' ''
+mkr h-fix-suite abc1234def "$FAIL_SUITE" "$(OK_MAP h-fix-suite)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
+mkr h-suite-format abc1234def "$FAIL_SUITE" "$(OK_MAP h-suite-format)" '' ''
+mkr h-suite-review abc1234def "$FAIL_SUITE" "$(OK_MAP h-suite-review)" '沒有待改的項目' '- a.ts:3 測試沒蓋到空字串'
+# 全套在背景跑（D6）：有「等背景」停住紀錄時維持等背景工作，沒有時交給 agent 跑全套
+# 全套行讀不懂也算全套沒過（mergeready suite_blocks）：計數不是 pass= fail=、行尾多了說明，都交給 agent 跑全套；旁邊有要改的列時照 D4 先送 pr
+mkr h-suite-garbled abc1234def '全套：跑了一半 · abc1234' "$(OK_MAP h-suite-garbled)" '沒有待改的項目' ''
+mkr h-suite-note abc1234def '全套：pass=10 fail=0 · abc1234（main 上重跑過）' "$(OK_MAP h-suite-note)" '沒有待改的項目' ''
+mkr h-fix-garbled abc1234def '全套：跑了一半 · abc1234' "$(OK_MAP h-fix-garbled)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
+mkr h-bg abc1234def '全套：running · abc1234' "$(OK_MAP h-bg)" '沒有待改的項目' ''
+mkr h-run abc1234def '全套：running · abc1234' "$(OK_MAP h-run)" '沒有待改的項目' ''
+# 邏輯表那一行已經指到本卡時 pr 5c 不重產（D3）：檔案不見、行尾多了字，都交協調者
+mkr h-map-gone abc1234def '' "$(OK_MAP h-map-gone)" '沒有待改的項目' ''
+mv "$ROOT/r/openspec/changes/h-map-gone/logic-map.md" "$ROOT/r/openspec/changes/h-map-gone/logic-map.old"
+mkr h-map-tail abc1234def '' "$(OK_MAP h-map-tail)（重產中）" '沒有待改的項目' ''
+# 殘留的等背景紀錄只擋 babysit 處理的 hold，pr 處理的照常交回（D6）
+mkr h-fix-bg abc1234def '' "$(OK_MAP h-fix-bg)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
+mkdir -p "$OPSX_STATE_DIR/stop-said"
+printf '等背景工作（babysit 站）\n2026-12-25T10:00:00+08:00\n' > "$OPSX_STATE_DIR/stop-said/r-h-bg"
+printf '等背景工作（babysit 站）\n2026-12-25T10:00:00+08:00\n' > "$OPSX_STATE_DIR/stop-said/r-h-fix-bg"
+DISP='{'
+for s in h-suite h-after h-map h-fix h-format h-fix-suite h-suite-format h-suite-review h-suite-garbled h-suite-note h-fix-garbled h-bg h-map-gone h-map-tail h-fix-bg; do DISP="$DISP\"r/$s\":{\"pane\":\"p1\",\"mode\":\"autopilot\"},"; done
+printf '%s"r/h-run":{"pane":"p1","mode":"autopilot"}}' "$DISP" > "$OPSX_STATE_DIR/dispatch.json"
+J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
+hold_is() { # <slug> <hold> <說明>
+  local C; C="$(card "$J" r "$1")"
+  assert_eq "$(q "$C" waiting)" null "$3 不標要人：$C"
+  assert_eq "$(q "$C" section)" 等待中 "$3：$C"
+  assert_eq "$(q "$C" hold)" "$2" "$3：$C"
+  assert_eq "$(q "$C" needs_you)" false "$3"
+}
+hold_is h-suite "等 agent 跑全套" "只剩全套沒過"
+hold_is h-after "等 agent 判審後改動" "只剩審後改動沒判"
+hold_is h-map "等 agent 產邏輯表" "只剩邏輯表沒產好"
+hold_is h-fix "等 agent 修" "只剩要改的列"
+hold_is h-format "等協調者：邏輯表格式不對" "只剩邏輯表格式不對"
+hold_is h-fix-suite "等 agent 修" "要改的列加全套沒過，pr 先於 babysit"
+hold_is h-suite-format "等 agent 跑全套" "全套沒過加格式不對，agent 先於協調者"
+hold_is h-suite-garbled "等 agent 跑全套" "全套行的計數讀不懂"
+hold_is h-suite-note "等 agent 跑全套" "全套行行尾多了說明"
+hold_is h-fix-garbled "等 agent 修" "全套行讀不懂加要改的列，pr 先於 babysit"
+hold_is h-map-gone "等協調者：邏輯表沒產" "那一行指到本卡但檔案不見"
+hold_is h-map-tail "等協調者：邏輯表沒產" "那一行指到本卡但行尾多字"
+hold_is h-fix-bg "等 agent 修" "要改的列加殘留的等背景紀錄"
+C="$(card "$J" r h-suite-review)"
+assert_eq "$(q "$C" waiting.type)" "report 待你決定" "全套沒過旁邊有要人決定的項目：$C"
+assert_eq "$(q "$C" section)" 待處理 "全套沒過旁邊有要人決定的項目：$C"
+# 驗收：suite-only-blocker-hidden specs/board-collect/spec.md「全套在背景跑（正例）」「running 行留著但沒有背景紀錄（反例）」
+assert_eq "$(q "$(card "$J" r h-bg)" hold)" "等背景工作" "全套在背景跑"
+assert_eq "$(q "$(card "$J" r h-run)" hold)" "等 agent 跑全套" "running 行留著但沒有背景紀錄"
 echo "collect-report-needs-you ok"
