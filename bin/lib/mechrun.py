@@ -31,10 +31,11 @@ LOCK_DIR = "mechrun"
 SLOT = "slot.lock"
 OUT = "mechrun.out"
 ANSWER_HEAD = "協調者代跑："
-# exit 0 但案例全 skip 是假綠燈（ring3 在代跑環境拿不到 env 就整批 skip）。只寫看得到的 skip 數：
-# 程式分不出 skip 是缺 env 還是刻意 it.skip（oneshot-load-limits D3、D8）
-SKIP_NOTE = "有 %s 個案例 skip，代跑沒驗到它們，這次不算通過"
-SKIPPED = re.compile(r"(\d+) skipped")
+# exit 0 但案例全 skip 是假綠燈（ring3 在代跑環境拿不到 env 就整批 skip）；vitest 把 it.todo 另外計數，
+# 同樣沒跑過。只寫看得到的數字，skip 與 todo 各寫各的，對得上 Tests 行：
+# 程式分不出 skip 是缺 env 還是刻意 it.skip（oneshot-load-limits D3、D8；mechrun-todo-not-pass D6）
+SKIP_NOTE = "有 %s，代跑沒驗到它們，這次不算通過"
+NOT_RUN = ((re.compile(r"(\d+) skipped"), "%s 個案例 skip"), (re.compile(r"(\d+) todo"), "%s 個案例 todo"))
 # 卡住的子程序一直占著全機器的代跑槽，整台機器都不再代跑；從拿到 vitest 鎖才算
 TIMEOUT = int(os.environ.get("OPSX_MECHRUN_TIMEOUT", "1800"))
 # 作答也占著槽：opsx answer 等 gates.md 的鎖沒有逾時，卡住時在這裡停掉
@@ -57,16 +58,16 @@ def run_bounded(cmd, timeout, input=None, merge=False, **kw):
 
 def summary(cmd, rc, output):
     """協調者代跑：<指令> → exit <碼>（rc 是 None 時寫逾時幾秒）；<Test Files 行>；<Tests 行>；紅例：<失敗測試標題，以、分隔>；輸出尾段：<最後 3 行>；
-    Tests 行有 skipped 時最後加 SKIP_NOTE。沒有的段不寫。"""
+    Tests 行有 skipped 或 todo 時最後加 SKIP_NOTE。沒有的段不寫。"""
     lines = [s.strip() for s in output.splitlines()]
     parts = ["%s%s → %s" % (ANSWER_HEAD, cmd, "exit %d" % rc if rc is not None else "逾時 %d 秒，已停掉" % TIMEOUT)]
-    skipped = None
+    not_run = []
     for head in ("Test Files ", "Tests "):
         hit = next((s for s in lines if s.startswith(head)), None)
         if hit:
             parts.append(hit)
             if head == "Tests ":
-                skipped = SKIPPED.search(hit)
+                not_run = [label % m.group(1) for pat, label in NOT_RUN for m in [pat.search(hit)] if m]
     reds = []
     for s in lines:
         if s.startswith("FAIL "):
@@ -80,8 +81,8 @@ def summary(cmd, rc, output):
     tail = [s for s in lines if s][-3:]
     if tail and (rc in (126, 127) or not any(s.startswith("Test Files ") for s in lines)):
         parts.append("輸出尾段：" + " / ".join(tail)[-300:])
-    if skipped:
-        parts.append(SKIP_NOTE % skipped.group(1))
+    if not_run:
+        parts.append(SKIP_NOTE % "、".join(not_run))
     return "；".join(parts)
 
 
