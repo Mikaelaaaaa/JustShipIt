@@ -75,7 +75,10 @@ python3 -I -c 'import json,sys;a=[r for r in json.load(open(sys.argv[1]))["permi
 assert_eq "$(grep -c 'TEST_DATABASE_URL' "$SI")" 0 "interactive 不放行 ring3 測試指令"
 
 # --- orca-autopilot-allow：autopilot 放行 orca 子指令，interactive 不放行 ---
-python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];w=["Bash(orca status:*)","Bash(orca repo list:*)","Bash(orca repo add:*)","Bash(orca repo set:*)","Bash(orca worktree list:*)","Bash(orca tab create:*)","Bash(orca terminal read:*)"];assert [r for r in a if "orca" in r]==w,a' "$S" || fail "autopilot allow 的 orca 規則要剛好是七條子指令"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];w=["Bash(orca status:*)","Bash(orca repo list:*)","Bash(orca repo add:*)","Bash(orca repo set:*)","Bash(orca worktree list:*)","Bash(orca tab create:*)","Bash(orca terminal read:*)","Bash(orca terminal list:*)","Bash(orca terminal wait:*)","Bash(orca terminal close:*)","Bash(orca orchestration worker-list:*)","Bash(orca orchestration worker-stop:*)","Bash(orca orchestration check:*)"];assert [r for r in a if "orca" in r]==w,a' "$S" || fail "autopilot allow 的 orca 規則要剛好是十三條子指令"
+python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];assert "Bash(orca:*)" not in a;assert not [r for r in a if r.startswith(("Bash(orca terminal create","Bash(orca terminal send","Bash(orca orchestration send","Bash(orca orchestration ask","Bash(orca orchestration reply","Bash(orca orchestration worker-start","Bash(orca terminal switch","Bash(orca orchestration gate-","Bash(orca orchestration task-","Bash(orca computer","Bash(orca browser"))],a' "$S" || fail "autopilot allow 不放整個 orca 與未列的子指令"
+# allow 與標準設定 excludedCommands 的 orca 清單逐條對得上（兩處各寫一次，漂移就失敗）
+python3 -I -c 'import json,sys;a=[r for r in json.load(open(sys.argv[1]))["permissions"]["allow"] if "orca" in r];e=[r for r in json.load(open(sys.argv[2]))["sandbox"]["excludedCommands"] if r.startswith("orca ")];assert [("Bash(%s:*)" % r[:-2]) for r in e]==a,(a,e)' "$S" "$OPSX_ROOT/templates/settings.opsx.json" || fail "allow 的 orca 規則要與範本 excludedCommands 逐條對得上"
 python3 -I -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"].get("allow",[]);assert not [r for r in a if "orca" in r],a' "$SI" || fail "interactive 不放行 orca"
 assert_eq "$(grep -c '://' "$S")" 0 "settings 不含連線字串（任何 scheme://）"
 
