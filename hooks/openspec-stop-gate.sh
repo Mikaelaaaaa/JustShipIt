@@ -18,8 +18,12 @@ source "$OPSX_ROOT/bin/lib/mr.sh"
 source "$OPSX_ROOT/bin/lib/check.sh"
 
 MAX_BLOCKS=3
-# 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）限 5 秒，逾時當查不到
-export OPSX_MR_TIMEOUT="${OPSX_MR_TIMEOUT:-5}"
+# 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）最多 5 秒，逾時當查不到。
+# 呼叫端設了 1 到 5 的整數就用它；沒設、0（mr_forge 的 alarm 0 等於不限時）、非數字或更大一律用 5，超過 10 秒 hook 會被殺掉
+MR_STOP_BUDGET=5
+case "${OPSX_MR_TIMEOUT:-}" in ''|*[!0-9]*) OPSX_MR_TIMEOUT=$MR_STOP_BUDGET ;; esac
+[ "$OPSX_MR_TIMEOUT" -ge 1 ] && [ "$OPSX_MR_TIMEOUT" -le "$MR_STOP_BUDGET" ] || OPSX_MR_TIMEOUT=$MR_STOP_BUDGET
+export OPSX_MR_TIMEOUT
 
 # report.md 的「確認: <sha>」涵蓋 HEAD：sha 就是 HEAD，或 HEAD 是 sha 的後代、第一父鏈上 sha 到 HEAD 之間沒有一般 commit
 # （第一父鏈只走這個 branch 自己的 commit；合併 base 分支帶進來的 commit 在第二父鏈上）
@@ -115,7 +119,7 @@ $missing
       return 0
     fi
     last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
-    report_ts="$(stat -f %m "$d/report.md" 2>/dev/null || stat -c %Y "$d/report.md" 2>/dev/null || echo 0)"
+    report_ts="$(file_mtime "$d/report.md" || echo 0)"
     confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
     head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
     # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
