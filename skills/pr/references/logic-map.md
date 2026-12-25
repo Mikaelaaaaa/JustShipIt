@@ -1,6 +1,6 @@
 # The logic map: built once, after the MR opens
 
-`/opsx-workflow:pr` step 5c reads this file. A card gets one map. The user judges the PR by it, so it is built when review is done and the MR exists, and nobody builds it again when the head moves: not after main is merged, not after CI is fixed, not after the user's rulings are applied. Rebuilding on every push is what used to keep cards looping before the user had seen any version. What changes after the user has approved is checked by `opsx post-review`, not by a new map.
+`/opsx-workflow:pr` step 5c reads this file. A card gets one map. The user judges the PR by it, so it is built when review is done and the MR exists, and nobody builds it again when the head moves: not after main is merged, not after CI is fixed, not after the user's rulings are applied. Rebuilding on every push is what used to keep cards looping before the user had seen any version. What the card changed between the map's sha and the version handed to the user is listed in the message of `/opsx-workflow:pr` step 6, from `opsx post-review <slug> --from-map`, not by a new map. What changes after the user has approved is checked by `opsx post-review`, not by a new map.
 
 ## Contents
 

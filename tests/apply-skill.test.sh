@@ -394,4 +394,15 @@ assert_file "$DEV"
 has 'A migration with a RAISE guard check, or one that deletes or updates existing rows, needs dev／prod 唯讀計數 before the MR opens' "$DEV"
 has 'without both counts the MR does not open: write a `type: decision` gate with `needs: run`' "$DEV"
 has 'A migration that only adds a column or a table and touches no existing data needs no count.' "$DEV"
+
+# --- logic-map-own-diff-rebuild 2.1：實跑的 task 在 tasks.md 那個 task 底下記一行，不寫 report.md（specs/review-once「apply 不寫 report.md」）---
+grep -E '^\| 9 \|' "$SK" > "$FX/apply9"
+has 'When the task is a real run (a pane dispatched to actually run changed skill or reference text), write one sub-line under that task in tasks.md:' "$FX/apply9"
+has '`- 實跑：<sha 前 7 碼> · <涵蓋的檔，逗號分隔> · <結果>`' "$FX/apply9"
+has 'The sha is the commit the pane ran.' "$FX/apply9"
+has 'The covered files are every skill or reference file the run proves was read and changed behavior' "$FX/apply9"
+has 'The result is what the pane did, in one phrase.' "$FX/apply9"
+# 反例：apply 不建也不改 report.md，review 才不會被跳過
+has 'Never create or edit report.md for it: review copies the line into `## 實跑`' "$FX/apply9"
+! grep -qF 'under `## 實跑` in report.md, adding the section' "$FX/apply9" || fail "apply 不能再寫 report.md 的 ## 實跑"
 echo ok
