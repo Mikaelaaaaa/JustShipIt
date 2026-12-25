@@ -771,7 +771,8 @@ function sessionLine(s){
 /* 每張卡的第一行：卡所屬 feature 的摘要（collect 的 card.feature，跟 session 同鍵），用 session 行同一個格式 */
 function cardFeatureLine(c){return `<div class="feat">${esc(sessionLine(c.feature))}</div>`;}
 function treeRows(s){
-  const gate=x=>x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
+  /* hold 是 coordinate 代跑中的 ring3 題標示：題不用人回，印標示不印題目 */
+  const gate=x=>x.hold?' · '+x.hold:x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
   const stage=x=>x.stage||'—';
   return s.mains.flatMap(m=>{
     /* herdr agent 名：dispatch.json 的 herdr_name，沒有這個欄位就是 slug（bin/lib/route.sh） */
@@ -878,7 +879,7 @@ const archiveBody=(c,repoPaths)=>({slug:c.slug,repo:(repoPaths||{})[c.repo]});
 const WAIT_CAT=[['approval','授權','#2563EB'],['decision','決定','#7c3aed'],['merge','審 MR 與合併','#16a34a'],['run','要你跑','#dc2626'],['none','沒在等你','#d1d5db']];
 const GROUP_MIN=5;
 const COLLAPSE_KEY='opsx-board-collapsed';
-const needsYou=c=>!!c.waiting;
+const needsYou=c=>!!c.needs_you;
 const waitsOnYou=c=>needsYou(c)||subWaiting(c,data.sessions||[]).length>0;
 function waitCat(c){
   const w=c.waiting;

@@ -50,6 +50,15 @@ assert.ok(ov.includes('cards.filter(waitsOnYou)'), '等你格的大數字算子 
 const top = html.slice(html.indexOf('function renderTop('), html.indexOf('\n}', html.indexOf('function renderTop(')));
 assert.ok(top.includes('fCards().filter(waitsOnYou)'), '頂列看板的等你數算子 change 等你的卡');
 assert.ok(html.includes('const waitsOnYou=c=>needsYou(c)||subWaiting(c,data.sessions||[]).length>0;'), 'waitsOnYou 的定義');
+// 等不等你只照 collect 的 needs_you：派出卡上只有代跑題（needs_you false）不算，要人回的題算（sub-coordinator-gates-todo specs/board-web）
+const nyLine = /^const needsYou=.*$/m.exec(html);
+assert.ok(nyLine, 'index.html 要有 needsYou 的定義');
+const needsYou = new Function(nyLine[0] + ';return needsYou;')();
+const runOnly = {repo: 'b', slug: 'b-run', waiting: {type: '等待決定', gate_id: 'run1', needs: 'run', by: 'coordinator'}, needs_you: false};
+const asks = {repo: 'b', slug: 'b-ask', waiting: {type: '等待決定', gate_id: 'g1'}, needs_you: true};
+assert.strictEqual(needsYou(runOnly), false, '派出卡只有代跑題時不算等你');
+assert.strictEqual(needsYou(asks), true, '派出卡有要人回的題時算等你');
+assert.strictEqual(counterHtml([runOnly, asks], inA, needsYou), '<button class="link" data-act="scope-all">全部 <b>1</b></button>', '等你數不算只有代跑題的卡');
 const act = /data-act="([^"]+)"/.exec(scoped)[1];
 assert.ok(html.includes(`if(a==='${act}'){setScope('all');return;}`), `click handler 要處理 data-act="${act}"，並把範圍切回全部`);
 JS

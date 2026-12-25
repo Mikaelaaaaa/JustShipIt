@@ -27,7 +27,7 @@
 #        needs_you（卡上有要你回的題：待處理的卡，加上 pane 在工作、waiting 照 needs_human 要人的進行中卡；協調者的通知照這欄）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
-#   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
+#   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting, hold（coordinate 代跑中的 ring3 題標示，否則 null）, needs_you}]}]}
 #   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝pane 在工作，不分站別；apply 之後 herdr 讀不到也算、apply 之前 blocked 也算；
 #   等待中＝apply 之後、pane 沒在工作；apply 之前 pane 閒著或 herdr 讀不到的算待指派；收件匣＝沒派出、stage 還是 explore）；
 #   waiting.type ∈ 等待授權 | 等待決定 | type 不明 | 可以合併 | 終端機等待輸入 | report 待你決定；waiting.needs ∈ run | null；waiting.by ∈ coordinator | null
@@ -417,13 +417,19 @@ TAKEOVER = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 DEFERRED = "使用者往後排"
 
+# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算。
+# label 是 <repo>/<主卡>[/<子 change>]，跟 coordinate 寫標示用的鍵同一個
+def ring3_hold(label, waiting):
+    mark = waiting and ring3_marks.get("%s\t%s" % (label, waiting["gate_id"]))
+    if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None: return mark
+    return None
+
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
 def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
-    # 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
-    mark = waiting and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
-    if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None: return mark
+    mark = ring3_hold("%s/%s" % (card["repo"], card["slug"]), waiting)
+    if mark: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card.get("agent_fix"): return "等 agent 修"
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
@@ -565,7 +571,7 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting,
+            "waiting": waiting, "hold": ring3_hold("%s/%s" % (repo, card["slug"]), waiting),
             "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
 
 def main_node(repo, pr, by_key):
