@@ -483,6 +483,16 @@ assert_eq "$(reds_of demo/kb-ab a.integration.test.ts)" 1 "kb-ab 的紅燈次數
 rm -f "$FX/node.calls"
 round || fail "歸檔第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(calls "$FX/node.calls")" 0 "刪過的庫不再刪"
+# 改過設定的庫名後歸檔：登記的庫名對不上，不刪、通知使用者去清，log 只寫一次（D29）
+printf 'postgres://127.0.0.1:5532/other_test\n' > "$CONF"
+mkdir -p "$R/openspec/changes/archive"; mv "$R/openspec/changes/kb-ab" "$R/openspec/changes/archive/2026-12-23-kb-ab"
+rm -f "$FX/node.calls"
+round || fail "庫名對不上 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'kb-ab .*app_kb_ab_test.*other_kb_ab_test' "$LOG")" 1 "庫名對不上第一輪寫一行 log，寫出兩個庫名"
+round || fail "庫名對不上第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'kb-ab .*app_kb_ab_test' "$LOG")" 0 "庫名對不上的 log 不每輪重寫"
+assert_eq "$(calls "$FX/node.calls")" 0 "庫名對不上不能刪庫"
+[ -n "$(memo_get _notified demo/kb-ab/ring3-drop/app_kb_ab_test)" ] || fail "庫名對不上要通知：$(cat "$MEMO") $(cat "$LOG")"
 
 ! grep -q Traceback "$OPSX_STATE_DIR/mechrun.out" 2>/dev/null || fail "子程序不該丟例外：$(cat "$OPSX_STATE_DIR/mechrun.out")"
 ! grep -q Traceback "$FX/out" || fail "coordinate 不該丟例外：$(cat "$FX/out")"

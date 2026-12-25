@@ -1046,6 +1046,11 @@ class Round:
             for _, _, _, gate, _, label, _ in jobs:
                 self.log("-- 代跑 %s %s：還有代跑在跑，等它跑完的下一輪再起" % (label, gate))
 
+    def ring3_db_left(self, key, db, want):
+        """已歸檔卡的測試庫名跟現在設定算出的對不上，程式不刪（D29）：通知使用者手動清。卡已歸檔、看板不列它的 gates.md，所以走通知。"""
+        self.send_notification("%s/ring3-drop/%s" % (key, db), "[%s] 測試庫沒刪" % key,
+                               "卡已歸檔，登記的測試庫 %s 跟現在 ring3.conf 算出的 %s 不同，程式不刪。要你手動刪庫 %s 與同名角色" % (db, want, db))
+
     def ring3_to_user(self, label, gate, top, slug, sub, why):
         """拿掉 ring3 題的 by: coordinator、寫明原因。gates.md 改不了時記下原因，gate_human 照它通知，卡才不會靜靜停著（D27）。"""
         gates_md = os.path.join(top, "openspec", "changes", slug, *(["subs", sub] if sub else []), "gates.md")
@@ -3123,7 +3128,7 @@ def one_round(state, dry):
     items = r.log_coordinator_todo(data)
     r.run_mechanical(items, repo_paths)
     if not r.dry:
-        ring3.drop_archived(state, chain.is_archived, r.log)
+        ring3.drop_archived(state, chain.is_archived, r.log, r.ring3_db_left)
     r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
