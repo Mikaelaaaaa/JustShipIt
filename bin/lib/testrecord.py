@@ -3,7 +3,7 @@
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
         輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條、建議帶 ::、或貼回的答案沒帶跟它一樣的指令時只記總數，輸出有失敗則列到的檔照寫成紅。
-        輸出有兩行以上總結行、或 pytest 紀錄裡的檔沒有測試定義時退出 3、不寫；以失敗結束的執行照寫紅。
+        輸出有兩行以上總結行、或 pytest 紀錄裡的檔沒有測試定義時退出 3、不寫；以失敗結束的執行照寫紅，貼回的答案看得到失敗時也當成失敗的執行照寫紅。
         寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
@@ -485,24 +485,56 @@ def is_test_function(n: ast.AST) -> bool:
     return isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")
 
 
-def is_test_class(n: ast.AST) -> bool:
-    """pytest 收的類別：Test 開頭，或不論名字繼承 unittest 的 TestCase；裡面要有 test 開頭的方法，空的類別收不到案例。"""
-    if not isinstance(n, ast.ClassDef):
-        return False
-    bases = [b.id if isinstance(b, ast.Name) else getattr(b, "attr", "") for b in n.bases]
-    collected = n.name.startswith("Test") or any(b.endswith("TestCase") for b in bases)
-    return collected and any(is_test_function(m) for m in n.body)
+def is_test_name(name: str) -> bool:
+    return name.startswith(("test", "Test"))
 
 
-def has_test_definition(path: str) -> bool:
-    """pytest 檔的頂層有 test 開頭的函式（含 async）或收得到的測試類別；只讀語法樹，不 import。讀不了或語法錯誤算沒有。
-    shortcut: 只認 pytest 預設的命名，也不看繼承來的方法與 __test__，改了 python_functions／python_classes 的 repo 會被誤擋，要支援時改讀 pytest 設定。"""
+def is_test_class(n: ast.ClassDef) -> bool:
+    """有 object 以外基底的類別可能從基底繼承案例，算有；沒有基底的要 Test 開頭，自己或巢狀類別裡有 test 方法。"""
+    if any(not (isinstance(b, ast.Name) and b.id == "object") for b in n.bases):
+        return True
+    return n.name.startswith("Test") and any(
+        is_test_function(m) or isinstance(m, ast.ClassDef) and is_test_class(m) for m in n.body)
+
+
+def top_level(body: list) -> list:
+    """頂層敘述，含頂層 if／try／with 區塊裡的；不進函式與類別內部。"""
+    out = []
+    for n in body:
+        out.append(n)
+        if isinstance(n, (ast.If, ast.With, ast.Try)):
+            children = n.body + getattr(n, "orelse", []) + getattr(n, "finalbody", [])
+            for h in getattr(n, "handlers", []):
+                children += h.body
+            out.extend(top_level(children))
+    return out
+
+
+def defines_test(n: ast.AST) -> bool:
+    if is_test_function(n):
+        return True
+    if isinstance(n, ast.ClassDef):
+        return is_test_class(n)
+    if isinstance(n, ast.ImportFrom):
+        return any(is_test_name(a.asname or a.name) for a in n.names)
+    if isinstance(n, ast.Assign) and not isinstance(n.value, ast.Constant):
+        return any(isinstance(t, ast.Name) and is_test_name(t.id) for t in n.targets)
+    return False
+
+
+def no_test_reason(path: str) -> str:
+    """pytest 檔確定沒有案例時回原因，看不出沒有就回空字串；只讀語法樹，不 import（design D13）。
+    shortcut: 只認 pytest 預設的命名，也不看 __test__，改了 python_functions／python_classes 的 repo 會被誤擋，要支援時改讀 pytest 設定。"""
     try:
         with open(path, "rb") as f:
             tree = ast.parse(f.read())
-    except (OSError, SyntaxError, ValueError):
-        return False
-    return any(is_test_function(n) or is_test_class(n) for n in tree.body)
+    except (SyntaxError, ValueError) as e:
+        return "解析不了（opsx 用的 python %d.%d 讀不懂這個檔：%s）" % (sys.version_info[0], sys.version_info[1], e)
+    except OSError as e:
+        return "讀不了（%s）" % e
+    if any(defines_test(n) for n in top_level(tree.body)):
+        return ""
+    return "沒有測試定義（沒有 test 開頭的函式、收得到的測試類別或匯入的 test 名字，輸出裡可能有測試印出的假檔行）"
 
 
 def guess_format(output: str, cwd: str) -> tuple | None:
@@ -567,13 +599,13 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         else:
             files = {}
     # 分不出哪行是真的總結時哪行都不能拿來判綠；失敗的執行照寫紅，蓋掉同內容較舊的綠（design D7）。
-    # 貼回的輸出沒有結束碼，看得到失敗就整筆當成失敗的執行，假行做不出綠（design D10）
-    if summaries > 1 and outcome != "failed" and failed_seen:
-        outcome = "failed"
+    # 貼回的輸出沒有結束碼，看得到失敗就整筆當成失敗的執行，假行做不出綠；hook 帶得到結束碼，exit 0 照舊拒收（design D10）
     if summaries > 1 and outcome != "failed":
-        print("opsx test-record: 輸出裡有 %d 行總結行，分不出哪行是真的（測試可能印了假的總結行；monorepo 要每個 package 單獨跑），不寫紀錄：%s"
-              % (summaries, cmd), file=sys.stderr)
-        return NOT_RECOGNISED
+        if not (source == "answer" and failed_seen):
+            print("opsx test-record: 輸出裡有 %d 行總結行，分不出哪行是真的（測試可能印了假的總結行；monorepo 要每個 package 單獨跑），不寫紀錄：%s"
+                  % (summaries, cmd), file=sys.stderr)
+            return NOT_RECOGNISED
+        outcome = "failed"
     # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑或取不到指令的本來就只記總數
     if not files and sum(totals.values()) > 0 and not uncounted:
         print("opsx test-record: 輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
@@ -596,12 +628,13 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("opsx test-record: 紀錄裡的檔 %s 不存在或不在這次指令的範圍內（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
                   % ("、".join(bad), cmd), file=sys.stderr)
             return NOT_RECOGNISED
-        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8）
-        empty = [f for f in files if kind[0] == "pytest" and not has_test_definition(os.path.join(wt, f))]
-        if empty:
-            print("opsx test-record: 紀錄裡的檔 %s 沒有測試定義（沒有 test 開頭的函式或收得到的測試類別，輸出裡可能有測試印出的假檔行）；確認這個檔真的有測試，或從指令拿掉它後重跑，不寫紀錄：%s"
-                  % ("、".join(empty), cmd), file=sys.stderr)
-            return NOT_RECOGNISED
+        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8、D13）
+        if kind[0] == "pytest":
+            for f in files:
+                why = no_test_reason(os.path.join(wt, f))
+                if why:
+                    print("opsx test-record: 紀錄裡的檔 %s %s；確認這個檔真的有測試，或從指令拿掉它後重跑，不寫紀錄：%s" % (f, why, cmd), file=sys.stderr)
+                    return NOT_RECOGNISED
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
     for c in files.values():
         c["skipped"] += unattributed

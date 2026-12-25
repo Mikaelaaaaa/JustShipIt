@@ -279,6 +279,18 @@ opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vi
 assert_eq "$(lines "$J")" "$((n + 1))" "貼回看得到失敗的兩行總結照寫"
 assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "貼回看得到失敗的兩行總結帶 run_failed"
 assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "貼回看得到失敗的兩行總結蓋掉較舊的綠"
+# hook 帶得到結束碼：exit 0 的輸出裡測試印出失敗的檔行與總結，照舊整次拒收，原因交給 agent，不判紅（D10 只限貼回）
+printf ' ✓ a.test.ts (3 tests) 4ms\n × other.test.ts (1 test | 1 failed) 1ms\n      Tests  1 failed (1)\n      Tests  3 passed (3)\n' > "$FX/hook-fail-twice.txt"
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$FX/hook-fail-twice.txt")" || fail "hook 報錯：exit 0 看得到失敗的兩行總結"
+assert_eq "$(lines "$J")" "$n" "hook exit 0 看得到失敗的兩行總結不寫紀錄"
+printf '%s' "$out" | grep -q '2 行總結行' || fail "hook exit 0 看得到失敗的兩行總結要告訴 agent：$out"
+# 全通過的兩行總結貼回照舊退出 3，不寫紀錄
+printf '$ pnpm vitest run a.test.ts\n ✓ a.test.ts (3 tests) 4ms\n      Tests  3 passed (3)\n      Tests  3 passed (3)\n' > "$FX/answer-pass-twice.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/answer-pass-twice.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "全通過的兩行總結貼回退出 3"
+assert_eq "$(lines "$J")" "$n" "全通過的兩行總結貼回不寫紀錄"
 # hook 把總結行過多的原因交給 agent
 cp "$F/vitest-pass.txt" "$FX/vitest-extra-total.txt"
 printf '      Tests  5 passed (5)\n' >> "$FX/vitest-extra-total.txt"
@@ -692,6 +704,12 @@ class TestA:\n    def test_one(self): pass
 async def test_one(): pass
 def helper(): pass\ndef test_one(): pass
 import unittest\nclass UserTests(unittest.TestCase):\n    def test_one(self): pass
+from tests.base import Base\nclass TestPg(Base):\n    backend = "pg"
+class TestOuter:\n    class TestInner:\n        def test_x(self): pass
+from unittest import TestCase as TC\nclass UserTests(TC):\n    def test_one(self): pass
+import sys\nif sys.version_info >= (3, 8):\n    def test_cond(): pass
+from tests.contracts import test_roundtrip
+TestKV = Machine.TestCase
 EOF
 # 沒有測試定義：測試在 -q -s 下印假檔名，pytest 的進度字元黏在後面
 printf 'def check_b(): assert False\n' > "$R/tests/test_nodef.py"
@@ -710,8 +728,18 @@ def check_b(): assert False|只有非 test 開頭的函式
 class Helper:\n    def test_x(self): pass|類別不是 Test 開頭
 class TestData: pass|Test 開頭的類別裡沒有 test 方法
 test_one = 1|test 開頭的是變數不是函式
-def test_x(:|語法錯誤
+class TestData(object): pass|基底只有 object 的空 Test 類別
+def helper():\n    def test_inner(): pass|test 函式在別的函式裡面
 EOF
+# 語法錯誤另給訊息：不是檔沒有測試，是 opsx 用的 python 解析不了
+printf 'def test_x(:\n' > "$R/tests/test_nodef.py"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -q -s tests/test_a.py tests/test_nodef.py' < "$FX/nodef.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "語法錯誤 add 退出 3"
+grep -q '解析不了' "$FX/err" || fail "語法錯誤要說解析不了：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$n" "語法錯誤不寫紀錄"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "語法錯誤 hook 不能報錯"
+printf '%s' "$out" | grep -q '解析不了' || fail "hook 要把解析不了告訴 agent：$out"
 # hook 也把原因交給 agent
 printf 'def check_b(): assert False\n' > "$R/tests/test_nodef.py"
 out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "沒有測試定義 hook 不能報錯"

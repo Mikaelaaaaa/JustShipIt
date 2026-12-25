@@ -197,6 +197,10 @@ printf '%s' "$err" | grep -q '不一樣' || fail "指令不同要說不一樣：
 gates 'pytest tests/test_a.py'; opened
 err="$(opsx answer demo-card --gate ring3-run -- "$(printf '\ntests/test_a.py .\n$ pytest tests/test_a.py\npytest tests/test_a.py\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：指令在中間"
 assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] != null')" false "輸出中間的指令行不算：$err"
+# 答案開頭有空行，第一個非空行才是指令：照寫每檔紀錄
+gates 'pytest tests/test_a.py'; opened
+opsx answer demo-card --gate ring3-run -- "$(printf '\n\n$ pytest tests/test_a.py\ntests/test_a.py .\n1 passed in 0.01s\n')" >/dev/null 2>&1 || fail "answer 退出非 0：開頭空行"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] != null')" true "開頭有空行時第一個非空行的指令照算"
 # 沒帶指令的提醒叫人用建議的指令重跑整個檔，不示範該補哪一行
 printf '%s' "$err" | grep -q '用 gate 建議的指令跑整個檔' || fail "提醒要叫人用建議的指令跑整個檔：$err"
 ! printf '%s' "$err" | grep -q '例如第一行寫' || fail "提醒不示範補哪一行：$err"
