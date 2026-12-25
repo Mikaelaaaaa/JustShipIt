@@ -568,11 +568,13 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     waiting = waiting_of(card, gates, None)
     plan = plans.get(repo)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
+    needs_you = bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)
+    # 跟主卡一樣，要人回的題在時不給標示，標示不能把它蓋掉
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting, "hold": ring3_hold("%s/%s" % (repo, card["slug"]), waiting),
-            "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
+            "waiting": waiting, "hold": None if needs_you else ring3_hold("%s/%s" % (repo, card["slug"]), waiting),
+            "needs_you": needs_you}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))

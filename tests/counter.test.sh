@@ -59,6 +59,15 @@ const asks = {repo: 'b', slug: 'b-ask', waiting: {type: '等待決定', gate_id:
 assert.strictEqual(needsYou(runOnly), false, '派出卡只有代跑題時不算等你');
 assert.strictEqual(needsYou(asks), true, '派出卡有要人回的題時算等你');
 assert.strictEqual(counterHtml([runOnly, asks], inA, needsYou), '<button class="link" data-act="scope-all">全部 <b>1</b></button>', '等你數不算只有代跑題的卡');
+// 分組小條的分類也照 needs_you：只有代跑題的卡歸「沒在等你」，不算「要你跑」（review R1.2）
+const wcS = html.indexOf('function waitCat('), wcE = html.indexOf('\n}', wcS);
+const waitCat = new Function('needsYou', html.slice(wcS, wcE + 2) + ';return waitCat;')(needsYou);
+assert.strictEqual(waitCat(runOnly), 'none', '只有代跑題的卡在分組小條歸 none');
+assert.strictEqual(waitCat({...runOnly, needs_you: true}), 'run', '要你跑的題照舊歸 run');
+assert.strictEqual(waitCat(asks), 'decision', '要人回的題照 type 分類');
+// 抽屜標頭的 you 樣式照 needsYou，問題框照 waiting 顯示（review R1.4）
+assert.ok(html.includes('<header class="dh${needsYou(c)?\' you\':\'\'}">'), '抽屜標頭的等你樣式要經 needsYou');
+assert.ok(html.includes("${c.waiting?askBox(c):'<p class=\"note\">沒有在等你</p>'}"), '抽屜的問題框照 waiting 顯示');
 const act = /data-act="([^"]+)"/.exec(scoped)[1];
 assert.ok(html.includes(`if(a==='${act}'){setScope('all');return;}`), `click handler 要處理 data-act="${act}"，並把範圍切回全部`);
 JS
