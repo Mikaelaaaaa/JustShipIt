@@ -334,4 +334,27 @@ out="$(opsx answer p --sub s --gate g1 照建議 2>&1)"; assert_eq "$?" 0 "已�
 assert_grep '^answer: 照建議$' "$S2/gates.md"
 echo "$out" | grep -qF '已寫入，p 的 pane 已歸 c1、c2，沒有送進 agent' || fail "要列出兩張子卡: $out"
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
+
+# --- 兩個角色同時答同一題只寫進一個（驗收：oneshot-load-limits specs/coordinator-one-shot「兩個角色同時答同一題只寫進一個」，反例）---
+# 甲讀完 gates.md 停 2 秒才寫；乙在這段時間裡起。沒有鎖時乙一定也讀到 open、兩個都寫；有鎖時乙一定等甲寫完
+mk_change "$R" race; Q="$R/openspec/changes/race"
+printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n選項: 甲 | 乙\n' > "$Q/gates.md"
+OPSX_TEST_ANSWER_READ_DELAY=2 opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!
+sleep 0.5
+opsx answer race --gate g2 --by coordinator -- "協調者判斷：乙。依據：y" > "$FX/race-b.out" 2>&1 & pb=$!
+ra=0; rb=0; wait "$pa" || ra=$?; wait "$pb" || rb=$?
+assert_eq "$ra" 0 "先讀的甲要寫進去: $(cat "$FX/race-a.out")"
+[ "$rb" -ne 0 ] || fail "後到的乙要被拒: $(cat "$FX/race-b.out") $(cat "$Q/gates.md")"
+grep -q '不是 open' "$FX/race-b.out" || fail "乙被拒要說不是 open: $(cat "$FX/race-b.out")"
+assert_eq "$(grep -c '^answer: ' "$Q/gates.md")" 1 "g2 只能有一行 answer: $(cat "$Q/gates.md")"
+assert_grep '^answer: 協調者判斷：甲。' "$Q/gates.md"
+# 不同題同時作答都寫得進去（正例）
+printf '## g2\ntype: decision\nstatus: open\n問題: 用哪個\n\n## g3\ntype: decision\nstatus: open\n問題: 放哪\n' > "$Q/gates.md"
+opsx answer race --gate g2 --by coordinator -- "協調者判斷：甲。依據：x" > "$FX/race-a.out" 2>&1 & pa=$!
+opsx answer race --gate g3 --by coordinator -- "協調者判斷：乙。依據：y" > "$FX/race-b.out" 2>&1 & pb=$!
+wait "$pa" || fail "g2 要答得進去: $(cat "$FX/race-a.out")"
+wait "$pb" || fail "g3 要答得進去: $(cat "$FX/race-b.out")"
+awk '/^## g2/{f=1} /^## g3/{f=0} f' "$Q/gates.md" | grep -q '^answer: 協調者判斷：甲。' || fail "g2 的答案要在: $(cat "$Q/gates.md")"
+awk '/^## g3/{f=1} f' "$Q/gates.md" | grep -q '^answer: 協調者判斷：乙。' || fail "g3 的答案要在: $(cat "$Q/gates.md")"
+assert_eq "$(grep -c '^status: answered' "$Q/gates.md")" 2 "g2 與 g3 都要 answered: $(cat "$Q/gates.md")"
 echo ok
