@@ -4,7 +4,7 @@
                             重導向裡的 &（2>&1、>&2、>&檔名、&>檔名）不算分隔；$(…)、反引號、<(…)、>(…) 與算術 $((…)) 裡的
                             命令替換拆成自己的段。heredoc 骨架已經處理過（非直譯器的本體與結尾行已移掉），這裡不再碰。
     cmdsegments.py writes   stdin 一條骨架，每個寫檔目標印一行：重導向 >、>>、>&檔名，tee，cp 與 mv 的最後一個參數（再加上它當目錄時
-                            每個來源放進去的路徑，見 copy_targets）與 -t 的資料夾，git mv 的最後一個參數，sed -i 改寫的檔，
+                            每個來源放進去的路徑，單一來源讀不全時也加，見 copy_targets）與 -t 的資料夾，git mv 的最後一個參數，sed -i 改寫的檔，
                             yq -i 與 awk -i inplace 的每個非選項參數（分不出哪個是運算式，都算候選）；命令字前的關鍵字（{、then、!…）、NAME=值、
                             command、env、sudo、nice 這類包裝指令連同它們的選項與路徑前綴不算（command_words）。tee、cp、mv 的第一個全字的 --
                             （git mv 另認 --end-of-options）之後全是參數，以 - 開頭的字也是寫檔目標的候選。
@@ -40,8 +40,11 @@
                             xargs、watch、parallel 與 find -exec／-execdir／-ok／-okdir 帶起的，或後面有 push、commit、add）；只是當參數提到 git 的（grep -rn git --include=…）不給；
                             命令字是展開出來就是 git 的 ${…}、$(…)（${G:-git}、$(echo git)，見 EXPANDED_GIT）也給，這種只印 gopts、不印 call；
                             unreadable、子命令：命令字是 git、子命令那個字讀不出（變數、命令替換、程序替換、引號字串、萬用字元）；
-                            stdin-shell、shell 名：shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來（位置參數是 -、/dev/stdin、<(…) 也算，
-                            shell 前面有 timeout、stdbuf 這類包裝指令也算）；
+                            unreadable、命令字：命令字是展開出來就是 git 的 ${…}、$(…)，後面的字有 push、commit 或 add；
+                            stdin-shell、shell 名或 source、.：跑的指令文字讀不到（reads_stdin_commands）。shell 沒有 -c 字串，指令文字從
+                            管線、<<<、程序替換（< <(…)、0< <(…)）或 -s 進來，位置參數是 -、/dev/stdin、<(…) 也算；source、. 的第一個參數是
+                            <(…)、-、/dev/stdin，或沒有參數而 stdin 從管線、<<<、程序替換進來；從檔案讀（bash < x.sh）不算。
+                            stdin 從哪來由 stdin_source 讀成一個值。shell 前面有 timeout、stdbuf 這類包裝指令也算；
                             interpreter、直譯器名：python、node、perl、ruby 的 -c／-e／-p／-E 字面字串或 heredoc 本體同時含 git 與
                             push、commit、add；
                             addexcludes、個數：原文 git add 的排除 pathspec 裡骨架收成 ''／"" 的有幾個（見 emptied_add_excludes），沒有就不印；
@@ -574,15 +577,17 @@ def bsd_positional(words: list[str]) -> list[str]:
 
 def copy_targets(args: list[str]) -> list[str]:
     """cp、mv 寫到的路徑：最後一個參數；它是目錄時（來源不只一個，或結尾是 /）再加上每個來源放進去的路徑。
-    來源只有一個、結尾不是 / 時看不出目標是不是既有目錄（同一條指令可能先 mkdir），來源檔名不分大小寫含 .env 時
-    目標本身與 <目標>/<來源檔名> 兩種都算；只含 env 的（test_env.py）不算，否則改名測試檔會多出一個像測試目錄的目標。
-    shortcut: 只有檔名提到 env 的來源才多算放進目錄的讀法（單一來源看 .env、帶萬用字元的來源看 env），cp a.test.ts tests/a.test.ts、
+    來源只有一個、結尾不是 / 時看不出目標是不是既有目錄（同一條指令可能先 mkdir），來源檔名不分大小寫含 .env，
+    或讀不全（引號、變數、命令替換：cp "$ENV_SRC" dist）時，目標本身與 <目標>/<來源檔名> 兩種都算；讀不全的那個交給
+    grant-gate 的引號檔名規則，指令提到 env 才擋。只含 env 的（test_env.py）不算，否則改名測試檔會多出一個像測試目錄的目標。
+    shortcut: 只有檔名提到 env 或讀不全的來源才多算放進目錄的讀法（帶萬用字元的來源看 env），cp a.test.ts tests/a.test.ts、
     cp src/*.txt out/ 不加；萬用字元沒寫出 env 的（cp config/* deploy/ 帶走 prod.env）靠 .gitignore，真的有人這樣寫 env 檔再補。"""
     target, sources = args[-1], args[:-1]
     names = [source.rstrip("/").rsplit("/", 1)[-1] for source in sources]
     single = len(sources) == 1 and not target.endswith("/")
     names = [name for name in names
-             if ("env" in name.lower() if re.search(r"[*?\[]", name) else not single or ".env" in name.lower())]
+             if ("env" in name.lower() if re.search(r"[*?\[]", name)
+                 else not single or ".env" in name.lower() or re.search(r"[\"'$`]", name))]
     return [target] + [target.rstrip("/") + "/" + name for name in names]
 
 
@@ -1210,8 +1215,14 @@ COMMENT_LINE = re.compile(r"^[ \t]*#.*$", re.M)
 PY_MULTILINE_STRING = re.compile(r"\"\"\"|'''|\\\n")
 GIT_IN_STRING = re.compile(r"\bgit\b")
 GIT_WRITE_IN_STRING = re.compile(r"\b(?:push|commit|add)\b")
-HERE_STRING = re.compile(r"\d*<<<")
 STDIN_FILES = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
+# 簡單指令的 stdin 從哪來（simple_commands 的第三欄）。後三種的文字 hook 讀不到
+STDIN_NONE, STDIN_FILE, STDIN_HEREDOC, STDIN_PIPE, STDIN_HERE_STRING, STDIN_PROCSUB = "", "file", "heredoc", "pipe", "here-string", "procsub"
+STDIN_UNREADABLE = frozenset((STDIN_PIPE, STDIN_HERE_STRING, STDIN_PROCSUB))
+# fd 0 的輸入重導向：<、0<、<<<、<<、<<-；<&、<> 讀什麼看不出，當成檔案
+STDIN_REDIRECT = re.compile(r"(0?)(<<<|<<-?|<(?![&>]))")
+# 會把讀進來的文字當指令跑的命令
+SOURCES = frozenset(("source", "."))
 # 只改執行方式、後面接著要跑的指令的包裝指令；它們的選項與數字、時間、訊號這類值略過，下一個字才是被跑的指令
 RUN_WRAPPERS = frozenset(("timeout", "stdbuf", "doas", "setsid", "ionice", "chrt", "taskset", "unbuffer", "caffeinate",
                           "sudo", "env", "nice", "nohup", "command", "time", "exec"))
@@ -1313,8 +1324,30 @@ def _expand_braces(word: str, out: list[str]) -> None:
     out.append(word)
 
 
-def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
-    """骨架（cmd-skeleton.pl --subshells）裡每個會執行的簡單指令，回 (前面的運算子, 字列, 有沒有 <<<)。
+def stdin_source(before: str, tokens: list[str], openers: list[str] | None) -> str:
+    """一個簡單指令的 stdin 來源：最後一個 fd 0 的輸入重導向說了算，目標是 <(…) 時是程序替換；沒有重導向時，前面是 | 就是管線。
+    tokens 是 lift 過的骨架 token，替換是 LIFTED 記號，openers 是記號編號對到的開頭；openers 是 None（記號跟本體對不上）時
+    每個記號都當程序替換，只會多擋。"""
+    source = STDIN_PIPE if before == "|" else STDIN_NONE
+    for k, token in enumerate(tokens):
+        m = STDIN_REDIRECT.match(token)
+        if not m:
+            continue
+        op = m.group(2)
+        if op == "<<<":
+            source = STDIN_HERE_STRING
+        elif op.startswith("<<"):
+            source = STDIN_HEREDOC
+        else:
+            target = token[m.end():] or (tokens[k + 1] if k + 1 < len(tokens) else "")
+            sub = LIFTED_NUMBERED.fullmatch(target)
+            procsub = sub and (openers is None or openers[int(sub.group(1))] == "<(")
+            source = STDIN_PROCSUB if procsub else STDIN_FILE
+    return source
+
+
+def simple_commands(skeleton: str) -> list[tuple[list[str], str]]:
+    """骨架（cmd-skeleton.pl --subshells）裡每個會執行的簡單指令，回 (字列, stdin 來源，見 stdin_source)。
     字列去掉命令字前的關鍵字與包裝指令、拿掉重導向、展開大括號；$(…)、反引號與 bash -c、eval 的字串各自再讀成簡單指令，
     在外層的字裡照原文寫回 $(…)，程序替換寫回 <(…)、>(…)（本體數目跟記號對不上時寫成 $(…)）。"""
     openers: list[str] = []
@@ -1330,18 +1363,19 @@ def simple_commands(skeleton: str) -> list[tuple[str, list[str], bool]]:
     for before, seg, _ in split_with_ops(numbered):
         tokens = seg.split()
         words = command_words(git_words(tokens, strict=False))
-        rows.append((before, [restore(w) for word in words for w in expand_braces(word)],
-                     any(HERE_STRING.match(t) for t in tokens)))
+        rows.append(([restore(w) for word in words for w in expand_braces(word)], stdin_source(before, tokens, openers if exact else None)))
     for body in inner:
         rows += simple_commands(body)
     return rows
 
 
-def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bool:
-    """shell 沒有 -c 字串，指令文字從管線、<<< 或 -s 進來。第一個位置參數是 -、/dev/stdin 這類 stdin 的檔名時，也是讀 stdin。
-    第一個位置參數是 <(…) 時，指令文字是程序替換的輸出，一樣讀不到。"""
+def reads_stdin_commands(words: list[str], stdin: str) -> bool:
+    """words[0] 是 shell 或 source、.，它跑的指令文字 hook 讀不到。第一個位置參數是 <(…)（程序替換的輸出）時讀不到。
+    shell 沒有 -c 字串時，stdin 是讀不到的來源（STDIN_UNREADABLE）或帶 -s，而且沒有腳本檔名或檔名是 -、/dev/stdin 這類 stdin 的檔名時讀不到。
+    source、. 沒有選項：第一個參數是 stdin 的檔名，或沒有參數而 stdin 讀不到時讀不到。"""
+    sourcing = words[0] in SOURCES
     options, i = set(), 1
-    while i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
+    while not sourcing and i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
         word = words[i]
         i += 1
         if word.startswith("--"):
@@ -1354,8 +1388,10 @@ def reads_stdin_commands(before: str, words: list[str], here_string: bool) -> bo
     i += words[i:i + 1] == ["--"]
     if words[i:i + 1] and words[i].startswith("<("):
         return True
+    if sourcing:
+        return words[i] in STDIN_FILES if i < len(words) else stdin in STDIN_UNREADABLE
     from_stdin = i >= len(words) or words[i] in STDIN_FILES
-    return (before == "|" or here_string or "s" in options) and ("s" in options or from_stdin)
+    return (stdin in STDIN_UNREADABLE or "s" in options) and ("s" in options or from_stdin)
 
 
 ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
@@ -1527,9 +1563,9 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
     for name, body in interpreter_texts(command):
         if GIT_IN_STRING.search(body) and GIT_WRITE_IN_STRING.search(body):
             rows.append(("interpreter", name))
-    for before, words, here_string in simple_commands(proc.stdout):
+    for words, stdin in simple_commands(proc.stdout):
         run = words[run_command_index(words):]
-        if run and run[0].rsplit("/", 1)[-1] in SHELLS and reads_stdin_commands(before, run, here_string):
+        if run and run[0].rsplit("/", 1)[-1] in SHELLS | SOURCES and reads_stdin_commands(run, stdin):
             rows.append(("stdin-shell", run[0].rsplit("/", 1)[-1]))
         command_at = run_command_index(words, GIT_RUN_WRAPPERS)
         for i, word in enumerate(words):
@@ -1538,6 +1574,9 @@ def git_calls(command: str) -> list[tuple[str, ...]]:
                 unknown = unknown_global_option(words[i + 1:len(words) - len(rest) - (1 if sub else 0)])
                 if unknown:
                     rows.append(("gopts", unknown))
+                # 不當成 git 讀進 call 列：gitdirs 讀不出這種命令字的目標，兩邊讀法對不上會漏
+                if {sub, *rest} & {"push", "commit", "add"}:
+                    rows.append(("unreadable", word))
                 continue
             if word.rsplit("/", 1)[-1] != "git":
                 continue

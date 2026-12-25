@@ -424,6 +424,11 @@ state_target_check() { # <寫檔目標>
   is_state_file "$abs" && level3 "改 opsx 的授權狀態（${1}）"
   return 0
 }
+# $cmd 的寫檔目標（cmdsegments.py writes）。用 --subshells 的骨架：預設骨架把引號裡的 $(…) 攤成「 ; … ; 」，切斷外層指令，
+# cp "$(x)" app/.env 就讀不到 app/.env；包成 $(…) 時 writes 自己拆出本體，外層的字都留著
+bash_write_targets() {
+  printf '%s' "$cmd" | perl "$OPSX_ROOT/hooks/cmd-skeleton.pl" --subshells | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes
+}
 # Bash 寫授權狀態檔：重導向、tee、cp、mv 的目標照 cmdsegments.py writes 算。sed -i 它認不得，另看 sed 那一段的檔案參數（design D8）。只讀不擋
 bash_state_write_checks() {
   local targets t segs seg w words
@@ -442,7 +447,7 @@ bash_state_write_checks() {
       done
     done <<< "$segs"
   fi
-  targets="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
+  targets="$(bash_write_targets)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     state_target_check "$t"
@@ -538,7 +543,7 @@ bash_write_checks() {
         esac
       done <<< "$targets" ;;
   esac
-  targets="$(cmd_skeleton "$cmd" | "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
+  targets="$(bash_write_targets)" || deny "opsx 授權閘門：讀不懂指令的寫檔目標（cmdsegments.py writes 失敗），先擋下"
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     case "$t" in /dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) continue ;; esac

@@ -119,6 +119,29 @@ for c in 'cp src/*.txt out/' 'cp README.md docs' 'cp .env.example dist'; do
   assert_eq "$out" "" "寫進目錄的一般檔不因 env 或萬用字元擋下（${c}）: $(reason "$out")"
 done
 
+# 驗收：openspec/changes/shell-stdin-expanded-git/specs/guard-env-add/spec.md
+# Scenario: 萬用字元配得到 env 樣本檔名就擋下
+# .env.exampl? 配不到三個樣本檔名，但檔名寫出 .env.、配得到 .env.examplz 這種 env 檔，照既有的「讀不全且提到 env」擋
+for c in 'git add .en?' 'git add .e[n]v' 'git add .*' 'git add *.env' 'git add *' 'git add src/*' 'git add config/prod.e?v' 'git add .EN?' \
+  'git add .env.exampl?'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" deny "萬用字元配得到 env 檔名要擋（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'Only .env.example' || fail "理由要說只有 .env.example 放行（${c}）: $(reason "$out")"
+done
+out="$(at 'git add .en?')"
+reason "$out" | grep -qF 'list each file by name' || fail "萬用字元的理由要請逐檔寫名字: $(reason "$out")"
+# Scenario: 萬用字元配不到 env 樣本檔名放行
+for c in 'git add src/*.ts' 'git add docs/*.md' 'git add test_?.py' 'git add .e[x]v'; do
+  out="$(at "$c")"
+  assert_eq "$(decision "$out")" allow "萬用字元配不到 env 檔名要放行（${c}）: $(reason "$out")"
+done
+# Scenario: 寫檔目標的萬用字元配得到 env 樣本檔名就擋下
+out="$(gg 'cp /tmp/x .en?')"
+assert_eq "$(decision "$out")" deny "寫到配得到 env 的萬用字元要擋: $(reason "$out")"
+# Scenario: 寫檔目標的萬用字元配不到 env 樣本檔名不因 env 擋下
+out="$(gg 'cp /tmp/x out/*.txt')"
+! reason "$out" | grep -qiE 'env' || fail "配不到 env 的萬用字元不該因 env 擋下: $(reason "$out")"
+
 # 兩支 hook 讀同一份規則：規則只寫在 hooks/_env-file.sh
 grep -q '_env-file.sh' "$H/security-guard.sh" || fail "security-guard 要讀 hooks/_env-file.sh"
 grep -q '_env-file.sh' "$H/opsx-grant-gate.sh" || fail "opsx-grant-gate 要讀 hooks/_env-file.sh"

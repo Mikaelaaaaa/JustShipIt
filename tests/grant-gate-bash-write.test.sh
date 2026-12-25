@@ -166,4 +166,16 @@ for c in '(( 1 )) && echo x > app/.en*' 'echo [[ > app/.en* ]]' '[[ -f a ]] > ap
   "cp a 'x['*"; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "真的寫到萬用字元的檔要擋（${c}）"
 done
+# 驗收：openspec/changes/shell-stdin-expanded-git/specs/guard-env-add/spec.md
+# Scenario: cp 讀不全的單一來源寫進目錄要授權
+for c in 'cp "$ENV_SRC" dist' 'mv "$ENV_SRC" dist' 'cp "$(ls config/.env*)" dist' 'cp "my .env" dist'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "讀不全的單一來源、指令提到 env 要擋（${c}）: $(reason "$out")"
+done
+# 引號裡的命令替換不切斷外層指令：後面的目標照樣讀到
+out="$(gg 'cp "$(echo a)" app/.env')"; assert_eq "$(decision "$out")" deny "引號裡的命令替換之後的 env 目標要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（cp \"\$(echo a)\" app/.env）: $(reason "$out")"
+# Scenario: cp 讀不全的來源、指令沒提 env 時不因 env 擋下
+for c in 'cp "$SRC" dist' 'mv "$f" out'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "讀不全的來源沒提 env 不該出聲（${c}）: $(reason "$out")"
+done
 echo "grant-gate-bash-write ok"

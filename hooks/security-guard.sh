@@ -34,11 +34,14 @@ OPSX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 
 # Which git subcommands the command runs, read only from cmdsegments.py gitcalls: a spelling it cannot read is denied
-# rather than taken for no git command. The skeleton has split words put back together (g''it is git), so a skeleton with
-# none of these names calls no git, shell or interpreter by its own words; a command word built at run time ($(printf g%s it))
-# is not read, as design D1 accepts.
+# rather than taken for no git command. That covers a git subcommand that is not literal, a command word that expands
+# to git (${G:-git}, $(echo git)) followed by push, commit or add, and a shell, source or . that runs text from a pipe,
+# a <<< string or a <(…) process substitution. The skeleton has split words put back together (g''it is git), so a
+# skeleton with none of these names calls no git, shell, source or interpreter by its own words; a command word built at
+# run time that does not show git ($GIT, $(printf g%s it)) is not read, as design D1 accepts.
 GIT_CALLS=""
-if [[ "$SKELETON" =~ git|sh|python|node|perl|ruby|eval ]]; then
+GITCALLS_WORDS='git|sh|python|node|perl|ruby|eval|source|(^|[[:space:];&|(])\.[[:space:]]'
+if [[ "$SKELETON" =~ $GITCALLS_WORDS ]]; then
   # shellcheck source=/dev/null
   source "$OPSX_ROOT/bin/lib/python.sh"
   opsx_python_load || deny "cannot read the command: no python to run cmdsegments.py gitcalls, so the git checks cannot run. $OPSX_PY_ERR"
@@ -47,7 +50,7 @@ if [[ "$SKELETON" =~ git|sh|python|node|perl|ruby|eval ]]; then
 fi
 while IFS=$'\x1f' read -r kind name _; do
   case "$kind" in
-    unreadable) deny "git: cannot read the subcommand $name (a variable, command substitution, quoted text or wildcard), so the push, add and commit checks cannot tell what this git command does. Write the subcommand literally (git push, git add, git commit, git status …) and run that git command on its own." ;;
+    unreadable) deny "git: cannot read $name, the subcommand or a command word that expands to git (a variable, command substitution, quoted text or wildcard), so the push, add and commit checks cannot tell what this git command does. Write the subcommand literally, after a literal git (git push, git add, git commit, git status …) and run that git command on its own." ;;
     stdin-shell) deny "$name: it reads the commands it runs from a pipe, a <<< string, -s or a <(…) process substitution, which the checks cannot read. Write the commands to a file and run the file (download a script to a file before you run it), or run them directly." ;;
     braces) deny "cannot read the command: $name, so the git checks cannot tell which words it runs. Write the words out, or use fewer {…} groups in one word." ;;
     interpreter) deny "$name: its -c, -e, -p or -E string or its heredoc calls git push, commit or add, which the checks cannot follow, so run the git command directly, as its own command." ;;
@@ -396,7 +399,11 @@ while IFS= read -r path; do
   [[ ( "$path" == "''" || "$path" == '""' ) && "$PLACEHOLDERS" -le "${EMPTIED_EXCLUDES:-0}" ]] && continue
   if [[ -n "$path" ]] && env_path_held "$path" "$COMMAND"; then
     UNREADABLE_NOTE=""
-    is_env_file "$path" || UNREADABLE_NOTE=" The path cannot be read (a wildcard, quotes, a variable or a command substitution) and the command mentions env, so write the literal file name."
+    if glob_matches_env "$path"; then
+      UNREADABLE_NOTE=" The wildcard can match an env file name (.env, .env.local, prod.env), so list each file by name."
+    elif ! is_env_file "$path"; then
+      UNREADABLE_NOTE=" The path cannot be read (a wildcard, quotes, a variable or a command substitution) and the command mentions env, so write the literal file name."
+    fi
     deny "Adding env files is blocked ($path; .env, .env.<anything> and *.env are env files). Only .env.example files should be committed.${UNREADABLE_NOTE}"
   fi
 done < <(tr ' ' '\n' <<< "$ADD_ARGS")
