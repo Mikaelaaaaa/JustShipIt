@@ -152,6 +152,10 @@ CONSIDER_ROWS = [
     ("- a.ts:3 測試沒蓋到空字串 · 接受(在本卡修)", [mergeready.OPEN_REVIEW]),
     ("- a.ts:3 使用者不 · 接受度低（見 D2）", [mergeready.OPEN_REVIEW]),
     ("- a.ts:3 測試沒蓋到空字串 · 開卡 foo（併入）之後再看", [mergeready.OPEN_REVIEW]),
+    # 只容許一段：兩段備註、括號後面還有括號都不算
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（a）（b）", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 接受（a）之後（b）", [mergeready.OPEN_REVIEW]),
+    ("- a.ts:3 測試沒蓋到空字串 · 開卡 foo（a）（b）", [mergeready.OPEN_REVIEW]),
 ]
 for item, want in CONSIDER_ROWS:
     for heading in ("### Consider", "### 確認時看到的其他 bug"):

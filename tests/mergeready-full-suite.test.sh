@@ -61,6 +61,12 @@ REASON_ROWS = [
     ("全套：pass=140 fail=0 · 9f8e7d6", FULL),
     ("全套：running · abc1234", FULL),
     ("全套：找不到測試指令，沒跑 · 9f8e7d6", FULL),
+    # 只容許一段備註：兩段、或括號後面還有括號，都是讀不懂
+    ("全套：pass=1 fail=0 · abc1234（a）（b）", UNREAD + "全套：pass=1 fail=0 · abc1234（a）（b）"),
+    ("全套：pass=1 fail=0 · abc1234（a）之後（b）", UNREAD + "全套：pass=1 fail=0 · abc1234（a）之後（b）"),
+    # 讀不懂先於 sha：sha 舊又讀不懂時要說讀不懂，不說沒跑完
+    ("全套：跑到一半 · 9f8e7d6", UNREAD + "全套：跑到一半 · 9f8e7d6"),
+    ("全套：pass=140 fail=0", UNREAD + "全套：pass=140 fail=0"),
 ]
 for line, want in REASON_ROWS:
     got = suite_reason(mergeready.blockers("x", MR, False, "idle", BASE.format(line=line), "# 邏輯表\n"))
