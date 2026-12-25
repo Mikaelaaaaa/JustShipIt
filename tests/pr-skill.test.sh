@@ -21,6 +21,9 @@ for f in build failed rows marks; do [ -s "$FX/$f" ] || fail "references/logic-m
 # --- 邏輯表在開好 MR 之後產一次 ---
 assert_fixed 'After the MR URL is in report.md, `Read references/logic-map.md` and follow it' "$STEP"
 assert_fixed 'build nothing, however far the head has moved since' "$STEP"
+# step 5c 與 references/logic-map.md 的例外要一致：使用者還沒審過、logic-map.md 不見了就重產
+assert_fixed 'a card the user has not approved yet whose logic-map.md is gone from its directory' "$STEP"
+assert_fixed 'a card the user has not approved yet whose logic-map.md is gone from its directory' "$FX/build"
 assert_fixed 'Skip this section when the line under `## 邏輯表` in report.md is `openspec/changes/<slug>/logic-map.md · <sha>` for this card, whatever the sha, or starts with `skip：`.' "$FX/build"
 assert_fixed 'Run no map check here' "$SK"
 # 上一個 pane 停在開 MR 與產表之間：直接補產
