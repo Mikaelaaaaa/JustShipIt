@@ -503,6 +503,38 @@ own.txt" "$1：解過衝突的 f.txt 與自己的 own.txt 在範圍內"
 mb_crisscross mb3a "2026-01-01T00:00:00" "2026-01-02T00:00:00"
 mb_crisscross mb3b "2026-01-02T00:00:00" "2026-01-01T00:00:00"
 
+# 情況四：HEAD 跟同一條依賴有兩個互相獨立的 merge-base（本分支與 dep 各自合過同一條不是 main 祖先的分支 w），
+# 兩個同屬 dep，不能當成兩個依賴互相比對而報「dep 與 dep 互相衝突」。dep 與 w 都改 f.txt
+mb_setup mb4
+g switch -q main
+commit_file f.txt c0
+g push -q origin main
+g switch -q feat/dep/m
+g merge -q --no-edit main
+commit_file f.txt dep
+g push -q origin feat/dep/m
+g switch -q main
+g switch -q -c feat/w/m
+commit_file f.txt w
+g push -q origin feat/w/m
+g switch -q feat/dep/m
+g switch -q -c feat/own/m
+commit_file own.txt own
+g merge -q --no-edit feat/w/m >/dev/null 2>&1
+printf 'resolved\n' > "$R/f.txt"; g add f.txt; g commit -q --no-edit
+g switch -q feat/dep/m
+g merge -q --no-edit feat/w/m >/dev/null 2>&1
+printf 'resolved\n' > "$R/f.txt"; g add f.txt; g commit -q --no-edit
+commit_file dep2.txt dep2
+g push -q origin feat/dep/m
+g switch -q feat/own/m
+assert_eq "$(g merge-base --all HEAD origin/feat/dep/m | wc -l | tr -d ' ')" 2 "mb4：HEAD 跟 dep 有兩個 merge-base"
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "同一條依賴有兩個 merge-base 且改同一檔：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/err")" "" "mb4：stderr 是空的"
+assert_eq "$(files_in "$out")" "f.txt
+own.txt" "mb4：解過衝突的 f.txt 與自己的 own.txt 在範圍內"
+
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] || fail "沒給 slug 要非零退出"
