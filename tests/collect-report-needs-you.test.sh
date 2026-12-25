@@ -193,10 +193,17 @@ mkr h-suite-note abc1234def '全套：pass=10 fail=0 · abc1234（main 上重跑
 mkr h-fix-garbled abc1234def '全套：跑了一半 · abc1234' "$(OK_MAP h-fix-garbled)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
 mkr h-bg abc1234def '全套：running · abc1234' "$(OK_MAP h-bg)" '沒有待改的項目' ''
 mkr h-run abc1234def '全套：running · abc1234' "$(OK_MAP h-run)" '沒有待改的項目' ''
+# 邏輯表那一行已經指到本卡時 pr 5c 不重產（D3）：檔案不見、行尾多了字，都交協調者
+mkr h-map-gone abc1234def '' "$(OK_MAP h-map-gone)" '沒有待改的項目' ''
+mv "$ROOT/r/openspec/changes/h-map-gone/logic-map.md" "$ROOT/r/openspec/changes/h-map-gone/logic-map.old"
+mkr h-map-tail abc1234def '' "$(OK_MAP h-map-tail)（重產中）" '沒有待改的項目' ''
+# 殘留的等背景紀錄只擋 babysit 處理的 hold，pr 處理的照常交回（D6）
+mkr h-fix-bg abc1234def '' "$(OK_MAP h-fix-bg)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
 mkdir -p "$OPSX_STATE_DIR/stop-said"
 printf '等背景工作（babysit 站）\n2026-12-25T10:00:00+08:00\n' > "$OPSX_STATE_DIR/stop-said/r-h-bg"
+printf '等背景工作（babysit 站）\n2026-12-25T10:00:00+08:00\n' > "$OPSX_STATE_DIR/stop-said/r-h-fix-bg"
 DISP='{'
-for s in h-suite h-after h-map h-fix h-format h-fix-suite h-suite-format h-suite-review h-suite-garbled h-suite-note h-fix-garbled h-bg; do DISP="$DISP\"r/$s\":{\"pane\":\"p1\",\"mode\":\"autopilot\"},"; done
+for s in h-suite h-after h-map h-fix h-format h-fix-suite h-suite-format h-suite-review h-suite-garbled h-suite-note h-fix-garbled h-bg h-map-gone h-map-tail h-fix-bg; do DISP="$DISP\"r/$s\":{\"pane\":\"p1\",\"mode\":\"autopilot\"},"; done
 printf '%s"r/h-run":{"pane":"p1","mode":"autopilot"}}' "$DISP" > "$OPSX_STATE_DIR/dispatch.json"
 J="$(opsx collect --root "$ROOT")"; assert_eq "$?" 0 "collect rc: $J"
 hold_is() { # <slug> <hold> <說明>
@@ -216,6 +223,9 @@ hold_is h-suite-format "等 agent 跑全套" "全套沒過加格式不對，agen
 hold_is h-suite-garbled "等 agent 跑全套" "全套行的計數讀不懂"
 hold_is h-suite-note "等 agent 跑全套" "全套行行尾多了說明"
 hold_is h-fix-garbled "等 agent 修" "全套行讀不懂加要改的列，pr 先於 babysit"
+hold_is h-map-gone "等協調者：邏輯表沒產" "那一行指到本卡但檔案不見"
+hold_is h-map-tail "等協調者：邏輯表沒產" "那一行指到本卡但行尾多字"
+hold_is h-fix-bg "等 agent 修" "要改的列加殘留的等背景紀錄"
 C="$(card "$J" r h-suite-review)"
 assert_eq "$(q "$C" waiting.type)" "report 待你決定" "全套沒過旁邊有要人決定的項目：$C"
 assert_eq "$(q "$C" section)" 待處理 "全套沒過旁邊有要人決定的項目：$C"

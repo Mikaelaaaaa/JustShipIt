@@ -19,7 +19,7 @@
 #        logic_map（卡目錄 logic-map.md 的全文，已歸檔的卡也讀；沒有檔時 null，讀不了時 null 並記一筆 errors）,
 #        stopped{reason, at}（<state>/stop-said/<repo>-<slug> 的兩行，Stop hook 最後一次放行的原因與時間；沒有、不到兩行、讀不了、已歸檔時 null）,
 #        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等 agent 修（邏輯表只剩要改的列）| 等 agent 產邏輯表 | 等 agent 跑全套 | 等 agent 判審後改動 |
-#              等協調者：邏輯表格式不對（MR 全綠、只差這幾條 report 類條件時，見 AGENT_HOLDS）| 等 relaunch | 使用者往後排 | 等協調者；其他欄 null）,
+#              等協調者：邏輯表格式不對 | 等協調者：邏輯表沒產（MR 全綠、只差這幾條 report 類條件時，見 AGENT_HOLDS）| 等 relaunch | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
 #        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
@@ -350,17 +350,30 @@ def merge_blockers(card, agent_status):
 
 # report 類條件是 MR 全綠、只差 report.md 或邏輯表的條件，每條都有一個處理者。要人決定的兩條另外列；
 # 其餘照站序排：pr 處理的在 babysit 前面，因為 pr 修完後 babysit 會在新的 head 上重跑全套（design D4），
-# 協調者那條排最後，因為沒有 skill 會自己重產已經指到本卡的邏輯表（design D3）。
-# coordinate.py 的 HAND_BACK 用同樣的 hold 字串查要送哪個 skill。
+# 協調者那兩條排最後，因為沒有 skill 會自己重產已經指到本卡的邏輯表（design D3）。
+# coordinate.py 的 HAND_BACK 用同樣的 hold 字串查要送哪個 skill，tests/hold-table-sync.test.sh 對兩邊。
 FOR_HUMAN = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP}
+# mergeready 只說邏輯表沒產好；那一行已經指到本卡時 pr 5c 不重產，看板另外記成這一條
+MAP_LOST = "邏輯表那一行指到本卡但沒產好"
 AGENT_HOLDS = (
     (mergeready.UNHANDLED_FIX, "等 agent 修"),
     (mergeready.MAP_NOT_READY, "等 agent 產邏輯表"),
     (mergeready.FULL_SUITE, "等 agent 跑全套"),
     (mergeready.CHANGED_AFTER, "等 agent 判審後改動"),
     (mergeready.MAP_FORMAT, "等協調者：邏輯表格式不對"),
+    (MAP_LOST, "等協調者：邏輯表沒產"),
 )
 REPORT_ONLY = FOR_HUMAN | {b for b, _ in AGENT_HOLDS}
+# babysit 處理的 hold 在背景全套跑完前交回會讓 6b 再跑一次全套，所以排在等背景之後（design D6）
+BABYSIT_HOLDS = {h for b, h in AGENT_HOLDS if b in (mergeready.FULL_SUITE, mergeready.CHANGED_AFTER)}
+
+def map_points_here(card):
+    """report.md `## 邏輯表` 那一行含本卡的 logic-map.md 路徑；行尾多了字也算，pr 5c 看到就不重產。"""
+    try:
+        line = mergeready.logic_map_line(read(os.path.join(card["dir"], "report.md")))
+    except (UnicodeDecodeError, OSError):
+        return False
+    return "openspec/changes/%s/logic-map.md" % card["slug"] in (line or "")
 
 def waiting_of(card, gates, agent_status):
     for g in gates:
@@ -378,6 +391,8 @@ def waiting_of(card, gates, agent_status):
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
     # 依賴沒合只擋合併，不把要人決定的事藏起來
     own = {b for b in blockers or [] if not mergeready.is_dep_blocker(b)}
+    if mergeready.MAP_NOT_READY in own and map_points_here(card):
+        own = own - {mergeready.MAP_NOT_READY} | {MAP_LOST}
     report_only = own <= REPORT_ONLY and agent_status in ("idle", "done")
     # 旁邊有要人決定的項目時整張卡標給人；沒有時交給表上第一個處理者
     for_human = FOR_HUMAN & own
@@ -432,9 +447,10 @@ def hold_of(card, waiting, agent_status, stopped, answered):
     if agent_status in ("working", None): return None
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
-    # 背景全套還在跑時交回 babysit 會讓 6b 再跑一次全套，所以等背景排在 agent 處理者前面（design D6）
+    hold = card.get("agent_hold")
+    if hold and hold not in BABYSIT_HOLDS: return hold
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
-    if card.get("agent_hold"): return card["agent_hold"]
+    if hold: return hold
     # 停住時間比回答新，是 agent 接手後又停了，答案不再是它在等的事
     stopped_at = aware(stopped["at"]) if stopped else None
     if answered and (stopped_at is None or answered > stopped_at) and now_dt - answered <= TAKEOVER: return "等 agent 接手"
