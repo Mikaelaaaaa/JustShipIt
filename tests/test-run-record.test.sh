@@ -270,6 +270,15 @@ hook "$R" PostToolUseFailure 'pytest tests/test_a.py' "$FX/pytest-twice-fail.txt
 assert_eq "$(lines "$J")" "$((n + 1))" "失敗的執行有兩行總結照寫"
 assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "失敗的兩行總結帶 run_failed"
 assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "失敗的兩行總結讓 tests/test_a.py 判紅"
+# 貼回的輸出沒有結束碼：看得到失敗又有兩行總結時照寫，整筆標 run_failed，蓋掉較舊的綠（D10）
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" green "前提：a.test.ts 綠"
+printf '$ pnpm vitest run a.test.ts\n ✓ a.test.ts (3 tests) 4ms\n      Tests  3 passed (3)\n × a.test.ts (3 tests | 1 failed) 4ms\n      Tests  1 failed | 2 passed (3)\n' > "$FX/answer-fail-twice.txt"
+n="$(lines "$J")"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/answer-fail-twice.txt" 2>"$FX/err" || fail "貼回看得到失敗的兩行總結要照寫：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$((n + 1))" "貼回看得到失敗的兩行總結照寫"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "貼回看得到失敗的兩行總結帶 run_failed"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "貼回看得到失敗的兩行總結蓋掉較舊的綠"
 # hook 把總結行過多的原因交給 agent
 cp "$F/vitest-pass.txt" "$FX/vitest-extra-total.txt"
 printf '      Tests  5 passed (5)\n' >> "$FX/vitest-extra-total.txt"
@@ -682,6 +691,7 @@ def test_one(): pass
 class TestA:\n    def test_one(self): pass
 async def test_one(): pass
 def helper(): pass\ndef test_one(): pass
+import unittest\nclass UserTests(unittest.TestCase):\n    def test_one(self): pass
 EOF
 # 沒有測試定義：測試在 -q -s 下印假檔名，pytest 的進度字元黏在後面
 printf 'def check_b(): assert False\n' > "$R/tests/test_nodef.py"
@@ -693,10 +703,12 @@ while IFS='|' read -r body why; do
   assert_eq "$rc" 3 "沒有測試定義 add 退出 3：$why"
   assert_grep 'tests/test_nodef.py' "$FX/err"
   grep -q '沒有測試定義' "$FX/err" || fail "訊息要說沒有測試定義：$why → $(cat "$FX/err")"
+  grep -q '重跑' "$FX/err" || fail "訊息要說怎麼重跑：$why → $(cat "$FX/err")"
   assert_eq "$(lines "$J")" "$n" "沒有測試定義不寫紀錄：$why"
 done <<'EOF'
 def check_b(): assert False|只有非 test 開頭的函式
 class Helper:\n    def test_x(self): pass|類別不是 Test 開頭
+class TestData: pass|Test 開頭的類別裡沒有 test 方法
 test_one = 1|test 開頭的是變數不是函式
 def test_x(:|語法錯誤
 EOF

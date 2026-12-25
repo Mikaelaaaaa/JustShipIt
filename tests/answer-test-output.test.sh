@@ -187,12 +187,32 @@ EOF
 gates 'pytest tests/test_a.py'; opened
 err="$(opsx answer demo-card --gate ring3-run -- "$(printf 'tests/test_a.py .\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：沒帶指令"
 printf '%s' "$err" | grep -q '不算任何檔' || fail "沒帶指令要說不算任何檔：$err"
-printf '%s' "$err" | grep -q '連指令一起貼' || fail "沒帶指令要說連指令一起貼：$err"
+printf '%s' "$err" | grep -q '指令一起貼回' || fail "沒帶指令要說連指令一起貼回：$err"
 assert_grep '^status: answered' "$C/gates.md"
 # 指令跟建議不一樣：原因寫明不一樣，不是沒帶
 gates 'pytest tests/test_a.py'; opened
 err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest tests/test_b.py\ntests/test_a.py .\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：指令不同"
 printf '%s' "$err" | grep -q '不一樣' || fail "指令不同要說不一樣：$err"
+# 只看答案第一個非空行：測試自己印在輸出中間、跟建議一樣的指令行不算
+gates 'pytest tests/test_a.py'; opened
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '\ntests/test_a.py .\n$ pytest tests/test_a.py\npytest tests/test_a.py\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：指令在中間"
+assert_eq "$(tail -n 1 "$J" | jq -r '.files["tests/test_a.py"] != null')" false "輸出中間的指令行不算：$err"
+# 沒帶指令的提醒叫人用建議的指令重跑整個檔，不示範該補哪一行
+printf '%s' "$err" | grep -q '用 gate 建議的指令跑整個檔' || fail "提醒要叫人用建議的指令跑整個檔：$err"
+! printf '%s' "$err" | grep -q '例如第一行寫' || fail "提醒不示範補哪一行：$err"
+# 新的拒收原因印在「貼回的輸出沒寫成測試紀錄」之後，也交給 agent
+gates 'pytest tests/test_a.py'; opened
+: > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest tests/test_a.py\ntests/test_a.py .\n1 passed in 0.01s\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：兩行總結"
+printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄：.*2 行總結行' || fail "stderr 要說兩行總結行：$err"
+grep -q '2 行總結行' "$OPSX_FAKE_LOG" || fail "agent 要知道兩行總結行：$(cat "$OPSX_FAKE_LOG")"
+printf 'def check():\n    pass\n' > "$R/tests/test_empty.py"
+gates 'pytest tests/test_empty.py'; opened
+: > "$OPSX_FAKE_LOG"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest tests/test_empty.py\ntests/test_empty.py .\n1 passed in 0.01s\n')" 2>&1 >/dev/null)" || fail "answer 退出非 0：沒有測試定義"
+printf '%s' "$err" | grep -q '貼回的輸出沒寫成測試紀錄：.*沒有測試定義' || fail "stderr 要說沒有測試定義：$err"
+grep -q '沒有測試定義' "$OPSX_FAKE_LOG" || fail "agent 要知道沒有測試定義：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$R/tests/test_empty.py"
 
 # ---------- 開 gate 之後內容變了，貼回的輸出測的不是現在的內容：不寫，stderr 與送給 agent 的話都說明，答案照寫 ----------
 gates; opened

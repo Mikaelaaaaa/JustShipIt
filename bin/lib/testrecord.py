@@ -461,38 +461,48 @@ ANSWER_PROMPTS = ("$ ", "% ", "協調者代跑：")
 
 
 def answered_command(text: str) -> str | None:
-    """貼回的答案裡第一行認得的測試指令，行首的提示字元與「協調者代跑：」拿掉，代跑那行只取 → 之前。"""
-    for line in text.splitlines():
-        s = line.strip()
-        prompt = next((p for p in ANSWER_PROMPTS if s.startswith(p)), "")
-        s = s[len(prompt):]
-        if prompt == "協調者代跑：":
-            s = s.split(" → ", 1)[0]
-        if command_kind(s) is not None:
-            return s
-    return None
+    """答案第一個非空行認得的測試指令，行首的提示字元與「協調者代跑：」拿掉，代跑那行只取 → 之前。
+    只看第一行：後面是測試輸出，測試印得出跟建議一樣的指令行。"""
+    s = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    prompt = next((p for p in ANSWER_PROMPTS if s.startswith(p)), "")
+    s = s[len(prompt):]
+    if prompt == "協調者代跑：":
+        s = s.split(" → ", 1)[0]
+    return s if command_kind(s) is not None else None
 
 
 def answer_uncounted(suggested: str, output: str) -> str:
     """答案帶的指令跟建議的斷詞後一樣才回空字串；沒帶或不一樣回只記總數的原因（design D6）。"""
     ran = answered_command(output)
     if ran is None:
-        return "貼回的答案沒帶實際跑的指令，看不出跑了哪些檔；要連指令一起貼，例如第一行寫 $ %s" % suggested
+        return "貼回的答案第一行沒帶實際跑的指令，看不出跑了哪些檔；要算數就用 gate 建議的指令跑整個檔，連那行指令一起貼回"
     if split_cmd(ran) != split_cmd(suggested):
         return "貼回的答案跑的指令（%s）跟 gate 建議的（%s）不一樣" % (ran, suggested)
     return ""
 
 
+def is_test_function(n: ast.AST) -> bool:
+    return isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")
+
+
+def is_test_class(n: ast.AST) -> bool:
+    """pytest 收的類別：Test 開頭，或不論名字繼承 unittest 的 TestCase；裡面要有 test 開頭的方法，空的類別收不到案例。"""
+    if not isinstance(n, ast.ClassDef):
+        return False
+    bases = [b.id if isinstance(b, ast.Name) else getattr(b, "attr", "") for b in n.bases]
+    collected = n.name.startswith("Test") or any(b.endswith("TestCase") for b in bases)
+    return collected and any(is_test_function(m) for m in n.body)
+
+
 def has_test_definition(path: str) -> bool:
-    """pytest 檔的頂層有 test 開頭的函式（含 async）或 Test 開頭的類別；只讀語法樹，不 import。讀不了或語法錯誤算沒有。
-    shortcut: 只認 pytest 預設的命名，改了 python_functions／python_classes 的 repo 會被誤擋，要支援時改讀 pytest 設定。"""
+    """pytest 檔的頂層有 test 開頭的函式（含 async）或收得到的測試類別；只讀語法樹，不 import。讀不了或語法錯誤算沒有。
+    shortcut: 只認 pytest 預設的命名，也不看繼承來的方法與 __test__，改了 python_functions／python_classes 的 repo 會被誤擋，要支援時改讀 pytest 設定。"""
     try:
         with open(path, "rb") as f:
             tree = ast.parse(f.read())
     except (OSError, SyntaxError, ValueError):
         return False
-    return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")
-               or isinstance(n, ast.ClassDef) and n.name.startswith("Test") for n in tree.body)
+    return any(is_test_function(n) or is_test_class(n) for n in tree.body)
 
 
 def guess_format(output: str, cwd: str) -> tuple | None:
@@ -556,7 +566,10 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             outcome = "failed"
         else:
             files = {}
-    # 分不出哪行是真的總結時哪行都不能拿來判綠；失敗的執行照寫紅，蓋掉同內容較舊的綠（design D7）
+    # 分不出哪行是真的總結時哪行都不能拿來判綠；失敗的執行照寫紅，蓋掉同內容較舊的綠（design D7）。
+    # 貼回的輸出沒有結束碼，看得到失敗就整筆當成失敗的執行，假行做不出綠（design D10）
+    if summaries > 1 and outcome != "failed" and failed_seen:
+        outcome = "failed"
     if summaries > 1 and outcome != "failed":
         print("opsx test-record: 輸出裡有 %d 行總結行，分不出哪行是真的（測試可能印了假的總結行；monorepo 要每個 package 單獨跑），不寫紀錄：%s"
               % (summaries, cmd), file=sys.stderr)
@@ -586,7 +599,7 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8）
         empty = [f for f in files if kind[0] == "pytest" and not has_test_definition(os.path.join(wt, f))]
         if empty:
-            print("opsx test-record: 紀錄裡的檔 %s 沒有測試定義（沒有 test 開頭的函式或 Test 開頭的類別，輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
+            print("opsx test-record: 紀錄裡的檔 %s 沒有測試定義（沒有 test 開頭的函式或收得到的測試類別，輸出裡可能有測試印出的假檔行）；確認這個檔真的有測試，或從指令拿掉它後重跑，不寫紀錄：%s"
                   % ("、".join(empty), cmd), file=sys.stderr)
             return NOT_RECOGNISED
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
