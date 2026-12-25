@@ -78,6 +78,23 @@ codex plugin add opsx-workflow@opsx-workflow
   - 每日同步：`opsx init --global` 裝 launchd job `com.opsx.sync`（`~/Library/LaunchAgents/com.opsx.sync.plist`），每天 09:00 跑 `opsx sync`，輸出在 `~/.local/state/opsx/sync.out`。
 - 紀錄 tab 在 `board-log` 那張卡（`openspec/workplan.yaml`）。
 
+## 資料庫測試（ring3）自動跑
+
+卡寫 `needs: run`、`by: coordinator`、建議 `pnpm vitest run --project ring3 <檔…>` 的 gate 時，`opsx coordinate` 在背景跑，不用人代跑。要先放一個設定檔：
+
+```sh
+printf '%s\n' 'postgres://<帳號>:<密碼>@127.0.0.1:5532/<x>_test' > ~/.local/state/opsx/ring3.conf
+chmod 600 ~/.local/state/opsx/ring3.conf
+```
+
+- 只收 host 是 `127.0.0.1` 或 `localhost`、連的庫名以 `_test` 結尾、不帶 `?` 或 `#` 參數的 URL。沒有這個檔、讀不了或不符時，coordinate 不跑，把 gate 交給你。
+- 這組帳號要是 superuser，只用來建庫、刪庫。只有 `CREATEROLE`、`CREATEDB` 不夠：PostgreSQL 16 起這種帳號不能把新角色設成庫的 owner，`vector` 這類 extension 也要 superuser 才能裝。
+- 每張卡用自己的庫 `<x>_<卡名>_test`（前綴取設定裡的庫名），庫的 owner 是同名的角色：`LOGIN`、不是 superuser、不能建庫，密碼隨機產生，存在 `~/.local/state/opsx/ring3/pw/`（600）。設定庫裝過的 extension 先由設定的帳號在卡的庫裝好。每次跑前在卡的 worktree 跑 `pnpm db:migrate`。migrate 與測試只拿這個角色。卡歸檔後 coordinate 刪掉這個庫與角色。
+- 這個角色擋的是寫錯，不是故意：它刪不了、改不了別的庫，但仍連得上同一台的其他庫。設定帳號的密碼如果還是 repo 的 `docker-compose.yml` 寫的預設值，卡的測試可以直接用那組帳號連上，角色隔離就沒有作用，要先改掉。建庫那一步目前從卡的 worktree 載入 `postgres` 套件，那個程序拿得到設定的帳號。
+- 同一時間只跑一張卡，子程序用 `nice` 降低優先權。`memory_pressure -Q` 的剩餘記憶體低於 10% 時這輪不跑，看板標「排隊：記憶體不足」，正在跑的標「程式在跑」。讀不到剩餘記憶體時 gate 交給你。
+- 同一張卡的同一個測試檔紅 3 次後不再自動跑，gate 交給你。逾時、或測試沒印出哪個檔紅就結束，建議裡每個檔各算一次。
+- 找不到 `sandbox-exec`、上次代跑起不來（例如 state 目錄寫不進），或上次跑完答案寫不進 gate 時，gate 也交給你。
+
 # 附錄：舊版 README 的其餘內容
 
 以下從舊版 README 原文搬來（Skills、Agents、Hooks、流程圖、Autopilot、Install、Structure、Dependencies），沒有改字。Hooks 表是舊版的清單，現在實際掛哪些 hook 以 `hooks/hooks.json` 為準。相依另外要有 openspec CLI（`npm i -g @fission-ai/openspec`），看板與派工要 herdr。

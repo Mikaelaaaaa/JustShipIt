@@ -63,6 +63,8 @@ while IFS='|' read -r rec want; do
     grep -q '^status: open' "$A/gates.md" || fail "[$rec] gate 不能被答：$(cat "$A/gates.md")"
     assert_eq "$(calls)" 0 "[$rec] fake pnpm 不能被叫"
   fi
+  # ring3 形狀不在這條白名單，交給 ring3 那條路；這裡沒有 ring3.conf，所以交使用者（db-tests-auto-run）
+  case "$rec" in *"--project ring3"*) grep -q 'demo/a gate g1 ring3 不自動跑，交使用者' "$LOG" || fail "[$rec] 要交給 ring3 那條路：$(cat "$LOG")" ;; esac
 done <<'ROWS'
 pnpm vitest run packages/db/a.test.ts|執行
 pnpm exec vitest run a.test.ts b.test.ts|執行
