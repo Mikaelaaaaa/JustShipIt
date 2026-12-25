@@ -22,6 +22,8 @@ assert_fixed 'a `check` they ask for only reads and reports: merge nothing, push
 for k in '**Rulings first.** In `check` and `threads-only`, before anything else' \
   '`使用者 <日期> 回邏輯表選 <選項>`' '` · 已裁 D<n>` at the end of its 決定 cell in logic-map.md, with nothing after it' \
   'An item under `### 確認時看到的其他 bug` or `### Consider` gets `· 接受`' \
+  'A note goes after the mark as one full-width `（…）` and nothing follows it' \
+  'Spaces may come before the note, and the note may hold at most one more level of full-width brackets' \
   'An answer that changes the code becomes an unchecked task' 'An answer that keeps the current behavior adds no task.' \
   'continue to `/opsx-workflow:apply <slug>`' \
   'A row the user did not answer stays unmarked and blocks the merge: ask for exactly those rows in one `type: decision` gate with no `建議:` line' \
@@ -195,6 +197,16 @@ for k in '`bash tests/run.sh` when the repo has `tests/run.sh`' \
 done
 # 全套行的格式，蓋掉舊的那行
 assert_fixed '`全套：pass=<n> fail=<m> · <sha7>`' "$STEP6B"
+# sha 後面只能接一段（…）備註；讀不懂的行板上報「全套行讀不懂」，要改格式不是等（specs/babysit-full-suite「讀不懂的全套行報出那一行」）
+assert_fixed 'A note goes after the sha as one full-width `（…）` and nothing follows it' "$STEP6B"
+assert_fixed 'Spaces may come before the note, and the note may hold at most one more level of full-width brackets' "$STEP6B"
+assert_fixed '`全套行讀不懂：「<line>」` means the line is malformed: rewrite it in this shape, do not wait for a run' "$STEP6B"
+# 長行帶頭尾各 40 字（design D4，gate quote-cut）
+assert_fixed 'A line longer than 80 characters shows only its first 40 and last 40 characters, with `…` between them.' "$STEP6B"
+assert_not_fixed 'shows only its first 80' "$SK"
+# 舊形狀不能留著（specs/babysit-full-suite「skill 文字不再寫舊形狀」）
+assert_not_fixed '`全套行讀不懂：<line>`' "$SK"
+assert_not_fixed 'A note goes right after the mark' "$SK"
 assert_fixed 'replacing any earlier `全套：` line' "$STEP6B"
 # main 也紅的檔不擋，開卡或沿用
 assert_fixed 'Run each other red file once more on `<remote>/main` alone.' "$STEP6B"
