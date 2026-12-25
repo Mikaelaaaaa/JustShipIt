@@ -364,11 +364,14 @@ for row in 'echo $((1))#x; git status|echo 0#x; git status' 'echo $(echo 1)#; gi
 done
 # 開頭反引號之後是字開頭，裡面的 # 開註解：沒有收尾反引號時到換行為止；收尾反引號被跳脫時不算收尾，之後的 # 留在字裡
 # 驗收：openspec/changes/arith-close-hash-comment/specs/skeleton-comment-start/spec.md「反引號裡的註解」
-for row in $'echo `#x\ngit status|echo `\ngit status' 'echo `echo \`echo b\``#x; git status|echo `echo \`echo b\``#x; git status'; do
+for row in 'echo `echo \`echo b\``#x; git status|echo `echo \`echo b\``#x; git status'; do
   assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 反引號裡的註解：${row%|*}"
 done
 # 註解到換行之間有收尾反引號或引號時，註解的邊界交給 $raw：輸出是原文接上骨架，推 main 在原文裡，守衛一定看得到
-for c in 'echo `echo a #x`; git status' 'echo `#x`; git status' $'echo `#\'`; git status; echo \'x\''; do
+# 開頭反引號後緊接的 # 一律交給守衛：沒有收尾反引號時也是；shell 吃的 heredoc 本體留在文字裡且有奇數個反引號時，後面真正的收尾反引號會被當成開頭
+# 驗收：openspec/changes/arith-close-hash-comment/specs/skeleton-comment-start/spec.md「反引號奇偶判錯時，開頭反引號後緊接的 # 交給守衛」
+for c in 'echo `echo a #x`; git status' 'echo `#x`; git status' $'echo `#\'`; git status; echo \'x\'' $'echo `#x\ngit status' \
+  $'bash <<\\E\ncat <<\\F\na ` b\nF\nE\necho `echo a`#x; git status'; do
   out="$(shell_only "$c")"
   assert_eq "${out:0:${#c}}" "$c" "--shell-only 反引號裡的註解有收尾反引號時開頭是原文：$c"
   [ "${#out}" -gt "${#c}" ] || fail "--shell-only 原文後面要接上骨架：$c"

@@ -59,7 +59,8 @@ expect_allow '(( 1 )) #x; git push origin main'
 # Scenario: 展開或反引號後的 # 不讓推 main 繞過檢查；子殼收尾後真的註解裡的 push 不被擋（每列 bash 實跑都會推）
 # 驗收：openspec/changes/arith-close-hash-comment/specs/skeleton-comment-start/spec.md
 for c in 'echo $((1))#x; git push origin main' 'echo $(echo 1)#; git push origin main' 'echo <(true)#x; git push origin main' \
-  'echo >(cat)#x; git push origin main' 'echo `echo a #x`; git push origin main' $'echo `#\'`; git push origin main; echo \'x\''; do
+  'echo >(cat)#x; git push origin main' 'echo `echo a #x`; git push origin main' $'echo `#\'`; git push origin main; echo \'x\'' \
+  'echo `echo 1`#x; git push origin main' $'bash <<\\E\ncat <<\\F\na ` b\nF\nE\necho `echo a`#x; git push origin main'; do
   expect_deny "$c" 'git push origin main'
 done
 expect_allow '(echo a)#x; git push origin main'

@@ -165,6 +165,9 @@ sub code_mask {
     my ($ticks, $raw, $clean_to) = (0, 0, -1);
     while ($i < $n) {
         my $c = substr $s, $i, 1;
+        # The backtick count is wrong when a shell-fed heredoc body with an odd number of backticks stays in the text: the
+        # next real closing backtick is then read as an opening one, and a # right after it would hide the rest of the line.
+        if ($c eq '#' && $word_start && $i && substr($s, $i - 1, 1) eq '`') { $raw = 1; last }
         if ($c eq '#' && $word_start && @open && $i > $clean_to) {
             my $nl = index $s, "\n", $i;
             $nl = $n if $nl < 0;
