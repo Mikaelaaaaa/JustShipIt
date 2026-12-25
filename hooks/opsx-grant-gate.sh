@@ -575,10 +575,11 @@ bash_write_checks() {
     case "$dir" in
       *[\$\`\*\?\[\{~\\\"\']*|..|../*|*/..|*/../*) deny "opsx 授權閘門：Bash 寫「${t}」，目錄讀不到（含變數、命令替換、萬用字元、~ 或 ..），分不出它是不是 env 或沒有測試的目錄，先擋下。改用不含這些的字面路徑" ;;
     esac
+    # 同一個目標兩種骨架都會印，「這次」授權查一次就用掉，已放行的 action 不再查
     if [ "$env_file" = 1 ]; then
-      level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t")
+      action_granted env || level2 env "Bash 寫 ${t}"; WRITE_GRANTED+=("$t")
     elif testpath_needs_grant "$abs"; then
-      level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t")
+      action_granted test-path || level2 test-path "Bash 把測試檔寫進沒有既有測試的目錄（${t}）"; WRITE_GRANTED+=("$t")
     fi
   done <<< "$targets"
 }

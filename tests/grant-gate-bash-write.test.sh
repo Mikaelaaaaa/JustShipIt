@@ -34,6 +34,12 @@ out="$(gg 'cp /tmp/x app/.env.example')"; assert_eq "$out" "" ".env.example 不�
 card_grants '["env"]'
 out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "有 env 授權: $(reason "$out")"
 card_grants '[]'
+# 「這次」授權：同一個目標不因讀了兩種骨架被查兩次而用掉授權再擋下
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
+out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "once env 授權寫一次 env 檔要放行: $(reason "$out")"
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["test-path"]}}' > "$PD/authz.json"
+out="$(gg 'cp /tmp/a.test.ts src/newdir/a.test.ts')"; assert_eq "$(decision "$out")" allow "once test-path 授權寫一次測試檔要放行: $(reason "$out")"
+card_grants '[]'
 
 # 選項結束標記：第一個全字的 -- 之後全是參數（git mv 另認 --end-of-options），以 - 開頭的目標也要查
 for c in 'cp /tmp/k -- -a.env' 'mv /tmp/k -- -b.env' 'echo K=v | tee -- -c.env' 'git mv k -- -d.env' 'git mv --end-of-options k -e.env' 'cp -- /tmp/k -f.env' 'cp /tmp/k -- -- -g.env' 'echo K=v | tee -a -- -h.env'; do

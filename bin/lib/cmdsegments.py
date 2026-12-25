@@ -1222,6 +1222,8 @@ STDIN_NONE, STDIN_FILE, STDIN_HEREDOC, STDIN_PIPE, STDIN_HERE_STRING, STDIN_PROC
 STDIN_UNREADABLE = frozenset((STDIN_PIPE, STDIN_HERE_STRING, STDIN_PROCSUB))
 # fd 0 的輸入重導向：<、0<、<<<、<<、<<-；<&、<> 不算，stdin 來源照前面的
 STDIN_REDIRECT = re.compile(r"(0?)(<<<|<<-?|<(?![&>]))")
+# < 的目標讀不出是哪個檔：引號、變數、反引號、萬用字元，或 /dev/、/proc/ 底下（/dev/./stdin、/proc/$$/fd/0 都是 stdin）
+STDIN_UNREADABLE_TARGET = re.compile(r"[\"'$`*?\[]|^/(?:dev|proc)/")
 # 會把讀進來的文字當指令跑的命令
 SOURCES = frozenset(("source", "."))
 # 只改執行方式、後面接著要跑的指令的包裝指令；它們的選項與數字、時間、訊號這類值略過，下一個字才是被跑的指令
@@ -1341,11 +1343,13 @@ def stdin_source(before: str, tokens: list[str], openers: list[str] | None) -> s
             source = STDIN_HEREDOC
         else:
             target = token[m.end():] or (tokens[k + 1] if k + 1 < len(tokens) else "")
-            if target in STDIN_FILES:
-                continue    # < /dev/stdin 讀的還是原本的 stdin
             sub = LIFTED_NUMBERED.fullmatch(target)
-            procsub = sub and (openers is None or openers[int(sub.group(1))] == "<(")
-            source = STDIN_PROCSUB if procsub else STDIN_FILE
+            if sub and (openers is None or openers[int(sub.group(1))] == "<("):
+                source = STDIN_PROCSUB
+            elif sub or target in STDIN_FILES or STDIN_UNREADABLE_TARGET.search(target):
+                continue    # 讀不出是哪個檔（/dev/stdin、"$IN"、$(…)），可能還是原本的 stdin，來源照前面的
+            else:
+                source = STDIN_FILE
     return source
 
 
@@ -1375,7 +1379,7 @@ def simple_commands(skeleton: str) -> list[tuple[list[str], str]]:
 def reads_stdin_commands(words: list[str], stdin: str) -> bool:
     """words[0] 是 shell 或 source、.，它跑的指令文字 hook 讀不到。第一個位置參數是 <(…)（程序替換的輸出）時讀不到。
     shell 沒有 -c 字串時，stdin 是讀不到的來源（STDIN_UNREADABLE）或帶 -s，而且沒有腳本檔名或檔名是 -、/dev/stdin 這類 stdin 的檔名時讀不到。
-    source、. 沒有選項：第一個參數是 stdin 的檔名，或沒有參數而 stdin 讀不到時讀不到。"""
+    source、. 沒有選項：沒有參數或參數是 stdin 的檔名，而 stdin 讀不到時讀不到；stdin 是檔案時跟 bash - < x.sh 一樣放行。"""
     sourcing = words[0] in SOURCES
     options, i = set(), 1
     while not sourcing and i < len(words) and words[i][:1] in ("-", "+") and words[i] not in ("-", "--"):
@@ -1391,9 +1395,9 @@ def reads_stdin_commands(words: list[str], stdin: str) -> bool:
     i += words[i:i + 1] == ["--"]
     if words[i:i + 1] and words[i].startswith("<("):
         return True
-    if sourcing:
-        return words[i] in STDIN_FILES if i < len(words) else stdin in STDIN_UNREADABLE
     from_stdin = i >= len(words) or words[i] in STDIN_FILES
+    if sourcing:
+        return from_stdin and stdin in STDIN_UNREADABLE
     return (stdin in STDIN_UNREADABLE or "s" in options) and ("s" in options or from_stdin)
 
 
