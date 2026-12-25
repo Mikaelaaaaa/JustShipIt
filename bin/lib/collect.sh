@@ -18,7 +18,8 @@
 #        merged[{id, when, source, text, kind_of_work, type 或 area, evidence?}]（inbox.md 的 ## 併入： 段，依檔案順序；已歸檔的卡是 []）,
 #        logic_map（卡目錄 logic-map.md 的全文，已歸檔的卡也讀；沒有檔時 null，讀不了時 null 並記一筆 errors）,
 #        stopped{reason, at}（<state>/stop-said/<repo>-<slug> 的兩行，Stop hook 最後一次放行的原因與時間；沒有、不到兩行、讀不了、已歸檔時 null）,
-#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等 agent 修（邏輯表只剩要改的列）| 使用者往後排 | 等協調者；其他欄 null）,
+#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等 agent 修（邏輯表只剩要改的列）| 等 agent 產邏輯表 | 等 agent 跑全套 | 等 agent 判審後改動 |
+#              等協調者：邏輯表格式不對（MR 全綠、只差這幾條 report 類條件時，見 AGENT_HOLDS）| 等 relaunch | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
 #        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
@@ -347,8 +348,19 @@ def merge_blockers(card, agent_status):
     return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"], tasks,
                                chain.unmerged_deps(top, card["slug"]))
 
-# MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表沒產好、格式不對、審過之後的改動沒判斷、全套沒過）時才是要人看 report
-REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.MAP_NOT_READY, mergeready.CHANGED_AFTER, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
+# report 類條件是 MR 全綠、只差 report.md 或邏輯表的條件，每條都有一個處理者。要人決定的兩條另外列；
+# 其餘照站序排：pr 處理的在 babysit 前面，因為 pr 修完後 babysit 會在新的 head 上重跑全套（design D4），
+# 協調者那條排最後，因為沒有 skill 會自己重產已經指到本卡的邏輯表（design D3）。
+# coordinate.py 的 HAND_BACK 用同樣的 hold 字串查要送哪個 skill。
+FOR_HUMAN = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP}
+AGENT_HOLDS = (
+    (mergeready.UNHANDLED_FIX, "等 agent 修"),
+    (mergeready.MAP_NOT_READY, "等 agent 產邏輯表"),
+    (mergeready.FULL_SUITE, "等 agent 跑全套"),
+    (mergeready.CHANGED_AFTER, "等 agent 判審後改動"),
+    (mergeready.MAP_FORMAT, "等協調者：邏輯表格式不對"),
+)
+REPORT_ONLY = FOR_HUMAN | {b for b, _ in AGENT_HOLDS}
 
 def waiting_of(card, gates, agent_status):
     for g in gates:
@@ -367,9 +379,9 @@ def waiting_of(card, gates, agent_status):
     # 依賴沒合只擋合併，不把要人決定的事藏起來
     own = {b for b in blockers or [] if not mergeready.is_dep_blocker(b)}
     report_only = own <= REPORT_ONLY and agent_status in ("idle", "done")
-    # 要改的列是程式還要修，該動手的是 agent；旁邊有要人決定的項目時才標給人
-    for_human = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP} & own
-    card["agent_fix"] = report_only and not for_human and mergeready.UNHANDLED_FIX in own
+    # 旁邊有要人決定的項目時整張卡標給人；沒有時交給表上第一個處理者
+    for_human = FOR_HUMAN & own
+    card["agent_hold"] = next((h for b, h in AGENT_HOLDS if b in own), None) if report_only and not for_human else None
     if for_human and report_only:
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
@@ -419,9 +431,10 @@ def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
-    if card.get("agent_fix"): return "等 agent 修"
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
+    # 背景全套還在跑時交回 babysit 會讓 6b 再跑一次全套，所以等背景排在 agent 處理者前面（design D6）
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
+    if card.get("agent_hold"): return card["agent_hold"]
     # 停住時間比回答新，是 agent 接手後又停了，答案不再是它在等的事
     stopped_at = aware(stopped["at"]) if stopped else None
     if answered and (stopped_at is None or answered > stopped_at) and now_dt - answered <= TAKEOVER: return "等 agent 接手"

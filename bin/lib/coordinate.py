@@ -66,6 +66,15 @@ EMPTY_PROMPT_STAGES = ("apply", "review", "pr")
 REDISPATCH_MINUTES = gaterule.REDISPATCH_MINUTES
 # 看板「等 agent 修」交回 agent 時記在 babysit-attempts 的原因
 LOGIC_FIX = "邏輯表要改"
+# 看板的 agent hold（collect.sh 的 AGENT_HOLDS 寫的字串）交回哪個 skill：hold → (記在 babysit-attempts 的原因, skill, 交不回時通知的去重種類)。
+# 把要改的列轉成 task、重產邏輯表的是 pr；要不要重跑全套、審後改動算不算數由 babysit 6b 自己判斷（design D5）。
+# 「等 agent 修」的去重種類沿用 logic-fix，升級前已經通知過的卡不會再通知一次。
+HAND_BACK = {
+    "等 agent 修": (LOGIC_FIX, "pr", "logic-fix"),
+    "等 agent 產邏輯表": ("邏輯表沒產", "pr", "map-missing"),
+    "等 agent 跑全套": ("全套沒過", "babysit", "full-suite"),
+    "等 agent 判審後改動": ("審後改動沒判", "babysit", "changed-after"),
+}
 # 等協調者的卡重派幾次仍卡住就改通知人
 REVIVE_LIMIT = 2
 # 同一張卡（或 session）opsx dispatch 累計失敗幾次就停派、通知人；started_at 變了（人重派過）才歸零
@@ -1131,12 +1140,12 @@ class Round:
 
     def hand_back(self, c, reason, skill="babysit"):
         """MR 卡在 agent 自己修得了的原因（attempts.FIXABLE）、autopilot 卡派出去而沒有 drive、agent 閒著：送 /opsx-workflow:<skill> 給這張卡的 pane。
-        邏輯表只剩要改的列（LOGIC_FIX）送 pr，其他送 babysit。
+        看板 agent hold 的原因（HAND_BACK）照表上的 skill 送，MR 卡住的送 babysit。
         次數跟 drive 共用 attempts，綁 MR head 與原因，叫滿了由 attempts 在卡上開 gate。
         叫過之後等 REDISPATCH_MINUTES 再決定（回 True，等 agent 修）；送不出去時回 False，由呼叫端通知人。
         有 drive 時 babysit 是 drive 的事；session 的 pane 在做別張卡、互動模式的 pane 前有人，都不打斷。"""
         d = c["dispatch"]
-        if (reason not in attempts.FIXABLE + (LOGIC_FIX,) or not d or not c["mr"] or d.get("mode") == "interactive" or session_scope(c)
+        if (reason not in attempts.FIXABLE + tuple(r for r, _, _ in HAND_BACK.values()) or not d or not c["mr"] or d.get("mode") == "interactive" or session_scope(c)
                 or d.get("drive_pid") is not None or c["agent_status"] not in ("idle", "done")):
             return False
         key, head = card_key(c), c["mr"]["head_sha"]
@@ -1770,7 +1779,8 @@ class Round:
             return
         minutes = self.quiet_minutes(c)
         pane = c["dispatch"].get("pane") if c["dispatch"] else None
-        if hold == "等協調者":
+        # 「等協調者：<原因>」是沒有 skill 能自己處理的卡，跟沒寫原因的等協調者一樣沒有人在接
+        if hold.startswith("等協調者"):
             why = "沒有人在接"
         elif hold == "等背景工作" and pane in self.screens and pane not in self.agents_running:
             why = "輸入框上方沒有在跑的 agent"
@@ -3122,11 +3132,12 @@ def one_round(state, dry):
             # 用量上限暫停時 pane 沒額度，不交回，照舊通知人
             if reason and (c["agent_status"] != "working" or session_scope(c)) and (paused or not r.hand_back(c, reason)):
                 r.notify(c, "mr-stuck", ident, "MR 卡在" + spaced(reason), "看板／MR：" + c["mr"]["url"])
-        # 邏輯表只剩要改的列，修的是 agent：pane 閒著沒人叫它，卡會一直停在等待中。把要改的列轉成 task 的是 pr，不是 apply
-        if (not paused and c["hold"] == "等 agent 修" and (c["agent_status"] != "working" or session_scope(c))
-                and not r.hand_back(c, LOGIC_FIX, "pr")):
-            r.notify(c, "logic-fix", c["mr"]["head_sha"] if c["mr"] else "", "等 agent 修但交不回 pane",
-                     "邏輯表還有要改的列，pane 是互動模式、有 drive 或沒派出：在 pane 跑 /opsx-workflow:pr %s" % c["slug"])
+        # 只剩 agent 處理得了的 report 項目時 pane 閒著沒人叫它，卡會一直停在等待中
+        back = HAND_BACK.get(c["hold"])
+        if (not paused and back and (c["agent_status"] != "working" or session_scope(c))
+                and not r.hand_back(c, back[0], back[1])):
+            r.notify(c, back[2], c["mr"]["head_sha"] if c["mr"] else "", "%s但交不回 pane" % c["hold"],
+                     "卡在%s，pane 是互動模式、有 drive 或沒派出：在 pane 跑 /opsx-workflow:%s %s" % (spaced(back[0]), back[1], c["slug"]))
         # 用量上限暫停時 pane 沒額度，等待中一律會超時，推了也沒人能動
         if not paused:
             r.watch_waiting(c)

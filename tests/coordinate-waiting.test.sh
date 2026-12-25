@@ -69,6 +69,12 @@ assert_eq "$(memo_get _notified waiting/demo/w1/等背景工作)" "" "離開等�
 rm -f "$MEMO"; cards "[$(w1 等協調者 1)]"
 expect_pushes 1 "等協調者立刻推"
 expect_pushes 0 "等協調者同一個 hold 只推一次"
+# 等協調者後面寫了原因的 hold 一樣沒有人在接，標題帶完整的 hold（suite-only-blocker-hidden D3）
+# 驗收：suite-only-blocker-hidden specs/opsx-coordinate/spec.md「邏輯表格式不對（正例）」「同一個 hold 不重複推（反例）」
+rm -f "$MEMO"; cards "[$(w1 '等協調者：邏輯表格式不對' 1)]"
+expect_pushes 1 "等協調者：邏輯表格式不對 立刻推"
+grep -F '[demo/w1] 等待中' "$OPSX_FAKE_LOG" | grep -F '等協調者：邏輯表格式不對' | grep -qF '沒有人在接' || fail "標題要帶完整的 hold：$(cat "$OPSX_FAKE_LOG")"
+expect_pushes 0 "等協調者：邏輯表格式不對 同一個 hold 只推一次"
 cp "$SAMPLES/dead-empty-prompt-agents.txt" "$AR"
 rm -f "$MEMO"; cards "[$(w1 等背景工作 1)]"
 expect_pushes 1 "等背景工作、輸入框上方沒有在跑的 agent（下方 ← 3 agents 不算）"
