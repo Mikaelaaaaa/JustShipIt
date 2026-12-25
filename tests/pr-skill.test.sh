@@ -106,6 +106,8 @@ assert_fixed 'List under 不算數的實跑 every line under `## 實跑` in repo
 # R1.5（design D5）：MR 開了不再進 review，交審前自己搬子行、標過期
 assert_fixed 'Before you write the message, bring `## 實跑` up to date yourself, since the card does not go back to review once the MR is open: copy the `實跑：` sub-lines of tasks.md into it and mark the stale lines exactly as the **Real runs gone stale** bullet of `../review/SKILL.md` Step 4 says.' "$HAND"
 assert_not_fixed "The review's confirm pass marked them" "$HAND"
+# R3.1（design D9）：第二次交審不把已在報告裡的實跑再搬一次
+assert_fixed 'Copy only a sub-line that is not already under `## 實跑`, by the same rule as Step 5 of `../review/SKILL.md`: same sha and same covered files, the result and a trailing ` · 過期（…）` or ` · 不重跑` mark not compared, a sha inside a ` · 過期（…）` mark not counted.' "$HAND"
 # 回過「不用」的、以及同一組涵蓋檔有較新沒過期實跑的舊行，不列
 assert_fixed 'Leave out a line that ends with ` · 不重跑`, and a stale line whose covered files are all covered by a newer line that is not stale.' "$HAND"
 # 「較新」用祖先關係判斷
