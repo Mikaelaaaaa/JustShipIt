@@ -56,6 +56,14 @@ for c in '(( #1 )); git push origin main' 'echo ${x:-a #b}; git push origin main
 done
 expect_allow '(( 1 )) #x; git push origin main'
 
+# Scenario: 展開或反引號後的 # 不讓推 main 繞過檢查；子殼收尾後真的註解裡的 push 不被擋（每列 bash 實跑都會推）
+# 驗收：openspec/changes/arith-close-hash-comment/specs/skeleton-comment-start/spec.md
+for c in 'echo $((1))#x; git push origin main' 'echo $(echo 1)#; git push origin main' 'echo <(true)#x; git push origin main' \
+  'echo >(cat)#x; git push origin main' 'echo `echo a #x`; git push origin main' $'echo `#\'`; git push origin main; echo \'x\''; do
+  expect_deny "$c" 'git push origin main'
+done
+expect_allow '(echo a)#x; git push origin main'
+
 # Scenario: bash 當成註解的引號或 <<B 不吞掉後面推 main 的指令（每列 bash 實跑都會推）
 for c in $'echo ${x:-$(echo a #\'\n)}\ngit push origin main\necho \'x\'' $'echo $(( $(echo 1 #\'\n) ))\ngit push origin main\necho \'x\'' \
   'echo ${x:-$(echo }) #}; git push origin main' $'echo $${ #\'\ngit push origin main\necho \'x\'' \

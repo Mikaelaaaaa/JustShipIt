@@ -318,7 +318,7 @@ done
 for row in '(( #1 )); git status|0; git status' 'echo ${x:-a #b}; git status|echo ${x:-a #b}; git status' \
   '(( 2>#1 )); git status|0; git status' 'for (( i=0; i<#1; i++ )); do :; done; git status|for 0; do :; done; git status' \
   'echo ${x:-(#b}; git status|echo ${x:-(#b}; git status' 'echo ${x/>#a/Z}; git status|echo ${x/ > #a/Z}; git status' \
-  'echo ${x:-a #b|echo ${x:-a #b' 'echo `#x`; git status|echo `#x`; git status' \
+  'echo ${x:-a #b|echo ${x:-a #b' \
   'echo $(( #1 )); git status|echo 0; git status' 'echo ${x:-"a}" #b}; git status|echo ${x:-a} #b}; git status' \
   'echo ${x:-${y} #b}; git status|echo ${x:-${y} #b}; git status' '(( (1) + #1 )); git status|0; git status'; do
   assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 算術與參數展開裡的 #：${row%|*}"
@@ -352,11 +352,30 @@ for c in $'echo $(: # it\'s\n); ls' $'echo ${x:-$(: # <<E\n)}; ls' $'cat <<"A"\n
 done
 # 原文裡的跳脫不拆，靠骨架那一份才看得到拆好的指令名
 has_commit $'echo $(: # it\'s now\n); git c\\ommit -m wip' || fail "原文輸出時骨架那一份要有 git commit：$(skel $'echo $(: # it\'s now\n); git c\\ommit -m wip')"
+# 展開（$(…)、$((…))、<(…)、>(…)）收尾與收尾反引號之後字還沒結束，# 留在字裡，bash 實跑每列後面的 git status 都會執行
+# 驗收：openspec/changes/arith-close-hash-comment/specs/skeleton-comment-start/spec.md「展開收尾後的 # 留在字裡」
+for row in 'echo $((1))#x; git status|echo 0#x; git status' 'echo $(echo 1)#; git status|echo $(echo 1)#; git status' \
+  'echo <(true)#x; git status|echo <(true)#x; git status' 'echo >(cat)#x; git status|echo >(cat)#x; git status' \
+  'echo $(echo a)$((2))#z; git status|echo $(echo a)0#z; git status' \
+  'echo $(echo $(echo a))#x; git status|echo $(echo $(echo a))#x; git status' 'echo `echo 1`#x; git status|echo `echo 1`#x; git status'; do
+  assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 展開收尾後的 #：${row%|*}"
+done
+# 開頭反引號之後是字開頭，裡面的 # 開註解：沒有收尾反引號時到換行為止；收尾反引號被跳脫時不算收尾，之後的 # 留在字裡
+# 驗收：openspec/changes/arith-close-hash-comment/specs/skeleton-comment-start/spec.md「反引號裡的註解」
+for row in $'echo `#x\ngit status|echo `\ngit status' 'echo `echo \`echo b\``#x; git status|echo `echo \`echo b\``#x; git status'; do
+  assert_eq "$(shell_only "${row%|*}")" "${row##*|}" "--shell-only 反引號裡的註解：${row%|*}"
+done
+# 註解到換行之間有收尾反引號或引號時，註解的邊界交給 $raw：輸出是原文接上骨架，推 main 在原文裡，守衛一定看得到
+for c in 'echo `echo a #x`; git status' 'echo `#x`; git status' $'echo `#\'`; git status; echo \'x\''; do
+  out="$(shell_only "$c")"
+  assert_eq "${out:0:${#c}}" "$c" "--shell-only 反引號裡的註解有收尾反引號時開頭是原文：$c"
+  [ "${#out}" -gt "${#c}" ] || fail "--shell-only 原文後面要接上骨架：$c"
+done
 # 驗收：同上 spec「真的註解照舊丟掉」
 # 註解丟掉之後留下的空白與換行不算：比對去掉結尾空白後的整段骨架
 trimmed() { local s; s="$(shell_only "$1")"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 for row in 'echo x #c status|echo x' $'true # it\'s\n|true' $'echo x \\\n#c status|echo x' $'echo a;\\\n#b status|echo a;' \
-  $'\\\n#x status|' '(( 1 )) #x; git status|0' '(( (1+2)*3 )) #x; git status|0'; do
+  $'\\\n#x status|' '(( 1 )) #x; git status|0' '(( (1+2)*3 )) #x; git status|0' '(echo a)#x status|(echo a)' '((1))#x status|0'; do
   assert_eq "$(trimmed "${row%|*}")" "${row##*|}" "--shell-only 真的註解要丟掉：${row%|*}"
 done
 # $(…) 裡的巢狀括號不收命令替換：(true) 的 ) 之後 #b 仍是註解
