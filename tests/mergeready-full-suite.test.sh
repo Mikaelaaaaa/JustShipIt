@@ -85,6 +85,9 @@ REASON_ROWS = [
     ("全套：pass=226 fail=0 · abc1234（a（b（c）））", unread("全套：pass=226 fail=0 · abc1234（a（b（c）））")),
     ("全套：pass=226 fail=0 · abc1234 （a） （b）", unread("全套：pass=226 fail=0 · abc1234 （a） （b）")),
     ("全套：pass=225 fail=1 · abc1234 （main 也紅：tests/x.test.sh）", unread("全套：pass=225 fail=1 · abc1234 （main 也紅：tests/x.test.sh）")),
+    # 判斷照用完整的行，截斷只用在原因（design D4）：超過 80 字的行照常判斷通過或沒跑完
+    ("全套：pass=226 fail=2（main 也紅：tests/collect.test.sh, tests/stop-gate-merge.test.sh）· abc1234（含 main（#386））", None),
+    ("全套：pass=226 fail=2（main 也紅：tests/collect.test.sh, tests/stop-gate-merge.test.sh）· 9f8e7d6（含 main（#386））", FULL),
 ]
 # specs/babysit-full-suite「讀不懂的長行只帶前 80 字」：79、80 字整行帶出，81、300 字只帶前 80 字加「…」
 for length, cut in ((79, False), (80, False), (81, True), (300, True)):
