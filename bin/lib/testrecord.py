@@ -2,7 +2,8 @@
 
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
-        輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條或建議帶 :: 時只記總數，輸出有失敗則列到的檔照寫成紅。
+        輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條、建議帶 ::、或貼回的答案沒帶跟它一樣的指令時只記總數，輸出有失敗則列到的檔照寫成紅。
+        輸出有兩行以上總結行、或 pytest 紀錄裡的檔沒有測試定義時退出 3、不寫；以失敗結束的執行照寫紅，貼回的答案看得到失敗時也當成失敗的執行照寫紅。
         寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
@@ -13,6 +14,7 @@
 """
 from __future__ import annotations
 
+import ast
 import datetime
 import fcntl
 import json
@@ -44,6 +46,8 @@ VITEST_FILE = re.compile(r"^\s*([✓↓×❯])\s+(?:TS\s+)?(?:\|[^|]+\|\s+)?(\S+
 VITEST_FAILED = {"×", "❯"}
 VITEST_TESTS = re.compile(r"^\s*Tests\s+(.+?)\s*$")
 VITEST_TOTAL_SUFFIX = re.compile(r"\s*\(\d+\)$")
+# 總結形狀：字認不得也算（Tests  3 weird），Tests 開頭的一般句子（Tests for user module start）不算
+VITEST_SUMMARY_SHAPE = re.compile(r"^(\d+ \w|no tests$)")
 # todo 沒有真的跑，跟 skipped 一樣不算通過
 VITEST_WORDS = {"passed": "passed", "failed": "failed", "skipped": "skipped", "todo": "skipped"}
 # pytest subtests 的總結字有兩個詞（2 subtests passed）
@@ -174,13 +178,15 @@ def parse_counts(parts: list, words: dict, ignored: set) -> dict | None:
 
 
 def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
-    # 真總結行永遠印在所有測試輸出之後：取最後一行讀得出數字的 Tests，測試自己印的假 Tests 行蓋不掉它
-    totals = None
+    # 總結形狀的行都數，兩行以上由 add 拒收；以失敗結束的執行不拒收，總數取最後一行讀得出數字的
+    totals, summaries = None, 0
     for line in output.splitlines():
         m = VITEST_TESTS.match(line)
         if m is None:
             continue
         body = VITEST_TOTAL_SUFFIX.sub("", m.group(1))
+        if VITEST_SUMMARY_SHAPE.match(body):
+            summaries += 1
         c = zero() if body == "no tests" else parse_counts(body.split("|"), VITEST_WORDS, set())
         if c is not None:
             totals = c
@@ -200,7 +206,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             c["failed"] = max(1, int(m.group(3)) - c["skipped"])
         c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
         add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
-    return files, totals, 0, 0
+    return files, totals, 0, 0, summaries
 
 
 def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
@@ -232,7 +238,8 @@ def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             add_counts(files, m.group(2), {**zero(), RUNSH_WORDS[m.group(1)]: 1})
     if totals is None:
         return None
-    return files, totals, 0, 0
+    # shortcut: run.sh 的總結行不數（design D9），測試只在失敗或 skip 時被縮排印出，印不出 pass= 開頭的行；背景程序晚印的假行要擋時再數
+    return files, totals, 0, 0, 1
 
 
 def picks_cases(args: list) -> bool:
@@ -242,15 +249,15 @@ def picks_cases(args: list) -> bool:
 
 def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = True) -> tuple | None:
     """trust_args 為假時參數不一定是產生這份輸出的指令（貼回的輸出配 gate 的建議），-q 的總計不算給參數裡的檔。"""
-    totals, body = None, ""
-    for line in reversed(output.splitlines()):
+    # 讀得出數字的總結行都數，兩行以上由 add 拒收；以失敗結束的執行不拒收，總數取最後一行
+    totals, body, summaries = None, "", 0
+    for line in output.splitlines():
         m = PYTEST_SUMMARY.match(line)
         if m is None:
             continue
-        body = m.group(1)
-        totals = zero() if body == "no tests ran" else parse_counts(body.split(","), PYTEST_WORDS, PYTEST_IGNORED)
-        if totals is not None:
-            break
+        c = zero() if m.group(1) == "no tests ran" else parse_counts(m.group(1).split(","), PYTEST_WORDS, PYTEST_IGNORED)
+        if c is not None:
+            totals, body, summaries = c, m.group(1), summaries + 1
     if totals is None:
         return None
     files = {}
@@ -279,12 +286,12 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
         add_counts(files, current, c)
     if files:
         m = PYTEST_DESELECTED.search(body)
-        return files, totals, int(m.group(1)) if m else 0, module_skipped
+        return files, totals, int(m.group(1)) if m else 0, module_skipped, summaries
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if trust_args and len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
-    return files, totals, 0, 0
+    return files, totals, 0, 0, summaries
 
 
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
@@ -450,6 +457,86 @@ def suggested_command(text: str) -> tuple:
     return found[0], ""
 
 
+ANSWER_PROMPTS = ("$ ", "% ", "協調者代跑：")
+
+
+def answered_command(text: str) -> str | None:
+    """答案第一個非空行認得的測試指令，行首的提示字元與「協調者代跑：」拿掉，代跑那行只取 → 之前。
+    只看第一行：後面是測試輸出，測試印得出跟建議一樣的指令行。"""
+    s = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    prompt = next((p for p in ANSWER_PROMPTS if s.startswith(p)), "")
+    s = s[len(prompt):]
+    if prompt == "協調者代跑：":
+        s = s.split(" → ", 1)[0]
+    return s if command_kind(s) is not None else None
+
+
+def answer_uncounted(suggested: str, output: str) -> str:
+    """答案帶的指令跟建議的斷詞後一樣才回空字串；沒帶或不一樣回只記總數的原因（design D6）。"""
+    ran = answered_command(output)
+    if ran is None:
+        return "貼回的答案第一行沒帶實際跑的指令，看不出跑了哪些檔；要算數就用 gate 建議的指令跑整個檔，連那行指令一起貼回"
+    if split_cmd(ran) != split_cmd(suggested):
+        return "貼回的答案跑的指令（%s）跟 gate 建議的（%s）不一樣" % (ran, suggested)
+    return ""
+
+
+def is_test_function(n: ast.AST) -> bool:
+    return isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")
+
+
+def is_test_name(name: str) -> bool:
+    return name.startswith(("test", "Test"))
+
+
+def is_test_class(n: ast.ClassDef) -> bool:
+    """有 object 以外基底的類別可能從基底繼承案例，算有；沒有基底的要 Test 開頭，自己或巢狀類別裡有 test 方法。"""
+    if any(not (isinstance(b, ast.Name) and b.id == "object") for b in n.bases):
+        return True
+    return n.name.startswith("Test") and any(
+        is_test_function(m) or isinstance(m, ast.ClassDef) and is_test_class(m) for m in n.body)
+
+
+def top_level(body: list) -> list:
+    """頂層敘述，含頂層 if／try／with 區塊裡的；不進函式與類別內部。"""
+    out = []
+    for n in body:
+        out.append(n)
+        if isinstance(n, (ast.If, ast.With, ast.Try)):
+            children = n.body + getattr(n, "orelse", []) + getattr(n, "finalbody", [])
+            for h in getattr(n, "handlers", []):
+                children += h.body
+            out.extend(top_level(children))
+    return out
+
+
+def defines_test(n: ast.AST) -> bool:
+    if is_test_function(n):
+        return True
+    if isinstance(n, ast.ClassDef):
+        return is_test_class(n)
+    if isinstance(n, ast.ImportFrom):
+        return any(is_test_name(a.asname or a.name) for a in n.names)
+    if isinstance(n, ast.Assign) and not isinstance(n.value, ast.Constant):
+        return any(isinstance(t, ast.Name) and is_test_name(t.id) for t in n.targets)
+    return False
+
+
+def no_test_reason(path: str) -> str:
+    """pytest 檔確定沒有案例時回原因，看不出沒有就回空字串；只讀語法樹，不 import（design D13）。
+    shortcut: 只認 pytest 預設的命名，也不看 __test__，改了 python_functions／python_classes 的 repo 會被誤擋，要支援時改讀 pytest 設定。"""
+    try:
+        with open(path, "rb") as f:
+            tree = ast.parse(f.read())
+    except (SyntaxError, ValueError) as e:
+        return "解析不了（opsx 用的 python %d.%d 讀不懂這個檔：%s）" % (sys.version_info[0], sys.version_info[1], e)
+    except OSError as e:
+        return "讀不了（%s）" % e
+    if any(defines_test(n) for n in top_level(tree.body)):
+        return ""
+    return "沒有測試定義（沒有 test 開頭的函式、收得到的測試類別或匯入的 test 名字，輸出裡可能有測試印出的假檔行）"
+
+
 def guess_format(output: str, cwd: str) -> tuple | None:
     """不知道是哪條指令的輸出：照總結行認格式，先認到的算，回 ((格式, []), 解析結果)；都認不得回 None。"""
     wt = worktree_top(cwd)
@@ -468,6 +555,8 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     # 判斷依據取自 gate 自己寫的建議，不是人貼回的輸出（D5）
     if source == "answer":
         cmd, uncounted = suggested_command(cmd)
+        if cmd and not uncounted:
+            uncounted = answer_uncounted(cmd, output)
     if source == "answer" and not cmd:
         wt = worktree_top(cwd)
         guessed = guess_format(output, cwd)
@@ -500,7 +589,7 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
     # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
-    files, totals, unattributed, unlisted = parsed
+    files, totals, unattributed, unlisted, summaries = parsed
     # 檔行的失敗符號（vitest ❯／×）可能是總數沒算到的失敗，也算這次有失敗
     failed_seen = totals["failed"] > 0 or any(c["failed"] for c in files.values())
     # 只記總數的紀錄看不出跑的範圍，不能讓檔變綠；但輸出有失敗時列到的檔照寫成紅，不讓同內容較舊的綠繼續算數
@@ -509,6 +598,14 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             outcome = "failed"
         else:
             files = {}
+    # 分不出哪行是真的總結時哪行都不能拿來判綠；失敗的執行照寫紅，蓋掉同內容較舊的綠（design D7）。
+    # 貼回的輸出沒有結束碼，看得到失敗就整筆當成失敗的執行，假行做不出綠；hook 帶得到結束碼，exit 0 照舊拒收（design D10）
+    if summaries > 1 and outcome != "failed":
+        if not (source == "answer" and failed_seen):
+            print("opsx test-record: 輸出裡有 %d 行總結行，分不出哪行是真的（測試可能印了假的總結行；monorepo 要每個 package 單獨跑），不寫紀錄：%s"
+                  % (summaries, cmd), file=sys.stderr)
+            return NOT_RECOGNISED
+        outcome = "failed"
     # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑或取不到指令的本來就只記總數
     if not files and sum(totals.values()) > 0 and not uncounted:
         print("opsx test-record: 輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
@@ -531,6 +628,13 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("opsx test-record: 紀錄裡的檔 %s 不存在或不在這次指令的範圍內（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
                   % ("、".join(bad), cmd), file=sys.stderr)
             return NOT_RECOGNISED
+        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8、D13）
+        if kind[0] == "pytest":
+            for f in files:
+                why = no_test_reason(os.path.join(wt, f))
+                if why:
+                    print("opsx test-record: 紀錄裡的檔 %s %s；確認這個檔真的有測試，或從指令拿掉它後重跑，不寫紀錄：%s" % (f, why, cmd), file=sys.stderr)
+                    return NOT_RECOGNISED
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
     for c in files.values():
         c["skipped"] += unattributed

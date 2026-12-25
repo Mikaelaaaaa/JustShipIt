@@ -229,23 +229,76 @@ opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.
 assert_eq "$(lines "$J")" "$((n + 1))" "Tests 開頭的句子照寫"
 assert_eq "$(tail -n 1 "$J" | counts .totals)" "3 0 0" "總數是真總結行"
 assert_eq "$(tail -n 1 "$J" | counts '.files["a.test.ts"]')" "3 0 0" "a.test.ts 的計數"
-# 測試用 console.log 在 stdout 印一對假檔行與假 Tests 行：總數是最後的真總結行 3，每檔加總 7
+# ---------- 兩行以上總結行整次拒收，不管假的印在真的之前或之後（D7）----------
+# 測試用 console.log 在 stdout 印一對假檔行與假 Tests 行（真總結之前）
 printf 'stdout | a.test.ts > one\n ✓ b.test.ts (4 tests)\n      Tests  4 passed (4)\n' > "$FX/vitest-fake-pair.txt"
 cat "$F/vitest-pass.txt" >> "$FX/vitest-fake-pair.txt"
-n="$(lines "$J")"
-rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm vitest run' < "$FX/vitest-fake-pair.txt" 2>"$FX/err" || rc=$?
-assert_eq "$rc" 3 "假檔行加假 Tests 行 add 退出 3"
-assert_grep '每檔加總 7' "$FX/err"
-assert_grep '總數 3' "$FX/err"
-assert_eq "$(lines "$J")" "$n" "假檔行加假 Tests 行不寫紀錄"
-# monorepo 一條指令印兩段結果：已知缺口，對不上、不寫紀錄
+# teardown 在真總結之後印一對假檔行與假 Tests 行，每檔加總 3+2=5 對得上
+printf 'test("n", () => {})\n' > "$R/never.test.ts"
+cp "$F/vitest-pass.txt" "$FX/vitest-fake-after.txt"
+printf ' ✓ never.test.ts (2 tests)\n      Tests  5 passed (5)\n' >> "$FX/vitest-fake-after.txt"
+# 真總結行的字認不得，前面有假 Tests 行：不能退回用假的那行
+printf ' ✓ never.test.ts (3 tests)\n      Tests  3 passed (3)\n ✓ a.test.ts (3 tests)\n      Tests  3 weird (3)\n' > "$FX/vitest-weird-real.txt"
+# monorepo 一條指令印兩段結果：已知缺口，每個 package 單獨跑
 printf ' ✓ a.test.ts (3 tests) 4ms\n\n      Tests  3 passed (3)\n\n ✓ b.test.ts (2 tests) 2ms\n\n      Tests  2 passed (2)\n' > "$FX/vitest-twice.txt"
+# pytest：atexit 在真總結之後印假檔行與假總結行
+printf 'tests/test_a.py ..                 [100%%]\n\n======= 2 passed in 0.03s =======\ntests/test_b.py ..\n2 passed in 0.01s\n' > "$FX/pytest-twice.txt"
+while IFS='|' read -r cmd fx; do
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 3 "兩行總結行 add 退出 3：$fx"
+  grep -q '2 行總結行' "$FX/err" || fail "訊息要寫出 2 行總結行：$fx → $(cat "$FX/err")"
+  assert_eq "$(lines "$J")" "$n" "兩行總結行不寫紀錄：$fx"
+done <<EOF
+pnpm vitest run|$FX/vitest-fake-pair.txt
+pnpm vitest run|$FX/vitest-fake-after.txt
+pnpm vitest run|$FX/vitest-weird-real.txt
+pnpm test|$FX/vitest-twice.txt
+pytest tests|$FX/pytest-twice.txt
+EOF
+rm -f "$R/never.test.ts"
+# 以秒數結尾、讀不出數字的句子不是總結行
+printf 'tests/test_a.py setup done in 0.5s\ntests/test_a.py ..\n2 passed in 0.01s\n' > "$FX/pytest-sentence.txt"
 n="$(lines "$J")"
-rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pnpm test' < "$FX/vitest-twice.txt" 2>"$FX/err" || rc=$?
-assert_eq "$rc" 3 "兩段結果 add 退出 3"
-assert_grep '每檔加總 5' "$FX/err"
-assert_grep '總數 2' "$FX/err"
-assert_eq "$(lines "$J")" "$n" "兩段結果不寫紀錄"
+opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -s tests/test_a.py' < "$FX/pytest-sentence.txt" 2>"$FX/err" || fail "秒數結尾的句子不能擋：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$((n + 1))" "秒數結尾的句子照寫"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_a.py"]')" "2 0 0" "秒數結尾的句子時 tests/test_a.py 的計數"
+# 以失敗結束的執行有兩行總結：照寫紅紀錄，蓋掉較舊的綠
+printf 'tests/test_a.py .F                 [100%%]\n\n======= 1 failed, 1 passed in 0.02s =======\n2 passed in 0.01s\n' > "$FX/pytest-twice-fail.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUseFailure 'pytest tests/test_a.py' "$FX/pytest-twice-fail.txt" >/dev/null || fail "失敗的兩行總結 hook 報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "失敗的執行有兩行總結照寫"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "失敗的兩行總結帶 run_failed"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_a.py | cut -f2)" red "失敗的兩行總結讓 tests/test_a.py 判紅"
+# 貼回的輸出沒有結束碼：看得到失敗又有兩行總結時照寫，整筆標 run_failed，蓋掉較舊的綠（D10）
+hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt" >/dev/null || fail "hook 報錯"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" green "前提：a.test.ts 綠"
+printf '$ pnpm vitest run a.test.ts\n ✓ a.test.ts (3 tests) 4ms\n      Tests  3 passed (3)\n × a.test.ts (3 tests | 1 failed) 4ms\n      Tests  1 failed | 2 passed (3)\n' > "$FX/answer-fail-twice.txt"
+n="$(lines "$J")"
+opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/answer-fail-twice.txt" 2>"$FX/err" || fail "貼回看得到失敗的兩行總結要照寫：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$((n + 1))" "貼回看得到失敗的兩行總結照寫"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "貼回看得到失敗的兩行總結帶 run_failed"
+assert_eq "$(verdict demo-card --repo "$R" a.test.ts | cut -f2)" red "貼回看得到失敗的兩行總結蓋掉較舊的綠"
+# hook 帶得到結束碼：exit 0 的輸出裡測試印出失敗的檔行與總結，照舊整次拒收，原因交給 agent，不判紅（D10 只限貼回）
+printf ' ✓ a.test.ts (3 tests) 4ms\n × other.test.ts (1 test | 1 failed) 1ms\n      Tests  1 failed (1)\n      Tests  3 passed (3)\n' > "$FX/hook-fail-twice.txt"
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$FX/hook-fail-twice.txt")" || fail "hook 報錯：exit 0 看得到失敗的兩行總結"
+assert_eq "$(lines "$J")" "$n" "hook exit 0 看得到失敗的兩行總結不寫紀錄"
+printf '%s' "$out" | grep -q '2 行總結行' || fail "hook exit 0 看得到失敗的兩行總結要告訴 agent：$out"
+# 全通過的兩行總結貼回照舊退出 3，不寫紀錄
+printf '$ pnpm vitest run a.test.ts\n ✓ a.test.ts (3 tests) 4ms\n      Tests  3 passed (3)\n      Tests  3 passed (3)\n' > "$FX/answer-pass-twice.txt"
+n="$(lines "$J")"
+rc=0; opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run a.test.ts' < "$FX/answer-pass-twice.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "全通過的兩行總結貼回退出 3"
+assert_eq "$(lines "$J")" "$n" "全通過的兩行總結貼回不寫紀錄"
+# hook 把總結行過多的原因交給 agent
+cp "$F/vitest-pass.txt" "$FX/vitest-extra-total.txt"
+printf '      Tests  5 passed (5)\n' >> "$FX/vitest-extra-total.txt"
+out="$(hook "$R" PostToolUse 'pnpm vitest run' "$FX/vitest-extra-total.txt")" || fail "總結行過多 hook 不能報錯"
+printf '%s' "$out" | grep -q '這次沒記到' || fail "hook 要說這次沒記到：$out"
+printf '%s' "$out" | grep -q '2 行總結行' || fail "hook 要把總結行數告訴 agent：$out"
+out="$(hook "$R" PostToolUse 'pnpm vitest run a.test.ts' "$F/vitest-pass.txt")" || fail "hook 報錯"
+assert_eq "$out" "" "一行總結的正常輸出 hook 不出聲"
 
 # ---------- 輸出讀不出任何檔，不寫紀錄（hook 與 answer 兩個來源）----------
 n="$(lines "$J")"
@@ -533,7 +586,7 @@ vout() { # <passed> <skipped> <failed>：vitest 的單檔輸出，只寫非 0 �
   [ -n "$sum" ] && sum="$sum ($t)" || sum="no tests"
   printf ' RUN  v2.1.8 /Users/dev/code/demo\n\n ✓ a.test.ts %s 3ms\n\n      Tests  %s\n' "$fl" "$sum"
 }
-add_v() { vout "$2" "$3" "$4" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd 'pnpm vitest run a.test.ts' || fail "add 失敗：$*"; }
+add_v() { { printf '$ pnpm vitest run a.test.ts\n'; vout "$2" "$3" "$4"; } | opsx test-record add --source answer --card "$1" --repo "$R" --cmd 'pnpm vitest run a.test.ts' || fail "add 失敗：$*"; }
 while read -r p s f want reason; do
   add_v vcard "$p" "$s" "$f"
   rc=0; out="$(verdict vcard --repo "$R" a.test.ts)" || rc=$?
@@ -635,6 +688,82 @@ add_r 'bash tests/run.sh' "$FX/runsh-skip.txt"
 expect "run.sh 跳過" tests/skipped.test.sh "red skipped 1"
 expect "run.sh 通過" tests/fine.test.sh "green passed 1"
 [ -z "$missed" ] || fail "沒真的跑的案例：$missed"
+
+# ---------- pytest 紀錄裡的檔要有測試定義（D8）----------
+# 每列一份 tests/test_def.py 的內容（\n 換行），有 test 開頭的函式或 Test 開頭的類別就照寫
+while IFS='|' read -r body; do
+  printf '%b\n' "$body" > "$R/tests/test_def.py"
+  printf 'tests/test_def.py .\n1 passed in 0.01s\n' > "$FX/def.txt"
+  n="$(lines "$J")"
+  opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests/test_def.py' < "$FX/def.txt" 2>"$FX/err" || fail "有測試定義要照寫：$body → $(cat "$FX/err")"
+  assert_eq "$(lines "$J")" "$((n + 1))" "有測試定義要多一筆：$body"
+  assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_def.py"]')" "1 0 0" "tests/test_def.py 的計數：$body"
+done <<'EOF'
+def test_one(): pass
+class TestA:\n    def test_one(self): pass
+async def test_one(): pass
+def helper(): pass\ndef test_one(): pass
+import unittest\nclass UserTests(unittest.TestCase):\n    def test_one(self): pass
+from tests.base import Base\nclass TestPg(Base):\n    backend = "pg"
+class TestOuter:\n    class TestInner:\n        def test_x(self): pass
+from unittest import TestCase as TC\nclass UserTests(TC):\n    def test_one(self): pass
+import sys\nif sys.version_info >= (3, 8):\n    def test_cond(): pass
+from tests.contracts import test_roundtrip
+TestKV = Machine.TestCase
+EOF
+# 沒有測試定義：測試在 -q -s 下印假檔名，pytest 的進度字元黏在後面
+printf 'def check_b(): assert False\n' > "$R/tests/test_nodef.py"
+printf 'tests/test_nodef.py ..\n2 passed in 0.00s\n' > "$FX/nodef.txt"
+while IFS='|' read -r body why; do
+  printf '%b\n' "$body" > "$R/tests/test_nodef.py"
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -q -s tests/test_a.py tests/test_nodef.py' < "$FX/nodef.txt" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 3 "沒有測試定義 add 退出 3：$why"
+  assert_grep 'tests/test_nodef.py' "$FX/err"
+  grep -q '沒有測試定義' "$FX/err" || fail "訊息要說沒有測試定義：$why → $(cat "$FX/err")"
+  grep -q '重跑' "$FX/err" || fail "訊息要說怎麼重跑：$why → $(cat "$FX/err")"
+  assert_eq "$(lines "$J")" "$n" "沒有測試定義不寫紀錄：$why"
+done <<'EOF'
+def check_b(): assert False|只有非 test 開頭的函式
+class Helper:\n    def test_x(self): pass|類別不是 Test 開頭
+class TestData: pass|Test 開頭的類別裡沒有 test 方法
+test_one = 1|test 開頭的是變數不是函式
+class TestData(object): pass|基底只有 object 的空 Test 類別
+def helper():\n    def test_inner(): pass|test 函式在別的函式裡面
+EOF
+# 語法錯誤另給訊息：不是檔沒有測試，是 opsx 用的 python 解析不了
+printf 'def test_x(:\n' > "$R/tests/test_nodef.py"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -q -s tests/test_a.py tests/test_nodef.py' < "$FX/nodef.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "語法錯誤 add 退出 3"
+grep -q '解析不了' "$FX/err" || fail "語法錯誤要說解析不了：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$n" "語法錯誤不寫紀錄"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "語法錯誤 hook 不能報錯"
+printf '%s' "$out" | grep -q '解析不了' || fail "hook 要把解析不了告訴 agent：$out"
+# 檔存在但讀不了：原因照實說「讀不了」，hook 照樣轉告（D14）
+printf 'def test_x(): pass\n' > "$R/tests/test_nodef.py"
+chmod 000 "$R/tests/test_nodef.py"
+n="$(lines "$J")"
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -q -s tests/test_a.py tests/test_nodef.py' < "$FX/nodef.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "讀不了 add 退出 3"
+grep -q '讀不了' "$FX/err" || fail "讀不了要說讀不了：$(cat "$FX/err")"
+assert_eq "$(lines "$J")" "$n" "讀不了不寫紀錄"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "讀不了 hook 不能報錯"
+chmod 644 "$R/tests/test_nodef.py"
+printf '%s' "$out" | grep -q '讀不了' || fail "hook 要把讀不了告訴 agent：$out"
+# hook 也把原因交給 agent
+printf 'def check_b(): assert False\n' > "$R/tests/test_nodef.py"
+out="$(hook "$R" PostToolUse 'pytest -q -s tests/test_a.py tests/test_nodef.py' "$FX/nodef.txt")" || fail "沒有測試定義 hook 不能報錯"
+printf '%s' "$out" | grep -q '這次沒記到' || fail "hook 要說這次沒記到：$out"
+printf '%s' "$out" | grep -q '沒有測試定義' || fail "hook 要說沒有測試定義：$out"
+# 以失敗結束的執行不檢查測試定義，照寫紅紀錄
+printf 'tests/test_nodef.py F\n1 failed in 0.01s\n' > "$FX/nodef-fail.txt"
+n="$(lines "$J")"
+hook "$R" PostToolUseFailure 'pytest tests/test_nodef.py' "$FX/nodef-fail.txt" >/dev/null || fail "失敗的執行 hook 報錯"
+assert_eq "$(lines "$J")" "$((n + 1))" "失敗的執行不檢查測試定義，照寫"
+assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "失敗的執行帶 run_failed"
+assert_eq "$(verdict demo-card --repo "$R" tests/test_nodef.py | cut -f2)" red "沒有測試定義的檔在失敗的執行判紅"
+rm -f "$R/tests/test_def.py" "$R/tests/test_nodef.py"
 
 # ---------- hooks.json 註冊 ----------
 for ev in PostToolUse PostToolUseFailure; do
