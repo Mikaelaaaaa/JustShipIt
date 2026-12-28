@@ -32,6 +32,19 @@ grep -qF 'List every line it prints in the combined summary as it is.' "$S4" || 
 grep -qF 'A non-zero exit with no line on stdout means the comparison did not run: do not sync or archive; autopilot writes a `type: decision` gate with its stderr and stops, and interactive mode shows the stderr and stops.' "$S4" || fail "步驟 4 要寫 scenario-check 跑不成時怎麼辦"
 grep -qF 'compare its `#### Scenario:` titles with those of the requirement of the same name' "$S4" && fail "步驟 4 不能再叫 agent 自己逐條比 scenario"
 grep -qF 'is not compared: list it as `<requirement> 在主規格找不到，沒比 scenario`' "$S4" && fail "步驟 4 不能再把改名的需求當成沒比"
+# 子殼 spec 只經主殼 specs/ 進主規格，沒抄進主殼的列進摘要、補齊才同步（specs/archive-scenario-drop-check「archive skill 寫明子殼 spec 怎麼進主規格」）
+grep -qF 'Sub-change specs under `subs/<sub>/specs/` reach the main specs only through the main shell'"'"'s `specs/`, because `openspec archive` syncs only the main shell.' "$S4" || fail "步驟 4 要寫子殼 spec 只經主殼 specs/ 進主規格"
+grep -qF '`opsx scenario-check <name>` also prints a `沒抄進主殼` line for each sub-change requirement or scenario title missing from the main shell'"'"'s `specs/`, so run it when the card has `subs/` even if the main shell has no `specs/`. List those lines in the combined summary as they are.' "$S4" || fail "步驟 4 要寫 scenario-check 印沒抄進主殼的行並列進摘要"
+grep -qF 'When a line starting with `subs/` is listed, interactive mode asks whether to copy them into the main shell'"'"'s `specs/` or leave them out of the main specs on purpose (`刻意不收進主規格：照樣歸檔`) before any sync option; autopilot writes a `type: decision` gate whose id is the line `opsx scenario-check <name> --subs-gate` prints, with those lines and the same two options, copies nothing, and stops.' "$S4" || fail "步驟 4 要寫沒抄進主殼時先問抄進或刻意不收（design D8）"
+grep -qF 'When the user picks copying them, copy each listed requirement or scenario from the sub-change spec into the main shell'"'"'s `specs/` yourself, and for a `子殼拿掉了，主殼 specs/<capability> 還留著` line delete that requirement from the main shell'"'"'s `specs/` instead, and for a `疊的順序照目錄名猜` line add the listed sub-changes to the `changes[]` of this card'"'"'s PR in `openspec/workplan.yaml`; then run this step'"'"'s comparison again, and offer the sync options only when no line starting with `subs/` is left. When the user picks leaving them out, record the choice in the card'"'"'s `gates.md` as an answered `type: decision` gate under that same id, with `answer: 刻意不收進主規格：照樣歸檔`, so that `opsx check` in step 5 stops listing them, then offer the sync options below as usual.' "$S4" || fail "步驟 4 要寫選抄進才抄、「還留著」行從主殼刪掉、選刻意不收照常同步（design D8、D11）"
+# 反向守門看語意不看舊句子：子殼段的 autopilot 句要說不抄，改寫措辭也守得住（design D8）
+AP="$(grep -oE 'autopilot [^.]*' "$S4" | grep -F -- '--subs-gate')"
+[ -n "$AP" ] || fail "步驟 4 子殼段要有 autopilot 句"
+printf '%s' "$AP" | grep -qF 'copies nothing' || fail "步驟 4 子殼段 autopilot 不能抄: $AP"
+# 記 scenario-subs 題跟協調者同一套輪次，答案才落在協調者認得的那一題（design D15）
+grep -qF 'that same id means its first round: when `gates.md` already has an answered gate under the id, use `<id>-r2`, then `<id>-r3` and so on, up to the first round that is not in `gates.md` yet or is still open, the same rounds `opsx coordinate` uses. When that round is still open, autopilot writes nothing and stops, and interactive mode records the choice as that gate'"'"'s answer.' "$S4" || fail "步驟 4 要寫記題跟協調者同一套輪次（design D15）"
+# 沒有 delta specs 也沒有 subs/ 才不提示同步（design D9）
+grep -qF 'Check for delta specs at `openspec/changes/<name>/specs/` and sub-change specs at `openspec/changes/<name>/subs/*/specs/`. If neither exists, proceed without sync prompt.' "$S4" || fail "步驟 4 第一句要把 subs/ 算進去（design D9）"
 
 # forge 呼叫各自一個 Bash 指令（specs/skill-text-fixes「archive skill 寫了這句」）
 S0="$FX/s0"; sec "### 0. Workplan Health Check" > "$S0"; [ -s "$S0" ] || fail "archive 少步驟 0"

@@ -788,6 +788,31 @@ assert_eq "$(q "$(card "$J" r6 t-runby)" section)" 待處理 "coordinate 停的�
 printf '{"r6/t-runby":{"pane":"w1:p2","mode":"stopped","stopped_by":"human","worktree":"%s/.claude/worktrees/b"}}' "$O7" > "$OPSX_STATE_DIR/dispatch.json"
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-runby.json" opsx collect --root "$R7")"; assert_eq "$?" 0 "人停的代跑卡 collect: $J"
 assert_eq "$(q "$(card "$J" r6 t-runby)" section) $(q "$(card "$J" r6 t-runby)" hold)" "等待中 使用者往後排" "人停的卡，代跑題也不進待處理"
+# ring3 的看板標示（db-tests-auto-run「看板標示」Scenario Outline）：coordinate 寫的 <state>/ring3/status.json 決定標示，
+# 程式在跑與排隊不進待處理；紅 3 次或設定不符時 coordinate 拿掉 by: coordinator，交使用者的題進待處理
+R3Q='## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n'
+gcard t-r3 "$R3Q"
+printf '{"r6/t-r3":{"pane":"w1:p2","mode":"autopilot","worktree":"%s/.claude/worktrees/b"}}' "$O7" > "$OPSX_STATE_DIR/dispatch.json"
+mkdir -p "$OPSX_STATE_DIR/ring3"
+# 狀態|標示|區
+while IFS='|' read -r mark want_hold want_section; do
+  printf '{"r6/t-r3\\tg1": "%s"}\n' "$mark" > "$OPSX_STATE_DIR/ring3/status.json"
+  J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-runby.json" opsx collect --root "$R7")"; assert_eq "$?" 0 "ring3 [$mark] collect: $J"
+  assert_eq "$(q "$(card "$J" r6 t-r3)" section) $(q "$(card "$J" r6 t-r3)" hold)" "$want_section $want_hold" "ring3 [$mark]"
+done <<'ROWS'
+程式在跑|程式在跑|等待中
+排隊：記憶體不足|排隊：記憶體不足|等待中
+ROWS
+# 標示只認還開著、還交 coordinate 跑的那個 gate：status.json 留著舊標示也不蓋掉交給使用者的題
+while IFS='|' read -r why; do
+  gcard t-r3 "## g1\ntype: decision\nneeds: run\nstatus: open\n問題: （coordinate 不自動跑：${why}）跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n"
+  J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-runby.json" opsx collect --root "$R7")"; assert_eq "$?" 0 "ring3 交使用者 collect: $J"
+  assert_eq "$(q "$(card "$J" r6 t-r3)" section) $(q "$(card "$J" r6 t-r3)" waiting.type)" "待處理 等待決定" "ring3 交使用者：$why"
+done <<'ROWS'
+a.integration.test.ts 紅了 3 次
+沒有 ring3.conf
+ROWS
+rm -rf "$R7/r6/openspec/changes/t-r3" "$OPSX_STATE_DIR/ring3"
 export HERDR_ENV=""
 printf '{}' > "$OPSX_STATE_DIR/dispatch.json"
 
@@ -883,7 +908,7 @@ done
 # 1.2 樹：mains 依 PR 順序；有卡的主 change 跟卡同值；沒資料夾的 merged PR 是 archive；subs 依 changes 順序
 F="$(sess "$J" s fb)"
 assert_eq "$(q "$F" mains.0.slug) $(q "$F" mains.0.pr_status) $(q "$F" mains.0.stage) $(q "$F" mains.0.section)" "m1 merged archive 已完成"
-assert_eq "$(q "$F" mains.0.subs.0)" '{"needs_you": false, "open_gates": [], "slug": "a1", "stage": null, "status": "done", "waiting": null, "worker": null}'
+assert_eq "$(q "$F" mains.0.subs.0)" '{"hold": null, "needs_you": false, "open_gates": [], "slug": "a1", "stage": null, "status": "done", "waiting": null, "worker": null}'
 assert_eq "$(printf '%s' "$F" | python3 -I -c 'import json,sys;print([s["slug"] for s in json.load(sys.stdin)["mains"][1]["subs"]])')" "['ct', 'as', 'ui']"
 assert_eq "$(printf '%s\n%s' "$F" "$(card "$J" s bt)" | python3 -I -c 'import json,sys
 m,c=[json.loads(l) for l in sys.stdin.read().split("\n")]; m=m["mains"][1]
@@ -904,6 +929,19 @@ assert_eq "$(q "$(card "$J" s bt)" session)" s/fb
 E="$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(json.dumps([e for e in json.load(sys.stdin)["errors"] if e["source"]==sys.argv[1]],ensure_ascii=False))' "$WS")"
 assert_eq "$(printf '%s' "$E" | python3 -I -c 'import json,sys;print(len(json.load(sys.stdin)))')" 1 "重複 slug 一筆 errors：$E"
 printf '%s' "$E" | grep -q 'bt' || fail "重複 slug 的 error 要指名 bt：$E"
+# 子 change 的 ring3 題也顯示 coordinate 寫的標示，鍵帶子 change 名（db-tests-auto-run D30）；記在主卡鍵的標示不算子 change 的
+cp "$D/subs/as/gates.md" "$FX/as-gates.md"
+printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+mkdir -p "$S6/ring3"
+while IFS='|' read -r key want; do
+  printf '{"%s\\tg1": "程式在跑"}\n' "$key" > "$S6/ring3/status.json"
+  F="$(sess "$(opsx collect --root "$R6" --state "$S6")" s fb)"
+  assert_eq "$(q "$F" mains.1.subs.1.hold)" "$want" "子 change ring3 標示 [$key]"
+done <<'ROWS'
+s/bt/as|程式在跑
+s/bt|null
+ROWS
+cp "$FX/as-gates.md" "$D/subs/as/gates.md"; rm -rf "$S6/ring3"
 ROOT="$ROOT_SAVED"
 
 # ---------- 可以合併要 agent 停手、使用者審過這個版本（specs/board-collect 同名 Requirement） ----------
@@ -938,6 +976,13 @@ mr21 consider "openspec/changes/consider/logic-map.md · abc1234" $'### 待修�
 mr21 pending "openspec/changes/pending/logic-map.md · abc1234" $'### 待修（範圍內）\n- a.ts:9 漏判 null · task R1.1\n### Consider\n' >/dev/null
 mr21 carded "openspec/changes/carded/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 開卡 me-20261117-1500\n### Noted\n- b.ts:1 命名\n' >/dev/null
 mr21 accepted "openspec/changes/accepted/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n以下留給人看。\n- a.ts:3 測試沒蓋到空字串 · 接受\n' >/dev/null
+# 標記後面帶一段全形括號備註也算處理過（specs/board-collect「標記帶括號備註算處理過」）
+mr21 acceptnote "openspec/changes/acceptnote/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 接受（照規格字面）\n' >/dev/null
+# 讀不懂的全套行仍算只差 report：旁邊有沒處理的 Consider 時照樣是 report 待你決定（specs/babysit-full-suite「讀不懂的全套行仍歸只差 report 那一類」）
+D=$(mr21 suitebad "openspec/changes/suitebad/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串\n')
+perl -0pi -e 's/(merge_requests\/21\n)/$1全套：跑到一半 · abc1234\n/' "$D/report.md"
+D=$(mr21 suiterun "openspec/changes/suiterun/logic-map.md · abc1234" $'### 待修（範圍內）\n### Consider\n- a.ts:3 測試沒蓋到空字串\n')
+perl -0pi -e 's/(merge_requests\/21\n)/$1全套：running · abc1234\n/' "$D/report.md"
 # review 退回 R1：blocked、子殼 gate、描述含「接受」、縮排子項目、9 碼 sha、report.md 編碼壞掉
 mr21 blocked "openspec/changes/blocked/logic-map.md · abc1234" >/dev/null
 D=$(mr21 subgate "openspec/changes/subgate/logic-map.md · abc1234"); mkdir -p "$D/subs/a"
@@ -950,7 +995,7 @@ mr21 longsha "openspec/changes/longsha/logic-map.md · abc1234de" >/dev/null
 D=$(mr21 badreport "openspec/changes/badreport/logic-map.md · abc1234"); printf '\xe4\xb8\n' >> "$D/report.md"
 D=$(mr21 gate "openspec/changes/gate/logic-map.md · abc1234")
 printf '## logic-map-undecided-r4\ntype: decision\nstatus: open\n問題: 邏輯表有兩項沒經過決定\n選項: 照現在 (Recommended) | 改\n' > "$D/gates.md"
-printf '{"m/ok":{"pane":"m1","mode":"autopilot"},"m/working":{"pane":"m2","mode":"autopilot"},"m/stale":{"pane":"m1","mode":"autopilot"},"m/failed":{"pane":"m1","mode":"autopilot"},"m/nosec":{"pane":"m1","mode":"autopilot"},"m/short":{"pane":"m1","mode":"autopilot"},"m/unknown":{"pane":"m9","mode":"autopilot"},"m/done":{"pane":"m3","mode":"autopilot"},"m/gate":{"pane":"m1","mode":"autopilot"},"m/nomap":{"pane":"m1","mode":"autopilot"},"m/consider":{"pane":"m1","mode":"autopilot"},"m/pending":{"pane":"m1","mode":"autopilot"},"m/carded":{"pane":"m1","mode":"autopilot"},"m/accepted":{"pane":"m1","mode":"autopilot"},"m/blocked":{"pane":"m4","mode":"autopilot"},"m/subgate":{"pane":"m1","mode":"autopilot"},"m/subdeps":{"pane":"m1","mode":"autopilot"},"m/notaccept":{"pane":"m1","mode":"autopilot"},"m/indented":{"pane":"m1","mode":"autopilot"},"m/longsha":{"pane":"m1","mode":"autopilot"},"m/badreport":{"pane":"m1","mode":"autopilot"},"m/wait":{"pane":"m1","mode":"autopilot"},"m/waitbusy":{"pane":"m2","mode":"autopilot"}}' > "$SM/dispatch.json"
+printf '{"m/ok":{"pane":"m1","mode":"autopilot"},"m/working":{"pane":"m2","mode":"autopilot"},"m/stale":{"pane":"m1","mode":"autopilot"},"m/failed":{"pane":"m1","mode":"autopilot"},"m/nosec":{"pane":"m1","mode":"autopilot"},"m/short":{"pane":"m1","mode":"autopilot"},"m/unknown":{"pane":"m9","mode":"autopilot"},"m/done":{"pane":"m3","mode":"autopilot"},"m/gate":{"pane":"m1","mode":"autopilot"},"m/nomap":{"pane":"m1","mode":"autopilot"},"m/consider":{"pane":"m1","mode":"autopilot"},"m/pending":{"pane":"m1","mode":"autopilot"},"m/carded":{"pane":"m1","mode":"autopilot"},"m/accepted":{"pane":"m1","mode":"autopilot"},"m/acceptnote":{"pane":"m1","mode":"autopilot"},"m/suitebad":{"pane":"m1","mode":"autopilot"},"m/suiterun":{"pane":"m1","mode":"autopilot"},"m/blocked":{"pane":"m4","mode":"autopilot"},"m/subgate":{"pane":"m1","mode":"autopilot"},"m/subdeps":{"pane":"m1","mode":"autopilot"},"m/notaccept":{"pane":"m1","mode":"autopilot"},"m/indented":{"pane":"m1","mode":"autopilot"},"m/longsha":{"pane":"m1","mode":"autopilot"},"m/badreport":{"pane":"m1","mode":"autopilot"},"m/wait":{"pane":"m1","mode":"autopilot"},"m/waitbusy":{"pane":"m2","mode":"autopilot"}}' > "$SM/dispatch.json"
 printf '{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","pane_id":"m1","agent_status":"idle"},{"agent":"claude","pane_id":"m2","agent_status":"working"},{"agent":"claude","pane_id":"m3","agent_status":"done"},{"agent":"claude","pane_id":"m4","agent_status":"blocked"}],"type":"agent_list"}}' > "$FX/agents-m.json"
 J="$(OPSX_TEST_HERDR_AGENTS="$FX/agents-m.json" opsx collect --root "$RM" --state "$SM")"; assert_eq "$?" 0 "可以合併 collect: $J"
 mwait() { q "$(card "$J" m "$1")" "$2"; }
@@ -983,6 +1028,11 @@ assert_eq "$(mwait gate waiting.type) $(mwait gate waiting.gate_id)" "等待決�
 assert_eq "$(mwait nomap waiting)" "null"
 assert_eq "$(mwait consider waiting.type) $(mwait pending waiting.type)" "report 待你決定 report 待你決定"
 assert_eq "$(mwait carded waiting.type) $(mwait accepted waiting.type)" "可以合併 可以合併"
+assert_eq "$(mwait acceptnote waiting.type)" "可以合併" "接受後面帶括號備註算處理過"
+assert_eq "$(mwait suitebad waiting.type) $(mwait suiterun waiting.type)" "report 待你決定 report 待你決定" "讀不懂的全套行跟還在跑一樣只差 report"
+# 證明全套行真的寫進 ## MR 並走到 reason_kind：看板的原因帶出讀不懂的那一行
+case "$(mwait suitebad waiting.question)" in *"全套行讀不懂：全套：跑到一半 · abc1234"*) ;; *) fail "suitebad 的原因要帶出讀不懂的全套行：$(mwait suitebad waiting.question)" ;; esac
+case "$(mwait suiterun waiting.question)" in *"全套沒跑完、沒過或不是 MR 最新 head"*) ;; *) fail "suiterun 的原因要是全套沒跑完：$(mwait suiterun waiting.question)" ;; esac
 # R1：pane blocked 是終端機等待輸入；子殼 open gate 擋；描述含「接受」不算處理過；縮排子項目跟著上一項；9 碼 sha 照認
 assert_eq "$(mwait blocked waiting.type)" "終端機等待輸入" "blocked 不標可以合併"
 # 對到 pane、herdr 回 unknown：照舊算對到卡，不進 unmatched_agents（D13）
