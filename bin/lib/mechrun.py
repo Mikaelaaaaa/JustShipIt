@@ -1,7 +1,7 @@
 """coordinate 自己跑的機械性 run gate：建議指令切成 argv 比對白名單，在卡的 worktree 背景跑，跑完照實 opsx answer。
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
-profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
+profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。ring3 不走這裡，走 ring3.py（db-tests-auto-run）。
 全機器一個代跑槽（SLOT）：coordinate 拿到槽才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
 每支代跑都要排同一把 vitest 鎖，同時起多支也只是在鎖上排隊，所以一次只跑一題；同一輪的題全交給這支子程序，
 一題跑完接著跑下一題，不等下一輪 coordinate（oneshot-load-limits D2）。
@@ -213,11 +213,15 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
             os.close(lock)
     except OSError as e:
         return give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
+    return answer(state, top, slug, sub, gate, label, cmd, rc, summary(cmd, rc, out))
+
+
+def answer(state, top, slug, sub, gate, label, cmd, rc, text):
+    """gate 還 open 就照實 opsx answer；跑的期間被別人答掉就不覆寫。"""
     status = gate_status(top, slug, sub, gate)
     if status != "open":
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
-    text = summary(cmd, rc, out)
     try:
         arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
                                       ANSWER_TIMEOUT)
@@ -230,7 +234,7 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         arc, why = None, str(e)
     if arc != 0:
         return give_up(state, label, gate, cmd, "代跑完答不進去", "%s；%s" % (text[:200], why), "rc %s，%s" % (arc, why))
-    log(state, "ok   %s gate %s 代跑完作答：%s" % (label, gate, text[:200]))
+    log(state, "ok   %s gate %s 代跑完作答：%s" % (label, gate, text.split("\n", 1)[0][:200]))
     return 0
 
 

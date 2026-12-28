@@ -338,7 +338,10 @@ has 'do not check the task off and open the next gate that states the difference
 has 'compare the files the run actually reached with the files named' "$FX/apply8"
 # Scenario：needs: run gate 要不要加 by: coordinator（Examples 每一列）
 has 'add `by: coordinator` when the command is one the sandbox blocked and one run clears, such as a `git push` or a generator' "$FX/apply5"
-has 'not for a ring3 test that needs the pane relaunched with an env, a step that needs a person to look at a screen or confirm, or dependencies the user installs' "$FX/apply5"
+# ring3 也加 by: coordinator，建議只寫卡自己的測試檔、不帶連線字串，由 coordinate 自動跑（db-tests-auto-run）
+has 'also for a ring3 test, whose 建議 is only `pnpm vitest run --project ring3 <the card'"'"'s own test files>` with no connection string: coordinate creates and migrates the card'"'"'s test database and runs it' "$FX/apply5"
+has 'not for a step that needs a person to look at a screen or confirm, or dependencies the user installs' "$FX/apply5"
+grep -qF 'ring3 test that needs the pane relaunched' "$FX/apply5" && fail "第 5 列不能再叫 ring3 重開 pane"
 # Scenario：第 5 列跟 lead 職責 2 一致（D80）：coordinate 不代答 needs: run；by: coordinator 是代跑，白名單形狀 coordinate 跑、其他 lead 跑（coordinate-runs-mechanical-gates）
 has 'is a stuck gate or carries `needs: run` (a `by: coordinator` gate is a command run for you with its output passed back, not a judgment: coordinate runs it when it has one of the whitelisted test or typecheck shapes in `../lead/SKILL.md` duty 2, and the lead runs any other)' "$FX/apply5"
 grep -qF 'without `by: coordinator`' "$FX/apply5" && fail "第 5 列不能再寫 coordinate 代答帶 by: coordinator 的 needs: run"
