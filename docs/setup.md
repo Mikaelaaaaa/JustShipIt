@@ -15,7 +15,7 @@
 `init --global` 會把 PATH 上 `python3` 背後真正的執行檔記在 `~/.local/state/opsx/python`，opsx 和 hooks 只用它（繞過 pyenv shim，每次省 250 ms 左右）。
 升級到有這個檔的版本後、或 pyenv 換了 python 版本後，要再跑一次 `opsx init --global`；沒跑的話 opsx 會報錯，卡的 branch 上的授權閘門會擋下 Bash 呼叫。
 
-`init --global` 與 `init` 也會改使用者層 Claude Code settings（`$CLAUDE_CONFIG_DIR/settings.json`，沒設才是 `~/.claude/settings.json`）。要寫什麼只有一份標準設定：`templates/settings.opsx.json`（opsx / openspec 的 allow 規則、opsx state 目錄可寫、`gh pr *` 與七條 orca 子指令（`status`、`repo list/add/set`、`worktree list`、`tab create`、`terminal read`）在沙盒外執行；`orca terminal create/send`、`orchestration`、`computer` 不放，原因同 herdr：它們把指令放進引號裡交給沙盒外的 terminal 執行，授權閘門只比對指令文字，看不到、授權檔唯讀）；`init` 在 repo 裡再把該 repo 的根目錄加進可寫目錄。state 目錄下的 `grants.toml`（「這個 repo 永遠」那級的授權）、`python`（hook 跑的 interpreter 路徑）與 `coordinator-settings.json`（主控 session 的設定）在沙盒內唯讀，所以要改它們得在沙盒外（你的終端機）跑 `opsx init --global` 或 `opsx answer --grant`。這只擋沙盒內對這三個檔的直接寫入：合併核准與卡片層、這次的授權由下面的 `opsx-protected` 擋；rename 能否蓋過被 deny 的檔、hardlink 能否繞過，沒實測。`opsx init` 在 opsx 程式碼位於被登記的 repo 內時（例如 opsx 自己的 repo）只警告：登記後所有 session 都能改那些程式碼。只追加不存在的項目，改檔前把原檔備份成 `settings.json.opsx-bak`，重跑不動；檔案不是合法 JSON 時直接報錯、不改它。
+`init --global` 與 `init` 也會改使用者層 Claude Code settings（`$CLAUDE_CONFIG_DIR/settings.json`，沒設才是 `~/.claude/settings.json`）。要寫什麼只有一份標準設定：`templates/settings.opsx.json`（opsx / openspec 的 allow 規則、opsx state 目錄可寫、`gh pr *` 與十三條 orca 子指令在沙盒外執行：`status`、`repo list/add/set`、`worktree list`、`tab create`、`terminal read`，加上 Orca 引擎用的唯讀與收尾動詞 `terminal list/wait/close` 與 `orchestration worker-list/worker-stop/check`。整個 `orca *`、`terminal create/send`、`orchestration worker-start/send/ask/reply`、`terminal switch`、`orchestration gate-*`、`orchestration task-*`、`computer`、`browser` 不放。`terminal create/send` 與 `orchestration` 的送出類動詞會把指令放進引號裡交給沒有沙盒的 terminal 執行，授權閘門第二級看的是把引號內容換成 `""` 的骨架，看不到內容，而授權檔只靠沙盒內寫不進去保護，卡就能在那裡替自己發授權或核准合併；這幾條等 orca-engine-socket 用固定動作的佇列代送。每條子指令單獨列，不用字首放行；授權檔唯讀）；`init` 在 repo 裡再把該 repo 的根目錄加進可寫目錄。state 目錄下的 `grants.toml`（「這個 repo 永遠」那級的授權）、`python`（hook 跑的 interpreter 路徑）與 `coordinator-settings.json`（主控 session 的設定）在沙盒內唯讀，所以要改它們得在沙盒外（你的終端機）跑 `opsx init --global` 或 `opsx answer --grant`。這只擋沙盒內對這三個檔的直接寫入：合併核准與卡片層、這次的授權由下面的 `opsx-protected` 擋；rename 能否蓋過被 deny 的檔、hardlink 能否繞過，沒實測。`opsx init` 在 opsx 程式碼位於被登記的 repo 內時（例如 opsx 自己的 repo）只警告：登記後所有 session 都能改那些程式碼。只追加不存在的項目，改檔前把原檔備份成 `settings.json.opsx-bak`，重跑不動；檔案不是合法 JSON 時直接報錯、不改它。
 
 `grants.toml` 也收 MCP 工具：每支工具一個鍵，寫完整工具名，例如 `[repos."Acmecorp-AI"]` 底下 `mcp__claude_ai_Claude_Docs__read = true`。只寫到 server（`mcp__claude_ai_Claude_Docs`）不收，因為同一台 server 有讀也有寫。值為 true 的鍵在派工與 relaunch 時進 autopilot claude pane 的 allow；interactive pane、codex 與協調者不吃這些鍵。gate 的 `action:` 寫逗號分隔的工具名時，`opsx answer --grant repo` 會替你寫這些鍵，`--grant card` 寫進這張卡的受保護授權；MCP 沒有「這次」。拿掉鍵之後重派，那支工具就不在 allow 裡。
 
@@ -77,6 +77,23 @@ codex plugin add opsx-workflow@opsx-workflow
   - `opsx sync [--source gitlab|github|debt|obsidian]`：撈 `sources.toml` 登記的 repo 裡指派給你的 issue，和 code 裡的 `shortcut:` 註解，以 inbox.md 的 `source` 去重（含 archive），建殼或更新。`[obsidian]` 收件夾（`vault` / `folder`，含子資料夾）的每篇筆記進待分類，建好之後不再依筆記內容更新。上游關閉、註解刪掉只標記（列灰色），卡由你捨棄。每次跑完經 `opsx log --sync` 在 `~/.local/state/opsx/sync.log` 記一列 source `sync`（文字是新建、更新、沒變、錯誤數與第一個錯誤），紀錄 tab 讀得到；同一時間只跑一支，另一支退出碼 3。
   - 每日同步：`opsx init --global` 裝 launchd job `com.opsx.sync`（`~/Library/LaunchAgents/com.opsx.sync.plist`），每天 09:00 跑 `opsx sync`，輸出在 `~/.local/state/opsx/sync.out`。
 - 紀錄 tab 在 `board-log` 那張卡（`openspec/workplan.yaml`）。
+
+## 資料庫測試（ring3）自動跑
+
+卡寫 `needs: run`、`by: coordinator`、建議 `pnpm vitest run --project ring3 <檔…>` 的 gate 時，`opsx coordinate` 在背景跑，不用人代跑。要先放一個設定檔：
+
+```sh
+printf '%s\n' 'postgres://<帳號>:<密碼>@127.0.0.1:5532/<x>_test' > ~/.local/state/opsx/ring3.conf
+chmod 600 ~/.local/state/opsx/ring3.conf
+```
+
+- 只收 host 是 `127.0.0.1` 或 `localhost`、連的庫名以 `_test` 結尾、不帶 `?` 或 `#` 參數的 URL。沒有這個檔、讀不了或不符時，coordinate 不跑，把 gate 交給你。
+- 這組帳號要是 superuser，只用來建庫、刪庫。只有 `CREATEROLE`、`CREATEDB` 不夠：PostgreSQL 16 起這種帳號不能把新角色設成庫的 owner，`vector` 這類 extension 也要 superuser 才能裝。
+- 每張卡用自己的庫 `<x>_<卡名>_test`（前綴取設定裡的庫名），庫的 owner 是同名的角色：`LOGIN`、不是 superuser、不能建庫，密碼隨機產生，存在 `~/.local/state/opsx/ring3/pw/`（600）。設定庫裝過的 extension 先由設定的帳號在卡的庫裝好。每次跑前在卡的 worktree 跑 `pnpm db:migrate`。migrate 與測試只拿這個角色。卡歸檔後 coordinate 刪掉這個庫與角色。
+- 這個角色擋的是寫錯，不是故意：它刪不了、改不了別的庫，但仍連得上同一台的其他庫。設定帳號的密碼如果還是 repo 的 `docker-compose.yml` 寫的預設值，卡的測試可以直接用那組帳號連上，角色隔離就沒有作用，要先改掉。建庫那一步目前從卡的 worktree 載入 `postgres` 套件，那個程序拿得到設定的帳號。
+- 同一時間只跑一張卡，子程序用 `nice` 降低優先權。`memory_pressure -Q` 的剩餘記憶體低於 10% 時這輪不跑，看板標「排隊：記憶體不足」，正在跑的標「程式在跑」。讀不到剩餘記憶體時 gate 交給你。
+- 同一張卡的同一個測試檔紅 3 次後不再自動跑，gate 交給你。逾時、或測試沒印出哪個檔紅就結束，建議裡每個檔各算一次。
+- 找不到 `sandbox-exec`、上次代跑起不來（例如 state 目錄寫不進），或上次跑完答案寫不進 gate 時，gate 也交給你。
 
 # 附錄：舊版 README 的其餘內容
 
