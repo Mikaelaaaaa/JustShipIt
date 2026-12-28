@@ -568,6 +568,11 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     plan = plans.get(repo)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
     needs_you = bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)
+    if needs_you:
+        # waiting 取要人回的那題：排在前面的代跑題不用人回，拿它當 waiting 樹上就印不出、答不到要人回的題（design D7）
+        first = next((g for g in gates if g.get("status", "").strip() == "open"
+                      and needs_human(card, [g], None, repo_paths[repo], prs, dispatched, opened)), None)
+        if first: waiting = waiting_of(card, [first], None)
     # 跟主卡一樣，要人回的題在時不給標示，標示不能把它蓋掉
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,

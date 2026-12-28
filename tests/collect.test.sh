@@ -913,6 +913,8 @@ assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "程式在跑" "子 ch
 printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n\n## g2\ntype: approval\nstatus: open\n問題: 要不要推\naction: push\n' > "$D/subs/as/gates.md"
 J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change 代跑加要人題 collect rc: $J2"
 assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold) $(q "$(sess "$J2" s fb)" mains.1.subs.1.needs_you)" "null true" "子 change 有要人回的題時不帶 hold"
+# waiting 取要人回的那題，代跑中的 ring3 題不當 waiting，樹上才印得出、答得到 g2（design D7）
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.waiting.gate_id)" "g2" "子 change 的 waiting 是要人回的題，不是代跑題"
 printf '## r3\ntype: decision\nneeds: run\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
 J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change ring3 交使用者 collect rc: $J2"
 assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "null" "交給使用者的 ring3 題不帶標示"
