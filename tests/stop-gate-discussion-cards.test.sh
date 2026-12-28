@@ -30,4 +30,19 @@ for n in '做到 propose 完成就停（留在待指派），不要 apply' '做�
   assert_eq "$out" "" "指示「${n}」、放掉的卡停下要放行（不印 block）"
   grep -q 'reap' "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-talk" || fail "指示「${n}」：停住紀錄要寫等 reap 收 pane"
 done
+
+# --- 子殼分支看得到主卡的 released_at（sub-branch-autopilot-mode）---
+# 驗收：openspec/changes/sub-branch-autopilot-mode/specs/hook-card-lookup/spec.md「子殼分支看得到主卡的 released_at（正例）」
+S="$C/subs/s"; mkdir -p "$S"
+cp "$C/.openspec.yaml" "$C/explore.md" "$C/tasks.md" "$S/"
+git -C "$R" checkout -q -b 'feat/talk--s/u'
+printf '{"Acmecorp-AI/talk":{"mode":"autopilot","pane":"w1:p1","released_at":"2026-11-22T10:00:00+08:00"}}' > "$OPSX_STATE_DIR/dispatch.json"
+rm -rf "$OPSX_STATE_DIR/stop-said"
+out="$(stop)"
+assert_eq "$out" "" "子殼分支、主卡放掉：停下要放行（不印 block）"
+assert_eq "$(sed -n 1p "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-talk" 2>/dev/null)" "propose 完放掉，等 reap 收 pane" "子殼分支的停住紀錄寫在主卡 talk，看板用主卡名讀"
+assert_no_file "$OPSX_STATE_DIR/stop-said/Acmecorp-AI-talk--s"
+printf '{"Acmecorp-AI/talk":{"mode":"autopilot","pane":"w1:p1"}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(stop)"
+assert_eq "$(printf '%s' "$out" | jq -r '.decision // "allow"')" block "子殼分支、主卡沒放掉要照擋: $out"
 echo "stop-gate-discussion-cards ok"

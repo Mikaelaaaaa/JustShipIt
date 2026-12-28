@@ -42,6 +42,12 @@ now_iso() {
 
 ensure_dir() { mkdir -p "$1"; }
 
+# 印檔案修改時間的秒數；檔案不在時不印、回 1（被別的程序剛刪掉是正常情況，呼叫端決定意思）。
+# 用 perl 不用 stat：GNU 的 -f 是檔案系統狀態、BSD 沒有 -c，兩邊旗標互不相容
+file_mtime() { # <path>
+  perl -e '@s = stat shift or exit 1; print "$s[9]\n"' "$1"
+}
+
 # 檔案沒有這一行就加（整行比對）
 append_line_once() { # <file> <line>
   touch "$1"
