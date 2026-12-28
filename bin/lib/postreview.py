@@ -1,6 +1,7 @@
 """opsx post-review 的規則：審過的版本到 HEAD 之間，哪些檔可能改了行為。
 
-postreview.py <審過的 sha> <remote>/main <report.md> <openspec/config.yaml>，在卡的 worktree 裡跑。
+postreview.py <審過的 sha> <remote>/main <report.md> <openspec/config.yaml> [--from-map]，在卡的 worktree 裡跑。
+--from-map 時第一個參數是邏輯表的 sha，起點就是它，不讀 report.md 的 `審後：`。
 確定沒變的由這裡排除：main 帶進來的 commit、合併裡 git 自己合得出來的部分、測試檔、產生檔、只改編號的 migration。
 其餘都列出來給 agent 讀 diff；排除錯了會放過改變，所以分不出來的一律列。
 """
@@ -73,9 +74,12 @@ def marked_generated(paths):
 
 
 def main():
-    approved, remote_main, report, config = sys.argv[1:5]
+    start, remote_main, report, config = sys.argv[1:5]
+    # 從邏輯表算起時，審後： 記的是審過之後的判斷，跟表之後的改動無關
+    if "--from-map" not in sys.argv[5:]:
+        start = judged(start, report)
     paths = set()
-    for line in git("rev-list", "--parents", "%s..HEAD" % judged(approved, report), "^" + remote_main).splitlines():
+    for line in git("rev-list", "--parents", "%s..HEAD" % start, "^" + remote_main).splitlines():
         commit, *parents = line.split()
         for status, old, new in changes(commit, parents):
             if not renumbered(status, old, new):

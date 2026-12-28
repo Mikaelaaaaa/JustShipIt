@@ -34,6 +34,7 @@ import oneshot  # noqa: E402
 import panewatch  # noqa: E402
 import priority  # noqa: E402
 import reap  # noqa: E402
+import ring3  # noqa: E402
 import rulings  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
@@ -113,8 +114,10 @@ ARCHIVE_GRACE_MINUTES = 30
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
 SCENARIO_NAME_GATE = "scenario-name-"
+SCENARIO_SUBS_GATE = scenariocheck.SUBS_GATE
 # 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
 SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
+SCENARIO_SUBS_OK = scenariocheck.SUBS_OK
 # 比對沒跑成的題答這個選項，就等人自己收尾，不再開下一輪
 SCENARIO_SELF_ARCHIVE = "自己跑 /opsx-workflow:archive"
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
@@ -216,6 +219,8 @@ class Round:
         # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
         self.drives_started = 0
         self.worktrees = {}
+        # (top, feature) 對到 session 這輪會接的 PR 分支（session_takes）
+        self.takes = {}
         self.coordinator_up = None
         # 長駐協調者這輪的 herdr agent_status；不在是 None，讀不懂是 "unknown"（remember_coordinator 填）
         self.coordinator_status = None
@@ -235,6 +240,8 @@ class Round:
         self.channel_keys = {}
         # 這輪 run_mechanical 自己會跑的 (卡, gate)：重開協調者也不處理，不算進斷線件數（D25）
         self.mech_handled = set()
+        # 這輪 coordinate 要交給使用者的 ring3 題：值是空字串表示交出去了，非空是 gates.md 改不了的原因（gate_human 照它通知）
+        self.ring3_out = {}
         self.coordinator_session = None
         self.coordinator_pane = None
 
@@ -500,6 +507,7 @@ class Round:
         key = card_key(c)
         gates_path = os.path.join(top, "openspec", "changes", c["slug"], "gates.md")
         try:
+            unsynced = scenariocheck.unsynced(top, c["slug"])
             lines, unmatched = scenariocheck.check(top, c["slug"])
         except scenariocheck.Unreadable as e:
             self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
@@ -511,7 +519,8 @@ class Round:
             self.open_scenario_gate(c, top, gate_id, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
                                     "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
             return False
-        named = self.names_matched(c, top, gates_path, unmatched)
+        synced = self.subs_synced(c, top, gates_path, unsynced)
+        named = self.names_matched(c, top, gates_path, unmatched) and synced
         if not lines:
             return named
         gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8], SCENARIO_DROP_OK)
@@ -520,7 +529,7 @@ class Round:
             return named
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
         if status is None:
-            self.supersede_scenario_gates(gates_path, gate_id)
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_DROP_GATE)
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
         return False
@@ -542,6 +551,26 @@ class Round:
                                     "；".join(unmatched), "已在 delta 補 RENAMED 或改回主規格的名字，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
         return False
 
+    def subs_synced(self, c, top, gates_path, unsynced):
+        """子殼 spec 有需求或 scenario 沒抄進主殼 specs/：openspec archive 只同步主殼，沒抄的進不了主規格，另開一題。
+        問題跟少 scenario 那題不同（不是 MODIFIED 換掉），所以不共用那題。回 True 才算這部分可以歸檔。"""
+        if not unsynced:
+            return True
+        key = card_key(c)
+        # opsx check 用同一個 id 認刻意不收的答案，id 只能從 scenariocheck 來
+        base = scenariocheck.subs_gate(unsynced)
+        gate_id, status = self.scenario_gate_round(gates_path, base, SCENARIO_SUBS_OK)
+        if status == "ok":
+            self.log("-- %s 子殼沒抄進主殼，gate %s 答了刻意不收：%s" % (key, gate_id, "；".join(unsynced)))
+            return True
+        self.log("?? %s 子殼沒抄進主殼，不歸檔：%s" % (key, "；".join(unsynced)))
+        if status is None:
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_SUBS_GATE, "沒抄進主殼的清單變了")
+            self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔前，子 change 的 spec 有需求或 scenario 沒抄進主殼 specs/，openspec archive 只同步主殼 specs/，這些不會進主規格，要怎麼處理？" % c["slug"],
+                                    "；".join(unsynced), "已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK,
+                                    risk="沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格")
+        return False
+
     @staticmethod
     def scenario_gate_round(gates_path, base, ok=None):
         """答過、問題卻還在的 scenario gate 用新 id 再問（<base>、<base>-r2、-r3…），不然答了一次就只剩 log 沒人看。
@@ -556,8 +585,8 @@ class Round:
             n += 1
             gate_id = "%s-r%d" % (base, n)
 
-    def supersede_scenario_gates(self, gates_path, new_id):
-        """少掉的情境清單變了、要開 new_id 這題前，把還開著的舊 scenario-drop 題標成被取代並關掉，看板上只剩新題等人答。"""
+    def supersede_scenario_gates(self, gates_path, new_id, prefix, reason="少掉的情境清單變了"):
+        """清單變了、要開 new_id 這題前，把還開著、id 以 prefix 開頭的舊題標成被取代並關掉，看板上只剩新題等人答。"""
         if self.dry or not os.path.exists(gates_path):
             return
         with open(gates_path, encoding="utf-8") as f:
@@ -565,17 +594,18 @@ class Round:
         now, changed = self.now.isoformat(timespec="seconds"), False
         for i, part in enumerate(parts):
             gid = part.split("\n", 1)[0][3:].strip()
-            if not gid.startswith(SCENARIO_DROP_GATE) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
+            if not gid.startswith(prefix) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
                 continue
             body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
             tail = len(body) - len(body.rstrip("\n"))
-            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
+            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：%s，改看 %s\nanswered_at: %s\n" % (reason, new_id, now) + "\n" * max(tail - 1, 0)
             self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
             changed = True
         if changed:
             safefile.write_atomic(gates_path, "".join(parts))
 
-    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
+    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options,
+                           risk="沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario"):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
@@ -583,8 +613,8 @@ class Round:
             return
         append_gate(gates_path, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n問題: %s\n已確認: %s\n選項: %s\n"
-            "證據: opsx scenario-check %s --repo %s\n風險: 沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario\n預設: 不回答就不歸檔\n"
-        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top))
+            "證據: opsx scenario-check %s --repo %s\n風險: %s\n預設: 不回答就不歸檔\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top, risk))
         self.notify(c, "gate", gate_id, "歸檔前 scenario 比對擋下", "看板：%s 的 gate %s" % (c["slug"], gate_id))
 
     def archive_member(self, top, c, entry, session_key):
@@ -999,7 +1029,9 @@ class Round:
     def run_mechanical(self, items, repo_paths):
         """coordinate 會自己代跑的 run 待辦（mechrun.runnable：白名單形狀、有 sandbox-exec、卡的 worktree 在），在那個 worktree 背景跑，
         跑完由子程序作答。這輪不等；這輪所有可代跑的題交給同一支子程序一題接一題跑，全機器已有代跑子程序在跑就這輪都不起（mechrun.start）。
-        不代跑的題由 gate_human 照一般代跑題交協調者。"""
+        不代跑的題由 gate_human 照一般代跑題交協調者。
+        ring3 形狀的題走 run_ring3，看板讀的標示寫進 <state>/ring3/status.json。"""
+        marks = {}
         jobs = []
         for label, gate, kind, rec in items:
             if kind != "run":
@@ -1010,6 +1042,14 @@ class Round:
             if not entry or entry.get("mode") == "stopped":
                 continue
             wt = entry.get("worktree")
+            # ring3 題歸 coordinate 跑（lead 不接）：worktree 不在時交使用者，不轉給協調者（D28）
+            if mechshape.ring3_files(rec) is not None and not (wt and os.path.isdir(wt)):
+                self.ring3_to_user(label, gate, repo_paths[repo], slug, sub, "卡沒有 worktree 可跑（dispatch.json 記 %s）" % wt)
+                continue
+            files = mechshape.auto_ring3(rec, wt)
+            if files is not None:
+                self.run_ring3(label, gate, files, repo_paths[repo], slug, sub, wt, marks)
+                continue
             argv = mechrun.runnable(rec, wt, self.state, label, gate)
             if argv is None:
                 if mechshape.command(rec) is not None:
@@ -1027,6 +1067,9 @@ class Round:
                 self.log("DRY 代跑 %s %s：%s" % (label, gate, cmd))
             else:
                 jobs.append((repo_paths[repo], slug, sub, gate, wt, label, cmd))
+        if not self.dry:
+            os.makedirs(ring3.path(self.state, ""), exist_ok=True)
+            safefile.write_atomic(ring3.path(self.state, "status.json"), json.dumps(marks, ensure_ascii=False) + "\n")
         if not jobs:
             return
         if mechrun.start(self.state, jobs):
@@ -1038,6 +1081,70 @@ class Round:
             # 還是 coordinate 自己會跑的題（mech_handled），不算斷線件數、不進停線待辦（D25、D34）
             for _, _, _, gate, _, label, _ in jobs:
                 self.log("-- 代跑 %s %s：還有代跑在跑，等它跑完的下一輪再起" % (label, gate))
+
+    def ring3_db_left(self, key, db, want):
+        """已歸檔卡的測試庫名跟現在設定算出的對不上，程式不刪（D29）：通知使用者手動清。卡已歸檔、看板不列它的 gates.md，所以走通知。"""
+        self.send_notification("%s/ring3-drop/%s" % (key, db), "[%s] 測試庫沒刪" % key,
+                               "卡已歸檔，登記的測試庫 %s 跟現在 ring3.conf 算出的 %s 不同，程式不刪。要你手動刪庫 %s 與同名角色" % (db, want, db))
+
+    def ring3_to_user(self, label, gate, top, slug, sub, why):
+        """拿掉 ring3 題的 by: coordinator、寫明原因。gates.md 改不了時記下原因，gate_human 照它通知，卡才不會靜靜停著（D27）。"""
+        gates_md = os.path.join(top, "openspec", "changes", slug, *(["subs", sub] if sub else []), "gates.md")
+        if self.dry:
+            self.log("DRY ring3 %s gate %s 交使用者：%s" % (label, gate, why))
+            return
+        try:
+            ring3.hand_to_user(gates_md, gate, why)
+        except OSError as e:
+            self.ring3_out[(label, gate)] = "%s（%s）" % (why, e.strerror or e)
+            self.log("?? %s gate %s ring3 不自動跑，但 gates.md 改不了：%s" % (label, gate, e))
+            return
+        self.ring3_out[(label, gate)] = ""
+        self.log("?? %s gate %s ring3 不自動跑，交使用者：%s" % (label, gate, why))
+
+    def run_ring3(self, label, gate, files, top, slug, sub, wt, marks):
+        """這個 gate 正在跑：標程式在跑，其餘都不看（它跑完自己作答）。
+        設定不是本機測試庫、找不到 sandbox-exec、上次跑完答不進去、有檔已紅 3 次、讀不到剩餘記憶體：拿掉 by: coordinator 交使用者。
+        記憶體低於門檻或別張卡在跑：這輪不起，gate 留著。其餘拿 ring3 鎖起背景子程序（ring3.run），這輪不等。
+        marks 收這個 gate 在看板上的標示。"""
+        me = "%s\t%s" % (label, gate)
+        self.mech_handled.add((label, gate))
+        if ring3.holder(self.state) == me:
+            marks[me] = ring3.RUNNING
+            self.log("-- ring3 %s %s 還在跑，不重起：%s（%s）" % (label, gate, " ".join(files), wt))
+            return
+        base, why = ring3.base_url(self.state)
+        pct = None
+        if base is not None:
+            over = ring3.over_limit(self.state, label, files)
+            if mechshape.sandbox() is None:
+                why = "找不到 sandbox-exec"
+            elif os.path.exists(mechshape.failed_mark(self.state, label, gate, shlex.join(list(mechshape.RING3) + files))):
+                why = "上次代跑起不來或跑完答不進去"
+            elif over:
+                why = "%s 紅了 %d 次" % (over, ring3.RED_LIMIT)
+            else:
+                pct = ring3.free_percent()
+                why = "讀不到剩餘記憶體（memory_pressure -Q）" if pct is None else None
+        if why:
+            self.mech_handled.discard((label, gate))
+            self.ring3_to_user(label, gate, top, slug, sub, why)
+            return
+        floor = ring3.mem_floor()
+        if pct < floor:
+            marks[me] = ring3.QUEUED_MEM
+            self.log("-- %s gate %s %s（剩 %d%%，門檻 %d%%），下一輪再看" % (label, gate, ring3.QUEUED_MEM, pct, floor))
+            return
+        if self.dry:
+            self.log("DRY ring3 %s %s：%s" % (label, gate, " ".join(files)))
+            return
+        busy = ring3.start(self.state, top, slug, sub, gate, wt, label, files)
+        if busy is None or busy == me:
+            marks[me] = ring3.RUNNING
+            self.log(("ok   ring3 代跑 %s %s：%s（%s）" if busy is None else "-- ring3 %s %s 還在跑，不重起：%s（%s）") % (label, gate, " ".join(files), wt))
+        else:
+            marks[me] = ring3.QUEUED_LOCK
+            self.log("-- %s gate %s %s（%s）" % (label, gate, ring3.QUEUED_LOCK, busy.replace("\t", " ") or "鎖在別人手上"))
 
     def wake_one_shot(self, items, data):
         """judge 待辦交一次性 claude -p（oneshot），長駐協調者在不在忙都起：兩邊答同一題時 opsx answer 的鎖只讓一個寫進去（oneshot-load-limits D6、D7）。
@@ -1448,6 +1555,15 @@ class Round:
         wt = (self.dispatch_file.get("/".join(label.split("/")[:2])) or {}).get("worktree")
         if verdict == ("coordinator", "run") and mechrun.runnable(w.get("recommended"), wt, self.state, label, w["gate_id"]) is not None:
             self.log("-- %s gate %s 是白名單指令，coordinate 代跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
+            return
+        out = self.ring3_out.get((label, w["gate_id"]))
+        if verdict == ("coordinator", "run") and out is not None:
+            # 交出去的題下一輪以使用者的題出現；gates.md 改不了的題不會出現，現在就通知（D27）
+            if out:
+                self.notify_gate(c, w, "ring3 不自動跑，gates.md 又改不了：%s" % out)
+            return
+        if verdict == ("coordinator", "run") and mechshape.auto_ring3(w.get("recommended"), wt) is not None:
+            self.log("-- %s gate %s 是 ring3，coordinate 自動跑：%s" % (card_key(c), w["gate_id"], w.get("recommended")))
             return
         pick = w.get("recommended") or (w.get("options") or [None])[0] or ""
         line, why = GATE_HUMAN["coordinator-" + verdict[1] if verdict[0] == "coordinator" else verdict[1]]
@@ -2091,7 +2207,7 @@ class Round:
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
             # 放掉後 worktree 還在的補卡也一樣，分支還 checkout 在那棵 worktree
-            owner = None if parked or (entry and released_in_worktree(entry)) else self.session_feature_of(top, c["repo"], c["slug"])
+            owner = None if parked or (entry and released_in_worktree(entry)) else self.session_owner(top, c["repo"], c["slug"])
             if owner:
                 self.log("-- %s 屬於 feature %s，由那個 session 做，不單獨派" % (key, owner))
                 continue
@@ -2217,7 +2333,7 @@ class Round:
             return False
         if not AGENT_NAME.match(c["slug"]) or self.branch_holder(top, c["slug"]):
             return False
-        if not parked and not (entry and released_in_worktree(entry)) and self.session_feature_of(top, c["repo"], c["slug"]):
+        if not parked and not (entry and released_in_worktree(entry)) and self.session_owner(top, c["repo"], c["slug"]):
             return False
         if "error" in self.level(top, c["slug"]):
             return False
@@ -2313,6 +2429,31 @@ class Round:
                 return f.get("name")
         return None
 
+    def session_owner(self, top, repo, slug):
+        """session 這輪會接這張卡時回 feature 名，不接回 None：不接的卡照單卡派。
+        人停的 session 不重開，它底下的卡也照舊等，回 feature 名。"""
+        owner = self.session_feature_of(top, repo, slug)
+        if owner is None or human_stopped(self.dispatch_file.get("%s/@%s" % (repo, owner)), None):
+            return owner
+        pr = pr_of(self.workplan(top), slug)
+        return owner if pr is not None and pr.get("branch") in self.session_takes(top, repo, owner) else None
+
+    def session_takes(self, top, repo, feature):
+        """feature 的 session 會接的 PR 分支：feature_plan 列到的主 change 的分支；feature 被活著的單卡擋住時一條都不接。
+        用分支比不用卡名比：同一個 PR 的其他卡跟主 change 共用分支，session 接了主 change 就會依序做到它們。每輪每個 feature 算一次。"""
+        if (top, feature) not in self.takes:
+            try:
+                plan = chain.feature_plan(top, feature)
+            except SystemExit:
+                plan = []
+            single, _ = self.feature_members(repo, feature, plan)
+            self.takes[(top, feature)] = set() if self.single_live(repo, single) else {p[1] for p in plan}
+        return self.takes[(top, feature)]
+
+    def single_live(self, repo, single):
+        """單卡派過、條目還活著的卡：它的 worktree 佔著分支，dispatch --feature 開不了。"""
+        return [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+
     def dispatch_features(self, repo_paths, n):
         """feature 的 depends-on 都合了、還有沒合的 PR、session 條目不存在或不活：開一個 session（opsx dispatch --feature）。
         人停的條目不開；協調者停的（redispatch_feature 停了 session 又派失敗）照開，派失敗的節流與上限跟單卡一樣。
@@ -2376,7 +2517,7 @@ class Round:
                     continue
                 # 單卡派過的卡（上線前派的、人手動派的）只要 worktree 還在就佔著它的分支，dispatch --feature 會在 worktree add 撞上
                 single, slugs = self.feature_members(repo, name, plan)
-                live = [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+                live = self.single_live(repo, single)
                 if live:
                     self.log("-- %s 的 feature %s 不開 session：%s 已經單卡派著" % (repo, name, "、".join(live)))
                     continue
@@ -3051,6 +3192,8 @@ def one_round(state, dry):
     repo_paths = data["repo_paths"]
     items = r.log_coordinator_todo(data)
     r.run_mechanical(items, repo_paths)
+    if not r.dry:
+        ring3.drop_archived(state, chain.is_archived, r.log, r.ring3_db_left)
     r.wake_one_shot(items, data)
     cards = [c for c in data["cards"] if not c["archived"]]
     r.busy_panes = live_panes(r.dispatch_file, r.agents, released_keys(cards), finished_panes(data["orphans"]))
