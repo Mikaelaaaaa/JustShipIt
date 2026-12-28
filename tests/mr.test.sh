@@ -191,6 +191,23 @@ wait_unlock() { # 背景重抓結束時會拿掉 lock 目錄；最多等 5 秒
   for i in $(seq 50); do [ -d "$1" ] || return 0; sleep 0.1; done
   fail "背景重抓 5 秒內沒放掉 $1"
 }
+wait_detached() { # <lock> <呼叫端的 pgid>：lock/pid 寫好時背景重抓可能還沒 setsid；等到它自己當 group leader、又不是呼叫端那組；最多等 5 秒
+  local i pid lock_seen="" seen="" pgid=""
+  for i in $(seq 50); do
+    [ -d "$1" ] && lock_seen=1
+    pid="$(cat "$1/pid" 2>/dev/null)" || pid=""
+    if [ -n "$pid" ]; then
+      seen="$pid"; pgid="$(perl -e 'print getpgrp($ARGV[0])' "$pid")"
+      [ "$pgid" = "$pid" ] && [ "$pid" != "$2" ] && return 0
+    fi
+    sleep 0.1
+  done
+  # 背景重抓做完會刪掉 lock，所以照最後一次看到的狀態報原因；getpgrp 對已經不在的 pid 回 -1
+  [ -n "$lock_seen" ] || fail "5 秒內 $1 一直沒出現：呼叫端沒開出背景重抓"
+  [ -n "$seen" ] || fail "lock 在，但 5 秒內 $1/pid 一直沒寫：mr_refresh_bg 沒寫 pid"
+  [ "$pgid" != -1 ] || fail "背景重抓 pid=${seen} 已經不在、lock 卻沒放掉：背景重抓提早結束"
+  fail "背景重抓 5 秒內沒離開呼叫端的 process group：pid=${seen} 最後一次讀到的 pgid=${pgid}，呼叫端的是 ${2}"
+}
 CACHE="$OPSX_STATE_DIR/cache/mr-$(printf '%s' "https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431" | shasum | cut -c1-12).json"
 OLD='{"url": "x", "state": "ready", "head_sha": "old111"}'
 SLOWBIN="$FX/slow-glab"; mkdir -p "$SLOWBIN"
@@ -213,8 +230,9 @@ assert_eq "$(field "$(cat "$CACHE")" head_sha)" new222 "背景重抓要寫回快
 stale_cache
 PATH="$SLOWBIN:$PATH" perl -e 'setpgrp(0, 0); exec @ARGV' bash -c '
   source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/stage.sh"; source "$OPSX_ROOT/bin/lib/mr.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load
+  sleep 1 # 機器忙：呼叫端過了一秒才開出背景重抓
   OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$1" >/dev/null; sleep 5' _ "$C" &
-pg=$!; sleep 0.5; kill -TERM -- "-$pg"; wait "$pg"
+pg=$!; wait_detached "$CACHE.lock" "$pg"; kill -TERM -- "-$pg"; wait "$pg"
 wait_unlock "$CACHE.lock"
 assert_eq "$(field "$(cat "$CACHE")" head_sha)" new222 "呼叫端的 process group 被殺，背景重抓仍要寫完快取"
 # 抓不到不寫快取，lock 照樣放掉
