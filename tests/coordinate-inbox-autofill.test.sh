@@ -99,6 +99,7 @@ sess_wp() { # <t4 的 status>
   printf 'features:\n  - name: f\n    depends-on: []\n    prs:\n      - name: m1\n        branch: feat/m1/u\n        status: merged\n        depends-on: []\n        changes:\n          - name: s1\n            status: done\n  - name: g\n    depends-on: [m1]\n    prs:\n      - name: m4\n        branch: feat/m4/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: t4\n            status: %s\n' "$1" > "$R/openspec/workplan.yaml"
 }
 SIX_PR='{"slug":"q1","stage":"pr"},{"slug":"q2","stage":"pr"},{"slug":"q3","stage":"pr"},{"slug":"q4","stage":"pr"},{"slug":"q5","stage":"pr"},{"slug":"q6","stage":"pr"}'
+# 第二欄同時是 m4 記「由 session 做」的次數：反例的 m4 是因 session 會接才不算存量，不是別的原因
 for row in "done 0 正例" "pending 1 反例"; do
   set -- $row
   reset; printf '1' > "$FLOOR"
@@ -111,6 +112,7 @@ for row in "done 0 正例" "pending 1 反例"; do
   assert_eq "$(count '^opsx dispatch q[1-6] ')" 6 "$3：六張單卡用掉每輪上限：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(count '^opsx dispatch (m4|n1|--feature) ')" 0 "$3：m4、n1 這輪都沒派出：$(cat "$OPSX_FAKE_LOG")"
   assert_eq "$(grep -c '收件匣 demo/n1 下輪補' "$LOG")" "$2" "$3：t4 $1 時 n1 記「下輪補」$2 次：$(cat "$LOG")"
+  assert_eq "$(grep -c 'demo/m4 屬於 feature g，由那個 session 做' "$LOG")" "$2" "$3：t4 $1 時 m4 記由 session 做 $2 次：$(cat "$LOG")"
 done
 rm -f "$R/openspec/workplan.yaml"
 
