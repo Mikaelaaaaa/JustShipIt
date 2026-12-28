@@ -17,9 +17,10 @@ if [ -z "${OPSX_RING3_IT_SELF:-}" ]; then
   out="$(self "postgresql://127.0.0.1:5432/x_test" "")"
   assert_eq "$?" 0 "沒設 OPSX_RING3_IT_PKG 要結束碼 0：$out"
   case "$out" in "SKIP: "*OPSX_RING3_IT_PKG*) ;; *) fail "沒設 OPSX_RING3_IT_PKG 要印 SKIP: 行：$out" ;; esac
-  # PKG 給一個存在的檔，失敗只會來自 URL 檢查
-  for bad in "postgresql://10.0.0.9:5432/x_test" "postgresql://127.0.0.1:5432/x_prod" "postgresql://127.0.0.1:5432/x_test?host=10.0.0.9" "http://127.0.0.1:5432/x_test"; do
-    out="$(self "$bad" "$SELF")"
+  # PKG 給一個存在、但旁邊沒有 node_modules 的檔：失敗只會來自 URL 檢查，檢查退化時也在 require 就停，不會真的連線
+  mkdir -p "$FX/nopkg"; printf '{}\n' > "$FX/nopkg/package.json"
+  for bad in "postgresql://10.0.0.9:5432/x_test" "postgresql://127.0.0.1:5432/x_prod" "postgresql://127.0.0.1:5432/x_test?host=10.0.0.9" "http://127.0.0.1:5432/x_test" $'postgresql://127.0.0.1:5432/x_test\n?host=10.0.0.9'; do
+    out="$(self "$bad" "$FX/nopkg/package.json")"
     [ "$?" -ne 0 ] || fail "URL 設錯要失敗：${bad}"
     case "$out" in *SKIP:*) fail "URL 設錯不是跳過：$out" ;; esac
     case "$out" in *"OPSX_RING3_IT_URL 不能用"*) ;; *) fail "URL 設錯要說是 URL 的問題（${bad}）：$out" ;; esac
@@ -32,18 +33,22 @@ if [ -z "${OPSX_RING3_IT_URL:-}" ] || [ -z "${OPSX_RING3_IT_PKG:-}" ]; then
 fi
 # 用 ring3 自己的設定檢查（本機、沒有 ?host= 這類參數、庫名規則），URL 與密碼只經環境變數和 600 的暫存檔，不上命令列
 CONF_DIR="$FX/ring3-it"
-why="$(python3 -I -c 'import os, sys
+# base_url 只讀設定的第一行：環境變數要整個等於它通過的那一行，連線也只用那一行
+got="$(python3 -I -c 'import os, sys
 sys.path.insert(0, sys.argv[1])
 import ring3
-d = sys.argv[2]
+d, raw = sys.argv[2], os.environ["OPSX_RING3_IT_URL"]
 os.makedirs(d, mode=0o700, exist_ok=True)
 with open(os.open(os.path.join(d, ring3.CONF), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-    f.write(os.environ["OPSX_RING3_IT_URL"] + "\n")
-print(ring3.base_url(d)[1] or "")' "$LIB" "$CONF_DIR")" || fail "寫不了暫存的 ring3.conf"
-[ -z "$why" ] || fail "OPSX_RING3_IT_URL 不能用：$why"
+    f.write(raw + "\n")
+url, why = ring3.base_url(d)
+if why is None and url != raw:
+    why = "只能是一行 URL，前後不能有空白"
+print("不能用：" + why if why else url)' "$LIB" "$CONF_DIR")" || fail "寫不了暫存的 ring3.conf"
+case "$got" in "不能用："*) fail "OPSX_RING3_IT_URL $got" ;; esac
 [ -f "$OPSX_RING3_IT_PKG" ] || fail "OPSX_RING3_IT_PKG 不是檔案：$OPSX_RING3_IT_PKG"
 
-URL="$OPSX_RING3_IT_URL" PKG="$OPSX_RING3_IT_PKG"
+URL="$got" PKG="$OPSX_RING3_IT_PKG"
 N="opsx_it_$$_test" PROBE="opsx_it_$$_probe_test" VICTIM="opsx_it_$$_victim_test" BAD="opsx_it_$$_bad"
 DB_JS="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import ring3; print(ring3.DB_JS)' "$LIB")" || fail "讀不到 ring3.DB_JS"
 pw() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }
@@ -113,7 +118,8 @@ echo "$out"
 
 # ---------- 庫名不以 _test 結尾：程式自己擋，Postgres 上沒有這個庫 ----------
 out="$(db create "$BAD" "$(pw)" 2>&1)" && fail "庫名不以 _test 結尾要失敗：$out"
-assert_eq "$(q "$URL" "select count(*) from pg_database where datname = '$BAD'")" 0 "沒建出 $BAD"
+assert_eq "$(q "$URL" "select count(*) from pg_database where datname = '$BAD'")" 0 "沒建出 $BAD 庫"
+assert_eq "$(q "$URL" "select count(*) from pg_roles where rolname = '$BAD'")" 0 "沒建出 $BAD 角色"
 
 # ---------- 刪、再刪 ----------
 out="$(db drop "$N" 2>&1)" || fail "刪：$out"
