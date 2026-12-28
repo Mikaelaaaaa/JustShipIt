@@ -56,9 +56,18 @@ case "$(reason "$out")" in *perl*) fail "perl 可用時訊息不該提 perl：$o
 # 驗收 openspec/changes/mr-cache-tests-strength/specs/stop-gate/spec.md「沒有 perl 時放行並記下缺 perl」
 # 沒有 perl 時 grant gate 擋掉每個 Bash，agent 裝不了 perl：放行，停住紀錄點名 perl
 NOPERL="$OPSX_STATE_DIR/noperl"; mkdir -p "$NOPERL"; printf '#!/bin/sh\nexit 127\n' > "$NOPERL/perl"; chmod +x "$NOPERL/perl"
-rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"
-assert_eq "$(PATH="$NOPERL:$PATH" sg)" "" "沒有 perl 時要放行"
+# 協調者的 channel 在：收到的行記成 `channel t1 <一行>` 進 $CL（tests/fake_channel.py）
+CL="$FX/coord.log"; : > "$CL"
+fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$CL" "$FX/chan-mode"
+sg_noperl() { printf '{"cwd":"%s","stop_hook_active":false}' "$R" | PATH="$NOPERL:$PATH" OPSX_FAKE_LOG="$CL" OPSX_TEST_COORDINATOR_UP=1 bash "$H/openspec-stop-gate.sh" 2>/dev/null; true; }
+# 先種一筆擋停計數：放行後要清掉，perl 回來後不會提早撞到上限
+rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"; mkdir -p "$STOP_STATE"; printf 'review 2 - x\n' > "$STOP_STATE/Acmecorp-AI-docs"
+assert_eq "$(sg_noperl)" "" "沒有 perl 時要放行"
 grep -q perl "$OPSX_STATE_DIR"/stop-said/*-docs || fail "沒有 perl 時停住紀錄要點名 perl：$(cat "$OPSX_STATE_DIR"/stop-said/*-docs 2>/dev/null)"
+assert_no_file "$STOP_STATE/Acmecorp-AI-docs"
+assert_eq "$(grep -c '^channel t1 \[docs\] 停住：找不到 perl' "$CL" || true)" 1 "沒有 perl 要通知協調者一次：$(cat "$CL")"
+assert_eq "$(sg_noperl)" "" "沒有 perl 時第二次停也放行"
+assert_eq "$(grep -c '^channel t1 \[docs\] 停住：找不到 perl' "$CL" || true)" 1 "同一行不重送：$(cat "$CL")"
 
 # 驗收 同上 spec「report.md 剛被刪時當成時間 0」：perl 在、讀 report.md 失敗（回 1），照舊當 0、叫重跑 review
 GONEBIN="$OPSX_STATE_DIR/report-gone"; mkdir -p "$GONEBIN"
@@ -74,5 +83,12 @@ git -C "$R" commit -q --allow-empty -m unreviewed
 workplan pending "mr: none"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "HEAD 有 report 之後的自己的 commit 要求重審：$out" ;; esac
+
+# 驗收 design D8「有 MR 的卡不讀 report 時間」：有 MR 時沒有 perl 也不會因為讀 report 時間而放行
+printf '#!/bin/sh\nexit 1\n' > "$NOPERL/gh"; chmod +x "$NOPERL/gh"
+printf '# report\n\n## MR\nhttps://github.com/acmecorp/Acmecorp-AI/pull/7\n\n### 待修（範圍內）\n\n### 範圍外\n' > "$C/report.md"
+rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"
+sg_noperl >/dev/null
+grep -q '讀不到 report.md' "$OPSX_STATE_DIR"/stop-said/*-docs 2>/dev/null && fail "有 MR 的卡不該讀 report 時間：$(cat "$OPSX_STATE_DIR"/stop-said/*-docs)"
 
 echo "stop-gate-no-mr ok"
