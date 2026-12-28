@@ -192,8 +192,9 @@ wait_unlock() { # 背景重抓結束時會拿掉 lock 目錄；最多等 5 秒
   fail "背景重抓 5 秒內沒放掉 $1"
 }
 wait_detached() { # <lock> <呼叫端的 pgid>：lock/pid 寫好時背景重抓可能還沒 setsid；等到它自己當 group leader、又不是呼叫端那組；最多等 5 秒
-  local i pid seen="" pgid=""
+  local i pid lock_seen="" seen="" pgid=""
   for i in $(seq 50); do
+    [ -d "$1" ] && lock_seen=1
     pid="$(cat "$1/pid" 2>/dev/null)" || pid=""
     if [ -n "$pid" ]; then
       seen="$pid"; pgid="$(perl -e 'print getpgrp($ARGV[0])' "$pid")"
@@ -201,8 +202,10 @@ wait_detached() { # <lock> <呼叫端的 pgid>：lock/pid 寫好時背景重抓�
     fi
     sleep 0.1
   done
-  # 背景重抓做完會刪掉 lock，所以報的是最後一次讀到的 pid
-  [ -n "$seen" ] || fail "5 秒內 $1/pid 一直沒寫出來：呼叫端還沒開出背景重抓"
+  # 背景重抓做完會刪掉 lock，所以照最後一次看到的狀態報原因；getpgrp 對已經不在的 pid 回 -1
+  [ -n "$lock_seen" ] || fail "5 秒內 $1 一直沒出現：呼叫端沒開出背景重抓"
+  [ -n "$seen" ] || fail "lock 在，但 5 秒內 $1/pid 一直沒寫：mr_refresh_bg 沒寫 pid"
+  [ "$pgid" != -1 ] || fail "背景重抓 pid=${seen} 已經不在、lock 卻沒放掉：背景重抓提早結束"
   fail "背景重抓 5 秒內沒離開呼叫端的 process group：pid=${seen} 最後一次讀到的 pgid=${pgid}，呼叫端的是 ${2}"
 }
 CACHE="$OPSX_STATE_DIR/cache/mr-$(printf '%s' "https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431" | shasum | cut -c1-12).json"
