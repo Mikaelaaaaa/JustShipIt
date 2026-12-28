@@ -35,8 +35,12 @@ has "$r" '不開 gate'
 has "$r" 'by: coordinator'
 has "$r" '跑一次'
 has "$r" 'push'
+# ring3 也標 by: coordinator，建議不帶連線字串，由 coordinate 自動跑（db-tests-auto-run coordinator-run spec）
 has "$r" 'ring3'
-has "$r" '重開 pane'
+has "$r" '--project ring3'
+gone "$r" '要帶 env 重開 pane 的（ring3）'
+RING3="$(printf '%s' "$r" | tr '；' '\n' | grep -F 'ring3')"
+case "$RING3" in *TEST_DATABASE_URL=*) fail "提到 ring3 的那句不該帶 TEST_DATABASE_URL=：$RING3" ;; esac
 # 白名單形狀由 coordinate 跑，其他照舊由協調者 session 跑（coordinate-runs-mechanical-gates）
 has "$r" '建議是 pnpm vitest run <檔…>、pnpm exec vitest run <檔…>、pnpm exec tsc --noEmit [-p <路徑>]、pnpm typecheck:budget 的由 coordinate 自己跑、照實貼回，其他由協調者 session 跑'
 BY="$(printf '%s' "$r" | tr '；' '\n' | grep -F 'by: coordinator')"
