@@ -1744,6 +1744,13 @@ assert_eq "$(decision "$out")" block "stop: 預設時限逾時 → 擋"
 reason "$out" | grep -q '逾時' || fail "stop: 要說逾時: $(reason "$out")"
 secs="$(reason "$out" | sed -nE 's/.*逾時（([0-9]+) 秒）.*/\1/p' | head -n 1)"
 [ -n "$secs" ] && [ "$secs" -lt 10 ] || fail "stop: 預設時限要小於 hook 的 10 秒: $(reason "$out")"
+assert_eq "$secs" 5 "stop: 沒設 OPSX_MR_TIMEOUT 用 hook 的預算 5 秒"
+# 呼叫端設的值比預算大、或不是正整數：一律用 hook 的預算（specs/stop-gate-forge-cap「forge 上限取較小值」）
+cap_row() { # <呼叫端的值> <實際上限>
+  local o; o="$(OPSX_TEST_GLAB_SLEEP=30 OPSX_MR_TIMEOUT="$1" sg)"
+  reason "$o" | grep -qF "逾時（$2 秒）" || fail "stop: OPSX_MR_TIMEOUT=$1 要在 $2 秒放棄: $(reason "$o")"
+}
+cap_row 60 5; cap_row 5 5; cap_row 0 5; cap_row abc 5
 printf '%s' "$OPEN_MR" > "$OPSX_TEST_GLAB_JSON"; done_report
 # babysit 做完、MR 卡住：MR 卡住由 coordinate 推，這裡只記停住紀錄
 printf '%s' "${OPEN_MR/\"has_conflicts\":false/\"has_conflicts\":true}" > "$OPSX_TEST_GLAB_JSON"
