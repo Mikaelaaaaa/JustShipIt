@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.15, pytest-9.0.3, pluggy-1.6.0
+rootdir: /Users/dev/code/demo
+plugins: asyncio-1.4.0, anyio-4.13.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 2 items / 2 skipped
+
+tests/test_usesupport.py s.                                              [100%]
+
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_condskip.py:3: not on this platform
+SKIPPED [1] tests/helpers.py:3: could not import 'nonexistent_mod_xyz': No module named 'nonexistent_mod_xyz'
+SKIPPED [1] tests/test_support.py:5: no db
+========================= 1 passed, 3 skipped in 0.06s =========================

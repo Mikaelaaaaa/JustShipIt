@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.11.15, pytest-9.0.3, pluggy-1.6.0
+rootdir: /Users/dev/code/demo/cfgsub
+configfile: pytest.ini
+plugins: asyncio-1.4.0, anyio-4.13.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 1 item / 1 skipped
+
+pkg/tests/check_ok.py .                                                  [100%]
+
+=========================== short test summary info ============================
+SKIPPED [1] pkg/tests/check_skipmod.py:2: no dep
+========================= 1 passed, 1 skipped in 0.01s =========================
