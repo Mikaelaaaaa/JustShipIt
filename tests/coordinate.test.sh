@@ -2118,6 +2118,56 @@ assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
 auto_wp merged
 rm -rf "$R/openspec/changes/m4"; rm -f "$MEMO"; printf '{}' > "$DISP"; cards '[{"slug":"m3"}]'
 
+# session-dispatch「停了或 pane 已收、worktree 還在的單卡照單卡派」：--only 不交的單卡，session 也不能算它會接，否則兩邊都不派
+mkcard m4
+m4_wp pending ""
+mkdir -p "$R/.claude/worktrees/m4"
+M4WT='"agent":"claude","pane":"w1:p4","drive_pid":null,"branch":"feat/m4/u","worktree":"'"$R"'/.claude/worktrees/m4"'
+# 停了或 pane 已收的條目，collect 給卡的 dispatch 是 null（gateowed.live_entry）
+edge() { # <m4 條目的 mode 等欄位> <說明>
+  printf '{"demo/m4":{%s,%s}}' "$M4WT" "$1" > "$DISP"
+  cards '[{"slug":"m3"},{"slug":"m4"}]'
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch m4 ')" 1 "$2：$(cat "$OPSX_FAKE_LOG")"
+  assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
+  assert_not_grep "demo/m4 屬於 feature g" "$LOG"
+  rm -f "$MEMO"
+}
+edge '"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot"' "協調者停下、worktree 還在的 m4 照單卡派"
+# 邊界：pane 已收、條目沒停，--only 已經不交它
+edge '"mode":"autopilot","reaped_at":"2026-12-10T18:44:39+08:00"' "pane 已收、條目沒停、worktree 還在的 m4 照單卡派"
+# 反例：人停、worktree 還在的 m4 不派，session 照開只接 m3
+printf '{"demo/m4":{%s,"mode":"stopped","stopped_by":"human"}}' "$M4WT" > "$DISP"
+cards '[{"slug":"m3"},{"slug":"m4"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m4" "$OPSX_FAKE_LOG"
+assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
+rmdir "$R/.claude/worktrees/m4"; rm -rf "$R/openspec/changes/m4"; rm -f "$MEMO"; printf '{}' > "$DISP"
+auto_wp merged; cards '[{"slug":"m3"}]'
+
+# session-dispatch「session 派失敗到上限，卡改成單卡派」：協調者不再開這個 session，卡等 session 就是永遠等
+printf '{"_dispatch_fails":{"demo/@g":2},"_redispatch_failed":{"demo/@g":"%s"},"_fail_start":{"demo/@g":null}}' "$(ago 30)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch m3 ')" 1 "feature g 派失敗到上限，m3 照單卡派：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep 'feature g' "$LOG" | grep '派了 2 次都失敗' | grep -q '卡改成單卡派' || fail "要記 feature g 派失敗到上限、卡改成單卡派：$(cat "$LOG")"
+assert_not_grep "demo/m3 屬於 feature g" "$LOG"
+# 反例：只失敗過 1 次、還在十分鐘節流內，m3 照舊等 session
+printf '{"_dispatch_fails":{"demo/@g":1},"_redispatch_failed":{"demo/@g":"%s"},"_fail_start":{"demo/@g":null}}' "$(ago 3)" > "$MEMO"
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep -q 'demo/m3 屬於 feature g，由那個 session 做' "$LOG" || fail "沒到上限 m3 要記由 session 做：$(cat "$LOG")"
+assert_not_grep "卡改成單卡派" "$LOG"
+# 人在看板重派過 feature（@g 的 started_at 跟失敗時記的不同）：失敗紀錄不算數，m3 回到 session
+printf '{"_dispatch_fails":{"demo/@g":2},"_redispatch_failed":{"demo/@g":"%s"},"_fail_start":{"demo/@g":null}}' "$(ago 30)" > "$MEMO"
+printf '{"demo/@g":{%s,"mode":"autopilot","reaped_at":"2026-11-07T11:00:00+08:00"}}' "$AUTO_G" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep "^opsx dispatch --feature g --only m3 " "$OPSX_FAKE_LOG"
+assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_not_grep "卡改成單卡派" "$LOG"
+rm -f "$MEMO"; printf '{}' > "$DISP"
+
 # 根 feature r（沒有 depends-on 欄位）有兩個 PR：由 session 代管，r1、r2 不單卡派
 root_wp() { # <r1 的 status>
   cat > "$R/openspec/workplan.yaml" <<EOF
@@ -3911,6 +3961,15 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch')" 0 "沒有卡可交不重派：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx stop')" 0 "沒有卡可交不停 session：$(cat "$OPSX_FAKE_LOG")"
 grep -- '-- ' "$LOG" | grep 'demo/@sd' | grep -q '不重派' || fail "要記沒有卡可交、不重派：$(cat "$LOG")"
+rm -f "$MEMO"
+
+# session-dispatch「重派交回 pane 與 worktree 都不在的單卡」：sd1 單卡派過、pane 已收、條目沒停，worktree 已不在，跟開 session 時一樣交回
+sd_wp pending
+printf '{"demo/@sd":{%s},"demo/sd2":{"mode":"autopilot","agent":"claude","pane":"w1:p9","herdr_name":"sd","via":"@sd","feature":"sd","drive_pid":null,"branch":"feat/sd2/u"},"demo/sd1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/sd1/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$G_ENTRY" "$R/.claude/worktrees/sd1-gone" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+got="$(grep -E '^opsx (stop|dispatch)' "$OPSX_FAKE_LOG")"
+assert_eq "$got" "opsx stop @sd --repo $R --by coordinate
+opsx dispatch --feature sd --only sd1,sd2 --agent claude --mode autopilot --repo $R" "重派交回 pane 與 worktree 都不在的 sd1"
 rmdir "$R/.claude/worktrees/sd1"; rm -f "$MEMO"; printf '{}' > "$DISP"
 
 # 單卡收尾後叫醒同 feature 的下一個主 change：wk1 是單卡派的（條目沒有 feature），session @wk 活著，wk2 依賴 wk1
