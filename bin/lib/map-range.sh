@@ -2,7 +2,9 @@
 # opsx map-range <slug> [--repo <top>]：唯讀，印一行產表範圍，給 review 產邏輯表的 range: 行用。
 # --repo 只決定讀哪裡的 openspec/workplan.yaml（dispatch worktree 沒有 openspec/，要給主 checkout）；git 一律在目前目錄跑，HEAD 是這個 checkout 的。
 # 卡在 workplan 的依賴（遞移）裡沒有還沒合的分支：<remote>/main...HEAD。
-# 有：HEAD 跟 <remote>/main、跟每個 <remote>/<依賴分支> 的 merge-base 合成一個基準 commit，印 <基準>..HEAD。
+# 有：HEAD 跟 <remote>/main、跟每個 <remote>/<依賴分支> 的全部 merge-base 合成一個基準 commit，印 <基準>..HEAD。
+# 同一條 ref 可以有不只一個 merge-base（合過依賴舊 tip、依賴之後又合 main），只取一個會漏掉另一個，依賴的程式碼就算成這張卡的。
+# 已是基準祖先的 merge-base 不再合：再合一次會讓基準有重複的 parent（git 印 duplicate parent）。
 # 這些 merge-base 都是 HEAD 的祖先，合出來的樹只有 HEAD 已經有的內容，範圍只剩這張卡自己的改動。
 # 算之前先 fetch 每個依賴分支：本機的遠端分支停在舊位置時，這張卡已經合進來的依賴新 commit 會被算成這張卡的。
 # fetch 失敗（依賴分支在 remote 上找不到、連不上）：非零退出、stdout 空，不退回 <remote>/main...HEAD（那會把依賴的程式放回表上）。
@@ -29,13 +31,20 @@ opsx_map-range() {
     printf '%s/main...HEAD\n' "$remote"
     return 0
   fi
-  base="$(git merge-base HEAD "$remote/main")" || die "map-range: 找不到 HEAD 跟 $remote/main 的 merge-base"
+  # HEAD 跟同一條 ref 可以有不只一個 merge-base（合過舊 tip、對方之後又合 main）：第一個當基準起點，其餘進候選
+  merged="$(git merge-base --all HEAD "$remote/main")" || die "map-range: 找不到 HEAD 跟 $remote/main 的 merge-base"
+  base="${merged%%$'\n'*}"
+  while IFS= read -r mb; do
+    [ -n "$mb" ] && [ "$mb" != "$base" ] && { mbs+=("$mb"); names+=("$remote/main"); }
+  done <<< "$merged"
   while IFS= read -r b; do
     ref="$remote/$b"
     # 寫明 refspec：remote 的 fetch 設定只含 main 時，只給分支名不會更新 refs/remotes/<remote>/<b>
     git fetch -q "$remote" "+refs/heads/$b:refs/remotes/$ref" </dev/null || die "map-range: fetch $ref 失敗（remote 上找不到這個分支，或連不上）"
-    mb="$(git merge-base HEAD "$ref")" || die "map-range: 找不到 HEAD 跟 $ref 的 merge-base"
-    mbs+=("$mb"); names+=("$b")
+    merged="$(git merge-base --all HEAD "$ref")" || die "map-range: 找不到 HEAD 跟 $ref 的 merge-base"
+    while IFS= read -r mb; do
+      [ -n "$mb" ] && { mbs+=("$mb"); names+=("$b"); }
+    done <<< "$merged"
   done <<< "$branches"
   # 只合各條依賴鏈的末端：另一條依賴已經包含的 merge-base 再合一次，會跟末端已解好的衝突重新衝突，結果隨 depends-on 順序不同
   for i in "${!mbs[@]}"; do
@@ -49,6 +58,8 @@ opsx_map-range() {
   done
   for ((i = 0; i < ${#tips[@]}; i++)); do
     for ((j = i + 1; j < ${#tips[@]}; j++)); do
+      # main 的額外 merge-base 不是依賴，同一條依賴的兩個 merge-base 也不是兩個依賴：這兩種的衝突由下面合進基準的迴圈處理（衝突檔留在範圍）
+      [ "${tip_names[i]}" != "$remote/main" ] && [ "${tip_names[j]}" != "$remote/main" ] && [ "${tip_names[i]}" != "${tip_names[j]}" ] || continue
       rc=0
       merged="$(git -c core.quotePath=false merge-tree --write-tree --no-messages --name-only "${tips[i]}" "${tips[j]}")" || rc=$?
       [ "$rc" -le 1 ] || die "map-range: git merge-tree 比對 ${tip_names[i]} 與 ${tip_names[j]} 失敗（退出碼 ${rc}）"
@@ -65,6 +76,7 @@ opsx_map-range() {
     done
   done
   for mb in "${tips[@]}"; do
+    git merge-base --is-ancestor "$mb" "$base" && continue
     merge_base="$(git merge-base "$base" "$mb")" || die "map-range: 找不到 $base 跟 $mb 的共同祖先"
     # 退出碼 0 是乾淨合併、1 是有衝突，兩種都在第一行印出寫好的樹；其他退出碼才是 merge-tree 自己出錯
     rc=0
