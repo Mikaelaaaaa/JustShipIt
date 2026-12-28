@@ -53,12 +53,20 @@ out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "pr 站在 report 後有新 commit 要求重審：$out" ;; esac
 case "$(reason "$out")" in *perl*) fail "perl 可用時訊息不該提 perl：$out" ;; esac
 
-# 驗收 openspec/changes/mr-cache-tests-strength/specs/stop-gate/spec.md「沒有 perl 時點名 perl，不叫重跑 review」
+# 驗收 openspec/changes/mr-cache-tests-strength/specs/stop-gate/spec.md「沒有 perl 時放行並記下缺 perl」
+# 沒有 perl 時 grant gate 擋掉每個 Bash，agent 裝不了 perl：放行，停住紀錄點名 perl
 NOPERL="$OPSX_STATE_DIR/noperl"; mkdir -p "$NOPERL"; printf '#!/bin/sh\nexit 127\n' > "$NOPERL/perl"; chmod +x "$NOPERL/perl"
+rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"
+assert_eq "$(PATH="$NOPERL:$PATH" sg)" "" "沒有 perl 時要放行"
+grep -q perl "$OPSX_STATE_DIR"/stop-said/*-docs || fail "沒有 perl 時停住紀錄要點名 perl：$(cat "$OPSX_STATE_DIR"/stop-said/*-docs 2>/dev/null)"
+
+# 驗收 同上 spec「report.md 剛被刪時當成時間 0」：perl 在、讀 report.md 失敗（回 1），照舊當 0、叫重跑 review
+GONEBIN="$OPSX_STATE_DIR/report-gone"; mkdir -p "$GONEBIN"
+printf '#!/bin/sh\ncase "$*" in *report.md*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v perl)" > "$GONEBIN/perl"; chmod +x "$GONEBIN/perl"
 rm -rf "$STOP_STATE"
-out="$(PATH="$NOPERL:$PATH" sg)"
-case "$(reason "$out")" in *perl*) ;; *) fail "沒有 perl 時要擋下並點名 perl：$out" ;; esac
-case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "沒有 perl 時不該叫重跑 review：$out" ;; esac
+out="$(PATH="$GONEBIN:$PATH" sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "report.md 剛被刪時當成 0、要求重審：$out" ;; esac
+case "$(reason "$out")" in *perl*) fail "perl 可用時訊息不該提 perl：$out" ;; esac
 
 # 反例（D11）：workplan 的 branch 沒有自己的 commit（站仍是 archive），但 session 的 HEAD 在另一個 branch 上有 report 之後的 commit → 照舊要求重審
 git -C "$R" checkout -q -b feat/docs/other

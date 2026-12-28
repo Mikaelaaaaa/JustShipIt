@@ -118,22 +118,23 @@ $missing
       printf '%s' "review|opsx：$slug tasks 全勾、測試綠，但還沒 review。跑 /opsx-workflow:review $slug 產 report.md 再停。"
       return 0
     fi
-    last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
-    # 127 是 perl 跑不起來，重跑 review 解決不了；其他失敗是 report.md 剛被刪，當成時間 0
-    report_ts="$(file_mtime "$d/report.md")" || {
-      [ $? -ne 127 ] || { printf '%s' "apply|opsx：$slug 讀不到 report.md 的修改時間：找不到 perl（file_mtime 要用它）。裝好 perl 再停。"; return 0; }
-      report_ts=0
-    }
-    confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
-    head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
     # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
     # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
     # 看 HEAD 而不是 workplan 的 branch：session 可能在另一個 branch 上 commit
-    # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變
-    if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; } \
-      && [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
-      printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
-      return 0
+    # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變，report 時間也就不讀
+    if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; }; then
+      last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
+      # 127 是 perl 跑不起來：grant gate 也靠 perl，agent 連 Bash 都跑不了，擋下只會空轉，交給主流程放行。其他失敗是 report.md 剛被刪，當成時間 0
+      report_ts="$(file_mtime "$d/report.md")" || {
+        [ $? -ne 127 ] || { printf '%s' "noperl|找不到 perl，讀不到 report.md 的修改時間，裝好 perl 再派"; return 0; }
+        report_ts=0
+      }
+      confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
+      head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
+      if [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
+        printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
+        return 0
+      fi
     fi
     if awk '/^### 待修（範圍內）/{on=1; next} /^#/{on=0} on && /^- /{f=1} END{exit !f}' "$d/report.md"; then
       printf '%s' "apply|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目。invoke /opsx-workflow:apply ${slug} 修掉（tasks.md 的 R 群組），不要問要不要接。"
@@ -308,6 +309,8 @@ fi
 out=""
 [ -n "$bg_wait" ] || out="$(stop_reason "$d" "$slug" "$stage")"
 if [ -n "$out" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
+# 找不到 perl：跟啟動參數遺失一樣，agent 自己解決不了，放行並通知協調者
+case "$out" in noperl\|*) rm -f "$state"; stop_record "${out#*|}"; say_once "[$slug] 停住：${out#*|}"; exit 0 ;; esac
 if [ -z "$out" ]; then
   # 背景工作在跑、「卡在接」gate 開著：次數不動也不歸零，答覆後的第一輪才分得出來
   if [ -z "$bg_wait" ] && ! stuck_gate_any_open "$d"; then rm -f "$state"; fi
