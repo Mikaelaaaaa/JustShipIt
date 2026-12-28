@@ -324,9 +324,10 @@ def _register(key, db, top, d):
     d[key] = {"db": db, "top": top}
 
 
-def drop_archived(state, archived, log):
+def drop_archived(state, archived, log, tell):
     """archived(top, slug) 說已歸檔的卡：名稱等於算出的庫名、設定是本機、_test 結尾三條都成立才刪庫，刪掉後清它的紅燈次數。
-    任一條不成立寫一行 log 不刪，下一輪再看。卡的 ring3 還在跑時也不刪：with (force) 會斷掉正在用的連線。"""
+    設定不能用、找不到沙盒時寫一行 log 不刪，下一輪再看。卡的 ring3 還在跑時也不刪：with (force) 會斷掉正在用的連線。
+    登記的庫名跟現在設定算出的對不上時不刪（D29）：每輪交 tell(卡, 登記的庫名, 算出的庫名) 通知使用者去清，送過的由它去重；log 只寫第一次。"""
     dbs = jsonfile.load(path(state, "dbs.json"))
     for key, rec in sorted(dbs.items()):
         repo, slug = key.split("/", 1)
@@ -338,8 +339,15 @@ def drop_archived(state, archived, log):
             continue
         base, why = base_url(state)
         sbx = mechshape.sandbox()
-        if base is None or sbx is None or rec["db"] != db_name(prefix_of(base), slug) or not DB_NAME.match(rec["db"]):
-            log("?? %s 已歸檔，測試庫 %s 不刪：%s" % (key, rec["db"], why or ("找不到 sandbox-exec" if sbx is None else "庫名跟卡名算出的不同")))
+        if base is None or sbx is None:
+            log("?? %s 已歸檔，測試庫 %s 不刪：%s" % (key, rec["db"], why or "找不到 sandbox-exec"))
+            continue
+        want = db_name(prefix_of(base), slug)
+        if rec["db"] != want or not DB_NAME.match(rec["db"]):
+            tell(key, rec["db"], want)
+            if rec.get("mismatch") != want:
+                log("?? %s 已歸檔，測試庫 %s 不刪：跟現在設定算出的 %s 不同，交使用者清" % (key, rec["db"], want))
+                jsonfile.update(path(state, "dbs.json"), functools.partial(_mark_mismatch, key, want))
             continue
         profile = mechrun.write_profile(state, key, "drop-db", rec["top"])
         rc, out = db_op("drop", rec["db"], base, rec["top"], sbx, profile)
@@ -360,6 +368,11 @@ def drop_archived(state, archived, log):
 
 def _forget_exact(key, d):
     d.pop(key, None)
+
+
+def _mark_mismatch(key, want, d):
+    if key in d:
+        d[key]["mismatch"] = want
 
 
 if __name__ == "__main__":

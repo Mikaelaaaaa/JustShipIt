@@ -934,6 +934,19 @@ assert_eq "$(q "$(card "$J" s bt)" session)" s/fb
 E="$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(json.dumps([e for e in json.load(sys.stdin)["errors"] if e["source"]==sys.argv[1]],ensure_ascii=False))' "$WS")"
 assert_eq "$(printf '%s' "$E" | python3 -I -c 'import json,sys;print(len(json.load(sys.stdin)))')" 1 "重複 slug 一筆 errors：$E"
 printf '%s' "$E" | grep -q 'bt' || fail "重複 slug 的 error 要指名 bt：$E"
+# 子 change 的 ring3 題也顯示 coordinate 寫的標示，鍵帶子 change 名（db-tests-auto-run D30）；記在主卡鍵的標示不算子 change 的
+cp "$D/subs/as/gates.md" "$FX/as-gates.md"
+printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+mkdir -p "$S6/ring3"
+while IFS='|' read -r key want; do
+  printf '{"%s\\tg1": "程式在跑"}\n' "$key" > "$S6/ring3/status.json"
+  F="$(sess "$(opsx collect --root "$R6" --state "$S6")" s fb)"
+  assert_eq "$(q "$F" mains.1.subs.1.hold)" "$want" "子 change ring3 標示 [$key]"
+done <<'ROWS'
+s/bt/as|程式在跑
+s/bt|null
+ROWS
+cp "$FX/as-gates.md" "$D/subs/as/gates.md"; rm -rf "$S6/ring3"
 ROOT="$ROOT_SAVED"
 
 # ---------- 可以合併要 agent 停手、使用者審過這個版本（specs/board-collect 同名 Requirement） ----------

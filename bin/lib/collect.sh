@@ -417,18 +417,17 @@ TAKEOVER = datetime.timedelta(minutes=gaterule.REDISPATCH_MINUTES)
 PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 DEFERRED = "使用者往後排"
 
-# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算。
-# label 是 <repo>/<主卡>[/<子 change>]，跟 coordinate 寫標示用的鍵同一個
-def ring3_hold(label, waiting):
-    mark = waiting and ring3_marks.get("%s\t%s" % (label, waiting["gate_id"]))
-    if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None: return mark
-    return None
+# coordinate 寫的 ring3 標示，鍵跟它寫的一樣是 <repo>/<卡名>[/<子 change>]\t<gate>（子 change 的 card slug 已是 <主卡>/<子>，D30）。
+# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
+def ring3_hold(card, waiting):
+    mark = waiting and waiting["gate_id"] and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
+    return mark if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None else None
 
 # 走到這裡的 waiting 只剩等別張卡或交協調者代跑的 gate。herdr 讀不到（None）分不出有沒有在工作，算在工作
 def hold_of(card, waiting, agent_status, stopped, answered):
     if waiting and waiting["waits_on"]: return "等 %s 合併" % waiting["waits_on"]
     if agent_status in ("working", None): return None
-    mark = ring3_hold("%s/%s" % (card["repo"], card["slug"]), waiting)
+    mark = ring3_hold(card, waiting)
     if mark: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
     if card.get("agent_fix"): return "等 agent 修"
@@ -573,7 +572,7 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting, "hold": None if needs_you else ring3_hold("%s/%s" % (repo, card["slug"]), waiting),
+            "waiting": waiting, "hold": None if needs_you else ring3_hold(card, waiting),
             "needs_you": needs_you}
 
 def main_node(repo, pr, by_key):

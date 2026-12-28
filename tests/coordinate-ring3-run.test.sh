@@ -110,6 +110,10 @@ TEST_DATABASE_URL=postgres://x pnpm vitest run --project ring3 a.test.ts|不執�
 pnpm vitest run --project ring3 a.test.ts --reporter=json|不執行
 pnpm vitest run --project ring3 ../other/a.test.ts|不執行
 pnpm vitest run --project ring3 a.test.ts; rm -rf x|不執行
+pnpm vitest run --project ring3 .|不執行
+pnpm vitest run --project ring3 packages/db|不執行
+pnpm vitest run --project ring3 group-kind|不執行
+pnpm vitest run --project ring3 ./a.integration.test.ts|不執行
 ROWS
 
 # ========== 每次跑前先 migrate（正例）：建庫 → migrate → vitest，連線字串都指向卡自己的庫 ==========
@@ -235,7 +239,7 @@ L60="$(printf 'k%.0s' $(seq 1 59))x"; L60b="$(printf 'k%.0s' $(seq 1 59))y"
 n1="$(db_name "$L60")"; n2="$(db_name "$L60b")"
 sha="$(printf '%s' "$L60" | shasum -a 1 | cut -c1-8)"
 case "$n1" in app_*"$sha"*_test) ;; *) fail "60 字元卡名的庫名要以設定的前綴 app_ 開頭、_test 結尾、含 sha1 前 8 碼：$n1" ;; esac
-[ "${#n1}" -le 63 ] || fail "庫名不能超過 63 bytes：$n1（${#n1}）"
+[ "${#n1}" -le 63 ] || fail "庫名不能超過 63 bytes：${n1}（${#n1}）"
 [ "$n1" != "$n2" ] || fail "只差最後一個字的兩張卡不能撞庫：$n1"
 
 # ========== 同時只跑一張卡（正例）／ring3 不擋一般 vitest（正例）／一輪不等 ring3 跑完（反例）==========
@@ -394,6 +398,24 @@ export OPSX_SANDBOX_EXEC="$SBX_SAVED"
 assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "找不到 sandbox-exec 不起子程序"
 assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
 assert_grep '找不到 sandbox-exec' "$R/openspec/changes/kb-a/gates.md"
+# 要交使用者卻改不了 gates.md（卡目錄唯讀）：通知出去，不只記一行 log（D27）
+reset_fakes; rm -f "$REDS"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+printf 'postgres://u:p@10.0.0.5:5432/app_test\n' > "$CONF"
+chmod 555 "$R/openspec/changes/kb-a"; rm -f "$MEMO"
+round || fail "gates.md 改不了 rc：$(cat "$FX/out")"
+chmod 755 "$R/openspec/changes/kb-a"
+[ -n "$(memo_get _notified demo/kb-a/gate/r1)" ] || fail "gates.md 改不了要通知：$(cat "$MEMO") $(cat "$LOG")"
+assert_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
+# 卡的 worktree 不在：ring3 題交使用者並寫原因，不轉給協調者（D28）
+reset_fakes; rm -f "$REDS"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+mv "$(wt kb-a)" "$FX/wt-kb-a.saved"
+round || fail "沒有 worktree rc：$(cat "$FX/out")"
+mv "$FX/wt-kb-a.saved" "$(wt kb-a)"
+assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "沒有 worktree 不起子程序"
+assert_not_grep '^by: coordinator' "$R/openspec/changes/kb-a/gates.md"
+assert_grep '沒有 worktree' "$R/openspec/changes/kb-a/gates.md"
 # 作答前起不來（角色密碼檔寫不進）：記號、下一輪交使用者，不每輪重起
 reset_fakes; rm -f "$REDS"
 mv "$OPSX_STATE_DIR/ring3/pw" "$FX/pw.saved"; : > "$OPSX_STATE_DIR/ring3/pw"
@@ -465,6 +487,16 @@ assert_eq "$(reds_of demo/kb-ab a.integration.test.ts)" 1 "kb-ab 的紅燈次數
 rm -f "$FX/node.calls"
 round || fail "歸檔第二輪 rc：$(cat "$FX/out")"
 assert_eq "$(calls "$FX/node.calls")" 0 "刪過的庫不再刪"
+# 改過設定的庫名後歸檔：登記的庫名對不上，不刪、通知使用者去清，log 只寫一次（D29）
+printf 'postgres://127.0.0.1:5532/other_test\n' > "$CONF"
+mkdir -p "$R/openspec/changes/archive"; mv "$R/openspec/changes/kb-ab" "$R/openspec/changes/archive/2026-12-23-kb-ab"
+rm -f "$FX/node.calls"
+round || fail "庫名對不上 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'kb-ab .*app_kb_ab_test.*other_kb_ab_test' "$LOG")" 1 "庫名對不上第一輪寫一行 log，寫出兩個庫名"
+round || fail "庫名對不上第二輪 rc：$(cat "$FX/out")"
+assert_eq "$(grep -c 'kb-ab .*app_kb_ab_test' "$LOG")" 0 "庫名對不上的 log 不每輪重寫"
+assert_eq "$(calls "$FX/node.calls")" 0 "庫名對不上不能刪庫"
+[ -n "$(memo_get _notified demo/kb-ab/ring3-drop/app_kb_ab_test)" ] || fail "庫名對不上要通知：$(cat "$MEMO") $(cat "$LOG")"
 
 ! grep -q Traceback "$OPSX_STATE_DIR/mechrun.out" 2>/dev/null || fail "子程序不該丟例外：$(cat "$OPSX_STATE_DIR/mechrun.out")"
 ! grep -q Traceback "$FX/out" || fail "coordinate 不該丟例外：$(cat "$FX/out")"
