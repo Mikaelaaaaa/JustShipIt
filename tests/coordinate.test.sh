@@ -1927,14 +1927,16 @@ grep '⏳' "$LOG" | grep 'feature g' | grep -q 'm1' || fail "依賴沒合要記 
 auto_wp merged
 rm -f "$MEMO"
 
-# m3 的 pane 被 reap 收了、條目沒停也沒放掉、worktree 還在，而且是 g 唯一一張（design D4）：
-# 不開 session，log 寫要人看，不說照單卡派，也不落到「等級算不出來或人停」
+# m3 的 pane 被 reap 收了、條目沒停也沒放掉、worktree 還在，而且是 g 唯一一張：
+# 不開 session，m3 照單卡派恰好一次，log 不說要人看，也不落到「等級算不出來或人停」
+# collect 對 reaped 條目給卡的 dispatch 是 null（gateowed.live_entry）
 printf '{"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/m3" > "$DISP"
-cards "[{\"slug\":\"m3\",\"dispatch\":$D}]"
 round || fail "rc: $(cat "$FX/out")"
 assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
-grep 'feature g 不交 m3' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，要人看' || fail "pane 已收的 m3 要記要人看：$(cat "$LOG")"
-assert_not_grep "照單卡派" "$LOG"
+assert_eq "$(count '^opsx dispatch m3 ')" 1 "pane 已收、worktree 還在的 m3 照單卡派一次：$(cat "$OPSX_FAKE_LOG")"
+grep 'feature g 不交 m3' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，照單卡派' || fail "pane 已收的 m3 要記照單卡派：$(cat "$LOG")"
+grep 'feature g 不開 session' "$LOG" | grep '照單卡派' | grep -q 'm3' || fail "只剩 pane 已收的 m3 要記不開 session、照單卡派：$(cat "$LOG")"
+assert_not_grep "要人看" "$LOG"
 assert_not_grep "停了但 worktree 還在" "$LOG"
 assert_not_grep "等級算不出來或人停" "$LOG"
 rm -f "$MEMO"
@@ -2168,6 +2170,37 @@ assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
 assert_not_grep "卡改成單卡派" "$LOG"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
+# session 的 pane 死了、重派也失敗到上限，m3 還是 via @g 的成員條目（分支在 session 的 worktree 裡，dispatch_new 不派）：
+# log 的「卡改成單卡派」只列真的會單卡派的 m4，m3 記要人看
+mkcard m4
+m4_wp pending ""
+FAILED2='{"_dispatch_fails":{"demo/@g":2},"_redispatch_failed":{"demo/@g":"%s"},"_fail_start":{"demo/@g":null}}'
+# 失敗時 dispatch_failed 記下 @g 條目當時的 started_at，跟條目一樣就不算人在看板重派過
+printf '{"_dispatch_fails":{"demo/@g":2},"_redispatch_failed":{"demo/@g":"%s"},"_fail_start":{"demo/@g":"2026-11-07T10:00:00+08:00"}}' "$(ago 30)" > "$MEMO"
+printf '{"demo/@g":{%s,"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot"},"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p9","herdr_name":"g","via":"@g","feature":"g","drive_pid":null,"branch":"feat/m3/u"}}' "$AUTO_G" > "$DISP"
+cards '[{"slug":"m3","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p9","feature":"g","drive_pid":null},"agent_status":"unknown"},{"slug":"m4"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_eq "$(count '^opsx dispatch m4 ')" 1 "沒有條目的 m4 照單卡派：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep '卡改成單卡派' "$LOG" | grep 'm4' | grep -qv 'm3' || fail "卡改成單卡派只列 m4：$(cat "$LOG")"
+grep 'feature g' "$LOG" | grep 'm3' | grep -q '還掛在 session 條目上，要人看' || fail "m3 要記還掛在 session 條目上、要人看：$(cat "$LOG")"
+rm -f "$MEMO"
+
+# design Risks：失敗到上限、m3 已經單卡派著，人在看板重派 feature（@g 的 started_at 跟失敗時不同）：
+# session 仍被活著的 m3 擋住，log 記 m3 已經單卡派著，能開工的 m4 照單卡派
+printf "$FAILED2" "$(ago 30)" > "$MEMO"
+printf '{"demo/@g":{%s,"mode":"autopilot","reaped_at":"2026-11-07T11:00:00+08:00"},%s}' "$AUTO_G" "$LIVE3" > "$DISP"
+cards '[{"slug":"m3","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null}},{"slug":"m4"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+grep '已經單卡派' "$LOG" | grep 'feature g' | grep -q 'm3' || fail "人重派後要記 m3 已經單卡派著：$(cat "$LOG")"
+assert_eq "$(count '^opsx dispatch m4 ')" 1 "被單卡擋住時 m4 照單卡派：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep "^opsx dispatch m3" "$OPSX_FAKE_LOG"
+assert_not_grep "卡改成單卡派" "$LOG"
+rm -rf "$R/openspec/changes/m4"; auto_wp merged; cards '[{"slug":"m3"}]'
+rm -f "$MEMO"; printf '{}' > "$DISP"
+
 # 根 feature r（沒有 depends-on 欄位）有兩個 PR：由 session 代管，r1、r2 不單卡派
 root_wp() { # <r1 的 status>
   cat > "$R/openspec/workplan.yaml" <<EOF
@@ -2250,13 +2283,13 @@ grep 'feature r 不交 r1' "$LOG" | grep -q '放掉' || fail "pane 還沒收：�
 ! grep 'feature r 不交 r1' "$LOG" | grep -q '停了' || fail "pane 還沒收：放掉的 r1 不能記成停了：$(cat "$LOG")"
 rm -f "$MEMO"
 
-# r1 的 pane 被 reap 收了、條目沒停也沒放掉、worktree 還在（design D4）：只把 r1 從 --only 拿掉，log 寫要人看
+# r1 的 pane 被 reap 收了、條目沒停也沒放掉、worktree 還在：只把 r1 從 --only 拿掉，log 記它照單卡派
 printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/r1" > "$DISP"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx dispatch --feature r --only r2 " "$OPSX_FAKE_LOG"
-grep 'feature r 不交 r1' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，要人看' || fail "pane 已收的 r1 要記要人看：$(cat "$LOG")"
+grep 'feature r 不交 r1' "$LOG" | grep -q 'pane 已收、條目沒停，worktree 還在，照單卡派' || fail "pane 已收的 r1 要記照單卡派：$(cat "$LOG")"
 assert_not_grep "停了但 worktree 還在" "$LOG"
-assert_not_grep "照單卡派" "$LOG"
+assert_not_grep "要人看" "$LOG"
 rm -f "$MEMO"
 # 同樣的 r1，但 worktree 已不在（design D5）：沒有分支被佔，r1 留在 --only 交給 session，不記要人看
 printf '{"demo/r1":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/r1/u","worktree":"%s","reaped_at":"2026-12-10T18:44:39+08:00"}}' "$R/.claude/worktrees/r1-gone" > "$DISP"

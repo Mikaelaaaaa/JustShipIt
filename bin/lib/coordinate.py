@@ -1635,6 +1635,7 @@ class Round:
         if rc != 0:
             self.dispatch_failed(c, key, err, "重派開不了 session",
                                  "pane %s：%s；opsx dispatch --feature 失敗：%s；看板上重派或停掉" % (c["dispatch"].get("pane"), why, one_line(err)[:150]), scope=key)
+            self.takes.pop((top, feature), None)
             return
         self.dispatch_ok(key)
         self.memo["_redispatched"][key] = self.now.isoformat(timespec="seconds")
@@ -2440,7 +2441,14 @@ class Round:
             self.redispatch_failed(key)
             fails = self.memo["_dispatch_fails"].get(key, 0)
             if only and fails >= DISPATCH_FAIL_LIMIT:
-                self.log("-- %s 的 feature %s 派了 %d 次都失敗，卡改成單卡派：%s" % (repo, feature, fails, "、".join(only)))
+                # 成員條目還活著的卡 dispatch_new 不派，它的分支還 checkout 在 session 的 worktree 裡
+                entries = {s: self.dispatch_file.get("%s/%s" % (repo, s)) for s in only}
+                member = [s for s in only if entries[s] and chain.session_alive(entries[s])]
+                handed = [s for s in only if s not in member]
+                if handed:
+                    self.log("-- %s 的 feature %s 派了 %d 次都失敗，卡改成單卡派：%s" % (repo, feature, fails, "、".join(handed)))
+                if member:
+                    self.log("?? %s 的 feature %s 派了 %d 次都失敗，%s 還掛在 session 條目上，要人看" % (repo, feature, fails, "、".join(member)))
             branches = {p[1] for p in plan if p[0] in only}
             self.takes[(top, feature)] = set() if blocked["live"] or fails >= DISPATCH_FAIL_LIMIT else branches
         return self.takes[(top, feature)]
@@ -2460,7 +2468,7 @@ class Round:
                     and "worktree" in entry(s) and os.path.isdir(entry(s)["worktree"])]
         held = live + released + stopped + orphaned
         only = [p[0] for p in plan if p[0] not in held
-                and (p[0] in single or not chain.human_stopped(self.dispatch_file.get("%s/%s" % (repo, p[0])), feature))]
+                and not chain.human_stopped(self.dispatch_file.get("%s/%s" % (repo, p[0])), feature)]
         return only, {"live": live, "released": released, "stopped": stopped, "orphaned": orphaned}
 
     def dispatch_features(self, repo_paths, n):
@@ -2537,10 +2545,10 @@ class Round:
                 if stopped:
                     self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(stopped)))
                 if orphaned:
-                    self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，要人看" % (repo, name, "、".join(orphaned)))
+                    self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，照單卡派" % (repo, name, "、".join(orphaned)))
                 if single and not slugs:
-                    if released:
-                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released)))
+                    if released or orphaned:
+                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released + orphaned)))
                     if stopped:
                         self.log("-- %s 的 feature %s 不開 session：%s 停了，不會自動派" % (repo, name, "、".join(stopped)))
                     continue
@@ -2564,6 +2572,8 @@ class Round:
                 if rc != 0:
                     self.dispatch_failed({"repo": repo, "slug": "@" + name}, key, err, "feature %s 派不出去" % name,
                                          "opsx dispatch --feature 失敗：%s；看板上重派或停掉" % one_line(err)[:150])
+                    # dispatch_new 算 session_takes 時還沒有這次失敗，fill_inbox 要看到到上限後的結果
+                    self.takes.pop((top, name), None)
                     continue
                 self.dispatch_ok(key)
                 if not p0:
