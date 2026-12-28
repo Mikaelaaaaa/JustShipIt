@@ -105,8 +105,10 @@ ARCHIVE_GRACE_MINUTES = 30
 SCENARIO_DROP_GATE = "scenario-drop-"
 SCENARIO_FAILED_GATE = "scenario-check-failed"
 SCENARIO_NAME_GATE = "scenario-name-"
+SCENARIO_SUBS_GATE = scenariocheck.SUBS_GATE
 # 少 scenario 的題答這個選項才照樣歸檔；答別的、delta 還是少，就不歸檔
 SCENARIO_DROP_OK = "刻意拿掉：照樣歸檔"
+SCENARIO_SUBS_OK = scenariocheck.SUBS_OK
 # 比對沒跑成的題答這個選項，就等人自己收尾，不再開下一輪
 SCENARIO_SELF_ARCHIVE = "自己跑 /opsx-workflow:archive"
 # 跟 stage.sh 的背景工作、背景 subagent 上限一樣：Stop hook 只在 Stop 時算，agent 閒著就沒人算
@@ -208,6 +210,8 @@ class Round:
         # 這輪補起的 drive 數，dispatch_new 從這裡接著數每輪派數
         self.drives_started = 0
         self.worktrees = {}
+        # (top, feature) 對到 session 這輪會接的 PR 分支（session_takes）
+        self.takes = {}
         self.coordinator_up = None
         # 長駐協調者這輪的 herdr agent_status；不在是 None，讀不懂是 "unknown"（remember_coordinator 填）
         self.coordinator_status = None
@@ -494,6 +498,7 @@ class Round:
         key = card_key(c)
         gates_path = os.path.join(top, "openspec", "changes", c["slug"], "gates.md")
         try:
+            unsynced = scenariocheck.unsynced(top, c["slug"])
             lines, unmatched = scenariocheck.check(top, c["slug"])
         except scenariocheck.Unreadable as e:
             self.log("?? %s scenario 比對沒跑成，不歸檔：%s" % (key, e))
@@ -505,7 +510,8 @@ class Round:
             self.open_scenario_gate(c, top, gate_id, "歸檔前比對 delta spec 與主規格的 scenario 沒跑成，這張卡要怎麼收？",
                                     "比對沒跑成：%s" % e, "修好規格檔後回這題，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
             return False
-        named = self.names_matched(c, top, gates_path, unmatched)
+        synced = self.subs_synced(c, top, gates_path, unsynced)
+        named = self.names_matched(c, top, gates_path, unmatched) and synced
         if not lines:
             return named
         gate_id, status = self.scenario_gate_round(gates_path, SCENARIO_DROP_GATE + hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:8], SCENARIO_DROP_OK)
@@ -514,7 +520,7 @@ class Round:
             return named
         self.log("?? %s delta 少了 scenario，不歸檔：%s" % (key, "；".join(lines)))
         if status is None:
-            self.supersede_scenario_gates(gates_path, gate_id)
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_DROP_GATE)
             self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔時，delta spec 的 MODIFIED 會整條換掉主規格的 requirement，下面這些 scenario 會從主規格消失，要怎麼處理？" % c["slug"],
                                     "；".join(lines), "已把少的 scenario 補回 delta，照常歸檔 | " + SCENARIO_DROP_OK)
         return False
@@ -536,6 +542,26 @@ class Round:
                                     "；".join(unmatched), "已在 delta 補 RENAMED 或改回主規格的名字，協調者下一輪重新比對 | %s %s 收尾" % (SCENARIO_SELF_ARCHIVE, c["slug"]))
         return False
 
+    def subs_synced(self, c, top, gates_path, unsynced):
+        """子殼 spec 有需求或 scenario 沒抄進主殼 specs/：openspec archive 只同步主殼，沒抄的進不了主規格，另開一題。
+        問題跟少 scenario 那題不同（不是 MODIFIED 換掉），所以不共用那題。回 True 才算這部分可以歸檔。"""
+        if not unsynced:
+            return True
+        key = card_key(c)
+        # opsx check 用同一個 id 認刻意不收的答案，id 只能從 scenariocheck 來
+        base = scenariocheck.subs_gate(unsynced)
+        gate_id, status = self.scenario_gate_round(gates_path, base, SCENARIO_SUBS_OK)
+        if status == "ok":
+            self.log("-- %s 子殼沒抄進主殼，gate %s 答了刻意不收：%s" % (key, gate_id, "；".join(unsynced)))
+            return True
+        self.log("?? %s 子殼沒抄進主殼，不歸檔：%s" % (key, "；".join(unsynced)))
+        if status is None:
+            self.supersede_scenario_gates(gates_path, gate_id, SCENARIO_SUBS_GATE, "沒抄進主殼的清單變了")
+            self.open_scenario_gate(c, top, gate_id, "已合併的 %s 歸檔前，子 change 的 spec 有需求或 scenario 沒抄進主殼 specs/，openspec archive 只同步主殼 specs/，這些不會進主規格，要怎麼處理？" % c["slug"],
+                                    "；".join(unsynced), "已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對 | " + SCENARIO_SUBS_OK,
+                                    risk="沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格")
+        return False
+
     @staticmethod
     def scenario_gate_round(gates_path, base, ok=None):
         """答過、問題卻還在的 scenario gate 用新 id 再問（<base>、<base>-r2、-r3…），不然答了一次就只剩 log 沒人看。
@@ -550,8 +576,8 @@ class Round:
             n += 1
             gate_id = "%s-r%d" % (base, n)
 
-    def supersede_scenario_gates(self, gates_path, new_id):
-        """少掉的情境清單變了、要開 new_id 這題前，把還開著的舊 scenario-drop 題標成被取代並關掉，看板上只剩新題等人答。"""
+    def supersede_scenario_gates(self, gates_path, new_id, prefix, reason="少掉的情境清單變了"):
+        """清單變了、要開 new_id 這題前，把還開著、id 以 prefix 開頭的舊題標成被取代並關掉，看板上只剩新題等人答。"""
         if self.dry or not os.path.exists(gates_path):
             return
         with open(gates_path, encoding="utf-8") as f:
@@ -559,17 +585,18 @@ class Round:
         now, changed = self.now.isoformat(timespec="seconds"), False
         for i, part in enumerate(parts):
             gid = part.split("\n", 1)[0][3:].strip()
-            if not gid.startswith(SCENARIO_DROP_GATE) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
+            if not gid.startswith(prefix) or gid == new_id or not re.search(r"(?m)^status:\s*open\s*$", part):
                 continue
             body = re.sub(r"(?m)^status:\s*open\s*$", "status: answered", part, count=1)
             tail = len(body) - len(body.rstrip("\n"))
-            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：少掉的情境清單變了，改看 %s\nanswered_at: %s\n" % (new_id, now) + "\n" * max(tail - 1, 0)
+            parts[i] = body.rstrip("\n") + "\nanswer: 被取代：%s，改看 %s\nanswered_at: %s\n" % (reason, new_id, now) + "\n" * max(tail - 1, 0)
             self.log("-- gate %s 被 %s 取代，關掉" % (gid, new_id))
             changed = True
         if changed:
             safefile.write_atomic(gates_path, "".join(parts))
 
-    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options):
+    def open_scenario_gate(self, c, top, gate_id, question, confirmed, options,
+                           risk="沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario"):
         """scenario 比對擋下歸檔時在卡的 gates.md 開一題、通知一次；這題已經在（開著或答過）就不再開。沒有建議：規格要留哪些 scenario 是人的事。"""
         card_dir = os.path.join(top, "openspec", "changes", c["slug"])
         gates_path = os.path.join(card_dir, "gates.md")
@@ -577,8 +604,8 @@ class Round:
             return
         append_gate(gates_path, (
             "## %s\ntype: decision\nstatus: open\nopened_at: %s\n問題: %s\n已確認: %s\n選項: %s\n"
-            "證據: opsx scenario-check %s --repo %s\n風險: 沒比對好就歸檔，主規格會少掉 delta 沒寫的 scenario\n預設: 不回答就不歸檔\n"
-        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top))
+            "證據: opsx scenario-check %s --repo %s\n風險: %s\n預設: 不回答就不歸檔\n"
+        ) % (gate_id, self.now.isoformat(timespec="seconds"), question, confirmed, options, c["slug"], top, risk))
         self.notify(c, "gate", gate_id, "歸檔前 scenario 比對擋下", "看板：%s 的 gate %s" % (c["slug"], gate_id))
 
     def archive_member(self, top, c, entry, session_key):
@@ -2167,7 +2194,7 @@ class Round:
                 continue
             # parked 的卡是這裡自己停下的，重派是接回原本那個 pane 的工作；交給 session 的話，它的 worktree 會擋住 session。
             # 放掉後 worktree 還在的補卡也一樣，分支還 checkout 在那棵 worktree
-            owner = None if parked or (entry and released_in_worktree(entry)) else self.session_feature_of(top, c["repo"], c["slug"])
+            owner = None if parked or (entry and released_in_worktree(entry)) else self.session_owner(top, c["repo"], c["slug"])
             if owner:
                 self.log("-- %s 屬於 feature %s，由那個 session 做，不單獨派" % (key, owner))
                 continue
@@ -2293,7 +2320,7 @@ class Round:
             return False
         if not AGENT_NAME.match(c["slug"]) or self.branch_holder(top, c["slug"]):
             return False
-        if not parked and not (entry and released_in_worktree(entry)) and self.session_feature_of(top, c["repo"], c["slug"]):
+        if not parked and not (entry and released_in_worktree(entry)) and self.session_owner(top, c["repo"], c["slug"]):
             return False
         if "error" in self.level(top, c["slug"]):
             return False
@@ -2389,6 +2416,31 @@ class Round:
                 return f.get("name")
         return None
 
+    def session_owner(self, top, repo, slug):
+        """session 這輪會接這張卡時回 feature 名，不接回 None：不接的卡照單卡派。
+        人停的 session 不重開，它底下的卡也照舊等，回 feature 名。"""
+        owner = self.session_feature_of(top, repo, slug)
+        if owner is None or human_stopped(self.dispatch_file.get("%s/@%s" % (repo, owner)), None):
+            return owner
+        pr = pr_of(self.workplan(top), slug)
+        return owner if pr is not None and pr.get("branch") in self.session_takes(top, repo, owner) else None
+
+    def session_takes(self, top, repo, feature):
+        """feature 的 session 會接的 PR 分支：feature_plan 列到的主 change 的分支；feature 被活著的單卡擋住時一條都不接。
+        用分支比不用卡名比：同一個 PR 的其他卡跟主 change 共用分支，session 接了主 change 就會依序做到它們。每輪每個 feature 算一次。"""
+        if (top, feature) not in self.takes:
+            try:
+                plan = chain.feature_plan(top, feature)
+            except SystemExit:
+                plan = []
+            single, _ = self.feature_members(repo, feature, plan)
+            self.takes[(top, feature)] = set() if self.single_live(repo, single) else {p[1] for p in plan}
+        return self.takes[(top, feature)]
+
+    def single_live(self, repo, single):
+        """單卡派過、條目還活著的卡：它的 worktree 佔著分支，dispatch --feature 開不了。"""
+        return [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+
     def dispatch_features(self, repo_paths, n):
         """feature 的 depends-on 都合了、還有沒合的 PR、session 條目不存在或不活：開一個 session（opsx dispatch --feature）。
         人停的條目不開；協調者停的（redispatch_feature 停了 session 又派失敗）照開，派失敗的節流與上限跟單卡一樣。
@@ -2452,7 +2504,7 @@ class Round:
                     continue
                 # 單卡派過的卡（上線前派的、人手動派的）只要 worktree 還在就佔著它的分支，dispatch --feature 會在 worktree add 撞上
                 single, slugs = self.feature_members(repo, name, plan)
-                live = [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+                live = self.single_live(repo, single)
                 if live:
                     self.log("-- %s 的 feature %s 不開 session：%s 已經單卡派著" % (repo, name, "、".join(live)))
                     continue
