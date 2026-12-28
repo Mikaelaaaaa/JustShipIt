@@ -17,8 +17,10 @@ lower="$(printf '%s' "$prompt" | tr '[:upper:]' '[:lower:]')"
 # autopilot 的 agent 一在 pane 裡問，herdr 就判 blocked，drive 送不進下一句，所以每一句 prompt 都提醒
 rule=""
 slug="$(card_slug)"
-if [ -n "$slug" ] && [ -n "${OPSX_PY:-}" ]; then
-  mode="$(card_mode "$(basename "$top")" "$slug" 2>/dev/null || true)"
+# 子殼 <主>--<子> 跟主卡共用 pane，dispatch.json 只有主卡的條目
+key="${slug%%--*}"
+if [ -n "$slug" ]; then
+  mode="$(card_mode "$(basename "$top")" "$key" 2>/dev/null || true)"
   case "$mode" in
     autopilot|drive)
       # 測試在 agent 所在的 worktree 跑，主 checkout 可能在別的分支，所以看 cwd 的 toplevel 不看 $top。
@@ -36,9 +38,9 @@ if [ -n "$slug" ] && [ -n "${OPSX_PY:-}" ]; then
       fi
       rule=" · $(rule_autopilot "$test_root")"
       if [ "$ev" = SessionStart ]; then
-        lost_rc=0; lost_why="$(args_lost_status "$(basename "$top")" "$slug" "$mode")" || lost_rc=$?
+        lost_rc=0; lost_why="$(args_lost_status "$(basename "$top")" "$key" "$mode")" || lost_rc=$?
         case "$lost_rc" in
-          1) rule=" · 參數遺失，跑 opsx relaunch $slug$rule" ;;
+          1) rule=" · 參數遺失，跑 opsx relaunch $key$rule" ;;
           2) rule=" · 無法判斷啟動參數：$lost_why$rule" ;;
         esac
       fi ;;

@@ -358,6 +358,183 @@ assert_eq "$(cat "$FX/err")" "" "c1 已進 main 時 stderr 是空的"
 assert_eq "$(g -c core.quotePath=false diff --name-only "$out")" "shared.txt
 共用.txt" "只剩手解過的衝突檔"
 
+# --- 多個 merge-base（map-range-duplicate-parent）：HEAD 跟 main、跟依賴分支有不只一個 merge-base 時全部納入基準 ---
+# 驗收：openspec/changes/map-range-duplicate-parent/specs/logic-map-diff-range/spec.md
+#   「依賴分支合過 main 後仍只含自己的改動」「merge-base 已是基準祖先時不重複合」「本分支自己的改動不因多個 merge-base 被排除」「HEAD 跟 main 有兩個 merge-base 時照樣排除依賴」
+mb_setup() { # mb_setup <name>：bare origin + 工作 repo，main 有 base.txt，dep 從 main 分出加 dep.txt 並推上去
+  ORIGIN="$FX/$1-origin.git"; git init -q --bare "$ORIGIN"
+  R="$(mk_repo "$1" "$ORIGIN")"
+  g branch -M main
+  commit_file base.txt base
+  g push -q origin main
+  g switch -q -c feat/dep/m
+  commit_file dep.txt dep
+  g push -q origin feat/dep/m
+  mkdir -p "$R/openspec/changes/own" "$R/openspec/changes/dep"
+  cat > "$R/openspec/workplan.yaml" <<WP
+features:
+  - name: f
+    prs:
+      - name: dep
+        branch: feat/dep/m
+        status: pending
+        depends-on: []
+      - name: own
+        branch: feat/own/m
+        status: pending
+        depends-on: [dep]
+WP
+}
+parents_unique() { # parents_unique <commit>：沒有重複的 parent
+  assert_eq "$(g rev-list --parents -n 1 "$1" | tr ' ' '\n' | tail -n +2 | wc -l | tr -d ' ')" "$(g rev-list --parents -n 1 "$1" | tr ' ' '\n' | tail -n +2 | sort -u | wc -l | tr -d ' ')" "基準 commit 的 parent 不重複"
+}
+
+# 情況一：本分支合過 dep 當時的 tip；main 前進、本分支合 main；dep 也合 main 再前進一步。HEAD 跟 dep 有兩個 merge-base（舊 dep tip、main tip）
+mb_setup mb1
+g switch -q -c feat/own/m
+commit_file own.txt own
+g switch -q main
+commit_file m.txt m
+g push -q origin main
+g switch -q feat/own/m
+g merge -q --no-edit main
+g switch -q feat/dep/m
+g merge -q --no-edit main
+commit_file dep2.txt dep2
+g push -q origin feat/dep/m
+g switch -q feat/own/m
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "依賴合過 main 後 map-range own：$(cat "$FX/err")"
+case "$out" in *..HEAD) ;; *) fail "範圍要是 <sha>..HEAD：$out" ;; esac
+assert_eq "$(cat "$FX/err")" "" "合過 main 的依賴：stderr 是空的（沒有 duplicate parent）"
+assert_eq "$(files_in "$out")" "own.txt" "依賴的 dep.txt、main 的 m.txt 都排除，只剩 own.txt"
+parents_unique "${out%..HEAD}"
+
+# 反例：本分支在合 main 之後又改了 dep.txt，這個改動是本分支自己的
+commit_file dep.txt own-changed
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "本分支改了 dep.txt 後 map-range own：$(cat "$FX/err")"
+assert_eq "$(files_in "$out")" "dep.txt
+own.txt" "本分支自己的 dep.txt 改動留在範圍"
+
+# 情況二：x 不是依賴；本分支合了 x 舊 tip 和 main，x 合 main、main 再用 merge commit 合進 x。HEAD 跟 main 有兩個 merge-base
+mb_setup mb2
+g switch -q main
+g switch -q -c feat/x/m
+commit_file x.txt x
+g push -q origin feat/x/m
+g switch -q feat/dep/m
+g switch -q -c feat/own/m
+commit_file own.txt own
+g switch -q main
+commit_file m.txt m
+g push -q origin main
+g switch -q feat/own/m
+g merge -q --no-edit feat/x/m
+g merge -q --no-edit main
+g switch -q feat/x/m
+g merge -q --no-edit main
+commit_file x2.txt x2
+g switch -q main
+g merge -q --no-ff --no-edit feat/x/m
+g push -q origin main
+g switch -q feat/own/m
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "HEAD 跟 main 有兩個 merge-base 時 map-range own：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/err")" "" "HEAD 跟 main 有兩個 merge-base：stderr 是空的"
+assert_eq "$(files_in "$out")" "own.txt" "x 與 main 的檔、依賴 dep.txt 都排除，只剩 own.txt"
+parents_unique "${out%..HEAD}"
+
+# 情況三：main 的額外 merge-base 相對基準一定有自己的改動，不能當成「兩個未合依賴互相衝突」的一邊。
+# dep 與 x 都改 f.txt；本分支從 dep 分出，合 x 解衝突、合 main；x 合 main 後 main 再用 merge commit 合進 x。
+# HEAD 跟 main 有兩個 merge-base（main 的 m.txt 那個、x 那個），誰先列看 commit 時間，兩種都跑
+mb_crisscross() { # mb_crisscross <名稱> <main commit 的時間> <x commit 的時間>
+  ORIGIN="$FX/$1-origin.git"; git init -q --bare "$ORIGIN"
+  R="$(mk_repo "$1" "$ORIGIN")"
+  g branch -M main
+  commit_file base.txt base
+  commit_file f.txt c0
+  g push -q origin main
+  g switch -q -c feat/dep/m
+  commit_file f.txt dep
+  g push -q origin feat/dep/m
+  g switch -q main
+  g switch -q -c feat/x/m
+  GIT_COMMITTER_DATE="$3" commit_file f.txt x
+  g push -q origin feat/x/m
+  g switch -q main
+  GIT_COMMITTER_DATE="$2" commit_file m.txt m
+  g push -q origin main
+  g switch -q feat/dep/m
+  g switch -q -c feat/own/m
+  commit_file own.txt own
+  g merge -q --no-edit feat/x/m >/dev/null 2>&1
+  printf 'resolved\n' > "$R/f.txt"; g add f.txt; g commit -q --no-edit
+  g merge -q --no-edit main
+  g switch -q feat/x/m
+  g merge -q --no-edit main
+  commit_file x2.txt x2
+  g switch -q main
+  g merge -q --no-ff --no-edit feat/x/m
+  g push -q origin main
+  g switch -q feat/own/m
+  mkdir -p "$R/openspec/changes/own" "$R/openspec/changes/dep"
+  cat > "$R/openspec/workplan.yaml" <<WP
+features:
+  - name: f
+    prs:
+      - name: dep
+        branch: feat/dep/m
+        status: pending
+        depends-on: []
+      - name: own
+        branch: feat/own/m
+        status: pending
+        depends-on: [dep]
+WP
+  assert_eq "$(g merge-base --all HEAD origin/main | wc -l | tr -d ' ')" 2 "$1：HEAD 跟 main 有兩個 merge-base"
+  out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+  assert_eq "$rc" 0 "$1：main 有兩個 merge-base 且跟依賴改同一檔：$(cat "$FX/err")"
+  assert_eq "$(cat "$FX/err")" "" "$1：stderr 是空的"
+  assert_eq "$(files_in "$out")" "f.txt
+own.txt" "$1：解過衝突的 f.txt 與自己的 own.txt 在範圍內"
+  parents_unique "${out%..HEAD}"
+}
+mb_crisscross mb3a "2026-01-01T00:00:00" "2026-01-02T00:00:00"
+mb_crisscross mb3b "2026-01-02T00:00:00" "2026-01-01T00:00:00"
+
+# 情況四：HEAD 跟同一條依賴有兩個互相獨立的 merge-base（本分支與 dep 各自合過同一條不是 main 祖先的分支 w），
+# 兩個同屬 dep，不能當成兩個依賴互相比對而報「dep 與 dep 互相衝突」。dep 與 w 都改 f.txt
+mb_setup mb4
+g switch -q main
+commit_file f.txt c0
+g push -q origin main
+g switch -q feat/dep/m
+g merge -q --no-edit main
+commit_file f.txt dep
+g push -q origin feat/dep/m
+g switch -q main
+g switch -q -c feat/w/m
+commit_file f.txt w
+g push -q origin feat/w/m
+g switch -q feat/dep/m
+g switch -q -c feat/own/m
+commit_file own.txt own
+g merge -q --no-edit feat/w/m >/dev/null 2>&1
+printf 'resolved\n' > "$R/f.txt"; g add f.txt; g commit -q --no-edit
+g switch -q feat/dep/m
+g merge -q --no-edit feat/w/m >/dev/null 2>&1
+printf 'resolved\n' > "$R/f.txt"; g add f.txt; g commit -q --no-edit
+commit_file dep2.txt dep2
+g push -q origin feat/dep/m
+g switch -q feat/own/m
+assert_eq "$(g merge-base --all HEAD origin/feat/dep/m | wc -l | tr -d ' ')" 2 "mb4：HEAD 跟 dep 有兩個 merge-base"
+out="$(cd "$R" && opsx map-range own 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "同一條依賴有兩個 merge-base 且改同一檔：$(cat "$FX/err")"
+assert_eq "$(cat "$FX/err")" "" "mb4：stderr 是空的"
+assert_eq "$(files_in "$out")" "f.txt
+own.txt" "mb4：解過衝突的 f.txt 與自己的 own.txt 在範圍內"
+
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] || fail "沒給 slug 要非零退出"
