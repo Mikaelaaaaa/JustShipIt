@@ -65,9 +65,15 @@ rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"; mkdir -p "$STOP_STATE"; printf
 assert_eq "$(sg_noperl)" "" "沒有 perl 時要放行"
 grep -q perl "$OPSX_STATE_DIR"/stop-said/*-docs || fail "沒有 perl 時停住紀錄要點名 perl：$(cat "$OPSX_STATE_DIR"/stop-said/*-docs 2>/dev/null)"
 assert_no_file "$STOP_STATE/Acmecorp-AI-docs"
-assert_eq "$(grep -c '^channel t1 \[docs\] 停住：找不到 perl' "$CL" || true)" 1 "沒有 perl 要通知協調者一次：$(cat "$CL")"
+assert_eq "$(grep -c '^channel t1 \[docs\] 停住：perl 跑不起來（退出碼 127）' "$CL" || true)" 1 "沒有 perl 要通知協調者一次：$(cat "$CL")"
 assert_eq "$(sg_noperl)" "" "沒有 perl 時第二次停也放行"
-assert_eq "$(grep -c '^channel t1 \[docs\] 停住：找不到 perl' "$CL" || true)" 1 "同一行不重送：$(cat "$CL")"
+assert_eq "$(grep -c '^channel t1 \[docs\] 停住：perl 跑不起來（退出碼 127）' "$CL" || true)" 1 "同一行不重送：$(cat "$CL")"
+
+# 驗收 同上 spec「perl 不能執行時放行並記下退出碼」：退出碼不是 0、1 的都是讀不到時間，不當成 report.md 剛被刪
+BADPERL="$OPSX_STATE_DIR/badperl"; mkdir -p "$BADPERL"; printf '#!/bin/sh\nexit 126\n' > "$BADPERL/perl"; chmod +x "$BADPERL/perl"
+rm -rf "$STOP_STATE" "$OPSX_STATE_DIR/stop-said"
+assert_eq "$(PATH="$BADPERL:$PATH" sg)" "" "perl 不能執行時要放行"
+grep -q '退出碼 126' "$OPSX_STATE_DIR"/stop-said/*-docs || fail "perl 不能執行時停住紀錄要寫退出碼：$(cat "$OPSX_STATE_DIR"/stop-said/*-docs 2>/dev/null)"
 
 # 驗收 同上 spec「report.md 剛被刪時當成時間 0」：perl 在、讀 report.md 失敗（回 1），照舊當 0、叫重跑 review
 GONEBIN="$OPSX_STATE_DIR/report-gone"; mkdir -p "$GONEBIN"

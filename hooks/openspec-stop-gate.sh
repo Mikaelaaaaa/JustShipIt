@@ -124,9 +124,11 @@ $missing
     # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變，report 時間也就不讀
     if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; }; then
       last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
-      # 127 是 perl 跑不起來：grant gate 也靠 perl，agent 連 Bash 都跑不了，擋下只會空轉，交給主流程放行。其他失敗是 report.md 剛被刪，當成時間 0
+      # 1 是 report.md 剛被刪，當成時間 0。其他退出碼是 perl 跑不起來（127 找不到、126 不能執行）：
+      # grant gate 也靠 perl，agent 連 Bash 都跑不了，擋下只會空轉，交給主流程放行
       report_ts="$(file_mtime "$d/report.md")" || {
-        [ $? -ne 127 ] || { printf '%s' "noperl|找不到 perl，讀不到 report.md 的修改時間，裝好 perl 再派"; return 0; }
+        why=$?
+        [ "$why" = 1 ] || { printf '%s' "noperl|perl 跑不起來（退出碼 ${why}），讀不到 report.md 的修改時間，裝好或修好 perl 再派"; return 0; }
         report_ts=0
       }
       confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
