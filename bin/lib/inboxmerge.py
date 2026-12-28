@@ -676,10 +676,12 @@ def drop(card_dir: str, reason: str, argv: list) -> int:
             ids = sorted(merged_ids(text))
             if ids:
                 raise ValueError("還有併入的項目（%s），先用 opsx split-out 拆出來再捨棄" % " ".join(ids))
+        top, slug = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(card_dir)))), os.path.basename(os.path.abspath(card_dir))
+        # 形狀不對或讀不了的 workplan 在動卡之前擋下（同 merge-card 先跑 fold_card(dry=True)），錯誤交給 main() 回非 0
+        workplanwrite.drop_card(top, slug, dry=True)
         rc = close_card(card_dir, "outcome: declined\n", "\n## 捨棄理由\n\n%s\n" % reason, argv)
         if rc == 0:
             # 卡已經歸檔收不回來；workplan 改不了要回非 0，留著的條目會讓依賴它的卡一直等，呼叫端得看得到
-            top, slug = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(card_dir)))), os.path.basename(os.path.abspath(card_dir))
             try:
                 workplanwrite.drop_card(top, slug)
             except (ValueError, OSError) as e:
