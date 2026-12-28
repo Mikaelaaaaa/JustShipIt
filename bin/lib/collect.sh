@@ -348,7 +348,7 @@ def merge_blockers(card, agent_status):
                                chain.unmerged_deps(top, card["slug"]))
 
 # MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表沒產好、格式不對、審過之後的改動沒判斷、全套沒過）時才是要人看 report
-REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.MAP_NOT_READY, mergeready.CHANGED_AFTER, mergeready.MAP_FORMAT, mergeready.FULL_SUITE}
+REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.MAP_NOT_READY, mergeready.CHANGED_AFTER, mergeready.MAP_FORMAT, mergeready.FULL_SUITE, mergeready.FULL_SUITE_UNREADABLE}
 
 def waiting_of(card, gates, agent_status):
     for g in gates:
@@ -365,7 +365,7 @@ def waiting_of(card, gates, agent_status):
                 "evidence": card["mr"]["url"], "risk": None, "default_if_unanswered": "留在進行中", "confirmed": None, "mode": card["mode"]}
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
     # 依賴沒合只擋合併，不把要人決定的事藏起來
-    own = {b for b in blockers or [] if not mergeready.is_dep_blocker(b)}
+    own = {mergeready.reason_kind(b) for b in blockers or [] if not mergeready.is_dep_blocker(b)}
     report_only = own <= REPORT_ONLY and agent_status in ("idle", "done")
     # 要改的列是程式還要修，該動手的是 agent；旁邊有要人決定的項目時才標給人
     for_human = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP} & own
