@@ -55,7 +55,7 @@ opsx <command> [args]
   mr <card dir> [--refresh]            印卡的 MR 狀態（mr_json）；--refresh 跳過快取重抓並寫快取（collect 的背景重抓用）
   mr-update <slug> [--repo] [--title]  用卡的 mr.md 換掉 MR 描述並讀回比對；report.md 沒有 MR 網址時用 --title 從目前分支開一張到 main（不碰 auto-merge）
   approve <slug> [--repo] [--sha <使用者看的版本>] [--auto-merge|--no-auto-merge] [--show]   使用者審過 MR：report.md 記審過的版本、記要不要自動合併，卡從下一站繼續（沒有 pane 就重新起）；卡的 agent 不能跑；--show 只印現在的核准
-  post-review <slug> [--repo]          唯讀：列出使用者審過之後可能改了行為的檔，一行一個；main 帶進來的、測試檔、產生檔（.gitattributes 標的、openspec/config.yaml 的 generated:）、只改編號的 migration 不列
+  post-review <slug> [--from-map] [--repo]   唯讀：列出使用者審過之後可能改了行為的檔，一行一個；--from-map 改從 report.md ## 邏輯表 那一行的 sha 算起（skip： 或沒有這一段時印空）；main 帶進來的、測試檔、產生檔（.gitattributes 標的、openspec/config.yaml 的 generated:）、只改編號的 migration 不列
   merge <slug> [--repo]                核准合併：重驗五條件、dispatch.json 寫一次性核准、叫 agent /opsx-workflow:babysit merge（不自己 glab mr merge）
   priority <slug> [--set P0|P1|P2 --reason <理由>] [--repo]   印卡的等級與理由（依事實算）；--set 由使用者覆寫，記 decisions.tsv
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 自動採用 已指派 已停止 已合併 同步 驗證）
