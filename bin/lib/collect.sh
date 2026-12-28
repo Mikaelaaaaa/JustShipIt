@@ -27,7 +27,7 @@
 #        needs_you（卡上有要你回的題：待處理的卡，加上 pane 在工作、waiting 照 needs_human 要人的進行中卡；協調者的通知照這欄）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
-#   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
+#   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting, hold（coordinate 代跑中的 ring3 題標示，否則 null）, needs_you}]}]}
 #   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝pane 在工作，不分站別；apply 之後 herdr 讀不到也算、apply 之前 blocked 也算；
 #   等待中＝apply 之後、pane 沒在工作；apply 之前 pane 閒著或 herdr 讀不到的算待指派；收件匣＝沒派出、stage 還是 explore）；
 #   waiting.type ∈ 等待授權 | 等待決定 | type 不明 | 可以合併 | 終端機等待輸入 | report 待你決定；waiting.needs ∈ run | null；waiting.by ∈ coordinator | null
@@ -418,8 +418,10 @@ PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 DEFERRED = "使用者往後排"
 
 # coordinate 寫的 ring3 標示，鍵跟它寫的一樣是 <repo>/<卡名>[/<子 change>]\t<gate>（子 change 的 card slug 已是 <主卡>/<子>，D30）。
-# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
+# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算。
+# 協調者停了標示就不再更新，留著的是失效狀態，不算（design D8）
 def ring3_hold(card, waiting):
+    if coordinator_stale: return None
     mark = waiting and waiting["gate_id"] and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
     return mark if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None else None
 
@@ -460,6 +462,17 @@ for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
 now = os.environ["OPSX_C_NOW"]
 now_dt = datetime.datetime.fromisoformat(now)
+# 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
+# 沒有檔、有檔沒有結束列（--dry 不寫結束列）都算停了。log 會一直長，只讀檔尾 64KB。建卡時的 ring3 標示要用，所以先算
+coord_log = os.path.join(state, "coordinator.log")
+coordinator_stale = True
+coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
+if os.path.isfile(coord_log):
+    with open(coord_log, "rb") as f:
+        f.seek(max(0, os.path.getsize(coord_log) - 65536))
+        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
+    coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
+        >= datetime.timedelta(minutes=coordinator_stale_minutes)
 # 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算，子 change 的題也排在同一個佇列（design D24、D33）。
 # 判斷題的處置只看 gate 與派工模式，用不到 agent 狀態；子 change 的模式跟主卡
 live_cards = [tuple(l.split("\t")[:3]) for l in read(os.path.join(work, "cards.tsv")).split("\n") if l and l.split("\t")[3] != "true"]
@@ -567,11 +580,18 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     waiting = waiting_of(card, gates, None)
     plan = plans.get(repo)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
+    needs_you = bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)
+    if needs_you:
+        # waiting 取要人回的那題：排在前面的代跑題不用人回，拿它當 waiting 樹上就印不出、答不到要人回的題（design D7）
+        first = next((g for g in gates if g.get("status", "").strip() == "open"
+                      and needs_human(card, [g], None, repo_paths[repo], prs, dispatched, opened)), None)
+        if first: waiting = waiting_of(card, [first], None)
+    # 跟主卡一樣，要人回的題在時不給標示，標示不能把它蓋掉
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting, "hold": ring3_hold(card, waiting),
-            "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
+            "waiting": waiting, "hold": None if needs_you else ring3_hold(card, waiting),
+            "needs_you": needs_you}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))
@@ -713,18 +733,6 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
     if m:
         last_sync = {"at": cols[0], "created": int(m[1]), "updated": int(m[2]), "unchanged": int(m[3]), "errors": int(m[4]), "first_error": m[5] or ""}
         break
-
-# 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
-# 沒有檔、有檔沒有結束列（--dry 不寫結束列）都算停了。log 會一直長，只讀檔尾 64KB
-coord_log = os.path.join(state, "coordinator.log")
-coordinator_stale = True
-coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
-if os.path.isfile(coord_log):
-    with open(coord_log, "rb") as f:
-        f.seek(max(0, os.path.getsize(coord_log) - 65536))
-        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
-    coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
-        >= datetime.timedelta(minutes=coordinator_stale_minutes)
 
 # shortcut 快照：opsx sync --source debt 寫的 <state>/debt.json，{repo: [{file, line, limit, trigger, …}]}；
 # 看板只顯示各 repo 的數量與清單，不開卡。沒有檔是 {}；不是 {repo: [物件]} 的形狀記 errors 並當成 {}

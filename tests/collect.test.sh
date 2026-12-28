@@ -802,6 +802,8 @@ R3Q='## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: �
 gcard t-r3 "$R3Q"
 printf '{"r6/t-r3":{"pane":"w1:p2","mode":"autopilot","worktree":"%s/.claude/worktrees/b"}}' "$O7" > "$OPSX_STATE_DIR/dispatch.json"
 mkdir -p "$OPSX_STATE_DIR/ring3"
+# 標示只在協調者活著時算數（design D8），這段的協調者剛跑完一輪
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 1)" > "$OPSX_STATE_DIR/coordinator.log"
 # 狀態|標示|區
 while IFS='|' read -r mark want_hold want_section; do
   printf '{"r6/t-r3\\tg1": "%s"}\n' "$mark" > "$OPSX_STATE_DIR/ring3/status.json"
@@ -927,6 +929,36 @@ assert_eq "$(q "$F" mains.1.subs.1.waiting.type) $(q "$F" mains.1.subs.1.waiting
 assert_eq "$(q "$F" mains.1.subs.0.stage) $(q "$F" mains.1.subs.0.worker) $(q "$F" mains.1.subs.0.status)" "apply null in-progress"
 assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(sum(1 for e in json.load(sys.stdin)["errors"] if e["source"].endswith("/subs/ct/status.json")))')" 2 "status.json 不是 object 記 errors（bt/ct 在 fb 與 fdup 各讀一次），站點改由檔推"
 assert_eq "$(q "$F" mains.1.subs.2.stage) $(q "$F" mains.1.subs.2.worker)" "apply subagent-2"
+# 子 change 的 ring3 代跑題帶 coordinate 寫的標示（sub-coordinator-gates-todo specs/board-collect 四條 Scenario）
+AS_GATES="$(cat "$D/subs/as/gates.md")"
+printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+mkdir -p "$S6/ring3"
+printf '{"s/bt/as\\tr3": "程式在跑"}\n' > "$S6/ring3/status.json"
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 1)" > "$S6/coordinator.log"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change ring3 標示 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "程式在跑" "子 change 的 ring3 代跑題帶標示"
+# 協調者停了：status.json 的舊標示不算，題回到可答（design D8）
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 40)" > "$S6/coordinator.log"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "協調者停了 collect rc: $J2"
+assert_eq "$(q "$J2" coordinator_stale) $(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "true null" "協調者停了，子 change 不帶 ring3 標示"
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 1)" > "$S6/coordinator.log"
+# 同一個子 change 另有要人回的題：標示不能蓋掉它，跟主卡只在不要人時才算 hold 同一條（review R1.1）
+printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n\n## g2\ntype: approval\nstatus: open\n問題: 要不要推\naction: push\n' > "$D/subs/as/gates.md"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change 代跑加要人題 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold) $(q "$(sess "$J2" s fb)" mains.1.subs.1.needs_you)" "null true" "子 change 有要人回的題時不帶 hold"
+# waiting 取要人回的那題，代跑中的 ring3 題不當 waiting，樹上才印得出、答得到 g2（design D7）
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.waiting.gate_id)" "g2" "子 change 的 waiting 是要人回的題，不是代跑題"
+printf '## r3\ntype: decision\nneeds: run\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change ring3 交使用者 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "null" "交給使用者的 ring3 題不帶標示"
+printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+printf '{"s/bt\\tr3": "程式在跑"}\n' > "$S6/ring3/status.json"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "主卡標示 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "null" "標示記在主卡不套到子 change"
+rm -rf "$S6/ring3"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "沒有標示檔 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold) $(q "$(sess "$J2" s fb)" mains.1.subs.1.waiting.gate_id)" "null r3" "沒有標示檔時子 change 不帶 hold"
+printf '%s\n' "$AS_GATES" > "$D/subs/as/gates.md"
 # 1.3 一行：計數、目前站、section（子 change 的 gate 讓 session 進待處理，主 change 卡本身是等待中）
 assert_eq "$(q "$F" main_done)/$(q "$F" main_total) $(q "$F" sub_done)/$(q "$F" sub_total)" "1/2 5/7"
 assert_eq "$(q "$F" current)" '{"slug": "bt", "stage": "review"}'

@@ -604,7 +604,7 @@ function pendApply(x,k,list){
   const es=list.filter(e=>e.key===k);if(!es.length)return x;
   const o={...x};
   for(const e of es){
-    if(e.kind==='answer'&&e.state==='done'){if(o.waiting&&o.waiting.gate_id===e.gate)o.waiting=null;o.open_gates=(o.open_gates||[]).filter(g=>g.id!==e.gate);}
+    if(e.kind==='answer'&&e.state==='done'){if(o.waiting&&o.waiting.gate_id===e.gate){o.waiting=null;o.needs_you=false;}o.open_gates=(o.open_gates||[]).filter(g=>g.id!==e.gate);}
     else if(e.kind==='answer'){if(o.waiting&&o.waiting.gate_id===e.gate)o.waiting={...o.waiting,sending:true};}
     /* base 是按下時同一句話已有幾條；collect 帶回的比它多，就是這條已寫進 inbox.md，不再追加暫存列 */
     else if(e.kind==='note'){if((o.notes||[]).filter(n=>n.text===e.text&&n.sending===undefined).length<=(e.base||0))o.notes=[...(o.notes||[]),{at:e.at,text:e.text,sending:e.state==='sending'}];}
@@ -771,13 +771,14 @@ function sessionLine(s){
 /* 每張卡的第一行：卡所屬 feature 的摘要（collect 的 card.feature，跟 session 同鍵），用 session 行同一個格式 */
 function cardFeatureLine(c){return `<div class="feat">${esc(sessionLine(c.feature))}</div>`;}
 function treeRows(s){
-  const gate=x=>x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
+  /* hold 是 coordinate 代跑中的 ring3 題標示：題不用人回，印標示不印題目 */
+  const gate=x=>x.hold?' · '+x.hold:x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
   const stage=x=>x.stage||'—';
   return s.mains.flatMap(m=>{
     /* herdr agent 名：dispatch.json 的 herdr_name，沒有這個欄位就是 slug（bin/lib/route.sh） */
     const who=m.dispatch?[m.dispatch.herdr_name||m.slug,m.agent_status].filter(Boolean).join(' '):'—';
     return [{main:m.slug,sub:null,waiting:m.waiting,text:`${who} · ${stage(m)}${gate(m)}`},
-      ...m.subs.map(x=>({main:m.slug,sub:x.slug,waiting:x.waiting,text:`${x.worker||'—'} · ${stage(x)}${x.hold?' · '+x.hold:''}${gate(x)}`}))];
+      ...m.subs.map(x=>({main:m.slug,sub:x.slug,waiting:x.waiting,hold:x.hold||null,text:`${x.worker||'—'} · ${stage(x)}${gate(x)}`}))];
   });
 }
 const answerBody=(main,sub,gate,text)=>sub?{slug:main,sub,gate,text}:{slug:main,gate,text};
@@ -785,7 +786,8 @@ const sessionOf=(c,sessions)=>c.session?sessions.find(s=>s.repo+'/'+s.feature===
 /* 樹上只回有選項的 gate；主 change 那行可開回它的細節頁，合併、開啟 pane、停止與自由回覆都在那裡 */
 function treeSection(c,sessions){
   const s0=sessionOf(c,sessions);if(!s0)return '';const s=pendSession(s0,live.pending);
-  const ans=r=>{const w=r.waiting;if(!w||!w.gate_id)return '';
+  /* 有 hold 的列是 coordinate 代跑中的題：按下會先把題關掉，跑完的結果就落空，所以不畫按鈕 */
+  const ans=r=>{const w=r.waiting;if(!w||!w.gate_id||r.hold)return '';
     const b=(o,text,grant)=>`<button${w.sending?' disabled':''} class="sm ${o===w.recommended?'primary':''}${o==='拒絕'?' ghost danger':''}" data-act="tree-answer" data-main="${esc(r.main)}" data-sub="${esc(r.sub||'')}" data-gate="${esc(w.gate_id)}" data-text="${esc(text)}" data-grant="${esc(grant||'')}">${esc(o)}</button>`;
     return `<div class="answers">${w.sending?'<span class="badge line">送出中</span>':''}${(w.options||[]).map(o=>w.type==='等待授權'&&o!=='拒絕'?b(o,'允許',GRANT_OF[o]):b(o,o)).join('')}</div>`;};
   const rows=treeRows(s).map(r=>`<div class="tree${r.sub?' sub':''}${r.waiting&&r.waiting.sending?' sending':''}"><span class="slug">${esc(r.sub||r.main)}</span><span class="t">${esc(r.text)}</span>${r.sub||r.main===c.slug?'':`<button class="sm ghost" data-act="ev-open" data-key="${esc(s.repo+'/'+r.main)}">開卡</button>`}${ans(r)}</div>`).join('');
@@ -878,11 +880,11 @@ const archiveBody=(c,repoPaths)=>({slug:c.slug,repo:(repoPaths||{})[c.repo]});
 const WAIT_CAT=[['approval','授權','#2563EB'],['decision','決定','#7c3aed'],['merge','審 MR 與合併','#16a34a'],['run','要你跑','#dc2626'],['none','沒在等你','#d1d5db']];
 const GROUP_MIN=5;
 const COLLAPSE_KEY='opsx-board-collapsed';
-const needsYou=c=>!!c.waiting;
+const needsYou=c=>!!c.needs_you;
 const waitsOnYou=c=>needsYou(c)||subWaiting(c,data.sessions||[]).length>0;
 function waitCat(c){
   const w=c.waiting;
-  if(!w)return 'none';
+  if(!w||!needsYou(c))return 'none';
   if(w.type==='可以合併'||w.type==='等你審')return 'merge';
   if(w.needs==='run'||w.type==='終端機等待輸入')return 'run';
   if(w.type==='等待授權')return 'approval';
@@ -1185,7 +1187,7 @@ function sideFacts(c){
 function drawerHtml(c){
   const k=c.repo+'/'+c.slug;
   return `<div class="scrim" data-act="drawer-close"></div><aside class="drawer" id="drawer" role="dialog" aria-label="卡片抽屜" tabindex="-1" data-key="${esc(k)}">
-  <header class="dh${c.waiting?' you':''}">${bot(c,32)}<div style="min-width:0;flex:1"><h1>${esc(c.title)}</h1><div class="meta"><span class="tag">${esc(c.section)}</span>${priorityBadge(c)}<span class="tag mono">${esc(k)}</span></div></div><div class="d-links"><button class="link" data-act="drawer-detail">開啟細節 →</button><button class="sm ghost" data-act="drawer-close" aria-label="關閉抽屜">✕</button></div></header>
+  <header class="dh${needsYou(c)?' you':''}">${bot(c,32)}<div style="min-width:0;flex:1"><h1>${esc(c.title)}</h1><div class="meta"><span class="tag">${esc(c.section)}</span>${priorityBadge(c)}<span class="tag mono">${esc(k)}</span></div></div><div class="d-links"><button class="link" data-act="drawer-detail">開啟細節 →</button><button class="sm ghost" data-act="drawer-close" aria-label="關閉抽屜">✕</button></div></header>
   ${c.waiting?askBox(c):'<p class="note">沒有在等你</p>'}
   <div class="side">${sideFacts(c)}</div></aside>`;
 }
