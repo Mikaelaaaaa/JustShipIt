@@ -64,9 +64,9 @@ for a in 照現在的 "照現在的，不要改回審過的樣子"; do changed; 
 # task 寫不進去：gate 留著 open，不會變成可以合併
 changed; chmod 000 "$C/tasks.md"; opsx answer x --gate changed-1 改回審過的樣子 >/dev/null 2>&1 && fail "tasks.md 讀不了要退出非零"
 chmod 644 "$C/tasks.md"; assert_grep '^status: open' "$C/gates.md"; rm "$C/tasks.md"; : > "$OPSX_FAKE_LOG"
-# 協調者代答：decisions.tsv 記協調者、自動採用；--by 只收 coordinator
+# 協調者代答：decisions.tsv 記協調者、自動採用；--by 不收「你」「系統」（open-tasks-hidden-by-mr D12，其他名字見 answer-by.test.sh）
 gates
-out="$(opsx answer x --gate g2 --by someone "選 檔案" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "--by someone 要退出非零"
+out="$(opsx answer x --gate g2 --by 你 "選 檔案" 2>&1)"; rc=$?; [ $rc -ne 0 ] || fail "--by 你 要退出非零"
 awk '/^## g2/{f=1} /^## g3/{f=0} f' "$C/gates.md" | grep -q '^status: open' || fail "--by 不合法時 g2 不該被動到"
 out="$(opsx answer x --gate g2 --by coordinator "選 檔案" 2>&1)"; assert_eq "$?" 0 "answer --by coordinator: $out"
 assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2-5)" $'協調者\t已決定\t自動採用：選 檔案\tg2'

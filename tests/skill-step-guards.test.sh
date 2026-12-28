@@ -62,6 +62,13 @@ assert_fixed 'When the case stays green, change the test until it turns red; whe
 assert_fixed 'Every filter, allowlist or skip condition the task adds or changes needs at least one test input it must exclude.' "$FX/tdd-guard"
 assert_fixed 'then restore it and run the test again to see it green.' "$FX/tdd-guard"
 
+# --- open-tasks-hidden-by-mr D11：文字契約測試的紅只證明句子有釘住，行為證據另外報（步驟 4 與 Final Response 兩處）---
+TC='A test that greps a sentence out of a skill or doc is a text contract: its red run proves only that the sentence is pinned, not that any agent behaves that way.'
+assert_fixed "$TC" "$FX/tdd4"
+assert_fixed 'The red run counts only when it happens before the first implementation edit.' "$FX/tdd4"
+awk '/^## Final Response/{on=1;next} on && /^## /{on=0} on' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd-final"
+assert_fixed 'Report a text contract test apart from behavior evidence (a real run or an eval); when there is no behavior evidence, say so.' "$FX/tdd-final"
+
 # --- specs/slug-archive-unique：四處建殼都先查歸檔；只含 slug 的歸檔不算占用 ---
 awk '/^2\. Otherwise/{on=1} on && /^3\. /{on=0} on' "$OPSX_ROOT/skills/audit/SKILL.md" > "$FX/arch-audit"
 awk '/^### 4\. Open the change/{on=1;next} on && /^#/{on=0} on' "$OPSX_ROOT/skills/deepen/SKILL.md" > "$FX/arch-deepen"
