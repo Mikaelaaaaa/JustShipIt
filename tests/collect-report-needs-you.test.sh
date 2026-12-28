@@ -187,9 +187,10 @@ mkr h-fix-suite abc1234def "$FAIL_SUITE" "$(OK_MAP h-fix-suite)" "$H"$'\n'"$(row
 mkr h-suite-format abc1234def "$FAIL_SUITE" "$(OK_MAP h-suite-format)" '' ''
 mkr h-suite-review abc1234def "$FAIL_SUITE" "$(OK_MAP h-suite-review)" '沒有待改的項目' '- a.ts:3 測試沒蓋到空字串'
 # 全套在背景跑（D6）：有「等背景」停住紀錄時維持等背景工作，沒有時交給 agent 跑全套
-# 全套行讀不懂也算全套沒過（mergeready suite_blocks）：計數不是 pass= fail=、行尾多了說明，都交給 agent 跑全套；旁邊有要改的列時照 D4 先送 pr
+# 全套行讀不懂（mergeready FULL_SUITE_UNREADABLE）也交給 agent 跑全套：計數不是 pass= fail=、行尾的說明用半形括號
+# （全形括號的說明 mergeready 已經放行）；旁邊有要改的列時照 D4 先送 pr
 mkr h-suite-garbled abc1234def '全套：跑了一半 · abc1234' "$(OK_MAP h-suite-garbled)" '沒有待改的項目' ''
-mkr h-suite-note abc1234def '全套：pass=10 fail=0 · abc1234（main 上重跑過）' "$(OK_MAP h-suite-note)" '沒有待改的項目' ''
+mkr h-suite-note abc1234def '全套：pass=10 fail=0 · abc1234 (main 上重跑過)' "$(OK_MAP h-suite-note)" '沒有待改的項目' ''
 mkr h-fix-garbled abc1234def '全套：跑了一半 · abc1234' "$(OK_MAP h-fix-garbled)" "$H"$'\n'"$(row R01 '要改：違反 design D3')" ''
 mkr h-bg abc1234def '全套：running · abc1234' "$(OK_MAP h-bg)" '沒有待改的項目' ''
 mkr h-run abc1234def '全套：running · abc1234' "$(OK_MAP h-run)" '沒有待改的項目' ''
@@ -221,7 +222,7 @@ hold_is h-format "等協調者：邏輯表格式不對" "只剩邏輯表格式�
 hold_is h-fix-suite "等 agent 修" "要改的列加全套沒過，pr 先於 babysit"
 hold_is h-suite-format "等 agent 跑全套" "全套沒過加格式不對，agent 先於協調者"
 hold_is h-suite-garbled "等 agent 跑全套" "全套行的計數讀不懂"
-hold_is h-suite-note "等 agent 跑全套" "全套行行尾多了說明"
+hold_is h-suite-note "等 agent 跑全套" "全套行行尾多了半形括號的說明"
 hold_is h-fix-garbled "等 agent 修" "全套行讀不懂加要改的列，pr 先於 babysit"
 hold_is h-map-gone "等協調者：邏輯表沒產" "那一行指到本卡但檔案不見"
 hold_is h-map-tail "等協調者：邏輯表沒產" "那一行指到本卡但行尾多字"
