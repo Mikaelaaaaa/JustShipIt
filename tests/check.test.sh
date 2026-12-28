@@ -16,8 +16,11 @@ mk_main() { # <m>
   printf '## Decisions\n\n引用主殼 D1、D2。\n' > "$s/design.md"
   printf '## ADDED Requirements\n\n### Requirement: R1\nx SHALL y\n\n#### Scenario: s1\n- **WHEN** a\n- **THEN** b\n\n### Requirement: R2\nz\n\n#### Scenario: s2\n- **WHEN** a\n- **THEN** b\n' > "$s/specs/cap/spec.md"
   printf '## 1. x\n\n- [ ] 1.1 a\n  - 驗收：s1\n  - 測試：tests/a.test.sh\n- [x] 1.2 b\n  - 驗收：s2\n  - 測試：無 · 文件\n' > "$s/tasks.md"
+  sync_main "$s"
   printf '%s' "$s"
 }
+# 主殼 specs/ 是子殼 spec 的合集：改了子殼 spec 又要它通過的 fixture 再抄一次
+sync_main() { mkdir -p "$1/../../specs"; cp -R "$1/specs/cap" "$1/../../specs/"; }
 chk() { opsx check "$1" 2>&1; }
 
 # --- Scenario：完整子殼通過 ---
@@ -34,6 +37,45 @@ out="$(cd "$FX" && opsx check zzz --repo "$R" 2>&1)"; assert_eq $? 2 "--repo 的
 printf '%s' "$out" | grep -qF "沒有這張卡：$R/openspec/changes/zzz" || fail "要說 --repo 的 repo 沒有這張卡: $out"
 assert_rc 2 opsx check ok --repo
 assert_rc 2 opsx check ok nope
+
+# --- Scenario：opsx check 也列出沒抄進主殼的（正例）；沒有子殼的卡不多印（反例）---
+S="$(mk_main unsynced)"; rm -rf "$R/openspec/changes/unsynced/specs"
+out="$(chk unsynced)" && fail "子殼需求沒抄進主殼要非零: $out"
+printf '%s' "$out" | grep -qF 'subs/a/specs/cap: "R1" 沒抄進主殼 specs/cap' || fail "要列出 R1 沒抄進主殼: $out"
+printf '%s' "$out" | grep -qF 'subs/a/specs/cap: "R2" 沒抄進主殼 specs/cap' || fail "要列出 R2 沒抄進主殼: $out"
+out="$(chk plain)"
+! printf '%s' "$out" | grep -qF '沒抄進主殼' || fail "沒有 subs/ 不該印沒抄進主殼: $out"
+# check_subs 只比子殼漏抄（--unsynced）：主殼 MODIFIED 少了主規格的 scenario 是歸檔時的事，opsx check 不印
+S="$(mk_main dropped)"
+printf '## MODIFIED Requirements\n\n### Requirement: R1\nx SHALL y\n\n#### Scenario: s1\n- **WHEN** a\n- **THEN** b\n' > "$S/specs/cap/spec.md"; sync_main "$S"
+mkdir -p "$R/openspec/specs/cap"
+printf '## Requirements\n\n### Requirement: R1\nx SHALL y\n\n#### Scenario: s1\n- **WHEN** a\n- **THEN** b\n\n#### Scenario: sX\n- **WHEN** a\n- **THEN** b\n' > "$R/openspec/specs/cap/spec.md"
+out="$(opsx scenario-check dropped 2>&1)"
+printf '%s' "$out" | grep -qF '"R1" 少了 scenario "sX"' || fail "fixture：預設模式要印少了 sX: $out"
+out="$(chk dropped)"
+! printf '%s' "$out" | grep -qF '少了 scenario' || fail "opsx check 不該印少了 scenario: $out"
+rm -rf "$R/openspec/specs"
+# 子殼 spec 讀不了：印一行比對沒跑成
+S="$(mk_main unreadable)"; printf '\377\n' > "$S/specs/cap/spec.md"
+out="$(chk unreadable)" && fail "子殼 spec 讀不了要非零: $out"
+assert_eq "$(printf '%s\n' "$out" | grep -c 'subs/a/specs/cap/spec.md 讀不了')" 1 "讀不了印一行: $out"
+# 找不到 python：有 subs/ 的卡印一行沒比，不無聲跳過（design D6）；沒有 subs/ 的不印
+mk_main nopy > /dev/null
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "沒比漏抄：找不到 python" "沒有 python 印一行"
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/plain" 2>&1)" "" "沒有 subs/ 不印"
+# 同一份清單答了刻意不收：opsx check 不再印（design D4、D8）；別的答案照印；清單換了照印
+mk_main waived > /dev/null; rm -rf "$R/openspec/changes/waived/specs"
+WLIST="$(printf 'subs/a/specs/cap: "R1" 沒抄進主殼 specs/cap\nsubs/a/specs/cap: "R2" 沒抄進主殼 specs/cap')"
+WID="scenario-subs-$(printf '%s' "$WLIST" | shasum -a 1 | cut -c1-8)"
+printf '## %s\ntype: decision\nstatus: answered\nanswer: 已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對\n' "$WID" > "$R/openspec/changes/waived/gates.md"
+out="$(chk waived)" && fail "答了抄齊、其實沒抄要照印: $out"
+printf '%s' "$out" | grep -qF '"R1" 沒抄進主殼' || fail "答了抄齊要照印 R1: $out"
+printf '\n## %s-r2\ntype: decision\nstatus: answered\nanswer: 刻意不收進主規格：照樣歸檔\n' "$WID" >> "$R/openspec/changes/waived/gates.md"
+out="$(chk waived)" || fail "第 2 輪答了刻意不收要回 0: $out"
+! printf '%s' "$out" | grep -qF '沒抄進主殼' || fail "答了刻意不收不該再印: $out"
+printf '\n### Requirement: R3\nz\n\n#### Scenario: s3\n- **WHEN** a\n- **THEN** b\n' >> "$R/openspec/changes/waived/subs/a/specs/cap/spec.md"
+out="$(chk waived)" && fail "清單換了要照印: $out"
+printf '%s' "$out" | grep -qF '"R3" 沒抄進主殼' || fail "清單換了要印 R3: $out"
 
 # --- Scenario：缺 specs ---
 S="$(mk_main nospec)"; rm -r "$S/specs"
@@ -61,10 +103,10 @@ printf '%s' "$out" | grep 'subs/a/specs/cap/spec.md: ' | grep -q 'Lonely' || fai
 ! printf '%s' "$out" | grep -q 'R1' || fail "R1 有 Scenario 不該報: $out"
 
 # --- Scenario：子殼 REMOVED 與 RENAMED 段的 Requirement 不要 Scenario（Scenario Outline，正例）兩列 ---
-S="$(mk_main removed)"; printf '## REMOVED Requirements\n\n### Requirement: Old\n**Reason**: x\n**Migration**: y\n' > "$S/specs/cap/spec.md"
+S="$(mk_main removed)"; printf '## REMOVED Requirements\n\n### Requirement: Old\n**Reason**: x\n**Migration**: y\n' > "$S/specs/cap/spec.md"; sync_main "$S"
 out="$(chk removed)" || fail "子殼 spec 只有 REMOVED 段要回 0: $out"
 ! printf '%s' "$out" | grep -qF '沒有 #### Scenario:' || fail "REMOVED 段不該報缺 Scenario: $out"
-S="$(mk_main renamed)"; printf '## RENAMED Requirements\n\n### Requirement: Old\n- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n' > "$S/specs/cap/spec.md"
+S="$(mk_main renamed)"; printf '## RENAMED Requirements\n\n### Requirement: Old\n- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n' > "$S/specs/cap/spec.md"; sync_main "$S"
 out="$(chk renamed)" || fail "子殼 spec 只有 RENAMED 段要回 0: $out"
 ! printf '%s' "$out" | grep -qF '沒有 #### Scenario:' || fail "RENAMED 段不該報缺 Scenario: $out"
 
@@ -82,7 +124,7 @@ printf '%s' "$out" | grep -qF 'Requirement「After」沒有 #### Scenario:' || f
 S="$(mk_main unclosedfence)"; printf '## ADDED Requirements\n\n### Requirement: Fine\nz SHALL w\n\n#### Scenario: ok\n- **WHEN** a\n- **THEN** b\n\n```\n### Requirement: Swallowed\nz SHALL w\n' > "$S/specs/cap/spec.md"
 out="$(chk unclosedfence)" && fail "子殼 spec 的程式碼區塊沒收尾要非零"
 printf '%s' "$out" | grep -qF 'subs/a/specs/cap/spec.md: 第 10 行的 ``` 沒有收尾，之後整段沒檢查' || fail "要報沒收尾的程式碼區塊與行號: $out"
-S="$(mk_main closedfence)"; printf '## ADDED Requirements\n\n### Requirement: Fine\nz SHALL w\n\n#### Scenario: ok\n- **WHEN** a\n- **THEN** b\n\n```\nexample\n```\n' > "$S/specs/cap/spec.md"
+S="$(mk_main closedfence)"; printf '## ADDED Requirements\n\n### Requirement: Fine\nz SHALL w\n\n#### Scenario: ok\n- **WHEN** a\n- **THEN** b\n\n```\nexample\n```\n' > "$S/specs/cap/spec.md"; sync_main "$S"
 out="$(chk closedfence)" || fail "收尾完整的程式碼區塊不該報: $out"
 ! printf '%s' "$out" | grep -qF '沒有收尾' || fail "收尾完整的程式碼區塊不該報沒收尾: $out"
 
@@ -107,6 +149,21 @@ printf '%s' "$out" | jq -r '.reason' | grep -q 'subs/a/tasks.md' || fail "stop: 
 mk_main stopper >/dev/null   # 補齊後回到原本的判斷（tasks 沒勾）
 out="$(printf '{"cwd":"%s","stop_hook_active":false}' "$R" | bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
 printf '%s' "$out" | jq -r '.reason' | grep -q 'task 沒勾' || fail "stop: 子殼齊了就照舊擋未勾: $out"
+# 主殼沒抄：Stop hook 擋子殼不齊
+rm -rf "$R/openspec/changes/stopper/specs"
+out="$(printf '{"cwd":"%s","stop_hook_active":false}' "$R" | bash "$H/openspec-stop-gate.sh" 2>/dev/null)"
+printf '%s' "$out" | jq -r '.reason' | grep -q '子殼不齊' || fail "stop: 主殼沒抄要擋子殼不齊: $out"
+mk_main stopper >/dev/null
+# Stop hook 呼叫 check_subs 帶 --hook：讀不到 python 時不印那行，不拿 agent 補不了的事擋停（design D10）；其餘缺項照印
+grep -qF 'check_subs "$d" --hook' "$H/openspec-stop-gate.sh" || fail "Stop hook 要帶 --hook 呼叫 check_subs"
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "" "--hook 讀不到 python 不印"
+rm "$R/openspec/changes/nopy/subs/a/proposal.md"
+assert_eq "$(bash -c 'source "$1/bin/lib/stage.sh"; OPSX_PY=""; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/nopy" 2>&1)" "subs/a/proposal.md: 缺檔" "--hook 其餘缺項照印"
+# 比對沒跑成（子殼 spec 讀不了）：--hook 不印、不擋停，opsx check 照印（design D16）
+out="$(bash -c 'source "$1/bin/lib/stage.sh"; opsx_python_load || exit 9; check_subs "$2" --hook' _ "$OPSX_ROOT" "$R/openspec/changes/unreadable" 2>&1)"
+! printf '%s' "$out" | grep -qF '子殼 spec 沒比對主殼' || fail "--hook 比對沒跑成不該印: $out"
+out="$(bash -c 'source "$1/bin/lib/stage.sh"; opsx_python_load || exit 9; check_subs "$2"' _ "$OPSX_ROOT" "$R/openspec/changes/unreadable" 2>&1)"
+printf '%s' "$out" | grep -qF '子殼 spec 沒比對主殼' || fail "不帶 --hook 比對沒跑成要印: $out"
 
 # --- explore.md 步驟紀錄（驗收：openspec/changes/node-steps-wired/specs/node-step-wiring/spec.md） ---
 STEP_NAMES=("讀卡" "how" "影響範圍" "why" "prototype" "查資料" "對照 code" "待決" "unslop")
@@ -471,6 +528,7 @@ printf 'spec_format: when-then \n' >> "$G/openspec/changes/g-old/.openspec.yaml"
 out="$(gchk g-old)" || fail "標了 spec_format: when-then 要跳過: $out"
 mkdir -p "$G/openspec/changes/g-old/subs/a"; cp -R "$GS/." "$G/openspec/changes/g-old/subs/a/"
 printf 'schema: opsx\nkind: dev\nparent: g-old\n' > "$G/openspec/changes/g-old/subs/a/.openspec.yaml"
+printf '\n### Requirement: S1\nx SHALL y\n\n#### Scenario: a（正例）\n- **WHEN** a\n- **THEN** b\n' >> "$G/openspec/changes/g-old/specs/cap/spec.md"   # 主殼 specs/ 是子殼的合集
 out="$(gchk g-old)" || fail "子殼跟主殼的豁免: $out"
 
 # Requirement：repo schema 是舊版時提示 init

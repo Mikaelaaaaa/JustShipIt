@@ -2,7 +2,7 @@
 vitest 的完整輸出另存在 <state>-protected/mechrun/<名>.out，帶 --cmd、--output-file、--run-dir 交給 answer 寫每檔測試紀錄。
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
-profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。不跑 ring3（D11）。
+profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。ring3 不走這裡，走 ring3.py（db-tests-auto-run）。
 全機器一個代跑槽（SLOT）：coordinate 拿到槽才起子程序，把鎖的 fd 交給子程序帶著跑；子程序死了 kernel 放掉鎖，下一輪 gate 還 open 就重跑。
 每支代跑都要排同一把 vitest 鎖，同時起多支也只是在鎖上排隊，所以一次只跑一題；同一輪的題全交給這支子程序，
 一題跑完接著跑下一題，不等下一輪 coordinate（oneshot-load-limits D2）。
@@ -134,16 +134,8 @@ def profile_text(worktree, state, home, tmpdir):
 
 
 def gate_name(label, gate):
-    """這個 gate 在 <state>/mechrun/ 底下的檔名（不含副檔名）：鎖、profile 與輸出檔共用。"""
+    """這個 gate 在 <state>-protected/mechrun/ 底下的輸出檔名（不含副檔名）。"""
     return hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-
-
-def write_profile(state, label, gate, worktree):
-    """寫這個 gate 的 profile 到 <state>/mechrun/<名>.sb，回路徑。"""
-    path = os.path.join(state, LOCK_DIR, gate_name(label, gate) + ".sb")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    safefile.write_atomic(path, profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir()))
-    return path
 
 
 failed_mark = mechshape.failed_mark
@@ -203,14 +195,15 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
     if sbx is None:
         log(state, "?? %s gate %s 找不到 sandbox-exec，不代跑：%s" % (label, gate, cmd))
         return 1
-    profile = write_profile(state, label, gate, worktree)
+    # profile 用 -p 直接帶，不寫檔：agent pane 寫得進 state 目錄，寫成檔的話排隊等 vitest 鎖的期間可能被換掉
+    profile = profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir())
     # 沙盒套不上、opsx 起不來是環境錯誤：照測試結果作答的話，agent 會去修一個不存在的紅燈
     try:
-        rc, out, err = run_bounded([sbx, "-f", profile, "/usr/bin/true"], 30, cwd=worktree)
+        rc, out, err = run_bounded([sbx, "-p", profile, "/usr/bin/true"], 30, cwd=worktree)
         if rc != 0:
             why = " ".join((err or out).split())[:200] or ("exit %s" % rc)
             return give_up(state, label, gate, cmd, "代跑起不來", "沙盒套不上：%s" % why, "沙盒套不上：%s" % why)
-        boxed = "%s -f %s %s" % (shlex.quote(sbx), shlex.quote(profile), cmd)
+        boxed = "%s -p %s %s" % (shlex.quote(sbx), shlex.quote(profile), cmd)
         # 拿到鎖才開始計時：排隊不是測試慢（D31）
         lock = vitestqueue.acquire(os.path.join(state, "vitest.lock"), label)
         try:
@@ -219,16 +212,21 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
             os.close(lock)
     except OSError as e:
         return give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
+    return answer(state, top, slug, sub, gate, label, cmd, rc, summary(cmd, rc, out), out=out, worktree=worktree)
+
+
+def answer(state, top, slug, sub, gate, label, cmd, rc, text, out=None, worktree=None):
+    """gate 還 open 就照實 opsx answer；跑的期間被別人答掉就不覆寫。
+    帶 out（完整輸出）與 worktree 時，vitest 的輸出另存一份交給 answer 寫每檔紀錄；ring3 不帶，照舊只作答。"""
     status = gate_status(top, slug, sub, gate)
     if status != "open":
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
-    text = summary(cmd, rc, out)
     # 一行答案裝不下每檔行：vitest 的完整輸出另存一份交給 answer 寫紀錄；型別檢查不是測試，不寫。
     # 存在受保護目錄：state 是 agent pane 寫得進的地方，放那裡 agent 能在 answer 讀之前換掉輸出
     record = []
     argv = mechshape.command(cmd) or []
-    if any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
+    if out is not None and any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
         protected = authz.protected_dir(state)
         path = os.path.join(protected, LOCK_DIR, gate_name(label, gate) + ".out")
         try:
@@ -252,7 +250,7 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         arc, why = None, str(e)
     if arc != 0:
         return give_up(state, label, gate, cmd, "代跑完答不進去", "%s；%s" % (text[:200], why), "rc %s，%s" % (arc, why))
-    log(state, "ok   %s gate %s 代跑完作答：%s" % (label, gate, text[:200]))
+    log(state, "ok   %s gate %s 代跑完作答：%s" % (label, gate, text.split("\n", 1)[0][:200]))
     return 0
 
 
