@@ -551,7 +551,7 @@ scn_fx() {
   { printf '## MODIFIED Requirements\n\n### Requirement: R\n'; local s; for s in $1; do printf '\n#### Scenario: %s\n- **WHEN** x\n' "$s"; done; } > "$R/openspec/changes/g/specs/cap/spec.md"
 }
 GATES_G="$R/openspec/changes/g/gates.md"
-scn_clean() { rm -rf "$R/openspec/specs/cap" "$R/openspec/changes/g/specs"; rm -f "$GATES_G" "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; }
+scn_clean() { rm -rf "$R/openspec/specs/cap" "$R/openspec/changes/g/specs" "$R/openspec/changes/g/subs"; rm -f "$GATES_G" "$MEMO"; cp "$WP0" "$R/openspec/workplan.yaml"; }
 # 少 scenario 時不歸檔並開 gate（正例）
 scn_clean; scn_fx A; cards "[$G]"
 round || fail "rc: $(cat "$FX/out")"
@@ -570,7 +570,8 @@ assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "gate 開著不再開�
 assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
 assert_eq "$(count '^notification show \[demo/g\] ')" 0 "第二輪不重送"
 # 答「刻意拿掉」：照樣歸檔；答別的（說補回了但 delta 還是少）：不歸檔
-sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta\n' >> "$GATES_G"
+# 驗收：specs/archive-scenario-drop-check/spec.md「答別的而 delta 仍少時不歸檔（反例）」「答刻意拿掉時照樣歸檔（正例）」
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把少的 scenario 補回 delta，照常歸檔\n' >> "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^openspec archive')" 0 "答了補回但還少，不歸檔：$(cat "$OPSX_FAKE_LOG")"
 grep '??' "$LOG" | grep -q 'scenario' || fail "答了補回但還少要記 ??：$(cat "$LOG")"
@@ -583,6 +584,7 @@ assert_eq "$(count '^notification show \[demo/g\] ')" 0 "-r2 開著不再通知"
 sed -i '' '1,/^answer: /s/^answer: .*/answer: 刻意拿掉：照樣歸檔/' "$GATES_G"
 round || fail "rc: $(cat "$FX/out")"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_eq "$(grep -cE '^## scenario-drop-' "$GATES_G")" 2 "答刻意拿掉：照樣歸檔，不開下一輪：$(cat "$GATES_G")"
 # 沒少就照常歸檔（反例）
 scn_clean; scn_fx "A B"; cards "[$G]"
 round || fail "rc: $(cat "$FX/out")"
@@ -638,6 +640,49 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(grep -c '^## scenario-drop-' "$GATES_G")" 1 "少情境照開一題：$(cat "$GATES_G")"
 assert_eq "$(grep -c '^## scenario-name-' "$GATES_G")" 1 "名稱對不上另開一題：$(cat "$GATES_G")"
 assert_eq "$(grep -A3 '^## scenario-drop-' "$GATES_G" | grep -c '"Q"')" 0 "少情境那題不提 Q：$(cat "$GATES_G")"
+# 子殼需求沒抄進主殼 specs/（specs/archive-scenario-drop-check「協調者代收尾前確認子殼都抄進主殼」）：scn_sub 給卡 g 一個子殼 s，ADDED "S"
+scn_sub() { mkdir -p "$R/openspec/changes/g/subs/s/specs/cap"; printf '## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: X\n- **WHEN** x\n' > "$R/openspec/changes/g/subs/s/specs/cap/spec.md"; }
+# 沒抄齊時不歸檔並開 gate（正例）
+scn_clean; scn_fx "A B"; scn_sub; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive)' "$OPSX_FAKE_LOG")" 0 "子殼沒抄齊不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "開一題 scenario-subs：$(cat "$GATES_G")"
+assert_grep '^type: decision$' "$GATES_G"
+assert_grep 'subs/s/specs/cap: "S" 沒抄進主殼 specs/cap' "$GATES_G"
+assert_grep '刻意不收進主規格：照樣歸檔' "$GATES_G"
+# 「還留著」行要從主殼刪掉，選項說補齊或刪掉（design D11）
+assert_grep '已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對' "$GATES_G"
+# 漏抄題用自己的風險說法，不寫少情境題的（design D7）
+assert_grep '^風險: 沒抄齊就歸檔，子 change 的需求與 scenario 進不了主規格$' "$GATES_G"
+assert_not_grep '主規格會少掉 delta 沒寫的 scenario' "$GATES_G"
+# 清單變了：舊題用漏抄的說法被取代，只剩新題開著（design D7）
+cp "$GATES_G" "$FX/gates-subs.bak"
+printf '\n### Requirement: T\n\n#### Scenario: Y\n- **WHEN** y\n' >> "$R/openspec/changes/g/subs/s/specs/cap/spec.md"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 2 "清單變了開新題：$(cat "$GATES_G")"
+assert_eq "$(grep -c '^status: open$' "$GATES_G")" 1 "只剩新題開著：$(cat "$GATES_G")"
+assert_grep '^answer: 被取代：沒抄進主殼的清單變了，改看 scenario-subs-' "$GATES_G"
+cp "$FX/gates-subs.bak" "$GATES_G"; scn_sub
+# gate 開著、清單沒變時不重開（反例）
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## scenario-subs-' "$GATES_G")" 1 "gate 開著不再開：$(cat "$GATES_G")"
+assert_eq "$(count '^openspec archive')" 0 "gate 開著不歸檔"
+# 答「補齊或刪掉」、其實還沒抄：不歸檔，開 -r2（反例）
+cp "$GATES_G" "$FX/gates-subs.bak"
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 已把主殼 specs/ 補齊或刪掉，協調者下一輪重新比對\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^openspec archive')" 0 "答補齊但沒抄不歸檔：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep -cE '^## scenario-subs-[0-9a-f]+-r2$' "$GATES_G")" 1 "答補齊但沒抄要開 -r2：$(cat "$GATES_G")"
+cp "$FX/gates-subs.bak" "$GATES_G"
+# 答刻意不收後照常歸檔（正例）
+sed -i '' 's/^status: open$/status: answered/' "$GATES_G"; printf 'answer: 刻意不收進主規格：照樣歸檔\n' >> "$GATES_G"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+# 都抄齊就照常歸檔（反例）
+scn_clean; scn_fx "A B"; scn_sub; printf '\n## ADDED Requirements\n\n### Requirement: S\n\n#### Scenario: X\n- **WHEN** x\n' >> "$R/openspec/changes/g/specs/cap/spec.md"; cards "[$G]"
+round || fail "rc: $(cat "$FX/out")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
+assert_no_file "$GATES_G"
 # --dry：照樣不歸檔，不寫 gates.md
 scn_clean; scn_fx A; cards "[$G]"
 round --dry || fail "rc: $(cat "$FX/out")"
@@ -1407,7 +1452,10 @@ rm -f "$MEMO" "$DISP"
 
 # --- drive pid 被別的程序用了：命令列不是這張卡的 drive 就重派 ---
 use_fakes ps
-sleep 30 & live=$!
+sleep 3600 >/dev/null 2>&1 & live=$!
+prev_exit_trap="$(trap -p EXIT)"
+trap 'kill "$live" 2>/dev/null; rm -rf "$FX"' EXIT
+assert_eq "$(trap -p EXIT)" "trap -- 'kill \"\$live\" 2>/dev/null; rm -rf \"\$FX\"' EXIT" "起假 drive pid 後 EXIT trap 要也收掉它"
 reused() { # <命令列> <重派：0 或 1> <原因片段，空字串是不檢查>
   export OPSX_TEST_PS_CMD="$1"
   cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"idle"}]'
@@ -1482,6 +1530,7 @@ round || fail "rc: $(cat "$FX/out")"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive') $(count '補的 drive 沒起來')" "0 0" "通知過 drive 沒起來就不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
 # drive_pid 出現一輪後又消失：重新算，照常補
+kill -0 "$live" 2>/dev/null || fail "假 drive pid 在最後一次當活的 drive 用之前就結束了"
 cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
 export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
 round || fail "rc: $(cat "$FX/out")"
@@ -1533,6 +1582,8 @@ mv "$FX/u-tasks.md" "$R/openspec/changes/u/tasks.md"
 assert_eq "$(count '^opsx (drive|dispatch|stop)')" 0 "討論卡等協調者不重開：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$DISP" "$MEMO"
 kill "$live"
+eval "$prev_exit_trap"
+assert_eq "$(trap -p EXIT)" "$prev_exit_trap" "收掉假 drive pid 後 EXIT trap 要換回原本的"
 
 # --- 派工照等級（priority-dispatch）---
 # incident <slug> <impact> <evidence>：收件卡的事實；evidence 給空字串就是沒證據
@@ -1965,6 +2016,107 @@ assert_eq "$(count '^opsx dispatch --feature')" 2 "第一個 session 開失敗�
 auto_wp merged
 rm -rf "$R/openspec/changes/n1" "$R/openspec/changes/n2" "$R/openspec/changes/n3" "$R/openspec/changes/n4" "$R/openspec/changes/n5" "$R/openspec/changes/n6" "$R/openspec/changes/m6"
 rm -f "$MEMO"; printf '{}' > "$DISP"
+
+# session-dispatch「session 不接的卡照單卡派」：g 代管，但 session 只接有 tasks.md、change 沒做完、依賴滿足的主 change；
+# 不接的卡不能記「由那個 session 做」然後永遠不派
+m4_wp() { # <t4 的 status> <m4 的 depends-on>
+  auto_wp merged
+  cat >> "$R/openspec/workplan.yaml" <<EOF
+      - name: m4
+        branch: feat/m4/u
+        status: pending
+        depends-on: [$2]
+        changes:
+          - name: t4
+            status: $1
+  - name: h
+    depends-on: []
+    prs:
+      - name: m5
+        branch: feat/m5/u
+        status: pending
+        depends-on: []
+        changes:
+          - name: t5
+            status: pending
+EOF
+}
+CSTOP='{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p4","drive_pid":null}'
+LIVE3='"demo/m3":{"mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u"}'
+STOP_NOTE="$(cat "$OPSX_ROOT/bin/lib/propose-stop-note.txt")"
+solo() { # <期望 opsx dispatch m4 張數> <說明>
+  round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch m4 ')" "$1" "$2：$(cat "$OPSX_FAKE_LOG")"
+  assert_not_grep "demo/m4 屬於 feature g" "$LOG"
+  rm -f "$MEMO"
+}
+mkdir -p "$R/openspec/changes/m4"
+m4_wp pending ""
+# 協調者停下等重派、還沒有 tasks.md（停在 explore）
+printf '{"demo/m4":%s}' "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"explore"}]'
+solo 1 "協調者停下、沒有 tasks.md 的 m4 照單卡派"
+# 討論卡、還沒有 tasks.md
+printf '{}' > "$DISP"
+cards '[{"slug":"m4","stage":"explore","section":"收件匣","notes":[{"text":"'"$STOP_NOTE"'"}]}]'
+solo 1 "沒有 tasks.md 的討論卡 m4 照單卡派"
+# 邊界：session 活著也只接有 tasks.md 的卡
+printf '{"demo/@g":{%s,"mode":"autopilot"},"demo/m4":%s}' "$AUTO_G" "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"explore"}]'
+solo 1 "session 活著、沒有 tasks.md 的 m4 照單卡派"
+# 邊界：有 tasks.md、change 都做完
+mkcard m4
+m4_wp done ""
+printf '{"demo/m4":%s}' "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"review"}]'
+solo 1 "change 都做完的 m4 照單卡派"
+# feature 被活著的單卡 m3 擋住：m4 有 tasks.md、能開工，也照單卡派
+m4_wp pending ""
+printf '{%s}' "$LIVE3" > "$DISP"
+cards '[{"slug":"m4"}]'
+solo 1 "g 被單卡 m3 擋住，m4 照單卡派"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+# 反例：依賴 m5 沒合，記等 m5，不記由 session 做
+m4_wp pending m5
+printf '{}' > "$DISP"
+solo 0 "依賴 m5 沒合的 m4 不派"
+grep '⏳' "$LOG" | grep 'demo/m4' | grep -q 'm5' || fail "m4 要記等 m5 merged：$(cat "$LOG")"
+# 反例：session 會接的卡不單卡派
+m4_wp pending ""
+printf '{"demo/@g":{%s,"mode":"autopilot"}}' "$AUTO_G" > "$DISP"
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m4" "$OPSX_FAKE_LOG"
+grep -q 'demo/m4 屬於 feature g，由那個 session 做' "$LOG" || fail "session 會接的 m4 要記由 session 做：$(cat "$LOG")"
+rm -f "$MEMO"
+# 反例：PR m4 底下第二張卡 w4 跟 m4 同一條分支，session 接 m4 就會做到 w4，不單卡派
+auto_wp merged
+cat >> "$R/openspec/workplan.yaml" <<'EOF'
+      - name: m4
+        branch: feat/m4/u
+        status: pending
+        depends-on: []
+        changes:
+          - name: m4
+            status: pending
+          - name: w4
+            status: pending
+EOF
+mkcard w4
+cards '[{"slug":"m4"},{"slug":"w4"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch w4" "$OPSX_FAKE_LOG"
+grep -q 'demo/w4 屬於 feature g，由那個 session 做' "$LOG" || fail "同 PR 的 w4 要記由 session 做：$(cat "$LOG")"
+rm -rf "$R/openspec/changes/w4"; rm -f "$MEMO"
+m4_wp pending ""
+# 反例：人停的 session 底下，沒有 tasks.md 的卡照舊等
+rm "$R/openspec/changes/m4/tasks.md"
+printf '{"demo/@g":{%s,"mode":"stopped","stopped_by":"human","stopped_at":"2026-11-07T11:00:00+08:00"},"demo/m4":%s}' "$AUTO_G" "$CSTOP" > "$DISP"
+cards '[{"slug":"m4","stage":"explore"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep "^opsx dispatch m4" "$OPSX_FAKE_LOG"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+auto_wp merged
+rm -rf "$R/openspec/changes/m4"; rm -f "$MEMO"; printf '{}' > "$DISP"; cards '[{"slug":"m3"}]'
 
 # 根 feature r（沒有 depends-on 欄位）有兩個 PR：由 session 代管，r1、r2 不單卡派
 root_wp() { # <r1 的 status>
@@ -3272,6 +3424,34 @@ fixw '"idle"' '{}' 0 1 "互動模式交不回：通知一次" '{"mode":"interact
 fixround '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
 assert_eq "$(cantfix)" 0 "同一個 head 交不回只通知一次：$(cat "$OPSX_FAKE_LOG")"
 fixw '"idle"' '{}' 0 1 "有 drive 交不回：通知一次" '{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":4242}'
+# 等 agent 修叫滿上限開 gate（logic-fix-hand-back Scenario Outline）
+fixg() { # <agent_status JSON> <叫過幾次> <幾分鐘前> <送 pr 次數> <gate 數> <說明>
+  rm -f "$MEMO" "$MG"; printf '{}' > "$ATT"
+  [ "$2" -eq 0 ] || hb '邏輯表要改' "$2" "$3" > "$ATT"   # 叫過 0 次就是沒有紀錄，不帶上次時間
+  fixround "$1" "$DN"
+  assert_eq "$(prd) $(stuck_gates)" "$4 $5" "$6：$(cat "$OPSX_FAKE_LOG")"
+}
+fixg '"idle"' 0 0 1 0 "等 agent 修、叫過 0 次：送 pr"
+fixg '"idle"' 1 11 1 0 "等 agent 修、叫過 1 次、11 分鐘前：送 pr"
+fixg '"idle"' 2 11 0 1 "等 agent 修、叫滿 2 次：開 gate"
+grep -q '^問題: .*邏輯表要改' "$MG" || fail "gate 要寫卡在邏輯表要改：$(cat "$MG")"
+fixg '"done"' 2 11 0 1 "等 agent 修、done 叫滿 2 次：開 gate"
+fixg '"idle"' 2 5 0 0 "等 agent 修、第 2 次之後 10 分鐘內：先等 agent"
+fixg '"working"' 2 11 0 0 "等 agent 修、agent 在做：不動"
+# gate 開著時不再送也不再開
+fixg '"idle"' 2 11 0 1 "叫滿開 gate"
+fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates) $(cantfix)" "0 1 0" "等 agent 修 gate 開著：不送、不開第二題、不通知交不回：$(cat "$OPSX_FAKE_LOG")"
+# 答我來處理就不再叫、答再試從 0 算
+printf 'status: answered\nanswer: 我來處理\n' >> "$MG"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "0 1" "等 agent 修答我來處理：不再送 pr：$(cat "$OPSX_FAKE_LOG")"
+perl -pi -e 's/^answer: .*/answer: 再試 2 次/' "$MG"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "1 1" "等 agent 修答再試：從 0 算，送 pr 一次：$(cat "$OPSX_FAKE_LOG")"
+# 從 0 算：舊的 2 次與 gate 都清掉，只剩這一輪的 1 次；沒清的話每輪都會照舊答案再送、永遠不再開 gate
+assert_eq "$(jq -r '."demo/m".reasons["邏輯表要改"] | "\(.n) \(.gate // "無")"' "$ATT")" "1 無" "答再試後次數從 0 算、不帶舊 gate：$(cat "$ATT")"
+# 重新叫滿：開第 2 題，不送
+hb '邏輯表要改' 2 11 > "$ATT"; fixround '"idle"' "$DN"
+assert_eq "$(prd) $(stuck_gates)" "0 2" "答再試後重新叫滿：開第 2 題 gate、不送 pr：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---

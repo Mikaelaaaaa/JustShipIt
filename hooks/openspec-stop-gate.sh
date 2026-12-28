@@ -18,8 +18,12 @@ source "$OPSX_ROOT/bin/lib/mr.sh"
 source "$OPSX_ROOT/bin/lib/check.sh"
 
 MAX_BLOCKS=3
-# 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）限 5 秒，逾時當查不到
-export OPSX_MR_TIMEOUT="${OPSX_MR_TIMEOUT:-5}"
+# 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）最多 5 秒，逾時當查不到。
+# 呼叫端設了 1 到 5 的整數就用它；沒設、0（mr_forge 的 alarm 0 等於不限時）、非數字或更大一律用 5，超過 10 秒 hook 會被殺掉
+MR_STOP_BUDGET=5
+case "${OPSX_MR_TIMEOUT:-}" in ''|*[!0-9]*) OPSX_MR_TIMEOUT=$MR_STOP_BUDGET ;; esac
+[ "$OPSX_MR_TIMEOUT" -ge 1 ] && [ "$OPSX_MR_TIMEOUT" -le "$MR_STOP_BUDGET" ] || OPSX_MR_TIMEOUT=$MR_STOP_BUDGET
+export OPSX_MR_TIMEOUT
 
 # report.md 的「確認: <sha>」涵蓋 HEAD：sha 就是 HEAD，或 HEAD 是 sha 的後代、第一父鏈上 sha 到 HEAD 之間沒有一般 commit
 # （第一父鏈只走這個 branch 自己的 commit；合併 base 分支帶進來的 commit 在第二父鏈上）
@@ -85,7 +89,7 @@ $missing
       fi
     fi
     if [ -d "$d/subs" ] && [ "$(st_open_gates "$d")" -eq 0 ]; then
-      missing="$(check_subs "$d")"
+      missing="$(check_subs "$d" --hook)"
       if [ -n "$missing" ]; then
         printf '%s' "apply|opsx：${slug} 的子殼不齊（opsx check ${slug}）：
 $missing
@@ -113,7 +117,7 @@ $missing
       return 0
     fi
     last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
-    report_ts="$(stat -f %m "$d/report.md" 2>/dev/null || stat -c %Y "$d/report.md" 2>/dev/null || echo 0)"
+    report_ts="$(file_mtime "$d/report.md" || echo 0)"
     confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
     head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
     # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
@@ -256,23 +260,26 @@ case "$stage" in
   *) exit 0 ;;
 esac
 
+# 子殼 <主>--<子> 跟主卡共用 pane，只有主卡有 dispatch.json 條目，查它用派工鍵。
+# 計數是這個分支各自的，用當前卡；停住紀錄是給看板和協調者看這個 pane 為什麼停，他們用主卡名讀，所以用派工鍵
+key="${slug%%--*}"
 state="$OPSX_STATE_DIR/stop-chain/$(repo_name)-$slug"
-said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$slug"
+said="$OPSX_STATE_DIR/stop-said/$(repo_name)-$key"
 
 # 討論卡 propose 完跑了 opsx release：這個 pane 等 reap 收，apply 由 coordinate 另開 pane 派，不逼它接站
-if [ -n "$(jq -r --arg k "$(repo_name)/$slug" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
+if [ -n "$(jq -r --arg k "$(repo_name)/$key" '.[$k].released_at // empty' "$OPSX_STATE_DIR/dispatch.json" 2>/dev/null)" ]; then
   rm -f "$state"; stop_record "propose 完放掉，等 reap 收 pane"; exit 0
 fi
-mode="$(card_mode "$(repo_name)" "$slug" 2>/dev/null || true)"
+mode="$(card_mode "$(repo_name)" "$key" 2>/dev/null || true)"
 # 人在看板按了停止：不再推它接站。opsx stop 關不掉 pane 時裡面的 claude 還活著，照擋會跟協調者答「卡在接」來回循環；重派時 dispatch 會清掉 stopped
 # 擋停次數一併清掉：重派的 agent 從 0 算
-if card_stopped "$(repo_name)" "$slug" "$(wt_name)"; then rm -f "$state"; stop_record "人按了停止"; exit 0; fi
+if card_stopped "$(repo_name)" "$key" "$(wt_name)"; then rm -f "$state"; stop_record "人按了停止"; exit 0; fi
 
 # 啟動參數丟了：這個 claude 寫不了檔，逼它接站只會空轉到開「卡在接」gate。只有判出遺失才放行，認不得照舊擋
-lost_rc=0; lost_why="$(args_lost_status "$(repo_name)" "$slug" "$mode")" || lost_rc=$?
+lost_rc=0; lost_why="$(args_lost_status "$(repo_name)" "$key" "$mode")" || lost_rc=$?
 # 「無法判斷啟動參數」跟放行與擋停無關，去重另記一個檔，判得出來才清，一直判不了只送一次
 case "$lost_rc" in
-  1) rm -f "$state" "$said.args"; stop_record "參數遺失，跑 opsx relaunch $slug"; say_once "[$slug] 停住：參數遺失，跑 opsx relaunch $slug"; exit 0 ;;
+  1) rm -f "$state" "$said.args"; stop_record "參數遺失，跑 opsx relaunch $key"; say_once "[$slug] 停住：參數遺失，跑 opsx relaunch $key"; exit 0 ;;
   2) say_once "[$slug] 無法判斷啟動參數：$lost_why" "$said.args" ;;
   *) rm -f "$said.args" ;;
 esac
