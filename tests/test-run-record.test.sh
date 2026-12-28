@@ -14,6 +14,44 @@ mkdir -p "$R/src" "$R/tests/slow" "$R/$V"
 printf 'echo a\n' > "$R/src/a.sh"
 printf 'def test_a():\n    pass\n' > "$R/tests/test_a.py"
 printf 'def test_b():\n    pass\n' > "$R/tests/test_b.py"
+# 整檔在載入時被跳過的檔與同一次會過的檔
+printf 'def test_ok():\n    pass\n' > "$R/tests/test_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/tests/test_skipmod.py"
+printf 'import pytest\npytest.importorskip("nonexistent_mod_xyz")\n' > "$R/tests/test_importskip.py"
+# skip 由 helper 模組觸發時，pytest 的 SKIPPED 行印 helper 的路徑；src/ 的 helper 在 pytest tests 的範圍外
+printf 'from tests.helpers import need\n\n\ndef test_y():\n    need()\n' > "$R/tests/test_viahelper.py"
+printf 'import pytest\n\n\ndef need():\n    pytest.skip("no db")\n' > "$R/tests/helpers.py"
+printf 'import pytest\n\n\ndef need():\n    return pytest.importorskip("nonexistent_mod_xyz")\n' > "$R/src/helpers.py"
+# 取名 test_*.py 卻沒有測試的 helper 在函式裡 skip（第 5 行）；模組層 if 裡的整檔跳過（第 3 行）
+printf 'import pytest\n\n\ndef need_db():\n    pytest.skip("no db")\n' > "$R/tests/test_support.py"
+printf 'from tests.test_support import need_db\n\n\ndef test_u():\n    need_db()\n\n\ndef test_v():\n    pass\n' > "$R/tests/test_usesupport.py"
+printf 'import pytest\nif True:\n    pytest.skip("not on this platform", allow_module_level=True)\n' > "$R/tests/test_condskip.py"
+# 範圍外、檔名像測試檔的 helper 在模組層 importorskip（pytest -rs tests/unit）
+mkdir -p "$R/tests/unit" "$R/tests/other"
+printf 'def test_ok():\n    pass\n' > "$R/tests/unit/test_ok.py"
+printf 'from tests.other.test_fixtures import db\n\n\ndef test_x():\n    assert db\n' > "$R/tests/unit/test_x.py"
+printf 'import pytest\ndb = pytest.importorskip("nonexistent_mod_xyz")\n' > "$R/tests/other/test_fixtures.py"
+# 專案自訂 python_files = check_*.py：pytest.ini 與 pyproject.toml 各一個
+mkdir -p "$R/cfgini/tests" "$R/cfgtoml/tests"
+printf '[pytest]\npython_files = check_*.py\n' > "$R/cfgini/pytest.ini"
+printf '[tool.pytest.ini_options]\npython_files = ["check_*.py"]\n' > "$R/cfgtoml/pyproject.toml"
+printf 'def test_ok():\n    pass\n' > "$R/cfgini/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgini/tests/check_skipmod.py"
+printf 'def test_ok():\n    pass\n' > "$R/cfgtoml/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgtoml/tests/check_skipmod.py"
+# 指令用 -c 指定的設定（cfgc/ci/pytest.ini，往上只找得到沒設 python_files 的根 pyproject.toml），與 -o 蓋過目錄裡的設定（cfgo）
+mkdir -p "$R/cfgc/ci" "$R/cfgc/tests" "$R/cfgo/tests"
+printf '[pytest]\npython_files = check_*.py\n' > "$R/cfgc/ci/pytest.ini"
+printf '[pytest]\npython_files = test_*.py\n' > "$R/cfgo/pytest.ini"
+printf 'def test_ok():\n    pass\n' > "$R/cfgc/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgc/tests/check_skipmod.py"
+printf 'def test_ok():\n    pass\n' > "$R/cfgo/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgo/tests/check_skipmod.py"
+# 樣式帶資料夾（tests/check_*.py）：pytest 在前面補 */，子資料夾 pkg/tests 裡的檔也算
+mkdir -p "$R/cfgsub/pkg/tests"
+printf '[pytest]\npython_files = tests/check_*.py\n' > "$R/cfgsub/pytest.ini"
+printf 'def test_ok():\n    pass\n' > "$R/cfgsub/pkg/tests/check_ok.py"
+printf 'import pytest\npytest.skip("no dep", allow_module_level=True)\n' > "$R/cfgsub/pkg/tests/check_skipmod.py"
 # 選項的值是存在的資料夾，才看得出它不會把範圍縮成那個資料夾
 printf 'def test_s():\n    pass\n' > "$R/tests/slow/test_s.py"
 printf 'exit 0\n' > "$R/tests/hooks.test.sh"
@@ -35,7 +73,7 @@ printf 'export default {}\n' > "$R/vitest.config.ts"
 printf 'def test_sub(subtests):\n    pass\n' > "$R/test_sub.py"
 printf 'def test_subok(subtests):\n    pass\n' > "$R/test_subok.py"
 printf 'test("t", () => {})\n' > "$R/a.test-d.ts"
-git -C "$R" add src tests packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
+git -C "$R" add src tests cfgini cfgtoml cfgc cfgo cfgsub packages apps a.test.ts b.test.ts pyproject.toml vitest.config.ts test_sub.py test_subok.py a.test-d.ts
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
 printf '## 1. x\n\n- [ ] 1.1 x\n' > "$R/openspec/changes/demo-card/tasks.md"
@@ -98,7 +136,6 @@ opsx vitest-queue 'pnpm vitest run a.test.ts'|vitest-pass.txt|PostToolUse|3 0 0|
 pnpm vitest run a.test.ts|vitest-fail.txt|PostToolUseFailure|2 0 1|a.test.ts|2 0 1
 bash tests/run.sh nomatch|runsh-none.txt|PostToolUse|0 0 0|-|-
 pytest tests/test_a.py tests/test_b.py|pytest-wrapped.txt|PostToolUse|12 0 0|tests/test_a.py|10 0 0
-pytest tests|pytest-modskip.txt|PostToolUse|3 1 0|tests/test_a.py|3 0 0
 pytest tests|pytest-rerun.txt|PostToolUse|3 0 0|tests/test_b.py|1 0 0
 pytest tests|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 pytest|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
@@ -333,6 +370,156 @@ bash tests/run.sh nomatch|$F/runsh-none.txt
 EOF
 out="$(hook "$R" PostToolUse 'pytest tests/test_a.py' "$FX/one-file.txt")" || fail "hook 報錯：有每檔結果"
 assert_eq "$out" "" "有每檔結果的紀錄不提醒"
+
+# ---------- pytest 整檔在載入時被跳過的檔：-rs 的 SKIPPED 行記成 skipped，沒加 -rs 時提醒（module-skip D1、D4）----------
+# 邊界列排第一：tests/test_ok.py 這時還沒有任何紀錄，才看得出它是 missing
+while IFS='|' read -r cmd fx skipped other owant; do
+  n="$(lines "$J")"
+  out="$(hook "$R" PostToolUse "$cmd" "$F/$fx")" || fail "hook 報錯：$cmd"
+  assert_eq "$(lines "$J")" "$((n + 1))" "整檔跳過的輸出要寫紀錄：$cmd"
+  assert_eq "$(verdict demo-card --repo "$R" "$skipped" | cut -f2-)" "red	skipped 1" "整檔跳過的檔判 red skipped 1：$cmd $skipped"
+  assert_eq "$(verdict demo-card --repo "$R" "$other" | cut -f2-)" "$owant" "其他檔的判定：$cmd $other"
+  assert_eq "$out" "" "SKIPPED 行認全了就不提醒：$cmd"
+done <<'EOF'
+pytest -rs -k "not test_ok" tests|pytest-modskip-desel.txt|tests/test_skipmod.py|tests/test_ok.py|missing	沒有跑在目前內容上的紀錄
+pytest -rs tests|pytest-modskip-rs.txt|tests/test_skipmod.py|tests/test_ok.py|green	passed 1
+pytest -ra tests|pytest-modskip-rs.txt|tests/test_importskip.py|tests/test_ok.py|green	passed 1
+EOF
+# 沒加 -rs：看不出是哪個檔，照寫、退出 0，agent 收到要加 -rs 重跑
+while IFS='|' read -r fx file want; do
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests' < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 0 "沒加 -rs 照寫、退出 0：$fx"
+  assert_grep '整檔跳過' "$FX/err"
+  assert_grep '-rs' "$FX/err"
+  out="$(hook "$R" PostToolUse 'pytest tests' "$F/$fx")" || fail "hook 報錯：$fx"
+  assert_eq "$(lines "$J")" "$((n + 2))" "add 與 hook 各寫一筆：$fx"
+  printf '%s' "$out" | grep -q '整檔跳過' || fail "agent 要收到整檔跳過：$fx → $out"
+  printf '%s' "$out" | grep -q -- '-rs' || fail "agent 要收到加 -rs：$fx → $out"
+  assert_eq "$(tail -n 1 "$J" | counts ".files[\"$file\"]")" "$want" "$file 的計數：$fx"
+done <<'EOF'
+pytest-modskip-nors.txt|tests/test_ok.py|1 0 0
+pytest-modskip.txt|tests/test_a.py|3 0 0
+EOF
+assert_eq "$(verdict demo-card --repo "$R" tests/test_ok.py | cut -f2-)" "green	passed 1" "沒加 -rs 時會過的檔照樣判綠"
+# 案例層級的 skip：路徑在檔行裡，已經算過，不重複算，也不提醒
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pytest -rs tests/test_a.py' "$F/pytest-caseskip-rs.txt")" || fail "hook 報錯：案例層級 skip"
+assert_eq "$(lines "$J")" "$((n + 1))" "案例層級 skip 要寫紀錄"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_a.py"]')" "1 1 0" "案例層級 skip 不重複算"
+assert_eq "$(tail -n 1 "$J" | jq '.files | length')" 1 "案例層級 skip 不多記檔"
+assert_eq "$out" "" "案例層級 skip 不提醒整檔跳過"
+# 沒有整檔跳過：不提醒
+printf 'collected 2 items\n\ntests/test_ok.py .                 [ 50%%]\ntests/test_a.py .                  [100%%]\n\n======= 2 passed in 0.01s =======\n' > "$FX/no-modskip.txt"
+opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests' < "$FX/no-modskip.txt" 2>"$FX/err" || fail "沒有整檔跳過要寫得出紀錄"
+assert_eq "$(cat "$FX/err")" "" "沒有整檔跳過不提醒"
+# skip 由 helper 模組觸發（pytest 9.0.3 實跑）：SKIPPED 行印 helper 的路徑，helper 不是被跳過的測試檔。
+# 同一次有整檔跳過的檔、檔行裡的檔的案例層級 skip、helper 裡的案例層級 skip：只有整檔跳過的檔補進紀錄，其他照檔行算
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pytest -rs tests' "$F/pytest-helperskip-mixed-rs.txt")" || fail "hook 報錯：helper 案例 skip 混整檔跳過"
+assert_eq "$(lines "$J")" "$((n + 1))" "helper 案例 skip 混整檔跳過要寫紀錄"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_skipmod.py"]')" "0 1 0" "整檔跳過的檔記成 skipped 1"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_a.py"]')" "1 1 0" "檔行裡的案例層級 skip 不重複算"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_viahelper.py"]')" "0 1 0" "helper 裡的案例 skip 照檔行算給呼叫它的檔"
+tail -n 1 "$J" | jq -e '.files["tests/helpers.py"] == null' >/dev/null || fail "helpers.py 不是測試檔，不能記成 skipped：$(tail -n 1 "$J")"
+assert_eq "$out" "" "helper 案例 skip 混整檔跳過不提醒"
+# 整檔跳過對不出是哪個檔時，提醒看這次輸出有沒有 SKIPPED 行，不看指令參數（D5、D7）：
+# 有就照實說對不出、不叫人重跑；沒有才叫人加 -rs。-xrs 連寫看參數認不出，指令帶 -rs 但輸出沒有 SKIPPED 行是被別的設定蓋掉
+while IFS='|' read -r cmd fx want nowant; do
+  n="$(lines "$J")"
+  rc=0; opsx test-record add --card demo-card --repo "$R" --cmd "$cmd" < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 0 "helper 觸發的整檔跳過照寫、退出 0：$cmd ${fx}：$(cat "$FX/err")"
+  assert_eq "$(lines "$J")" "$((n + 1))" "helper 觸發的整檔跳過要寫紀錄：$cmd $fx"
+  assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["tests/test_ok.py"]' "helper 不記成檔：$cmd $fx"
+  assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_ok.py"]')" "1 0 0" "會過的檔照算：$cmd $fx"
+  assert_grep '整檔跳過' "$FX/err"
+  assert_grep "$want" "$FX/err"
+  assert_not_grep "$nowant" "$FX/err"
+  assert_not_grep '別的模組' "$FX/err"
+done <<'EOF'
+pytest -rs tests|pytest-helper-modskip-rs.txt|對不出|加 -rs
+pytest -r s tests|pytest-helper-modskip-rs.txt|對不出|加 -rs
+pytest -ra tests|pytest-helper-modskip-rs.txt|對不出|加 -rs
+pytest -xrs tests|pytest-helper-modskip-rs.txt|對不出|加 -rs
+pytest tests|pytest-helper-modskip-rs.txt|對不出|加 -rs
+pytest -rs tests|pytest-srchelper-modskip-rs.txt|對不出|加 -rs
+pytest tests|pytest-modskip-nors.txt|加 -rs|對不出
+pytest -rs tests|pytest-modskip-nors.txt|加 -rs|對不出
+EOF
+assert_eq "$(verdict demo-card --repo "$R" tests/test_ok.py | cut -f2-)" "green	passed 1" "helper 觸發整檔跳過時會過的檔照樣判綠"
+out="$(hook "$R" PostToolUse 'pytest -rs tests' "$F/pytest-helper-modskip-rs.txt")" || fail "hook 報錯：helper 觸發的整檔跳過"
+printf '%s' "$out" | grep -q '對不出' || fail "agent 要收到對不出是哪個檔：$out"
+# -v 沒有檔行：只有 SKIPPED 行補進來的檔對不上總數時，照舊說沒有每檔結果，不說假檔行
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -v -rs tests/test_ok.py tests/test_skipmod.py' < "$F/pytest-modskip-verbose-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "-v -rs 沒有檔行不寫紀錄"
+assert_grep '沒有每檔結果' "$FX/err"
+assert_not_grep '對不上' "$FX/err"
+# -v 的標頭是 collecting ... collected：照樣取得到 K，整次只有整檔跳過的檔時寫得出紀錄
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -v -rs tests' < "$F/pytest-allskip-verbose-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "-v -rs 只有整檔跳過的檔要寫紀錄：$(cat "$FX/err")"
+assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["tests/test_importskip.py","tests/test_skipmod.py"]' "-v -rs 整檔跳過的檔都記上"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_skipmod.py"]')" "0 1 0" "-v -rs 整檔跳過的檔記成 skipped 1"
+assert_eq "$(cat "$FX/err")" "" "-v -rs 整檔跳過的檔都認得就不提醒"
+# 整次只有整檔跳過的檔、沒加 -rs：沒有每檔結果，原因是整檔跳過，叫人加 -rs，不叫人去掉 -q
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests' < "$F/pytest-allskip-nors.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 3 "只有整檔跳過、沒加 -rs 不寫紀錄"
+assert_grep '整檔跳過' "$FX/err"
+assert_grep '加 -rs' "$FX/err"
+assert_not_grep '去掉 -q' "$FX/err"
+out="$(hook "$R" PostToolUse 'pytest tests' "$F/pytest-allskip-nors.txt")" || fail "hook 報錯：只有整檔跳過"
+printf '%s' "$out" | grep -q '加 -rs' || fail "agent 要收到加 -rs：$out"
+# 取名 test_*.py 的 helper 在函式裡 skip 是案例層級的 skip，不是整檔跳過；模組層 if 裡的 skip 照算整檔跳過
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest -rs tests' < "$F/pytest-testnamed-helper-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "test_*.py helper 的案例 skip 照寫：$(cat "$FX/err")"
+assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["tests/test_condskip.py","tests/test_usesupport.py"]' "test_support.py 不記成檔"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_condskip.py"]')" "0 1 0" "模組層 if 裡的 skip 記成整檔跳過"
+assert_eq "$(tail -n 1 "$J" | counts '.files["tests/test_usesupport.py"]')" "1 1 0" "呼叫 helper 的檔照檔行算"
+assert_grep '對不出' "$FX/err"
+# SKIPPED 路徑檔名像測試檔、在模組層 skip，但在指令範圍外：不記成檔，紀錄照寫
+n="$(lines "$J")"
+out="$(hook "$R" PostToolUse 'pytest -rs tests/unit' "$F/pytest-outofscope-helper-rs.txt")" || fail "hook 報錯：範圍外的 helper"
+assert_eq "$(lines "$J")" "$((n + 1))" "範圍外的 helper 不擋紀錄"
+assert_eq "$(tail -n 1 "$J" | jq -c '.files | keys')" '["tests/unit/test_ok.py"]' "範圍外的 helper 不記成檔"
+printf '%s' "$out" | grep -q '整檔跳過' || fail "範圍外的 helper 觸發整檔跳過要提醒：$out"
+# 專案自己設定 python_files 時照設定認測試檔（D6）：pytest.ini 與 pyproject.toml 的寫法
+while IFS='|' read -r dir fx; do
+  rc=0; opsx test-record add --card demo-card --repo "$R/$dir" --cmd 'pytest -rs tests' < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 0 "自訂 python_files 照寫：$dir $(cat "$FX/err")"
+  assert_eq "$(tail -n 1 "$J" | counts ".files[\"$dir/tests/check_skipmod.py\"]")" "0 1 0" "自訂 python_files 的整檔跳過記成 skipped 1：$dir"
+  assert_eq "$(cat "$FX/err")" "" "自訂 python_files 認得就不提醒：$dir"
+done <<'EOF'
+cfgini|pytest-pyfiles-ini-rs.txt
+cfgtoml|pytest-pyfiles-toml-rs.txt
+EOF
+# 指令指定的設定照 pytest 的規則認（D9）：-c 的三種寫法只讀那份，-o python_files= 蓋過目錄裡的設定
+while IFS='|' read -r dir cmd fx; do
+  rc=0; opsx test-record add --card demo-card --repo "$R/$dir" --cmd "$cmd" < "$F/$fx" 2>"$FX/err" || rc=$?
+  assert_eq "$rc" 0 "指令指定的設定照寫：$cmd $(cat "$FX/err")"
+  assert_eq "$(tail -n 1 "$J" | counts ".files[\"$dir/tests/check_skipmod.py\"]")" "0 1 0" "指令指定的 python_files 認得整檔跳過：$cmd"
+  assert_eq "$(cat "$FX/err")" "" "指令指定的 python_files 認得就不提醒：$cmd"
+done <<'EOF'
+cfgc|pytest -c ci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgc|pytest -cci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgc|pytest --config-file=ci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgc|pytest --config-file ci/pytest.ini --rootdir=. -rs tests|pytest-pyfiles-cfgflag-rs.txt
+cfgo|pytest -o 'python_files=check_*.py' -rs tests|pytest-pyfiles-override-rs.txt
+cfgo|pytest -opython_files=check_*.py -rs tests|pytest-pyfiles-override-rs.txt
+cfgo|pytest --override-ini=python_files=check_*.py -rs tests|pytest-pyfiles-override-rs.txt
+EOF
+# 樣式帶資料夾時照 pytest 比對完整路徑，前面可以有任意上層資料夾（D10）
+rc=0; opsx test-record add --card demo-card --repo "$R/cfgsub" --cmd 'pytest -rs pkg' < "$F/pytest-pyfiles-dirpattern-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "帶資料夾的樣式照寫：$(cat "$FX/err")"
+assert_eq "$(tail -n 1 "$J" | counts '.files["cfgsub/pkg/tests/check_skipmod.py"]')" "0 1 0" "帶資料夾的樣式認得子資料夾裡的整檔跳過"
+assert_eq "$(cat "$FX/err")" "" "帶資料夾的樣式認得就不提醒"
+# 沒有指定設定時，cfgo 目錄裡的 test_*.py 設定照用：check_skipmod.py 認不出、要提醒
+rc=0; opsx test-record add --card demo-card --repo "$R/cfgo" --cmd 'pytest -rs tests' < "$F/pytest-pyfiles-override-rs.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 "沒有 -o 照寫：$(cat "$FX/err")"
+assert_grep '對不出' "$FX/err"
+# 只記總數（:: 挑案例）的紀錄加了 -rs 也記不上被跳過的檔，不叫人加 -rs 重跑（D8）
+rc=0; opsx test-record add --card demo-card --repo "$R" --cmd 'pytest tests/test_ok.py::test_ok tests' < "$F/pytest-modskip-nors.txt" 2>"$FX/err" || rc=$?
+assert_eq "$rc" 0 ":: 挑案例照寫總數：$(cat "$FX/err")"
+assert_grep '不算任何檔' "$FX/err"
+assert_not_grep '加 -rs' "$FX/err"
 
 # ---------- vitest 的其他真實檔行：todo 與 typecheck ----------
 # vitest 3.2.4：檔行的 skipped 含 todo，總結行另印 N todo
