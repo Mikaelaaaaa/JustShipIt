@@ -60,7 +60,7 @@ opsx <command> [args]
   priority <slug> [--set P0|P1|P2 --reason <理由>] [--repo]   印卡的等級與理由（依事實算）；--set 由使用者覆寫，記 decisions.tsv
   log <slug> <who> <tag> <文字> [證據] [--repo]   在卡的 decisions.tsv 記一列（tag：已允許 已決定 替你決定 自動採用 已指派 已停止 已合併 同步 驗證）
   log --sync <source> <新卡數> <文字>   在 <state>/sync.log 記一次同步
-  scenario-check <slug> [--repo <path>]   唯讀：delta spec 的 MODIFIED 比主規格同名 requirement 少掉的 scenario（照 RENAMED 對回），一行一個；有少退出 1，讀不了退出 2
+  scenario-check <slug> [--subs-gate] [--repo <path>]   唯讀：delta spec 的 MODIFIED 比主規格同名 requirement 少掉的 scenario（照 RENAMED 對回），一行一個；有少退出 1，讀不了退出 2；--subs-gate 只印子殼沒抄清單的 gate id
   transcript-extract <slug> [--repo <path>]   卡的 pane 最新的 claude transcript 抽成對話文字，寫進 <state>/transcripts/<repo>-<slug>.jsonl 並印路徑；找不到退出 2
   timeline [--root ~/code] [--state …] [--since <iso>]   跨卡時間軸：所有卡的 decisions.tsv，印一份 JSON（不寫檔）
   test-record add [--source hook|answer] --card <卡> --repo <目錄> --cmd <指令>   測試輸出（stdin）寫成卡的執行紀錄（受保護位置）；不是測試指令或認不得輸出時退出 3
