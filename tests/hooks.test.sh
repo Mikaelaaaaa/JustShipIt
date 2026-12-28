@@ -1672,7 +1672,14 @@ green_records "$R" eval-core
 printf '# report\n四桶…\n' > "$C/report.md"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: report 沒 MR → 擋"; reason "$out" | grep -q '/opsx-workflow:pr' || fail "stop: 要叫 /pr"
 printf '# report\n### 待修（範圍內）\n- a.sh:1 task 沒做 · 回 `/apply eval-core` 做完\n### Consider\n' > "$C/report.md"
-out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 待修（範圍內）有項目 → 擋"; reason "$out" | grep -q '/opsx-workflow:apply' || fail "stop: 待修要叫 /apply"; reason "$out" | grep -q '/opsx-workflow:pr' && fail "stop: 待修不叫 /pr"
+out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 待修（範圍內）有項目 → 擋"; reason "$out" | grep -q '/opsx-workflow:review' || fail "stop: R task 全勾、待修有項目要叫 /review 確認: $(reason "$out")"
+reason "$out" | grep -q '待修（範圍內）' || fail "stop: 送確認 pass 的理由要提待修（範圍內）"
+reason "$out" | grep -q '/opsx-workflow:apply' && fail "stop: R task 全勾時待修不叫 /apply"; reason "$out" | grep -q '/opsx-workflow:pr' && fail "stop: 待修不叫 /pr"
+# R task 還沒勾：tasks.md 那一關先擋下，叫 /apply
+cp "$C/tasks.md" "$FX/tasks.keep"
+printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：tests/stop-red2.test.sh\n\n## R1. review 退回\n\n- [ ] R1.1 a.sh:1 task 沒做\n' > "$C/tasks.md"
+out="$(sg)"; assert_eq "$(decision "$out")" block "stop: R task 沒勾、待修有項目 → 擋"; reason "$out" | grep -q '/opsx-workflow:apply' || fail "stop: R task 沒勾要叫 /apply: $(reason "$out")"
+cp "$FX/tasks.keep" "$C/tasks.md"
 printf '# report\n### 待修（範圍內）\n### Consider\n- a.sh:1 設計疑問\n' > "$C/report.md"
 out="$(sg)"; assert_eq "$(decision "$out")" block "stop: 待修空了 → 照一般 pr 站"; reason "$out" | grep -q '/opsx-workflow:pr' || fail "stop: 待修空了要叫 /pr"
 # 確認: <sha>：HEAD 等於該 sha 時 report 之後的新 commit 不要求重審
@@ -1789,9 +1796,9 @@ out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，r
 logic_report
 printf '\n## 四桶\n### Consider\n- x.py:3 使用者可能不接受 2 秒延遲\n' >> "$C/report.md"
 out="$(sgc)"; assert_grep '^channel t1 \[eval-core\] 停住：babysit 做完，report.md 有留給人決定的項目$' "$CL"
-# 待修有項目：既有的檢查先擋下、叫 /apply，輪不到這裡推
+# 待修有項目、R task 全勾：既有的檢查先擋下、叫 /review 確認，輪不到這裡推
 printf '\n## 四桶\n### 待修（範圍內）\n- a.ts:9 漏判 null · task R1.1\n' >> "$C/report.md"
-out="$(sgc)"; assert_eq "$(decision "$out")" block "stop: 待修有項目擋"; reason "$out" | grep -q '/opsx-workflow:apply' || fail "stop: 待修有項目要叫 /apply: $(reason "$out")"
+out="$(sgc)"; assert_eq "$(decision "$out")" block "stop: 待修有項目擋"; reason "$out" | grep -q '/opsx-workflow:review' || fail "stop: 待修有項目、R task 全勾要叫 /review: $(reason "$out")"
 # Consider 每項行尾都標了接受或開卡：不推
 logic_report
 printf '\n## 四桶\n### Consider\n- a.ts:3 測試沒蓋到空字串 · 接受\n- b.ts:1 不接受空 sha · 開卡 me-20261117-1500\n' >> "$C/report.md"

@@ -35,7 +35,7 @@ for k in 'step 1b' 'logic-map-undecided' '**Logic map, must fix**' 'Logic map ga
 python3 -I - "$FX/build" <<'PY' || fail "產表的 prompt 區塊不對，或順序不對"
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-order = ["git fetch <remote> main", "opsx map-range", "opsx spec-paths", "logic-map.started", "Spawn one fresh subagent"]
+order = ["git fetch <remote> main", "opsx map-range", "opsx spec-paths", "Write the sentinel file `logic-map.started`", "Spawn one fresh subagent"]
 pos = [text.index(k) for k in order]
 if pos != sorted(pos):
     sys.exit("順序：%r" % pos)
@@ -157,6 +157,29 @@ assert_fixed "related tests" "$S1B"
 assert_fixed 'do not push' "$S1B"
 assert_fixed 'never rebase, never force push' "$S1B"
 ! grep -qE 'git rebase|push --force|push -f' "$S1B" || fail "步 1c 不能有 rebase 或 force push 指令"
+# pr-confirm-routing-and-map-reuse D5：相關測試前景跑、帶 timeout，不放背景（背景輸出不進測試紀錄）
+assert_fixed 'Run them in the foreground with `timeout: 600000` on the Bash call' "$S1B"
+assert_fixed 'never with `run_in_background`: background output never reaches the test record the Stop hook reads' "$S1B"
+
+# pr-confirm-routing-and-map-reuse D2：待修還有項目時，下一站跟 review Step 0 同一條，看 R task 勾了沒
+WHERE="$FX/where"; awk '/^## Where you are/{on=1;next} /^## /{on=0} on' "$SK" > "$WHERE"
+[ -s "$WHERE" ] || fail "skills/pr/SKILL.md 沒有 Where you are"
+assert_fixed 'when an item'"'"'s `R` task in tasks.md is still unchecked, say `/opsx-workflow:apply <slug>` comes first' "$WHERE"
+assert_fixed 'when every `R` task is checked, say `/opsx-workflow:review <slug>` comes first, for its confirm pass' "$WHERE"
+assert_not_fixed 'If report.md still lists items under `待修（範圍內）`, stop and say `/opsx-workflow:apply <slug>` comes first' "$WHERE"
+
+# pr-confirm-routing-and-map-reuse D3：## 邏輯表 那一行不見、logic-map.md 還在且比 started 新：補回那一行，不重產
+assert_fixed 'When the line under `## 邏輯表` is missing but logic-map.md is still in the card'"'"'s directory and is newer than `logic-map.started`' "$FX/build"
+assert_fixed 'write the line back as `openspec/changes/<slug>/logic-map.md · <the first 7 characters of the sha in logic-map.started>` and skip the rest of this section' "$FX/build"
+assert_fixed 'Do not build the map again' "$FX/build"
+# 檔案不見時照舊重產
+assert_fixed 'When either condition fails, build the map as below.' "$FX/build"
+
+# pr-confirm-routing-and-map-reuse D8：派產表 subagent 之前，已接受的 Consider 補成 design.md 的 D
+assert_fixed 'whose line ends with `· 接受` and that no D in design.md cites by its file:line yet, add a D to design.md' "$FX/build"
+assert_fixed 'report.md Consider 已標接受：<the item'"'"'s file:line and text>' "$FX/build"
+assert_fixed 'An item that ends with `· 開卡 <slug>`, or carries no mark, adds nothing to design.md.' "$FX/build"
+[ "$(grep -nF 'report.md Consider 已標接受' "$MAP" | head -1 | cut -d: -f1)" -lt "$(grep -nF 'Spawn one fresh subagent' "$MAP" | head -1 | cut -d: -f1)" ] || fail "補 D 要在派產表 subagent 之前"
 
 # 步 1c 只在開新 MR 時合主線；步 5 不跑全套、不寫全套行，留到審過後的 babysit
 assert_fixed 'Only when this run opens a new MR.' "$S1B"
