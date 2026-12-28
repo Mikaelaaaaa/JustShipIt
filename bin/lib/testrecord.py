@@ -3,7 +3,7 @@
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
         輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條或建議帶 :: 時只記總數，輸出有失敗則列到的檔照寫成紅。
-        寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
+        寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句；pytest 有檔整檔跳過、沒加 -rs 看不出是哪個時也一樣，那句含「整檔跳過」。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
     $OPSX_PY -I testrecord.py fingerprint <cwd>                                              印 cwd 所在 worktree 的指紋
@@ -13,8 +13,11 @@
 """
 from __future__ import annotations
 
+import ast
+import configparser
 import datetime
 import fcntl
+import fnmatch
 import json
 import os
 import re
@@ -59,8 +62,13 @@ PYTEST_SUMMARY = re.compile(r"^=*\s*(.+?) in [0-9.]+s(?: \([^)]*\))?\s*=*$")
 PYTEST_FILE = re.compile(r"^(\S+\.py) ([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
 PYTEST_CONT = re.compile(r"^([.sFExXRuy-]+)\s*(?:\[\s*\d+%\])?$")
 # import 時就整個模組 skip 的檔只在 collected 行留下數字，沒有進度字元
-PYTEST_COLLECTED = re.compile(r"^collected \d+ items?(.*)$")
+PYTEST_COLLECTED = re.compile(r"^(?:collecting \.\.\. )?collected \d+ items?(.*)$")
 PYTEST_MODULE_SKIPPED = re.compile(r"(\d+) skipped")
+# -rs／-ra 的 short summary 才印，整檔跳過的檔只有這裡寫得出檔名
+PYTEST_SKIPPED_LINE = re.compile(r"^SKIPPED \[(\d+)\] (\S+\.py):(\d+): ")
+# SKIPPED 行裡不符合 python_files 的路徑是 helper 或 conftest，不是被跳過的測試檔；設定檔照 pytest 找的順序
+PYTEST_DEFAULT_FILES = ["test_*.py", "*_test.py"]
+PYTEST_CONFIG_FILES = ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 # xfailed 是預期失敗、沒有真的通過，算 skipped；xpassed 是真的跑過且通過；deselected 是 -m／-k 篩掉沒跑的
 PYTEST_WORDS = {"passed": "passed", "xpassed": "passed", "failed": "failed", "error": "failed", "errors": "failed",
                 "skipped": "skipped", "xfailed": "skipped", "deselected": "skipped",
@@ -200,7 +208,7 @@ def parse_vitest(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             c["failed"] = max(1, int(m.group(3)) - c["skipped"])
         c["passed"] = max(0, int(m.group(3)) - c["skipped"] - c["failed"])
         add_counts(files, vitest_key(m.group(2), cwd, wt, listing), c)
-    return files, totals, 0, 0
+    return files, totals, 0, 0, set()
 
 
 def vitest_key(printed: str, cwd: str, wt: str, listing: list) -> str:
@@ -232,12 +240,92 @@ def parse_runsh(output: str, args: list, cwd: str, wt: str) -> tuple | None:
             add_counts(files, m.group(2), {**zero(), RUNSH_WORDS[m.group(1)]: 1})
     if totals is None:
         return None
-    return files, totals, 0, 0
+    return files, totals, 0, 0, set()
 
 
 def picks_cases(args: list) -> bool:
     """pytest 參數帶 :: 是只挑檔裡的幾個案例跑，不代表整個檔。"""
     return any("::" in a for a in args)
+
+
+def pytest_section(path: str) -> dict | None:
+    """一個設定檔裡的 pytest 設定；檔不在、沒有 pytest 的段落或讀不了，回 None（pytest.ini 有檔就算，段落可以是空的）。"""
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        return None
+    try:
+        if name.endswith(".toml"):
+            import tomllib
+            with open(path, "rb") as f:
+                tool = tomllib.load(f).get("tool", {}).get("pytest")
+            return None if tool is None else tool.get("ini_options", tool)
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(path, encoding="utf-8")
+    except (OSError, ValueError, ImportError, configparser.Error):
+        return None
+    section = {"setup.cfg": "tool:pytest"}.get(name, "pytest")
+    if cp.has_section(section):
+        return dict(cp[section])
+    return {} if name in ("pytest.ini", ".pytest.ini") else None
+
+
+def pytest_opt_values(args: list, short: str, long: str) -> list:
+    """一個帶值選項的每個值，四種寫法都認：-c x、-cx、--config-file=x、--config-file x。"""
+    values = []
+    for prev, a in zip([""] + args, args):
+        if prev in (short, long):
+            values.append(a)
+        elif a.startswith(long + "="):
+            values.append(a[len(long) + 1:])
+        elif a.startswith(short) and a != short and not a.startswith("--"):
+            values.append(a[len(short):])
+    return values
+
+
+def python_files_value(section: dict) -> list:
+    value = section.get("python_files") or PYTEST_DEFAULT_FILES
+    return value.split() if isinstance(value, str) else list(value)
+
+
+def pytest_python_files(args: list, cwd: str) -> list:
+    """照 pytest 找設定的規則（design D6、D9）：-o python_files= 蓋過一切；-c 指定的設定只讀那份；
+    否則從參數路徑的共同上層往上，每層依序看 PYTEST_CONFIG_FILES，第一個有 pytest 設定的就是。"""
+    overrides = [v.split("=", 1)[1] for v in pytest_opt_values(args, "-o", "--override-ini") if v.startswith("python_files=")]
+    if overrides:
+        return overrides[-1].split()
+    configs = pytest_opt_values(args, "-c", "--config-file")
+    if configs:
+        return python_files_value(pytest_section(os.path.join(cwd, configs[-1])) or {})
+    paths = [os.path.abspath(os.path.join(cwd, a)) for prev, a in zip([""] + args, args)
+             if prev not in PYTEST_VALUE_OPTS and not a.startswith("-") and os.path.exists(os.path.join(cwd, a))]
+    d = os.path.commonpath(paths) if paths else os.path.abspath(cwd)
+    d = d if os.path.isdir(d) else os.path.dirname(d)
+    while True:
+        for name in PYTEST_CONFIG_FILES:
+            section = pytest_section(os.path.join(d, name))
+            if section is not None:
+                return python_files_value(section)
+        if os.path.dirname(d) == d:
+            return PYTEST_DEFAULT_FILES
+        d = os.path.dirname(d)
+
+
+def is_test_module(key: str, patterns: list) -> bool:
+    # 照 pytest 的 fnmatch_ex（design D10）：樣式不帶 / 時比對檔名；帶 / 時在前面補 */ 比對完整路徑，
+    # 前面可以有任意上層資料夾。pytest 比的是絕對路徑，key 是相對路徑，所以 key 前面補 / 才比得到最上層的檔
+    return any(fnmatch.fnmatch("/" + key, "*/" + p) if "/" in p else fnmatch.fnmatch(os.path.basename(key), p)
+               for p in patterns)
+
+
+def module_level(path: str, line: int) -> bool:
+    """這一行不在任何函式裡：import 時就執行的 skip 才會讓整個檔跳過，函式裡的是呼叫它的案例被跳過。讀不了或解析不了的檔當成不是。"""
+    try:
+        with open(path, "rb") as f:
+            tree = ast.parse(f.read())
+    except (OSError, SyntaxError, ValueError):
+        return False
+    return not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) and n.lineno <= line <= n.end_lineno
+                   for n in ast.walk(tree))
 
 
 def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = True) -> tuple | None:
@@ -256,12 +344,16 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
     files = {}
     # 一個檔的進度字元太多時 pytest 會換行，接續行只有進度字元、沒有檔名，算給緊接在上面的檔；
     # 同一個檔也可能在好幾行帶著檔名出現，加總
-    current, module_skipped = None, 0
+    current, module_skipped, skipped_lines = None, 0, []
     for line in output.splitlines():
         m = PYTEST_COLLECTED.match(line)
         if m is not None:
             s = PYTEST_MODULE_SKIPPED.search(m.group(1))
             module_skipped = int(s.group(1)) if s else 0
+        m = PYTEST_SKIPPED_LINE.match(line)
+        if m is not None:
+            skipped_lines.append((rel(m.group(2), cwd, wt), int(m.group(3)), int(m.group(1))))
+            continue
         m = PYTEST_FILE.match(line)
         if m is not None:
             current, chars = rel(m.group(1), cwd, wt), m.group(2)
@@ -277,14 +369,29 @@ def parse_pytest(output: str, args: list, cwd: str, wt: str, trust_args: bool = 
             if PYTEST_CHARS[ch] is not None:
                 c[PYTEST_CHARS[ch]] += 1
         add_counts(files, current, c)
-    if files:
-        m = PYTEST_DESELECTED.search(body)
-        return files, totals, int(m.group(1)) if m else 0, module_skipped
+    m = PYTEST_DESELECTED.search(body)
+    deselected = int(m.group(1)) if m else 0
+    # 路徑在檔行裡的是案例層級的 skip，已經算過。skip 由 helper 模組觸發時 pytest 印的是 helper 的路徑，
+    # 所以只有照專案設定算是測試檔、在指令範圍內、skip 又寫在函式外的，才是整檔跳過的檔。
+    # 它們加起來超過標頭的 K 表示認錯了，一個都不記成檔
+    in_scope, patterns, whole = pytest_in_scope(args, cwd, wt), pytest_python_files(args, cwd), {}
+    for k, line, n in skipped_lines:
+        if k not in files and is_test_module(k, patterns) and in_scope(k) and module_level(os.path.join(wt, k), line):
+            whole[k] = whole.get(k, 0) + n
+    if sum(whole.values()) > module_skipped:
+        whole = {}
+    # 沒有檔行（-v、-q）時，補進來的檔加篩掉的數要正好是總數，才不會有案例分不出屬於哪個檔
+    if not files and sum(whole.values()) + deselected != sum(totals.values()):
+        whole = {}
+    module_skipped -= sum(whole.values())
+    if files or whole:
+        return {**files, **{k: {**zero(), "skipped": n} for k, n in whole.items()}}, totals, \
+            deselected, module_skipped, set(whole)
     # -q 沒有每檔一行，只有整次的總計：參數只有一個測試檔時總計就是它的，有別的檔或資料夾時分不出來，不寫每檔紀錄
     paths = {a for a in args if os.path.exists(os.path.join(cwd, a))}
     if trust_args and len(paths) == 1 and next(iter(paths)).endswith(".py"):
         files[rel(next(iter(paths)), cwd, wt)] = dict(totals)
-    return files, totals, 0, 0
+    return files, totals, 0, 0 if files else module_skipped, set()
 
 
 PARSERS = {"vitest": parse_vitest, "runsh": parse_runsh, "pytest": parse_pytest}
@@ -299,7 +406,7 @@ def under(key: str, root: str) -> bool:
 # 範圍猜不準時一律往放寬的方向猜，合法的跑法不能被擋。
 PYTEST_VALUE_OPTS = {"--ignore", "--ignore-glob", "--deselect", "--cov", "--rootdir", "--confcutdir",
                      "--basetemp", "-c", "--config-file", "--junitxml", "--junit-xml", "--cov-config",
-                     "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--tb", "-n", "--durations"}
+                     "--cache-dir", "--log-file", "-k", "-m", "-p", "-o", "--override-ini", "--tb", "-n", "--durations"}
 
 
 def pytest_in_scope(args: list, cwd: str, wt: str):
@@ -499,8 +606,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
         if parsed is None:
             print("opsx test-record: 不認得的 %s 輸出（找不到總結行），不寫紀錄：%s" % (kind[0], cmd), file=sys.stderr)
             return NOT_RECOGNISED
-    # unlisted 是整個模組在 import 時 skip 掉的案例，不在任何檔行裡，只在比對總數時補上，不算到列出的檔
-    files, totals, unattributed, unlisted = parsed
+    # unlisted 是整個模組在 import 時 skip 掉、又對不到檔名的數目，只在比對總數時補上，不算到列出的檔；
+    # whole 是對到檔名的整檔跳過的檔，它們沒有收進任何案例，篩掉的案例不會在裡面
+    files, totals, unattributed, unlisted, whole = parsed
     # 檔行的失敗符號（vitest ❯／×）可能是總數沒算到的失敗，也算這次有失敗
     failed_seen = totals["failed"] > 0 or any(c["failed"] for c in files.values())
     # 只記總數的紀錄看不出跑的範圍，不能讓檔變綠；但輸出有失敗時列到的檔照寫成紅，不讓同內容較舊的綠繼續算數
@@ -509,6 +617,10 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             outcome = "failed"
         else:
             files = {}
+    # 整次的案例全是對不到檔名的整檔跳過：要的是把被跳過的檔認出來，不是換輸出格式
+    if not files and unlisted and sum(totals.values()) == unlisted and not uncounted:
+        print("opsx test-record: 輸出沒有每檔結果：%s，不寫紀錄" % module_skip_note(unlisted, output), file=sys.stderr)
+        return NOT_RECOGNISED
     # 有案例卻沒有每檔結果時，寫下去的紀錄判不了任何檔；全 0 的紀錄照寫，只挑案例跑或取不到指令的本來就只記總數
     if not files and sum(totals.values()) > 0 and not uncounted:
         print("opsx test-record: 輸出沒有每檔結果，換成會印每檔一行的輸出格式（pytest 去掉 -q、vitest 用預設 reporter），或帶上測試檔路徑重跑，不寫紀錄", file=sys.stderr)
@@ -532,8 +644,9 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
                   % ("、".join(bad), cmd), file=sys.stderr)
             return NOT_RECOGNISED
     # 篩掉的案例只在總結行有數字，看不出屬於哪個檔，所以每個檔都算有案例沒跑
-    for c in files.values():
-        c["skipped"] += unattributed
+    for k, c in files.items():
+        if k not in whole:
+            c["skipped"] += unattributed
     fp = fingerprint(wt)
     if gate_id:
         was = opened_fingerprint(gates_path(main_top, card), gate_id, opened_at)
@@ -549,7 +662,17 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
     if not files:
         print("opsx test-record: 已記下總數，但這筆不算任何檔（%s），commit 閘門認不到；要算數就用跑整個測試檔的指令重跑"
               % (uncounted or "這次一個案例都沒跑"), file=sys.stderr)
+    # 只記總數的紀錄加了 -rs 重跑也記不上被跳過的檔，上面那句已經說了怎麼重跑才算數（D8）
+    if unlisted and not uncounted:
+        print("opsx test-record: %s" % module_skip_note(unlisted, output), file=sys.stderr)
     return 0
+
+
+def module_skip_note(n: int, output: str) -> str:
+    """對不到檔名的整檔跳過怎麼說：輸出已有 SKIPPED 行就是 -rs 已生效，再叫人加 -rs 重跑只會得到同一句（design D5、D7）。"""
+    if any(PYTEST_SKIPPED_LINE.match(line) for line in output.splitlines()):
+        return "有 %d 個檔整檔跳過，SKIPPED 行對不出是哪個檔，它們沒有紀錄" % n
+    return "有 %d 個檔在載入時整檔跳過，輸出看不出是哪個，它們沒有紀錄；加 -rs 重跑，被跳過的檔才會記成 skipped" % n
 
 
 def match_keys(f: str) -> set:

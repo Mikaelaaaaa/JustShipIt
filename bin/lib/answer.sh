@@ -288,7 +288,7 @@ answer_record_output() { # <top> <卡> <答案原文> <gate 標題> <opened_at> 
   # 建議原文交給 add，由它取出測試指令判斷格式與 ::（design D5）
   err="$(printf '%s\n' "$3" | bash "$OPSX_ROOT/bin/opsx" test-record add --source answer --card "$2" --repo "$wt" --cmd "$7" --gate "$4" --opened-at "$5" 2>&1 >/dev/null)" || rc=$?
   case "$rc" in
-    0) case "$err" in *不算任何檔*) printf '%s' "$err" ;; esac ;;
+    0) case "$err" in *不算任何檔*|*整檔跳過*) printf '%s' "$err" ;; esac ;;
     3)
       case "$err" in
         *對不上*|*沒有每檔結果*|*不在這次指令的範圍內*) printf '貼回的輸出沒寫成測試紀錄：%s' "$err" ;;
