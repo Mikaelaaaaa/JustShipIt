@@ -376,11 +376,27 @@ STATBIN="$FX/gnu-stat"; mkdir -p "$STATBIN"
 printf '#!/bin/sh\necho "  File: \\"%%m\\""\necho "    ID: 0 Namelen: 255 Type: apfs"\necho "Block size: 4096"\nexit 1\n' > "$STATBIN/stat"; chmod +x "$STATBIN/stat"
 assert_eq "$(PATH="$STATBIN:$PATH" file_mtime "$MT")" 1767225600 "PATH 上的 stat 印多行文字時不受影響"
 assert_eq "$(PATH="$STATBIN:$PATH" mr_age "$MT" | wc -l | tr -d ' ')" 1 "mr_age 不受 PATH 上的 stat 影響，只印一行"
+# 寫死 /usr/bin/stat 的實作躲得過 PATH 上的假 stat，只能讀原始碼抓
+# shortcut: 只看原始碼字面，用變數或 command 拼出的 stat 抓不到；有 Linux CI 時改成實際在 GNU 上跑
+calls_flagged_stat() { grep -Eq '(^|[[:space:];&|({])([^[:space:];&|()]*/)?stat[[:space:]]+-[fc]'; }
+stat_case() { # <寫法> <通過|不通過>
+  local got=通過
+  if printf '%s\n' "$1" | calls_flagged_stat; then got=不通過; fi
+  assert_eq "$got" "$2" "原始碼檢查：$1"
+}
+stat_case "perl -e '@s = stat shift or exit 1; print \"\$s[9]\\n\"' \"\$1\"" 通過
+stat_case 'stat -f %m "$1"' 不通過
+stat_case '/usr/bin/stat -f %m "$1"' 不通過
+stat_case 'stat -c %Y "$1"' 不通過
+stat_case '/usr/bin/stat -c %Y "$1"' 不通過
+stat_case 'stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"' 不通過
+declare -f file_mtime | calls_flagged_stat && fail "file_mtime 不能呼叫帶 -f 或 -c 的 stat：$(declare -f file_mtime)"
 
 # --- 並行刪除不讓 collect 失敗（specs/file-mtime「MR 快取與背景重抓遇到並行刪除不讓 collect 失敗」）---
 # 跟 bin/opsx 一樣開 set -euo pipefail 跑；刪除由包住 file_mtime 或 cat 的函式在讀取那一刻做，不靠時序
 eval "orig_$(declare -f file_mtime)"
-under_opsx() { ( set -euo pipefail; "$@" ); }
+# 最後的 wait 等 no_spawn 在背景寫完 spawn 記號，斷言才不會比它早
+under_opsx() { ( set -euo pipefail; "$@"; wait ); }
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"new222","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 # 快取還在 TTL 內：直接回快取，不叫 forge
 wait_unlock "$CACHE.lock"; printf '%s\n' "$OLD" > "$CACHE"; aged 10 "$CACHE"; : > "$OPSX_FAKE_LOG"
@@ -392,39 +408,41 @@ stale_cache
 j="$(under_opsx cache_gone)"; rc=$?
 assert_eq "$rc" 0 "快取在取年齡前被刪，collect 不能失敗"
 assert_eq "$(field "$j" head_sha)" new222 "快取在取年齡前被刪，改走同步抓"
-# 鎖目錄在取年齡前被持有者刪掉：當已放鎖、走接手路徑，回過期快取
-lock_gone() { file_mtime() { [ "$1" != "$CACHE.lock" ] || { touch "$FX/lock-age-read"; rmdir "$CACHE.lock"; }; orig_file_mtime "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-wait_unlock "$CACHE.lock"; stale_cache; mkdir "$CACHE.lock"; rm -f "$FX/lock-age-read"
+# 背景重抓不真的開：perl 的 setsid 呼叫留下 spawn 記號、回 0，其他 perl 照跑。有沒有接手只看記號，不看誰寫 pid
+no_spawn() { perl() { if [ "${1:-}" = -MPOSIX ]; then touch "$FX/spawned"; return 0; fi; command perl "$@"; }; }
+# 這支 collect 刪鎖目錄時記一行；測試自己製造的刪除用 command rmdir，不會被記到
+log_lock_rmdir() { rmdir() { [ "${1:-}" != "$CACHE.lock" ] || echo rmdir >> "$FX/lock-ops"; command rmdir "$@"; }; }
+# 鎖目錄在取年齡前被持有者刪掉：當已放鎖、接手並開背景重抓，回過期快取
+lock_gone() { no_spawn; file_mtime() { [ "$1" != "$CACHE.lock" ] || { touch "$FX/lock-age-read"; command rmdir "$CACHE.lock"; }; orig_file_mtime "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+wait_unlock "$CACHE.lock"; stale_cache; mkdir "$CACHE.lock"; rm -f "$FX/lock-age-read" "$FX/spawned"
 j="$(under_opsx lock_gone)"; rc=$?
 assert_eq "$rc" 0 "鎖目錄在取年齡前被刪，collect 不能失敗"
 assert_eq "$j" "$OLD" "鎖目錄被刪時回過期快取"
 assert_file "$FX/lock-age-read"
-wait_unlock "$CACHE.lock"
-# 背景重抓不真的開：perl 的 setsid 呼叫直接回 0，其他 perl 照跑。有沒有接手看 lock/pid：接手一定會寫 pid
-no_spawn() { perl() { if [ "${1:-}" = -MPOSIX ]; then return 0; fi; command perl "$@"; }; }
+assert_file "$FX/spawned"
+rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
 # pid 檔在存在檢查之後、讀內容之前被刪：當還沒寫 pid（不是當持有者已死），30 秒的鎖不接手、不開背景重抓
 ( : ) & DEADPID=$!; wait "$DEADPID"
-pid_gone() { no_spawn; cat() { [ "${1:-}" != "$CACHE.lock/pid" ] || { touch "$FX/pid-read"; rm -f "$1"; }; command cat "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-inode() { perl -e '@s = stat shift or exit 1; print "$s[1]\n"' "$1"; }
-stale_cache; mkdir "$CACHE.lock"; printf '%s\n' "$DEADPID" > "$CACHE.lock/pid"; aged 30 "$CACHE.lock"; rm -f "$FX/pid-read"
-ino="$(inode "$CACHE.lock")"
+pid_gone() { no_spawn; log_lock_rmdir; cat() { [ "${1:-}" != "$CACHE.lock/pid" ] || { touch "$FX/pid-read"; rm -f "$1"; }; command cat "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache; mkdir "$CACHE.lock"; printf '%s\n' "$DEADPID" > "$CACHE.lock/pid"; aged 30 "$CACHE.lock"; rm -f "$FX/pid-read" "$FX/spawned" "$FX/lock-ops"
 j="$(under_opsx pid_gone)"; rc=$?
 assert_eq "$rc" 0 "pid 檔在讀之前被刪，collect 不能失敗"
 assert_eq "$j" "$OLD" "pid 檔被刪時回過期快取"
 assert_file "$FX/pid-read"
-assert_no_file "$CACHE.lock/pid"
+assert_no_file "$FX/spawned"
+assert_no_file "$FX/lock-ops"
 [ -d "$CACHE.lock" ] || fail "不接手就不能動別支的鎖"
-assert_eq "$(inode "$CACHE.lock")" "$ino" "不接手時鎖不能被重建（讀不到 pid 不是持有者已死）"
-rmdir "$CACHE.lock"
+rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
 # 取鎖年齡時舊鎖已放掉、另一支 collect 立刻建了新鎖：這支只試 mkdir，不刪那個新鎖、不開背景重抓
-lock_regrab() { no_spawn; file_mtime() { if [ "$1" = "$CACHE.lock" ]; then rmdir "$CACHE.lock"; orig_file_mtime "$@" || { mkdir "$CACHE.lock"; return 1; }; else orig_file_mtime "$@"; fi; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-stale_cache; mkdir "$CACHE.lock"
+lock_regrab() { no_spawn; log_lock_rmdir; file_mtime() { if [ "$1" = "$CACHE.lock" ]; then command rmdir "$CACHE.lock"; orig_file_mtime "$@" || { mkdir "$CACHE.lock"; return 1; }; else orig_file_mtime "$@"; fi; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache; mkdir "$CACHE.lock"; rm -f "$FX/spawned" "$FX/lock-ops"
 j="$(under_opsx lock_regrab)"; rc=$?
 assert_eq "$rc" 0 "別支剛建鎖時 collect 不能失敗"
 assert_eq "$j" "$OLD" "別支剛建鎖時回過期快取"
 [ -d "$CACHE.lock" ] || fail "不能刪掉別支剛建的鎖"
-assert_no_file "$CACHE.lock/pid"
-rmdir "$CACHE.lock"
+assert_no_file "$FX/spawned"
+assert_no_file "$FX/lock-ops"
+rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
 # 開背景重抓後、寫 pid 前，背景重抓已跑完拿掉鎖：寫不進 pid 不讓 collect 失敗
 pid_write_gone() { no_spawn; [() { local r=0; builtin [ "$@" || r=$?; if builtin [ "$r" = 0 ] && builtin [ "${1:-}" = -d ] && builtin [ "${2:-}" = "$CACHE.lock" ]; then touch "$FX/pid-write"; rmdir "$CACHE.lock"; fi; return "$r"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
 stale_cache; rm -f "$FX/pid-write"
