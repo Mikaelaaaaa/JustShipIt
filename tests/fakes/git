@@ -1,18 +1,55 @@
 #!/usr/bin/env bash
 # 假 git（coordinate 測試用）：記一行「git <參數>」到 $OPSX_FAKE_LOG，不碰任何 repo。
 # rev-parse --abbrev-ref HEAD 印 $OPSX_TEST_GIT_BRANCH（預設 main）；status --porcelain 印 $OPSX_TEST_GIT_DIRTY（預設空）。
-# rev-list --count 印 $OPSX_TEST_GIT_UNPUSHED（預設 0，本機分支上沒有只在本機的 commit）。
+# rev-parse -q --verify refs/remotes/<遠端>/main 在 $OPSX_TEST_GIT_NO_MAIN_REF 不空時退出 1（主遠端沒有 main 這個 ref）。
+# -C <dir> remote 印 $OPSX_TEST_GIT_REMOTES（空白分隔，一行一個；預設空，等於沒有 gitlab 遠端）。
+# rev-list --count HEAD..<遠端>/main 印 $OPSX_TEST_GIT_BEHIND（預設 0，主 checkout 沒落後）；這次 log 裡已有一次沒被拒的 pull 就印 $OPSX_TEST_GIT_BEHIND_AFTER_PULL（預設 0）。
+# 其他 rev-list --count 印 $OPSX_TEST_GIT_UNPUSHED（預設 0，本機分支上沒有只在本機的 commit）。
+# pull 在 $OPSX_TEST_GIT_PULL_BLOCKED（空白分隔的檔名）不空時照 git 的原文拒絕：改動會被 merge 蓋掉，退出 1；LC_ALL 不是 C 時第一行印中文翻譯。
+# pull 在 $OPSX_TEST_GIT_PULL_HANG（秒數）不空時睡那麼久，像連不上的遠端；$OPSX_TEST_GIT_PULL_ASKPASS 不空時像要帳密的 https 遠端：
+# GIT_TERMINAL_PROMPT=0 就照 git 的原文失敗、退出 128，否則睡 30 秒，像在等沒人會打的密碼。
 # -C <dir> rev-parse --show-toplevel 印 <dir> 的實體路徑、--absolute-git-dir 印 <dir>/.git：dispatch 把 -C 的目錄當成一棵好的 worktree。
-# 參數含 $OPSX_TEST_GIT_FAIL 的子字串時退出 $OPSX_TEST_GIT_FAIL_RC（預設 1）。
+# 參數含 $OPSX_TEST_GIT_FAIL 的子字串時退出 $OPSX_TEST_GIT_FAIL_RC（預設 1）；FAIL 是 pull 時先印一行 hint: 再印 fatal:。
 # 設了 $OPSX_TEST_REAL_GIT 時 worktree list 交給真 git，測試才能用真的 git worktree add 佔住分支。
 printf 'git %s\n' "$*" >> "${OPSX_FAKE_LOG:?}"
 case " $* " in *" worktree list "*) [ -n "${OPSX_TEST_REAL_GIT:-}" ] && exec "$OPSX_TEST_REAL_GIT" "$@" ;; esac
 if [ -n "${OPSX_TEST_GIT_FAIL:-}" ]; then
-  case " $* " in *" $OPSX_TEST_GIT_FAIL "*) echo "fatal: fake 失敗：$OPSX_TEST_GIT_FAIL" >&2; exit "${OPSX_TEST_GIT_FAIL_RC:-1}" ;; esac
+  case " $* " in *" $OPSX_TEST_GIT_FAIL "*)
+    # 真 git 的 pull --ff-only 在分岔時先印好幾行 hint: 才印 fatal:
+    [ "$OPSX_TEST_GIT_FAIL" = pull ] && echo "hint: Diverging branches can't be fast-forwarded, you need to either:" >&2
+    echo "fatal: fake 失敗：$OPSX_TEST_GIT_FAIL" >&2; exit "${OPSX_TEST_GIT_FAIL_RC:-1}" ;;
+  esac
 fi
 case " $* " in
+  *" pull "*)
+    [ -n "${OPSX_TEST_GIT_PULL_HANG:-}" ] && exec sleep "$OPSX_TEST_GIT_PULL_HANG"
+    if [ -n "${OPSX_TEST_GIT_PULL_ASKPASS:-}" ]; then
+      [ "${GIT_TERMINAL_PROMPT:-}" = 0 ] || exec sleep 30
+      echo "fatal: could not read Username for 'https://example.com': terminal prompts disabled" >&2
+      exit 128
+    fi
+    if [ -n "${OPSX_TEST_GIT_PULL_BLOCKED:-}" ]; then
+      # 真 git 照 locale 翻譯這句；只有 LC_ALL=C 時才保證是英文
+      if [ "${LC_ALL:-}" = C ]; then
+        echo "error: Your local changes to the following files would be overwritten by merge:" >&2
+      else
+        echo "error: 您對下列檔案的本機修改將被合併動作覆蓋：" >&2
+      fi
+      for f in $OPSX_TEST_GIT_PULL_BLOCKED; do printf '\t%s\n' "$f" >&2; done
+      echo "Please commit your changes or stash them before you merge." >&2
+      echo "Aborting" >&2
+      exit 1
+    fi ;;
+  *" rev-parse -q --verify refs/remotes/"*) [ -z "${OPSX_TEST_GIT_NO_MAIN_REF:-}" ] || exit 1 ;;
   *" rev-parse --abbrev-ref HEAD "*) printf '%s\n' "${OPSX_TEST_GIT_BRANCH:-main}" ;;
   *" status --porcelain "*) [ -n "${OPSX_TEST_GIT_DIRTY:-}" ] && printf '%s\n' "$OPSX_TEST_GIT_DIRTY" ;;
+  *" remote ") [ -n "${OPSX_TEST_GIT_REMOTES:-}" ] && printf '%s\n' $OPSX_TEST_GIT_REMOTES ;;
+  *" rev-list --count HEAD.."*"/main "*)
+    if [ -z "${OPSX_TEST_GIT_PULL_BLOCKED:-}" ] && [ "${OPSX_TEST_GIT_FAIL:-}" != pull ] && grep -q '^git .* pull ' "$OPSX_FAKE_LOG"; then
+      printf '%s\n' "${OPSX_TEST_GIT_BEHIND_AFTER_PULL:-0}"
+    else
+      printf '%s\n' "${OPSX_TEST_GIT_BEHIND:-0}"
+    fi ;;
   *" rev-list --count "*) printf '%s\n' "${OPSX_TEST_GIT_UNPUSHED:-0}" ;;
   " -C "*" rev-parse --show-toplevel "*) (cd "$2" && pwd -P) ;;
   " -C "*" rev-parse --absolute-git-dir "*) printf '%s/.git\n' "$2" ;;
