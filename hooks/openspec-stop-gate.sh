@@ -119,7 +119,11 @@ $missing
       return 0
     fi
     last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
-    report_ts="$(file_mtime "$d/report.md" || echo 0)"
+    # 127 是 perl 跑不起來，重跑 review 解決不了；其他失敗是 report.md 剛被刪，當成時間 0
+    report_ts="$(file_mtime "$d/report.md")" || {
+      [ $? -ne 127 ] || { printf '%s' "apply|opsx：$slug 讀不到 report.md 的修改時間：找不到 perl（file_mtime 要用它）。裝好 perl 再停。"; return 0; }
+      report_ts=0
+    }
     confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
     head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
     # 確認: <sha> 之後這個 branch 自己沒有新的一般 commit（只合併了 base 分支，merge commit 與它帶進來的別人的 commit 不算）就視同確認過
