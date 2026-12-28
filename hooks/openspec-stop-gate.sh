@@ -137,7 +137,8 @@ $missing
       fi
     fi
     if awk '/^### 待修（範圍內）/{on=1; next} /^#/{on=0} on && /^- /{f=1} END{exit !f}' "$d/report.md"; then
-      printf '%s' "apply|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目。invoke /opsx-workflow:apply ${slug} 修掉（tasks.md 的 R 群組），不要問要不要接。"
+      # 走到這裡 tasks 已全勾，apply 沒事可做；review 的確認 pass 清掉待修，沒修好會取消勾選再送 apply
+      printf '%s' "review|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目，R task 都勾了。invoke /opsx-workflow:review ${slug} 跑確認 pass，不要問要不要接。"
       return 0
     fi
   fi
