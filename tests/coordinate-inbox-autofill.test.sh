@@ -91,6 +91,29 @@ assert_eq "$(count '^opsx dispatch (sa|sb|rr) ')" 0 "session 的卡與還沒收 
 assert_eq "$(filled)" 2 "它們不算存量，補 2 張：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$R/openspec/workplan.yaml"
 
+# ========== session 不接的 feature 卡算進可派存量（正例），session 會接的不算（反例） ==========
+# 驗收：openspec/changes/session-takes-ring3-sql-tests/subs/session-takes-ready-test/specs/coordinate-inbox-autofill/spec.md
+# session 活著時，change 都做完的 m4 session 不接，只是這輪被派滿擋下；它算存量，收件匣就不補，也不記「下輪補」。
+# 六張 pr 站的卡排在 review 站的 m4 前面，用掉每輪上限
+sess_wp() { # <t4 的 status>
+  printf 'features:\n  - name: f\n    depends-on: []\n    prs:\n      - name: m1\n        branch: feat/m1/u\n        status: merged\n        depends-on: []\n        changes:\n          - name: s1\n            status: done\n  - name: g\n    depends-on: [m1]\n    prs:\n      - name: m4\n        branch: feat/m4/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: t4\n            status: %s\n' "$1" > "$R/openspec/workplan.yaml"
+}
+SIX_PR='{"slug":"q1","stage":"pr"},{"slug":"q2","stage":"pr"},{"slug":"q3","stage":"pr"},{"slug":"q4","stage":"pr"},{"slug":"q5","stage":"pr"},{"slug":"q6","stage":"pr"}'
+for row in "done 0 正例" "pending 1 反例"; do
+  set -- $row
+  reset; printf '1' > "$FLOOR"
+  sess_wp "$1"
+  printf '{"demo/@g":{"mode":"autopilot","agent":"claude","pane":"w1:g1","drive_pid":null,"worktree":"%s"}}' "$FX" > "$DISP"
+  printf '{"id":"cli:agent:list","result":{"agents":[{"pane_id":"w1:g1","agent_status":"working","cwd":"%s"}],"type":"agent_list"}}' "$FX" > "$FX/agents.json"
+  ready q1 q2 q3 q4 q5 q6 m4 > /dev/null
+  cards "[$SIX_PR,{\"slug\":\"m4\",\"stage\":\"review\"},$(inbox n1 P1)]"
+  round || fail "t4 $1 rc: $(cat "$FX/out")"
+  assert_eq "$(count '^opsx dispatch q[1-6] ')" 6 "$3：六張單卡用掉每輪上限：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^opsx dispatch (m4|n1|--feature) ')" 0 "$3：m4、n1 這輪都沒派出：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(grep -c '收件匣 demo/n1 下輪補' "$LOG")" "$2" "$3：t4 $1 時 n1 記「下輪補」$2 次：$(cat "$LOG")"
+done
+rm -f "$R/openspec/workplan.yaml"
+
 # ========== dispatch_new 不會派的待指派卡不算存量：分支被別的 worktree 佔著的卡 ==========
 reset
 printf 'created: 2026-11-07\n\nfeatures:\n  - name: fh\n    prs:\n      - name: rh\n        branch: feat/rh/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: rh\n            status: pending\n' > "$R/openspec/workplan.yaml"
