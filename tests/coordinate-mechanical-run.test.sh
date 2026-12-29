@@ -3,6 +3,7 @@
 # 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md、
 # openspec/changes/oneshot-load-limits/specs/coordinate-mechanical-run/spec.md（全機器一個代跑槽、skip 加註）
 # openspec/changes/mechrun-todo-not-pass/specs/coordinate-mechanical-run/spec.md（todo 加註）
+# openspec/changes/mechrun-out-and-stale-green/specs/coordinate-mechanical-run/spec.md（stdout 經 stdin 交給 answer、不留輸出檔）
 REAL_GIT="$(command -v git)"
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
@@ -28,7 +29,8 @@ opened() {
 verdict_of() { bash "$OPSX_ROOT/bin/opsx" test-record verdict a --repo "$WT" a.test.ts | cut -f2; }
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
-# fake pnpm：記 cwd 與參數；先印 $FX/pnpm-pre；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束。
+# fake pnpm：記 cwd 與參數；先印 $FX/pnpm-pre；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；
+# 印 $FX/pnpm-out 到 stdout、$FX/pnpm-err 到 stderr，以 $FX/pnpm-rc 結束。
 # 同時有兩支在跑時記一行到 $FX/pnpm.overlap（mkdir 是原子的）
 mkdir -p "$FX/pnpmbin"
 cat > "$FX/pnpmbin/pnpm" <<EOF
@@ -41,6 +43,7 @@ sleep 0.2
 rmdir "$FX/pnpm.running" 2>/dev/null
 echo ended >> "$FX/pnpm.ended"
 [ ! -f "$FX/pnpm-out" ] || cat "$FX/pnpm-out"
+[ ! -f "$FX/pnpm-err" ] || cat "$FX/pnpm-err" >&2
 exit "\$(cat "$FX/pnpm-rc")"
 EOF
 chmod +x "$FX/pnpmbin/pnpm"
@@ -51,7 +54,7 @@ run_gate() {
   wait_unlocked
   printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: %s\n' "$1" > "$A/gates.md"
   cards '[{"slug":"a","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","gate_id":"g1","question":"跑測試","recommended":"'"$1"'","options":[],"items":[],"needs":"run","by":"coordinator","waits_on":null,"action":null}}]'
-  rm -f "$FX/pnpm.calls" "$FX/pnpm-hold" "$FX/pnpm-pre"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
+  rm -f "$FX/pnpm.calls" "$FX/pnpm-hold" "$FX/pnpm-pre" "$FX/pnpm-err"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
 }
 # wait_for <檔> <grep pattern>：最多等 20 秒
 wait_for() { local n=0; until grep -q -- "$2" "$1" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done; grep -q -- "$2" "$1" 2>/dev/null; }
@@ -301,14 +304,6 @@ answer_call() { grep '^opsx answer a --gate g1 ' "$OPSX_FAKE_LOG" | tail -n 1; }
 # 寫紀錄之外的段落 fake git 照舊不走真 git（worktree list 是空的）
 assert_eq "$(git -C "$R" worktree list)" "" "寫紀錄那段之外 worktree list 不走真 git"
 export OPSX_TEST_REAL_GIT="$REAL_GIT" OPSX_TEST_REAL_GIT_UNDER="$WT"
-# 受保護目錄由代跑第一次建時，根目錄與 mechrun 都只有自己讀得到
-rm -rf "$OPSX_STATE_DIR-protected"
-run_gate "pnpm vitest run a.test.ts"
-round || fail "建受保護目錄 rc：$(cat "$FX/out")"
-wait_for "$A/gates.md" '^status: answered' || fail "建受保護目錄要作答：$(cat "$LOG")"
-wait_unlocked
-assert_eq "$(stat -f %Lp "$OPSX_STATE_DIR-protected")" 700 "受保護目錄的根是 700"
-assert_eq "$(stat -f %Lp "$OPSX_STATE_DIR-protected/mechrun")" 700 "受保護目錄的 mechrun 是 700"
 # 指令,exit,每檔行,要不要 --failed,a.test.ts 的判定
 while IFS=',' read -r cmd rc line failed want; do
   run_gate "$cmd"; opened; : > "$OPSX_FAKE_LOG"
@@ -319,15 +314,14 @@ while IFS=',' read -r cmd rc line failed want; do
   wait_for "$A/gates.md" '^status: answered' || fail "[$cmd exit $rc] 要作答：$(cat "$LOG")"
   wait_unlocked
   call="$(answer_call)"
-  case "$call" in *" --cmd $cmd --output-file "*) ;; *) fail "[$cmd exit $rc] 作答要帶 --cmd 與 --output-file：$call" ;; esac
+  case "$call" in *" --cmd $cmd --output-file - "*) ;; *) fail "[$cmd exit $rc] 作答要帶 --cmd 與 --output-file -：$call" ;; esac
   case "$call" in *" --run-dir $WT "*) ;; *) fail "[$cmd exit $rc] 作答要帶跑測試的 worktree：$call" ;; esac
   case "$call" in *" --failed "*) got=yes ;; *) got=no ;; esac
   assert_eq "$got" "$failed" "[$cmd exit $rc] --failed"
   case "$call" in *" -- 協調者代跑：$cmd → exit $rc"*) ;; *) fail "[$cmd exit $rc] 答案文字還是一行摘要：$call" ;; esac
-  out="${call#* --output-file }"; out="${out%% *}"
-  # 輸出檔放在 agent pane 寫不進的受保護目錄，pane 寫得進的 state 底下沒有輸出檔
-  case "$out" in "$OPSX_STATE_DIR-protected"/mechrun/*) ;; *) fail "[$cmd exit $rc] 輸出檔要放在受保護目錄底下：$out" ;; esac
-  ! ls "$OPSX_STATE_DIR"/mechrun/*.out >/dev/null 2>&1 || fail "[$cmd exit $rc] pane 寫得進的 state/mechrun 底下不能有輸出檔"
+  # 輸出經 stdin 交給 answer，哪裡都不留輸出檔
+  ! ls "$OPSX_STATE_DIR"/mechrun/*.out >/dev/null 2>&1 || fail "[$cmd exit $rc] state/mechrun 底下不能有輸出檔"
+  ! ls "$OPSX_STATE_DIR-protected"/mechrun/*.out >/dev/null 2>&1 || fail "[$cmd exit $rc] 受保護目錄的 mechrun 底下不能有輸出檔"
   assert_eq "$(records)" "$((n + 1))" "[$cmd exit $rc] 卡 a 的紀錄要多一筆：$(cat "$LOG")"
   assert_eq "$(verdict_of)" "$want" "[$cmd exit $rc] a.test.ts 的判定"
   assert_not_grep '代跑完答不進去' "$LOG"
@@ -370,19 +364,42 @@ assert_not_grep '代跑完答不進去' "$LOG"
 assert_eq "$(count '^notification show .*g1')" 0 "內容變了不通知：$(cat "$OPSX_FAKE_LOG")"
 "$REAL_GIT" -C "$WT" checkout -q -- a.test.ts
 
-# ========== 交輸出那一步寫檔失敗：照常作答，不帶紀錄選項，不記號（反例）==========
-rm -rf "$OPSX_STATE_DIR-protected/mechrun"; : > "$OPSX_STATE_DIR-protected/mechrun"
+# ========== 測試印到 stderr 的假檔行不進紀錄，紅例照樣從 stderr 讀（Scenario Outline，正例＋反例）==========
+# exit,每檔行,stderr 另印（/ 分行）,a.test.ts 的判定,紅例
+while IFS=',' read -r rc line extra want red; do
+  run_gate "pnpm vitest run a.test.ts"; opened; : > "$OPSX_FAKE_LOG"
+  printf '%s' "$rc" > "$FX/pnpm-rc"
+  if [ "$rc" = 0 ]; then tf='1 passed (1)'; t='3 passed (3)'; else tf='1 failed (1)'; t='1 failed | 2 passed (3)'; fi
+  printf ' %s\n\n Test Files  %s\n      Tests  %s\n' "$line" "$tf" "$t" > "$FX/pnpm-out"
+  printf ' ✓ fake.test.ts (9 tests)\n%s' "${extra:+${extra// \/ /$'\n'}$'\n'}" > "$FX/pnpm-err"
+  n="$(records)"
+  round || fail "[stderr exit $rc] rc：$(cat "$FX/out")"
+  wait_for "$A/gates.md" '^status: answered' || fail "[stderr exit $rc] 要作答：$(cat "$LOG")"
+  wait_unlocked
+  assert_eq "$(records)" "$((n + 1))" "[stderr exit $rc] 卡 a 的紀錄要多一筆：$(cat "$LOG") $(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(verdict_of)" "$want" "[stderr exit $rc] a.test.ts 的判定"
+  assert_eq "$(tail -n 1 "$J" | jq -r '.files["fake.test.ts"] == null')" true "[stderr exit $rc] 紀錄裡不能有 fake.test.ts"
+  case "$red" in
+    -) case "$(answer_of)" in *紅例：*) fail "[stderr exit $rc] 綠的答案不能有紅例：$(answer_of)" ;; esac ;;
+    *) case "$(answer_of)" in *"紅例：$red"*) ;; *) fail "[stderr exit $rc] 答案要有紅例：${red}：$(answer_of)" ;; esac ;;
+  esac
+done <<'ROWS'
+0,✓ a.test.ts (3 tests),,green,-
+1,× a.test.ts (3 tests | 1 failed),FAIL  a.test.ts > bad,red,bad
+ROWS
+
+# ========== stdout 是空的：照樣作答，不帶紀錄選項，不寫紀錄（反例）==========
 run_gate "pnpm vitest run a.test.ts"; opened; : > "$OPSX_FAKE_LOG"
-round || fail "寫檔失敗 rc：$(cat "$FX/out")"
-wait_for "$A/gates.md" '^status: answered' || fail "寫檔失敗也要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+printf '127' > "$FX/pnpm-rc"
+printf 'command not found\n' > "$FX/pnpm-err"
+n="$(records)"
+round || fail "stdout 空 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "stdout 空也要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 wait_unlocked
-case "$(answer_call)" in *--output-file*) fail "寫檔失敗就不帶 --output-file：$(answer_call)" ;; esac
-case "$(answer_call)" in *" --unrecorded "*) ;; *) fail "寫檔失敗要帶 --unrecorded 原因：$(answer_call)" ;; esac
-grep -q '輸出沒交給紀錄' "$LOG" || fail "log 要記輸出沒交給紀錄：$(cat "$LOG")"
-grep -q '協調者存不了代跑的輸出' "$OPSX_FAKE_LOG" || fail "agent 要知道是協調者存輸出失敗：$(cat "$OPSX_FAKE_LOG")"
-assert_not_grep '貼回完整的測試輸出' "$OPSX_FAKE_LOG"
-! ls "$OPSX_STATE_DIR"/mechrun/*.failed >/dev/null 2>&1 || fail "寫檔失敗不能記號"
-rm -f "$OPSX_STATE_DIR-protected/mechrun"
+case "$(answer_of)" in *"exit 127"*"輸出尾段："*) ;; *) fail "stdout 空的答案要有 exit 127 與輸出尾段：$(answer_of)" ;; esac
+case "$(answer_call)" in *--output-file*|*--cmd*) fail "stdout 空就不帶 --cmd、--output-file：$(answer_call)" ;; esac
+assert_eq "$(records)" "$n" "stdout 空不寫紀錄"
+assert_not_grep '代跑完答不進去' "$LOG"
 
 # ========== 型別檢查代跑不帶輸出檔，不寫紀錄（反例）==========
 run_gate "pnpm exec tsc --noEmit"; opened; : > "$OPSX_FAKE_LOG"
@@ -439,7 +456,8 @@ run_gate "pnpm vitest run a.test.ts"
 round || fail "逾時 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "逾時要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → 逾時 2 秒"*) ;; *) fail "逾時的答案要寫逾時幾秒：$(answer_of)" ;; esac
-case "$(answer_call)" in *" --failed -- "*) ;; *) fail "逾時算整次失敗，要帶 --failed：$(answer_call)" ;; esac
+# 被殺前 stdout 什麼都沒印，沒有可記的檔，不帶紀錄選項；有印出每檔行的逾時帶 --failed、判紅，見上面「逾時：每檔行印了」
+case "$(answer_call)" in *--output-file*|*--failed*) fail "逾時且 stdout 是空的不帶紀錄選項：$(answer_call)" ;; esac
 rm -f "$FX/pnpm.ended" "$FX/pnpm-hold"
 sleep 1
 [ ! -f "$FX/pnpm.ended" ] || fail "逾時要殺掉 pnpm，放行後它不該還在跑完"

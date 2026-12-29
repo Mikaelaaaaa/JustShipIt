@@ -90,6 +90,27 @@ gates; opened
 opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --failed --output-file "$F/vitest-fail.txt" -- "協調者代跑：pnpm vitest run a.test.ts → exit 1" >/dev/null || fail "answer 退出非 0：--failed"
 assert_eq "$(tail -n 1 "$J" | jq -r .run_failed)" true "--failed 的紀錄要標成整次失敗"
 opsx test-record verdict demo-card --repo "$R" a.test.ts | grep -q $'\tred' || fail "--failed 之後 a.test.ts 要判紅"
+# --output-file - 從 stdin 讀完整輸出，照輸出檔的規則寫紀錄（mechrun-out-and-stale-green D7）
+while IFS='|' read -r flag fx want; do
+  gates; opened
+  n="$(lines "$J")"
+  opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' $flag --output-file - -- "協調者代跑：pnpm vitest run a.test.ts" < "$fx" >/dev/null || fail "answer 退出非 0：stdin $fx"
+  assert_eq "$(lines "$J")" "$((n + 1))" "stdin 要多一筆紀錄：$fx"
+  assert_eq "$(tail -n 1 "$J" | jq -r .source)" answer "stdin 的 source：$fx"
+  assert_eq "$(opsx test-record verdict demo-card --repo "$R" a.test.ts | cut -f2)" "$want" "stdin 的 a.test.ts 判定：$fx"
+  assert_grep '^status: answered' "$C/gates.md"
+done <<EOF
+|$F/vitest-pass.txt|green
+--failed|$F/vitest-fail.txt|red
+EOF
+# stdin 是空的：交接出錯，在動 gates.md 之前拒答（D8）
+gates; opened
+n="$(lines "$J")"; before="$(cat "$C/gates.md")"
+rc=0; err="$(opsx answer demo-card --gate ring3-run --cmd 'pnpm vitest run a.test.ts' --output-file - -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" < /dev/null 2>&1 >/dev/null)" || rc=$?
+[ "$rc" != 0 ] || fail "stdin 是空的要退出非 0"
+printf '%s' "$err" | grep -qF '沒有收到輸出' || fail "stdin 是空的要說沒有收到輸出：$err"
+assert_eq "$(cat "$C/gates.md")" "$before" "stdin 是空的不能動 gates.md"
+assert_eq "$(lines "$J")" "$n" "stdin 是空的不寫紀錄"
 # 帶輸出檔但只記得到總數（一個案例都沒跑）：答案照寫，stderr 與送給 agent 的話都說不算任何檔（D11）
 printf '\n Test Files  no tests\n      Tests  no tests\n' > "$FX/vitest-none.txt"
 gates; opened
@@ -112,7 +133,7 @@ while IFS='|' read -r why want; do
     empty-cmd) set -- --cmd '' --output-file "$F/vitest-pass.txt" ;;
     empty-file) set -- --cmd 'pnpm vitest run a.test.ts' --output-file '' ;;
     not-run-gate) set -- --cmd 'pnpm vitest run a.test.ts' --output-file "$F/vitest-pass.txt" ;;
-    not-run-unrecorded) set -- --unrecorded 'No space left on device' ;;
+    unrecorded) set -- --unrecorded 'No space left on device' ;;
   esac
   case "$why" in not-run-*) set -- --gate pick "$@" ;; *) set -- --gate ring3-run "$@" ;; esac
   before="$(cat "$C/gates.md")"
@@ -130,7 +151,7 @@ missing-file|讀不到
 empty-cmd|--output-file 與 --cmd 要一起給
 empty-file|--output-file 與 --cmd 要一起給
 not-run-gate|不是 needs: run
-not-run-unrecorded|不是 needs: run
+unrecorded|不認得的選項 --unrecorded
 EOF
 # --run-dir 是代跑時測試實際跑的目錄：跟卡的 worktree 是同一個才寫紀錄，不同就不寫並說明，答案照寫
 OTHER="$FX/other-wt"; git -C "$R" worktree add -q --detach "$OTHER"
@@ -147,15 +168,6 @@ $R|1
 $OTHER|0
 EOF
 git -C "$R" worktree remove --force "$OTHER"
-# 協調者存不了代跑的輸出（--unrecorded）：不寫紀錄，送給 agent 的話說原因，不叫它貼回輸出（design D7）
-gates; opened
-n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
-err="$(opsx answer demo-card --gate ring3-run --unrecorded 'No space left on device' -- "協調者代跑：pnpm vitest run a.test.ts → exit 0" 2>&1 >/dev/null)" || fail "answer 退出非 0：--unrecorded"
-assert_eq "$(lines "$J")" "$n" "--unrecorded 不寫紀錄"
-printf '%s' "$err" | grep -qF '協調者存不了代跑的輸出，沒寫成測試紀錄：No space left on device' || fail "stderr 要說協調者存輸出失敗：$err"
-grep -qF '協調者存不了代跑的輸出' "$OPSX_FAKE_LOG" || fail "agent 要知道協調者存輸出失敗：$(cat "$OPSX_FAKE_LOG")"
-! printf '%s' "$err" | grep -q '貼回完整的測試輸出' || fail "--unrecorded 不能叫人貼回輸出：$err"
-assert_grep '^status: answered' "$C/gates.md"
 # 帶了輸出檔就只解析輸出檔，答案文字裡的測試輸出不算
 gates; opened
 printf 'No test files found, exiting with code 1\n' > "$FX/vitest-none-only.txt"
@@ -246,7 +258,7 @@ grep -q '對不上' "$OPSX_FAKE_LOG" || fail "agent 要知道對不上：$(cat "
 # 貼回的輸出有檔整檔跳過、沒加 -rs：紀錄照寫，提醒跟 hook 一樣交給 stderr 與 agent（module-skip D1）
 gates 'pytest tests'; opened
 n="$(lines "$J")"; : > "$OPSX_FAKE_LOG"
-err="$(opsx answer demo-card --gate ring3-run -- "$(cat "$F/pytest-modskip-nors.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：整檔跳過"
+err="$(opsx answer demo-card --gate ring3-run -- "$(printf '$ pytest tests\n'; cat "$F/pytest-modskip-nors.txt")" 2>&1 >/dev/null)" || fail "answer 退出非 0：整檔跳過"
 assert_eq "$(lines "$J")" "$((n + 1))" "整檔跳過的貼回照寫一筆：$err"
 printf '%s' "$err" | grep -q '整檔跳過' || fail "stderr 要說整檔跳過：$err"
 grep -q '整檔跳過' "$OPSX_FAKE_LOG" || fail "agent 要收到整檔跳過：$(cat "$OPSX_FAKE_LOG")"
