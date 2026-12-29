@@ -55,17 +55,16 @@ assert_fixed 'every row needs a matching case in the `測試：` file' "$STEP2"
 assert_fixed 'a missing row is MUST_FIX' "$STEP2"
 assert_fixed 'the finding names the missing row' "$STEP2"
 
-# --- logic-map-rebuild-converge D3、D5：Agent C 在跨信任邊界的輸入裡另查決定在使用者電腦上跑什麼的值；Agent B 的安全類不動 ---
-grep -F '**Agent C, adversarial**' "$STEP2" > "$FX/agent-c"; [ -s "$FX/agent-c" ] || fail "Step 2 找不到 Agent C 段"
+# --- logic-map-rebuild-converge D3、D5：Agent C 不論有沒有跨信任邊界都查決定在使用者電腦上跑什麼的值；Agent B 的安全類不動 ---
+# 跨信任邊界那句（main #420）由上面 pr-confirm-routing-and-map-reuse 段的 $AGC 斷言釘住
 grep -F '**Agent B, code quality**' "$STEP2" > "$FX/agent-b"; [ -s "$FX/agent-b" ] || fail "Step 2 找不到 Agent B 段"
-assert_fixed 'Among those inputs, check every value that decides what runs on the user'"'"'s machine: a command, a file list, a path, a setting or an environment variable in a gate'"'"'s recommendation or in what the code builds from it.' "$FX/agent-c"
-assert_fixed 'For each, find where it is validated, with file:line.' "$FX/agent-c"
-assert_fixed 'When nothing validates it, write what runs when it is `.`, a directory, `..` or a string with shell characters such as `;` or `$(…)`.' "$FX/agent-c"
-# main 的 #420 讓 Agent C 列出所有跨信任邊界的輸入；本卡原本的「其他輸入留給 Agent B」跟它相反，照 gate main-overlap-agent-c 刪掉
-assert_fixed 'When the change crosses a trust boundary, list every input the lower-trust side can write' "$FX/agent-c"
-assert_not_fixed 'stays with Agent B' "$FX/agent-c"
+assert_fixed 'Whether or not the change crosses a trust boundary, check every value that decides what runs on the user'"'"'s machine, such as a command, a file list, a path, a setting or an environment variable, in a gate'"'"'s recommendation or in what the code builds from it.' "$AGC"
+assert_fixed 'For each, find where it is validated, with file:line.' "$AGC"
+assert_fixed 'When nothing validates it, write what runs when it is `.`, a directory, `..` or a string with shell characters such as `;` or `$(…)`.' "$AGC"
+# 依附在跨信任邊界句後面時，agent 寫的 gate 建議被判為沒跨邊界就不查（review R1.3）
+assert_not_fixed 'Among those inputs' "$AGC"
 assert_fixed '安全 (trust boundary crossed without validation)' "$FX/agent-b"
-assert_not_fixed 'runs on the user' "$FX/agent-b"
+assert_not_fixed 'machine' "$FX/agent-b"
 assert_not_fixed 'runs on the user' "$(dirname "$SK")/../interrogate/references/reviewer-prompt.md"
 
 # --- review-scope-fallback（specs/skill-text-fixes）：刪 fallback 前先查規格與測試；範圍內含 diff 加了規格或讓它更常發生的情境 ---

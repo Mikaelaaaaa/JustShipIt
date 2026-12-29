@@ -81,18 +81,27 @@ for k in '#### Sorting ⚠ marks against the spec' \
   'with a `spec:` line, the marks the spec settles'; do
   assert_fixed "$k" "$WARN"
 done
-# 跑不到的分支是 Dn 或規格條目在 diff 裡唯一的實作時算違反；另有跑得到的實作才算程式整理；看不出來算沒經過決定（logic-map-rebuild-converge D1、D2、D4）
+# 跑不到的分支看有沒有跑得到的路徑做到 Dn 或規格條目：沒有就算違反（不論分支照做或做錯），有才算程式整理，看不出來算沒經過決定；使用者的 Dn 改過的條目改看那個 Dn（logic-map-rebuild-converge D1、D2、D4，review R1.1、R1.2）
 SPEC_SORT="$FX/spec-sort"; DESIGN_SORT="$FX/design-sort"
 awk 'index($0,"#### Sorting ⚠ marks against the spec")==1{on=1} index($0,"#### Sorting ⚠ marks against design.md")==1{on=0} on' "$SK" > "$SPEC_SORT"
 awk 'index($0,"#### Sorting ⚠ marks against design.md")==1{on=1} /^## /{on=0} on' "$SK" > "$DESIGN_SORT"
 [ -s "$SPEC_SORT" ] && [ -s "$DESIGN_SORT" ] || fail "section missing: Sorting ⚠ marks"
-assert_fixed 'An unreachable branch that is the only implementation of a spec entry in the diff is `bug：違反規格 <source>`: the behavior the entry asks for never runs, so the entry is not done.' "$SPEC_SORT"
-assert_fixed 'An unreachable branch that contradicts an entry the diff implements on another path that can run is `程式整理`, because it never runs.' "$SPEC_SORT"
-assert_fixed 'When you cannot tell whether the diff implements the entry on another path that can run, the mark is `沒經過決定`, so the user sees it.' "$SPEC_SORT"
-assert_fixed 'An unreachable branch that is the only implementation of a design Dn in the diff is `bug：違反 design Dn`: the behavior Dn asks for never runs, so Dn is not done.' "$DESIGN_SORT"
-assert_fixed 'An unreachable branch that contradicts a Dn the diff implements on another path that can run is `程式整理`, because it never runs.' "$DESIGN_SORT"
-assert_fixed 'When you cannot tell whether the diff implements Dn on another path that can run, the mark is `沒經過決定`, so the user sees it.' "$DESIGN_SORT"
-assert_fixed '`程式整理`: the branch cannot be reached, for example the type is wider than the schema allows, and no design Dn or spec entry is implemented only by it.' "$DESIGN_SORT"
+assert_fixed 'An unreachable branch is sorted by whether a path that can run in the diff does what the entry asks for.' "$SPEC_SORT"
+assert_fixed 'When a user'"'"'s Dn decides the same behavior, that Dn is the rule, as the bullets above say: the mark is `照 design Dn，改規格 <source>` when a path that can run does what that Dn says, and `bug：違反 design Dn` when none does.' "$SPEC_SORT"
+assert_fixed 'When no user'"'"'s Dn decides it and no path that can run in the diff does what the entry asks for, the mark is `bug：違反規格 <source>`, whether the unreachable branch does what the entry asks for or the opposite: the entry is not done.' "$SPEC_SORT"
+assert_fixed 'When a path that can run does what the entry asks for, the unreachable branch is `程式整理`, because it never runs.' "$SPEC_SORT"
+assert_fixed 'When you cannot tell whether a path that can run does what the entry asks for, the mark is `沒經過決定`, so the user sees it.' "$SPEC_SORT"
+assert_fixed 'An unreachable branch is sorted by whether a path that can run in the diff does what Dn asks for.' "$DESIGN_SORT"
+assert_fixed 'When none does, the mark is `bug：違反 design Dn`, whether the unreachable branch does what Dn asks for or the opposite: Dn is not done.' "$DESIGN_SORT"
+assert_fixed 'When one does, the unreachable branch is `程式整理`, because it never runs.' "$DESIGN_SORT"
+assert_fixed 'When you cannot tell whether a path that can run does what Dn asks for, the mark is `沒經過決定`, so the user sees it.' "$DESIGN_SORT"
+assert_fixed '`程式整理`: the branch cannot be reached, for example the type is wider than the schema allows, and a path that can run does what every design Dn and spec entry it touches asks for.' "$DESIGN_SORT"
+# 換個說法加回「跑不到就算程式整理」會多出 unreachable：兩段各只准 3 處
+[ "$(grep -o -i 'nreachable' "$SPEC_SORT" | wc -l | tr -d ' ')" -eq 3 ] || fail "規格段的 unreachable 不是 3 處：$(grep -n -i 'nreachable' "$SPEC_SORT")"
+[ "$(grep -o -i 'nreachable' "$DESIGN_SORT" | wc -l | tr -d ' ')" -eq 3 ] || fail "design 段的 unreachable 不是 3 處：$(grep -n -i 'nreachable' "$DESIGN_SORT")"
+# 舊的「唯一的實作」說法不在：它看分支是不是實作，漏掉跑不到又做錯、Dn 也沒別條實作的情況
+assert_not_fixed 'is the only implementation of' "$SK"
+assert_not_fixed 'is implemented only by it' "$SK"
 # 跑得到的分支不套這條（反例）：兩段都寫明
 for f in "$SPEC_SORT" "$DESIGN_SORT"; do
   assert_fixed 'A branch that can run is sorted by the rules above, never by this one.' "$f"
