@@ -123,7 +123,7 @@ ${tf_out}
     case "$st" in red|missing) ;; *) continue ;; esac
     bad="${bad}- ${f}：${st}（${why}）"$'\n'
     b="${f##*/}"
-    if [[ "$b" == *.test.sh ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh ${b%.sh}"
+    if [[ "$b" == *.test.sh ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh /${b%.sh}"
     elif [[ "$f" == herdr-board/tests/test_*.py ]] && [ -f "$wt/tests/run.sh" ]; then r="bash tests/run.sh ${b%.py}"
     elif [[ "$b" == *.py ]]; then r="pytest $f"
     else r="pnpm vitest run $f"; fi
