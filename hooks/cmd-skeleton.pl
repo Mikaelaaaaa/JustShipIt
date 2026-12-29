@@ -150,19 +150,24 @@ sub code_mask {
     # whether the character before $i, as the shell reads it, ends a word: bash drops \<newline> before it reads #,
     # and an escaped blank or operator is part of the word, so x\<newline>#y and a\ #b keep their #
     my $word_start = 1;
-    # The expansions still open at $i, innermost last. Bash opens no comment directly inside 'a' (((…)) and $((…))),
-    # 'p' (a parenthesis inside arithmetic) or 'b' (${…}), and one that is never closed runs to the end of the input.
-    # Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as at the top.
+    # The expansions still open at $i, innermost last. Bash opens no comment directly inside 'a' (((…)) in command
+    # position), 'A' ($((…))), 'p' (a parenthesis inside arithmetic) or 'b' (${…}), and one that is never closed runs to
+    # the end of the input. Inside 'c' ($(…), <(…), >(…)), 'q' (a parenthesis inside one) and 't' (`…`) comments work as
+    # at the top. After the close of 'A', 'c' and 't' the word goes on, so a # there is text; after 'a' and a plain
+    # subshell it starts a new word, and so does the text right after an opening backtick.
     # These frames follow bash only roughly, so a word-start # inside any of them whose rest of line holds a quote, a
     # backtick or << sets $raw: read as code where bash reads a comment, that character would hide the lines after it,
-    # and the caller hands the guards the whole command followed by its skeleton (design D16, D17). A comment inside `…` that bash ends
-    # at the closing backtick is one of these.
+    # and the caller hands the guards the whole command followed by its skeleton (design D16, D17). A comment inside `…`
+    # that bash ends at the closing backtick is one of these, so it is not cut there: the closing backtick is on its line.
     # shortcut: a case pattern's ) closes $(…) early, which $raw turns into over-blocking; count case and esac if a real command needs that comment
     # shortcut: paren_match reads # as text, so a quote in a comment inside $(…) inside $((…)) can make it two subshells, which $raw turns into over-blocking; skip comments inside $( in paren_match if a real command needs that
     my (@open, %match);
     my ($ticks, $raw, $clean_to) = (0, 0, -1);
     while ($i < $n) {
         my $c = substr $s, $i, 1;
+        # The backtick count is wrong when a shell-fed heredoc body with an odd number of backticks stays in the text: the
+        # next real closing backtick is then read as an opening one, and a # right after it would hide the rest of the line.
+        if ($c eq '#' && $word_start && $i && substr($s, $i - 1, 1) eq '`') { $raw = 1; last }
         if ($c eq '#' && $word_start && @open && $i > $clean_to) {
             my $nl = index $s, "\n", $i;
             $nl = $n if $nl < 0;
@@ -187,7 +192,7 @@ sub code_mask {
             ($end, $mark) = (index($s, "\n", $i), 'c');
         } else {
             my $top = @open ? $open[-1] : '';
-            my $in_arith = $top eq 'a' || $top eq 'p';
+            my $in_arith = $top =~ /[aAp]/;
             my $two = substr $s, $i, 2;
             substr($exp, $i, 1) = 'e' if $in_arith || $top eq 'b';
             if ($two eq '$$') {    # the PID: $${ and $$( open nothing
@@ -200,7 +205,7 @@ sub code_mask {
                 next;
             }
             if ($two eq '$(' && substr($s, $i + 2, 1) eq '(' && is_arith($s, $i + 1, \%match)) {
-                push @open, 'a';
+                push @open, 'A';
                 ($word_start, $i) = (0, $i + 3);
                 next;
             }
@@ -215,23 +220,25 @@ sub code_mask {
                 ($word_start, $i) = (0, $i + 2);
                 next;
             }
+            my $after = $c =~ /[\s;&|()<>]/;
             if ($c eq '`') {
                 if ($ticks) { pop @open while $open[-1] ne 't'; pop @open; $ticks-- }
-                else { push @open, 't'; $ticks++ }
+                else { push @open, 't'; $ticks++; $after = 1 }    # the text after the opening backtick is a command
             } elsif ($in_arith && $c eq '(') {
                 push @open, 'p';
             } elsif ($c eq '(' && ($top eq 'c' || $top eq 'q')) {
                 push @open, 'q';
             } elsif ($c eq ')' && $top =~ /[pqc]/) {
                 pop @open;
-            } elsif ($top eq 'a' && $c eq ')' && substr($s, $i + 1, 1) eq ')') {
+                $after = 0 if $top eq 'c';    # $(…) and <(…) end inside a word; a subshell ends a command
+            } elsif ($top =~ /[aA]/ && $c eq ')' && substr($s, $i + 1, 1) eq ')') {
                 pop @open;
-                ($word_start, $i) = (1, $i + 2);
+                ($word_start, $i) = ($top eq 'a', $i + 2);
                 next;
             } elsif ($top eq 'b' && $c eq '}') {
                 pop @open;
             }
-            $word_start = $c =~ /[\s;&|()<>]/;
+            $word_start = $after;
             $i++;
             next;
         }

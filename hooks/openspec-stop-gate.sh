@@ -2,7 +2,7 @@
 # Stop：branch 對到的卡，agent 要停時依 stage_name 看下一站。要擋就 block 並說原因：
 #   有等人答的 open gate（會擋的 gate 扣掉「卡在接」）時每一站都放行；dispatch 條目有 released_at（opsx release 放掉）時也放行。其餘：
 #   有 tasks.md 且沒有會擋的 open gate 時主殼或子殼 spec 不合 Gherkin 寫法；apply 站 tasks.md 仍有 - [ ]、status.json tests 不是 green、有 commit 但 review 沒跑
-#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目；
+#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目、workplan mr: none 的卡待修清空後沒有「確認: content:<雜湊>」或跟點名的 openspec 檔現在的內容對不上；
 #   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
 #   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
 #   wait 站（等你審：MR 與邏輯表都好了、使用者還沒審過）一律放行；
@@ -19,7 +19,8 @@ source "$OPSX_ROOT/bin/lib/check.sh"
 
 MAX_BLOCKS=3
 # 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）最多 5 秒，逾時當查不到。
-# 呼叫端設了 1 到 5 的整數就用它；沒設、0（mr_forge 的 alarm 0 等於不限時）、非數字或更大一律用 5，超過 10 秒 hook 會被殺掉
+# 呼叫端設了 1 到 5 的整數就用它；沒設、0（mr_forge 的 alarm 0 等於不限時）、非數字或更大一律用 5，超過 10 秒 hook 會被殺掉。
+# babysit 站查 forge 前再取它與 mr_stop_timeout（6 減已用秒數，1 到 5 秒）的較小值
 MR_STOP_BUDGET=5
 case "${OPSX_MR_TIMEOUT:-}" in ''|*[!0-9]*) OPSX_MR_TIMEOUT=$MR_STOP_BUDGET ;; esac
 [ "$OPSX_MR_TIMEOUT" -ge 1 ] && [ "$OPSX_MR_TIMEOUT" -le "$MR_STOP_BUDGET" ] || OPSX_MR_TIMEOUT=$MR_STOP_BUDGET
@@ -47,7 +48,7 @@ confirmed_covers_head() { # <確認的 sha> <HEAD sha>
 
 # 印要擋的原因；空字串表示放行。
 stop_reason() { # <dir> <slug> <stage>
-  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha why
+  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha why content_hash hash_rc no_mr
   # 等人答的 gate、背景的 subagent 與 reviewer 是合法的等待，事實欄位的檢查排在它們後面
   if [ "$(st_open_gates_blocking "$d")" -eq 0 ] && ! st_subagent_running "$d" && ! st_review_running "$d"; then
     missing="$(check_facts "$d")"
@@ -120,7 +121,15 @@ $missing
     # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
     # 看 HEAD 而不是 workplan 的 branch：session 可能在另一個 branch 上 commit
     # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變，report 時間也就不讀
-    if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; }; then
+    # 是不是無 MR 卡只看 workplan 的 mr: none：report.md 留著舊 ## MR 段落、本地分支或主線不在，都不關掉重審。
+    # 這裡只讀 workplan（一次 awk），不查 git 也不查 forge，forge 掛住時 hook 仍留得出時間放行
+    no_mr=0; [ "$(wp_pr_field "$(repo_top)" "$slug" mr)" = none ] && no_mr=1
+    # 只取第一個詞：範本在同一行帶 <!-- 註解 -->，照抄時後面的字不算確認內容
+    confirmed="$(sed -n 's/^確認: *\([^ 	<]*\).*/\1/p' "$d/report.md" | head -1)"
+    # 無 MR 卡的 content: 確認行跟 commit 無關：這一關不判，交給下面的內容雜湊比對。
+    # 卡改成要開 MR 後還留著 content: 確認行時照判，認不得 sha 就送回 review 一次
+    if { [ "$no_mr" -eq 0 ] || [ "${confirmed#content:}" = "$confirmed" ]; } && ! st_mr_in_report "$d" \
+      && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; }; then
       last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
       # 1 是 report.md 剛被刪，當成時間 0。其他退出碼是 perl 跑不起來（127 找不到、126 不能執行）：
       # grant gate 也靠 perl，agent 連 Bash 都跑不了，擋下只會空轉，交給主流程放行
@@ -129,7 +138,6 @@ $missing
         [ "$why" = 1 ] || { printf '%s' "noperl|perl 跑不起來（退出碼 ${why}），讀不到 report.md 的修改時間，裝好或修好 perl 再派"; return 0; }
         report_ts=0
       }
-      confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
       head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
       if [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
         printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
@@ -140,6 +148,15 @@ $missing
       # 走到這裡 tasks 已全勾，apply 沒事可做；review 的確認 pass 清掉待修，沒修好會取消勾選再送 apply
       printf '%s' "review|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目，R task 都勾了。invoke /opsx-workflow:review ${slug} 跑確認 pass，不要問要不要接。"
       return 0
+    fi
+    # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：待修清空後確認行一定要是點名檔現在的內容雜湊，
+    # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何 openspec 檔（st_content_hash 回 3）時沒有內容可確認，不擋
+    if [ "$no_mr" -eq 1 ]; then
+      hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
+      if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then
+        printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、刪掉、讀不了，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
+        return 0
+      fi
     fi
   fi
   case "$stage" in
@@ -206,8 +223,10 @@ write_auto_gate() { # <dir> <slug> <站>；站是 facts 時問的是事實欄位
     printf '選項: %s (Recommended) | 停在這裡，把卡在哪寫進 gates.md 等人\n' "$redo"
     printf '建議: %s\n' "$redo"
     printf '預設: hook 不再擋這一站\n'
-  } | opsx_append "$f"
+  } | OPSX_GATES_LOCK_SECONDS="$STOP_GATES_LOCK_SECONDS" opsx_append_gate "$f"   # 回 3 是鎖被占、沒寫：下次停住再開
 }
+# hooks.json 給這支 hook 10 秒，被砍就等於放行；等鎖的時間要連同前面的檢查一起放得進去
+STOP_GATES_LOCK_SECONDS=2
 
 # 放行不等於這一站做完（真做完時 hook 會擋，導向下一站）：只報停在哪、為什麼。
 # 印「push|原因」或「quiet|原因」。等待類不推：gate 由 coordinate 的 gate 事件送，MR 能合併由「可以合併」送、合不了由「MR 卡住」送，其餘只是狀態，看板看得到。
@@ -296,20 +315,28 @@ esac
 if [ "$stage" = wait ]; then rm -f "$state"; stop_record "等你審"; say_once "[$slug] 停住：等你審，看完跑 opsx approve $slug --sha <審的版本>"; exit 0; fi
 
 # 背景工作還在跑：agent 只能等通知，這一輪不算沒接站。babysit 站先判，在跑就不查 forge：兩件都做會超過 hook 的 10 秒
-bg_wait=""
-[ "$stage" = babysit ] && st_background_running "$(jqr '.transcript_path')" && bg_wait=1
+bg_wait=""; bg_checked=""
+if [ "$stage" = babysit ]; then
+  bg_checked=1
+  st_background_running "$(jqr '.transcript_path')" && bg_wait=1
+fi
 # babysit 站只查一次 forge：stop_reason 看合併了沒、babysit_reason 看卡在哪，都讀這一份
 mr_out=""; mr_rc=0; mr_stderr=""
 if [ "$stage" = babysit ] && [ -z "$bg_wait" ] && [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
   # stderr 分開收：成功時只讀 stdout 的 JSON，快取寫不進去的 mkdir、mktemp 錯誤不能混進去；建不了暫存檔就丟掉 stderr，失敗時錯誤文字改用 stdout
   mr_errf="$(mktemp 2>/dev/null)" || mr_errf=/dev/null
+  # 前面讀 transcript 用掉的秒數從 forge 上限扣掉；mr_json 的逾時訊息讀這個環境變數，要 export
+  mr_budget="$(mr_stop_timeout "$SECONDS")"
+  [ "$OPSX_MR_TIMEOUT" -le "$mr_budget" ] || OPSX_MR_TIMEOUT=$mr_budget
+  export OPSX_MR_TIMEOUT
   mr_out="$(mr_json "$d" 2>"$mr_errf")" || mr_rc=$?
   [ "$mr_errf" = /dev/null ] || { mr_stderr="$(cat "$mr_errf")"; rm -f "$mr_errf"; }
 fi
 
 out=""
 [ -n "$bg_wait" ] || out="$(stop_reason "$d" "$slug" "$stage")"
-if [ -n "$out" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
+# babysit 站上面已讀過 transcript，不再讀第二次：大 transcript 讀一次就要數百毫秒
+if [ -n "$out" ] && [ -z "$bg_checked" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
 # 找不到 perl：跟啟動參數遺失一樣，agent 自己解決不了，放行並通知協調者
 case "$out" in noperl\|*) rm -f "$state"; stop_record "${out#*|}"; say_once "[$slug] 停住：${out#*|}"; exit 0 ;; esac
 if [ -z "$out" ]; then
@@ -336,7 +363,9 @@ last_stage=""; n=0; gated="-"; last_fp=""
 if [ "$last_stage" != "$want" ] || [ "$last_fp" != "$fp" ]; then n=0; gated="-"; fi
 
 if [ "$n" -ge "$MAX_BLOCKS" ]; then
-  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want"
+  # 記下寫入的結果，不讓 set -e 在這裡結束 hook（沒有輸出等於放行）：鎖被占要照擋，其他失敗才放行
+  wrc=0
+  titled_gate_open "$d" "$want" || [ "$gated" = gated ] || write_auto_gate "$d" "$slug" "$want" || wrc=$?
   if titled_gate_open "$d" "$want"; then
     printf '%s %s gated %s\n' "$want" "$n" "$fp" | opsx_replace "$state"
     stop_record "連續 ${n} 次沒接 ${want}，已開「卡在接」gate"
@@ -348,7 +377,22 @@ if [ "$n" -ge "$MAX_BLOCKS" ]; then
     rm -f "$said" "$said.sent"
     stop_block "$reason"
   fi
-  n=0; gated="-"
+  # 「卡在接」不是因為鎖而寫不進去（symlink、目錄寫不進去）：擋下去永遠等不到題，放行並記下來；
+  # 看板上沒有題可答，所以回報協調者（design D13）
+  if [ "$wrc" != 3 ]; then
+    stop_record "連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 寫不進 gates.md（exit ${wrc}）"
+    exit 0
+  fi
+  # 鎖被占：照擋、次數往上加，下次停住再開；因鎖再擋滿 MAX_BLOCKS 次就不是暫時的，放行並回報協調者（design D16）
+  if [ "$n" -ge $((MAX_BLOCKS * 2)) ]; then
+    stop_record "連續 ${n} 次沒接 ${want}，「卡在接」gate 的鎖一直被占著"
+    say_once "[$slug] 停住：連續 ${n} 次沒接 ${want}，「卡在接」gate 的鎖一直被占著"
+    exit 0
+  fi
+  printf '%s %s - %s\n' "$want" "$((n + 1))" "$fp" | opsx_replace "$state"
+  rm -f "$said" "$said.sent"
+  stop_block "$reason"
 fi
 
 mkdir -p "$(dirname "$state")"
