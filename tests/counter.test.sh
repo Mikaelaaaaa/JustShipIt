@@ -50,6 +50,24 @@ assert.ok(ov.includes('cards.filter(waitsOnYou)'), '等你格的大數字算子 
 const top = html.slice(html.indexOf('function renderTop('), html.indexOf('\n}', html.indexOf('function renderTop(')));
 assert.ok(top.includes('fCards().filter(waitsOnYou)'), '頂列看板的等你數算子 change 等你的卡');
 assert.ok(html.includes('const waitsOnYou=c=>needsYou(c)||subWaiting(c,data.sessions||[]).length>0;'), 'waitsOnYou 的定義');
+// 等不等你只照 collect 的 needs_you：派出卡上只有代跑題（needs_you false）不算，要人回的題算（sub-coordinator-gates-todo specs/board-web）
+const nyLine = /^const needsYou=.*$/m.exec(html);
+assert.ok(nyLine, 'index.html 要有 needsYou 的定義');
+const needsYou = new Function(nyLine[0] + ';return needsYou;')();
+const runOnly = {repo: 'b', slug: 'b-run', waiting: {type: '等待決定', gate_id: 'run1', needs: 'run', by: 'coordinator'}, needs_you: false};
+const asks = {repo: 'b', slug: 'b-ask', waiting: {type: '等待決定', gate_id: 'g1'}, needs_you: true};
+assert.strictEqual(needsYou(runOnly), false, '派出卡只有代跑題時不算等你');
+assert.strictEqual(needsYou(asks), true, '派出卡有要人回的題時算等你');
+assert.strictEqual(counterHtml([runOnly, asks], inA, needsYou), '<button class="link" data-act="scope-all">全部 <b>1</b></button>', '等你數不算只有代跑題的卡');
+// 分組小條的分類也照 needs_you：只有代跑題的卡歸「沒在等你」，不算「要你跑」（review R1.2）
+const wcS = html.indexOf('function waitCat('), wcE = html.indexOf('\n}', wcS);
+const waitCat = new Function('needsYou', html.slice(wcS, wcE + 2) + ';return waitCat;')(needsYou);
+assert.strictEqual(waitCat(runOnly), 'none', '只有代跑題的卡在分組小條歸 none');
+assert.strictEqual(waitCat({...runOnly, needs_you: true}), 'run', '要你跑的題照舊歸 run');
+assert.strictEqual(waitCat(asks), 'decision', '要人回的題照 type 分類');
+// 抽屜標頭的 you 樣式照 needsYou，問題框照 waiting 顯示（review R1.4）
+assert.ok(html.includes('<header class="dh${needsYou(c)?\' you\':\'\'}">'), '抽屜標頭的等你樣式要經 needsYou');
+assert.ok(html.includes("${c.waiting?askBox(c):'<p class=\"note\">沒有在等你</p>'}"), '抽屜的問題框照 waiting 顯示');
 const act = /data-act="([^"]+)"/.exec(scoped)[1];
 assert.ok(html.includes(`if(a==='${act}'){setScope('all');return;}`), `click handler 要處理 data-act="${act}"，並把範圍切回全部`);
 JS

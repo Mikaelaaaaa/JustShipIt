@@ -569,4 +569,41 @@ done
 NB="$(mk_opsx_repo 'n1/repo')"; mkdir -p "$NB/openspec/changes/archive/2026-11-01-x"
 GN="$(mk_opsx_repo 'n[1]/repo')"
 assert_eq "$(opsx new --name x --repo "$GN" -- 鄰居有歸檔)" x "n[1]/repo 沒有 x 的歸檔"
+
+# --- 點名守衛或繞過的卡要說是不是安全問題：驗收 openspec/changes/spec-card-archive-mechanisms/subs/new-guard-finding/specs/guard-finding-intake/spec.md ---
+GF="$(mk_opsx_repo gf)"
+agent_new() { (cd "$GF" && export OPSX_CARD=foo && opsx new "$@" 2>&1); }
+# 一般場景
+out="$(agent_new --name gf-proxy --kind-of-work incident --impact security --evidence 重現指令 --repo "$GF" -- hooks/opsx-grant-gate.sh 的 http 代理可繞過)"
+assert_eq "$?" 0 "incident＋security 開卡：$out"
+out="$(agent_new --name gf-glob --kind-of-work planned --not-security 只是解析缺口，不放行 --repo "$GF" -- bin/lib/cmdsegments.py 的 glob 路徑讀不全)"
+assert_eq "$?" 0 "--not-security 開卡：$out"
+assert_grep '^not_security: 只是解析缺口，不放行$' "$GF/openspec/changes/gf-glob/inbox.md"
+out="$(agent_new --name gf-plain --kind-of-work planned --repo "$GF" -- hooks/opsx-grant-gate.sh 的 http 代理可繞過)"
+assert_eq "$?" 2 "planned 點名守衛要拒絕：$out"
+case "$out" in *"--impact security"*"--not-security"*) ;; *) fail "拒絕要說帶 incident＋security 或 --not-security：$out" ;; esac
+[ ! -d "$GF/openspec/changes/gf-plain" ] || fail "拒絕時不能建殼"
+out="$(agent_new --name gf-board --kind-of-work planned --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "沒點名守衛照開：$out"
+# 邊界場景
+out="$(agent_new --name gf-empty --kind-of-work planned --not-security "" --repo "$GF" -- 守衛放行 symlink 寫檔)"
+assert_eq "$?" 2 "空理由不算：$out"
+out="$(agent_new --name gf-data --kind-of-work incident --impact data --evidence x --repo "$GF" -- 守衛放行 symlink 寫檔)"
+assert_eq "$?" 2 "incident 但沒有 security：$out"
+out="$(agent_new --name gf-ev --kind-of-work planned --evidence hooks/security-guard.sh:358 --repo "$GF" -- 測試紀錄解析器的缺口)"
+assert_eq "$?" 2 "守衛檔只出現在 evidence 也算：$out"
+out="$(agent_new --name gf-up --kind-of-work planned --repo "$GF" -- 守衛 BYPASS 大寫)"
+assert_eq "$?" 2 "英文字眼不分大小寫：$out"
+# 使用者開的卡也照這條
+out="$(cd "$GF" && opsx new --name gf-user --repo "$GF" -- security-guard 繞過 2>&1)"
+assert_eq "$?" 2 "使用者開的卡也要說：$out"
+case "$out" in *"--impact security"*"--not-security"*) ;; *) fail "使用者開的卡拒絕訊息要說帶哪一個：$out" ;; esac
+# R5.2（D23）：說是安全事故又說不是，兩個只能帶一個；有沒有守衛字眼都拒絕
+out="$(agent_new --name gf-both --kind-of-work incident --impact security --evidence 重現指令 --not-security 不是 --repo "$GF" -- hooks/opsx-grant-gate.sh 的 http 代理可繞過)"
+assert_eq "$?" 2 "security 與 --not-security 同時帶要拒絕：$out"
+case "$out" in *"--not-security"*) ;; *) fail "拒絕訊息要說 --not-security：$out" ;; esac
+[ ! -d "$GF/openspec/changes/gf-both" ] || fail "同時帶兩個不能建殼"
+out="$(agent_new --name gf-both2 --kind-of-work incident --impact data,security --evidence x --not-security 不是 --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 2 "沒有守衛字眼也拒絕：$out"
+[ ! -d "$GF/openspec/changes/gf-both2" ] || fail "沒有守衛字眼同時帶兩個也不能建殼"
 echo ok
