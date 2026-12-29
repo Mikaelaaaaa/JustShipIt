@@ -224,9 +224,13 @@ assert_eq "$(cat "$two_a")" "$OLD" "同時觸發的第一支回舊快取"
 assert_eq "$(cat "$two_b")" "$OLD" "同時觸發的第二支回舊快取"
 wait_unlock "$CACHE.flock"
 assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "兩支 collect 同時觸發只抓一次"
-# collect 一回來就殺掉它整個 process group（server.py 逾時會 killpg collect），背景重抓仍要寫完快取
+# collect 一回來就殺掉它整個 process group（server.py 逾時會 killpg collect），背景重抓仍要寫完快取。
+# fork 出的子程序先停 0.5 秒才往下走：沒等子程序 setsid 就回的實作，背景重抓會跟著整組被殺。
+# override 要帶 () 原型，否則 `fork // exit 0` 的 // 會被當成 fork 的參數，整段 perl 編不過
+mkdir -p "$FX/slowfork"
+printf 'BEGIN { *CORE::GLOBAL::fork = sub () { my $p = CORE::fork(); select(undef, undef, undef, 0.5) if defined $p && !$p; $p } }\n1;\n' > "$FX/slowfork/SlowFork.pm"
 stale_cache
-PATH="$SLOWBIN:$PATH" perl -e 'setpgrp(0, 0); exec @ARGV' bash -c '
+PATH="$SLOWBIN:$PATH" PERL5LIB="$FX/slowfork" PERL5OPT=-MSlowFork perl -e 'setpgrp(0, 0); exec @ARGV' bash -c '
   source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/stage.sh"; source "$OPSX_ROOT/bin/lib/mr.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load
   OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$1" >/dev/null; kill -KILL 0' _ "$C"
 wait_unlock "$CACHE.flock"
@@ -269,6 +273,16 @@ assert_eq "$j" "$OLD" "鎖檔打不開時回舊快取"
 sleep 0.5
 assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "鎖檔打不開時不查 forge"
 rmdir "$CACHE.flock"
+# 鎖檔是 symlink（specs/symlink-safe-writes「鎖檔與標記檔不跟 symlink」）：不跟過去建檔、回舊快取、結束碼 0、不查 forge。
+# 這段不能叫 flock_free：它用 >> 開檔，會跟著 symlink 把目標建出來
+stale_cache; rm -f "$CACHE.flock" "$FX/flock-victim"; ln -s "$FX/flock-victim" "$CACHE.flock"
+j="$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"; rc=$?
+assert_eq "$rc" 0 "鎖檔是 symlink 時 collect 不能失敗"
+assert_eq "$j" "$OLD" "鎖檔是 symlink 時回舊快取"
+sleep 0.5
+assert_no_file "$FX/flock-victim"
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "鎖檔是 symlink 時不查 forge"
+rm -f "$CACHE.flock"
 # 快取年紀對到的錯誤欄位（Scenario Outline）：超過 10 倍 TTL 時 error 寫秒數與重抓一直沒成功，其餘欄位照快取
 # 599 那列用 598：設 mtime 到 mr_age 讀之間可能跨過一秒；同樣原因，error 裡的秒數容許多 2 秒
 age_row() { # <秒> <error 要不要有>

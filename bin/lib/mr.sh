@@ -53,12 +53,13 @@ print(json.dumps(d))'
 
 # 過期快取的背景重抓（只有 OPSX_MR_STALE_OK=1 的 collect 會走到）。一個 MR 同時只有一支：<cache>.flock 上的 flock，
 # 鎖 fd 跟著 exec 進背景重抓，它結束或被殺時 kernel 放鎖，所以沒有接手這一步。鎖檔建了就不刪：刪掉後別支會在新 inode 上拿到第二把鎖。
-# 拿不到鎖或鎖檔打不開就不重抓，collect 照回舊快取。
+# 拿不到鎖或鎖檔打不開就不重抓，collect 照回舊快取。鎖檔在沙盒可寫的 cache 目錄裡、collect 在沙盒外跑，
+# 所以開檔不跟 symlink（O_NOFOLLOW），也不在 FIFO 上卡住（O_NONBLOCK），兩種都算打不開。
 # 子程序 setsid 並 exec 之後父程序才回（close-on-exec 的 pipe 讀到 EOF），collect 回來時背景重抓已離開它的 process group
 # （server.py 逾時會 killpg collect）；三個 fd 都接 /dev/null，collect 的 stdout 才關得掉。
 mr_refresh_bg() { # <card dir> <cache>
   OPSX_MR_TIMEOUT=60 perl -MFcntl=:DEFAULT,:flock -MPOSIX=setsid,_exit -e '
-    open(my $lock, ">>", shift) or exit 0;
+    sysopen(my $lock, shift, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600) or exit 0;
     flock($lock, LOCK_EX | LOCK_NB) or exit 0;
     fcntl($lock, F_SETFD, 0) or exit 0;
     pipe(my $r, my $w) or exit 0;
