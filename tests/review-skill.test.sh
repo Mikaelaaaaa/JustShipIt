@@ -55,6 +55,18 @@ assert_fixed 'every row needs a matching case in the `測試：` file' "$STEP2"
 assert_fixed 'a missing row is MUST_FIX' "$STEP2"
 assert_fixed 'the finding names the missing row' "$STEP2"
 
+# --- logic-map-rebuild-converge D3、D5：Agent C 不論有沒有跨信任邊界都查決定在使用者電腦上跑什麼的值；Agent B 的安全類不動 ---
+# 跨信任邊界那句（main #420）由上面 pr-confirm-routing-and-map-reuse 段的 $AGC 斷言釘住
+grep -F '**Agent B, code quality**' "$STEP2" > "$FX/agent-b"; [ -s "$FX/agent-b" ] || fail "Step 2 找不到 Agent B 段"
+assert_fixed 'Whether or not the change crosses a trust boundary, check every value that decides what runs on the user'"'"'s machine, such as a command, a file list, a path, a setting or an environment variable, in a gate'"'"'s recommendation or in what the code builds from it.' "$AGC"
+assert_fixed 'For each, find where it is validated, with file:line.' "$AGC"
+assert_fixed 'When nothing validates it, write what runs when it is `.`, a directory, `..` or a string with shell characters such as `;` or `$(…)`.' "$AGC"
+# 依附在跨信任邊界句後面時，agent 寫的 gate 建議被判為沒跨邊界就不查（review R1.3）
+assert_not_fixed 'Among those inputs' "$AGC"
+assert_fixed '安全 (trust boundary crossed without validation)' "$FX/agent-b"
+assert_not_fixed 'machine' "$FX/agent-b"
+assert_not_fixed 'runs on the user' "$(dirname "$SK")/../interrogate/references/reviewer-prompt.md"
+
 # --- review-scope-fallback（specs/skill-text-fixes）：刪 fallback 前先查規格與測試；範圍內含 diff 加了規格或讓它更常發生的情境 ---
 grep -F -- '- **Act on**' "$STEP3" > "$FX/acton"; [ -s "$FX/acton" ] || fail "Step 3 找不到 Act on 段"
 grep -F '範圍內 = the failure scenario' "$STEP3" > "$FX/scope"; [ -s "$FX/scope" ] || fail "Step 3 找不到範圍內／範圍外定義段"
@@ -201,6 +213,29 @@ for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 
   'write one line `確認: <sha>` (the current HEAD) in report.md' 'Write it also when the review sent nothing back but HEAD has moved since' \
   'While an item is still open, write no such line.'; do
   assert_fixed "$k" "$FX/confirm"
+done
+# review-confirm-openspec-only：確認 pass 逐項決定讀法。只看 Confirm pass 那一行，句子搬進子項就紅
+grep -F -- '- **Confirm pass**' "$STEP4" | head -1 > "$FX/confirm1"
+assert_in_order() {
+  awk -v a="$1" -v b="$2" '{i=index($0,a); j=index($0,b)} END{exit !(i>0 && j>i)}' "$3" \
+    || fail "'$1' 要出現在 '$2' 前面，同一行：$(basename "$3")"
+}
+CP_OS='An item whose cited file is under `openspec/`, which is not in git, has no diff on any card, `mr: none` or not'
+CP_TOP='re-read the current full text of that file from the main checkout, the repo top that holds `openspec/`'
+CP_REL='resolving a path relative to the card directory under `openspec/changes/<slug>/`'
+CP_DIFF='Every other item: re-read only the diff since the report'"'"'s commit or its last `確認:` line.'
+CP_NONE='On a card whose PR in `openspec/workplan.yaml` has `mr: none`, also re-read the full text of the `openspec/` files tasks.md names.'
+# 一般卡的待修項目點名 openspec 檔（正例）、mr: none 卡有 commit（正例）：openspec 項目讀全文，不看卡有沒有 mr: none
+assert_in_order "$CP_OS" "$CP_TOP" "$FX/confirm1"
+assert_in_order "$CP_TOP" "$CP_REL" "$FX/confirm1"
+# 修在 git 追蹤的檔的項目只讀 diff（反例）
+assert_in_order "$CP_REL" "$CP_DIFF" "$FX/confirm1"
+# 沒有 MR 的卡確認時讀點名檔的全文（正例）
+assert_in_order "$CP_DIFF" "$CP_NONE" "$FX/confirm1"
+assert_fixed '  - Fixed: move it to Act on with the fixing commit, or `commit 無（openspec/ 不進 git）` for an item fixed under `openspec/`.' "$FX/confirm"
+# 以有沒有 commit 分卡、把兩組檔說成同一組、每張卡都讀全文，都是被取代的寫法
+for k in 'A card with commits reads that diff only' 'the same files the Step 1 `mr: none` rule hands the reviewers' 'every card re-reads the full text'; do
+  assert_not_fixed "$k" "$STEP4"
 done
 # R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
 assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"

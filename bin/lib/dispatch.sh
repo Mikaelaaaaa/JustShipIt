@@ -92,8 +92,8 @@ PY
     why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" || rc=$?
     case "$rc" in
       0) ;;
-      # 只有 3（hook 沒被信任、被停用或副本過期）按 Trust all 有用；2 是問不到 codex，其他是信任檢查自己出錯
-      3) die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive" ;;
+      # 3 的原因與修法由 codex_trust 一起印，只有它知道是哪一種原因；2 是問不到 codex，其他是信任檢查自己出錯
+      3) die "dispatch: codex 的 opsx hook 沒有生效，autopilot 下 grant / stop 閘門都不會跑，不派。${why}。或改用 --mode interactive" ;;
       2) die "dispatch: 問不到 codex，確認不了 opsx hook 有沒有生效（${why}），不派。先確認 PATH 上的 codex 裝好、codex app-server 跑得起來，或改用 --mode interactive" ;;
       *) die "dispatch: codex 信任檢查本身失敗（退出碼 ${rc}：${why}），確認不了 opsx hook 有沒有生效，不派。改用 --mode interactive，或回報這段輸出" ;;
     esac
