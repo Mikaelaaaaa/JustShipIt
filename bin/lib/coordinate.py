@@ -1635,7 +1635,6 @@ class Round:
         if rc != 0:
             self.dispatch_failed(c, key, err, "重派開不了 session",
                                  "pane %s：%s；opsx dispatch --feature 失敗：%s；看板上重派或停掉" % (c["dispatch"].get("pane"), why, one_line(err)[:150]), scope=key)
-            self.takes.pop((top, feature), None)
             return
         self.dispatch_ok(key)
         self.memo["_redispatched"][key] = self.now.isoformat(timespec="seconds")
@@ -2540,15 +2539,20 @@ class Round:
                     continue
                 # 停了、放掉或 pane 已收但 worktree 還在的單卡不會自己合併，擋整個 feature 就永遠不開；只把它從 --only 拿掉，它的分支留給它自己
                 single = released + stopped + orphaned
+                # 協調者停的卡 dispatch_new 同一輪就單卡派回去，只有人停的才真的不會自動派
+                requeued = [s for s in stopped if coordinate_stopped(self.dispatch_file.get("%s/%s" % (repo, s)))]
+                stopped = [s for s in stopped if s not in requeued]
                 if released:
                     self.log("-- %s 的 feature %s 不交 %s：放掉了、worktree 還在，照單卡派" % (repo, name, "、".join(released)))
                 if stopped:
                     self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(stopped)))
+                if requeued:
+                    self.log("-- %s 的 feature %s 不交 %s：協調者停下等重派、worktree 還在，照單卡派" % (repo, name, "、".join(requeued)))
                 if orphaned:
                     self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，照單卡派" % (repo, name, "、".join(orphaned)))
                 if single and not slugs:
-                    if released or orphaned:
-                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released + orphaned)))
+                    if released or orphaned or requeued:
+                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released + orphaned + requeued)))
                     if stopped:
                         self.log("-- %s 的 feature %s 不開 session：%s 停了，不會自動派" % (repo, name, "、".join(stopped)))
                     continue

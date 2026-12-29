@@ -1904,6 +1904,20 @@ round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch --feature g ')" 1 "worktree 不在的停掉單卡不擋：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
+# m3 是協調者停的（stopped_by coordinate）、worktree 還在，是 g 唯一一張：dispatch_new 同一輪就單卡派它，
+# log 不能說它不會自動派
+mkdir -p "$R/.claude/worktrees/m3"
+printf '{"demo/m3":{"mode":"stopped","stopped_by":"coordinate","stopped_mode":"autopilot","agent":"claude","pane":"w1:p3","drive_pid":null,"branch":"feat/m3/u","worktree":"%s"}}' "$R/.claude/worktrees/m3" > "$DISP"
+cards '[{"slug":"m3"}]'
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^opsx dispatch m3 ')" 1 "協調者停、worktree 還在的 m3 照單卡派：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep "^opsx dispatch --feature g" "$OPSX_FAKE_LOG"
+assert_not_grep "不會自動派" "$LOG"
+grep 'feature g 不交 m3' "$LOG" | grep -q '照單卡派' || fail "協調者停的 m3 要記照單卡派：$(cat "$LOG")"
+grep 'feature g 不開 session' "$LOG" | grep '照單卡派' | grep -q 'm3' || fail "只剩協調者停的 m3 要記能開工的卡都照單卡派：$(cat "$LOG")"
+rmdir "$R/.claude/worktrees/m3"
+rm -f "$MEMO"; printf '{}' > "$DISP"
+
 # m3 單卡派過、opsx release 放掉、pane 已收、worktree 還在（session-dispatch「放掉的卡在依賴合併後單卡派」）：
 # 單卡派回原 worktree，不開 session，log 不說它已經單卡派著
 mkdir -p "$R/.claude/worktrees/m3"
