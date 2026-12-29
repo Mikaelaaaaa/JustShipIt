@@ -22,6 +22,8 @@ for f in tests/a.test.sh tests/b.test.sh tests/hooks.test.sh tests/s.test.sh her
   tests/test_a.py tests/foo_test.py packages/db/src/kb.test.ts apps/web/lib/format.spec.ts; do
   printf 'x\n' > "$R/$f"
 done
+# pytest 紀錄裡的檔要有測試定義才寫得進去
+printf 'def test_x():\n    pass\n' | tee "$R/tests/test_a.py" > "$R/tests/foo_test.py"
 git -C "$R" add src tests herdr-board packages apps
 git -C "$R" commit -qm src
 mk_change "$R" demo-card
@@ -36,8 +38,8 @@ rec() { # <卡> <PASS|FAIL> <名>…：tests/run.sh 的輸出寫成一筆紀錄
     out="${out}${st} ${n} (1s)"$'\n'
     if [ "$st" = PASS ]; then p=$((p + 1)); else f=$((f + 1)); fi
   done
-  # run.sh 只認第一個參數當篩選字，好幾個檔一起跑就是不帶篩選字
-  printf '%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
+  # 不帶篩選字的 run.sh 跑全部，紀錄的範圍是全部測試檔；貼回的輸出開頭帶上指令
+  printf '$ bash tests/run.sh\n%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
 }
 set_result() { # <名> <green|red|missing>
   case "$2" in
@@ -61,18 +63,37 @@ while IFS='|' read -r ra rb listed name other; do
   out="$(cg "git commit -m 'feat: a'")"
   assert_eq "$(decision "$out")" deny "a=$ra b=$rb 要擋"
   has "$out" "$listed" || fail "a=$ra b=$rb 要列出 ${listed}：$(reason "$out")"
-  has "$out" "bash tests/run.sh $name" || fail "a=$ra b=$rb 要給 bash tests/run.sh ${name}：$(reason "$out")"
+  reason "$out" | grep -qxF -- "- bash tests/run.sh $name" || fail "a=$ra b=$rb 要給 bash tests/run.sh ${name}：$(reason "$out")"
   ! has "$out" "${other}：" || fail "a=$ra b=$rb 綠的 $other 不該列為不合格：$(reason "$out")"
 done <<'EOF'
-missing|green|tests/a.test.sh|a|tests/b.test.sh
-red|green|tests/a.test.sh|a|tests/b.test.sh
-green|missing|tests/b.test.sh|b|tests/a.test.sh
-green|red|tests/b.test.sh|b|tests/a.test.sh
+missing|green|tests/a.test.sh|/a.test|tests/b.test.sh
+red|green|tests/a.test.sh|/a.test|tests/b.test.sh
+green|missing|tests/b.test.sh|/b.test|tests/a.test.sh
+green|red|tests/b.test.sh|/b.test|tests/a.test.sh
 EOF
 reset; set_result a red; set_result b green
 out="$(cg "git commit -m 'feat: a'")"
 has "$out" "tests/a.test.sh：red" || fail "red 要寫出狀態：$(reason "$out")"
 has "$out" "failed 1" || fail "red 要寫出原因：$(reason "$out")"
+
+# ---------- 重跑指令不帶出同前綴或同字尾的其他檔 ----------
+reset
+printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R1\n  - 測試：tests/mr.test.sh\n' > "$C/tasks.md"
+out="$(cg "git commit -m 'feat: a'")"
+assert_eq "$(decision "$out")" deny "mr.test.sh 沒紀錄要擋"
+reason "$out" | grep -qxF -- "- bash tests/run.sh /mr.test" || fail "要給只跑 mr.test.sh 的指令：$(reason "$out")"
+printf '%s' "$BG" > "$C/tasks.md"
+# 拿閘門給的篩選字交給真的 run.sh 選檔：只選中 mr.test.sh，不選同字尾的 x-no-mr、同前綴的 mr-extra
+S="$FX/select/tests"
+mkdir -p "$S"
+cp "$OPSX_ROOT/tests/run.sh" "$S/run.sh"
+printf 'exit 0\n' > "$S/mr.test.sh"
+printf 'exit 0\n' > "$S/x-no-mr.test.sh"
+printf 'exit 0\n' > "$S/mr-extra.test.sh"
+sel="$(bash "$S/run.sh" /mr.test 2>&1)" || fail "run.sh /mr.test 失敗：$sel"
+assert_eq "$(printf '%s\n' "$sel" | grep '^START ')" "START mr" "/mr.test 只選中 mr.test.sh"
+sel="$(bash "$S/run.sh" no-mr 2>&1)" || fail "run.sh no-mr 失敗：$sel"
+assert_eq "$(printf '%s\n' "$sel" | grep '^START ')" "START x-no-mr" "不帶 / 的舊篩選字照舊用子字串比對"
 
 # ---------- 跑完測試又改了檔，擋下 ----------
 reset; rec demo-card PASS a b
@@ -197,8 +218,8 @@ has "$out" "沒有別的測試檔" || fail "「無」只給這一行沒有別的
 vitest_out=$' RUN  v2.1.8 /x\n\n ✓ packages/db/src/kb.test.ts (2 tests) 3ms\n ✓ apps/web/lib/format.spec.ts (1 test) 1ms\n\n      Tests  3 passed (3)\n'
 pytest_out=$'tests/test_a.py ..                 [ 66%]\ntests/foo_test.py .                [100%]\n\n======= 3 passed in 0.02s =======\n'
 reset
-printf '%s' "$vitest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts' >/dev/null || fail "vitest add 失敗"
-printf '%s' "$pytest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/foo_test.py' >/dev/null || fail "pytest add 失敗"
+printf '$ pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts\n%s' "$vitest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pnpm vitest run packages/db/src/kb.test.ts apps/web/lib/format.spec.ts' >/dev/null || fail "vitest add 失敗"
+printf '$ pytest tests/test_a.py tests/foo_test.py\n%s' "$pytest_out" | opsx test-record add --source answer --card demo-card --repo "$R" --cmd 'pytest tests/test_a.py tests/foo_test.py' >/dev/null || fail "pytest add 失敗"
 rec demo-card PASS hooks
 for file in packages/db/src/kb.test.ts tests/hooks.test.sh tests/test_a.py apps/web/lib/format.spec.ts tests/foo_test.py; do
   printf '## 1. x\n\n- [x] 1.1 a\n  - 測試：%s\n' "$file" > "$C/tasks.md"

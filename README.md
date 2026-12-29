@@ -1,3 +1,5 @@
+**English** · [繁體中文](README.zh-TW.md)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/justshipit-logo-dark.svg" />
@@ -7,155 +9,175 @@
 
 <p align="center"><b>A Claude Code plugin that takes each change from an inbox card to a reviewed pull request, tracks every card on one board, and leaves the merge to you.</b></p>
 
-<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT" /></a></p>
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="Licence: MIT" /></a></p>
 
-<a href="docs/assets/board-demo.mp4"><img src="docs/assets/board-demo.gif" alt="JustShipIt 看板操作錄影：開看板，點一張卡從右側滑出抽屜，按允許回 gate，再切到變更、已歸檔、紀錄三頁。點圖看高畫質 mp4" width="100%" /></a>
+<a href="docs/assets/board-demo.mp4"><img src="docs/assets/board-demo.gif" alt="Screen recording of the JustShipIt board. A card opens a drawer on the right, a gate is answered with Allow, then the Changes, Archived, and Log pages are shown. Click for the full-resolution MP4." width="100%" /></a>
 
-## <a id="why"></a>解決什麼問題
+## Why it exists
 
-同時讓好幾個 Claude Code agent 做事，難的是記得每件事做到哪、哪個 agent 在等你。JustShipIt 讓每個改動先有 spec 和先寫的測試，review 過了才開 PR，所有卡放在同一個看板，只有要授權或要你選的事才寫成 gate 找你。合併永遠由你按，每支 PR 附一張只從 diff 畫出的邏輯表，讓你照 code 實際的條件判斷 AI 寫的邏輯。
+When several Claude Code agents work at the same time, the hard part is tracking how far each change has gone and which agent is waiting for you. JustShipIt gives every change a spec and tests written before the code. A pull request opens only after review passes. All cards sit on one board. An agent asks you something only when it needs permission or a decision, and it asks by writing a gate.
 
-## <a id="how"></a>怎麼運作
+You always press merge yourself. Each pull request comes with a logic map drawn from the diff alone, so you judge the logic by what the code does, not by what the agent says it does.
 
-一個想法先變成一張收件卡，之後依序經過 explore、grill、propose、apply、review、pr、babysit，每一站是一個 skill，產出的文件都留在 `openspec/changes/<卡>/`。agent 在 worktree 裡做，測試沒綠、review 沒過就不會往下走。需要你授權或做選擇時，它寫一筆 gate 然後先做別的。
+## How it works
+
+An idea starts as an inbox card. The card then passes through seven stations in order: explore, grill, propose, apply, review, pr, and babysit. Each station is a skill, and each skill writes its output to `openspec/changes/<card>/` in the target repository. Agents work in git worktrees. A card does not move on while its tests are red or its review has not passed. When an agent needs your permission or a choice, it writes a gate and moves on to other work.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
-  <img src="docs/assets/architecture-light.svg" alt="架構圖：一張卡從收件經 explore、grill、propose、apply、review、pr、babysit，由人合併後 archive。opsx lead、drive、coordinate 在背景推進，agent pane 寫 gate 與狀態給看板，PR 開在 GitHub 或 GitLab，人只回 gate 與按合併" width="100%" />
+  <img src="docs/assets/architecture-light.svg" alt="Architecture diagram. A card moves from the inbox through explore, grill, propose, apply, review, pr, and babysit, and is archived after a person merges it. opsx lead, drive, and coordinate move cards forward in the background. Agent panes write gates and status for the board. Pull requests open on GitHub or GitLab. The person only answers gates and presses merge." width="100%" />
 </picture>
 
-三個角色在背景推進：
+Three background roles move cards forward:
 
-- `opsx drive`：`opsx dispatch <卡> --mode autopilot` 開 worktree 與 herdr pane 後在背景啟動，每輪看卡的狀態送下一站，從 explore 推到開 MR、產出邏輯表，停下等你審。審過之後接 babysit，解衝突、修 CI。卡上有開著的 gate 時它等你回。MR 開著、不是 draft、沒衝突、CI 綠、沒有未解的 review 五項都綠就停。
-- `opsx coordinate`：launchd 每 5 分鐘跑一輪，收尾已合併的卡、通知等你回的 gate、重派 pane 死掉的卡，並派依賴都已合併的 P0、P1 卡。它不送站，也不合併。
-- `opsx lead`：協調者 session。卡停下來要人處理時會收到通知，把每個 gate 連同建議轉給你，不替你回。它也列出可合併的卡與不會互相衝突的合併順序，合併後停掉 pane 並歸檔。
+- `opsx drive` starts when you run `opsx dispatch <card> --mode autopilot`, which opens a worktree and a herdr pane. Each loop, it reads the card's state and sends the card to the next station. It runs from explore to an open merge request with a logic map, then stops for your review. After you approve, it runs babysit to resolve conflicts and fix CI. It waits while the card has an open gate. It stops when the merge request is open, is not a draft, has no conflicts, has green CI, and has no unresolved review threads.
+- `opsx coordinate` runs every 5 minutes through launchd. It closes out merged cards, notifies you of gates waiting for an answer, re-dispatches cards whose pane has died, and dispatches P0 and P1 cards whose dependencies have merged. It does not move cards between stations, and it does not merge.
+- `opsx lead` is the coordinator session. It receives a notification when a card stops and needs a person. It passes each gate to you with a recommendation and does not answer for you. It also lists the cards that are ready to merge and a merge order that avoids conflicts. After a merge, it stops the pane and archives the card.
 
-你要做的只有兩件事：
+You do two things:
 
-- **回 gate。** push、開 MR、安裝套件這類要授權的事，或要你選的事，都會變成一筆 gate。在看板回，或跑 `opsx answer <卡> --gate <id> <文字>`。
-- **合併永遠留給人。** 在看板按「合併」或跑 `opsx merge <卡>`，只寫一次性核准，由 agent 執行那一次合併，agent 自己合不了。合併前可以看邏輯表，判斷這支 PR 實際做了什麼。
+- **Answer gates.** Actions that need permission, such as a push, opening a merge request, or installing a package, become gates. Choices that only you can make also become gates. Answer on the board or run `opsx answer <card> --gate <id> <text>`.
+- **Merge.** Press **Merge** on the board or run `opsx merge <card>`. This writes a one-time approval, and an agent then performs that one merge. An agent cannot approve its own merge. Read the logic map before you merge to see what the pull request does.
 
-## <a id="features"></a>功能
+## Features
 
-- **固定流程。** 每一站一個 skill，每一站留下文件，事後查得到每個決定的來源。
-- **先寫測試。** apply 每條 task 先寫測試、看它紅，再寫 code。review 在測試沒綠時拒絕開始。
-- **三位 reviewer。** spec 對照、程式品質、對抗式審查平行跑；chore 與 bug-fix 的小卡只跑一位合併 reviewer、不跑對抗式審查。範圍內的問題退回 apply，範圍外的開成新卡。
-- **邏輯表。** 開 MR 時產一次，從 diff 畫出功能清單、流程圖與條件表，只看 code，不看說明。你審過才往下走。
-- **大卡自動拆。** 太大的卡拆成 session、主 change、子 change，確認一次後照 workplan 做，見 [references/work-split.md](references/work-split.md)。
-- **授權閘門。** 沒給過授權的動作一律寫成 gate，agent 不在終端機乾等。
+- **A fixed sequence of stations.** Each station is one skill and leaves a document, so you can trace where every decision came from.
+- **Tests first.** For each task, apply writes the test, runs it to see it fail, and then writes the code. Review refuses to start while tests are red.
+- **Three reviewers.** A spec-conformance reviewer, a code-quality reviewer, and an adversarial reviewer run in parallel. Small chore and bug-fix cards get one merged reviewer and no adversarial review. Findings within the card's scope go back to apply. Findings outside the scope become new cards.
+- **Logic map.** When the merge request opens, the logic-map skill reads only the diff and produces a feature list, a flowchart, and a condition table. It does not read the description or the commit messages. The card waits until you have reviewed the map.
+- **Splitting large cards.** A card that is too large is split into a session, a main change, and sub-changes. You confirm the split once, and the work then follows the workplan. See [references/work-split.md](references/work-split.md).
+- **Permission gate.** Any action that you have not granted becomes a gate. The agent does not sit waiting in the terminal.
 
-### 看板
+### The board
 
-看板的資料全由 `opsx collect` 從卡的檔案、狀態目錄、herdr 與 MR 狀態算出來，自己不存狀態。
+`opsx collect` computes all board data from the card files, the state directory, herdr, and merge request status. The board stores no state of its own.
 
-- 頂端是導覽（看板、變更、已歸檔、紀錄）、搜尋與一個篩選按鈕。
-- 總覽先看等你處理的卡、各階段分布、agent 與 MR、各 repo 進度。
-- 欄內的卡依功能分組，可收合。
-- 點一張卡從右側滑出抽屜，gate 在抽屜裡按選項就能回。
-- 卡片細節頁讀卡目錄裡的文件，也能停止、重新指派或改等級。
-- 已合併的卡可以封存，背後跑 `openspec archive`。
-- herdr 右側 pane 是同一份清單的終端機版本。
+- The top bar has navigation (Board, Changes, Archived, Log), search, and a filter button.
+- The overview shows the cards waiting for you, the spread of cards across stations, agents and merge requests, and progress per repository.
+- Cards in each column are grouped by feature, and groups can collapse.
+- Click a card to open a drawer from the right. You can answer a gate from the drawer.
+- The card detail page shows the documents in the card's directory. From there you can stop the card, re-dispatch it, or change its priority.
+- You can archive a merged card. The board runs `openspec archive` for you.
+- A herdr side pane shows the same list in the terminal.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/board-web-framed.png" alt="看板：頂端導覽與搜尋、總覽，下面是依階段排的欄，欄內依功能分組" /><br /><sub>看板：一眼看到哪些卡在等你、每一欄做到哪</sub></td>
-    <td width="50%"><img src="docs/assets/drawer-web-framed.png" alt="抽屜：點卡片後從右側滑出，上方是等你允許的 gate 與選項按鈕，下方是進度與卡片資訊" /><br /><sub>抽屜：不離開看板就能回 gate、看進度</sub></td>
+    <td width="50%"><img src="docs/assets/board-web-framed.png" alt="Board: navigation, search, and overview at the top, with columns by station below, grouped by feature" /><br /><sub>Board: which cards wait for you and how far each column has got</sub></td>
+    <td width="50%"><img src="docs/assets/drawer-web-framed.png" alt="Drawer: opens from the right after a card is clicked, with the gate and its option buttons at the top and progress and card details below" /><br /><sub>Drawer: answer a gate and see progress without leaving the board</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/card-detail-web-framed.png" alt="卡片細節頁：gate、操作按鈕、卡目錄的文件清單與內容" /><br /><sub>細節頁：讀卡目錄的每份文件，停止或重新指派這張卡</sub></td>
-    <td width="50%"><img src="docs/assets/changes-web-framed.png" alt="變更頁：依 repo 分組列出每個 openspec change 的狀態、階段與等級" /><br /><sub>變更頁：依 repo 看每個 change 的階段與等級</sub></td>
+    <td width="50%"><img src="docs/assets/card-detail-web-framed.png" alt="Card detail page: gates, action buttons, and the list and contents of the card's documents" /><br /><sub>Detail page: read each document of the card, stop it, or re-dispatch it</sub></td>
+    <td width="50%"><img src="docs/assets/changes-web-framed.png" alt="Changes page: every openspec change grouped by repository, with status, station, and priority" /><br /><sub>Changes: the station and priority of each change, by repository</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/archived-web-framed.png" alt="已歸檔頁：依 repo 分組列出做完的卡，每張一行標題與 slug" /><br /><sub>已歸檔：依 repo 查做完的卡</sub></td>
-    <td width="50%"><img src="docs/assets/log-web-framed.png" alt="紀錄頁：依日期分組的時間軸，每列是時間、卡、誰做的、內容與類別標籤，上方可篩你回的、替你做的決定、指派與合併" /><br /><sub>紀錄：你回的、替你做的決定、指派與合併，一條時間軸</sub></td>
+    <td width="50%"><img src="docs/assets/archived-web-framed.png" alt="Archived page: finished cards grouped by repository, one line per card with title and slug" /><br /><sub>Archived: finished cards, by repository</sub></td>
+    <td width="50%"><img src="docs/assets/log-web-framed.png" alt="Log page: a timeline grouped by date. Each row shows time, card, actor, content, and a category tag. Filters at the top select your answers, decisions made for you, dispatches, and merges." /><br /><sub>Log: your answers, decisions made for you, dispatches, and merges on one timeline</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/opsx-tui-demo-framed.png" alt="herdr 右側 TUI 看板：待處理、進行中、待指派、收件匣、已完成，一行一卡" /><br /><sub>herdr 右側 pane：▲ 是等你回的 gate，● 是 agent 正在做的卡，Enter 跳到那張卡的 pane</sub></td>
+    <td width="50%"><img src="docs/assets/opsx-tui-demo-framed.png" alt="herdr side-pane board in the terminal: waiting for you, in progress, unassigned, inbox, and done, one card per line" /><br /><sub>herdr side pane: ▲ marks a gate waiting for you, ● marks a card an agent is working on, and Enter jumps to that card's pane</sub></td>
     <td width="50%"></td>
   </tr>
 </table>
 
-<sub>截圖中的專案與卡片都是虛構的示範資料。</sub>
+<sub>The projects and cards in the screenshots are made-up demo data. The interface text is in Traditional Chinese.</sub>
 
-## <a id="install"></a>安裝
+## Install
 
-需要：
+You need:
 
-- Claude Code 2.1.275 以上，並在設定開啟沙盒，安全模型靠它
-- Python 3.11 以上
-- openspec CLI：`npm i -g @fission-ai/openspec`
-- `gh` 或 `glab`，用來開 PR 與 MR
-- herdr，看板與派工用
+- Claude Code 2.1.275 or later, with the sandbox turned on in settings. The security model depends on it.
+- Python 3.11 or later.
+- The openspec CLI: `npm i -g @fission-ai/openspec`.
+- `gh` or `glab`, to open pull requests and merge requests.
+- herdr, a terminal workspace tool with workspaces, tabs, and panes. JustShipIt runs each agent in a herdr pane and adds the board as a herdr plugin.
+
+Install the plugin from Claude Code:
 
 ```
 /plugin install opsx-workflow --marketplace Mikaelaaaaa/JustShipIt
 ```
 
-裝完在終端機跑一次全域初始化，再到每個要用的 repo 根目錄初始化：
+Run the global set-up once in a terminal, then initialise each repository you want to use from its root directory:
 
 ```
 bash <plugin root>/bin/opsx init --global
 opsx init
 ```
 
-之後用 `opsx new --name <卡名> -- "一句話說你要做什麼"` 開一張收件卡（卡名也會是 PR 名和 branch 名），在看板按派工，或在 Claude Code 裡跑 `/opsx-workflow:explore <卡>`。
+To open an inbox card, run `opsx new --name <card-name> -- "one sentence on what you want to do"`. The card name also becomes the pull request name and the branch name. Then press dispatch on the board, or run `/opsx-workflow:explore <card>` in Claude Code.
 
-| 平台 | 支援程度 |
-|------|---------|
-| macOS | 全部。`opsx init --global` 用 launchd 裝每日 `opsx sync` 與每 5 分鐘的 `opsx coordinate` |
-| Linux | skills 與 `opsx` CLI 可用。沒有 `launchctl`，`opsx sync` 與 `opsx coordinate` 要自己排程 |
-| Windows | 沒測過。`opsx` 是 bash 腳本 |
+| Platform | Support |
+|----------|---------|
+| macOS | Full. `opsx init --global` uses launchd to install a daily `opsx sync` and a 5-minute `opsx coordinate`. |
+| Linux | The skills and the `opsx` CLI work. There is no `launchctl`, so you schedule `opsx sync` and `opsx coordinate` yourself. |
+| Windows | Not tested. `opsx` is a bash script. |
 
-使用者層設定、沙盒與授權檔、herdr socket、新電腦 onboarding 見 [docs/setup.md](docs/setup.md)。
+[docs/setup.md](docs/setup.md) covers user-level settings, the sandbox and grant files, the herdr socket, and setting up a new computer. That document is in Traditional Chinese.
 
-## <a id="commands"></a>常用指令
+## Common commands
 
-| 指令 | 做什麼 |
-|------|--------|
-| `opsx init --global` | 裝一次：CLI、狀態目錄、看板 plugin、全域設定 |
-| `opsx init` | 在目前 repo 裝 openspec 與 opsx schema |
-| `opsx new --name <卡名> -- <一句話>` | 開一張收件卡 |
-| `opsx dispatch <卡>` | 派給 agent：開 worktree、pane，送出第一句 |
-| `opsx answer <卡> --gate <id> <文字>` | 回 agent 留下的 gate |
-| `opsx approve <卡> --sha <審的版本>` | 審過 MR，讓卡往下走；要自動合併加 `--auto-merge` |
-| `opsx merge <卡>` | 一次性核准合併，在沙盒外執行 |
-| `opsx stop <卡>` | 停下派出去的卡 |
-| `opsx sync` | 把指派給你的 issue 與程式碼裡的 `shortcut:` 註解撈進收件匣 |
-| `opsx lead` | 開協調者 session，回報全部卡的進度 |
+| Command | What it does |
+|---------|--------------|
+| `opsx init --global` | One-time set-up: the CLI, the state directory, the board plugin, and global settings |
+| `opsx init` | Install openspec and the opsx schema in the current repository |
+| `opsx new --name <card> -- <sentence>` | Open an inbox card |
+| `opsx dispatch <card>` | Hand the card to an agent: open a worktree and a pane, and send the first prompt |
+| `opsx answer <card> --gate <id> <text>` | Answer a gate an agent left |
+| `opsx approve <card> --sha <reviewed commit>` | Approve the reviewed merge request so the card moves on. Add `--auto-merge` to merge automatically. |
+| `opsx merge <card>` | Write a one-time merge approval. Run it outside the sandbox. |
+| `opsx stop <card>` | Stop a dispatched card |
+| `opsx sync` | Pull issues assigned to you and `shortcut:` comments in the code into the inbox |
+| `opsx lead` | Open the coordinator session, which reports progress on every card |
 
-完整清單：`opsx --help`。
+For the full list, run `opsx --help`.
 
-## <a id="security"></a>安全模型
+## Security model
 
-- 開啟 Claude Code 沙盒後，agent 只能寫目前 repo、worktree 與 opsx 狀態目錄。JustShipIt 不替你開沙盒。
-- push、開 MR、遷移資料庫這類動作，授權閘門先看你給過什麼授權。沒給就寫成 gate。
-- 合併核准存在沙盒內寫不到的位置，只有你在沙盒外的終端機或看板寫得進去。
-- herdr socket 只有協調者 session 連得到，一般 agent 的 herdr 動作走受限的佇列。
+- With the Claude Code sandbox on, an agent can write only to the current repository, its worktrees, and the opsx state directory. JustShipIt does not turn the sandbox on for you.
+- For actions such as a push, opening a merge request, or a database migration, the permission gate checks which grants you have given. If there is no grant, the action becomes a gate.
+- Merge approvals are stored in a location that the sandbox cannot write to. Only you can write there, from a terminal outside the sandbox or from the board.
+- Only the coordinator session can connect to the herdr socket. Other agents send their herdr actions through a restricted queue.
 
-細節與尚未驗證的地方見 [docs/setup.md](docs/setup.md)。
+[docs/setup.md](docs/setup.md) lists the details and the parts not yet verified.
 
-## <a id="docs"></a>文件
+## Repository layout
 
-| 文件 | 內容 |
-|------|------|
-| [docs/setup.md](docs/setup.md) | 安裝、使用者層設定、沙盒與授權檔、herdr socket、onboarding、看板與收件匣子命令 |
-| [references/work-split.md](references/work-split.md) | 大卡怎麼拆成 session、主 change、子 change |
-| [references/priority.md](references/priority.md) | 卡的等級 P0、P1、P2 怎麼算 |
-| [references/grants.md](references/grants.md) | 授權三級：哪些直接做、哪些要授權、哪些只有人能做 |
-| [UPSTREAM.md](UPSTREAM.md) | 從別處搬進來或蒸餾過的檔，來源與版本 |
+```
+skills/        One skill per station (explore, grill, propose, apply, review, pr, babysit) plus lead, dispatch, logic-map, and others
+bin/opsx       CLI entry point. `opsx <cmd>` loads bin/lib/<cmd>.sh
+hooks/         Claude Code hooks: prompt router, commit gate, permission gate, stop gate (registered in hooks/hooks.json)
+herdr-board/   Web board (server.py, web/index.html) and terminal pane (tui.py). Both only read `opsx collect` output.
+schemas/opsx/  The openspec schema that `opsx init` installs in a target repository
+templates/     Claude Code settings templates that `opsx init` merges in
+references/    Shared rules: grant levels, priority, work splitting
+tests/         Shell and Python tests (bash tests/run.sh)
+```
 
-## <a id="status"></a>狀態
+## Documentation
 
-- **可用。** 流程的每一站、網頁看板與 herdr 右側 pane、授權閘門、背景派工與協調。
-- **部分。** Linux 上沒有內建排程。Windows 沒測過。
-- **規劃中。** 1.0 任一台電腦裝好就能從收件跑到 PR。2.0 卡的 worktree 能在 Orca IDE 裡開，執行層從 herdr 換成 Orca。
+All linked documents are in Traditional Chinese.
 
-## <a id="contributing"></a>參與開發
+| Document | Contents |
+|----------|----------|
+| [docs/setup.md](docs/setup.md) | Installation, user-level settings, the sandbox and grant files, the herdr socket, new-computer set-up, and board and inbox subcommands |
+| [references/work-split.md](references/work-split.md) | How a large card splits into a session, a main change, and sub-changes |
+| [references/priority.md](references/priority.md) | How card priority P0, P1, and P2 is set |
+| [references/grants.md](references/grants.md) | The three grant levels: what agents do directly, what needs a grant, and what only a person can do |
+| [UPSTREAM.md](UPSTREAM.md) | Files copied or adapted from other projects, with source and version |
 
-- 跑測試：`bash tests/run.sh [pattern]`，`pattern` 依測試檔名過濾，不給就全跑。
-- 這個 repo 自己的改動也走 opsx 流程：開卡、explore、grill、propose、apply、review、pr。
-- [UPSTREAM.md](UPSTREAM.md) 列出從別處搬進來或蒸餾過的檔，升上游版本時拿它逐檔 diff。
+## Status
 
-## <a id="license"></a>授權
+- **Working.** Every station, the web board and the herdr side pane, the permission gate, and background dispatch and coordination.
+- **Partial.** Linux has no built-in scheduling. Windows is not tested.
+- **Planned.** Version 1.0: any computer can run a card from inbox to pull request after installation. Version 2.0: card worktrees open in the Orca IDE, and Orca replaces herdr for running agents.
+- **Language.** Skill prompts, generated documents, the board interface, and most documentation are in Traditional Chinese.
+
+## Contributing
+
+- Run the tests with `bash tests/run.sh [pattern]`. `pattern` filters by test file name. Without it, all tests run.
+- Changes to this repository also go through the opsx flow: open a card, then explore, grill, propose, apply, review, and pr.
+- [UPSTREAM.md](UPSTREAM.md) lists the files copied or adapted from elsewhere, including skills from pstack and templates from openspec. Diff each file against it when you upgrade an upstream version.
+
+## Licence
 
 [MIT](LICENSE)

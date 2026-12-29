@@ -4,6 +4,15 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 use_fakes glab gh
 export OPSX_FAKE_LOG="$FX/fake.log"
+# 開新 MR 前會用 ls-remote 問 remote 有哪些週分支。remote 的網址是假的 https（MR 的 -R 從它解析），只准 file 協定，不碰網路；
+# 替身 git 把 fetch、ls-remote 的 remote 名換成 $OPSX_TEST_FETCH_FROM 這個本機 bare repo，週分支推到它上面。沒設就照原樣跑，也就是失敗
+export GIT_ALLOW_PROTOCOL=file
+REMOTE_BARE="$FX/remote.git"; git init -q --bare "$REMOTE_BARE"
+REAL_GIT="$(command -v git)"
+mkdir -p "$FX/fetchbin"
+printf '#!/usr/bin/env bash\ncase "$1" in fetch|ls-remote) if [ -n "${OPSX_TEST_FETCH_FROM:-}" ]; then c="$1"; shift; a=(); for x in "$@"; do case "$x" in origin|gitlab) x="$OPSX_TEST_FETCH_FROM" ;; esac; a+=("$x"); done; exec "%s" "$c" "${a[@]}"; fi ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" "$REAL_GIT" > "$FX/fetchbin/git"
+chmod +x "$FX/fetchbin/git"
+export PATH="$FX/fetchbin:$PATH" OPSX_TEST_FETCH_FROM="$REMOTE_BARE"
 export OPSX_TEST_GLAB_JSON="$FX/mr.json" OPSX_TEST_GH_JSON="$FX/pr.json"
 
 R="$(mk_repo app https://gitlab.example.com/acme/app.git)"; mk_change "$R" x; C="$R/openspec/changes/x"
@@ -73,6 +82,35 @@ run x --title "feat(x): add y"; assert_eq "$rc" 0 "開新 MR：$out"
 assert_eq "$out" "$OPSX_TEST_CREATE_URL"
 assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch main --title feat(x): add y --description # Summary$' "$OPSX_FAKE_LOG"
 assert_grep '^mr view 77 -R gitlab.example.com/acme/app -F json$' "$OPSX_FAKE_LOG"
+
+# --- 開新 MR，remote 有週分支、本機沒有那個 ref：目標是卡的目標分支 2612W5，不是 main（D8、D10）---
+git -C "$R" push -q "$REMOTE_BARE" HEAD:refs/heads/2612W4 HEAD:refs/heads/2612W5
+git -C "$R" rev-parse -q --verify refs/remotes/origin/2612W5 >/dev/null && fail "開跑前本機不該有 origin/2612W5"
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "週分支開新 MR：$out"
+assert_eq "$out" "$OPSX_TEST_CREATE_URL" "週分支開新 MR 只印網址"
+assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch 2612W5 --title feat(x): add y --description # Summary$' "$OPSX_FAKE_LOG"
+# 舊 MR 已合併、目標 2612W4：新 MR 不沿用舊 MR 的目標（D7）
+python3 -I -c 'import json,sys; json.dump({"state": "merged", "target_branch": "2612W4", "description": sys.argv[2]}, open(sys.argv[1], "w"))' "$OPSX_TEST_GLAB_JSON" "$GOOD"
+readback "$FX/new-open.json" description "$GOOD" opened
+printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
+AFTER_WRITE="$FX/new-open.json" AFTER_TARGET="$OPSX_TEST_GLAB_JSON" run x --title "feat(x): add y"
+assert_eq "$rc" 0 "舊 MR 已合併開新 MR：$out"
+assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch feat/x/mikaela --target-branch 2612W5 ' "$OPSX_FAKE_LOG"
+rm "$C/report.md"
+readback "$OPSX_TEST_GLAB_JSON" description "$GOOD"
+git -C "$R" rev-parse -q --verify refs/remotes/origin/2612W5 >/dev/null && fail "找週分支不寫本機 ref（D15），本機不該多出 origin/2612W5"
+# 問週分支的 ls-remote 失敗：不開 MR、非零退出，不默默開到 main（D9、D14）
+OPSX_TEST_FETCH_FROM="" run x --title "feat(x): add y"
+[ "$rc" -ne 0 ] || fail "ls-remote 失敗要非零退出：$out"
+grep -q '^mr create' "$OPSX_FAKE_LOG" && fail "ls-remote 失敗不能開 MR：$(cat "$OPSX_FAKE_LOG")"
+printf '%s' "$out" | grep -q '週分支' || fail "訊息要說抓不到週分支：$out"
+# hotfix/ 分支開新 MR：remote 有週分支照樣開到 main（D13）
+git -C "$R" switch -q -c hotfix/x
+run x --title "fix(x): hotfix y"; assert_eq "$rc" 0 "hotfix 分支開新 MR：$out"
+assert_grep '^mr create -R gitlab.example.com/acme/app --source-branch hotfix/x --target-branch main ' "$OPSX_FAKE_LOG"
+git -C "$R" switch -q feat/x/mikaela
+git -C "$R" branch -q -D hotfix/x
+git -C "$R" push -q "$REMOTE_BARE" --delete 2612W4 2612W5
 
 # --- 開新 MR 沒給標題 ---
 run x; [ "$rc" -ne 0 ] || fail "沒給 --title 要失敗"
@@ -160,6 +198,11 @@ run x --title "feat(x): add y"; assert_eq "$rc" 0 "github 開新 PR：$out"
 assert_eq "$out" "https://github.com/acme/app/pull/12"
 assert_grep "^pr create -R acme/app --head feat/x/mikaela --base main --title feat(x): add y --body-file $H/openspec/changes/x/mr.md$" "$OPSX_FAKE_LOG"
 assert_grep '^pr view 12 -R acme/app --json body,state,title$' "$OPSX_FAKE_LOG"
+# GitHub 一樣：remote 有週分支時 --base 是它
+git -C "$H" push -q "$REMOTE_BARE" HEAD:refs/heads/2612W5
+run x --title "feat(x): add y"; assert_eq "$rc" 0 "github 週分支開新 PR：$out"
+assert_grep "^pr create -R acme/app --head feat/x/mikaela --base 2612W5 --title feat(x): add y --body-file $H/openspec/changes/x/mr.md$" "$OPSX_FAKE_LOG"
+git -C "$H" push -q "$REMOTE_BARE" --delete 2612W5
 cd "$R"
 OPSX_TEST_CREATE_URL="Creating merge request: done"
 run x --title t; [ "$rc" -ne 0 ] || fail "輸出沒有網址要失敗"

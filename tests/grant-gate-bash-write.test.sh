@@ -34,6 +34,15 @@ out="$(gg 'cp /tmp/x app/.env.example')"; assert_eq "$out" "" ".env.example 不�
 card_grants '["env"]'
 out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "有 env 授權: $(reason "$out")"
 card_grants '[]'
+# 「這次」授權：同一個目標不因讀了兩種骨架被查兩次而用掉授權再擋下
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
+out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "once env 授權寫一次 env 檔要放行: $(reason "$out")"
+# 一次性授權只涵蓋一次寫入：同一條指令寫兩個不同的 env 檔，第二個照 main 擋下
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
+out="$(gg 'echo K=v >> app/.env && cp /tmp/x app/prod.env')"; assert_eq "$(decision "$out")" deny "once env 授權不涵蓋第二個 env 檔: $(reason "$out")"
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["test-path"]}}' > "$PD/authz.json"
+out="$(gg 'cp /tmp/a.test.ts src/newdir/a.test.ts')"; assert_eq "$(decision "$out")" allow "once test-path 授權寫一次測試檔要放行: $(reason "$out")"
+card_grants '[]'
 
 # 選項結束標記：第一個全字的 -- 之後全是參數（git mv 另認 --end-of-options），以 - 開頭的目標也要查
 for c in 'cp /tmp/k -- -a.env' 'mv /tmp/k -- -b.env' 'echo K=v | tee -- -c.env' 'git mv k -- -d.env' 'git mv --end-of-options k -e.env' 'cp -- /tmp/k -f.env' 'cp /tmp/k -- -- -g.env' 'echo K=v | tee -a -- -h.env'; do
@@ -122,7 +131,8 @@ for t in Write Edit; do
 done
 out="$(gg 'printf x > s/prod.yaml')"; assert_eq "$(decision "$out")" deny "Bash：經 symlink 寫 secrets 要當第三級擋: $(reason "$out")"
 export OPSX_CARD=eval-core
-out="$(gg 'rm s/prod.yaml')"; [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" != allow ] || fail "經 symlink 刪 secrets 不能明說放行"
+out="$(gg 'rm s/prod.yaml')"; assert_eq "$(decision "$out")" deny "經 symlink 刪 secrets 要擋: $(reason "$out")"
+reason "$out" | grep -qF '改 CI / secrets' || fail "經 symlink 刪 secrets 要擋在第三級改 CI / secrets: $(reason "$out")"
 out="$(gg 'rm build/out.txt')"; assert_eq "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // empty')" allow "一般檔案的 rm 照舊放行: $(reason "$out")"
 unset OPSX_CARD
 
@@ -166,4 +176,39 @@ for c in '(( 1 )) && echo x > app/.en*' 'echo [[ > app/.en* ]]' '[[ -f a ]] > ap
   "cp a 'x['*"; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "真的寫到萬用字元的檔要擋（${c}）"
 done
+# 驗收：openspec/changes/shell-stdin-expanded-git/specs/guard-env-add/spec.md
+# Scenario: cp 讀不全的單一來源寫進目錄要授權
+for c in 'cp "$ENV_SRC" dist' 'mv "$ENV_SRC" dist' 'cp "$(ls config/.env*)" dist' 'cp "my .env" dist'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "讀不全的單一來源、指令提到 env 要擋（${c}）: $(reason "$out")"
+done
+# 引號裡的命令替換不切斷外層指令：後面的目標照樣讀到
+out="$(gg 'cp "$(echo a)" app/.env')"; assert_eq "$(decision "$out")" deny "引號裡的命令替換之後的 env 目標要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（cp \"\$(echo a)\" app/.env）: $(reason "$out")"
+# bash -c 字串裡不成對的 )（case 樣式）不讓寫檔目標消失
+out="$(gg "bash -c 'case x in x) cp s app/.env;; esac'")"; assert_eq "$(decision "$out")" deny "case 裡的 env 寫檔要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（bash -c case）: $(reason "$out")"
+# Scenario: cp 讀不全的來源、指令沒提 env 時不因 env 擋下
+for c in 'cp "$SRC" dist' 'mv "$f" out' 'cp "$LOG" out && npx vitest run src/a.test.ts' 'cp "$HOME/.local/state/opsx/dispatch.json" /tmp/d.json'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "讀不全的來源沒提 env 不該出聲（${c}）: $(reason "$out")"
+done
+# 驗收：state-file-protection specs/codex-gate-hook「專案裡同名的檔與只讀不擋」「寫進 state 目錄的授權狀態檔擋第三級」的 sed 列
+out="$(gg "sed -i \"\" s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")"; [ "$(decision "$out")" != deny ] || fail "sed -i 後的 \"\" 是備份後綴，改的是 README 不擋: $(reason "$out")"
+out="$(gg "sed -i '' s/a/b/ README.md && cat $OPSX_STATE_DIR/grants.toml")"; [ "$(decision "$out")" != deny ] || fail "sed -i 後的 '' 是備份後綴，改的是 README 不擋: $(reason "$out")"
+for c in "sed -E -i s/a/b/ $OPSX_STATE_DIR/grants.toml" "sed -n -Ei s/a/b/ $OPSX_STATE_DIR/dispatch.json" "sed -i '' s/a/b/ $OPSX_STATE_DIR/grants.toml" \
+  'sed -i "" s/a/b/ "$OPSX_STATE_DIR/grants.toml"'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "sed 改 state 目錄的授權狀態檔要擋（${c}）"
+  reason "$out" | grep -qF '改 opsx 的授權狀態' || fail "要擋在改 opsx 的授權狀態（${c}）: $(reason "$out")"
+done
+# design D16（review R1.7）：腳本含空白或 $ 時骨架也是空字串，sed -i 後只剩一個參數時那個空字串是腳本，後面的檔照判
+for c in 'sed -i "s/KEY=.*/KEY=$V/" .env' "sed -i 's/a b/c/' .env" 'sed -i "s/a/$V/" config/secrets/app.yml'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "sed -i 的腳本含空白或 \$ 時改的檔照判（${c}）: $(reason "$out")"
+done
+out="$(gg "sed -i '' 's/a/b/' README.md")"; [ "$(decision "$out")" != deny ] || fail "BSD 寫法 sed -i '' 腳本 檔 照舊不擋: $(reason "$out")"
+# review R3.2：分不出空字串是後綴還是腳本時取聯集，GNU 兩檔寫法的第一個檔照判；有 --expression 時空字串是後綴、不是寫檔目標
+for c in 'sed -i "s/a b/c/" .env README.md' 'sed -i "s/K=.*/K=$V/" .env a.txt'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "GNU 兩檔寫法的第一個檔照判（${c}）: $(reason "$out")"
+done
+assert_eq "$(printf '%s' 'sed -i "" --expression=s/a/b/ x.txt' | python3 -I "$OPSX_ROOT/bin/lib/cmdsegments.py" writes)" "x.txt" "有 --expression 時空字串是後綴"
+# review R3.1：閘門的 sed 迴圈照 D16，空字串後只剩一個字時它可能是含 w 指令的腳本，照狀態檔目標判
+out="$(gg "sed -i \"s/a/b/; w $OPSX_STATE_DIR/dispatch.json\" notes.txt")"; assert_eq "$(decision "$out")" deny "sed 腳本用 w 寫 dispatch.json 要擋: $(reason "$out")"
 echo "grant-gate-bash-write ok"

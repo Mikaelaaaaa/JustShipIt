@@ -4,6 +4,8 @@
 # repo 沒有 workplan.yaml → 不擋（印一行「閘門未啟用」）。對不到 → deny；訊息帶 [no-change] 放行並記 bypass.log。
 # 只看 branch 不看 index（Acmecorp-AI 的 pathspec commit 照用）。要求檔 §8.5。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+source "$OPSX_ROOT/bin/lib/common.sh"
+source "$OPSX_ROOT/bin/lib/check.sh"
 
 cmd="$(hook_cmd)"
 sk="$(cmd_skeleton "$cmd")" || deny "opsx commit 閘門：perl 執行失敗，讀不到指令骨架，先擋下。確認 perl 可用"
@@ -54,10 +56,53 @@ bare_export_re="${pre_re}(export|declare|typeset|readonly|local)[[:space:]]+([^[
 # git 字後面接空白、指令分隔、重導向、反引號或行尾才是 git 指令（/tmp/gitcfg、git-lfs 不算）
 git_cmd_re="${git_word}([[:space:];&|)<>\`]|\$)"
 [[ "$sk" =~ $bare_export_re && "$sk" =~ $git_cmd_re ]] && is_alias=1
-alias_is_commit() { # <子命令>：git 設定裡這個名字的別名展開是 commit；別名可以接到另一個別名，最多追 5 層
+join_dir() { case "$2" in /*) printf '%s' "$2" ;; *) printf '%s/%s' "$1" "$2" ;; esac; }
+unreadable_dir() { case "$1" in *[\"\'\$\`~\\]*|*[*?\[\{]*) return 0 ;; esac; return 1; }
+check_dir() { # <路徑>：讀不出來就記進 bad_dirs
+  case "$1" in
+    '""'|"''") bad_dirs="$bad_dirs 引號包住的路徑" ;;
+    -) bad_dirs="$bad_dirs 'cd -'（上一個目錄讀不出來）" ;;
+    *) if unreadable_dir "$1"; then bad_dirs="$bad_dirs '$1'"; fi ;;
+  esac
+}
+walk_opts() { # <全域選項>：依序走過，-C 的目錄照順序收進 c_dirs，--git-dir、--work-tree 的值存進 gitdir_v、wt_v，讀不出的目錄記進 bad_dirs
+  local rest="$1"
+  c_dirs=(); gitdir_v=''; wt_v=''
+  while [ -n "${rest//[[:space:]]/}" ]; do
+    if [[ "$rest" =~ ^[[:space:]]+-C[[:space:]]+(${tok}) ]]; then
+      check_dir "${BASH_REMATCH[1]}"; c_dirs+=("${BASH_REMATCH[1]}")
+    elif [[ "$rest" =~ ^[[:space:]]+--git-dir(=|[[:space:]]+)(${tok}) ]]; then
+      check_dir "${BASH_REMATCH[2]}"; gitdir_v="${BASH_REMATCH[2]}"
+    elif [[ "$rest" =~ ^[[:space:]]+--work-tree(=|[[:space:]]+)(${tok}) ]]; then
+      check_dir "${BASH_REMATCH[2]}"; wt_v="${BASH_REMATCH[2]}"
+    elif [[ "$rest" =~ ^[[:space:]]+(${valued})[[:space:]]+${tok} ]]; then :
+    elif [[ "$rest" =~ ^[[:space:]]+--[a-z][a-z-]*(=${tok})? ]]; then :
+    elif [[ "$rest" =~ ^[[:space:]]+-[A-Za-z] ]]; then :
+    elif [[ "$rest" =~ ^[[:space:]]+${redir} ]]; then :
+    else break; fi
+    rest="${rest:${#BASH_REMATCH[0]}}"
+  done
+}
+alias_target_is_commit() { # <全域選項> <子命令>：照這條 git 的 -C、--git-dir 指到的 repo 讀別名
+  local bad_dirs='' dir d gd builtins
+  walk_opts "$1"
+  if [ -n "$bad_dirs" ]; then
+    # 目錄讀不出就不知道那個 repo 的別名；git 自己的命令（內建與 exec-path 裡 git-submodule 這類腳本）不會被別名蓋掉，其餘一律當 commit（寧可誤擋）。
+    # PATH 上的 git-* 不算：指令前面帶 PATH= 就找不到它，git 改跑同名別名
+    builtins="$(git --list-cmds=main 2>/dev/null)"
+    ! grep -qxF -- "$2" <<< "$builtins"; return
+  fi
+  dir="$(hook_cwd)"
+  for d in "${c_dirs[@]+"${c_dirs[@]}"}"; do dir="$(join_dir "$dir" "$d")"; done
+  gd=''; [ -z "$gitdir_v" ] || gd="$(join_dir "$dir" "$gitdir_v")"
+  alias_is_commit "$2" "$dir" "$gd"
+}
+alias_is_commit() { # <子命令> <目錄> [<git-dir>]：那個 repo 設定裡這個名字的別名展開是 commit；別名可以接到另一個別名，最多追 5 層
   local name="$1" v _k w i
+  local -a repo=(-C "$2")
+  [ -z "${3:-}" ] || repo+=(--git-dir "$3")
   for _k in 1 2 3 4 5; do
-    v="$(git -C "$(hook_cwd)" config --get "alias.${name}" 2>/dev/null)" || return 1
+    v="$(git "${repo[@]}" config --get "alias.${name}" 2>/dev/null)" || return 1
     if [ "${v:0:1}" = '!' ]; then
       [[ "$v" =~ (^|[^[:alnum:]_-])commit([^[:alnum:]_-]|$) ]]; return
     fi
@@ -85,20 +130,18 @@ elif [[ "$sk" =~ $alias_re ]]; then
   pre="${sk%%"$m0"*}"; from="${sk:${#pre}}"
   [[ "$from" =~ ^${git_word}(([[:space:]]+(${opt}))*) ]] && opts="${BASH_REMATCH[3]}"
 else
-  # 設定裡既有的別名（alias.ci=commit）：骨架裡沒有 commit，照 session 所在目錄讀得到的設定展開
+  # 設定裡既有的別名（alias.ci=commit）：骨架裡沒有 commit，照這條 git 作用的 repo 的設定展開
   sub_re="${git_word}(([[:space:]]+(${opt}))*)[[:space:]]+([[:alnum:]][[:alnum:]_.-]*)([[:space:];&|)<>]|\$)"
   rest_a="$sk"
   while [[ "$rest_a" =~ $sub_re ]]; do
     m="${BASH_REMATCH[0]}"; o="${BASH_REMATCH[3]}"; s="${BASH_REMATCH[${#BASH_REMATCH[@]} - 2]}"
     rest_a="${rest_a#*"$m"}"
-    if alias_is_commit "$s"; then m0="$m"; opts="$o"; alias_commit=1; break; fi
+    if alias_target_is_commit "$o" "$s"; then m0="$m"; opts="$o"; alias_commit=1; break; fi
   done
   [ "$alias_commit" = 1 ] || [ "$is_alias" = 1 ] || exit 0
 fi
 
 # commit 實際作用的目錄決定對卡，不是 session cwd；hook_cwd 認 OPSX_CWD
-join_dir() { case "$2" in /*) printf '%s' "$2" ;; *) printf '%s/%s' "$1" "$2" ;; esac; }
-unreadable_dir() { case "$1" in *[\"\'\$\`~\\]*|*[*?\[\{]*) return 0 ;; esac; return 1; }
 in_quotes() { # <文字>：讀到結尾時還在引號裡就成立。單引號裡不認跳脫，雙引號裡與引號外認 \ 跳脫
   local s="$1" q='' i c
   for ((i = 0; i < ${#s}; i++)); do
@@ -112,13 +155,6 @@ in_quotes() { # <文字>：讀到結尾時還在引號裡就成立。單引號�
     fi
   done
   [ -n "$q" ]
-}
-check_dir() { # <路徑>：讀不出來就記進 bad_dirs
-  case "$1" in
-    '""'|"''") bad_dirs="$bad_dirs 引號包住的路徑" ;;
-    -) bad_dirs="$bad_dirs 'cd -'（上一個目錄讀不出來）" ;;
-    *) if unreadable_dir "$1"; then bad_dirs="$bad_dirs '$1'"; fi ;;
-  esac
 }
 unset OPSX_CWD
 bad_dirs=''
@@ -201,24 +237,8 @@ done
 # popd 回到哪個目錄要追目錄堆疊，讀不出來
 popd_re='(^|[[:space:];&|(])popd([[:space:];&|)]|$)'
 [[ "$before" =~ $popd_re ]] && bad_dirs="$bad_dirs 'popd'（回到哪個目錄讀不出來）"
-# 依序走過全域選項：-C 的目錄照順序收；--git-dir 與 --work-tree 決定作用的 repo
-c_dirs=()
-gitdir_v=''; wt_v=''
-rest="$opts"
-while [ -n "${rest//[[:space:]]/}" ]; do
-  if [[ "$rest" =~ ^[[:space:]]+-C[[:space:]]+(${tok}) ]]; then
-    check_dir "${BASH_REMATCH[1]}"; c_dirs+=("${BASH_REMATCH[1]}")
-  elif [[ "$rest" =~ ^[[:space:]]+--git-dir(=|[[:space:]]+)(${tok}) ]]; then
-    check_dir "${BASH_REMATCH[2]}"; gitdir_v="${BASH_REMATCH[2]}"
-  elif [[ "$rest" =~ ^[[:space:]]+--work-tree(=|[[:space:]]+)(${tok}) ]]; then
-    check_dir "${BASH_REMATCH[2]}"; wt_v="${BASH_REMATCH[2]}"
-  elif [[ "$rest" =~ ^[[:space:]]+(${valued})[[:space:]]+${tok} ]]; then :
-  elif [[ "$rest" =~ ^[[:space:]]+--[a-z][a-z-]*(=${tok})? ]]; then :
-  elif [[ "$rest" =~ ^[[:space:]]+-[A-Za-z] ]]; then :
-  elif [[ "$rest" =~ ^[[:space:]]+${redir} ]]; then :
-  else break; fi
-  rest="${rest:${#BASH_REMATCH[0]}}"
-done
+# --git-dir 與 --work-tree 決定作用的 repo
+walk_opts "$opts"
 if [ -z "$bad_dirs" ]; then
   target="$(hook_cwd)"
   for d in "${cd_dirs[@]+"${cd_dirs[@]}"}"; do target="$(join_dir "$target" "$d")"; done
@@ -316,6 +336,8 @@ if [ "$nc_in_msg" = 0 ] && [[ "$hd_line" == *$'\n'* && "${hd_line%%$'\n'*}" =~ $
   done <<< "${hd_line#*$'\n'}"
 fi
 if [ "$nc_in_msg" = 1 ]; then
+  # opsx probe-hook 只問判決、不執行 commit，記下來就成了沒發生過的繞過
+  [ -n "${OPSX_PROBE:-}" ] && { ctx PreToolUse "opsx：[no-change] 逃生口放行（試問，不記 bypass.log）"; exit 0; }
   mkdir -p "$OPSX_STATE_DIR"
   printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$(repo_name)" "$(branch)" "$(printf '%s' "$cmd" | tr '\n' ' ' | cut -c1-200)" | opsx_append "$OPSX_STATE_DIR/bypass.log"
   ctx PreToolUse "opsx：[no-change] 逃生口放行，記在 $OPSX_STATE_DIR/bypass.log"; exit 0
@@ -329,6 +351,19 @@ if [ -z "$d" ]; then
   deny "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"
 fi
 slug="$(card_slug)"
+# 只查規格格式，不查 tasks 勾選與缺檔：apply 中途這兩項本來就不齊。
+# 子 change 的 subagent 在自己的 worktree 寫不到主 checkout 的 subs/<子>/specs/，叫它改只會每個 commit 都卡住
+case "$slug" in
+  *--*) spec_next="不要自己改 spec，也不要再 commit：停下，回報主 session 改主 checkout 的 ${d#"$top"/}/specs/，改好再接著做。" ;;
+  *) spec_next="改好 spec 再 commit。" ;;
+esac
+# 清單讀不到是插件壞了，不擋使用者的 commit，但要讓 agent 知道沒查（Stop hook 會再查）
+spec_skip=""
+if spec_msg="$(spec_format_msg "$d" "$slug" "$spec_next" 2>/dev/null)"; then
+  [ -z "$spec_msg" ] || deny "$spec_msg"
+else
+  spec_skip="opsx：規格檢查沒跑：$( (check_gherkin "$d" 2>&1 >/dev/null) | head -1 || true)"
+fi
 case "$slug" in
   *--*)
     # 子殼的 subagent 在 isolation worktree 寫不到主 repo 的 subs/<子>/tasks.md、勾不到，所以每個 task 都查
@@ -342,4 +377,5 @@ case "$slug" in
 esac
 
 msg="$(commit_record_check "$top" "$d" "$which_tasks" "$slug")" || deny "$msg"
+[ -z "$spec_skip" ] || ctx PreToolUse "$spec_skip"
 exit 0
