@@ -297,9 +297,17 @@ printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
 refused "副本的 skill 過期" "不一致" trust
 [[ "$out" == *'codex plugin add'* ]] || fail "skill 過期要提示重裝: $out"
 cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
-# skill 讀的 references、templates、schemas 改了也要拒派（每個目錄挑一個追蹤的檔改）
+# codex_trust.py 的 tracked_files 看 ls-files 列不列得出 PLUGIN_DIRS 的檔來決定是不是 git checkout；
+# rev-parse 會往上找到外層 repo，所以不能拿來判斷
+opsx_checkout() { [ -n "$(git -C "$1" ls-files -- "${PLUGIN_DIRS[@]}" 2>/dev/null)" ]; }
+# <opsx 根目錄> <目錄>：挑一個檔改。不是 git checkout 時從目錄挑，退回的整目錄比對照樣看得出它不一致
+pick_plugin_file() {
+  if opsx_checkout "$1"; then git -C "$1" ls-files -- "$2" | head -1
+  else ( cd "$1" && find "$2" -type f ! -name '.*' | sort | head -1 ); fi
+}
+# skill 讀的 references、templates、schemas 改了也要拒派（每個目錄挑一個檔改）
 for d in references templates schemas; do
-  f="$(git -C "$OPSX_ROOT" ls-files -- "$d" | head -1)"; [ -n "$f" ] || fail "$d 底下要有追蹤的檔"
+  f="$(pick_plugin_file "$OPSX_ROOT" "$d")"; [ -n "$f" ] || fail "$d 底下要有檔"
   printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/$f"
   refused "副本的 $d 過期" "不一致" trust
   cp "$OPSX_ROOT/$f" "$CODEX_PLUGIN_COPY/$f"
@@ -308,7 +316,7 @@ done
 printf 'x' > "$CODEX_PLUGIN_COPY/skills/.DS_Store"
 # 這一面只在 opsx 根目錄是 git checkout 時成立：git archive 匯出的目錄列不出追蹤的檔，走下面的退回比對
 untracked_copy_ok() { # <opsx 根目錄>
-  if ! git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+  if ! opsx_checkout "$1"; then
     echo "SKIP-ASSERT: $1 不是 git checkout，列不出追蹤的檔，跳過「副本多一個沒追蹤的檔仍算一致」" >&2
     return 0
   fi
@@ -317,9 +325,18 @@ untracked_copy_ok() { # <opsx 根目錄>
 mkdir "$FX/nogit-opsx"; for d in "${PLUGIN_DIRS[@]}"; do cp -R "$OPSX_ROOT/$d" "$FX/nogit-opsx/"; done
 skip="$( ( untracked_copy_ok "$FX/nogit-opsx" ) 2>&1 )"; assert_eq "$?" 0 "不是 git checkout 時這條斷言要跳過，不是失敗: $skip"
 case "$skip" in "SKIP-ASSERT: $FX/nogit-opsx 不是 git checkout"*) ;; *) fail "跳過時要印一行原因: $skip" ;; esac
-if git -C "$OPSX_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+f="$(pick_plugin_file "$FX/nogit-opsx" references)"; [ -n "$f" ] && [ -f "$FX/nogit-opsx/$f" ] || fail "不是 git checkout 時要從目錄挑出一個檔: $f"
+# 沒有 .git 的複本放在別的 repo 底下：rev-parse 會找到外層 repo，codex_trust 仍列不出追蹤的檔、走退回比對，所以也要跳過
+NESTED="$(mk_repo nested-outer)/opsx-export"; mkdir "$NESTED"; for d in "${PLUGIN_DIRS[@]}"; do cp -R "$OPSX_ROOT/$d" "$NESTED/"; done
+skip="$( ( untracked_copy_ok "$NESTED" ) 2>&1 )"; assert_eq "$?" 0 "放在別的 repo 底下的複本也要跳過，不是失敗: $skip"
+case "$skip" in "SKIP-ASSERT: $NESTED 不是 git checkout"*) ;; *) fail "放在別的 repo 底下的複本跳過時要印原因: $skip" ;; esac
+if opsx_checkout "$OPSX_ROOT"; then
   skip="$( ( untracked_copy_ok "$OPSX_ROOT" ) 2>&1 )"; assert_eq "$?" 0 "git checkout 裡照樣斷言回 0: $skip"
   case "$skip" in *SKIP-ASSERT*) fail "git checkout 裡不該跳過: $skip" ;; esac
+  # 反例：副本一個追蹤的檔不一致時，同一個 helper 要失敗，證明它在 git checkout 裡真的跑了信任檢查
+  printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
+  ( untracked_copy_ok "$OPSX_ROOT" ) >/dev/null 2>&1; assert_eq "$?" 1 "git checkout 裡副本不一致時 helper 要失敗"
+  cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
 else
   untracked_copy_ok "$OPSX_ROOT"
 fi
