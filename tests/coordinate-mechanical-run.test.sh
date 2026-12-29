@@ -389,17 +389,25 @@ done <<'ROWS'
 ROWS
 
 # ========== stdout 是空的：照樣作答，不帶紀錄選項，不寫紀錄（反例）==========
-run_gate "pnpm vitest run a.test.ts"; opened; : > "$OPSX_FAKE_LOG"
-printf '127' > "$FX/pnpm-rc"
-printf 'command not found\n' > "$FX/pnpm-err"
-n="$(records)"
-round || fail "stdout 空 rc：$(cat "$FX/out")"
-wait_for "$A/gates.md" '^status: answered' || fail "stdout 空也要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
-wait_unlocked
-case "$(answer_of)" in *"exit 127"*"輸出尾段："*) ;; *) fail "stdout 空的答案要有 exit 127 與輸出尾段：$(answer_of)" ;; esac
-case "$(answer_call)" in *--output-file*|*--cmd*) fail "stdout 空就不帶 --cmd、--output-file：$(answer_call)" ;; esac
-assert_eq "$(records)" "$n" "stdout 空不寫紀錄"
-assert_not_grep '代跑完答不進去' "$LOG"
+# stdout 的內容（printf 格式）：0 byte，或只有換行與空白（answer 讀 stdin 會去掉結尾換行，跟 0 byte 一樣算空）
+while IFS='|' read -r what fmt; do
+  run_gate "pnpm vitest run a.test.ts"; opened; : > "$OPSX_FAKE_LOG"
+  printf '127' > "$FX/pnpm-rc"
+  printf "$fmt" > "$FX/pnpm-out"
+  printf 'command not found\n' > "$FX/pnpm-err"
+  n="$(records)"
+  round || fail "[stdout $what] rc：$(cat "$FX/out")"
+  wait_for "$A/gates.md" '^status: answered' || fail "[stdout $what] 也要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+  wait_unlocked
+  case "$(answer_of)" in *"exit 127"*"輸出尾段："*) ;; *) fail "[stdout $what] 答案要有 exit 127 與輸出尾段：$(answer_of)" ;; esac
+  case "$(answer_call)" in *--output-file*|*--cmd*) fail "[stdout $what] 不帶 --cmd、--output-file：$(answer_call)" ;; esac
+  assert_eq "$(records)" "$n" "[stdout $what] 不寫紀錄"
+  assert_not_grep '代跑完答不進去' "$LOG"
+done <<'ROWS'
+空的|
+只有換行|\n
+只有空白與換行|  \n\n
+ROWS
 
 # ========== 型別檢查代跑不帶輸出檔，不寫紀錄（反例）==========
 run_gate "pnpm exec tsc --noEmit"; opened; : > "$OPSX_FAKE_LOG"

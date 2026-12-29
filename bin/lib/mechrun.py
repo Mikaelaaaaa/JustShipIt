@@ -220,10 +220,11 @@ def answer(state, top, slug, sub, gate, label, cmd, rc, text, out=None, worktree
     if status != "open":
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
-    # 型別檢查不是測試，不寫紀錄。stdout 是空的（指令起不來、pnpm 自己報錯）時也不帶：answer 收到空的 stdin 會拒答
+    # 型別檢查不是測試，不寫紀錄。stdout 是空的（指令起不來、pnpm 自己報錯）時也不帶：answer 收到空的 stdin 會拒答。
+    # 只有換行或空白也算空：answer 讀 stdin 時去掉結尾換行，判斷要跟它一致
     record, feed = [], None
     argv = mechshape.command(cmd) or []
-    if out and any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
+    if (out or "").strip() and any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
         record = ["--cmd", cmd, "--output-file", "-", "--run-dir", worktree, *(["--failed"] if rc != 0 else [])]
         feed = out
     try:
