@@ -11,7 +11,7 @@
 #   github 的 https://github.com/<owner>/<repo>/pull/<n> 變成 gh pr view <n> -R <owner>/<repo> --json <fields>。
 # 快取：$OPSX_STATE_DIR/cache/mr-<sha1(url) 前 12 碼>.json（鍵是 URL，不同 repo 同名卡不會串），
 #   OPSX_MR_CACHE_TTL 秒（預設 60，0 = 每次都抓）；抓不到不寫快取；寫入用 mktemp，並行不互撞。
-#   OPSX_MR_STALE_OK=1（只有 collect 帶）：過期的快取照樣回，重抓丟到背景；沒有快取時照舊同步抓。
+#   OPSX_MR_STALE_OK=1（只有 collect 帶）：過期的快取照樣回，重抓丟到背景（mr_refresh_bg）；沒有快取時照舊同步抓。
 # gh 沒有未解 thread 的欄位（reviewThreads 不是 --json 的欄位），threads 條件用 reviewDecision != CHANGES_REQUESTED 近似。
 
 # forge CLI 的時間上限：OPSX_MR_TIMEOUT 秒，沒設就不限時（只有 Stop hook 會設，它自己只有 10 秒）。
@@ -51,37 +51,29 @@ d["error"] = os.environ["OPSX_MR_ERR"]
 print(json.dumps(d))'
 }
 
-# 過期快取的背景重抓（只有 OPSX_MR_STALE_OK=1 的 collect 會走到）。一個 MR 同時只有一支：鎖是 <cache>.lock 目錄。
-# setsid 讓它離開 collect 的 process group（server.py 逾時會 killpg collect）；三個 fd 都接 /dev/null，collect 的 stdout 才關得掉。
+# 過期快取的背景重抓（只有 OPSX_MR_STALE_OK=1 的 collect 會走到）。一個 MR 同時只有一支：<cache>.flock 上的 flock，
+# 鎖 fd 跟著 exec 進背景重抓，它結束或被殺時 kernel 放鎖，所以沒有接手這一步。鎖檔建了就不刪：刪掉後別支會在新 inode 上拿到第二把鎖。
+# 拿不到鎖或鎖檔打不開就不重抓，collect 照回舊快取。
+# 子程序 setsid 並 exec 之後父程序才回（close-on-exec 的 pipe 讀到 EOF），collect 回來時背景重抓已離開它的 process group
+# （server.py 逾時會 killpg collect）；三個 fd 都接 /dev/null，collect 的 stdout 才關得掉。
 mr_refresh_bg() { # <card dir> <cache>
-  local lock="$2.lock"
-  if ! mkdir "$lock" 2>/dev/null; then
-    # 持有者把自己的 pid 寫在 lock/pid：pid 已經不在就立即接手；pid 還活著也只讓它抓 120 秒（pid 可能被別的行程重用，
-    # 活著的重抓有 OPSX_MR_TIMEOUT=60 秒的上限，不會超過這個時間）。
-    # 讀不到 pid 是持有者剛 mkdir、還沒寫 pid 的空窗（或剛放鎖），等到 lock 超過 120 秒才當死鎖。
-    # lock 目錄已經不在（持有者剛放鎖）就只試 mkdir：先 rmdir 可能刪掉別支剛建的鎖
-    local holder age
-    holder="$(cat "$lock/pid" 2>/dev/null)" || holder=""
-    if age="$(mr_age "$lock")"; then
-      if [ -z "$holder" ] || kill -0 "$holder" 2>/dev/null; then [ "$age" -ge 120 ] || return 0; fi
-      rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
-    fi
-    mkdir "$lock" 2>/dev/null || return 0
-  fi
-  OPSX_MR_TIMEOUT=60 perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' bash "$OPSX_ROOT/bin/opsx" mr "$1" --refresh "$lock" </dev/null >/dev/null 2>&1 &
-  # 背景行程可能已經跑完並拿掉 lock：目錄還在才寫，檢查之後才被拿掉也不算錯
-  if [ -d "$lock" ]; then { printf '%s\n' "$!" > "$lock/pid"; } 2>/dev/null || true; fi
+  OPSX_MR_TIMEOUT=60 perl -MFcntl=:DEFAULT,:flock -MPOSIX=setsid,_exit -e '
+    open(my $lock, ">>", shift) or exit 0;
+    flock($lock, LOCK_EX | LOCK_NB) or exit 0;
+    fcntl($lock, F_SETFD, 0) or exit 0;
+    pipe(my $r, my $w) or exit 0;
+    my $pid = fork // exit 0;
+    if (!$pid) { close $r; setsid(); exec @ARGV or _exit(127) }
+    close $w; 1 while sysread($r, my $buf, 1);
+  ' "$2.flock" bash "$OPSX_ROOT/bin/opsx" mr "$1" --refresh </dev/null >/dev/null 2>&1 || true
 }
 
-# opsx mr <card dir> [--refresh [<lock>]]：印 mr_json；--refresh 跳過快取重抓、寫快取；帶 <lock> 時最後放掉那個鎖（mr_refresh_bg 拿的）
+# opsx mr <card dir> [--refresh]：印 mr_json；--refresh 跳過快取重抓、寫快取
 opsx_mr() {
-  local d="${1:?用法：opsx mr <card dir> [--refresh [<lock>]]}" rc=0
+  local d="${1:?用法：opsx mr <card dir> [--refresh]}"
   case "${2:-}" in
     "") mr_json "$d" ;;
-    --refresh)
-      OPSX_MR_REFRESH=1 mr_json "$d" >/dev/null || rc=$?
-      [ -z "${3:-}" ] || { rm -f "$3/pid"; rmdir "$3"; }
-      return "$rc" ;;
+    --refresh) OPSX_MR_REFRESH=1 mr_json "$d" >/dev/null ;;
     *) die "opsx mr：不認得的參數 $2" ;;
   esac
 }
