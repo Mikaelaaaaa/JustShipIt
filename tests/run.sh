@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 跑 tests/*.test.sh。每個測試檔自己開 fixture，寫在 $TMPDIR，不碰 plugin 目錄。
-# 用法：bash tests/run.sh [pattern ...]：每個參數都是過濾字，檔名含任一個就跑，沒給參數跑全部。
+# 用法：bash tests/run.sh [pattern ...]：每個參數都是過濾字，「/檔名」含任一個就跑，沒給參數跑全部。
+#       過濾字開頭加 / 是錨定檔名開頭：/mr.test 只跑 mr.test.sh，不帶到 x-no-mr.test.sh
 # 以 .test.sh 結尾的參數是完整檔名（可帶 tests/ 這類路徑，只看最後一段），只跑那一個檔；對不到檔時以非 0 結束，免得一個檔都沒跑卻看起來全過
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,13 +12,13 @@ SHIM="$(mktemp -d "$TMPDIR/opsx-shim.XXXXXX")"
 printf '#!/usr/bin/env bash\nexec bash "%s/bin/opsx" "$@"\n' "$OPSX_ROOT" > "$SHIM/opsx"; chmod +x "$SHIM/opsx"
 export PATH="$SHIM:$PATH"
 trap 'rm -rf "$SHIM"' EXIT
-picked() { # <檔名>：沒給過濾字，或檔名含任一個過濾字
+picked() { # <檔名>：沒給過濾字，或「/檔名」含任一個過濾字
   [ $# -gt 1 ] || return 0
   local name="$1" f; shift
   for f in "$@"; do
     case "$f" in
       *.test.sh) [ "$name" != "${f##*/}" ] || return 0 ;;
-      *) case "$name" in *"$f"*) return 0 ;; esac ;;
+      *) case "/$name" in *"$f"*) return 0 ;; esac ;;
     esac
   done
   return 1

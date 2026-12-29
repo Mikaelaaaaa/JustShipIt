@@ -4,7 +4,7 @@
 同一個 MR head 的同一個原因最多叫 LIMIT 次，還沒好就在卡上開 gate；head 換了從 0 算。
 
 命令列（drive 用）：
-    attempts.py next <state> <repo/slug> <卡目錄> <head> <原因> <MR 網址>   印 call、gate 或 hold
+    attempts.py next <state> <repo/slug> <卡目錄> <head> <原因> <MR 網址>   印 call、gate、hold，或 busy（要開 gate 但 gates.md.lock 拿不到）
     attempts.py took <state> <repo/slug> <head> <原因>                      記一次
 """
 import datetime
@@ -98,26 +98,33 @@ def next_step(state, key, card_dir, head, reason, url):
 
 
 def open_gate(gates_path, head, reason, url):
-    n = 1
-    while late.gate_section(gates_path, "babysit-stuck-%d" % n) is not None:
-        n += 1
-    gate = "babysit-stuck-%d" % n
-    text = (
-        "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
-        "問題: MR 卡在「%s」，agent 對同一個版本修了 %d 次還沒好，怎麼辦？\n"
-        "已確認: MR 的版本是 %s，這個原因已經叫過 agent %d 次\n"
-        "選項: %s %d 次 | 我來處理\n證據: %s\n"
-        "風險: 再試會再用掉 agent 的額度，原因沒變時多半還是修不好\n預設: 不再叫 agent，MR 留著不動\n"
-    ) % (gate, now_iso(), reason, LIMIT, head[:7], LIMIT, RETRY, LIMIT, url)
-    prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
-    with safefile.open_append(gates_path) as f:
-        f.write(prefix + text)
+    """拿不到 gates.md.lock 丟 safefile.GatesLockBusy；這時 next_step 還沒記 Asked，下一輪再開。"""
+    with safefile.gates_lock(gates_path):
+        n = 1
+        while late.gate_section(gates_path, "babysit-stuck-%d" % n) is not None:
+            n += 1
+        gate = "babysit-stuck-%d" % n
+        text = (
+            "## %s\ntype: decision\nstatus: open\nopened_at: %s\n"
+            "問題: MR 卡在「%s」，agent 對同一個版本修了 %d 次還沒好，怎麼辦？\n"
+            "已確認: MR 的版本是 %s，這個原因已經叫過 agent %d 次\n"
+            "選項: %s %d 次 | 我來處理\n證據: %s\n"
+            "風險: 再試會再用掉 agent 的額度，原因沒變時多半還是修不好\n預設: 不再叫 agent，MR 留著不動\n"
+        ) % (gate, now_iso(), reason, LIMIT, head[:7], LIMIT, RETRY, LIMIT, url)
+        prefix = "\n" if os.path.exists(gates_path) and os.path.getsize(gates_path) else ""
+        with safefile.open_append(gates_path) as f:
+            f.write(prefix + text)
     return gate
 
 
 def main(argv):
     if argv[0] == "next":
-        print(next_step(*argv[1:7]))
+        try:
+            print(next_step(*argv[1:7]))
+        except safefile.GatesLockBusy as e:
+            # drive 收到 busy 就等下一次輪詢：gate 沒開、Asked 沒記，下次再算一次
+            print("attempts.py: babysit-stuck gate 沒開：%s" % e, file=sys.stderr)
+            print("busy")
     elif argv[0] == "took":
         took(*argv[1:5])
     else:

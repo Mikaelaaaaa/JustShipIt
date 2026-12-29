@@ -77,6 +77,12 @@ assert_eq "$after" "$before" "rerun changed files"
 assert_eq "$(grep -c 'repo = "Acmecorp-CS"' "$OPSX_STATE_DIR/sources.toml")" 1 "duplicate registration"
 assert_eq "$(git -C "$R" config --get-regexp '^hook\.opsx\.')" "" "重跑不寫 hook.opsx.*"
 case "$out2" in *"閘門已有"*) ;; *) fail "重跑要印 git 端 commit 閘門已有：$out2" ;; esac
+# design D9（review R1.8）：不帶 --global 的 opsx init 也把 state 目錄的舊 grants.toml 搬進受保護位置
+rm -f "$PGRANTS"; printf '[repos."R0"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+out3="$(opsx init 2>&1)"; assert_eq "$?" 0 "repo init 搬遷 rc: $out3"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["R0"]["push"] is True, g' "$PGRANTS" || fail "repo init 要把 R0 push 搬進受保護位置：$(cat "$PGRANTS" 2>&1)"
+assert_no_file "$OPSX_STATE_DIR/grants.toml"
+rm -f "$PGRANTS" "$OPSX_STATE_DIR/grants.toml.migrated" "${OPSX_STATE_DIR}-protected/grants.imported"
 
 # --- git 端閘門：hook 檔擋下 agent 的 commit；舊版 git 也擋；hook 腳本不見時 commit 失敗 ---
 FR="$(mk_repo hookfile)"
@@ -403,7 +409,11 @@ assert_eq "$(cat "$OPSX_STATE_DIR/python")" "$PY" "init --global 要記下 pytho
 case "$outg" in *"$PY"*) ;; *) fail "輸出要說寫了哪個 python：$outg" ;; esac
 case "$outg" in *"herdr plugin link"*) ;; *) fail "should say plugin linked: $outg" ;; esac
 case "$outg" in *'"linked"'*) fail "herdr JSON leaked into output: $outg" ;; esac
-assert_file "$OPSX_STATE_DIR/grants.toml"
+# repo 層授權的檔建在受保護位置，state 目錄不再有 grants.toml；檔頭教用 opsx answer 給授權，不教手改（state-file-protection 1.3）
+assert_no_file "$OPSX_STATE_DIR/grants.toml"
+assert_file "$PGRANTS"
+assert_grep 'opsx answer' "$PGRANTS"
+assert_not_grep '^# \[repos\.' "$PGRANTS"
 assert_file "$OPSX_STATE_DIR/workspaces.toml"
 # codex 不在 PATH 上：只印一行，說之後裝了 codex 要重跑 init 或照 docs/setup.md 裝（design D11）。
 # 開發機可能真的裝了 codex：含 codex 的 PATH 目錄換成影子目錄，裡面連結除了 codex 以外的每個檔
@@ -436,10 +446,39 @@ assert_dir "${OPSX_STATE_DIR}-protected"
 assert_eq "$(stat -f %Lp "${OPSX_STATE_DIR}-protected" 2>/dev/null || stat -c %a "${OPSX_STATE_DIR}-protected")" 700 "受保護目錄要 0700"
 echo '{"k":1}' > "${OPSX_STATE_DIR}-protected/authz.json"
 # 重跑：symlink 不報錯、檔案不清空
-echo 'x = 1' >> "$OPSX_STATE_DIR/grants.toml"
+echo 'x = 1' >> "$PGRANTS"
 opsx init --global >/dev/null 2>&1 || fail "global rerun"
-assert_grep "x = 1" "$OPSX_STATE_DIR/grants.toml"
+assert_grep "x = 1" "$PGRANTS"
 assert_grep '"k":1' "${OPSX_STATE_DIR}-protected/authz.json"   # 重跑不清授權
+
+# 驗收：state-file-protection specs/protected-repo-grants「舊 grants.toml 搬進受保護位置」「沒有舊檔時不搬」
+rm -f "$PGRANTS" "${OPSX_STATE_DIR}-protected/grants.imported"; printf '[repos."R"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+outm="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global 搬遷 rc: $outm"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["R"]["push"] is True, g' "$PGRANTS" || fail "受保護位置要給 R push：$(cat "$PGRANTS")"
+assert_no_file "$OPSX_STATE_DIR/grants.toml"; assert_file "$OPSX_STATE_DIR/grants.toml.migrated"
+case "$outm" in *R*push*) ;; *) fail "搬遷要印出 repo 與授權：$outm" ;; esac
+cp "$PGRANTS" "$FX/pgrants-before"
+outm2="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "global 沒舊檔 rc: $outm2"
+case "$outm2" in *搬*) fail "沒有舊檔時不提搬遷：$outm2" ;; esac
+cmp -s "$PGRANTS" "$FX/pgrants-before" || fail "沒有舊檔時受保護位置的檔案不變"
+# review R1.8：舊檔壞掉時 init 照建只有檔頭的受保護檔；修好再跑，授權要搬得進去（D9「已給的授權不會消失」）
+rm -f "$PGRANTS" "$OPSX_STATE_DIR/grants.toml.migrated" "${OPSX_STATE_DIR}-protected/grants.imported"; printf '[repos."R1"\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+outb="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "舊檔壞掉 rc: $outb"
+case "$outb" in *讀不了*) ;; *) fail "舊檔壞掉要說讀不了：$outb" ;; esac
+printf '[repos."R1"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+outf="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "修好重跑 rc: $outf"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["R1"]["push"] is True, g' "$PGRANTS" || fail "修好重跑要把 R1 push 搬進去：${outf}｜$(cat "$PGRANTS")"
+assert_file "$OPSX_STATE_DIR/grants.toml.migrated"
+# 舊檔改不了名（沙盒不准寫 state 目錄的 grants.toml）時不丟 traceback，回一行說沒改名
+printf '[repos."R2"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"; chmod 500 "$OPSX_STATE_DIR"
+outr="$(python3 -I "$OPSX_ROOT/bin/lib/authz.py" migrate "$OPSX_STATE_DIR" 2>&1)"; rcr=$?; chmod 700 "$OPSX_STATE_DIR"
+assert_eq "$rcr" 0 "改名被拒時不失敗: $outr"
+case "$outr" in *沒改名*) ;; *) fail "改名被拒要說沒改名：$outr" ;; esac
+# review R3.6：舊檔沒改到名、使用者把受保護檔收回到只剩檔頭後，再跑 init 不能把舊授權搬回來
+python3 -I "$OPSX_ROOT/bin/lib/authz.py" header > "$PGRANTS"
+outv="$(opsx init --global 2>&1)"; assert_eq "$?" 0 "收回後重跑 rc: $outv"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert not g.get("repos"), g' "$PGRANTS" || fail "收回的授權不能被舊檔搬回：$(cat "$PGRANTS")"
+rm -f "$OPSX_STATE_DIR/grants.toml"
 
 # --- config.toml：terminal_app 依 TERM_PROGRAM 預填（specs/opsx-init「--global 建 config.toml 並預填終端機 app」）---
 CT="$OPSX_STATE_DIR/config.toml"

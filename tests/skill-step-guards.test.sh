@@ -52,7 +52,7 @@ assert_fixed 'first-parent' "$RV"
 
 # --- board-driven-automation/subs/plan-skill-text specs/skill-step-guards：tdd 紅燈時點 ---
 grep -E '^4\. \*\*Run the new test before fixing' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd4"
-for k in 'before the first implementation edit' 'WIP commit or save a patch' 'never revert the working files' '沒看到紅'; do assert_fixed "$k" "$FX/tdd4"; done
+for k in 'before the edit that turns that case green' 'WIP commit or save a patch' 'never revert the working files' '沒看到紅'; do assert_fixed "$k" "$FX/tdd4"; done
 
 # --- grill-honor-inbox-rulings specs/skill-step-guards：tdd 的過濾條件要有它必須排除的案例 ---
 awk '/^## Guardrails/{on=1;next} on && /^## /{on=0} on' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd-guard"

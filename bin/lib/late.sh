@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # opsx late <slug> [--repo <top>] [--open-gate]：PR 合併後，remote 的分支又多了幾個沒進 main 的 commit 嗎。
 # 判斷在 late.py；這裡只取 MR 資料（mr.sh，合併當下的分支 head 是 head_sha）。coordinate 收尾前與 /archive 都叫它。
-# 退出 0：none | acked <短 sha>；1：late <N> <短 sha> <branch> 加 commit 清單；2：查不出來（stderr 說缺什麼）。
+# 退出 0：none | acked <短 sha>；1：late <N> <短 sha> <branch> 加 commit 清單；2：查不出來（stderr 說缺什麼）；
+# 3：只在 --open-gate，輸出同 1，但 gates.md 的鎖被占、late gate 這次沒開。
 # 驗收：specs/merged-late-commits/spec.md
 
 # shellcheck source=/dev/null

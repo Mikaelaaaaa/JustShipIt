@@ -19,3 +19,5 @@ opsx_python_load() {
 # 要先 opsx_python_load；OPSX_PY 是空的就是「找不到指令」，不退回 shell 的 >> 與 >。
 opsx_append()  { "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/safefile.py" append "$1"; }
 opsx_replace() { "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/safefile.py" replace "$1"; }
+# gates.md 追加一題：在 gates.md.lock 內寫（跟 opsx answer 同一把），時限內拿不到退出 3、檔案不動
+opsx_append_gate() { "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/safefile.py" append-gate "$1"; }
