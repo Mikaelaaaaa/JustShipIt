@@ -52,7 +52,7 @@ assert_fixed 'first-parent' "$RV"
 
 # --- board-driven-automation/subs/plan-skill-text specs/skill-step-guards：tdd 紅燈時點 ---
 grep -E '^4\. \*\*Run the new test before fixing' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd4"
-for k in 'before the first implementation edit' 'WIP commit or save a patch' 'never revert the working files' '沒看到紅'; do assert_fixed "$k" "$FX/tdd4"; done
+for k in 'before the edit that turns that case green' 'WIP commit or save a patch' 'never revert the working files' '沒看到紅'; do assert_fixed "$k" "$FX/tdd4"; done
 
 # --- grill-honor-inbox-rulings specs/skill-step-guards：tdd 的過濾條件要有它必須排除的案例 ---
 awk '/^## Guardrails/{on=1;next} on && /^## /{on=0} on' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd-guard"
@@ -61,6 +61,13 @@ assert_fixed 'Before you delete it, make a WIP commit or save a patch of your wo
 assert_fixed 'When the case stays green, change the test until it turns red; when you cannot, report that the condition is not tested.' "$FX/tdd-guard"
 assert_fixed 'Every filter, allowlist or skip condition the task adds or changes needs at least one test input it must exclude.' "$FX/tdd-guard"
 assert_fixed 'then restore it and run the test again to see it green.' "$FX/tdd-guard"
+
+# --- open-tasks-hidden-by-mr D11：文字契約測試的紅只證明句子有釘住，行為證據另外報（步驟 4 與 Final Response 兩處）---
+TC='A test that greps a sentence out of a skill or doc is a text contract: its red run proves only that the sentence is pinned, not that any agent behaves that way.'
+assert_fixed "$TC" "$FX/tdd4"
+assert_fixed 'The red run counts only when it happens before the first implementation edit.' "$FX/tdd4"
+awk '/^## Final Response/{on=1;next} on && /^## /{on=0} on' "$OPSX_ROOT/skills/tdd/SKILL.md" > "$FX/tdd-final"
+assert_fixed 'Report a text contract test apart from behavior evidence (a real run or an eval); when there is no behavior evidence, say so.' "$FX/tdd-final"
 
 # --- specs/slug-archive-unique：四處建殼都先查歸檔；只含 slug 的歸檔不算占用 ---
 awk '/^2\. Otherwise/{on=1} on && /^3\. /{on=0} on' "$OPSX_ROOT/skills/audit/SKILL.md" > "$FX/arch-audit"

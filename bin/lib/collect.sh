@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # opsx collect [--root <dir>] [--state <dir>]：看板唯一的資料來源，印一份 JSON，不寫檔（mr.sh 的 cache/ 除外）。
-# 讀三處：<root>/*/openspec/changes/*/（含 archive/）、<state>/{dispatch.json,grants.toml,workspaces.toml,unfiled/*.md}、
+# 讀三處：<root>/*/openspec/changes/*/（含 archive/）、<state>/{dispatch.json,workspaces.toml,unfiled/*.md} 與 <state>-protected/grants.toml、
 # herdr agent list（不看 HERDR_ENV，叫不通記 errors）與 glab / gh（經 mr_json）。specs/board-collect/spec.md。
 #
 # 輸出：{generated_at, scopes[{workspace, repos[]}], repo_paths{repo: 實體路徑}, cards[], unfiled[{slug, title, source, found}],
 #       debt{repo: [{file, line, limit, trigger}]}（<state>/debt.json，opsx sync 寫的 shortcut 快照；沒有檔時 {}），
 #       last_sync（sync.log 最後一行，沒有檔時 null），
 #       coordinator_stale（coordinator.log 最後一次「== 結束」超過 3 個協調週期、沒有結束列或沒有檔時 true）， coordinator_stale_minutes（判停的門檻，3 個協調週期的分鐘數，給看板 banner 顯示）， coordinator_unreachable（coordinate 判定事件送不進協調者 session）， coordinator_unreachable_since（判定送不到的開始時間，送得到時 null）， coordinator_session_up（斷線時協調者 session 還開著；沒斷線時 false），
-#       dispatch_paused（<state>/dispatch-paused 在時 true：協調者不派新卡，看板顯示「暫停派新卡」）， unmatched_agents[], errors[{source,message}],
+#       dispatch_paused（<state>/dispatch-paused 在時 true：協調者不派新卡，看板顯示「暫停派新卡」）， main_checkout_stale{repo: {behind, reason, files[], since}}（<state>/main-stale/<repo>.json，主 checkout 跟不上 main 時 coordinate 寫的；沒有時 {}）， unmatched_agents[], errors[{source,message}],
 #       progress{repo: {milestone, goal, remaining, mergeable, testing, developing, waiting_on_you, not_dispatched,
 #         not_dispatched_planned[], at}}（每個 repo 一份；沒設 current_milestone 或 workplan 壞了時 milestone、goal 為 null，數全部活的 main change）}
 # 每張卡：{repo, slug, title, kind, stage, section, since, waiting, open_gates[{id, opened_at}], dispatch,
@@ -18,7 +18,8 @@
 #        merged[{id, when, source, text, kind_of_work, type 或 area, evidence?}]（inbox.md 的 ## 併入： 段，依檔案順序；已歸檔的卡是 []）,
 #        logic_map（卡目錄 logic-map.md 的全文，已歸檔的卡也讀；沒有檔時 null，讀不了時 null 並記一筆 errors）,
 #        stopped{reason, at}（<state>/stop-said/<repo>-<slug> 的兩行，Stop hook 最後一次放行的原因與時間；沒有、不到兩行、讀不了、已歸檔時 null）,
-#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等 agent 修（邏輯表只剩要改的列）| 使用者往後排 | 等協調者；其他欄 null）,
+#        hold（section 是等待中時說等什麼：等 CI | 等 <卡> 合併 | 等背景工作 | 等 agent 接手 | 等 agent 修（邏輯表只剩要改的列）| 等 agent 產邏輯表 | 等 agent 跑全套 | 等 agent 判審後改動 |
+#              等協調者：邏輯表格式不對 | 等協調者：邏輯表沒產（MR 全綠、只差這幾條 report 類條件時，見 AGENT_HOLDS）| 等 relaunch | 使用者往後排 | 等協調者；其他欄 null）,
 #        last_moved_at（status.json at、stopped.at、gate 最晚的 answered_at 三者最新的那個，ISO；三個都沒有時 null）,
 #        session（收進 session 的主 change 才有："<repo>/<feature>"）,
 #        feature{feature, main_done, main_total, sub_done, sub_total, current{slug, stage}|null, standalone}（卡所屬 workplan feature 的摘要，
@@ -27,7 +28,7 @@
 #        needs_you（卡上有要你回的題：待處理的卡，加上 pane 在工作、waiting 照 needs_human 要人的進行中卡；協調者的通知照這欄）,
 #        progress_class ∈ mergeable | waiting_on_you | testing | developing | not_dispatched（不在進度範圍內為 null）}
 # sessions[]：{repo, feature, section, main_done, main_total, sub_done, sub_total, current{slug, stage}|null,
-#   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting}]}]}
+#   mains[{slug, pr_status, stage, section, dispatch, agent_status, open_gates, waiting, subs[{slug, status, stage, worker, open_gates, waiting, hold（coordinate 代跑中的 ring3 題標示，否則 null）, needs_you}]}]}
 #   section ∈ 待處理 | 進行中 | 等待中 | 待指派 | 收件匣 | 已完成（進行中＝pane 在工作，不分站別；apply 之後 herdr 讀不到也算、apply 之前 blocked 也算；
 #   等待中＝apply 之後、pane 沒在工作；apply 之前 pane 閒著或 herdr 讀不到的算待指派；收件匣＝沒派出、stage 還是 explore）；
 #   waiting.type ∈ 等待授權 | 等待決定 | type 不明 | 可以合併 | 終端機等待輸入 | report 待你決定；waiting.needs ∈ run | null；waiting.by ∈ coordinator | null
@@ -130,6 +131,7 @@ import mechshape
 import mergeready
 
 sys.path.insert(0, os.path.join(os.environ["OPSX_ROOT"], "bin", "lib"))
+import authz
 import inboxmerge
 import priority
 
@@ -161,7 +163,7 @@ repo_paths = dict(l.split("\t", 1) for l in read(os.path.join(work, "repos")).sp
 repos = list(repo_paths)
 worktrees = [r for r in read(os.path.join(work, "worktrees")).split("\n") if r]
 workspaces = load_toml(os.path.join(state, "workspaces.toml")).get("repos", {})
-grants = load_toml(os.path.join(state, "grants.toml")).get("repos", {})
+grants = load_toml(authz.grants_path(state)).get("repos", {})
 dispatch = load_json(os.path.join(state, "dispatch.json"), {}) or {}
 # 協調者還沒跑過就沒有 memo，memo 裡還沒停過卡就沒有 _parked：兩者都是沒有 parked 的卡
 memo = load_json(os.path.join(state, "coordinator-memo.json"), {}) or {}
@@ -350,8 +352,34 @@ def merge_blockers(card, agent_status):
     return mergeready.blockers(card["slug"], card["mr"], sub_open, agent_status, report, card["logic_map"], tasks,
                                chain.unmerged_deps(top, card["slug"]))
 
-# MR 全綠、沒有 open gate、pane 沒在改，只剩 report 留給人決定的項目、邏輯表 Review Findings 沒處理的列（或連同邏輯表沒產好、格式不對、審過之後的改動沒判斷、全套沒過）時才是要人看 report
-REPORT_ONLY = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP, mergeready.UNHANDLED_FIX, mergeready.MAP_NOT_READY, mergeready.CHANGED_AFTER, mergeready.MAP_FORMAT, mergeready.FULL_SUITE, mergeready.FULL_SUITE_UNREADABLE}
+# report 類條件是 MR 全綠、只差 report.md 或邏輯表的條件，每條都有一個處理者。要人決定的兩條另外列；
+# 其餘照站序排：pr 處理的在 babysit 前面，因為 pr 修完後 babysit 會在新的 head 上重跑全套（design D4），
+# 協調者那兩條排最後，因為沒有 skill 會自己重產已經指到本卡的邏輯表（design D3）。
+# coordinate.py 的 HAND_BACK 用同樣的 hold 字串查要送哪個 skill，tests/hold-table-sync.test.sh 對兩邊。
+FOR_HUMAN = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP}
+# mergeready 只說邏輯表沒產好；那一行已經指到本卡時 pr 5c 不重產，看板另外記成這一條
+MAP_LOST = "邏輯表那一行指到本卡但沒產好"
+AGENT_HOLDS = (
+    (mergeready.UNHANDLED_FIX, "等 agent 修"),
+    (mergeready.MAP_NOT_READY, "等 agent 產邏輯表"),
+    (mergeready.FULL_SUITE, "等 agent 跑全套"),
+    # 全套行讀不懂時 babysit 6b 照樣重跑、改寫那一行，跟全套沒過交給同一個處理者
+    (mergeready.FULL_SUITE_UNREADABLE, "等 agent 跑全套"),
+    (mergeready.CHANGED_AFTER, "等 agent 判審後改動"),
+    (mergeready.MAP_FORMAT, "等協調者：邏輯表格式不對"),
+    (MAP_LOST, "等協調者：邏輯表沒產"),
+)
+REPORT_ONLY = FOR_HUMAN | {b for b, _ in AGENT_HOLDS}
+# babysit 處理的 hold 在背景全套跑完前交回會讓 6b 再跑一次全套，所以排在等背景之後（design D6）
+BABYSIT_HOLDS = {h for b, h in AGENT_HOLDS if b in (mergeready.FULL_SUITE, mergeready.FULL_SUITE_UNREADABLE, mergeready.CHANGED_AFTER)}
+
+def map_points_here(card):
+    """report.md `## 邏輯表` 那一行含本卡的 logic-map.md 路徑；行尾多了字也算，pr 5c 看到就不重產。"""
+    try:
+        line = mergeready.logic_map_line(read(os.path.join(card["dir"], "report.md")))
+    except (UnicodeDecodeError, OSError):
+        return False
+    return "openspec/changes/%s/logic-map.md" % card["slug"] in (line or "")
 
 def waiting_of(card, gates, agent_status):
     for g in gates:
@@ -369,10 +397,12 @@ def waiting_of(card, gates, agent_status):
     # 只對 pane 還在、閒著的卡：沒派出、被停掉、pane 不在或 herdr 讀不到時，唯一的動作「開啟 pane」沒有作用
     # 依賴沒合只擋合併，不把要人決定的事藏起來
     own = {mergeready.reason_kind(b) for b in blockers or [] if not mergeready.is_dep_blocker(b)}
+    if mergeready.MAP_NOT_READY in own and map_points_here(card):
+        own = own - {mergeready.MAP_NOT_READY} | {MAP_LOST}
     report_only = own <= REPORT_ONLY and agent_status in ("idle", "done")
-    # 要改的列是程式還要修，該動手的是 agent；旁邊有要人決定的項目時才標給人
-    for_human = {mergeready.OPEN_REVIEW, mergeready.UNHANDLED_MAP} & own
-    card["agent_fix"] = report_only and not for_human and mergeready.UNHANDLED_FIX in own
+    # 旁邊有要人決定的項目時整張卡標給人；沒有時交給表上第一個處理者
+    for_human = FOR_HUMAN & own
+    card["agent_hold"] = next((h for b, h in AGENT_HOLDS if b in own), None) if report_only and not for_human else None
     if for_human and report_only:
         return {"type": "report 待你決定", "action": None, "gate_id": None, "needs": None, "options": ["開啟 pane"],
                 "question": "、".join(blockers), "recommended": None, "evidence": card["mr"]["url"], "risk": None,
@@ -418,8 +448,10 @@ PIPELINE_ENDED = ("failed", "canceled", "skipped", "manual", "timed_out")
 DEFERRED = "使用者往後排"
 
 # coordinate 寫的 ring3 標示，鍵跟它寫的一樣是 <repo>/<卡名>[/<子 change>]\t<gate>（子 change 的 card slug 已是 <主卡>/<子>，D30）。
-# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算
+# 標示只給還交 coordinate 跑的 ring3 題：交給使用者時 coordinate 已拿掉 by: coordinator，舊標示不算。
+# 協調者停了標示就不再更新，留著的是失效狀態，不算（design D8）
 def ring3_hold(card, waiting):
+    if coordinator_stale: return None
     mark = waiting and waiting["gate_id"] and ring3_marks.get("%s/%s\t%s" % (card["repo"], card["slug"], waiting["gate_id"]))
     return mark if mark and waiting["by"] == "coordinator" and mechshape.ring3_files(waiting["recommended"]) is not None else None
 
@@ -430,9 +462,11 @@ def hold_of(card, waiting, agent_status, stopped, answered):
     mark = ring3_hold(card, waiting)
     if mark: return mark
     if agent_status == "unknown": return "等協調者"   # pane 已經不在，CI 與停住原因都不準
-    if card.get("agent_fix"): return "等 agent 修"
     if card["mr"] and card["mr"].get("blocked_on") == "pipeline" and card["mr"].get("pipeline_status") not in PIPELINE_ENDED: return "等 CI"
+    hold = card.get("agent_hold")
+    if hold and hold not in BABYSIT_HOLDS: return hold
     if stopped and stopped["reason"].startswith(BACKGROUND_WAIT): return "等背景工作"
+    if hold: return hold
     # 停住時間比回答新，是 agent 接手後又停了，答案不再是它在等的事
     stopped_at = aware(stopped["at"]) if stopped else None
     if answered and (stopped_at is None or answered > stopped_at) and now_dt - answered <= TAKEOVER: return "等 agent 接手"
@@ -460,6 +494,17 @@ for r in read(os.path.join(work, "legacy")).split("\n"):
     if r: legacy[r] = legacy.get(r, 0) + 1
 now = os.environ["OPSX_C_NOW"]
 now_dt = datetime.datetime.fromisoformat(now)
+# 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
+# 沒有檔、有檔沒有結束列（--dry 不寫結束列）都算停了。log 會一直長，只讀檔尾 64KB。建卡時的 ring3 標示要用，所以先算
+coord_log = os.path.join(state, "coordinator.log")
+coordinator_stale = True
+coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
+if os.path.isfile(coord_log):
+    with open(coord_log, "rb") as f:
+        f.seek(max(0, os.path.getsize(coord_log) - 65536))
+        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
+    coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
+        >= datetime.timedelta(minutes=coordinator_stale_minutes)
 # 協調者是一個佇列、一輪判斷一題：寬限按全看板開著的判斷題總數算，子 change 的題也排在同一個佇列（design D24、D33）。
 # 判斷題的處置只看 gate 與派工模式，用不到 agent 狀態；子 change 的模式跟主卡
 live_cards = [tuple(l.split("\t")[:3]) for l in read(os.path.join(work, "cards.tsv")).split("\n") if l and l.split("\t")[3] != "true"]
@@ -567,11 +612,18 @@ def sub_node(repo, main_slug, ch, mode, mcp_card, dispatched):
     waiting = waiting_of(card, gates, None)
     plan = plans.get(repo)
     prs = [pr for f in (plan["features"] if plan else []) for pr in f.get("prs") or []]
+    needs_you = bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)
+    if needs_you:
+        # waiting 取要人回的那題：排在前面的代跑題不用人回，拿它當 waiting 樹上就印不出、答不到要人回的題（design D7）
+        first = next((g for g in gates if g.get("status", "").strip() == "open"
+                      and needs_human(card, [g], None, repo_paths[repo], prs, dispatched, opened)), None)
+        if first: waiting = waiting_of(card, [first], None)
+    # 跟主卡一樣，要人回的題在時不給標示，標示不能把它蓋掉
     return {"slug": ch["name"], "status": ch.get("status"), "stage": sub_stage(d, status),
             "worker": status.get("worker") if status is not None else None,
             "open_gates": [{"id": g["id"], "opened_at": opened[g["id"]]} for g in gates if g.get("status") == "open"],
-            "waiting": waiting, "hold": ring3_hold(card, waiting),
-            "needs_you": bool(waiting) and needs_human(card, gates, None, repo_paths[repo], prs, dispatched, opened)}
+            "waiting": waiting, "hold": None if needs_you else ring3_hold(card, waiting),
+            "needs_you": needs_you}
 
 def main_node(repo, pr, by_key):
     c = by_key.get((repo, pr["name"]))
@@ -714,18 +766,6 @@ for line in reversed([l for l in read(os.path.join(state, "sync.log")).split("\n
         last_sync = {"at": cols[0], "created": int(m[1]), "updated": int(m[2]), "unchanged": int(m[3]), "errors": int(m[4]), "first_error": m[5] or ""}
         break
 
-# 協調者存活：coordinator.log 最後一列「== 結束」（coordinate 用本機時間、不帶時區寫）超過 3 個週期就是 coordinate 停了。
-# 沒有檔、有檔沒有結束列（--dry 不寫結束列）都算停了。log 會一直長，只讀檔尾 64KB
-coord_log = os.path.join(state, "coordinator.log")
-coordinator_stale = True
-coordinator_stale_minutes = 3 * gaterule.REDISPATCH_MINUTES
-if os.path.isfile(coord_log):
-    with open(coord_log, "rb") as f:
-        f.seek(max(0, os.path.getsize(coord_log) - 65536))
-        ends = [l for l in f.read().decode("utf-8", "replace").split("\n") if l[20:].startswith("== 結束")]
-    coordinator_stale = not ends or now_dt - datetime.datetime.strptime(ends[-1][:19], "%Y-%m-%d %H:%M:%S").astimezone() \
-        >= datetime.timedelta(minutes=coordinator_stale_minutes)
-
 # shortcut 快照：opsx sync --source debt 寫的 <state>/debt.json，{repo: [{file, line, limit, trigger, …}]}；
 # 看板只顯示各 repo 的數量與清單，不開卡。沒有檔是 {}；不是 {repo: [物件]} 的形狀記 errors 並當成 {}
 debt_path = os.path.join(state, "debt.json")
@@ -792,6 +832,40 @@ for k, e in dispatch.items():
     live_panes.add(str(e.get("pane")))
     if e.get("via"): live_panes.add(str((dispatch.get("%s/%s" % (key[0], e["via"])) or {}).get("pane")))
 
+# 授權閘門信的卡模式（受保護位置）只有沙盒外寫得進，協調者在沙盒裡停卡時留在 autopilot（design D14）。
+# collect 在沙盒外跑：dispatch.json 那張卡已停、而且 herdr 裡找不到它的 pane 時補成 stopped。
+# pane 還在就不補，worker 自己把 dispatch.json 改成 stopped 不能放寬（D8）。dispatch.json 的 pane、worktree、via 都是 worker 寫得到的，
+# feature session 的成員卡也不住在 .claude/worktrees/<卡名>，所以只信 herdr：那個 repo（主 checkout 與底下所有 worktree）裡
+# 有任何 agent 就不補，寧可晚一點放寬。repo 路徑不知道、herdr 讀不到時都不補。
+def pane_gone(key, e):
+    if any(str(a.get("pane_id")) == str(e.get("pane")) for a in agents): return False
+    top = repo_paths.get(key.split("/", 1)[0])
+    if not top: return False
+    root = os.path.realpath(top)
+    cwds = {os.path.realpath(p) for a in agents for p in (a.get("cwd"), a.get("foreground_cwd")) if p}
+    return not any(c == root or c.startswith(root + "/") for c in cwds)
+
+MANAGED = ("autopilot", "drive")
+if agents is not None:
+    loosen = [k for k, pe in authz.load(state).items()
+              if isinstance(pe, dict) and pe.get("mode") in MANAGED and isinstance(dispatch.get(k), dict)
+              and dispatch[k].get("mode") == "stopped" and pane_gone(k, dispatch[k])]
+    if loosen:
+        def to_stopped(d):
+            # 快照之後卡可能已重派：在受保護位置的鎖裡重讀 dispatch.json，那筆仍是 stopped、pane 沒換才改
+            try:
+                now = json.load(open(os.path.join(state, "dispatch.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                return
+            for k in loosen:
+                cur = now.get(k) if isinstance(now, dict) else None
+                if not (isinstance(cur, dict) and cur.get("mode") == "stopped" and cur.get("pane") == dispatch[k].get("pane")): continue
+                if isinstance(d.get(k), dict) and d[k].get("mode") in MANAGED: d[k]["mode"] = "stopped"
+        try:
+            authz.update(state, to_stopped)
+        except SystemExit as e:
+            errors.append({"source": "authz", "message": str(e)})
+
 orphans = []
 for a in (agents or []):
     if str(a.get("pane_id")) in live_panes: continue
@@ -805,10 +879,21 @@ unmatched = [{"name": a.get("terminal_title_stripped") or a.get("agent") or "", 
               "agent_status": a.get("agent_status"), "cwd": a.get("cwd"), "workspace": a.get("workspace_id"),
               "orphan": str(a.get("pane_id")) in orphan_panes, "coordinator": a.get("name") == coordq.COORDINATOR}
              for a in (agents or []) if str(a.get("pane_id")) not in matched_panes]
+# 主 checkout 落後：coordinate 在跟不上 main 時寫 <state>/main-stale/<repo>.json，跟上時刪掉。壞掉的檔記 errors、不列。
+# 已不登記的 repo 沒人會再刪它的檔，略過，banner 才不會永遠掛著
+main_checkout_stale = {}
+for p in sorted(glob.glob(os.path.join(state, "main-stale", "*.json"))):
+    if os.path.basename(p)[:-len(".json")] not in repo_paths:
+        continue
+    got = load_json(p, None)
+    if isinstance(got, dict):
+        main_checkout_stale[os.path.basename(p)[:-len(".json")]] = got
+    elif got is not None:
+        errors.append({"source": p, "message": "落後狀態要是 object：%r" % (got,)})
 reported = {e["source"] for e in errors}
 errors.extend({"source": p, "message": m} for p, m in unreadable.items() if p not in reported)
 print(json.dumps({"generated_at": now, "scopes": scopes, "repo_paths": repo_paths, "cards": cards, "sessions": sessions, "unfiled": unfiled, "debt": debt, "last_sync": last_sync, "coordinator_stale": coordinator_stale, "coordinator_stale_minutes": coordinator_stale_minutes, "coordinator_unreachable": coordinator_unreachable_since is not None, "coordinator_unreachable_since": coordinator_unreachable_since, "coordinator_session_up": coordinator_session_up,
-                  "dispatch_paused": os.path.exists(os.path.join(state, "dispatch-paused")), "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
+                  "dispatch_paused": os.path.exists(os.path.join(state, "dispatch-paused")), "main_checkout_stale": main_checkout_stale, "unmatched_agents": unmatched, "orphans": orphans, "errors": errors,
                   "progress": progress, "legacy": legacy, "worktrees_skipped": worktrees}, ensure_ascii=False))
 PY
 }

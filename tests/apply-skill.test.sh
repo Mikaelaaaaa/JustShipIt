@@ -79,7 +79,12 @@ has '不要帶 `--source`' "$FX/row6"
 # --- me-20261111-1326：worktree 沒有 openspec/，openspec 指令走主 checkout；測試一律 bash tests/run.sh，不帶前綴環境變數 ---
 has '主 checkout' "$SK"
 has 'bash tests/run.sh' "$SK"
-has 'cd <worktree root>' "$SK"
+# guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes「openspec 指令用子殼」「不再教 cd 過去再 cd 回來」
+grep -F 'A dispatch worktree has no `openspec/`' "$SK" > "$FX/apply-step2"; [ -s "$FX/apply-step2" ] || fail "step 2 dispatch worktree 那句不見了"
+has '(cd <主 checkout> && openspec' "$FX/apply-step2"
+has 'run `pwd` first' "$FX/apply-step2"
+! grep -qF 'cd <worktree root>' "$FX/apply-step2" || fail "step 2 不該再教 cd 回 worktree"
+! grep -qF 'back in the next command' "$FX/apply-step2" || fail "step 2 不該再教下一個指令 cd 回來"
 ! grep -qE '^[[:space:]]*(`)?OPSX_ROOT=' "$SK" || fail "apply SKILL.md 不能有 OPSX_ROOT= 開頭的測試指令範例"
 # agent-20261116-1405 Scenario：skill 的測試步驟依 repo
 has 'When the repo has `tests/run.sh` (only the file name counts, not its content), the command is `bash tests/run.sh' "$SK"
@@ -239,8 +244,19 @@ has 'When any step after the stash fails, check the branch out again and apply t
 MM="$FX/merge-main"
 awk '/^### 2b\. /{on=1;print;next} on && /^#{2,3} /{on=0} on' "$SK" > "$MM"
 [ -s "$MM" ] || fail "section missing: ### 2b."
-# 正例：那一步含 depends-on、git fetch、git merge、main，寫在寫測試的步驟（Per task: the skeleton）之前
-for k in 'depends-on' 'opsx deps <name> --repo' 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'before writing any test or code'; do has "$k" "$MM"; done
+# 正例：那一步含 depends-on、opsx target-branch、git fetch、git merge，寫在寫測試的步驟（Per task: the skeleton）之前
+# map-range-weekly-branch specs/apply-merge-main-after-deps：merge 的是 opsx target-branch 印的目標分支，不寫死 main
+TFETCH='git fetch <primary remote> +refs/heads/<target>:refs/remotes/<primary remote>/<target>'
+for k in 'depends-on' 'opsx deps <name> --repo' 'opsx target-branch <name> --repo <主 checkout absolute path>' "$TFETCH" 'git merge <primary remote>/<target>' 'before writing any test or code'; do has "$k" "$MM"; done
+for k in 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'git fetch <primary remote> <target>'; do assert_not_grep "$k" "$MM"; done
+# 先問目標分支再 fetch：在「every line is merged or archived」那一條裡，opsx target-branch 排在 fetch 目標分支前面
+MA="$(grep -F 'every line is `merged` or `archived`' "$MM")"
+tb="$(printf '%s\n' "$MA" | grep -boF 'opsx target-branch <name>' | head -1 | cut -d: -f1)"
+tf="$(printf '%s\n' "$MA" | grep -boF "$TFETCH" | head -1 | cut -d: -f1)"
+[ -n "$tb" ] && [ -n "$tf" ] && [ "$tb" -lt "$tf" ] || fail "merged／archived 那一條要先跑 opsx target-branch 再 fetch 目標分支：$MA"
+# 2a 的 merge 把分出點移到最新的目標分支，不寫死 main
+has 'its merge moves the branch point to the newest commit of the target branch' "$SK"
+assert_not_grep 'moves the branch point to the newest main' "$SK"
 [ "$(grep -n '^### 2b\. ' "$SK" | cut -d: -f1)" -lt "$(grep -n '^## Per task: the skeleton' "$SK" | cut -d: -f1)" ] || fail "merge main 那一步要在 Per task 之前"
 # 反例：合不乾淨 abort、開 decision gate 停下，不叫 agent 自己改衝突接著做
 for k in 'git merge --abort' 'type: decision' 'conflicting file' 'then stop'; do has "$k" "$MM"; done
@@ -261,19 +277,23 @@ e0="$(grep -nF 'exits 0 and prints nothing' "$MM" | head -1 | cut -d: -f1)"
 # 已經 merge 過的依賴分支不再 merge（D4：review 退回再 apply 也一樣）；fetch 失敗開 decision gate 停
 MO="$(grep -F 'Any line is `mr-open`' "$MM")"
 [ -n "$MO" ] || fail "2b 要有 mr-open 那一條：$(cat "$MM")"
-for k in 'opsx deps <name> --branches --repo' 'git fetch <primary remote> main' 'git merge <primary remote>/main' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' "git log --merges -E --grep=\"<primary remote>/<branch>('|\$)\""; do
+for k in 'opsx deps <name> --branches --repo' 'opsx target-branch <name>' "$TFETCH" 'git merge <primary remote>/<target>' 'git fetch <primary remote> +refs/heads/<branch>' 'git merge <primary remote>/<branch>' "git log --merges -E --grep=\"<primary remote>/<branch>('|\$)\""; do
   printf '%s\n' "$MO" | grep -qF -- "$k" || fail "mr-open 那一條要有「${k}」：$MO"
 done
 # 比對完整分支名（D16）：子字串比對會把 feat/x 當成 feat/x-2 合過
 printf '%s\n' "$MO" | grep -qF -- '--fixed-strings' && fail "mr-open 那一條不能用 --fixed-strings 子字串比對（D16）：$MO"
 printf '%s\n' "$MO" | grep -qF 'do not merge main' && fail "mr-open 那一條不能再寫 do not merge main（D14）：$MO"
-mmain="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/main' | head -1 | cut -d: -f1)"
+mmain="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/<target>' | head -1 | cut -d: -f1)"
 mbr="$(printf '%s\n' "$MO" | grep -boF 'git merge <primary remote>/<branch>' | head -1 | cut -d: -f1)"
-[ -n "$mmain" ] && [ -n "$mbr" ] && [ "$mmain" -lt "$mbr" ] || fail "mr-open 那一條要先 merge main 再疊依賴分支：$MO"
+[ -n "$mmain" ] && [ -n "$mbr" ] && [ "$mmain" -lt "$mbr" ] || fail "mr-open 那一條要先 merge 目標分支再疊依賴分支：$MO"
 FF="$(grep -F 'A fetch of a dependency branch fails' "$MM")"
 [ -n "$FF" ] || fail "2b 要寫 fetch 依賴分支失敗的處理：$(cat "$MM")"
-for k in 'type: decision' 'stderr' 'then stop' 'do not fall back to merging main'; do
+for k in 'type: decision' 'stderr' 'then stop' 'do not fall back to merging the target branch'; do
   printf '%s\n' "$FF" | grep -qF -- "$k" || fail "fetch 失敗那一條要有「${k}」：$FF"
+done
+# D12：opsx target-branch 非零退出、目標分支 fetch 失敗也照同一條處理，不照本機的 ref 繼續 merge
+for k in '`opsx target-branch` exits non-zero' 'the fetch of the target branch fails' 'never merge the local'; do
+  printf '%s\n' "$FF" | grep -qF -- "$k" || fail "fetch 失敗那一條要有「${k}」（D12）：$FF"
 done
 # 有一行 open 照舊不開工；mr-open 的規則排在 open 之後、merge main 那條之前
 op="$(grep -nF 'Any line is `open`' "$MM" | head -1 | cut -d: -f1)"
@@ -398,6 +418,18 @@ has 'A migration with a RAISE guard check, or one that deletes or updates existi
 has 'without both counts the MR does not open: write a `type: decision` gate with `needs: run`' "$DEV"
 has 'A migration that only adds a column or a table and touches no existing data needs no count.' "$DEV"
 
+# --- open-tasks-hidden-by-mr D10、D19：apply 的五句（Scenario Outline）與前景跑測試那句（反例：照舊在）---
+TA="$FX/test-agent"; section "Test agent" > "$TA"; [ -s "$TA" ] || fail "section missing: Test agent"
+has 'Do not check a task off or commit before the Test agent reports `STATUS`.' "$TA"
+# 兩句只對有 tests/run.sh 的 repo 成立（review r1 R1.8）
+has 'With `tests/run.sh`, write each filter as the full file name ending in `.test.sh`, so it matches that one file.' "$TA"
+has 'With `tests/run.sh`, for every file the change touches, `git grep -l -F <file name> tests/` finds more related tests' "$TA"
+has 'run the test files tasks.md names in the foreground, with no pipe or redirect after the command' "$TA"
+SETUP="$FX/setup"; section "Setup (both modes)" > "$SETUP"
+has 'compare the loaded copy of `skills/` and `bin/` with the branch copy' "$SETUP"
+has 'follow the branch copy and log it with `opsx log`' "$SETUP"
+has 'also change the router, drive or the Stop hook that enforces it; when you cannot, open a card' "$SK"
+
 # --- logic-map-own-diff-rebuild 2.1：實跑的 task 在 tasks.md 那個 task 底下記一行，不寫 report.md（specs/review-once「apply 不寫 report.md」）---
 grep -E '^\| 9 \|' "$SK" > "$FX/apply9"
 has 'When the task is a real run (a pane dispatched to actually run changed skill or reference text), write one sub-line under that task in tasks.md:' "$FX/apply9"
@@ -408,6 +440,19 @@ has 'The result is what the pane did, in one phrase.' "$FX/apply9"
 # 反例：apply 不建也不改 report.md，review 才不會被跳過
 has 'Never create or edit report.md for it: review copies the line into `## 實跑`' "$FX/apply9"
 ! grep -qF 'under `## 實跑` in report.md, adding the section' "$FX/apply9" || fail "apply 不能再寫 report.md 的 ## 實跑"
+
+# --- guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes ---
+# Scenario：規格卡逐子句附出處（skeleton step 10 那列；chore 列與 step 3b 同一條規則）
+has '逐子句附 file:line' "$FX/apply10"
+has '已知缺口 → 卡' "$FX/apply10"
+grep -E '^\| \*\*3b\*\* \|' "$SK" > "$FX/apply3b"; has 'tell that row apart' "$FX/apply3b"
+grep -E '^\| chore \|' "$SK" > "$FX/chore"; has '逐子句附 file:line' "$FX/chore"
+# Scenario：安全發現排在範圍外規則開頭（skeleton row 6 的第一句）
+grep -F "A problem outside this card's scope" "$SK" > "$FX/row6"
+R6_FIRST="$(sed -E 's/^\| 6 \| //; s/\. .*//' "$FX/row6")"
+grep -qF '閘門繞過' <<< "$R6_FIRST" || fail "第 6 列第一句要提閘門繞過: $R6_FIRST"
+# design D17（review R2.2）：資料遺失也照 incident 開，跟 review Step 4 一致
+grep -qF 'data-loss' <<< "$R6_FIRST" || fail "第 6 列第一句要提資料遺失: $R6_FIRST"
 
 # --- apply-spec-delta-rules 1.1：寫 delta 需求前比對主規格，改名用 RENAMED 加 MODIFIED（specs/apply-spec-delta）---
 grep -E '^\| 1 \|' "$SK" > "$FX/apply1"

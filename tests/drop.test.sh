@@ -35,7 +35,10 @@ assert_dir "$CH/$Y"
 # --- 派在自己 pane 的卡（explore 判重複併掉自己）：放行，條目標 stopped，pane 不關 ---
 SELF="$(opsx new --name self-drop --repo "$A" -- 自己捨棄自己)"
 printf '{"a/%s":{"mode":"autopilot","pane":"p4","drive_pid":null}}' "$SELF" > "$OPSX_STATE_DIR/dispatch.json"
+mkdir -p "${OPSX_STATE_DIR}-protected"; printf '{"a/%s":{"mode":"autopilot"}}' "$SELF" > "${OPSX_STATE_DIR}-protected/authz.json"
 out="$(HERDR_PANE_ID=p4 opsx drop "$SELF" --repo "$A" -- 重複 2>&1)"; assert_eq "$?" 0 "drop 自己的 pane: $out"
+# review R3.7：歸檔時停自己也把受保護位置的卡模式改成 stopped（design D14）
+assert_eq "$(jq -r --arg k "a/$SELF" '.[$k].mode' "${OPSX_STATE_DIR}-protected/authz.json")" stopped "drop 停自己要改受保護位置的模式"
 assert_no_file "$CH/$SELF"
 arch=("$CH"/archive/*-"$SELF"); assert_dir "${arch[0]}"
 assert_eq "$(jq -r --arg k "a/$SELF" '.[$k] | "\(.mode) \(.stopped_mode) \(.pane) \(.pane_closed_at)"' "$OPSX_STATE_DIR/dispatch.json")" "stopped autopilot p4 null"
@@ -260,7 +263,7 @@ printf '#!/usr/bin/env bash\necho "Validation failed. Please fix the errors befo
 # --- decisions.tsv 唯讀，記錄寫不進去 ---
 export OPSX_TEST_NOW="2026-11-06 17:10"
 R1="$(opsx new --name ro-log --repo "$A" -- 記錄寫不進去)"
-opsx log "$R1" 你 已決定 先記一列 x --repo "$A" >/dev/null
+opsx log "$R1" claude 已決定 先記一列 x --repo "$A" >/dev/null
 keep "$R1"; chmod 444 "$CH/$R1/decisions.tsv"
 drop_fails "$R1" "decisions.tsv 唯讀" decisions.tsv
 chmod 644 "$CH/$R1/decisions.tsv"; restored "$R1" "decisions.tsv 唯讀"
@@ -268,7 +271,7 @@ chmod 644 "$CH/$R1/decisions.tsv"; restored "$R1" "decisions.tsv 唯讀"
 # --- openspec archive 退出 1 ---
 export OPSX_TEST_NOW="2026-11-06 17:11"
 R2="$(opsx new --name archive-fails --repo "$A" -- 歸檔失敗)"
-opsx log "$R2" 你 已決定 先記一列 x --repo "$A" >/dev/null
+opsx log "$R2" claude 已決定 先記一列 x --repo "$A" >/dev/null
 keep "$R2"
 PATH="$FX/archfailbin:$PATH" drop_fails "$R2" "openspec 退出 1" 'openspec 壞了'
 restored "$R2" "openspec 退出 1"
@@ -327,7 +330,7 @@ restored "$OT" "尾巴相同"
 # --- 捨棄成功：保留捨棄紀錄，decisions.tsv 多一列 ---
 export OPSX_TEST_NOW="2026-11-06 17:15"
 S="$(opsx new --name drop-ok --repo "$A" -- 成功捨棄)"
-rm -f "$CH/$S/decisions.tsv"; opsx log "$S" 你 已決定 先記一列 x --repo "$A" >/dev/null
+rm -f "$CH/$S/decisions.tsv"; opsx log "$S" claude 已決定 先記一列 x --repo "$A" >/dev/null
 assert_rc 0 opsx drop "$S" --repo "$A" -- 不要了
 assert_grep '^outcome: declined$' "$CH/archive/$TODAY-$S/.openspec.yaml"
 assert_grep '^## 捨棄理由$' "$CH/archive/$TODAY-$S/inbox.md"

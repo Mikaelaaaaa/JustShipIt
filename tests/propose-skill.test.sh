@@ -157,4 +157,15 @@ has 'so 「規格沒寫」, 「規格 第三段」 and a bare path are not a 依
 # design D10：規格後接含 / 或 .md 的路徑，或「」括起的段名；grill 與模板寫法一致
 has '(`規格 <path with / or .md>` or `規格「<section>」`)' "$GR"
 has '「規格 <含 / 或 .md 的路徑>」或「規格「<段名>」」' "$OPSX_ROOT/schemas/opsx/templates/grill.md"
+
+# --- open-tasks-hidden-by-mr D8：light flow 的假設不可與使用者裁示相反（文字契約；agent 守不守由 eval 驗）---
+LF="$(grep -F 'write each open 待決 item as one 假設 sentence' "$P")"
+[ -n "$LF" ] || fail "propose 少 light flow 的假設句"
+printf '%s\n' "$LF" > "$FX/lf"
+has 'Before you write a 假設, read the user'"'"'s rulings' "$FX/lf"
+# D20：哪些列算裁示照 rulings.py，不只看 who 與 tag
+has 'the decisions.tsv rows the plugin'"'"'s `bin/lib/rulings.py` counts as user rulings' "$FX/lf"
+has 'not a row with 代跑結果, 依使用者裁示： or 使用者既定規則 in it, not a 併進： row, and not the answer to a gate with `needs: run` or `by: coordinator`' "$FX/lf"
+grep -qF 'whose who is 你 and whose tag is 已決定' "$FX/lf" && fail "propose 不能只看 who 與 tag"
+has 'A 假設 never contradicts a ruling; where it would, write the 假設 the way the ruling says.' "$FX/lf"
 echo ok
