@@ -791,9 +791,12 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("opsx test-record: 紀錄裡的檔 %s 不存在或不在這次指令的範圍內（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
                   % ("、".join(bad), cmd), file=sys.stderr)
             return NOT_RECOGNISED
-        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8、D13）
+        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8、D13）。
+        # whole 的檔來自 SKIPPED 行，解析時已驗過，只記 skipped、判紅，本來就沒有測試定義，不在這裡查
         if kind[0] == "pytest":
             for f in files:
+                if f in whole:
+                    continue
                 why = no_test_reason(os.path.join(wt, f))
                 if why:
                     print("opsx test-record: 紀錄裡的檔 %s %s；確認這個檔真的有測試，或從指令拿掉它後重跑，不寫紀錄：%s" % (f, why, cmd), file=sys.stderr)
