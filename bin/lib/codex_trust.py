@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -174,7 +175,8 @@ REINSTALL_FIX = "重跑 codex plugin add %s@%s，再%s（重裝後內容變了�
 
 
 def install_fix(root: Path) -> str:
-    return "在 terminal 跑 codex plugin marketplace add %s 與 codex plugin add %s@%s，再%s" % (root, PLUGIN, PLUGIN, PRESS_TRUST)
+    return "在 terminal 跑 codex plugin marketplace add %s 與 codex plugin add %s@%s，再%s" % (
+        shlex.quote(str(root)), PLUGIN, PLUGIN, PRESS_TRUST)
 
 
 def problems(hooks: list, root: Path) -> list:
@@ -183,14 +185,19 @@ def problems(hooks: list, root: Path) -> list:
     if not mine:
         # design D4：沒裝與裝了但 plugin 停用，hooks/list 都回空，修法都是重裝
         return [("codex 沒有載入 %s plugin 的 hook（沒裝或沒啟用）" % PLUGIN, install_fix(root))]
+    stale = stale_copy(mine, root)
+    # 副本過期時重裝後一定要重新信任，重裝的修法已含 Trust all，未信任的原因就跟著它走，Trust all 只說一次
+    trust_fix = REINSTALL_FIX if stale else TRUST_ALL
     bad = []
     for h in mine:
         if not h["enabled"]:
             bad.append(("%s 被停用" % h["key"], ENABLE_HOOK))
-        elif h["trustStatus"] not in OK_STATUS:
-            bad.append(("%s 是 %s" % (h["key"], h["trustStatus"]), TRUST_ALL))
-    if bad:
-        return bad
+        if h["trustStatus"] not in OK_STATUS:
+            bad.append(("%s 是 %s" % (h["key"], h["trustStatus"]), trust_fix))
+    return bad + stale
+
+
+def stale_copy(mine: list, root: Path) -> list:
     sources = {Path(h["sourcePath"]) for h in mine}
     current = None
     names = tracked_files(root)
