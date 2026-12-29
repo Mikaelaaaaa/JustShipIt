@@ -133,11 +133,9 @@ for root in "$OPSX_ROOT" "$N"; do
   for w in '`git archive`' '`perl`' '`bash -c`'; do has "$DA" "$w"; done
   # Claude Code 與 opsx 閘門都先剝掉 time，time 前綴不會因為 time 被拒
   gone "$DA" '`time` 前綴'
-  # 順序釘住「主張、先改用、做不到才開 gate」，寫成否定句或拿掉先改用都會紅
-  case "$DA" in *'開頭不在允許清單的指令會被拒'*'清單裡的工具做得到就改用'*'做不到才開 needs: run gate，不換寫法重試'*) ;; *) fail "dontAsk 通則的主張與做法順序不對（${root}）: $DA" ;; esac
+  # 先看 deny 訊息有沒有 action:（第二級動作，hooks/opsx-grant-gate.sh），再改用工具，做不到才開 needs: run gate；兩句對調就紅
+  case "$DA" in *'開頭不在允許清單的指令會被拒'*'deny 訊息寫了 `action:` 的先照 approval gate 寫'*'沒有 `action:` 的，清單裡的工具做得到就改用'*'做不到才開 needs: run gate，不換寫法重試'*) ;; *) fail "dontAsk 通則的主張與做法順序不對（${root}）: $DA" ;; esac
   for w in '改檔用 Edit' '`git show <rev>:<path>`' '不包一層 `bash -c` 或換 shell 繞過'; do has "$DA" "$w"; done
-  # 第二級動作的 deny 訊息帶 action:，要開 approval gate（hooks/opsx-grant-gate.sh）
-  has "$DA" 'deny 訊息寫了 `action:` 的照 approval gate 寫'
   # 反例：原本的寫法照舊在
   for w in 'bash -c 跑多段' '`;` 串接' 'for / while（不寫迴圈）'; do has "$DA" "$w"; done
 done
