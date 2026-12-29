@@ -48,9 +48,16 @@ assert_grep "only when the two sides contradict each other" "$FX/step5"
 # 合併後轉紅：只補合併本身弄紅的；main 上也紅、相依套件或環境的錯、補不綠都寫 gate
 assert_grep "first run the failing test on \`<remote>/main\` alone" "$FX/step5"
 # 在 main 上怎麼跑紅檔指向 6b，接在上一句後面，不在步驟 5 另抄 stash 步驟；只看錯誤訊息像不算（babysit-step5-main-red-run D1）
-assert_grep "first run the failing test on \`<remote>/main\` alone.*Run it there the way step 6b runs a red file on \`<remote>/main\`" "$FX/step5"
+# 指向句緊接在對齊 commit 那句之後，不用代名詞：搬到步驟 5 後段這條要紅
+assert_grep "first run the failing test on \`<remote>/main\` alone.*the test that is already red)\. Run the failing test on \`<remote>/main\` the way step 6b runs a red file there" "$FX/step5"
 assert_grep "the gate step 6b writes when the file cannot run on \`<remote>/main\` here" "$FX/step5"
-assert_grep "A test whose error text only looks like one seen on main, without having run on \`<remote>/main\`, does not count as red on \`<remote>/main\`, and without CI it still blocks the push" "$FX/step5"
+# 6b 的 gate 照 6b 讀答案；步驟 5 自己「exit 0 算綠」不套在它身上，開著時合併 commit 不推
+assert_grep "how step 6b reads that gate's answer, with \`<sha7>\` here the first 7 characters of \`git rev-parse HEAD\`" "$FX/step5"
+assert_grep "The rule above that an answer with exit 0 counts as green does not apply to that gate" "$FX/step5"
+assert_grep "while it is open the merge commit stays local and unpushed" "$FX/step5"
+assert_grep "A test whose error text only looks like one seen on main, without having run on \`<remote>/main\`, does not count as red on \`<remote>/main\`, and it still blocks the push" "$FX/step5"
+assert_not_grep "without CI it still blocks the push" "$FX/step5"
+assert_not_grep "Run it there" "$FX/step5"
 assert_not_grep "stash" "$FX/step5"
 assert_grep "only a failure the merge itself caused gets aligning commits on the branch, each with red-first evidence" "$FX/step5"
 assert_grep "When the test also fails on \`<remote>/main\`, when the failure comes from a dependency or the environment, or when the checks are still red after aligning, write a gate" "$FX/step5"
