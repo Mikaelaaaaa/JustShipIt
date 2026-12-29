@@ -455,8 +455,9 @@ assert_eq "$(cat "$VICTIM")" "keep me" "workplan 的舊暫存檔名上的 symlin
 rm -f "$R/openspec/workplan.yaml.coordinate.tmp"
 got="$(grep -E '^(git|opsx stop|openspec)' "$OPSX_FAKE_LOG")"
 want="git -C $R rev-parse --abbrev-ref HEAD
-git -C $R status --porcelain
-git -C $R pull -q --ff-only
+git -C $R remote
+git -C $R rev-parse -q --verify refs/remotes/origin/main
+git -C $R rev-list --count HEAD..origin/main
 openspec archive g -y
 git -C $R rev-list --count refs/heads/feat/g/m --not def --remotes
 git -C $R worktree remove $R/.claude/worktrees/g-wt
@@ -475,15 +476,145 @@ assert_eq "$(count '^openspec archive g -y')" 1 "等你審時被合併也要歸�
 assert_eq "$(wp_status g)" merged "等你審時被合併，workplan 也標 merged"
 cp "$WP0" "$R/openspec/workplan.yaml"; cards "[$G]"
 
-# --- 收尾：主 checkout 不在 main 或有改動就不 pull，也不 checkout ---
-OPSX_TEST_GIT_BRANCH=feat/x round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count 'pull')" 0 "不在 main 不 pull"; assert_eq "$(count 'checkout')" 0 "永遠不 checkout"
+# --- 收尾：主 checkout 不在 main 卡照樣收尾，不 pull 也不 checkout；有改動照樣 pull，收尾不另外 pull ---
+OPSX_TEST_GIT_BRANCH=feat/x OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull ')" 0 "不在 main 不 pull"; assert_eq "$(count '^git .* checkout')" 0 "永遠不 checkout"
 assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
 grep -q 'feat/x' "$LOG" || fail "要記不 pull 的原因：$(cat "$LOG")"
 cp "$WP0" "$R/openspec/workplan.yaml"
-OPSX_TEST_GIT_DIRTY=" M x.txt" round || fail "rc: $(cat "$FX/out")"
-assert_eq "$(count 'pull')" 0 "有改動不 pull"
+OPSX_TEST_GIT_DIRTY=" M x.txt" OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull -q --ff-only')" 1 "有改動照樣 pull，一輪只一次：$(cat "$OPSX_FAKE_LOG")"
+assert_grep '^openspec archive g -y$' "$OPSX_FAKE_LOG"
 cp "$WP0" "$R/openspec/workplan.yaml"
+
+# --- 主 checkout 每輪跟上 main（main-checkout-freshness「落後、有改動或沒改動都試 pull」）：卡片清單裡沒有已合併的卡 ---
+cards '[]'
+# fresh <分支> <落後數> <改動> <pull 次數>
+fresh() {
+  OPSX_TEST_GIT_BRANCH="$1" OPSX_TEST_GIT_BEHIND="$2" OPSX_TEST_GIT_DIRTY="$3" round || fail "rc: $(cat "$FX/out")"
+  assert_eq "$(count '^git .* pull -q --ff-only')" "$4" "$1 落後 $2 改動「$3」pull 次數：$(cat "$OPSX_FAKE_LOG")"
+  assert_eq "$(count '^git .* (checkout|stash|reset|fetch)( |$)')" 0 "$1 落後 $2 不 checkout、stash、reset、fetch：$(cat "$OPSX_FAKE_LOG")"
+}
+fresh main 3 "" 1
+fresh main 3 " M x.txt" 1
+fresh main 0 "" 0
+fresh feat/x 3 "" 0
+fresh main 1 " M x.txt" 1
+
+# --- 讀不到主 checkout 的狀態不 pull（反例）：log 有 ?? 帶 git 的錯誤，這輪其他工作照跑 ---
+OPSX_TEST_GIT_FAIL=--abbrev-ref OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull ')" 0 "讀不到狀態不 pull：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'fake 失敗' || fail "要記 ?? 帶 git 的錯誤：$(cat "$LOG")"
+assert_grep '== 結束' "$LOG"
+assert_grep '^opsx reap' "$OPSX_FAKE_LOG"
+OPSX_TEST_GIT_FAIL=HEAD..origin/main OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull ')" 0 "數不出落後數不 pull：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep -q 'fake 失敗' || fail "數不出落後數要記 ??：$(cat "$LOG")"
+# 主遠端沒有 main 這個 ref（design D10）：記 -- 跳過，不記 ??、不比落後、不 pull
+OPSX_TEST_GIT_NO_MAIN_REF=1 OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* (pull|rev-list --count HEAD\.\.)')" 0 "沒有 origin/main 不比落後、不 pull：$(cat "$OPSX_FAKE_LOG")"
+grep -- '-- ' "$LOG" | grep -q '沒有 origin/main' || fail "沒有 origin/main 要記一行 --：$(cat "$LOG")"
+assert_not_grep '??.*主 checkout' "$LOG"
+
+# --- 遠端照 primary_remote 挑（main-checkout-freshness「有 gitlab 遠端時比 gitlab/main、pull gitlab」「沒有 gitlab 遠端時比 origin/main」，design D8）---
+OPSX_TEST_GIT_REMOTES="gitlab origin" OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* rev-list --count HEAD\.\.gitlab/main$') $(count '^git .* pull -q --ff-only --no-autostash gitlab main$')" "2 1" "有 gitlab 遠端 pull 前後都比 gitlab/main、pull gitlab main：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count 'HEAD\.\.origin/main')" 0 "有 gitlab 遠端不比 origin/main：$(cat "$OPSX_FAKE_LOG")"
+OPSX_TEST_GIT_REMOTES="origin upstream" OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* rev-list --count HEAD\.\.origin/main$') $(count '^git .* pull -q --ff-only --no-autostash origin main$')" "2 1" "沒有 gitlab 遠端 pull 前後都比 origin/main、pull origin main：$(cat "$OPSX_FAKE_LOG")"
+
+# --- 跟不上 main 時記下落後狀態並通知（main-checkout-freshness「跟不上 main 時記下落後狀態」「開始落後與恢復各通知一次」）---
+STALE="$OPSX_STATE_DIR/main-stale/demo.json"
+stale_get() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]], ensure_ascii=False))' "$STALE" "$1"; }
+stale_notes() { count '^(channel t1|notification show) \[demo\] 主 checkout 落後 main'; }
+fresh_notes() { count '^(channel t1|notification show) \[demo\] 主 checkout 跟上 main'; }
+BLOCKED="bin/lib/coordinate.py bin/lib/launch.sh skills/logic-map/SKILL.md a.txt"
+rm -f "$STALE"
+# 協調者跑在中文 locale：pull 要自己帶 LC_ALL=C，才讀得到英文的拒絕訊息（design D14）
+LC_ALL=zh_TW.UTF-8 OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull -q --ff-only')" 1 "被擋也試了 pull：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(stale_get behind)" 19 "落後數"
+assert_eq "$(stale_get reason)" '"沒 commit 的改動擋住 pull"' "原因"
+assert_eq "$(stale_get files)" '["bin/lib/coordinate.py", "bin/lib/launch.sh", "skills/logic-map/SKILL.md"]' "檔名只留前 3 個（fake git 只在 LC_ALL=C 時印英文拒絕訊息，design D14）"
+grep '??' "$LOG" | grep -q '沒 commit 的改動擋住 pull' || fail "log 要有 ?? 寫原因：$(cat "$LOG")"
+assert_eq "$(stale_notes)" 1 "開始落後通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -F "git -C $R status" "$OPSX_FAKE_LOG" | grep -q '主 checkout 落後 main' || fail "通知內文要有 git -C <主 checkout> status：$(cat "$OPSX_FAKE_LOG")"
+since1="$(stale_get since)"
+OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_notes)" 0 "連續落後第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(stale_get since)" "$since1" "同一段落後 since 不變"
+OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(count '^git .* pull -q --ff-only')" 1 "第三輪 pull：$(cat "$OPSX_FAKE_LOG")"
+[ ! -e "$STALE" ] || fail "pull 成功後不留落後狀態：$(cat "$STALE")"
+assert_eq "$(fresh_notes) $(stale_notes)" "1 0" "恢復通知一次：$(cat "$OPSX_FAKE_LOG")"
+# pull 成功但還落後（R1.2）：狀態檔留著、原因寫明、落後通知只送一次
+OPSX_TEST_GIT_BEHIND=5 OPSX_TEST_GIT_BEHIND_AFTER_PULL=2 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_get behind) $(stale_get reason)" '2 "pull --ff-only 之後還落後"' "pull 之後還落後：$(cat "$STALE" 2>&1)"
+assert_eq "$(stale_notes)" 1 "pull 之後還落後通知一次：$(cat "$OPSX_FAKE_LOG")"
+# 不在 main 只記 log（design D9，「不在 main 只記 log，不留落後狀態、不通知」）：上一輪留下的落後狀態刪掉，不送任何主 checkout 通知，落後幾個都一樣
+offmain() {
+  mkdir -p "$(dirname "$STALE")"; printf '{"behind":2,"reason":"x","files":[],"since":"2026-12-24T00:00:00"}\n' > "$STALE"
+  OPSX_TEST_GIT_BRANCH=feat/x OPSX_TEST_GIT_BEHIND="$1" round || fail "rc: $(cat "$FX/out")"
+  [ ! -e "$STALE" ] || fail "不在 main 落後 $1 不留落後狀態：$(cat "$STALE")"
+  assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "不在 main 落後 $1 不通知：$(cat "$OPSX_FAKE_LOG")"
+  grep -- '^.*-- ' "$LOG" | grep -q 'feat/x' || fail "不在 main 落後 $1 要記一行 -- 帶分支名：$(cat "$LOG")"
+  assert_not_grep '跟上' "$LOG"
+}
+offmain 3
+offmain 0
+# 狀態檔是不是 object 的 JSON（R1.3）：跟上 main 那輪不丟錯，刪掉檔、送恢復通知
+mkdir -p "$(dirname "$STALE")"; printf '[1]\n' > "$STALE"
+round || fail "rc: $(cat "$FX/out")"
+assert_not_grep 'Traceback' "$FX/out"
+assert_grep '== 結束' "$LOG"
+[ ! -e "$STALE" ] || fail "壞掉的狀態檔跟上時要刪：$(cat "$STALE")"
+assert_eq "$(fresh_notes)" 1 "壞掉的狀態檔跟上時送恢復通知：$(cat "$OPSX_FAKE_LOG")"
+# pull 失敗但不是被改動擋：原因帶 git 的錯誤
+OPSX_TEST_GIT_FAIL=pull OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+grep -q 'pull --ff-only 失敗：fatal: fake 失敗' "$STALE" || fail "pull 失敗原因要帶 fatal 那行，不是前面的 hint：$(cat "$STALE")"
+assert_not_grep 'hint:' "$STALE"
+# 非改動擋住的落後通知不叫人看 git status（design D11）；改動擋住的照舊附（上面 :534）
+grep '主 checkout 落後 main' "$OPSX_FAKE_LOG" | grep -q 'fatal: fake 失敗' || fail "落後通知要帶 fatal 那行：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(grep '主 checkout 落後 main' "$OPSX_FAKE_LOG" | grep -c 'status' || true)" 0 "非改動擋住不提示 git status：$(cat "$OPSX_FAKE_LOG")"
+# --dry：不寫狀態檔、不通知
+rm -f "$STALE"
+OPSX_TEST_GIT_BEHIND=19 OPSX_TEST_GIT_PULL_BLOCKED="$BLOCKED" round --dry || fail "rc: $(cat "$FX/out")"
+[ ! -e "$STALE" ] || fail "dry 不寫落後狀態：$(cat "$STALE")"
+assert_eq "$(stale_notes)" 0 "dry 不通知：$(cat "$OPSX_FAKE_LOG")"
+assert_grep 'DRY git .* pull -q --ff-only' "$LOG"
+assert_not_grep '之後還落後' "$LOG"
+# 一直沒落後：兩輪都不通知
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "沒落後第一輪不通知：$(cat "$OPSX_FAKE_LOG")"
+round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(stale_notes) $(fresh_notes)" "0 0" "沒落後第二輪不通知：$(cat "$OPSX_FAKE_LOG")"
+# 恢復通知沒送出（R9.1）：狀態檔留著，下一輪再送，送出了才刪
+mkdir -p "$(dirname "$STALE")"; printf '{"behind":2,"reason":"x","files":[],"since":"2026-12-24T01:00:00"}\n' > "$STALE"
+printf 'silent\n' > "$FX/chan-mode"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+[ -e "$STALE" ] || fail "恢復通知沒送出要留著落後狀態：$(cat "$LOG")"
+assert_not_grep '跟上 origin/main 了' "$LOG"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+[ ! -e "$STALE" ] || fail "恢復通知送出後刪落後狀態：$(cat "$STALE")"
+assert_eq "$(fresh_notes)" 1 "下一輪補送恢復通知：$(cat "$OPSX_FAKE_LOG")"
+OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(fresh_notes)" 0 "送出後不再送：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FX/chan-mode"
+# pull 卡住（R9.2）：要帳密的遠端不等人打密碼，連不上的遠端逾時中止；這輪照跑完，原因寫進落後狀態
+rm -f "$STALE"
+t0="$(date +%s)"
+OPSX_TEST_GIT_PULL_ASKPASS=1 OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+[ "$(( $(date +%s) - t0 ))" -lt 25 ] || fail "要帳密的遠端不能等密碼：$(cat "$LOG")"
+grep -q 'terminal prompts disabled' "$STALE" || fail "原因要帶 git 的錯誤：$(cat "$STALE" 2>&1)"
+assert_grep '== 結束' "$LOG"
+t0="$(date +%s)"
+OPSX_MAIN_PULL_TIMEOUT=2 OPSX_TEST_GIT_PULL_HANG=60 OPSX_TEST_GIT_BEHIND=3 round || fail "rc: $(cat "$FX/out")"
+[ "$(( $(date +%s) - t0 ))" -lt 40 ] || fail "pull 卡住這輪要在逾時後結束：$(cat "$LOG")"
+grep -q '2 秒沒結束' "$STALE" || fail "原因要寫逾時：$(cat "$STALE" 2>&1)"
+assert_grep '== 結束' "$LOG"
+assert_grep '^opsx reap' "$OPSX_FAKE_LOG"
+rm -f "$STALE"
+cards "[$G]"
 
 # --- 收尾：worktree 刪不掉就不刪分支 ---
 OPSX_TEST_GIT_FAIL=remove round || fail "rc: $(cat "$FX/out")"
@@ -513,6 +644,12 @@ cp "$WP0" "$R/openspec/workplan.yaml"
 # --- 收尾：合併後分支又多了 commit，不收尾、通知一次；gate 答過（acked）才收尾 ---
 LATE='late 1 abc1234 feat/g/m
 abc1234 fix: pushed after merge'
+rm -f "$MEMO"
+# 鎖被占、late gate 沒開成（opsx late 退出 3）：不收尾、記 ??、不通知，通知留到題真的開了那輪
+OPSX_TEST_LATE_RC=3 OPSX_TEST_LATE_OUT="$LATE" OPSX_TEST_LATE_ERR="opsx late: gate late-abc1234 這次沒開：gates.md 的鎖被占著" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -cE '^(opsx stop|openspec archive|git .*worktree remove|git .*branch -D)' "$OPSX_FAKE_LOG")" 0 "late gate 沒開成不收尾：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(count '^notification show')" 0 "late gate 沒開成不通知：$(cat "$OPSX_FAKE_LOG")"
+grep '??' "$LOG" | grep g | grep -q '這輪沒開' || fail "要記 ?? 說 late gate 這輪沒開：$(cat "$LOG")"
 rm -f "$MEMO"
 OPSX_TEST_LATE_RC=1 OPSX_TEST_LATE_OUT="$LATE" round || fail "rc: $(cat "$FX/out")"
 assert_grep "^opsx late g --repo $R --open-gate\$" "$OPSX_FAKE_LOG"
@@ -1355,7 +1492,7 @@ rm -f "$MEMO" "$DISP"
 mkcard u
 cards '[{"slug":"u","section":"進行中","dispatch":'"$D"',"agent_status":"idle"}]'
 round || fail "rc: $(cat "$FX/out")"
-assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep 'agent prompt' "$OPSX_FAKE_LOG"; assert_eq "$(grep -cEv '^(opsx (collect|reap)|opsx drive u --repo .* --bg|agent read |agent list$|agent get opsx-coordinator$|git -C .* (rev-parse --abbrev-ref HEAD|remote|rev-parse -q --verify refs/remotes/origin/main|rev-list --count HEAD\.\.origin/main)$)' "$OPSX_FAKE_LOG" || true)" 0 "只有 collect、reap、補 drive 與唯讀的 agent read、agent list、agent get、主 checkout 的分支、遠端與落後數：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO"
 
 # --- agent 不見了就重派 ---
@@ -1452,7 +1589,7 @@ rm -f "$MEMO" "$DISP"
 
 # --- drive pid 被別的程序用了：命令列不是這張卡的 drive 就重派 ---
 use_fakes ps
-sleep 3600 >/dev/null 2>&1 & live=$!
+sleep 3600 >/dev/null 2>&1 & live=$!   # 要活過這段所有輪，機器忙時 30 秒不夠；EXIT trap 收掉它
 prev_exit_trap="$(trap -p EXIT)"
 trap 'kill "$live" 2>/dev/null; rm -rf "$FX"' EXIT
 assert_eq "$(trap -p EXIT)" "trap -- 'kill \"\$live\" 2>/dev/null; rm -rf \"\$FX\"' EXIT" "起假 drive pid 後 EXIT trap 要也收掉它"
@@ -1554,6 +1691,51 @@ grep -q 'opsx drive --bg 失敗：boom' "$R/openspec/changes/u/gates.md" || fail
 OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx drive') $(count '補 drive 起不來')" "0 0" "開過 gate 不再補、不再通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MEMO" "$R/openspec/changes/u/gates.md"
+# drive-down 要開時 gates.md.lock 被占著（revive-relaunch-in-flight，反例）：不在鎖外寫、這輪不通知、記 ??；下一輪拿到鎖才開 gate、通知
+UG="$R/openspec/changes/u/gates.md"; printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"; before="$(cat "$UG")"
+hold_gates_lock "$UG" 30
+export OPSX_GATES_LOCK_SECONDS=1
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+unset OPSX_GATES_LOCK_SECONDS
+assert_eq "$(cat "$UG")" "$before" "鎖被占著時 gates.md 不變"
+assert_eq "$(count '補 drive 起不來')" 0 "gate 沒開成就不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || fail "log 要有 ?? 說 drive-down 的鎖被占著：$(cat "$LOG")"
+release_gates_lock
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+assert_eq "$(grep -c '^## drive-down-[0-9]*$' "$UG") $(count '補 drive 起不來')" "1 1" "鎖放掉的下一輪開 gate、通知一次：$(cat "$UG") $(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
+# 同上但卡已等協調者 15 分鐘：drive-down 沒開成的那輪也不重派（D50），下一輪再開 gate
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"; before="$(cat "$UG")"
+printf '{"_stuck":{"demo/u":"%s"}}' "$(ago 15)" > "$MEMO"
+cards '[{"slug":"u","section":"進行中","hold":"等協調者","dispatch":'"$DN"',"agent_status":"idle"}]'
+: > "$LOG"
+hold_gates_lock "$UG" 30
+export OPSX_GATES_LOCK_SECONDS=1
+OPSX_TEST_FAIL_drive="boom" round || fail "rc: $(cat "$FX/out")"
+unset OPSX_GATES_LOCK_SECONDS
+release_gates_lock
+assert_eq "$(cat "$UG")" "$before" "等協調者的卡：鎖被占著時 gates.md 不變"
+grep -F '?? demo/u' "$LOG" | grep -F 'drive-down' | grep -qF '鎖被占著' || fail "這輪要真的撞到 drive-down 的鎖：$(cat "$LOG")"
+assert_eq "$(count '^opsx (dispatch|stop|relaunch) u ')" 0 "drive-down 沒開成的那輪不重派：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$UG"
+# dispatch 鎖被占沒開成的 install-deps 題（install-deps.pending）：協調者下一輪補開，開成了才刪檔（design D9）
+UP="$R/openspec/changes/u/install-deps.pending"
+printf '## install-deps\ntype: decision\nstatus: open\nneeds: run\n問題: 你自己裝嗎？\n' > "$UP"
+printf '## g1\ntype: decision\nstatus: answered\n問題: x\n' > "$UG"
+cards '[{"slug":"u","section":"進行中","dispatch":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":'"$live"'},"agent_status":"working"}]'
+export OPSX_TEST_PS_CMD="bash /x/bin/opsx drive u --repo $R"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$UG" 30
+round || fail "rc: $(cat "$FX/out")"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+assert_not_grep '^## install-deps' "$UG"
+assert_file "$UP"
+round || fail "rc: $(cat "$FX/out")"
+unset OPSX_TEST_PS_CMD
+assert_eq "$(grep -c '^## install-deps$' "$UG")" 1 "鎖放掉後補開 install-deps：$(cat "$UG")"
+assert_grep '^## g1$' "$UG"
+assert_no_file "$UP"
+rm -f "$MEMO" "$UG"
 # 不在規則內的卡不補（Scenario Outline，反例）：停在 propose 的討論卡、互動模式、session 成員、fan-out 子卡、MR 可以合併、
 # drive 自己收工（gate 答不是重做交回人）、MR 可以合併但 waiting 是 report 待你決定
 nodrive() { cards "$1"; round || fail "rc: $(cat "$FX/out")"; assert_eq "$(count '^opsx drive')" 0 "$2 不補 drive：$(cat "$OPSX_FAKE_LOG")"; rm -f "$MEMO"; }
@@ -3497,6 +3679,17 @@ hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 5)" 0 0 0 "第 2 次之�
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 2 11)" 1 0 0 "原因換成衝突：從 0 算"
 hand '"idle"' conflicts "衝突" "$(hb 'CI 紅' 1 3)" 0 0 0 "換成衝突但 CI 紅 10 分鐘內剛叫過：先等 agent"
 hand '"idle"' pipeline:failed "CI 紅" "$(hb 'CI 紅' 2 11 old)" 1 0 0 "換了 head：從 0 算"
+# relaunch 中 hand_back 不送指令也不記次數（反例）：條目 2 分鐘前開始 relaunch，當成已交回，不通知
+printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"$(ago 2)\"\}}" > "$DISP"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中：不送 /babysit、不通知、不開 gate"
+assert_eq "$(jq -r '."demo/m" // "none"' "$ATT")" none "relaunch 中不記交回次數：$(cat "$ATT")"
+# relaunch 送了 /exit，agent 一時是 unknown：一樣當成已交回，不通知 MR 卡住
+hand '"unknown"' pipeline:failed "CI 紅" '{}' 0 0 0 "relaunch 中 agent unknown：不送 /babysit、不通知"
+# relaunching_at 是壞值：分不出在不在 relaunch，不送指令，照舊通知人 MR 卡住，log 記 ??
+printf '{"demo/m":%s}' "${DN/\}/,\"relaunching_at\":\"x\"\}}" > "$DISP"
+hand '"idle"' pipeline:failed "CI 紅" '{}' 0 1 0 "relaunching_at 壞值：不送 /babysit，通知人"
+grep -F '?? demo/m' "$LOG" | grep -qF relaunching_at || fail "log 要有 ?? demo/m 含 relaunching_at：$(cat "$LOG")"
+printf '{"demo/m":%s}' "$DN" > "$DISP"
 rm -f "$MG" "$ATT"
 
 # --- 等 agent 修（design D18、D24、D25）：邏輯表只剩要改的列、pane 閒著，協調者送 /opsx-workflow:pr（把要改的列轉成 task 的是 pr）；
@@ -3549,6 +3742,34 @@ assert_eq "$(jq -r '."demo/m".reasons["邏輯表要改"] | "\(.n) \(.gate // "�
 # 重新叫滿：開第 2 題，不送
 hb '邏輯表要改' 2 11 > "$ATT"; fixround '"idle"' "$DN"
 assert_eq "$(prd) $(stuck_gates)" "0 2" "答再試後重新叫滿：開第 2 題 gate、不送 pr：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MG" "$ATT"
+
+# --- 每個 agent hold 交回它的 skill（suite-only-blocker-hidden D2、D4、D8）：產邏輯表送 pr，跑全套與判審後改動送 babysit；
+# 交不回照 D25 通知一次，pane 在做就不送 ---
+# 驗收：suite-only-blocker-hidden specs/opsx-coordinate/spec.md「每個 agent hold 送對應的指令」每一列、「交不回的卡通知人一次（反例）」「pane 在工作時不送（反例）」
+holdround() { # <hold> <agent_status JSON> <dispatch JSON>
+  cards '[{"slug":"m","section":"等待中","hold":"'"$1"'","stage":"babysit","dispatch":'"$3"',"agent_status":'"$2"',"mr":'"$(mrj ready absent)"'}]'
+  OPSX_TEST_COORDINATOR_UP=1 round || fail "rc: $(cat "$FX/out")"
+}
+cantback() { count "\\[demo/m\\] $1但交不回 pane"; }
+holdw() { # <hold> <送 pr 次數> <送 babysit 次數>
+  rm -f "$MEMO" "$MG" "$ATT"
+  holdround "$1" '"idle"' "$DN"
+  assert_eq "$(prd) $(babysat) $(cantback "$1")" "$2 $3 0" "$1、idle、沒有 drive：$(cat "$OPSX_FAKE_LOG")"
+}
+holdw "等 agent 修" 1 0
+holdw "等 agent 產邏輯表" 1 0
+holdw "等 agent 跑全套" 0 1
+holdw "等 agent 判審後改動" 0 1
+rm -f "$MEMO" "$MG" "$ATT"
+holdround "等 agent 跑全套" '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+assert_eq "$(babysat) $(cantback '等 agent 跑全套')" "0 1" "互動模式交不回：不送，通知一次：$(cat "$OPSX_FAKE_LOG")"
+grep -F '[demo/m] 等 agent 跑全套但交不回 pane' "$OPSX_FAKE_LOG" | grep -qF '/opsx-workflow:babysit m' || fail "通知要說在 pane 跑哪個指令：$(cat "$OPSX_FAKE_LOG")"
+holdround "等 agent 跑全套" '"idle"' '{"mode":"interactive","agent":"claude","pane":"w1:p1","drive_pid":null}'
+assert_eq "$(babysat) $(cantback '等 agent 跑全套')" "0 0" "第二輪同一個 head 不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$MEMO" "$MG" "$ATT"
+holdround "等 agent 跑全套" '"working"' "$DN"
+assert_eq "$(babysat) $(cantback '等 agent 跑全套')" "0 0" "pane 在做：不送不通知：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$MG" "$ATT"
 
 # --- 等使用者審（stage 是 wait）：CI 紅、衝突、全綠都不送不通知不重派，gate 以外的 waiting 不當題處理；MR 合併照樣收尾 ---
@@ -3719,8 +3940,13 @@ assert_eq "$(wp_change t1)" done "主 change 底下的子 change 要標 done"
 mkdir -p "$R/.claude/worktrees/g"; rm -f "$MEMO"; mkcard m4
 G_SESS='"mode":"autopilot","agent":"claude","pane":"w1:p9","herdr_name":"g","via":"g","feature":"g","drive_pid":null'
 printf '{"demo/m3":{%s,"branch":"feat/m3/u","worktree":"%s"},"demo/m4":{%s,"branch":"feat/m4/u","worktree":"%s"}}' "$G_SESS" "$R/.claude/worktrees/g" "$G_SESS" "$R/.claude/worktrees/g" > "$DISP"
+mkdir -p "$OPSX_STATE_DIR-protected"; printf '{"demo/m3":{"mode":"autopilot"},"demo/m4":{"mode":"autopilot"}}' > "$OPSX_STATE_DIR-protected/authz.json"
 cards "[$(merged m3 2026-11-07T12:00:00Z '{"mode":"autopilot","agent":"claude","pane":"w1:p9","feature":"g","drive_pid":null}' '"unknown"')]"
 round || fail "rc: $(cat "$FX/out")"
+# review R3.7：協調者標條目 stopped 時受保護位置的模式一起改（沙盒外跑時寫得進，design D14）
+assert_eq "$(jq -r '."demo/m3".mode' "$OPSX_STATE_DIR-protected/authz.json")" stopped "協調者停 m3 要改受保護位置的模式"
+assert_eq "$(jq -r '."demo/m4".mode' "$OPSX_STATE_DIR-protected/authz.json")" autopilot "還在做的 m4 受保護位置不動"
+rm -f "$OPSX_STATE_DIR-protected/authz.json"
 assert_grep '^openspec archive m3 -y$' "$OPSX_FAKE_LOG"
 assert_not_grep '^opsx stop m3' "$OPSX_FAKE_LOG"
 assert_not_grep 'worktree remove' "$OPSX_FAKE_LOG"
@@ -4454,7 +4680,7 @@ rl_disp 2; RL_AT="$(jq -r '."demo/ra".relaunching_at' "$DISP")"
 printf '{"_stuck":{"demo/ra":"%s"}}' "$(ago 15)" > "$MEMO"
 round || fail "rc: $(cat "$FX/out")"
 assert_eq "$(ecount '^opsx (stop|dispatch) ra ')" 0 "等協調者滿時限但在 relaunch 中不重開：$(cat "$OPSX_FAKE_LOG")"
-grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '等協調者' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含等協調者與 relaunching_at：$(cat "$LOG")"
+grep -F ' -- ' "$LOG" | grep 'demo/ra' | grep -F '這輪不動 pane' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含這輪不動 pane 與 relaunching_at：$(cat "$LOG")"
 assert_eq "$(memo_get _revived demo/ra)" "" "略過不算重開：$(cat "$MEMO")"
 rm -f "$MEMO"; printf '{}' > "$DISP"
 
