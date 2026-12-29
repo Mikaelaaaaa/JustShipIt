@@ -55,6 +55,18 @@ assert_fixed 'every row needs a matching case in the `測試：` file' "$STEP2"
 assert_fixed 'a missing row is MUST_FIX' "$STEP2"
 assert_fixed 'the finding names the missing row' "$STEP2"
 
+# --- logic-map-rebuild-converge D3、D5：Agent C 不論有沒有跨信任邊界都查決定在使用者電腦上跑什麼的值；Agent B 的安全類不動 ---
+# 跨信任邊界那句（main #420）由上面 pr-confirm-routing-and-map-reuse 段的 $AGC 斷言釘住
+grep -F '**Agent B, code quality**' "$STEP2" > "$FX/agent-b"; [ -s "$FX/agent-b" ] || fail "Step 2 找不到 Agent B 段"
+assert_fixed 'Whether or not the change crosses a trust boundary, check every value that decides what runs on the user'"'"'s machine, such as a command, a file list, a path, a setting or an environment variable, in a gate'"'"'s recommendation or in what the code builds from it.' "$AGC"
+assert_fixed 'For each, find where it is validated, with file:line.' "$AGC"
+assert_fixed 'When nothing validates it, write what runs when it is `.`, a directory, `..` or a string with shell characters such as `;` or `$(…)`.' "$AGC"
+# 依附在跨信任邊界句後面時，agent 寫的 gate 建議被判為沒跨邊界就不查（review R1.3）
+assert_not_fixed 'Among those inputs' "$AGC"
+assert_fixed '安全 (trust boundary crossed without validation)' "$FX/agent-b"
+assert_not_fixed 'machine' "$FX/agent-b"
+assert_not_fixed 'runs on the user' "$(dirname "$SK")/../interrogate/references/reviewer-prompt.md"
+
 # --- review-scope-fallback（specs/skill-text-fixes）：刪 fallback 前先查規格與測試；範圍內含 diff 加了規格或讓它更常發生的情境 ---
 grep -F -- '- **Act on**' "$STEP3" > "$FX/acton"; [ -s "$FX/acton" ] || fail "Step 3 找不到 Act on 段"
 grep -F '範圍內 = the failure scenario' "$STEP3" > "$FX/scope"; [ -s "$FX/scope" ] || fail "Step 3 找不到範圍內／範圍外定義段"
