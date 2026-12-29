@@ -398,6 +398,18 @@ has 'A migration with a RAISE guard check, or one that deletes or updates existi
 has 'without both counts the MR does not open: write a `type: decision` gate with `needs: run`' "$DEV"
 has 'A migration that only adds a column or a table and touches no existing data needs no count.' "$DEV"
 
+# --- open-tasks-hidden-by-mr D10、D19：apply 的五句（Scenario Outline）與前景跑測試那句（反例：照舊在）---
+TA="$FX/test-agent"; section "Test agent" > "$TA"; [ -s "$TA" ] || fail "section missing: Test agent"
+has 'Do not check a task off or commit before the Test agent reports `STATUS`.' "$TA"
+# 兩句只對有 tests/run.sh 的 repo 成立（review r1 R1.8）
+has 'With `tests/run.sh`, write each filter as the full file name ending in `.test.sh`, so it matches that one file.' "$TA"
+has 'With `tests/run.sh`, for every file the change touches, `git grep -l -F <file name> tests/` finds more related tests' "$TA"
+has 'run the test files tasks.md names in the foreground, with no pipe or redirect after the command' "$TA"
+SETUP="$FX/setup"; section "Setup (both modes)" > "$SETUP"
+has 'compare the loaded copy of `skills/` and `bin/` with the branch copy' "$SETUP"
+has 'follow the branch copy and log it with `opsx log`' "$SETUP"
+has 'also change the router, drive or the Stop hook that enforces it; when you cannot, open a card' "$SK"
+
 # --- logic-map-own-diff-rebuild 2.1：實跑的 task 在 tasks.md 那個 task 底下記一行，不寫 report.md（specs/review-once「apply 不寫 report.md」）---
 grep -E '^\| 9 \|' "$SK" > "$FX/apply9"
 has 'When the task is a real run (a pane dispatched to actually run changed skill or reference text), write one sub-line under that task in tasks.md:' "$FX/apply9"

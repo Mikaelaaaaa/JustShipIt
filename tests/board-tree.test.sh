@@ -86,6 +86,17 @@ assert.deepStrictEqual(rows.map(r => [r.main, r.sub, r.text]), [
   ['bt', 'as', '— · propose · g1 要不要 X'],
 ], '樹依序三行');
 assert.strictEqual(rows[2].waiting.gate_id, 'g1', '有 waiting 的行帶著 waiting，畫回答選項');
+// 子 change 列：hold 有值印 hold、不印 gate；hold 是 null 照印 gate（sub-coordinator-gates-todo specs/board-web）
+const r3 = {type: '等待決定', gate_id: 'r3', question: '跑 ring3', options: []};
+const withHold = h => ({...SESSION, mains: [{...SESSION.mains[0], subs: [sub('as', {open_gates: [{id: 'r3', opened_at: null}], waiting: r3, hold: h})]}]});
+const held = treeRows(withHold('程式在跑'))[1].text;
+assert.ok(held.includes('程式在跑') && !held.includes('跑 ring3'), '子 change 列有 hold 時印 hold：' + held);
+assert.ok(treeRows(withHold(null))[1].text.includes('r3 跑 ring3'), '子 change 列沒有 hold 時印 gate');
+// 有 hold 的列不畫回答按鈕：代跑中按下會先把題關掉，ring3 結果落空（design D6）
+const r3opts = {...r3, options: ['跑完了', '不跑']};
+const holdTree = h => treeSection(main, [{...SESSION, mains: [{...SESSION.mains[0], subs: [sub('as', {open_gates: [{id: 'r3', opened_at: null}], waiting: r3opts, hold: h})]}]}]);
+assert.ok(!holdTree('程式在跑').includes('data-gate="r3"'), '有 hold 的子 change 列不畫回答按鈕');
+assert.ok(holdTree(null).includes('data-gate="r3"'), '沒有 hold 的子 change 列照常畫回答按鈕');
 const noDispatch = {...SESSION, mains: [{...SESSION.mains[0], dispatch: null, agent_status: null, subs: []}]};
 assert.strictEqual(treeRows(noDispatch)[0].text, '— · apply', '主 change 沒派出寫 —');
 const unnamed = {...SESSION, mains: [{...SESSION.mains[0], dispatch: {pane: 'w1:p2'}, subs: []}]};

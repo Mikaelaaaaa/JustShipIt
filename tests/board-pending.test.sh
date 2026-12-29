@@ -60,6 +60,11 @@ const G2 = {...G1, gate_id: 'g2'};
 v = view(card({waiting: G2, open_gates: [{id: 'g1'}, {id: 'g2'}]}), [{id: 4, key: KX, kind: 'answer', gate: 'g1', state: 'done', doneAt: 1}]);
 assert.strictEqual(v.waiting.gate_id, 'g2', '別的 gate 照常顯示');
 assert.deepStrictEqual(v.open_gates, [{id: 'g2'}], '只拿掉被回答的 gate');
+// 等你只照 needs_you：回答成功清掉 waiting 的同時也不再算等你；回的不是 waiting 那題就不動（review R1.3）
+const doneG1 = [{id: 4, key: KX, kind: 'answer', gate: 'g1', state: 'done', doneAt: 1}];
+assert.strictEqual(view(card({needs_you: true}), doneG1).needs_you, false, '回答成功後不再算等你');
+assert.strictEqual(view(card({waiting: G2, needs_you: true}), doneG1).needs_you, true, '回的不是 waiting 那題，等你照 collect');
+assert.strictEqual(view(card({needs_you: true}), [sending(4, {key: KX, kind: 'answer', gate: 'g1'})]).needs_you, true, '送出中仍算等你');
 assert.ok(!view(card({waiting: G2}), [sending(5, {key: KX, kind: 'answer', gate: 'g1'})]).waiting.sending, '送出中只標被回答的 gate');
 
 // 回答 session 樹裡子 change 的 gate：key 用主 change 加子 change

@@ -87,7 +87,7 @@ opsx_mr() {
 }
 
 mr_json() { # <card dir>
-  local d="$1" url ttl cache raw rc=0 forge iid proj host path out tmp age body
+  local d="$1" url ttl cache raw rc=0 forge iid proj host path out tmp age body errf errline
   url="$(st_mr_url "$d")"
   if [ -z "$url" ]; then
     printf '{"url": null, "state": "none", "head_sha": null, "conditions": null, "blocked_on": null, "pipeline_status": null, "stuck": null, "error": null, "created_at": null, "merged_at": null}\n'; return
@@ -101,13 +101,15 @@ mr_json() { # <card dir>
   fi
   iid="$(printf '%s' "$url" | grep -oE '[0-9]+$')"
   host="$(printf '%s' "$url" | sed -E 's#^https?://([^/]+)/.*#\1#')"
+  errf="$(mktemp "${TMPDIR:-/tmp}/opsx-mr-err.XXXXXX")"
   case "$url" in
     *github.com/*) forge=github; proj="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#')"
-      raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>/dev/null)" || rc=$? ;;
+      raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>"$errf")" || rc=$? ;;
     *) forge=gitlab; path="$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/(.*)/-/merge_requests/.*#\1#')"; proj="$host/$path"
-      raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>/dev/null)" || rc=$? ;;
+      raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>"$errf")" || rc=$? ;;
   esac
-  out="$(OPSX_MR_RAW="$raw" OPSX_MR_RC="$rc" "$OPSX_PY" -I - "$url" "$forge" "$proj" "$iid" <<'PY'
+  errline="$(sed -n '/[^[:space:]]/{p;q;}' "$errf")"; rm -f "$errf"
+  out="$(OPSX_MR_RAW="$raw" OPSX_MR_RC="$rc" OPSX_MR_ERRLINE="$errline" "$OPSX_PY" -I - "$url" "$forge" "$proj" "$iid" <<'PY'
 import json, os, sys
 url, forge, proj, iid = sys.argv[1:5]
 raw = os.environ.get("OPSX_MR_RAW", "").strip()   # heredoc 占了 stdin，原始 JSON 走環境變數
@@ -119,6 +121,8 @@ if not raw:
         out["error"] = "%s 逾時（%s 秒）" % (tool, os.environ["OPSX_MR_TIMEOUT"])
     elif rc == "127":
         out["error"] = "%s 跑不起來：找不到 perl 或 %s" % (tool, tool.split()[0])
+    elif os.environ.get("OPSX_MR_ERRLINE"):
+        out["error"] = "%s 失敗：%s" % (tool, os.environ["OPSX_MR_ERRLINE"])
     else:
         out["error"] = "%s 沒回東西（沒登入、沒網路、或 project 不對）" % tool
     print(json.dumps(out)); sys.exit()

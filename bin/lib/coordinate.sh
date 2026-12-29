@@ -12,7 +12,9 @@ opsx_coordinate() {
 
 # hook 與 drive 在事件發生時叫：一輪要等 collect 查 glab，叫的人不能等，所以放背景就回。
 # HERDR_ENV=1 跟 launchd 那輪一樣：沒有它 collect 不問 herdr，coordinate 會整輪拒跑。輸出跟 launchd 寫同一個檔。
+# 卡的 pane 的 hook 也會叫：OPSX_CARD 要拿掉，否則 mechrun 代跑完不帶 --by 的 opsx answer 會被當成 worker 拒掉
 coordinate_kick() {
+  unset OPSX_CARD
   local out="$OPSX_STATE_DIR/coordinate.out"
   if ! : | opsx_append "$out" 2>/dev/null; then
     printf '%s ?? coordinate --kick 起不來：寫不了 %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$out" | opsx_append "$OPSX_STATE_DIR/coordinator.log"

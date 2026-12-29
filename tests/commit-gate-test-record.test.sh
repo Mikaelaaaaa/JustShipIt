@@ -36,7 +36,7 @@ rec() { # <卡> <PASS|FAIL> <名>…：tests/run.sh 的輸出寫成一筆紀錄
     out="${out}${st} ${n} (1s)"$'\n'
     if [ "$st" = PASS ]; then p=$((p + 1)); else f=$((f + 1)); fi
   done
-  # run.sh 只認第一個參數當篩選字，好幾個檔一起跑就是不帶篩選字
+  # 不帶篩選字的 run.sh 跑全部，輸出列到的檔都在範圍內
   printf '%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
 }
 set_result() { # <名> <green|red|missing>

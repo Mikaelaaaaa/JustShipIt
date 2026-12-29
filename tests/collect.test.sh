@@ -205,6 +205,23 @@ assert_eq "$(q "$J7" dispatch_paused)" false "沒有 dispatch-paused 檔是 fals
 : > "$OPSX_STATE_DIR/dispatch-paused"
 assert_eq "$(q "$(opsx collect --root "$ROOT")" dispatch_paused)" true "有 dispatch-paused 檔是 true"
 mv "$OPSX_STATE_DIR/dispatch-paused" "$FX/dispatch-paused-done"
+# ---------- 主 checkout 落後（main-checkout-freshness「看板顯示主 checkout 落後」）：<state>/main-stale/<repo>.json 帶進 main_checkout_stale；壞掉記 errors ----------
+assert_eq "$(q "$J7" main_checkout_stale)" '{}' "沒有落後狀態檔時是空物件"
+mkdir -p "$OPSX_STATE_DIR/main-stale"
+printf '{"behind":19,"reason":"沒 commit 的改動擋住 pull","files":["bin/lib/coordinate.py"],"since":"2026-12-23T10:00:00+08:00"}' > "$OPSX_STATE_DIR/main-stale/a.json"
+# 已不登記的 repo 留下的檔不列（design D12）
+printf '{"behind":3,"reason":"r","files":[],"since":"2026-12-01T10:00:00+08:00"}' > "$OPSX_STATE_DIR/main-stale/ghost.json"
+JS="$(opsx collect --root "$ROOT")"
+assert_eq "$(q "$JS" main_checkout_stale.a.behind)" 19
+assert_eq "$(q "$JS" main_checkout_stale.a.files)" '["bin/lib/coordinate.py"]'
+assert_eq "$(q "$JS" main_checkout_stale.a.reason)" '沒 commit 的改動擋住 pull'
+assert_eq "$(python3 -I -c 'import json,sys; print(sorted(json.loads(sys.argv[1])["main_checkout_stale"]))' "$JS")" "['a']" "只列登記的 repo"
+assert_eq "$(q "$JS" errors)" '[]'
+printf '{' > "$OPSX_STATE_DIR/main-stale/b.json"
+JS="$(opsx collect --root "$ROOT")"
+assert_eq "$(q "$JS" main_checkout_stale.a.behind)" 19 "壞一個檔不影響別的 repo"
+case "$(q "$JS" errors)" in *main-stale/b.json*) ;; *) fail "壞掉的落後狀態檔要進 errors：$(q "$JS" errors)" ;; esac
+mv "$OPSX_STATE_DIR/main-stale" "$FX/main-stale-done"
 # ---------- shortcut 快照 debt.json（debt-board-count）：沒有檔是 {}；有就帶出每筆的 file、line、limit、trigger；壞掉記 errors ----------
 assert_eq "$(q "$J7" debt)" '{}' "沒有 debt.json 時 debt 是空物件"
 printf '{"a":[{"file":"x.py","line":3,"comment":"單 worker, 量大再拆","limit":"單 worker","trigger":"量大再拆"},{"file":"y.py","line":9,"limit":"上限","trigger":""}],"b":[{"file":"z.py","line":1,"limit":"l","trigger":"t"}]}' > "$OPSX_STATE_DIR/debt.json"
@@ -416,6 +433,14 @@ J="$(collect9)"
 [ -e "$DONE9" ] || fail "沒快取時要同步等 glab：collect 回來時假 glab 還沒結束"
 assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" new222 "沒快取時是這次抓到的"
 assert_eq "$(q "$(cat "$CACHE9")" head_sha)" new222 "沒快取時同步寫入快取"
+# 快取檔在讀年齡的當下被刪掉：假 stat 對快取檔照 macOS 碰到不在的檔那樣失敗（-f 讀不到、-c 是不認得的選項），collect 照跑完、結束碼 0
+STATBIN="$FX/vanish-stat"; mkdir -p "$STATBIN"
+printf '#!/usr/bin/env bash\ncase "$*" in *"/cache/mr-"*) case "$1" in -c) echo "stat: illegal option -- c" >&2 ;; *) echo "stat: $3: stat: No such file or directory" >&2 ;; esac; exit 1 ;; esac\nexec /usr/bin/stat "$@"\n' > "$STATBIN/stat"; chmod +x "$STATBIN/stat"
+: > "$GO9"
+J="$(PATH="$STATBIN:$SLOW2:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_TEST_GLAB_JSON="$FX/glab-new.json" OPSX_TEST_GLAB_JSON_BY_IID= opsx collect --root "$R9" 2>"$FX/collect-vanish.err")"
+assert_eq "$?" 0 "快取檔讀不到年齡時 collect 照跑：$(cat "$FX/collect-vanish.err")"
+assert_not_grep 'illegal option' "$FX/collect-vanish.err"
+assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" new222 "讀不到快取年齡時當成沒有快取，重新查"
 
 # ---------- 卡的等級與目前 milestone（workplan-priority/priority-board，specs/board-collect「卡的等級」「目前 milestone」） ----------
 R8="$FX/code8"; mkdir -p "$R8/p/.git" "$R8/q/.git" "$R8/w/.git"
@@ -777,6 +802,8 @@ R3Q='## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: �
 gcard t-r3 "$R3Q"
 printf '{"r6/t-r3":{"pane":"w1:p2","mode":"autopilot","worktree":"%s/.claude/worktrees/b"}}' "$O7" > "$OPSX_STATE_DIR/dispatch.json"
 mkdir -p "$OPSX_STATE_DIR/ring3"
+# 標示只在協調者活著時算數（design D8），這段的協調者剛跑完一輪
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 1)" > "$OPSX_STATE_DIR/coordinator.log"
 # 狀態|標示|區
 while IFS='|' read -r mark want_hold want_section; do
   printf '{"r6/t-r3\\tg1": "%s"}\n' "$mark" > "$OPSX_STATE_DIR/ring3/status.json"
@@ -902,6 +929,36 @@ assert_eq "$(q "$F" mains.1.subs.1.waiting.type) $(q "$F" mains.1.subs.1.waiting
 assert_eq "$(q "$F" mains.1.subs.0.stage) $(q "$F" mains.1.subs.0.worker) $(q "$F" mains.1.subs.0.status)" "apply null in-progress"
 assert_eq "$(printf '%s' "$J" | python3 -I -c 'import json,sys;print(sum(1 for e in json.load(sys.stdin)["errors"] if e["source"].endswith("/subs/ct/status.json")))')" 2 "status.json 不是 object 記 errors（bt/ct 在 fb 與 fdup 各讀一次），站點改由檔推"
 assert_eq "$(q "$F" mains.1.subs.2.stage) $(q "$F" mains.1.subs.2.worker)" "apply subagent-2"
+# 子 change 的 ring3 代跑題帶 coordinate 寫的標示（sub-coordinator-gates-todo specs/board-collect 四條 Scenario）
+AS_GATES="$(cat "$D/subs/as/gates.md")"
+printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+mkdir -p "$S6/ring3"
+printf '{"s/bt/as\\tr3": "程式在跑"}\n' > "$S6/ring3/status.json"
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 1)" > "$S6/coordinator.log"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change ring3 標示 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "程式在跑" "子 change 的 ring3 代跑題帶標示"
+# 協調者停了：status.json 的舊標示不算，題回到可答（design D8）
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 40)" > "$S6/coordinator.log"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "協調者停了 collect rc: $J2"
+assert_eq "$(q "$J2" coordinator_stale) $(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "true null" "協調者停了，子 change 不帶 ring3 標示"
+printf '%s == 結束：1 張卡，收尾 0 張\n' "$(ago_log 1)" > "$S6/coordinator.log"
+# 同一個子 change 另有要人回的題：標示不能蓋掉它，跟主卡只在不要人時才算 hold 同一條（review R1.1）
+printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n\n## g2\ntype: approval\nstatus: open\n問題: 要不要推\naction: push\n' > "$D/subs/as/gates.md"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change 代跑加要人題 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold) $(q "$(sess "$J2" s fb)" mains.1.subs.1.needs_you)" "null true" "子 change 有要人回的題時不帶 hold"
+# waiting 取要人回的那題，代跑中的 ring3 題不當 waiting，樹上才印得出、答得到 g2（design D7）
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.waiting.gate_id)" "g2" "子 change 的 waiting 是要人回的題，不是代跑題"
+printf '## r3\ntype: decision\nneeds: run\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "子 change ring3 交使用者 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "null" "交給使用者的 ring3 題不帶標示"
+printf '## r3\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑 ring3\n建議: pnpm vitest run --project ring3 a.integration.test.ts\n' > "$D/subs/as/gates.md"
+printf '{"s/bt\\tr3": "程式在跑"}\n' > "$S6/ring3/status.json"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "主卡標示 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold)" "null" "標示記在主卡不套到子 change"
+rm -rf "$S6/ring3"
+J2="$(opsx collect --root "$R6" --state "$S6")"; assert_eq "$?" 0 "沒有標示檔 collect rc: $J2"
+assert_eq "$(q "$(sess "$J2" s fb)" mains.1.subs.1.hold) $(q "$(sess "$J2" s fb)" mains.1.subs.1.waiting.gate_id)" "null r3" "沒有標示檔時子 change 不帶 hold"
+printf '%s\n' "$AS_GATES" > "$D/subs/as/gates.md"
 # 1.3 一行：計數、目前站、section（子 change 的 gate 讓 session 進待處理，主 change 卡本身是等待中）
 assert_eq "$(q "$F" main_done)/$(q "$F" main_total) $(q "$F" sub_done)/$(q "$F" sub_total)" "1/2 5/7"
 assert_eq "$(q "$F" current)" '{"slug": "bt", "stage": "review"}'

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by coordinator] [--repo <top>] <text…>：回一個 gate。
+# opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] [--by <誰>] [--repo <top>] <text…>：回一個 gate。
+# --by <名字>（coordinator 以外）：decisions.tsv 記成「<名字> 已決定 <答案>」。派出去的卡的 pane（帶 OPSX_CARD）裡一定要帶 --by；「你」「系統」不收。
 # --by coordinator：協調者 session 判斷後作答，decisions.tsv 記成「協調者 已決定 自動採用：<答案>」。代跑 by: coordinator 的指令後貼回結果不帶 --by：白名單形狀由 coordinate 跑（bin/lib/mechrun.py），其他由協調者 session 跑（lead 職責 2）。
 # 只有 --by coordinator 能重答一個已答的 gate，而且只限答案以「協調者代決，照建議」開頭的舊代答：新答案蓋掉 answer 與 answered_at，舊的留成 previous_answer。
 # 先驗 gate，再把授權落檔（repo 寫 grants.toml；card 與 this 寫受保護位置 bin/lib/authz.py 的 grants / once，閘門用掉 once 就刪），
@@ -30,7 +31,11 @@ opsx_answer() {
   done
   [ -n "$slug" ] && [ -n "$gate" ] && [ ${#text[@]} -gt 0 ] || die "answer: 用法 opsx answer <slug> [--sub <子>] --gate <id> [--grant this|card|repo] <text…>"
   case "$grant" in ""|this|card|repo) ;; *) die "answer: --grant 要是 this|card|repo，收到 $grant" ;; esac
-  case "$by" in ""|coordinator) ;; *) die "answer: --by 只收 coordinator，收到 $by" ;; esac
+  case "$(printf '%s' "$by" | tr -d '[:space:]')" in 你|系統) die "answer: --by 不能是「${by}」，用答題者自己的名字（例如 claude、codex）" ;; esac
+  # 不帶 --by 的答案記成「你」，協調者會當成使用者裁示。dispatch 起的 claude 與 codex 都帶 OPSX_CARD，subagent 繼承它
+  if [ -z "$by" ] && [ -n "${OPSX_CARD:-}" ]; then
+    die "answer: 在派出去的卡的 pane 裡答 gate 要帶 --by <你的名字>；不帶 --by 的答案會記成使用者的裁示"
+  fi
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "answer: 不在 git repo 裡，或給 --repo"
   top="$(cd "$top" && pwd -P)"
@@ -238,7 +243,8 @@ PY
     [ -z "$unrecorded" ] || printf 'answer: %s\n' "$unrecorded" >&2
   fi
   if [ -n "$grant" ]; then log_row "$d" 你 已允許 "$answer" "$gate · $grant"
-  elif [ -n "$by" ]; then log_row "$d" 協調者 已決定 "自動採用：$answer" "$gate"
+  elif [ "$by" = coordinator ]; then log_row "$d" 協調者 已決定 "自動採用：$answer" "$gate"
+  elif [ -n "$by" ]; then log_row "$d" "$by" 已決定 "$answer" "$gate"
   else log_row "$d" 你 已決定 "$answer" "$gate"; fi
 
   if [ -n "$handed" ]; then

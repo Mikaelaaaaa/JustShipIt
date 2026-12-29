@@ -4,6 +4,8 @@
 # repo 沒有 workplan.yaml → 不擋（印一行「閘門未啟用」）。對不到 → deny；訊息帶 [no-change] 放行並記 bypass.log。
 # 只看 branch 不看 index（Acmecorp-AI 的 pathspec commit 照用）。要求檔 §8.5。
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+source "$OPSX_ROOT/bin/lib/common.sh"
+source "$OPSX_ROOT/bin/lib/check.sh"
 
 cmd="$(hook_cmd)"
 sk="$(cmd_skeleton "$cmd")" || deny "opsx commit 閘門：perl 執行失敗，讀不到指令骨架，先擋下。確認 perl 可用"
@@ -329,6 +331,19 @@ if [ -z "$d" ]; then
   deny "opsx commit 閘門：branch '$(branch)' 對不到 openspec/changes/<slug>/。先 /opsx-workflow:propose 開卡（或 /opsx-workflow:explore），或在 commit 訊息加 [no-change] 說明為什麼這個 commit 不屬於任何 change。"
 fi
 slug="$(card_slug)"
+# 只查規格格式，不查 tasks 勾選與缺檔：apply 中途這兩項本來就不齊。
+# 子 change 的 subagent 在自己的 worktree 寫不到主 checkout 的 subs/<子>/specs/，叫它改只會每個 commit 都卡住
+case "$slug" in
+  *--*) spec_next="不要自己改 spec，也不要再 commit：停下，回報主 session 改主 checkout 的 ${d#"$top"/}/specs/，改好再接著做。" ;;
+  *) spec_next="改好 spec 再 commit。" ;;
+esac
+# 清單讀不到是插件壞了，不擋使用者的 commit，但要讓 agent 知道沒查（Stop hook 會再查）
+spec_skip=""
+if spec_msg="$(spec_format_msg "$d" "$slug" "$spec_next" 2>/dev/null)"; then
+  [ -z "$spec_msg" ] || deny "$spec_msg"
+else
+  spec_skip="opsx：規格檢查沒跑：$( (check_gherkin "$d" 2>&1 >/dev/null) | head -1 || true)"
+fi
 case "$slug" in
   *--*)
     # 子殼的 subagent 在 isolation worktree 寫不到主 repo 的 subs/<子>/tasks.md、勾不到，所以每個 task 都查
@@ -342,4 +357,5 @@ case "$slug" in
 esac
 
 msg="$(commit_record_check "$top" "$d" "$which_tasks" "$slug")" || deny "$msg"
+[ -z "$spec_skip" ] || ctx PreToolUse "$spec_skip"
 exit 0

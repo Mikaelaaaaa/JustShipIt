@@ -248,9 +248,9 @@ assert.ok(fn('colExtra').includes('subWaitingHtml('), '待處理欄底下畫子 
 
 // ---------- 看板抽屜（D9） ----------
 const fakeAsk = c => c.waiting ? `<div class="ask">${esc(c.waiting.question)} 建議 ${esc(c.waiting.recommended)}<button data-act="answer" data-text="A">A</button></div>` : '';
-const dr = new Function('esc', 'bot', 'priorityBadge', 'askBox', 'sideFacts', cut('抽屜') + ';return {drawerHtml};')(
-  esc, () => '<svg class="bot"></svg>', () => '', fakeAsk, () => '<div>進度與 MR 條件</div>');
-const waitCard = {repo: 'a', slug: 'x', title: 'X 卡', section: '待處理', waiting: {type: '等待決定', question: '要 A 還是 B', recommended: 'A'}};
+const dr = new Function('esc', 'bot', 'priorityBadge', 'askBox', 'sideFacts', 'needsYou', cut('抽屜') + ';return {drawerHtml};')(
+  esc, () => '<svg class="bot"></svg>', () => '', fakeAsk, () => '<div>進度與 MR 條件</div>', c => !!c.needs_you);
+const waitCard = {repo: 'a', slug: 'x', title: 'X 卡', section: '待處理', waiting: {type: '等待決定', question: '要 A 還是 B', recommended: 'A'}, needs_you: true};
 // Scenario 點卡片打開抽屜
 const open = dr.drawerHtml(waitCard);
 assert.ok(open.includes('id="drawer"') && open.includes('data-key="a/x"'), '抽屜帶卡的身分，按鈕找得到是哪張卡');
@@ -261,6 +261,10 @@ assert.ok(open.includes('data-act="drawer-close"'), '抽屜有關閉鈕與遮罩
 // Scenario 沒在等的卡
 const idle = dr.drawerHtml({...waitCard, waiting: null});
 assert.ok(idle.includes('沒有在等你') && !idle.includes('data-act="answer"'), '沒在等：寫「沒有在等你」，沒有回答按鈕');
+// 標頭的等你樣式照 needs_you：派出卡只有代跑題時不亮，問題框照 waiting 照常畫（review R1.4）
+assert.ok(open.includes('class="dh you"'), '要人回的卡標頭亮等你');
+const runOnlyDrawer = dr.drawerHtml({...waitCard, needs_you: false});
+assert.ok(runOnlyDrawer.includes('class="dh"') && runOnlyDrawer.includes('要 A 還是 B'), '只有代跑題的卡標頭不亮，問題框照常畫');
 // 跳脫
 assert.ok(!dr.drawerHtml({...waitCard, title: '<b>t</b>'}).includes('<b>t</b>'), '標題經 escape');
 // 接線：點卡片與「自己選／看詳情」開抽屜，「開啟細節」跳細節頁，Esc 先關抽屜，看板頁畫抽屜
