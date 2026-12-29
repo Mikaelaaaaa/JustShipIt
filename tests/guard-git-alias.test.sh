@@ -189,4 +189,13 @@ done
 # 設定檔裡已有同名別名、指令又設成別的值：看不出 git 跑的時候讀到哪一個，照擋
 out="$(at "$(mk_alias_repo a31 main 0 alias.p2=push)" 'git p2 origin HEAD; git config alias.p2 status')"
 assert_eq "$(decision "$out")" deny "同名別名被改成別的值時照擋: $(reason "$out")"
+# 帶 = 的吃值全域選項照名字略過，讀到 push；-C、-c 不收 = 寫法
+# 驗收：openspec/changes/guard-target-repo-gaps/subs/gate-command-reading/specs/gate-command-reading/spec.md
+MAIN="$(mk_alias_repo v1 main 0)"
+for c in 'git --git-dir=.git push origin HEAD' 'git --work-tree=. push origin HEAD' 'git --namespace=x push origin HEAD'; do
+  out="$(at "$MAIN" "$c")"; assert_eq "$(decision "$out")" deny "帶 = 的吃值選項後面是 push（${c}）: $(reason "$out")"
+  reason "$out" | grep -qF 'Do not push directly' || fail "要擋直推 main（${c}）: $(reason "$out")"
+done
+out="$(at "$MAIN" 'git -C=. push origin HEAD')"; assert_eq "$(decision "$out")" deny "-C= 不是合法寫法: $(reason "$out")"
+reason "$out" | grep -qF 'global option before the subcommand' || fail "要說是手冊沒列的全域選項: $(reason "$out")"
 true

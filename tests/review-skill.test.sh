@@ -27,6 +27,13 @@ assert_fixed 'd_id: <related D-id, or none>' "$STEP2"
 assert_fixed 'Agents B and C write `d_id: none`' "$STEP3"
 assert_fixed 'keep every row, followed ones included' "$STEP3"
 
+# --- pr-confirm-routing-and-map-reuse D6：Agent C 盤點信任邊界上的輸入，沒人處理的列成 finding ---
+AGC="$FX/agentc"; grep -F '**Agent C, adversarial**' "$STEP2" > "$AGC"; [ -s "$AGC" ] || fail "Step 2 沒有 Agent C brief"
+assert_fixed 'When the change crosses a trust boundary, list every input the lower-trust side can write, and for each one the card or gate that handles it' "$AGC"
+assert_fixed 'an input that no card or gate handles is a finding' "$AGC"
+# R1.5：Agent C 的 brief 附卡的 gates.md 絕對路徑
+assert_fixed 'Agent C also gets the absolute path of the card'"'"'s `gates.md` in the main checkout' "$SK"
+
 # --- 1.2 report 的 D 對照表；四個桶都有 D-id 欄位；有修前清單 ---
 assert_grep '^## D 對照' "$STEP5"
 assert_fixed '照做 / 偏離' "$STEP5"
@@ -48,13 +55,15 @@ assert_fixed 'every row needs a matching case in the `測試：` file' "$STEP2"
 assert_fixed 'a missing row is MUST_FIX' "$STEP2"
 assert_fixed 'the finding names the missing row' "$STEP2"
 
-# --- logic-map-rebuild-converge D3、D5：Agent C 查決定在使用者電腦上跑什麼的值；Agent B 的安全類不動 ---
+# --- logic-map-rebuild-converge D3、D5：Agent C 在跨信任邊界的輸入裡另查決定在使用者電腦上跑什麼的值；Agent B 的安全類不動 ---
 grep -F '**Agent C, adversarial**' "$STEP2" > "$FX/agent-c"; [ -s "$FX/agent-c" ] || fail "Step 2 找不到 Agent C 段"
 grep -F '**Agent B, code quality**' "$STEP2" > "$FX/agent-b"; [ -s "$FX/agent-b" ] || fail "Step 2 找不到 Agent B 段"
-assert_fixed 'Then every value that decides what runs on the user'"'"'s machine: a command, a file list, a path, a setting or an environment variable in a gate'"'"'s recommendation or in what the code builds from it.' "$FX/agent-c"
+assert_fixed 'Among those inputs, check every value that decides what runs on the user'"'"'s machine: a command, a file list, a path, a setting or an environment variable in a gate'"'"'s recommendation or in what the code builds from it.' "$FX/agent-c"
 assert_fixed 'For each, find where it is validated, with file:line.' "$FX/agent-c"
 assert_fixed 'When nothing validates it, write what runs when it is `.`, a directory, `..` or a string with shell characters such as `;` or `$(…)`.' "$FX/agent-c"
-assert_fixed 'Other input that crosses a trust boundary stays with Agent B.' "$FX/agent-c"
+# main 的 #420 讓 Agent C 列出所有跨信任邊界的輸入；本卡原本的「其他輸入留給 Agent B」跟它相反，照 gate main-overlap-agent-c 刪掉
+assert_fixed 'When the change crosses a trust boundary, list every input the lower-trust side can write' "$FX/agent-c"
+assert_not_fixed 'stays with Agent B' "$FX/agent-c"
 assert_fixed '安全 (trust boundary crossed without validation)' "$FX/agent-b"
 assert_not_fixed 'runs on the user' "$FX/agent-b"
 assert_not_fixed 'runs on the user' "$(dirname "$SK")/../interrogate/references/reviewer-prompt.md"
@@ -206,6 +215,12 @@ for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 
   'While an item is still open, write no such line.'; do
   assert_fixed "$k" "$FX/confirm"
 done
+# R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
+assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"
+assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
+# R9.1（D26）：說明的路徑規則要跟 st_content_hash 一樣，中文字結束路徑、反引號裡整條算
+assert_fixed 'A path inside backticks counts whole' "$SK"
+assert_not_fixed 'so a file name in Chinese counts whole' "$SK"
 assert_fixed '### 確認時看到的其他 bug' "$STEP5"
 assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$STEP5"
 # review 不產邏輯表，brief 也不帶；舊的多輪寫法不能回來
@@ -231,15 +246,22 @@ STEP1="$FX/step1"; section "Step 1:" > "$STEP1"; [ -s "$STEP1" ] || fail "sectio
 assert_fixed 'git fetch <remote> main' "$STEP1"
 # deps-met-by-open-mr：reviewer 的 diff、檔案、commit 清單與範圍內判定用 opsx map-range 的範圍，跟邏輯表同一個；不再寫死 main...HEAD
 assert_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
-for k in 'git diff <range>' 'git diff --name-only <range>' 'git log --oneline <range>'; do assert_fixed "$k" "$STEP1"; done
+for k in 'git diff --output=<scratch>/review-<slug>-diff.txt <range>' 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <range>' 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <range>'; do assert_fixed "$k" "$STEP1"; done
 assert_fixed '產表失敗' "$STEP1"
+# map-range-weekly-branch：範圍的基準是卡的目標分支，失敗時也不自己退回只跟目標分支比的範圍
+assert_fixed 'opsx target-branch <slug>' "$STEP1"
+assert_fixed 'do not fall back to a range against the target branch alone' "$STEP1"
+assert_not_fixed 'a range against main alone' "$STEP1"
+# R1.1：目標分支由 map-range 自己 fetch
+assert_fixed '`opsx map-range` fetches the target branch itself' "$STEP1"
 for f in "$STEP1" "$STEP3"; do grep -qF 'main...HEAD' "$f" && fail "reviewer diff 與範圍判定段不能寫死 main...HEAD：$(grep -F 'main...HEAD' "$f")"; done
 assert_fixed 'git diff --name-only <remote>/main...HEAD' "$CONT"
 for f in "$SK" "$CONT"; do
   for k in 'git diff main...HEAD' 'git diff --name-only main...HEAD' 'git log --oneline main...HEAD' 'git diff -U0 main...HEAD'; do assert_not_fixed "$k" "$f"; done
 done
 # Scenario：改到既有檔；reviewer 自己跑 git show
-assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git show <remote>/main:<path>` and puts those paths in every brief; a file the base does not have is listed as new.' "$STEP2"
+assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git diff -U999999 --output=<scratch>/base-<n>.diff <remote>/main -- <path>`' "$STEP2"
+assert_fixed 'and puts those paths in every brief; a file the base does not have is listed as new.' "$STEP2"
 assert_fixed 'A reviewer does not fetch the base side itself: the sandbox does not allow it.' "$STEP2"
 # Scenario：只動 openspec/ 的卡；finding 落在別的檔
 assert_fixed 'When the card'"'"'s PR in `openspec/workplan.yaml` has `mr: none`, the diff is the `openspec/` files tasks.md names: hand their full text to every reviewer in place of the three files above.' "$STEP1"
@@ -316,10 +338,55 @@ assert_fixed '### 沒查完' "$STEP5"
 assert_fixed '- <file 或段落> · 來源 <A|B|C>（沒有就寫「無」）' "$STEP5"
 [ "$(line_of 'UNCHECKED: <file' "$SK")" -lt "$(line_of 'SUMMARY: <one paragraph>' "$SK")" ] || fail "UNCHECKED 要在回報格式的 SUMMARY 之前"
 
+# --- 重現守衛繞過：整條指令單引號包成一個參數；session 守衛擋下 probe 不是判決，發現維持沒證實（spec-card-archive-mechanisms D14、D15）---
+assert_fixed "-- '<the command>'" "$STEP3"
+assert_fixed "When this session's own guard blocks the \`opsx probe-hook\` call itself, the finding stays unverified, as for an exit 2" "$STEP3"
+assert_fixed 'Write in the evidence which hook blocked it.' "$STEP3"
+! grep -qF -- 'the block is the verdict' "$SK" || fail "session 守衛擋下 probe 不能再寫成判決"
+assert_fixed '`allow：hook 沒有輸出`' "$STEP3"
+# hook 非零退出照 Claude Code 規則：2 是 deny，其他非零指令照樣執行，是已證實的繞過（D31）
+assert_fixed '`allow：hook 退出 <n>，指令照樣會執行`' "$STEP3"
+assert_fixed 'Claude Code blocks a command only when the hook exits 2' "$STEP3"
+
 # --- No CI 的探查指令要過得了 grant hook：授權閘門只擋寫入 CI 檔，唯讀探查直接點名 CI 路徑（untested-tests-cannot-pass D7）---
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'
 grep -qF -- "$PROBE" "$FX/noci" || fail "No CI 段要寫明探查指令"
 ! grep -qF -- 'even a read' "$FX/noci" || fail "No CI 段不該再寫 hook 連讀都擋的繞路說明"
+
+# --- open-tasks-hidden-by-mr D8：Agent A 查 light flow 的假設有沒有違反使用者裁示，違反算 MUST_FIX（文字契約）---
+grep -F '**Agent A, spec conformance**' "$SK" > "$FX/agent-a"
+[ -s "$FX/agent-a" ] || fail "review 少 Agent A 段"
+assert_fixed 'When proposal.md'"'"'s What Changes ends in 假設 sentences (the light flow of a chore or bug-fix card), check each 假設 against the user'"'"'s rulings' "$FX/agent-a"
+assert_fixed 'A 假設 that contradicts a ruling is MUST_FIX, and the finding quotes the ruling.' "$FX/agent-a"
+# D20：哪些列算裁示照 rulings.py，不只看 who 與 tag
+assert_fixed 'the decisions.tsv rows the plugin'"'"'s `bin/lib/rulings.py` counts as user rulings' "$FX/agent-a"
+assert_fixed 'not a row with 代跑結果, 依使用者裁示： or 使用者既定規則 in it, not a 併進： row, and not the answer to a gate with `needs: run` or `by: coordinator`' "$FX/agent-a"
+grep -qF 'whose who is 你 and whose tag is 已決定' "$FX/agent-a" && fail "review Agent A 不能只看 who 與 tag"
+assert_fixed 'The lead writes the main checkout paths of inbox.md and decisions.tsv into the brief.' "$FX/agent-a"
+
+# --- guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes ---
+grep -F '**Agent A, spec conformance**' "$STEP2" > "$FX/agentA"; [ -s "$FX/agentA" ] || fail "Agent A 段不見了"
+# Scenario：規格卡逐子句附出處
+assert_fixed '逐子句附 file:line' "$FX/agentA"
+assert_fixed '已知缺口 → 卡' "$FX/agentA"
+assert_fixed 'can tell that row apart from the others' "$FX/agentA"
+# Scenario：已知缺口不寫成規範句（反例：寫成 SHALL 或 MAY 的已知安全缺口是發現）
+assert_fixed 'A known security gap written as SHALL or MAY is a MUST_FIX finding' "$FX/agentA"
+grep -F 'has `mr: none`, 範圍內' "$STEP3" > "$FX/mrnone"; [ -s "$FX/mrnone" ] || fail "Step 3 的 mr: none 段不見了"
+assert_fixed '逐子句附 file:line' "$FX/mrnone"
+# Scenario：安全發現排在範圍外規則開頭；共用 brief 寫未重現
+assert_fixed '未重現' "$STEP2"
+assert_fixed 'Bash may be denied' "$STEP2"
+grep -F -- '- **範圍外.**' "$STEP4" > "$FX/outscope"; [ -s "$FX/outscope" ] || fail "Step 4 範圍外 bullet 不見了"
+OUT_FIRST="$(sed -E 's/^- \*\*範圍外\.\*\* //; s/\. .*//' "$FX/outscope")"
+grep -qF '閘門繞過' <<< "$OUT_FIRST" || fail "範圍外第一句要提閘門繞過: $OUT_FIRST"
+# 反例：安全規則不藏在括號裡
+! grep -qE '\([^)]*閘門繞過[^)]*\)' <<< "$OUT_FIRST" || fail "閘門繞過不能寫在括號裡: $OUT_FIRST"
+! grep -qF '(a security or data-loss incident' "$FX/outscope" || fail "範圍外不該再用括號帶安全規則"
+# review R1.11：opsx new 不再併進別張卡；沒帶 --standalone 時寫回本卡，範圍外要說清楚
+grep -qF 'Without `--standalone`, the content is written back into this card' "$FX/outscope" || fail "範圍外要說沒帶 --standalone 時寫回本卡"
+! grep -qF '併進 <target>' "$FX/outscope" || fail "範圍外不該再教 opsx new 的併進輸出"
+
 # grant-gate-fixture 會再 source lib.sh 開新的 $FX，先清掉這支用完的；這段要留在檔尾
 rm -rf "$FX"
 source "$(dirname "${BASH_SOURCE[0]}")/grant-gate-fixture.sh"

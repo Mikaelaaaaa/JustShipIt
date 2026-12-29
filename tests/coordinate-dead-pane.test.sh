@@ -76,6 +76,7 @@ ER='{"mode":"autopilot","agent":"claude","pane":"w5:pAP","worktree":"'"$WT"'","d
 printf '{"demo/c1":%s}' "$ER" > "$DISP"; idle_memo 10
 expect_still "停在空提示滿 10 分鐘但 c1 在 relaunch 中"
 grep -F ' -- ' "$LOG" | grep 'demo/c1' | grep -qF -- "$RL_AT" || fail "log 要有 -- 行含 demo/c1 與 relaunching_at：$(cat "$LOG")"
+assert_eq "$(count '^opsx drive c1 ')" 0 "relaunch 中也不補 drive：$(cat "$OPSX_FAKE_LOG")"
 printf '{"demo/c1":%s}' "$E" > "$DISP"
 
 printf '⏺ x\n%s\n' "$STOP" > "$AR"; printf '{"_continued":{"w5:pAP":"%s"}}' "$(ago 10)" > "$MEMO"

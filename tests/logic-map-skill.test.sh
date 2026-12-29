@@ -223,7 +223,7 @@ assert_not_fixed 'Shared Definitions' "$EX"
 # --- 標題不用 PR 標題：範本與範例都沒有 `<PR 標題`，括號裡是分支名，Steps 寫明分支名怎麼取 ---
 assert_not_fixed '<PR 標題' "$SK"
 assert_not_fixed '<PR 標題' "$EX"
-assert_fixed '# PR Review｜<一句話>（<分支名>）' "$TPL"
+assert_fixed '# PR Review｜<MR 編號> <一句話>（<分支名>）' "$TPL"
 assert_fixed 'rev-parse --abbrev-ref' "$STEPS"
 grep '^# PR Review｜' "$EX" > "$FX/titles"
 [ "$(grep -c . "$FX/titles")" -eq 3 ] || fail "examples.md 應有三個 PR Review 標題：$(cat "$FX/titles")"
@@ -238,7 +238,7 @@ assert_not_fixed 'git -C <repo>' "$STEPS"
 BIZ="$FX/business"
 section "The business parts" > "$BIZ"
 [ -s "$BIZ" ] || fail "section missing: The business parts"
-for k in '`# PR Review｜<一句話>（<分支名>）`' '3 to 5 sentences' 'a concrete example' 'No function names, file paths, or FEEL' \
+for k in '`# PR Review｜<MR 編號> <一句話>（<分支名>）`' 'with no MR yet, leave it and the space after it out' '3 to 5 sentences' 'a concrete example' 'No function names, file paths, or FEEL' \
   'only from the code in the diff range' '使用者看不到差別' '`| ID | 功能 | 主要變更 |`' 'appears once in the whole document' '`| 業務維度 | 模型 |`' \
   'The business parts never contradict a condition-table row, a note under the table, or a Review Findings row.'; do
   assert_fixed "$k" "$BIZ"
