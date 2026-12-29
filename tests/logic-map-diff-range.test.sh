@@ -692,6 +692,13 @@ base_setup bs1 main
 base_wp ""
 assert_eq "$(cd "$R" && opsx map-range own)" "origin/main...HEAD" "沒有 depends-on 時不帶旗標的輸出不變"
 check_base "沒有 depends-on" base.txt a
+# 沒有未合依賴時 tips、mbs 是空陣列：macOS 內建 bash 3.2 配 set -u 也不能中止（review-base-side-range R1.1）
+if [ -x /bin/bash ]; then
+  b="$(cd "$R" && /bin/bash "$OPSX_ROOT/bin/opsx" map-range own --base 2>"$FX/err")"; rc=$?
+  assert_eq "$rc" 0 "/bin/bash 跑 --base（沒有 depends-on）：$(cat "$FX/err")"
+  assert_eq "$(printf '%s\n' "$b" | wc -l | tr -d ' ')" 1 "/bin/bash 跑 --base：stdout 只有一行"
+  assert_eq "$(files_in "$b..HEAD")" "own.txt" "/bin/bash 跑 --base：基準到 HEAD 只有 own.txt"
+fi
 # depends-on 還沒合的 dep：本分支從 dep 分出，基準裡要有 dep 的檔
 base_setup bs2 feat/dep/m
 base_wp dep
@@ -705,6 +712,31 @@ g push -q origin main
 g switch -q feat/own/m
 check_base "main 往前走" base.txt a
 assert_eq "$(g show origin/main:base.txt)" "a2" "main 確實往前走了（不是 main 的內容）"
+# 沒有 depends-on、HEAD 跟 main 有兩個 merge-base（review-base-side-range R1.2）：本分支合了同事分支 x 與 main，x 合 main 後 main 再用 merge commit 合進 x
+base_setup bs5 main
+base_wp ""
+g switch -q main
+g switch -q -c feat/x/m
+commit_file x.txt x
+g push -q origin feat/x/m
+g switch -q main
+commit_file m.txt m
+g push -q origin main
+g switch -q feat/own/m
+g merge -q --no-edit feat/x/m
+g merge -q --no-edit main
+g switch -q feat/x/m
+g merge -q --no-edit main
+commit_file x2.txt x2
+g switch -q main
+g merge -q --no-ff --no-edit feat/x/m
+g push -q origin main
+g switch -q feat/own/m
+assert_eq "$(g merge-base --all HEAD origin/main | wc -l | tr -d ' ')" 2 "多個共同祖先：HEAD 跟 main 有兩個 merge-base"
+b="$(cd "$R" && opsx map-range own --base 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "多個共同祖先：map-range own --base：$(cat "$FX/err")"
+assert_eq "$(printf '%s\n' "$b" | wc -l | tr -d ' ')" 1 "多個共同祖先：stdout 只有一行"
+assert_eq "$(files_in "$b..HEAD")" "own.txt" "多個共同祖先：x 與 main 的檔都在基準裡，基準到 HEAD 只有 own.txt"
 # 反例：dep 分支在 remote 上找不到：非零退出、stdout 空
 base_setup bs4 feat/dep/m
 base_wp dep

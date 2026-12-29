@@ -91,7 +91,8 @@ opsx_map-range() {
       [ -z "$files" ] || range_die "map-range: 未合的依賴 ${tip_names[i]} 與 ${tip_names[j]} 互相衝突（${files}），等其中一張進 main 再產表"
     done
   done
-  for mb in "${tips[@]}"; do
+  # --base 沒有未合依賴時 tips 是空的：bash 3.2 配 set -u 展開空陣列會中止
+  for mb in ${tips[@]+"${tips[@]}"}; do
     git merge-base --is-ancestor "$mb" "$base" && continue
     merge_base="$(git merge-base "$base" "$mb")" || range_die "map-range: 找不到 $base 跟 $mb 的共同祖先"
     # 退出碼 0 是乾淨合併、1 是有衝突，兩種都在第一行印出寫好的樹；其他退出碼才是 merge-tree 自己出錯
