@@ -186,27 +186,17 @@ printf '%s' "$GREEN" > "$OPSX_TEST_GLAB_JSON"
 
 # --- OPSX_MR_STALE_OK=1（只有 collect 帶）：過期快取先回舊的、背景重抓一次；其他呼叫端照舊同步抓（collect-background / mr-fetch-off-path）---
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
-wait_unlock() { # 背景重抓結束時會拿掉 lock 目錄；最多等 5 秒
+# 鎖檔打不開（是目錄）也當沒人拿著：那時也不會有背景重抓
+flock_free() { perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 0; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' "$1"; }
+wait_unlock() { # 背景重抓結束時 kernel 放掉 flock；最多等 5 秒
   local i
-  for i in $(seq 50); do [ -d "$1" ] || return 0; sleep 0.1; done
+  for i in $(seq 50); do flock_free "$1" && return 0; sleep 0.1; done
   fail "背景重抓 5 秒內沒放掉 $1"
 }
-wait_detached() { # <lock> <呼叫端的 pgid>：lock/pid 寫好時背景重抓可能還沒 setsid；等到它自己當 group leader、又不是呼叫端那組；最多等 5 秒
-  local i pid lock_seen="" seen="" pgid=""
-  for i in $(seq 50); do
-    [ -d "$1" ] && lock_seen=1
-    pid="$(cat "$1/pid" 2>/dev/null)" || pid=""
-    if [ -n "$pid" ]; then
-      seen="$pid"; pgid="$(perl -e 'print getpgrp($ARGV[0])' "$pid")"
-      [ "$pgid" = "$pid" ] && [ "$pid" != "$2" ] && return 0
-    fi
-    sleep 0.1
-  done
-  # 背景重抓做完會刪掉 lock，所以照最後一次看到的狀態報原因；getpgrp 對已經不在的 pid 回 -1
-  [ -n "$lock_seen" ] || fail "5 秒內 $1 一直沒出現：呼叫端沒開出背景重抓"
-  [ -n "$seen" ] || fail "lock 在，但 5 秒內 $1/pid 一直沒寫：mr_refresh_bg 沒寫 pid"
-  [ "$pgid" != -1 ] || fail "背景重抓 pid=${seen} 已經不在、lock 卻沒放掉：背景重抓提早結束"
-  fail "背景重抓 5 秒內沒離開呼叫端的 process group：pid=${seen} 最後一次讀到的 pgid=${pgid}，呼叫端的是 ${2}"
+wait_file() { # <檔>：最多等 5 秒出現
+  local i
+  for i in $(seq 50); do [ -e "$1" ] && return 0; sleep 0.1; done
+  fail "5 秒內沒出現 $1"
 }
 CACHE="$OPSX_STATE_DIR/cache/mr-$(printf '%s' "https://gitlab.example.com/acmecorp/Acmecorp-CS/-/merge_requests/431" | shasum | cut -c1-12).json"
 OLD='{"url": "x", "state": "ready", "head_sha": "old111"}'
@@ -223,52 +213,76 @@ t0="$(ms)"; j="$(PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 m
 assert_eq "$j" "$OLD" "過期快取要先回舊內容"
 [ "$elapsed" -lt 1000 ] || fail "STALE_OK 不該等 glab，花了 ${elapsed} ms"
 assert_eq "$(PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")" "$OLD" "重抓還沒完成，第二次也回舊內容"
-wait_unlock "$CACHE.lock"
+wait_unlock "$CACHE.flock"
 assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "同一個 MR 只重抓一次"
 assert_eq "$(field "$(cat "$CACHE")" head_sha)" new222 "背景重抓要寫回快取"
-# 背景重抓不在呼叫端的 process group 裡（server.py 逾時會 killpg collect）
+# 兩支 collect 同時觸發：都回舊快取，forge 只被查一次
 stale_cache
-PATH="$SLOWBIN:$PATH" perl -e 'setpgrp(0, 0); exec @ARGV' bash -c '
+two_a="$FX/collect-a"; two_b="$FX/collect-b"
+( PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" > "$two_a" ) & ( PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" > "$two_b" ) & wait
+assert_eq "$(cat "$two_a")" "$OLD" "同時觸發的第一支回舊快取"
+assert_eq "$(cat "$two_b")" "$OLD" "同時觸發的第二支回舊快取"
+wait_unlock "$CACHE.flock"
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "兩支 collect 同時觸發只抓一次"
+# collect 一回來就殺掉它整個 process group（server.py 逾時會 killpg collect），背景重抓仍要寫完快取。
+# fork 出的子程序先停 0.5 秒才往下走：沒等子程序 setsid 就回的實作，背景重抓會跟著整組被殺。
+# override 要帶 () 原型，否則 `fork // exit 0` 的 // 會被當成 fork 的參數，整段 perl 編不過
+mkdir -p "$FX/slowfork"
+printf 'BEGIN { *CORE::GLOBAL::fork = sub () { my $p = CORE::fork(); select(undef, undef, undef, 0.5) if defined $p && !$p; $p } }\n1;\n' > "$FX/slowfork/SlowFork.pm"
+stale_cache
+PATH="$SLOWBIN:$PATH" PERL5LIB="$FX/slowfork" PERL5OPT=-MSlowFork perl -e 'setpgrp(0, 0); exec @ARGV' bash -c '
   source "$OPSX_ROOT/bin/lib/common.sh"; source "$OPSX_ROOT/bin/lib/stage.sh"; source "$OPSX_ROOT/bin/lib/mr.sh"; source "$OPSX_ROOT/bin/lib/python.sh"; opsx_python_load
-  sleep 1 # 機器忙：呼叫端過了一秒才開出背景重抓
-  OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$1" >/dev/null; sleep 5' _ "$C" &
-pg=$!; wait_detached "$CACHE.lock" "$pg"; kill -TERM -- "-$pg"; wait "$pg"
-wait_unlock "$CACHE.lock"
+  OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$1" >/dev/null; kill -KILL 0' _ "$C"
+wait_unlock "$CACHE.flock"
 assert_eq "$(field "$(cat "$CACHE")" head_sha)" new222 "呼叫端的 process group 被殺，背景重抓仍要寫完快取"
-# 抓不到不寫快取，lock 照樣放掉
+# 抓不到不寫快取，鎖照樣放掉
 stale_cache; printf '' > "$OPSX_TEST_GLAB_JSON"
 OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
-wait_unlock "$CACHE.lock"
+wait_unlock "$CACHE.flock"
 assert_eq "$(cat "$CACHE")" "$OLD" "抓不到時保留舊快取"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"new222","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
-# 別支還拿著 lock：不重抓；lock 超過 120 秒當死鎖，接手重抓
-stale_cache; mkdir "$CACHE.lock"
-OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null; sleep 0.5
-assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "lock 被拿著時不重抓"
-touch -t 202601010000 "$CACHE.lock"
+# 別的行程拿著鎖：回舊快取、結束碼 0、不重抓
+stale_cache; rm -f "$FX/held"
+perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX) or die; open(my $r, ">", $ARGV[1]) or die; close $r; sleep 30' "$CACHE.flock" "$FX/held" & HOLDER=$!
+wait_file "$FX/held"
+j="$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"; rc=$?
+assert_eq "$rc" 0 "鎖被拿著時 collect 不能失敗"
+assert_eq "$j" "$OLD" "鎖被拿著時回舊快取"
+sleep 0.5
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "鎖被拿著時不重抓"
+kill "$HOLDER"; wait "$HOLDER" 2>/dev/null
+# 背景重抓被 SIGKILL、沒寫回快取：鎖立即放掉，下一次 collect 立刻重抓
+KILLBIN="$FX/kill-glab"; mkdir -p "$KILLBIN"
+printf '#!/usr/bin/env bash\n[ "$1 $2" = "mr view" ] && { perl -e "print getpgrp" > "%s/refresh-pgid"; sleep 30; }\nexec bash "%s/tests/fakes/glab" "$@"\n' "$FX" "$OPSX_ROOT" > "$KILLBIN/glab"; chmod +x "$KILLBIN/glab"
+stale_cache; rm -f "$FX/refresh-pgid"
+PATH="$KILLBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
+wait_file "$FX/refresh-pgid"; sleep 0.1
+kill -KILL -- "-$(cat "$FX/refresh-pgid")"
+wait_unlock "$CACHE.flock"
+assert_eq "$(cat "$CACHE")" "$OLD" "被殺的背景重抓沒寫回快取"
+: > "$OPSX_FAKE_LOG"
 OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
-wait_unlock "$CACHE.lock"
-assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "死鎖接手後要重抓"
-# lock 裡記了持有者 pid：pid 已經不在就立即接手（不等 120 秒）；pid 還活著就不接手
-stale_cache; mkdir "$CACHE.lock"; ( : ) & DEAD=$!; wait "$DEAD"; printf '%s\n' "$DEAD" > "$CACHE.lock/pid"
-OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
-wait_unlock "$CACHE.lock"
-assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "持有者 pid 已死要立即接手重抓"
-stale_cache; mkdir "$CACHE.lock"; sleep 30 & LIVE=$!; printf '%s\n' "$LIVE" > "$CACHE.lock/pid"
-OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null; sleep 0.5
-assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "持有者 pid 還活著不能接手"
-kill "$LIVE"; rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
-# pid 還活著但 lock 已超過 120 秒（pid 被別的行程重用、或持有者掛住）：當死鎖接手
-stale_cache; mkdir "$CACHE.lock"; sleep 30 & LIVE=$!; printf '%s\n' "$LIVE" > "$CACHE.lock/pid"; touch -t 202601010000 "$CACHE.lock"
-OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
-wait_unlock "$CACHE.lock"
-assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "pid 活著但鎖超過 120 秒要接手重抓"
-kill "$LIVE"
-# 背景重抓開起來後 lock 裡有它的 pid
-stale_cache
-PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null
-[ -s "$CACHE.lock/pid" ] || fail "背景重抓要把 pid 寫進 lock 目錄"
-wait_unlock "$CACHE.lock"
+wait_unlock "$CACHE.flock"
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "持有者被殺後下一次立即重抓"
+assert_eq "$(field "$(cat "$CACHE")" head_sha)" new222 "持有者被殺後重抓寫回新內容"
+# 鎖檔的路徑是目錄（打不開）：回舊快取、結束碼 0、不查 forge
+stale_cache; wait_unlock "$CACHE.flock"; rm -f "$CACHE.flock"; mkdir "$CACHE.flock"
+j="$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"; rc=$?
+assert_eq "$rc" 0 "鎖檔打不開時 collect 不能失敗"
+assert_eq "$j" "$OLD" "鎖檔打不開時回舊快取"
+sleep 0.5
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "鎖檔打不開時不查 forge"
+rmdir "$CACHE.flock"
+# 鎖檔是 symlink（specs/symlink-safe-writes「鎖檔與標記檔不跟 symlink」）：不跟過去建檔、回舊快取、結束碼 0、不查 forge。
+# 這段不能叫 flock_free：它用 >> 開檔，會跟著 symlink 把目標建出來
+stale_cache; rm -f "$CACHE.flock" "$FX/flock-victim"; ln -s "$FX/flock-victim" "$CACHE.flock"
+j="$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"; rc=$?
+assert_eq "$rc" 0 "鎖檔是 symlink 時 collect 不能失敗"
+assert_eq "$j" "$OLD" "鎖檔是 symlink 時回舊快取"
+sleep 0.5
+assert_no_file "$FX/flock-victim"
+assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "鎖檔是 symlink 時不查 forge"
+rm -f "$CACHE.flock"
 # 快取年紀對到的錯誤欄位（Scenario Outline）：超過 10 倍 TTL 時 error 寫秒數與重抓一直沒成功，其餘欄位照快取
 # 599 那列用 598：設 mtime 到 mr_age 讀之間可能跨過一秒；同樣原因，error 裡的秒數容許多 2 秒
 age_secs_ok() { # <error 文字> <期待秒數>
@@ -282,7 +296,7 @@ age_secs_ok "MR 狀態是 1602 秒前的快取，重抓一直沒成功" 600 && f
 age_secs_ok "MR 狀態是 3601 秒前的快取，重抓一直沒成功" 3600 || fail "3601 秒要符合期待的 3600 秒"
 age_secs_ok "MR 狀態是 602 秒前的快取，重抓一直沒成功" 600 || fail "602 秒要符合期待的 600 秒"
 age_row() { # <秒> <error 要不要有>
-  wait_unlock "$CACHE.lock"
+  wait_unlock "$CACHE.flock"
   printf '%s\n' '{"url": "x", "state": "ready", "head_sha": "old111", "error": null}' > "$CACHE"; aged "$1" "$CACHE"
   j="$(OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"
   assert_eq "$(field "$j" head_sha)" old111 "$1 秒的快取照回 head_sha：$j"
@@ -295,47 +309,42 @@ age_row 30 null; age_row 120 null; age_row 540 null; age_row 598 null; age_row 6
 assert_eq "${MR_STALE_FACTOR:-}" 10 "逾期倍數常數 MR_STALE_FACTOR"
 MR_STALE_FACTOR=2; age_row 120 err; age_row 60 null; MR_STALE_FACTOR=10
 # 重抓一直失敗時錯誤不會消失：連跑兩次都帶 error
-wait_unlock "$CACHE.lock"
+wait_unlock "$CACHE.flock"
 printf '%s\n' '{"url": "x", "state": "ready", "head_sha": "old111", "error": null}' > "$CACHE"; aged 3600 "$CACHE"
-OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null; wait_unlock "$CACHE.lock"
+OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null; wait_unlock "$CACHE.flock"
 j="$(OPSX_TEST_VIEW_FAIL=down OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")"
 field "$j" error | grep -q '重抓一直沒成功' || fail "重抓失敗後第二次也要帶 error：$j"
-wait_unlock "$CACHE.lock"
-# 沒帶 STALE_OK：過期照舊同步抓、回新內容
+wait_unlock "$CACHE.flock"
+# 沒帶 STALE_OK：過期照舊同步抓、回新內容，不留下拿著鎖的背景行程
 stale_cache
 j="$(PATH="$SLOWBIN:$PATH" OPSX_MR_CACHE_TTL=60 mr_json "$C")"
 assert_eq "$(field "$j" head_sha)" new222 "其他呼叫端同步抓"
-assert_no_file "$CACHE.lock"
+flock_free "$CACHE.flock" || fail "其他呼叫端不能留下拿著鎖的背景行程"
 # 沒有快取：STALE_OK 也同步抓
 rm -f "$CACHE"; : > "$OPSX_FAKE_LOG"
 assert_eq "$(field "$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")" head_sha)" new222 "沒快取時同步抓"
 assert_file "$CACHE"
 # 除錯用的子命令：opsx mr <card dir> 印 mr_json
 assert_eq "$(field "$(OPSX_MR_CACHE_TTL=60 opsx mr "$C")" head_sha)" new222
-# 手動 --refresh 沒拿鎖：正常結束，也不刪別支拿著的鎖
-rm -f "$CACHE"; rm -rf "$CACHE.lock"
-OPSX_MR_CACHE_TTL=60 opsx mr "$C" --refresh || fail "沒有鎖時手動 --refresh 要退出 0"
+# 手動 --refresh：正常結束、寫快取
+rm -f "$CACHE"
+OPSX_MR_CACHE_TTL=60 opsx mr "$C" --refresh || fail "手動 --refresh 要退出 0"
 assert_file "$CACHE"
-mkdir "$CACHE.lock"
-OPSX_MR_CACHE_TTL=60 opsx mr "$C" --refresh || fail "別支拿著鎖時手動 --refresh 要退出 0"
-[ -d "$CACHE.lock" ] || fail "手動 --refresh 不該刪別支拿著的鎖"
-rmdir "$CACHE.lock"
-# 背景重抓的 forge 呼叫要有時間上限，而且比 120 秒的死鎖上限短，接手死鎖時舊的那支已經被殺了
+# 背景重抓的 forge 呼叫要有時間上限：鎖跟著背景重抓，掛住的 forge 會一直占著鎖
 ENVBIN="$FX/env-glab"; mkdir -p "$ENVBIN"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "mr view" ] && echo "timeout=${OPSX_MR_TIMEOUT:-}" >> "%s/refresh-env"\nexec bash "%s/tests/fakes/glab" "$@"\n' "$FX" "$OPSX_ROOT" > "$ENVBIN/glab"; chmod +x "$ENVBIN/glab"
 stale_cache; rm -f "$FX/refresh-env"
 # 呼叫端沒設 OPSX_MR_TIMEOUT：上限要是 mr.sh 自己帶的，不是從呼叫端繼承來的
 (unset OPSX_MR_TIMEOUT; PATH="$ENVBIN:$PATH" OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" >/dev/null)
-wait_unlock "$CACHE.lock"
+wait_unlock "$CACHE.flock"
 t="$(sed -n 's/^timeout=//p' "$FX/refresh-env")"
-[ -n "$t" ] && [ "$t" -gt 0 ] && [ "$t" -lt 120 ] || fail "背景重抓的 OPSX_MR_TIMEOUT 要介於 0 和 120 秒之間，實際是「${t}」"
-# 帶著鎖的 --refresh 碰上掛住的 forge：時限內殺掉、放掉鎖、快取不動
-stale_cache; mkdir "$CACHE.lock"
+[ -n "$t" ] && [ "$t" -gt 0 ] || fail "背景重抓的 OPSX_MR_TIMEOUT 要大於 0，實際是「${t}」"
+# --refresh 碰上掛住的 forge：時限內殺掉、快取不動
+stale_cache
 t0="$(date +%s)"
-OPSX_TEST_GLAB_SLEEP=30 OPSX_MR_TIMEOUT=1 OPSX_MR_CACHE_TTL=60 opsx mr "$C" --refresh "$CACHE.lock" || fail "逾時的 --refresh 要退出 0"
+OPSX_TEST_GLAB_SLEEP=30 OPSX_MR_TIMEOUT=1 OPSX_MR_CACHE_TTL=60 opsx mr "$C" --refresh || fail "逾時的 --refresh 要退出 0"
 elapsed=$(( $(date +%s) - t0 ))
 [ "$elapsed" -lt 5 ] || fail "掛住的 forge 要在時限內被殺，花了 ${elapsed} 秒"
-assert_no_file "$CACHE.lock"
 assert_eq "$(cat "$CACHE")" "$OLD" "逾時抓不到時保留舊快取"
 printf '%s' "$GREEN" > "$OPSX_TEST_GLAB_JSON"
 
@@ -366,13 +375,6 @@ rm -f "$CACHE"; : > "$OPSX_FAKE_LOG"; printf '%s' "$GREEN" > "$OPSX_TEST_GLAB_JS
 j="$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C" 2>"$FX/json.err")"
 assert_eq "$(field "$j" state)" ready "沒有快取時照查：$j"
 assert_eq "$(cat "$FX/json.err")" "" "沒有快取時不印錯誤"
-# lock 在拿 lock 失敗後、讀年齡前被別的行程刪掉：重新拿 lock，不失敗
-wait_unlock "$CACHE.lock"; stale_cache; mkdir "$CACHE.lock"
-( mkdir() { if [ ! -f "$FX/mkdir-once" ]; then : > "$FX/mkdir-once"; command rmdir "$CACHE.lock"; return 1; fi; command mkdir "$@"; }
-  OPSX_MR_CACHE_TTL=60 mr_refresh_bg "$C" "$CACHE" ) 2>"$FX/lock.err" || fail "lock 消失時 mr_refresh_bg 要成功"
-wait_unlock "$CACHE.lock"
-assert_eq "$(cat "$FX/lock.err")" "" "lock 消失時不印 stat 的錯誤"
-assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "lock 消失後要重新拿 lock 重抓"
 
 # --- gh／glab 失敗時錯誤訊息帶它的 stderr 第一行；成功時 stderr 照舊是空的（opsx-tool-gaps）---
 printf '{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"9c1f3a","reviewDecision":"","statusCheckRollup":[]}' > "$OPSX_TEST_GH_JSON"
@@ -411,13 +413,12 @@ stat_case 'stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"' 不通過
 declare -f file_mtime | calls_flagged_stat && fail "file_mtime 不能呼叫帶 -f 或 -c 的 stat：$(declare -f file_mtime)"
 
 # --- 並行刪除不讓 collect 失敗（specs/file-mtime「MR 快取與背景重抓遇到並行刪除不讓 collect 失敗」）---
-# 跟 bin/opsx 一樣開 set -euo pipefail 跑；刪除由包住 file_mtime 或 cat 的函式在讀取那一刻做，不靠時序
+# 跟 bin/opsx 一樣開 set -euo pipefail 跑；刪除由包住 file_mtime 的函式在讀取那一刻做，不靠時序
 eval "orig_$(declare -f file_mtime)"
-# 最後的 wait 等 no_spawn 在背景寫完 spawn 記號，斷言才不會比它早
-under_opsx() { ( set -euo pipefail; "$@"; wait ); }
+under_opsx() { ( set -euo pipefail; "$@" ); }
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"new222","head_pipeline":{"status":"success"},"unresolved_discussions_count":0}' > "$OPSX_TEST_GLAB_JSON"
 # 快取還在 TTL 內：直接回快取，不叫 forge
-wait_unlock "$CACHE.lock"; printf '%s\n' "$OLD" > "$CACHE"; aged 10 "$CACHE"; : > "$OPSX_FAKE_LOG"
+wait_unlock "$CACHE.flock"; printf '%s\n' "$OLD" > "$CACHE"; aged 10 "$CACHE"; : > "$OPSX_FAKE_LOG"
 assert_eq "$(OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C")" "$OLD" "快取還在 TTL 內時直接回快取"
 assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 0 "TTL 內不叫 forge"
 # 快取在取年齡前被刪：改走同步抓
@@ -426,49 +427,13 @@ stale_cache
 j="$(under_opsx cache_gone)"; rc=$?
 assert_eq "$rc" 0 "快取在取年齡前被刪，collect 不能失敗"
 assert_eq "$(field "$j" head_sha)" new222 "快取在取年齡前被刪，改走同步抓"
-# 背景重抓不真的開：perl 的 setsid 呼叫留下 spawn 記號、回 0，其他 perl 照跑。有沒有接手只看記號，不看誰寫 pid
-no_spawn() { perl() { if [ "${1:-}" = -MPOSIX ]; then touch "$FX/spawned"; return 0; fi; command perl "$@"; }; }
-# 這支 collect 刪鎖目錄時記一行；測試自己製造的刪除用 command rmdir，不會被記到
-log_lock_rmdir() { rmdir() { [ "${1:-}" != "$CACHE.lock" ] || echo rmdir >> "$FX/lock-ops"; command rmdir "$@"; }; }
-# 鎖目錄在取年齡前被持有者刪掉：當已放鎖、接手並開背景重抓，回過期快取
-lock_gone() { no_spawn; file_mtime() { [ "$1" != "$CACHE.lock" ] || { touch "$FX/lock-age-read"; command rmdir "$CACHE.lock"; }; orig_file_mtime "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-wait_unlock "$CACHE.lock"; stale_cache; mkdir "$CACHE.lock"; rm -f "$FX/lock-age-read" "$FX/spawned"
-j="$(under_opsx lock_gone)"; rc=$?
-assert_eq "$rc" 0 "鎖目錄在取年齡前被刪，collect 不能失敗"
-assert_eq "$j" "$OLD" "鎖目錄被刪時回過期快取"
-assert_file "$FX/lock-age-read"
-assert_file "$FX/spawned"
-rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
-# pid 檔在存在檢查之後、讀內容之前被刪：當還沒寫 pid（不是當持有者已死），30 秒的鎖不接手、不開背景重抓
-( : ) & DEADPID=$!; wait "$DEADPID"
-pid_gone() { no_spawn; log_lock_rmdir; cat() { [ "${1:-}" != "$CACHE.lock/pid" ] || { touch "$FX/pid-read"; rm -f "$1"; }; command cat "$@"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-stale_cache; mkdir "$CACHE.lock"; printf '%s\n' "$DEADPID" > "$CACHE.lock/pid"; aged 30 "$CACHE.lock"; rm -f "$FX/pid-read" "$FX/spawned" "$FX/lock-ops"
-j="$(under_opsx pid_gone)"; rc=$?
-assert_eq "$rc" 0 "pid 檔在讀之前被刪，collect 不能失敗"
-assert_eq "$j" "$OLD" "pid 檔被刪時回過期快取"
-assert_file "$FX/pid-read"
-assert_no_file "$FX/spawned"
-assert_no_file "$FX/lock-ops"
-[ -d "$CACHE.lock" ] || fail "不接手就不能動別支的鎖"
-rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
-# 取鎖年齡時舊鎖已放掉、另一支 collect 立刻建了新鎖：這支只試 mkdir，不刪那個新鎖、不開背景重抓
-lock_regrab() { no_spawn; log_lock_rmdir; file_mtime() { if [ "$1" = "$CACHE.lock" ]; then command rmdir "$CACHE.lock"; orig_file_mtime "$@" || { mkdir "$CACHE.lock"; return 1; }; else orig_file_mtime "$@"; fi; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-stale_cache; mkdir "$CACHE.lock"; rm -f "$FX/spawned" "$FX/lock-ops"
-j="$(under_opsx lock_regrab)"; rc=$?
-assert_eq "$rc" 0 "別支剛建鎖時 collect 不能失敗"
-assert_eq "$j" "$OLD" "別支剛建鎖時回過期快取"
-[ -d "$CACHE.lock" ] || fail "不能刪掉別支剛建的鎖"
-assert_no_file "$FX/spawned"
-assert_no_file "$FX/lock-ops"
-rm -f "$CACHE.lock/pid"; rmdir "$CACHE.lock"
-# 開背景重抓後、寫 pid 前，背景重抓已跑完拿掉鎖：寫不進 pid 不讓 collect 失敗
-pid_write_gone() { no_spawn; [() { local r=0; builtin [ "$@" || r=$?; if builtin [ "$r" = 0 ] && builtin [ "${1:-}" = -d ] && builtin [ "${2:-}" = "$CACHE.lock" ]; then touch "$FX/pid-write"; rmdir "$CACHE.lock"; fi; return "$r"; }; OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
-stale_cache; rm -f "$FX/pid-write"
-j="$(under_opsx pid_write_gone)"; rc=$?
-assert_eq "$rc" 0 "寫 pid 前鎖被拿掉，collect 不能失敗"
-assert_eq "$j" "$OLD" "寫 pid 前鎖被拿掉時回過期快取"
-assert_file "$FX/pid-write"
-assert_no_file "$CACHE.lock"
+# 鎖檔打不開時，開著 set -e 的 collect 也照回舊快取
+stale_collect() { OPSX_MR_CACHE_TTL=60 OPSX_MR_STALE_OK=1 mr_json "$C"; }
+stale_cache; wait_unlock "$CACHE.flock"; rm -f "$CACHE.flock"; mkdir "$CACHE.flock"
+j="$(under_opsx stale_collect)"; rc=$?
+assert_eq "$rc" 0 "set -e 下鎖檔打不開，collect 不能失敗"
+assert_eq "$j" "$OLD" "set -e 下鎖檔打不開時回舊快取"
+rmdir "$CACHE.flock"
 
 # --- drive 仍能用 mr_state（它改成 source mr.sh）---
 grep -q 'bin/lib/mr.sh' "$OPSX_ROOT/bin/lib/drive.sh" || fail "drive.sh 要 source mr.sh，不自己留一份 mr_state"

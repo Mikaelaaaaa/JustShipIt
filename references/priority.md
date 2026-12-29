@@ -23,6 +23,8 @@
 
 沒有證據不能填 impact：`impact` 有值而 `evidence` 空、`kind_of_work` 或 `impact` 有值域外的字，`opsx priority` 都拒絕並說是哪個欄位、哪個值。
 
+派出去的 agent 沒帶 `--standalone` 跑 `opsx new` 時，內容寫回自己的卡，不開新卡。帶的是 incident 事實時，事實照 `opsx merge-card` 的規則併進自己卡的 frontmatter（`kind_of_work` 升 incident、`impact` 取聯集、`evidence` 去重後接上），`opsx new` 算出 P0 會在 stderr 提示，照下面「P0 審核」在自己的卡開 p0-review gate。planned 寫回不動 frontmatter，`--evidence` 只留在派工指示那行。
+
 agent 開的卡（`source: agent:*`）由程式強制：`opsx new` 沒帶 `--name` 或 `--kind-of-work` 就拒絕（`--name` 每張卡都要帶，不只 agent 開的），incident 沒帶 `--impact` 與 `--evidence` 也拒絕；`opsx check <slug>` 與 Stop hook 檢查本卡與本卡開出去的卡，缺了不准往下。使用者開的卡不強制，沒寫當 planned。
 
 例：

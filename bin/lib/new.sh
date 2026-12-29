@@ -8,6 +8,7 @@
 # type 沒帶時 agent 開的卡是 bug、其他是待定。
 # 提到同一個 repo 檔案、還沒開發的卡列在新卡的 ## 候選，併不併由 explore 判斷（specs/card-folding「開卡列出候選不自動併」）。
 # 派出去的 agent 沒帶 --standalone "<為什麼在本卡範圍外>" 時不開新卡：寫回自己的卡（子 change 寫回主卡），stdout 印自己的卡名。
+# 寫回帶 incident 事實時，事實照 merge-card 的規則併進自己卡的 frontmatter，算出 P0 在 stderr 提示開 p0-review gate；planned 寫回不動 frontmatter。
 # 卡已合併、已封存或找不到時沒有地方寫回，照開新卡；--repo 是別的 repo 時也開新卡，不帶自己卡的 spec:（路徑在那邊讀不到）。specs/card-folding「agent 替自己的卡開卡時寫回自己的卡」。
 
 # shellcheck source=/dev/null
@@ -44,7 +45,7 @@ check_guard_finding() { # <一句話> <evidence> <kind> <impact> <有沒有帶 -
 
 # 寫回自己的卡：派工指示多一條；propose 過的卡（有 tasks.md）再多一個沒勾的 task。不送 prompt：寫的人就是這張卡的 agent
 write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> <不是安全問題的理由> [<附件路徑，相對於卡目錄>…]
-  local d="$1" text="$2" facts="" tid; shift 2
+  local d="$1" text="$2" kind="$4" impact="$5" evidence="$6" facts="" tid lv; shift 2
   [ -z "$1" ] || facts="；type: $1"
   [ -z "$2" ] || facts="${facts}；kind_of_work: $2"
   [ -z "$3" ] || facts="${facts}；impact: $3"
@@ -56,6 +57,20 @@ write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> <不�
   note_append "$d" "$(note_oneline "$text$facts")" || die "new: 寫不進 $d/inbox.md"
   if [ -f "$d/tasks.md" ]; then
     tid="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/cardtasks.py" add "$d" "$text")" || die "new: inbox.md 已寫，但 task 加不進 $d/tasks.md（上面是原因），請手動加一個沒勾的 task：$text"
+  fi
+  # planned 寫回不動本卡事實，evidence 只留在派工指示（self-incident-writeback D5）
+  if [ "$kind" = incident ]; then
+    if ! "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" write-back "$d" "$kind" "$impact" "$evidence"; then
+      log_row "$d" 系統 已決定 "寫回本卡：${text}（事實沒併進 frontmatter）" "${tid:+task $tid}"
+      die "new: 派工指示${tid:+與 task $tid}已寫，但事實併不進 $d/inbox.md 的 frontmatter（上面是原因）。不要重跑 opsx new；請手動併進 frontmatter，impact 跟原有的取聯集、evidence 用「 ; 」接在原有的後面，不要覆蓋：kind_of_work: incident；impact: ${impact}；evidence: ${evidence}"
+    fi
+    # 等級算不出不擋寫回：內容已經寫好了
+    if lv="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/priority.py" get "${d%/openspec/changes/*}" "$(basename "$d")")"; then
+      # 使用者覆寫的 P0 不審：references/priority.md「P0 審核」
+      case "$lv" in P0$'\t'P0：使用者：*) ;; P0*) printf 'opsx: new: 本卡 %s 已是 P0（%s），照 references/priority.md 的「P0 審核」在本卡 gates.md 開 p0-review gate\n' "$(basename "$d")" "${lv#*$'\t'}" >&2 ;; esac
+    else
+      warn "new: 事實已併進本卡，但等級算不出來（上面是原因）"
+    fi
   fi
   # 超過上限也照樣寫回，內容不能丟；讓 agent 現在就知道要移段，不等到下次 opsx check
   ! created_after "$d" "$SIZE_SINCE" || check_size "$d" | sed "s/^/opsx: new: /" >&2

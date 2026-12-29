@@ -52,7 +52,8 @@ chmod +x "$FX/pnpmbin/pnpm" "$FX/pnpmbin/node" "$FX/pnpmbin/memory_pressure"
 export PATH="$FX/pnpmbin:$PATH" OPSX_MEMORY_PRESSURE="$FX/pnpmbin/memory_pressure" OPSX_RING3_MEM_FLOOR=25
 
 reset_fakes() {
-  rm -f "$FX/pnpm.calls" "$FX/node.calls" "$FX/node.pw" "$FX/ring3-hold" "$FX/node-sleep" "$FX/migrate-echo"
+  rm -f "$FX/pnpm.calls" "$FX/node.calls" "$FX/node.pw" "$FX/ring3-hold" "$FX/node-sleep" "$FX/migrate-echo" \
+    "$FX/sbx.calls" "$FX/sbx.profile" "$FX/sbx.profile.pre" "$FX/sbx-fail"
   printf '0' > "$FX/pnpm-rc"; printf '0' > "$FX/migrate-rc"; printf '0' > "$FX/node-rc"; printf '39' > "$FX/mem"
   printf 'Test Files  1 passed (1)\nTests  1 passed (1)\n' > "$FX/pnpm-out"
   printf 'postgres://u:p@127.0.0.1:5532/app_test\n' > "$CONF"
@@ -125,6 +126,15 @@ assert_eq "$(cat "$FX/node.calls")" "create|app_kb_a_test" "先建庫（沒有�
 assert_eq "$(cut -d'|' -f2,4 "$FX/pnpm.calls" | head -n 1)" "db:migrate|app_kb_a_test" "migrate 在 vitest 前、DATABASE_URL 指向卡的庫"
 assert_eq "$(cut -d'|' -f1 "$FX/pnpm.calls" | sort -u)" "$(wt kb-a)" "migrate 與 vitest 都在卡的 worktree 跑"
 grep -q '|vitest run .*|app_kb_a_test|' "$FX/pnpm.calls" || fail "vitest 的 TEST_DATABASE_URL 指向卡的庫：$(cat "$FX/pnpm.calls")"
+# ring3 每一步都經 sandbox-exec -p，profile 不落地（ring3-write-profile-removed D1、D2）
+grep -q '^-p <profile> /usr/bin/true$' "$FX/sbx.calls" || fail "建庫前要用 -p 預檢：$(cat "$FX/sbx.calls")"
+grep -q '^-p <profile> node -e ' "$FX/sbx.calls" || fail "建庫要經 sandbox-exec -p：$(cat "$FX/sbx.calls")"
+grep -q '^-p <profile> pnpm db:migrate$' "$FX/sbx.calls" || fail "migrate 要經 sandbox-exec -p：$(cat "$FX/sbx.calls")"
+grep -q '^-p <profile> pnpm vitest run --project ring3 ' "$FX/sbx.calls" || fail "ring3 vitest 要經 sandbox-exec -p：$(cat "$FX/sbx.calls")"
+! grep -q '^-f ' "$FX/sbx.calls" || fail "sandbox-exec 不能收到 -f：$(cat "$FX/sbx.calls")"
+grep -qF '(deny default)' "$FX/sbx.profile.pre" || fail "預檢的 profile 要有 (deny default)：$(cat "$FX/sbx.profile.pre")"
+cmp -s "$FX/sbx.profile.pre" "$FX/sbx.profile" || fail "預檢與正式三步要同一份 profile"
+assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.sb' 2>/dev/null | wc -l | tr -d ' ')" 0 "profile 不能寫成 .sb 檔"
 # 每張卡一個角色（D20）：migrate 與 vitest 拿卡自己的角色，不是 ring3.conf 那組 u；密碼存 state 目錄 600
 assert_eq "$(cut -d'|' -f6 "$FX/pnpm.calls" | sort -u)" app_kb_a_test "migrate 與 vitest 只拿卡的角色"
 assert_eq "$(cat "$FX/node.pw")" 32 "建庫時把 32 字元的角色密碼交給 node"
@@ -142,8 +152,10 @@ else
   run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
   round || fail "nice rc：$(cat "$FX/out")"
   wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "nice 要作答：$(cat "$LOG")"
-  grep -q -- '^-n 10 .* pnpm vitest run --project ring3 --maxWorkers=1 a.integration.test.ts$' "$FX/nice.calls" || fail "vitest 要經 nice -n 10 起：$(cat "$FX/nice.calls")"
-  grep -q -- '^-n 10 .* pnpm db:migrate$' "$FX/nice.calls" || fail "migrate 要經 nice -n 10 起：$(cat "$FX/nice.calls")"
+  # profile 是多行字串，指令落在它最後一行之後；建庫、migrate、vitest 三步各經一次 nice -n 10
+  assert_eq "$(grep -c -- '^-n 10 ' "$FX/nice.calls")" 3 "建庫、migrate、vitest 都要經 nice -n 10 起：$(cat "$FX/nice.calls")"
+  grep -q -- '^ pnpm vitest run --project ring3 --maxWorkers=1 a.integration.test.ts$' "$FX/nice.calls" || fail "vitest 要經 nice -n 10 起：$(cat "$FX/nice.calls")"
+  grep -q -- '^ pnpm db:migrate$' "$FX/nice.calls" || fail "migrate 要經 nice -n 10 起：$(cat "$FX/nice.calls")"
   rm -f "$FX/pnpmbin/nice"
 fi
 # 作答摘要被測試紀錄的解析器認得：每檔結果與總數都解析得出
@@ -154,6 +166,20 @@ parsed = testrecord.parse_vitest(text, [], "/w", "/w")
 assert parsed is not None and parsed[0] == {"a.integration.test.ts": {"passed": 2, "skipped": 0, "failed": 0}}, (text, parsed)
 assert text.startswith("協調者代跑：pnpm vitest run --project ring3 a.integration.test.ts → exit 0"), text' "$OPSX_ROOT/bin/lib" "$FX/vout" \
   || fail "作答摘要要讓 testrecord.parse_vitest 解析出每檔結果"
+
+# ========== 沙盒套不上不建庫、不作答（反例）==========
+reset_fakes; rm -f "$REDS"; : > "$FX/sbx-fail"
+run_gate kb-a "pnpm vitest run --project ring3 a.integration.test.ts"
+round || fail "沙盒套不上 rc：$(cat "$FX/out")"
+wait_for "$LOG" '代跑起不來' || fail "沙盒套不上要記代跑起不來：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out" 2>&1)"
+wait_ring3_idle
+assert_eq "$(count '^notification show \[demo/kb-a\] gate r1 代跑起不來')" 1 "通知一次：$(cat "$OPSX_FAKE_LOG")"
+round || fail "沙盒套不上第二輪 rc：$(cat "$FX/out")"
+wait_ring3_idle
+assert_eq "$(calls "$FX/pnpm.calls")$(calls "$FX/node.calls")" 00 "沙盒套不上不能建庫、migrate 或跑測試"
+assert_eq "$(status_of kb-a)" open "沙盒套不上不能作答"
+assert_eq "$(count '^notification show .*代跑起不來')" 0 "第二輪不再通知：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$FX/sbx-fail" "$OPSX_STATE_DIR"/mechrun/*.failed
 
 # ========== migrate 失敗不跑測試也不計紅（反例）==========
 reset_fakes; rm -f "$REDS"; printf '1' > "$FX/migrate-rc"; printf '1' > "$FX/pnpm-rc"
@@ -470,12 +496,14 @@ unarchive_kb_a; rm -f "$FX/ring3-hold"
 wait_for "$R/openspec/changes/kb-a/gates.md" '^status: answered' || fail "放行後 kb-a 要作答：$(cat "$LOG")"
 wait_ring3_idle
 seed_reds '{"demo/kb-a":{"a.integration.test.ts":2},"demo/kb-ab":{"a.integration.test.ts":1}}'
-rm -f "$FX/node.calls"
+rm -f "$FX/node.calls" "$FX/sbx.calls"
 archive_kb_a; cards '[]'
 # 密碼檔刪不掉（這裡換成一個目錄）：寫一行 log，照常清掉登記與紅燈次數，這輪不中斷
 rm -f "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"; mkdir "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"
 round || fail "歸檔刪庫 rc：$(cat "$FX/out")"
 assert_eq "$(cat "$FX/node.calls")" "drop|app_kb_a_test" "只刪 kb-a 自己的庫"
+grep -q '^-p <profile> node -e ' "$FX/sbx.calls" || fail "刪庫要經 sandbox-exec -p：$(cat "$FX/sbx.calls")"
+! grep -q '^-f ' "$FX/sbx.calls" || fail "刪庫不能收到 -f：$(cat "$FX/sbx.calls")"
 grep -q 'kb-a .*密碼檔.*刪不掉' "$LOG" || fail "密碼檔刪不掉要寫一行 log：$(cat "$LOG")"
 grep -q 'kb-a"' "$OPSX_STATE_DIR/ring3/dbs.json" && fail "密碼檔刪不掉也要清登記：$(cat "$OPSX_STATE_DIR/ring3/dbs.json")"
 rmdir "$OPSX_STATE_DIR/ring3/pw/app_kb_a_test"

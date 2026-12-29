@@ -17,6 +17,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -274,7 +275,7 @@ def db_op(op, db, base, top, sbx, profile, pw=""):
     env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "TEST_DATABASE_URL")}
     env.update(OPSX_RING3_DB_OP=op, OPSX_RING3_DB_NAME=db, OPSX_RING3_BASE_URL=base, OPSX_RING3_ROLE_PW=pw,
                OPSX_RING3_PKG=os.path.join(top, "packages", "db", "package.json"))
-    rc, out, _ = _step([sbx, "-f", profile, "node", "-e", DB_JS], db_timeout(), top, env)
+    rc, out, _ = _step([sbx, "-p", profile, "node", "-e", DB_JS], db_timeout(), top, env)
     return rc, out
 
 
@@ -290,7 +291,15 @@ def run(state, top, slug, sub, gate, worktree, label, files_text):
     # 作答前起不來（state 寫不進）照 mechrun.run 記號、通知：不然 gate 還 open、鎖已放，下一輪又重起
     try:
         pw = role_password(state, db)
-        profile = mechrun.write_profile(state, label, gate, worktree)
+        # 記號檔放 <state>/mechrun/：ring3 不經 mechrun.start，目錄要自己建，不然 give_up 寫不進記號
+        os.makedirs(os.path.dirname(mechshape.failed_mark(state, label, gate, cmd)), exist_ok=True)
+        # profile 用 -p 帶字串、不寫檔：agent pane 寫得進 state，落地的檔在三步之間可能被換掉（mechrun.run 同理）
+        profile = mechrun.profile_text(worktree, state, os.path.expanduser("~"), tempfile.gettempdir())
+        # 沙盒套不上是環境錯誤：照「建庫失敗」作答的話，agent 會去修一個不存在的紅燈
+        rc, out, err = mechrun.run_bounded([sbx, "-p", profile, "/usr/bin/true"], 30, cwd=worktree)
+        if rc != 0:
+            why = "沙盒套不上：%s" % (" ".join((err or out).split())[:200] or "exit %s" % rc)
+            return mechrun.give_up(state, label, gate, cmd, "代跑起不來", why, why)
         # 先登記再建：建到一半失敗時，歸檔照樣刪得到已建的角色與庫
         jsonfile.update(path(state, "dbs.json"), functools.partial(_register, "%s/%s" % (label.split("/")[0], slug), db, top))
     except OSError as e:
@@ -300,11 +309,11 @@ def run(state, top, slug, sub, gate, worktree, label, files_text):
     if rc != 0:
         return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("建庫 %s" % db, rc, out, db_timeout()), base, url))
     env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "TEST_DATABASE_URL")}
-    rc, out, _ = _step([sbx, "-f", profile, "pnpm", "db:migrate"], mechrun.TIMEOUT, worktree, {**env, "DATABASE_URL": url})
+    rc, out, _ = _step([sbx, "-p", profile, "pnpm", "db:migrate"], mechrun.TIMEOUT, worktree, {**env, "DATABASE_URL": url})
     if rc != 0:
         return mechrun.answer(state, top, slug, sub, gate, label, cmd, rc, scrub(_failed("pnpm db:migrate", rc, out, mechrun.TIMEOUT), base, url))
     argv = list(mechshape.RING3) + ["--maxWorkers=1"] + files
-    rc, out, _ = _step([sbx, "-f", profile] + argv, mechrun.TIMEOUT, worktree, {**env, "TEST_DATABASE_URL": url})
+    rc, out, _ = _step([sbx, "-p", profile] + argv, mechrun.TIMEOUT, worktree, {**env, "TEST_DATABASE_URL": url})
     red = red_files(out, files, worktree)
     # 沒綠又認不出哪個檔（逾時、No test files found、還沒印結果就退出）：每個建議檔各算一次，卡住的檔才不會無限重跑
     if rc != 0 and not red:
@@ -349,7 +358,7 @@ def drop_archived(state, archived, log, tell):
                 log("?? %s 已歸檔，測試庫 %s 不刪：跟現在設定算出的 %s 不同，交使用者清" % (key, rec["db"], want))
                 jsonfile.update(path(state, "dbs.json"), functools.partial(_mark_mismatch, key, want))
             continue
-        profile = mechrun.write_profile(state, key, "drop-db", rec["top"])
+        profile = mechrun.profile_text(rec["top"], state, os.path.expanduser("~"), tempfile.gettempdir())
         rc, out = db_op("drop", rec["db"], base, rec["top"], sbx, profile)
         if rc != 0:
             log("?? %s 已歸檔，刪測試庫 %s 失敗（exit %s），下一輪再刪：%s" % (key, rec["db"], rc, scrub(" ".join(out.split())[-200:], base)))

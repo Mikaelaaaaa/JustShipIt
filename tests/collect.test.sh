@@ -426,8 +426,10 @@ J="$(collect9)"; assert_eq "$?" 0
 assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" old111 "過期時回快取內容"
 J="$(collect9)"; assert_eq "$(q "$(card "$J" r9 cached-mr)" mr.head_sha)" old111 "重抓還沒完成，第二次 collect 也回舊的"
 : > "$GO9"
-for i in $(seq 300); do [ -d "$CACHE9.lock" ] || break; sleep 0.1; done
-[ ! -d "$CACHE9.lock" ] || fail "背景重抓 30 秒內沒結束"
+# 背景重抓結束時 kernel 放掉 <cache>.flock
+flock9_free() { perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 0; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' "$CACHE9.flock"; }
+for i in $(seq 300); do flock9_free && break; sleep 0.1; done
+flock9_free || fail "背景重抓 30 秒內沒結束"
 assert_eq "$(grep -c '^mr view' "$OPSX_FAKE_LOG" || true)" 1 "連跑兩次 collect 只重抓一次"
 assert_eq "$(q "$(cat "$CACHE9")" head_sha)" new222 "背景重抓寫回快取"
 # 沒有快取：等 glab 回來、卡上是這次抓到的、快取被寫入
