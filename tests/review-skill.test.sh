@@ -202,6 +202,12 @@ for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 
   'While an item is still open, write no such line.'; do
   assert_fixed "$k" "$FX/confirm"
 done
+# review-confirm-openspec-only：mr: none 的卡沒有 diff，確認 pass 讀點名檔的全文；有 commit 的卡照舊讀 diff
+for k in 're-read only the diff since the report'"'"'s commit or its last `確認:` line' \
+  'On a card whose PR in `openspec/workplan.yaml` has `mr: none` there is no such diff: re-read instead the current full text of every file an item under `待修（範圍內）` names and of the `openspec/` files tasks.md names, the same files the Step 1 `mr: none` rule hands the reviewers.' \
+  'A card with commits reads that diff only.'; do
+  assert_fixed "$k" "$FX/confirm"
+done
 # R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
 assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"
 assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
