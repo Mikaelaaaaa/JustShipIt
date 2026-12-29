@@ -45,8 +45,9 @@ assert_fixed '這一步在動目標的 design.md 與 specs/ 之前做：沒過�
 assert_fixed '停掉來源卡的 pane 之後，任何一項沒過而開 gate 時，gate 裡寫明來源卡的 pane 已經停掉，不併時要用 `opsx dispatch` 把它派回來。' "$P1"
 # 第二段開始前確認目標 worktree 乾淨（D55）
 assert_fixed '開始第 4 步前先看 `git status --porcelain`：要沒有輸出。有輸出代表目標卡還有沒 commit 的改動，第 4 步用 `git checkout HEAD --` 拿掉測試時會一起蓋掉：不往下，開 `type: decision` gate 寫出那些檔。' "$P2"
-# 主線原本就有的測試檔只拿掉來源卡加的案例（D59）
-assert_fixed '配對成功的來源測試：來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉；主線原本就有的測試檔，只用 Edit 拿掉來源卡加的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。' "$P2"
+# 主線原本就有的測試檔只拿掉來源卡加的案例（D59）；拿掉只拿配對成功的，新檔每條都配對成功才整檔刪
+assert_fixed '配對成功的來源測試：來源卡新加的測試檔裡每條都配對成功時，merge 之後用 `git rm <測試檔>` 拿掉整檔；有一條沒配對成功，就用 Edit 只拿掉配對成功的那幾個案例。主線原本就有的測試檔，只用 Edit 拿掉配對成功的那幾個案例，不刪整檔。兩種都在回覆寫出拿掉了哪些。' "$P2"
+! grep -qF '來源卡新加的測試檔，merge 之後用 `git rm <測試檔>` 拿掉' "$P2" || fail "新檔裡有沒配對成功的案例時不能整檔 git rm"
 # D 互相矛盾時開題就停、不跑併卡（D63）；這個檢查在第 2 步最前面、停來源 pane 與動目標卡之前（D68）
 S2D="$FX/s2d"; awk 'index($0,"### 2. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S2D"
 assert_fixed '先比對每張來源卡與目標卡的 design.md：兩張卡的 D 互相矛盾時不自己挑，寫一個 `type: decision` gate，停下不跑 `opsx merge-card`，答了照答案往下。' "$S2D"
@@ -84,7 +85,7 @@ assert_fixed '最後跑每張來源卡 tasks.md 列的所有測試檔，加上�
 # 紅要看原因（D24）
 assert_fixed '確認紅的原因是被測的行為（斷言失敗），不是載入錯誤、語法錯誤或找不到檔案' "$P2"
 # 目標已做到的綠要逐條配對、配到的目標測試跑綠才丟來源測試（absorb-green-source-tests D1）
-assert_fixed '綠，而且 pane 認為目標分支已經做了同一件事：在回覆逐條列出「來源測試 ↔ 目標分支上守同一行為的測試」，把配到的目標測試各跑一次，結果也寫進回覆。' "$P2"
+assert_fixed '綠，而且 pane 認為目標分支已經做了同一件事：被併的卡本來就是同一件事，這種綠是常見的。在回覆逐條列出「來源測試 ↔ 目標分支上守同一行為的測試」，把配到的目標測試各跑一次，結果也寫進回覆。' "$P2"
 assert_fixed '配到而且跑綠的那條，保留目標的測試，丟掉重複的來源測試。' "$P2"
 ! grep -qF '在回覆記下這幾個測試與目標分支上守同一行為的測試' "$P2" || fail "目標已做到的綠不能只憑 pane 判斷就丟來源測試"
 # 配不上，或配到的目標測試不綠，那條照其他的綠停下改紅
@@ -92,7 +93,11 @@ assert_fixed '找不到配對，或配到的目標測試不綠的那條來源測
 assert_fixed '照下一個列點（其他的綠）停下，先改測試讓它在目標分支上紅。' "$P2"
 same="$(awk 'index($0, "逐條列出「來源測試") && index($0, "找不到配對") { n++ } END { print n + 0 }' "$P2")"
 [ "$same" -eq 1 ] || fail "配對與配不上的處理要寫在同一個列點"
-[ "$(grep -c '^- ' "$P2")" -eq 3 ] || fail "第 4 步的結果還是三個列點"
+S4="$FX/s4"; awk 'index($0,"### 4. ")==1{on=1;next} on && /^##/{on=0} on' "$REF" > "$S4"
+[ "$(grep -c '^- ' "$S4")" -eq 3 ] || fail "第 4 步的結果還是三個列點"
+pair_n="$(grep -nF '逐條列出「來源測試' "$S4" | cut -d: -f1)"
+other_n="$(grep -nF -- '- 其他的綠' "$S4" | cut -d: -f1)"
+[ -n "$pair_n" ] && [ -n "$other_n" ] && [ "$((pair_n + 1))" -eq "$other_n" ] || fail "「下一個列點」要緊接著就是其他的綠"
 # git apply 不在允許清單，被拒時開 gate
 assert_fixed '`git apply` 不在 autopilot 的允許清單：被拒時開 `type: decision`、`needs: run`、`by: coordinator` 的 gate，建議是那行完整的 `git apply` 指令' "$P2"
 # 改過的測試存下、merge 後套回（不被拿掉測試那步洗掉）
