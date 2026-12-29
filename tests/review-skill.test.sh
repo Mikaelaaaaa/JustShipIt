@@ -214,6 +214,29 @@ for k in 'the first time, uncheck the item'"'"'s task in tasks.md' 'append ` · 
   'While an item is still open, write no such line.'; do
   assert_fixed "$k" "$FX/confirm"
 done
+# review-confirm-openspec-only：確認 pass 逐項決定讀法。只看 Confirm pass 那一行，句子搬進子項就紅
+grep -F -- '- **Confirm pass**' "$STEP4" | head -1 > "$FX/confirm1"
+assert_in_order() {
+  awk -v a="$1" -v b="$2" '{i=index($0,a); j=index($0,b)} END{exit !(i>0 && j>i)}' "$3" \
+    || fail "'$1' 要出現在 '$2' 前面，同一行：$(basename "$3")"
+}
+CP_OS='An item whose cited file is under `openspec/`, which is not in git, has no diff on any card, `mr: none` or not'
+CP_TOP='re-read the current full text of that file from the main checkout, the repo top that holds `openspec/`'
+CP_REL='resolving a path relative to the card directory under `openspec/changes/<slug>/`'
+CP_DIFF='Every other item: re-read only the diff since the report'"'"'s commit or its last `確認:` line.'
+CP_NONE='On a card whose PR in `openspec/workplan.yaml` has `mr: none`, also re-read the full text of the `openspec/` files tasks.md names.'
+# 一般卡的待修項目點名 openspec 檔（正例）、mr: none 卡有 commit（正例）：openspec 項目讀全文，不看卡有沒有 mr: none
+assert_in_order "$CP_OS" "$CP_TOP" "$FX/confirm1"
+assert_in_order "$CP_TOP" "$CP_REL" "$FX/confirm1"
+# 修在 git 追蹤的檔的項目只讀 diff（反例）
+assert_in_order "$CP_REL" "$CP_DIFF" "$FX/confirm1"
+# 沒有 MR 的卡確認時讀點名檔的全文（正例）
+assert_in_order "$CP_DIFF" "$CP_NONE" "$FX/confirm1"
+assert_fixed '  - Fixed: move it to Act on with the fixing commit, or `commit 無（openspec/ 不進 git）` for an item fixed under `openspec/`.' "$FX/confirm"
+# 以有沒有 commit 分卡、把兩組檔說成同一組、每張卡都讀全文，都是被取代的寫法
+for k in 'A card with commits reads that diff only' 'the same files the Step 1 `mr: none` rule hands the reviewers' 'every card re-reads the full text'; do
+  assert_not_fixed "$k" "$STEP4"
+done
 # R7.1（D24）：說明列的不算進雜湊的檔要跟 st_content_hash 一樣，workplan.yaml 照算
 assert_fixed 'and this card'"'"'s report.md, status.json, decisions.tsv and gates.md are left out, since review writes them' "$SK"
 assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
