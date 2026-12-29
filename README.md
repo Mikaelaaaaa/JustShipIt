@@ -1,3 +1,5 @@
+**English** · [繁體中文](README.zh-TW.md)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/justshipit-logo-dark.svg" />
@@ -8,8 +10,6 @@
 <p align="center"><b>A Claude Code plugin that takes each change from an inbox card to a reviewed pull request, tracks every card on one board, and leaves the merge to you.</b></p>
 
 <p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="Licence: MIT" /></a></p>
-
-<p align="center">English · <a href="#繁體中文">繁體中文</a></p>
 
 <a href="docs/assets/board-demo.mp4"><img src="docs/assets/board-demo.gif" alt="Screen recording of the JustShipIt board. A card opens a drawer on the right, a gate is answered with Allow, then the Changes, Archived, and Log pages are shown. Click for the full-resolution MP4." width="100%" /></a>
 
@@ -179,56 +179,5 @@ All linked documents are in Traditional Chinese.
 - [UPSTREAM.md](UPSTREAM.md) lists the files copied or adapted from elsewhere, including skills from pstack and templates from openspec. Diff each file against it when you upgrade an upstream version.
 
 ## Licence
-
-[MIT](LICENSE)
-
----
-
-## 繁體中文
-
-<a href="#why-it-exists">English</a> · 繁體中文
-
-### 解決什麼問題
-
-同時讓好幾個 Claude Code agent 做事，難的是記得每件事做到哪、哪個 agent 在等你。JustShipIt 讓每個改動先有 spec 和先寫的測試，review 過了才開 PR，所有卡放在同一個看板，只有要授權或要你選的事才寫成 gate 找你。合併永遠由你按，每支 PR 附一張只從 diff 畫出的邏輯表。
-
-### 怎麼運作
-
-一個想法先變成一張收件卡，之後依序經過 explore、grill、propose、apply、review、pr、babysit，每一站是一個 skill，產出留在 `openspec/changes/<卡>/`。agent 在 worktree 裡做，測試沒綠、review 沒過就不會往下走。
-
-- `opsx drive`：每張 autopilot 卡一個迴圈，送下一站，開出 MR 和邏輯表後停下等你審；審過接 babysit。
-- `opsx coordinate`：launchd 每 5 分鐘一輪，收尾已合併的卡、通知 gate、重派死掉的 pane、派依賴已合併的 P0、P1 卡。不送站，不合併。
-- `opsx lead`：協調者 session，把 gate 連同建議轉給你，列出可合併的卡與合併順序。
-
-你要做的：回 gate（看板或 `opsx answer <卡> --gate <id> <文字>`），以及合併（看板按「合併」或 `opsx merge <卡>`，寫一次性核准，agent 自己合不了）。
-
-### 安裝
-
-需要 Claude Code 2.1.275 以上並開沙盒、Python 3.11 以上、openspec CLI（`npm i -g @fission-ai/openspec`）、`gh` 或 `glab`、herdr。
-
-```
-/plugin install opsx-workflow --marketplace Mikaelaaaaa/JustShipIt
-bash <plugin root>/bin/opsx init --global
-opsx init
-```
-
-開卡：`opsx new --name <卡名> -- "一句話說你要做什麼"`。macOS 全部支援；Linux 要自己排程 `opsx sync` 與 `opsx coordinate`；Windows 沒測過。細節見 [docs/setup.md](docs/setup.md)。
-
-### 安全模型
-
-- 開沙盒後 agent 只能寫目前 repo、worktree 與 opsx 狀態目錄。
-- push、開 MR、遷移資料庫先看授權，沒給就寫成 gate。
-- 合併核准存在沙盒寫不到的位置。
-- 只有協調者 session 連得到 herdr socket。
-
-### 狀態
-
-可用：流程每一站、網頁看板與 herdr 右側 pane、授權閘門、背景派工與協調。部分：Linux 沒有內建排程，Windows 沒測過。規劃中：1.0 任一台電腦裝好就能從收件跑到 PR；2.0 執行層從 herdr 換成 Orca。
-
-### 參與開發
-
-`bash tests/run.sh [pattern]` 跑測試。這個 repo 自己的改動也走 opsx 流程。
-
-### 授權
 
 [MIT](LICENSE)
