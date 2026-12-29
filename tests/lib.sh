@@ -123,6 +123,17 @@ mk_repo() { # mk_repo <name> [remote-url]
   ( cd "$d" && pwd -P )   # /tmp 在 macOS 是 /private/tmp 的 symlink，統一用實體路徑比
 }
 assert_dir() { [ -d "$1" ] || fail "missing dir $1"; }
+# 等背景 drive 寫出「跑滿 N 輪」：wait_drive <repo> <slug> [<次數，每次 0.1 秒，預設 300>]。
+# drive 從別的出口結束時不會寫這行，所以逾時的訊息附上 log 全文，看得出它停在哪
+wait_drive() {
+  local f="$OPSX_STATE_DIR/drive-$1-$2.log" max="${3:-300}" n=0
+  until grep -q '跑滿 [01] 輪' "$f" 2>/dev/null; do
+    n=$((n+1))
+    [ $n -lt "$max" ] || fail "drive 沒在背景起來：$f
+$(cat "$f" 2>/dev/null || echo '（log 不存在）')"
+    sleep 0.1
+  done
+}
 # 建一個 branch 對到卡的 repo：feat/<slug>/mikaela + openspec/changes/<slug>/
 mk_change() { # mk_change <repo-dir> <slug>
   mkdir -p "$1/openspec/changes/$2"

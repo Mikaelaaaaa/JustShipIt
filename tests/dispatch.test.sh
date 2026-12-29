@@ -23,10 +23,17 @@ export OPSX_TEST_COLLECT_JSON="$FX/collect-empty.json"
 export OPSX_USER=mikaela
 export OPSX_DRIVE_MAX=0   # autopilot 會在背景起 drive；0 輪讓它登記完就結束，不在 fixture 上跑迴圈
 export OPSX_DRIVE_POLL=0  # drive 起來第一次送出前會先睡間隔下限；要跑 1 輪的案例不能真的睡預設的 300 秒
-wait_drive() { # <repo> <slug>：等背景 drive 跑完（log 出現結束那行），最多 5 秒
-  local f="$OPSX_STATE_DIR/drive-$1-$2.log" n=0
-  until grep -q '跑滿 [01] 輪' "$f" 2>/dev/null; do n=$((n+1)); [ $n -lt 50 ] || fail "drive 沒在背景起來：$f"; sleep 0.1; done
-}
+# wait_drive 本身：log 有結束行就馬上回來；沒有時 fail 訊息要帶 log 全文，才看得出 drive 從哪個出口結束
+mkdir -p "$OPSX_STATE_DIR"
+printf 'drive: 跑滿 0 輪，結束\n' > "$OPSX_STATE_DIR/drive-WD-done.log"
+s=$SECONDS; ( wait_drive WD done ) || fail "log 有結束行時 wait_drive 要通過"
+[ $((SECONDS - s)) -le 1 ] || fail "log 有結束行時 wait_drive 要在 1 秒內回來"
+printf 'drive: Acmecorp-CS/retry-backoff 不在 dispatch.json（停了或被清掉），結束\n' > "$OPSX_STATE_DIR/drive-WD-stop.log"
+out="$( ( wait_drive WD stop 1 ) 2>&1 )"; assert_eq "$?" 1 "log 沒有結束行時 wait_drive 要失敗: $out"
+case "$out" in
+  *"drive 沒在背景起來"*"$OPSX_STATE_DIR/drive-WD-stop.log"*"不在 dispatch.json（停了或被清掉）"*) ;;
+  *) fail "wait_drive 逾時要印 log 路徑與 log 全文: $out" ;;
+esac
 
 R="$(mk_repo Acmecorp-CS git@gitlab.example.com:acmecorp/Acmecorp-CS.git)"
 mkdir -p "$R/openspec/changes/retry-backoff" "$OPSX_STATE_DIR"
@@ -241,9 +248,24 @@ refused "副本的 skill 過期"
 cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
 # design D13：只比 git 追蹤的檔，副本多一個 .DS_Store 不是程式，不拒派
 printf 'x' > "$CODEX_PLUGIN_COPY/skills/.DS_Store"
-out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "副本多一個沒追蹤的檔仍算一致: $out"
-# opsx 根目錄不是 git checkout、列不出追蹤的檔時，退回整目錄比對：同一個 .DS_Store 算不一致
+# 這一面只在 opsx 根目錄是 git checkout 時成立：git archive 匯出的目錄列不出追蹤的檔，走下面的退回比對
+untracked_copy_ok() { # <opsx 根目錄>
+  if ! git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "SKIP-ASSERT: $1 不是 git checkout，列不出追蹤的檔，跳過「副本多一個沒追蹤的檔仍算一致」" >&2
+    return 0
+  fi
+  out="$(python3 -I "$1/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "副本多一個沒追蹤的檔仍算一致: $out"
+}
 mkdir "$FX/nogit-opsx"; cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$FX/nogit-opsx/"
+skip="$( ( untracked_copy_ok "$FX/nogit-opsx" ) 2>&1 )"; assert_eq "$?" 0 "不是 git checkout 時這條斷言要跳過，不是失敗: $skip"
+case "$skip" in "SKIP-ASSERT: $FX/nogit-opsx 不是 git checkout"*) ;; *) fail "跳過時要印一行原因: $skip" ;; esac
+if git -C "$OPSX_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  skip="$( ( untracked_copy_ok "$OPSX_ROOT" ) 2>&1 )"; assert_eq "$?" 0 "git checkout 裡照樣斷言回 0: $skip"
+  case "$skip" in *SKIP-ASSERT*) fail "git checkout 裡不該跳過: $skip" ;; esac
+else
+  untracked_copy_ok "$OPSX_ROOT"
+fi
+# opsx 根目錄不是 git checkout、列不出追蹤的檔時，退回整目錄比對：同一個 .DS_Store 算不一致
 out="$(python3 -I "$FX/nogit-opsx/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 3 "不是 git checkout 時整目錄比對，多一個檔算不一致: $out"
 rm "$CODEX_PLUGIN_COPY/skills/.DS_Store"
 

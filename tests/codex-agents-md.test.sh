@@ -147,10 +147,6 @@ export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
 export OPSX_USER=mikaela
 export OPSX_DRIVE_MAX=0
-wait_drive() { # <repo> <slug>
-  local f="$OPSX_STATE_DIR/drive-$1-$2.log" n=0
-  until grep -q '跑滿 [01] 輪' "$f" 2>/dev/null; do n=$((n+1)); [ $n -lt 50 ] || fail "drive 沒在背景起來：$f"; sleep 0.1; done
-}
 D="$(mk_repo Acmecorp-CS git@gitlab.example.com:acmecorp/Acmecorp-CS.git)"
 for c in cx cl; do
   mkdir -p "$D/openspec/changes/$c"; printf 'schema: opsx\ncreated: 2026-11-10\nkind: chore\n' > "$D/openspec/changes/$c/.openspec.yaml"
