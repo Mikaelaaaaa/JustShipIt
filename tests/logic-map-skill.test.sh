@@ -50,7 +50,6 @@ awk 'index($0,"### ⚠ marks")==1{on=1} /^## /{on=0} on' "$SK" > "$WARN"
 [ -s "$WARN" ] || fail "section missing: ⚠ marks"
 for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 design Dn`' '`沒經過決定`' '`程式整理`' \
   'A ⚠ that matches a D only in part is `沒經過決定`' \
-  'An unreachable branch is `程式整理` even when it contradicts a D' \
   'Dn is not a user'"'"'s Dn' \
   '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答, 協調者 … 代決 or 協調者 … 代答' \
   'or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷' \
@@ -79,10 +78,40 @@ for k in '#### Sorting ⚠ marks against the spec' \
   '「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark' \
   'one line after that feature'"'"'s condition table, `照規格：D2 照 spec-F4.r149 AC4-21' \
   '`改規格：spec-F4.r149 AC4-21（D4 照 design D9）`' \
-  'An unreachable branch is `程式整理` even when it contradicts the spec' \
   'with a `spec:` line, the marks the spec settles'; do
   assert_fixed "$k" "$WARN"
 done
+# 跑不到的分支看有沒有跑得到的路徑做到 Dn 或規格條目：沒有就算違反（不論分支照做或做錯），有才算程式整理，看不出來算沒經過決定；使用者的 Dn 改過的條目改看那個 Dn（logic-map-rebuild-converge D1、D2、D4，review R1.1、R1.2）
+SPEC_SORT="$FX/spec-sort"; DESIGN_SORT="$FX/design-sort"
+awk 'index($0,"#### Sorting ⚠ marks against the spec")==1{on=1} index($0,"#### Sorting ⚠ marks against design.md")==1{on=0} on' "$SK" > "$SPEC_SORT"
+awk 'index($0,"#### Sorting ⚠ marks against design.md")==1{on=1} /^## /{on=0} on' "$SK" > "$DESIGN_SORT"
+[ -s "$SPEC_SORT" ] && [ -s "$DESIGN_SORT" ] || fail "section missing: Sorting ⚠ marks"
+# 使用者的 Dn 改過條目時，同一條三分判斷改看那個 Dn：有跑得到的路徑照做也算程式整理、看不出來也算沒經過決定（邏輯表 R01、R02）
+assert_fixed 'An unreachable branch is sorted by whether a path that can run in the diff does what the rule asks for.' "$SPEC_SORT"
+assert_fixed 'The rule is the entry, or, when a user'"'"'s Dn decides the same behavior, that Dn, as the bullets above say.' "$SPEC_SORT"
+assert_fixed 'When no path that can run does what the rule asks for, the mark is `bug：違反規格 <source>`, or `bug：違反 design Dn` when the rule is a user'"'"'s Dn, whether the unreachable branch does what the rule asks for or the opposite: the rule is not done.' "$SPEC_SORT"
+assert_fixed 'When a path that can run does what the rule asks for, the unreachable branch is `程式整理`, because it never runs.' "$SPEC_SORT"
+assert_fixed 'When you cannot tell whether a path that can run does what the rule asks for, the mark is `沒經過決定`, so the user sees it.' "$SPEC_SORT"
+# 跑得到的路徑照使用者的 Dn 做時不再寫「改規格」：那會把一條只該整理的分支放上表
+assert_not_fixed 'when a path that can run does what that Dn says' "$SPEC_SORT"
+assert_fixed 'An unreachable branch is sorted by whether a path that can run in the diff does what Dn asks for.' "$DESIGN_SORT"
+assert_fixed 'When none does, the mark is `bug：違反 design Dn`, whether the unreachable branch does what Dn asks for or the opposite: Dn is not done.' "$DESIGN_SORT"
+assert_fixed 'When one does, the unreachable branch is `程式整理`, because it never runs.' "$DESIGN_SORT"
+assert_fixed 'When you cannot tell whether a path that can run does what Dn asks for, the mark is `沒經過決定`, so the user sees it.' "$DESIGN_SORT"
+assert_fixed '`程式整理`: the branch cannot be reached, for example the type is wider than the schema allows, and a path that can run does what every design Dn and spec entry it touches asks for.' "$DESIGN_SORT"
+# 換個說法加回「跑不到就算程式整理」會多出 unreachable：兩段各只准 3 處
+[ "$(grep -o -i 'nreachable' "$SPEC_SORT" | wc -l | tr -d ' ')" -eq 3 ] || fail "規格段的 unreachable 不是 3 處：$(grep -n -i 'nreachable' "$SPEC_SORT")"
+[ "$(grep -o -i 'nreachable' "$DESIGN_SORT" | wc -l | tr -d ' ')" -eq 3 ] || fail "design 段的 unreachable 不是 3 處：$(grep -n -i 'nreachable' "$DESIGN_SORT")"
+# 舊的「唯一的實作」說法不在：它看分支是不是實作，漏掉跑不到又做錯、Dn 也沒別條實作的情況
+assert_not_fixed 'is the only implementation of' "$SK"
+assert_not_fixed 'is implemented only by it' "$SK"
+# 跑得到的分支不套這條（反例）：兩段都寫明
+for f in "$SPEC_SORT" "$DESIGN_SORT"; do
+  assert_fixed 'A branch that can run is sorted by the rules above, never by this one.' "$f"
+done
+# 舊句「跑不到就算程式整理，即使跟規格或 D 相反」不在
+assert_not_fixed 'An unreachable branch is `程式整理` even when it contradicts the spec' "$SK"
+assert_not_fixed 'An unreachable branch is `程式整理` even when it contradicts a D' "$SK"
 # 舊句叫違反規格寫成違反 design，跟 D7 衝突；部分涵蓋不再改對 design.md（D2）
 assert_not_fixed 'do not invent a separate label for it' "$SK"
 assert_not_fixed 'or an entry covers it only in part: sort it against design.md' "$SK"
@@ -206,7 +235,7 @@ assert_not_fixed 'Shared Definitions' "$EX"
 # --- 標題不用 PR 標題：範本與範例都沒有 `<PR 標題`，括號裡是分支名，Steps 寫明分支名怎麼取 ---
 assert_not_fixed '<PR 標題' "$SK"
 assert_not_fixed '<PR 標題' "$EX"
-assert_fixed '# PR Review｜<一句話>（<分支名>）' "$TPL"
+assert_fixed '# PR Review｜<MR 編號> <一句話>（<分支名>）' "$TPL"
 assert_fixed 'rev-parse --abbrev-ref' "$STEPS"
 grep '^# PR Review｜' "$EX" > "$FX/titles"
 [ "$(grep -c . "$FX/titles")" -eq 3 ] || fail "examples.md 應有三個 PR Review 標題：$(cat "$FX/titles")"
@@ -221,7 +250,7 @@ assert_not_fixed 'git -C <repo>' "$STEPS"
 BIZ="$FX/business"
 section "The business parts" > "$BIZ"
 [ -s "$BIZ" ] || fail "section missing: The business parts"
-for k in '`# PR Review｜<一句話>（<分支名>）`' '3 to 5 sentences' 'a concrete example' 'No function names, file paths, or FEEL' \
+for k in '`# PR Review｜<MR 編號> <一句話>（<分支名>）`' 'with no MR yet, leave it and the space after it out' '3 to 5 sentences' 'a concrete example' 'No function names, file paths, or FEEL' \
   'only from the code in the diff range' '使用者看不到差別' '`| ID | 功能 | 主要變更 |`' 'appears once in the whole document' '`| 業務維度 | 模型 |`' \
   'The business parts never contradict a condition-table row, a note under the table, or a Review Findings row.'; do
   assert_fixed "$k" "$BIZ"
