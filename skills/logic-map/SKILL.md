@@ -34,7 +34,7 @@ Besides the changed code, you may read the schema or type definitions a branch d
 
 The map opens with the title, the range line, `## PR Overview`, `### Review Findings`, and `### Business Model`. They are for a reader who does not know the code. Write them only from the code in the diff range, like the rest of the map.
 
-- The title is `# PR Review｜<一句話>（<分支名>）`. The 一句話 names in a few business words what the PR does, such as 知識文件權限重構. The branch name comes from step 5.
+- The title is `# PR Review｜<MR 編號> <一句話>（<分支名>）`. The MR 編號 is the MR of this branch: `!<iid>` on GitLab, `#<number>` on GitHub, taken from the `## MR` URL in the change's `report.md` when it has one; with no MR yet, leave it and the space after it out. The 一句話 names in a few business words what the PR does, such as 知識文件權限重構. The branch name comes from step 5.
 - The `## PR Overview` paragraph is 3 to 5 sentences: who is affected, what changed for them, and a concrete example (one person, one input, what happens). No function names, file paths, or FEEL: no backticks, no `path:line`.
 - Write the example along a path the code really takes, with the condition the code really checks, not a softened version. A reader who stops here judges the PR by it.
 - Under the paragraph, the table `| ID | 功能 | 主要變更 |` has one row per feature: its F number, a short name, and one sentence on what changed. The IDs and names match the `# Fnn｜<名稱>` headings below.
@@ -247,7 +247,7 @@ src/download.py:9
 ## Output template
 
 ````markdown
-# PR Review｜<一句話>（<分支名>）
+# PR Review｜<MR 編號> <一句話>（<分支名>）
 
 範圍：`<range，照輸入原樣>` · 讀的檔：<n> 個 · 功能：<n> 個
 
