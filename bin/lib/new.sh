@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# opsx new --name <卡名> [--repo <path>] [--source <me|agent:<slug>>] [--type <bug|功能|想法|技術債|待定>] [--kind-of-work <incident|planned>] [--impact <值,…>] [--evidence <一行>] [--attach <file>]… -- <一句話>：＋新增一張收件卡，印出 slug。
+# opsx new --name <卡名> [--repo <path>] [--source <me|agent:<slug>>] [--type <bug|功能|想法|技術債|待定>] [--kind-of-work <incident|planned>] [--impact <值,…>] [--evidence <一行>] [--not-security <理由>] [--attach <file>]… -- <一句話>：＋新增一張收件卡，印出 slug。
 # 給了 repo 就在那裡建殼；沒給就寫 <state>/unfiled/<slug>.md，等 opsx file 選 repo（board-inbox D6）。
 # slug 就是 --name，誰開的都不加前綴，同名依序加 -2。specs/board-actions「新增到收件匣」「新增時附檔」「agent 開的卡標明來源」「卡名由 --name 指定」。
 # --attach 的檔複製進卡的 attachments/（待分類是 unfiled/<slug>/attachments/），有附件時 source: paste。
@@ -33,14 +33,24 @@ check_fact_flags() { # <source> <kind> <impact> <evidence>
   fi
 }
 
+# 點名守衛檔或說到繞過的卡，開卡的人要說是不是安全問題（specs/guard-finding-intake）；守衛檔與字眼只列在這裡
+GUARD_FINDING_RE='grant-gate|security-guard|cmdsegments|bypass|繞過|放行|symlink'
+check_guard_finding() { # <一句話> <evidence> <kind> <impact> <有沒有帶 --not-security> <理由>
+  printf '%s\n%s\n' "$1" "$2" | grep -qiE "$GUARD_FINDING_RE" || return 0
+  [ "$3" = incident ] && [[ ",${4//[[:space:]]/}," == *,security,* ]] && return 0
+  [ -n "$5" ] && [ -n "${6//[[:space:]]/}" ] && return 0
+  die "new: 一句話或 --evidence 點名守衛（grant-gate、security-guard、cmdsegments）或說到 bypass／繞過／放行／symlink，要說是不是安全問題：守衛放行了該擋的就帶 --kind-of-work incident --impact security --evidence \"<重現指令>\"；不是就帶 --not-security \"<為什麼不是>\"（不能是空的）"
+}
+
 # 寫回自己的卡：派工指示多一條；propose 過的卡（有 tasks.md）再多一個沒勾的 task。不送 prompt：寫的人就是這張卡的 agent
-write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> [<附件路徑，相對於卡目錄>…]
+write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> <不是安全問題的理由> [<附件路徑，相對於卡目錄>…]
   local d="$1" text="$2" facts="" tid; shift 2
   [ -z "$1" ] || facts="；type: $1"
   [ -z "$2" ] || facts="${facts}；kind_of_work: $2"
   [ -z "$3" ] || facts="${facts}；impact: $3"
   [ -z "$4" ] || facts="${facts}；證據：$4"
-  shift 4
+  [ -z "$5" ] || facts="${facts}；不是安全問題：$5"
+  shift 5
   [ $# -eq 0 ] || facts="${facts}；附件：$*"
   [ -z "$facts" ] || facts="（${facts#；}）"
   note_append "$d" "$(note_oneline "$text$facts")" || die "new: 寫不進 $d/inbox.md"
@@ -55,7 +65,7 @@ write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> [<附
 }
 
 opsx_new() {
-  local top="" text="" name="" name_set="" source="" type="" type_set="" kind="" impact="" evidence="" standalone="" standalone_set="" prefix=me files=() names=() f b stem ext cand n taken=$'\n' i wt mt="" conflict self="" home="" spec=""
+  local top="" text="" name="" name_set="" source="" type="" type_set="" kind="" impact="" evidence="" standalone="" standalone_set="" not_security="" not_security_set="" prefix=me files=() names=() f b stem ext cand n taken=$'\n' i wt mt="" conflict self="" home="" spec=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --repo) top="$2"; shift 2 ;;
@@ -67,13 +77,18 @@ opsx_new() {
       --attach) [ $# -ge 2 ] || die "new: --attach 後面要給檔案"; files+=("$2"); shift 2 ;;
       --type) [ $# -ge 2 ] || die "new: --type 後面要給 bug、功能、想法、技術債、待定 之一"; type="$2"; type_set=1; shift 2 ;;
       --standalone) [ $# -ge 2 ] || die "new: --standalone 後面要給為什麼在本卡範圍外"; standalone="$2"; standalone_set=1; shift 2 ;;
+      --not-security) [ $# -ge 2 ] || die "new: --not-security 後面要給為什麼不是安全問題"; not_security="$2"; not_security_set=1; shift 2 ;;
       --) shift; text="$*"; break ;;
-      *) die "new: 用法 opsx new --name <卡名> [--repo <path>] [--standalone <為什麼在本卡範圍外>] [--source <me|agent:<slug>>] [--type <bug|功能|想法|技術債|待定>] [--kind-of-work <incident|planned>] [--impact <值,…>] [--evidence <一行>] [--attach <file>]… -- <一句話>" ;;
+      *) die "new: 用法 opsx new --name <卡名> [--repo <path>] [--standalone <為什麼在本卡範圍外>] [--source <me|agent:<slug>>] [--type <bug|功能|想法|技術債|待定>] [--kind-of-work <incident|planned>] [--impact <值,…>] [--evidence <一行>] [--not-security <理由>] [--attach <file>]… -- <一句話>" ;;
     esac
   done
   if [ -n "$standalone_set" ]; then
     [ -n "${standalone//[[:space:]]/}" ] || die "new: --standalone 的理由不能是空的"
     case "$standalone" in *$'\n'*|*$'\r'*) die "new: --standalone 的理由不能有換行" ;; esac
+  fi
+  case "$not_security" in *$'\n'*|*$'\r'*) die "new: --not-security 的理由不能有換行" ;; esac
+  if [ -n "$not_security_set" ] && [[ ",${impact//[[:space:]]/}," == *,security,* ]]; then
+    die "new: --impact security 說是安全問題，--not-security 說不是，兩個只能帶一個"
   fi
   [ -n "$name_set" ] || die "new: 要補 --name <卡名>（kebab-case：小寫英文開頭，小寫英數以單一 - 連接，最多 32 字）"
   # 跟 openspec new change 收的名字同一套；單一 - 也擋掉子殼分隔 --
@@ -121,6 +136,7 @@ opsx_new() {
   else
     check_fact_flags "$source" "$kind" "$impact" "$evidence"
   fi
+  check_guard_finding "$text" "$evidence" "$kind" "$impact" "$not_security_set" "$not_security"
   for f in ${files[@]+"${files[@]}"}; do
     [ -f "$f" ] || die "new: --attach 不存在或不是一般檔案：$f"
     [ "$(( $(wc -c < "$f") ))" -le "$OPSX_ATTACH_MAX" ] || die "new: --attach $f 超過 10 MB"
@@ -140,7 +156,7 @@ opsx_new() {
       mkdir -p "$home/attachments" || die "new: 建不了 $home/attachments"
       for i in "${!files[@]}"; do cp "${files[$i]}" "$home/attachments/${names[$i]}" || die "new: 附件複製不進 $home/attachments"; done
     fi
-    write_back "$home" "$text" "$type" "$kind" "$impact" "$evidence" ${names[@]+"${names[@]/#/attachments/}"}
+    write_back "$home" "$text" "$type" "$kind" "$impact" "$evidence" "$not_security" ${names[@]+"${names[@]/#/attachments/}"}
     return
   fi
   case "$source" in
@@ -159,6 +175,7 @@ opsx_new() {
   printf -- '---\ntype: %s\nsource: %s\nfound: %s\nrelated:\nkind_of_work: %s\n' "$type" "$source" "$(date '+%Y-%m-%d')" "${kind:-planned}" > "$body"
   [ -z "$impact" ] || printf 'impact: %s\n' "$impact" >> "$body"
   [ -z "$evidence" ] || printf 'evidence: %s\n' "$evidence" >> "$body"
+  [ -z "$not_security" ] || printf 'not_security: %s\n' "$not_security" >> "$body"
   # 從有規格的卡開出來的卡帶著同一份規格，pr 產邏輯表時才有得對
   [ -z "$spec" ] || printf 'spec: %s\n' "$spec" >> "$body"
   printf -- '---\n\n## 一句話\n\n%s\n\n' "$text" >> "$body"

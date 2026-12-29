@@ -34,6 +34,21 @@ assert.deepStrictEqual(newRequest('鍵盤蓋住', [shot], null, 'n'),
 assert.deepStrictEqual(newRequest('', [shot], null, 'n'),
   {path: 'paste', body: {name: 'n', text: '', files: [{name: 'shot.png', data: 'AAEC'}]}}, '只有檔');
 assert.strictEqual(newRequest('  \n ', [], R), null, '什麼都沒有就不送');
+// 選填的「不是安全問題的理由」：有填才帶 not_security，兩條路都帶（spec-card-archive-mechanisms D7）
+assert.deepStrictEqual(newRequest('放行按鈕壞了', [], null, 'n', ' 按鈕壞掉 '), {path: 'new', body: {name: 'n', text: '放行按鈕壞了', not_security: '按鈕壞掉'}}, '一句話帶理由');
+assert.deepStrictEqual(newRequest('放行\n第二行', [], null, 'n', '按鈕壞掉'),
+  {path: 'paste', body: {name: 'n', text: '放行\n第二行', files: [], not_security: '按鈕壞掉'}}, '貼上帶理由');
+assert.deepStrictEqual(newRequest('x', [], null, 'n', '  '), {path: 'new', body: {name: 'n', text: 'x'}}, '理由空白就不帶');
+assert.match(html, /<input id="new-not-security"[^>]*placeholder="不是安全問題的理由（選填/, 'newbar 有選填的理由欄');
+// 勾「是安全問題」：帶 security: true（兩者二擇一，R4.4 / D17）
+assert.deepStrictEqual(newRequest('grant-gate 放行了 push', [], null, 'n', '', true), {path: 'new', body: {name: 'n', text: 'grant-gate 放行了 push', security: true}}, '一句話標成安全事故');
+assert.deepStrictEqual(newRequest('放行\n重現', [], null, 'n', '', true),
+  {path: 'paste', body: {name: 'n', text: '放行\n重現', files: [], security: true}}, '貼上標成安全事故');
+// 兩個都給時不替使用者丟掉任一邊：submitNew 先擋下（D33），server 也回 400
+assert.deepStrictEqual(newRequest('放行\n重現', [], null, 'n', '順手填的理由', true),
+  {path: 'paste', body: {name: 'n', text: '放行\n重現', files: [], not_security: '順手填的理由', security: true}}, '兩個都給時兩個都帶');
+assert.deepStrictEqual(newRequest('x', [], null, 'n', '', false), {path: 'new', body: {name: 'n', text: 'x'}}, '沒勾就不帶 security');
+assert.match(html, /<input type="checkbox" id="new-security"/, 'newbar 有「是安全問題」勾選框');
 
 assert.strictEqual(MAX_ATTACH, 10 * 1024 * 1024);
 const exact = {name: 'ok.bin', size: MAX_ATTACH}, big = {name: 'big.bin', size: MAX_ATTACH + 1};
@@ -49,6 +64,9 @@ assert.match(html, /data-act="new-attach"/, '附檔按鈕');
 assert.match(html, /\$\('#newbar'\)\.addEventListener\('drop'/, '拖放綁在 newbar');
 assert.match(html, /readAsDataURL/, '檔案用 FileReader 取 base64');
 assert.match(html, /\(e\.ctrlKey\|\|e\.metaKey\)&&e\.key==='Enter'/, 'Ctrl/⌘+Enter 送出');
+// 新增列的三個輸入欄都吃 Ctrl/⌘+Enter 與 Esc，理由欄是最後一欄（R3.3）
+const keyIds = (html.match(/if\(([^)]*e\.target\.id==='new-text'[^)]*)\)\{\s*if\(e\.isComposing\)/) || [])[1] || '';
+for (const id of ['new-text', 'new-name', 'new-not-security']) assert.ok(keyIds.includes(`'${id}'`), `${id} 要吃送出與取消鍵：${keyIds}`);
 JS
 
 # 送出與讀檔的實際接線：切出 toast 到 submitNew 整段，DOM、api、FileReader 都換成假的
@@ -103,6 +121,17 @@ m.submitNew(); await flush(); await flush();
 assert.deepStrictEqual(posts.pop(), {path: 'new', body: {name: 'chat-keyboard', text: '沒卡名'}}, 'body 帶去掉空白的卡名');
 assert.strictEqual($('#new-name').value, '', '成功後卡名也清空');
 
+// 勾了「是安全問題」又填理由：不送、提示只能選一個、兩欄都留著（D33）
+toasts.length = 0;
+m.openNew(); $('#new-name').value = 'both-given'; $('#new-text').value = 'grant-gate 放行了 push';
+$('#new-not-security').value = '只是解析器擋太多'; $('#new-security').checked = true;
+m.submitNew(); await flush();
+assert.strictEqual(posts.length, 0, '兩個都給時不送');
+assert.ok(toasts.some(t => t.includes('只能選一個')), '提示只能選一個');
+assert.strictEqual($('#new-not-security').value, '只是解析器擋太多', '理由留著');
+assert.strictEqual($('#new-security').checked, true, '勾選留著');
+m.closeNew();
+
 // 失敗時輸入留著
 m.openNew(); $('#new-name').value = 'two-lines'; $('#new-text').value = '第一行\n第二行';
 postResult = () => { throw new Error('paste 413：太大'); };
@@ -131,6 +160,32 @@ release(); await flush(); await flush();
 assert.strictEqual($('#new-text').value, '送出後才打的', '送出期間打的字留著');
 assert.deepStrictEqual(m.newFiles.map(f => f.name), ['later.png'], '送出期間加的檔留著');
 assert.strictEqual($('#newbar').hidden, false, '還有東西就不關');
+m.closeNew();
+
+// 送出成功但輸入列沒關：送出的理由與勾選清掉，不帶給下一張（R16.2）
+postResult = () => new Promise(r => { release = () => r({ok: true, stdout: 'me-3'}); });
+m.openNew(); $('#new-name').value = 'reason-sent'; $('#new-text').value = 'grant-gate 擋太多';
+$('#new-not-security').value = '只是解析器擋太多';
+m.submitNew(); await flush();
+$('#new-text').value = '下一張';
+release(); await flush(); await flush();
+assert.strictEqual($('#newbar').hidden, false, '還有字就不關');
+assert.strictEqual($('#new-not-security').value, '', '送出的理由清掉');
+m.closeNew();
+m.openNew(); $('#new-name').value = 'security-sent'; $('#new-text').value = 'grant-gate 放行了 push';
+$('#new-security').checked = true;
+m.submitNew(); await flush();
+$('#new-text').value = '下一張';
+release(); await flush(); await flush();
+assert.strictEqual($('#new-security').checked, false, '送出的勾選清掉');
+m.closeNew();
+// 送出期間改過的理由留著
+m.openNew(); $('#new-name').value = 'reason-edited'; $('#new-text').value = 'grant-gate 擋太多';
+$('#new-not-security').value = '舊理由';
+m.submitNew(); await flush();
+$('#new-text').value = '下一張'; $('#new-not-security').value = '新理由';
+release(); await flush(); await flush();
+assert.strictEqual($('#new-not-security').value, '新理由', '送出期間改的理由留著');
 m.closeNew();
 postResult = () => ({ok: true, stdout: 'me-1'});
 
