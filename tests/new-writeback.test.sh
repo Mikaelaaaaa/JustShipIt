@@ -130,6 +130,30 @@ assert_eq "$(fmof)" "$fm0" "同一條證據時 frontmatter 不變"
 FOO_FM=$'priority: P2\npriority_reason: 自動掛進 workplan\npriority_auto: true\n' foo
 incident "priority_auto 的 P2" prod_or_main e1 $'kind_of_work: incident\nimpact: prod_or_main\nevidence: e1' P0 有
 assert_eq "$(fmof | grep '^priority')" $'priority: P2\npriority_reason: 自動掛進 workplan\npriority_auto: true' "priority 三行不變"
+# 使用者覆寫成 P0 的卡不提示：references/priority.md「P0 審核」只審算出來的 P0
+FOO_FM=$'priority: P0\npriority_reason: 客戶催\n' foo
+incident "使用者覆寫的 P0" workaround_exists x $'kind_of_work: incident\nimpact: workaround_exists\nevidence: x' P0 沒有
+
+# --- impact 照 check_fact_flags 的拆法（逗號或空白），evidence 去頭尾空白，其他 frontmatter 鍵一個字都不動 ---
+foo; incident "空白分隔 impact" "security data" " t.sh " $'kind_of_work: incident\nimpact: security, data\nevidence: t.sh' P0 有
+assert_eq "$(fmof)" $'type: bug\nsource: me\nfound: 2026-12-17\nrelated:\nkind_of_work: incident\nimpact: security, data\nevidence: t.sh' "整段 frontmatter"
+FOO_KIND=incident FOO_FM=$'impact: security\nevidence: e1\n' foo; fm0="$(fmof)"
+incident "證據帶空白" security "e1 " $'kind_of_work: incident\nimpact: security\nevidence: e1' P0 有
+assert_eq "$(fmof)" "$fm0" "證據只差空白時 frontmatter 不變"
+# 併完不合格就不寫：直接餵不認得的 impact，退出非零、inbox.md 不變
+foo; before="$(shasum "$C/foo/inbox.md")"
+"$(cat "$OPSX_STATE_DIR/python")" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" write-back "$C/foo" incident bogus e1 2> "$ERR"; [ "$?" -ne 0 ] || fail "併完不合格要退出非零"
+assert_grep 'bogus' "$ERR"; assert_eq "$(shasum "$C/foo/inbox.md")" "$before" "併完不合格時 inbox.md 不變"
+
+# --- 寫回斷言的事實歸本卡：之後 split-out 先前併進來、帶同樣事實的卡，不撤掉這些事實（D4）---
+foo; mkdir -p "$C/src"; printf 'schema: opsx\ncreated: 2026-12-17\n' > "$C/src/.openspec.yaml"
+printf -- '---\ntype: bug\nsource: me\nfound: 2026-12-17\nrelated:\nkind_of_work: incident\nimpact: security\nevidence: e1\n---\n\n## 一句話\n\nsrc\n\n## 證據\n\n' > "$C/src/inbox.md"
+(cd "$A" && opsx merge-card src --into foo --repo "$A") > "$OUT" 2>&1 || fail "merge-card：$(cat "$OUT")"
+assert_eq "$(level)" P0 "併進 security 後是 P0"
+agent "$W" --kind-of-work incident --impact security --evidence e2 --repo "$A" -- 順手看到的問題; assert_eq "$?" 0 "$(cat "$ERR")"
+(cd "$A" && opsx split-out --repo "$A" foo src) > "$OUT" 2>&1 || fail "split-out：$(cat "$OUT")"
+assert_eq "$(fmof | grep -E '^(kind_of_work|impact|evidence):')" $'kind_of_work: incident\nimpact: security\nevidence: e2' "拆出去後寫回的事實留著"
+assert_eq "$(level)" P0 "拆出去後仍是 P0"
 
 # --- priority.py get 失敗不擋寫回，stderr 照實轉述 ---
 foo; printf 'current_milestone: nope\nfeatures:\n' > "$A/openspec/workplan.yaml"
@@ -143,6 +167,9 @@ agent "$W" --kind-of-work incident --impact security --evidence "t.sh 第 3 案"
 case "$(orders)" in *"grant-gate 放行 rm -rf"*) ;; *) fail "派工指示那行要留著：$(orders)" ;; esac
 assert_grep 'kind_of_work: incident' "$ERR"; assert_grep 'impact: security' "$ERR"; assert_grep 'evidence: t.sh 第 3 案' "$ERR"
 assert_grep '^kind_of_work: maybe$' "$C/foo/inbox.md"
+# 訊息要說併進、不是覆蓋，也要說不要重跑；decisions.tsv 記著這次寫回
+assert_grep '不要覆蓋' "$ERR"; assert_grep '不要重跑' "$ERR"
+case "$(tail -1 "$C/foo/decisions.tsv")" in *寫回*) ;; *) fail "事實寫不進去時 decisions.tsv 也要記一列：$(cat "$C/foo/decisions.tsv" 2>&1)" ;; esac
 
 # --- 子 change 的 agent 寫回主卡 ---
 foo tasks; agent "$WS" --repo "$A" -- 順手看到的問題; assert_eq "$?" 0 "$(cat "$ERR")"

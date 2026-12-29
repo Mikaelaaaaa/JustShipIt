@@ -60,11 +60,14 @@ write_back() { # <卡目錄> <一句話> <type> <kind> <impact> <evidence> <不�
   fi
   # planned 寫回不動本卡事實，evidence 只留在派工指示（self-incident-writeback D5）
   if [ "$kind" = incident ]; then
-    "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" write-back "$d" "$kind" "$impact" "$evidence" \
-      || die "new: 派工指示已寫，但事實併不進 $d/inbox.md 的 frontmatter（上面是原因），請手動補：kind_of_work: incident；impact: ${impact}；evidence: ${evidence}"
+    if ! "$OPSX_PY" -I "$OPSX_ROOT/bin/lib/inboxmerge.py" write-back "$d" "$kind" "$impact" "$evidence"; then
+      log_row "$d" 系統 已決定 "寫回本卡：${text}（事實沒併進 frontmatter）" "${tid:+task $tid}"
+      die "new: 派工指示${tid:+與 task $tid}已寫，但事實併不進 $d/inbox.md 的 frontmatter（上面是原因）。不要重跑 opsx new；請手動併進 frontmatter，impact 跟原有的取聯集、evidence 用「 ; 」接在原有的後面，不要覆蓋：kind_of_work: incident；impact: ${impact}；evidence: ${evidence}"
+    fi
     # 等級算不出不擋寫回：內容已經寫好了
     if lv="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/priority.py" get "${d%/openspec/changes/*}" "$(basename "$d")")"; then
-      case "$lv" in P0*) printf 'opsx: new: 本卡 %s 已是 P0（%s），照 references/priority.md 的「P0 審核」在本卡 gates.md 開 p0-review gate\n' "$(basename "$d")" "${lv#*$'\t'}" >&2 ;; esac
+      # 使用者覆寫的 P0 不審：references/priority.md「P0 審核」
+      case "$lv" in P0$'\t'P0：使用者：*) ;; P0*) printf 'opsx: new: 本卡 %s 已是 P0（%s），照 references/priority.md 的「P0 審核」在本卡 gates.md 開 p0-review gate\n' "$(basename "$d")" "${lv#*$'\t'}" >&2 ;; esac
     else
       warn "new: 事實已併進本卡，但等級算不出來（上面是原因）"
     fi
