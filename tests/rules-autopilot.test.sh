@@ -76,8 +76,8 @@ case "$n" in *$'\n'*) fail "rule_autopilot 要維持單行" ;; esac
 # test-run-rule-edges Scenario Outline：否分支列出前綴規則與清單外做法（一般 4 列、邊界 1 列）
 has "$n" '不加 `VAR=…` 或 `export`'
 has "$n" '`TEST_DATABASE_URL=`'
-has "$n" 'needs: run gate'
-has "$n" '不換寫法重試'
+# 整句比對：dontAsk 通則也有 needs: run gate、不換寫法重試，拆開比對分不出是哪一段說的
+has "$n" '清單外的測試指令被 dontAsk 拒就開 needs: run gate，不換寫法重試'
 has "$n" 'pnpm vitest'
 case "$n" in *'TEST_DATABASE_URL='*'pnpm test / pnpm vitest 除外'*) ;; *) fail "TEST_DATABASE_URL 例外要點名 pnpm test 與 pnpm vitest: $n" ;; esac
 # test-run-rule-edges Scenario：有 run.sh 分支寫明只認檔名；否分支不提
@@ -128,12 +128,16 @@ L="$(mk_repo LogRule)"; mk_change "$L" card
 # router-log-tag-mismatch D1：dontAsk 那段有通則「開頭不在允許清單的指令會被拒」，例子與撞到時的做法都在同一段
 for root in "$OPSX_ROOT" "$N"; do
   DA="$(rule_autopilot "$root" | awk -F' · ' '{ for (i = 1; i <= NF; i++) if ($i ~ /^Bash 會被 dontAsk 拒的寫法/) print $i }')"
-  [ -n "$DA" ] || fail "找不到「Bash 會被 dontAsk 拒的寫法」那段（$root）"
-  has "$DA" '開頭不在允許清單的指令'
-  # Scenario Outline：一般三列、邊界一列（單段的 bash -c 也會被拒）
-  for w in '`git archive`' '`perl`' '`time` 前綴' '`bash -c`'; do has "$DA" "$w"; done
-  has "$DA" 'needs: run gate'
-  has "$DA" '不換寫法重試'
+  [ -n "$DA" ] || fail "找不到「Bash 會被 dontAsk 拒的寫法」那段（${root}）"
+  # Scenario Outline：一般兩列、邊界一列（單段的 bash -c 也會被拒）
+  for w in '`git archive`' '`perl`' '`bash -c`'; do has "$DA" "$w"; done
+  # Claude Code 與 opsx 閘門都先剝掉 time，time 前綴不會因為 time 被拒
+  gone "$DA" '`time` 前綴'
+  # 順序釘住「主張、先改用、做不到才開 gate」，寫成否定句或拿掉先改用都會紅
+  case "$DA" in *'開頭不在允許清單的指令會被拒'*'清單裡的工具做得到就改用'*'做不到才開 needs: run gate，不換寫法重試'*) ;; *) fail "dontAsk 通則的主張與做法順序不對（${root}）: $DA" ;; esac
+  for w in '改檔用 Edit' '`git show <rev>:<path>`' '不包一層 `bash -c` 或換 shell 繞過'; do has "$DA" "$w"; done
+  # 第二級動作的 deny 訊息帶 action:，要開 approval gate（hooks/opsx-grant-gate.sh）
+  has "$DA" 'deny 訊息寫了 `action:` 的照 approval gate 寫'
   # 反例：原本的寫法照舊在
   for w in 'bash -c 跑多段' '`;` 串接' 'for / while（不寫迴圈）'; do has "$DA" "$w"; done
 done
