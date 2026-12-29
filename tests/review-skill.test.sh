@@ -237,6 +237,7 @@ assert_fixed 'opsx map-range <slug> --base --repo <main checkout>' "$STEP1"
 assert_not_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
 for k in 'git diff --output=<scratch>/review-<slug>-diff.txt <base>..HEAD' 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <base>..HEAD' 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <base>..HEAD'; do assert_fixed "$k" "$STEP1"; done
 assert_fixed '`<range>` below and in Step 3 is `<base>..HEAD`' "$STEP1"
+assert_not_fixed 'the range `opsx map-range` prints without `--base`' "$STEP1"
 assert_fixed '產表失敗' "$STEP1"
 # map-range-weekly-branch：範圍的基準是卡的目標分支，失敗時也不自己退回只跟目標分支比的範圍
 assert_fixed 'opsx target-branch <slug>' "$STEP1"
