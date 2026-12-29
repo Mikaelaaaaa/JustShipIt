@@ -269,6 +269,8 @@ title_case() { # <forge> <狀態>
 title_case GitHub CLOSED
 title_case GitLab closed
 title_case GitLab locked
+# 已結束的狀態值不分 forge 比對：GitHub 不會回 locked，但回了也照已結束處理
+title_case GitHub locked
 
 # 已合併、沒給 --title：失敗，訊息帶網址、狀態與 --title，什麼都不送（D2）
 cd "$R"; printf '# r\n\n## MR\n%s\n' "$GL_URL" > "$C/report.md"
