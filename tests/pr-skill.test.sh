@@ -35,7 +35,7 @@ for k in 'step 1b' 'logic-map-undecided' '**Logic map, must fix**' 'Logic map ga
 python3 -I - "$FX/build" <<'PY' || fail "產表的 prompt 區塊不對，或順序不對"
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-order = ["git fetch <remote> main", "opsx map-range", "opsx spec-paths", "logic-map.started", "Spawn one fresh subagent"]
+order = ["git fetch <remote> main", "opsx map-range", "opsx spec-paths", "Write the sentinel file `logic-map.started`", "Spawn one fresh subagent"]
 pos = [text.index(k) for k in order]
 if pos != sorted(pos):
     sys.exit("順序：%r" % pos)
@@ -48,10 +48,14 @@ if len(lines) != 6 or not all(l.startswith(w) for l, w in zip(lines, want)) or "
     sys.exit("prompt：%r" % lines)
 PY
 for k in 'Without `spec:`, leave that line out and the prompt is five lines.' 'no proposal, report, tasks, explore, grill, conversation, PR title or description' \
-  'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/main...HEAD`' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
+  'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/<target branch>...HEAD`' 'opsx target-branch <slug>' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
   'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>'; do
   assert_fixed "$k" "$FX/build"
 done
+# map-range-weekly-branch：範圍的基準是卡的目標分支（opsx target-branch），不寫死 main
+assert_not_fixed '<remote>/main...HEAD' "$FX/build"
+# R1.1：目標分支由 map-range 自己 fetch，step 1 不只講 stale main
+assert_fixed '`opsx map-range` fetches the target branch itself' "$FX/build"
 
 # --- 產表失敗停在 gate（Examples 每列）、答完怎麼接 ---
 row() { grep -F -- "$1" "$FX/failed" > "$FX/row"; [ -s "$FX/row" ] || fail "失敗段缺：$1"; shift; for k in "$@"; do assert_fixed "$k" "$FX/row"; done; }
@@ -151,12 +155,60 @@ assert_fixed 'no `問題:` line' "$S3"
 S1B="$FX/step1c"
 awk '/^1c\. /{on=1} /^2\. /{on=0} on' "$SK" > "$S1B"
 [ -s "$S1B" ] || fail "skills/pr/SKILL.md 沒有步 1c"
-assert_fixed 'git merge <primary remote>/main' "$S1B"
-assert_fixed 'git fetch <primary remote> main' "$S1B"
+# map-range-weekly-branch R1.4：合的是新 MR 要開去的目標分支，不寫死 main
+assert_fixed 'opsx target-branch <slug> --repo <main checkout>' "$S1B"
+assert_fixed 'git fetch <primary remote> +refs/heads/<target>:refs/remotes/<primary remote>/<target>' "$S1B"
+assert_fixed 'git merge <primary remote>/<target>' "$S1B"
+assert_not_fixed 'git merge <primary remote>/main' "$S1B"
+# D12：target-branch 或目標分支 fetch 失敗時寫 gate 停，不 merge 本機的 ref、不 push
+assert_fixed 'When `opsx target-branch` exits non-zero or that fetch fails' "$S1B"
+assert_fixed 'write a `type: decision` gate with its stderr pasted in and stop: do not merge the local' "$S1B"
+S4="$FX/step4"; awk '/^4\. /{on=1} /^4b\. /{on=0} on' "$SK" > "$S4"
+[ -s "$S4" ] || fail "skills/pr/SKILL.md 沒有步 4"
+assert_not_fixed 'from the current branch to main' "$S4"
+# D10：新 MR 開到 opsx target-branch 印的分支，跟 1c merge 的同一條
+assert_fixed 'from the current branch to the branch `opsx target-branch <slug>` prints' "$S4"
+assert_fixed 'the same branch step 4 opens the MR to' "$S1B"
+assert_not_fixed 'the newest `YYMMW[1-5]` weekly branch on the remote, else `main`, the branch step 4 opens the MR to' "$S1B"
 assert_fixed "related tests" "$S1B"
 assert_fixed 'do not push' "$S1B"
 assert_fixed 'never rebase, never force push' "$S1B"
 ! grep -qE 'git rebase|push --force|push -f' "$S1B" || fail "步 1c 不能有 rebase 或 force push 指令"
+# pr-confirm-routing-and-map-reuse D5：相關測試前景跑、帶 timeout，不放背景（背景輸出不進測試紀錄）
+assert_fixed 'Run them in the foreground with `timeout: 600000` on the Bash call' "$S1B"
+assert_fixed 'never with `run_in_background`: background output never reaches the test record the Stop hook reads' "$S1B"
+# R1.1：超過 600 秒的出路，照 apply 步 8：分多次呼叫；單一檔超過就開 needs: run gate、答覆貼回輸出
+assert_fixed 'splitting the files over several calls when one would run longer' "$S1B"
+assert_fixed 'A single file that runs longer than 600 seconds gets a `needs: run` gate whose answer carries the pasted output' "$S1B"
+
+# pr-confirm-routing-and-map-reuse D2：待修還有項目時，下一站跟 review Step 0 同一條，看 R task 勾了沒
+WHERE="$FX/where"; awk '/^## Where you are/{on=1;next} /^## /{on=0} on' "$SK" > "$WHERE"
+[ -s "$WHERE" ] || fail "skills/pr/SKILL.md 沒有 Where you are"
+assert_fixed 'when an item'"'"'s `R` task in tasks.md is still unchecked, say `/opsx-workflow:apply <slug>` comes first' "$WHERE"
+assert_fixed 'when every `R` task is checked, say `/opsx-workflow:review <slug>` comes first, for its confirm pass' "$WHERE"
+assert_not_fixed 'If report.md still lists items under `待修（範圍內）`, stop and say `/opsx-workflow:apply <slug>` comes first' "$WHERE"
+
+# pr-confirm-routing-and-map-reuse D3：## 邏輯表 那一行不見、logic-map.md 還在且比 started 新：補回那一行，不重產
+assert_fixed 'When the line under `## 邏輯表` is missing but logic-map.md is still in the card'"'"'s directory' "$FX/build"
+# R1.2：sentinel 要存在、是 40 碼 sha，比 logic-map.md 舊，而且沒有 open 的 logic-map-failed gate
+assert_fixed '`logic-map.started` exists and holds a full 40-character sha, logic-map.md is newer than it, and no `logic-map-failed-<n>` gate is open' "$FX/build"
+assert_fixed 'write the line back as `openspec/changes/<slug>/logic-map.md · <the first 7 characters of the sha in logic-map.started>` and skip the rest of this section' "$FX/build"
+assert_fixed 'Do not build the map again' "$FX/build"
+# 檔案不見、sentinel 不見或不是 sha 時照舊重產
+assert_fixed 'When any of these fails, a missing or empty sentinel included, build the map as below.' "$FX/build"
+assert_not_fixed 'When either condition fails' "$FX/build"
+
+# pr-confirm-routing-and-map-reuse D8：派產表 subagent 之前，已接受的 Consider 補成 design.md 的 D
+# R1.3：· 接受 後可接一個全形註記；用 Consider 全文判斷補過沒，不看 file:line
+assert_fixed 'whose line ends with `· 接受`, alone or followed by one full-width `（…）` note, add a D to design.md unless a D already quotes that item'"'"'s full text' "$FX/build"
+assert_fixed 'Compare by the full text, not by file:line' "$FX/build"
+assert_not_fixed 'cites by its file:line yet' "$FX/build"
+# R1.4：D 寫成決定、理由寫誰標的、有依據行；查不到是使用者就寫協調者代決
+assert_fixed 'report.md Consider 已標接受：<the item'"'"'s full text>' "$FX/build"
+assert_fixed '`依據：規格 report.md「Consider」——<使用者|協調者>標接受`' "$FX/build"
+assert_fixed 'Write 使用者 only when decisions.tsv shows the user added the mark; otherwise write it as 協調者代決' "$FX/build"
+assert_fixed 'An item that ends with `· 開卡 <slug>`, or carries no mark, adds nothing to design.md.' "$FX/build"
+[ "$(grep -nF 'report.md Consider 已標接受' "$MAP" | head -1 | cut -d: -f1)" -lt "$(grep -nF 'Spawn one fresh subagent' "$MAP" | head -1 | cut -d: -f1)" ] || fail "補 D 要在派產表 subagent 之前"
 
 # 步 1c 只在開新 MR 時合主線；步 5 不跑全套、不寫全套行，留到審過後的 babysit
 assert_fixed 'Only when this run opens a new MR.' "$S1B"

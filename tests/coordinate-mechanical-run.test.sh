@@ -2,22 +2,40 @@
 # coordinate 自己跑白名單形狀的 run 待辦：argv 比對、在卡的 worktree 背景跑、跑完照實 opsx answer；不在白名單的照舊交協調者 session。
 # 驗收：openspec/changes/coordinator-channel-down-visible/subs/coordinate-runs-mechanical-gates/specs/coordinate-mechanical-run/spec.md、
 # openspec/changes/oneshot-load-limits/specs/coordinate-mechanical-run/spec.md（全機器一個代跑槽、skip 加註）
+# openspec/changes/mechrun-todo-not-pass/specs/coordinate-mechanical-run/spec.md（todo 加註）
+REAL_GIT="$(command -v git)"
 source "$(dirname "${BASH_SOURCE[0]}")/coordinate-fixture.sh"
 
 # fake opsx 把這兩個子命令交給真的 opsx：gates.md 真的被答、vitest 鎖真的拿
 export OPSX_TEST_REAL="answer vitest-queue"
 mkcard a
 A="$R/openspec/changes/a"
-WT="$(cd "$FX" && pwd -P)/wt-a"; mkdir -p "$WT"
+# 卡的 worktree 是 R 真的 worktree、有 a.test.ts：寫紀錄那幾段讓它底下的 git 走真的（OPSX_TEST_REAL_GIT_UNDER）
+WT="$(cd "$FX" && pwd -P)/wt-a"
+"$REAL_GIT" -C "$R" worktree add -q -b feat/a/mikaela "$WT"
+printf 'test("a", () => {})\n' > "$WT/a.test.ts"
+"$REAL_GIT" -C "$WT" add a.test.ts
+"$REAL_GIT" -C "$WT" commit -qm a
+J="$OPSX_STATE_DIR-protected/test-runs/demo/a.jsonl"
+records() { if [ -f "$J" ]; then grep -c . "$J"; else echo 0; fi; }
+# opened：照 agent 寫 gates.md 的路走 gate-timestamp hook，補 opened_at、記開 gate 時的指紋
+clock=10
+opened() {
+  clock=$((clock + 1))
+  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$A/gates.md" \
+    | CLAUDE_PLUGIN_ROOT="$OPSX_ROOT" OPSX_NOW="2026-12-16T12:00:${clock}+08:00" bash "$OPSX_ROOT/hooks/gate-timestamp.sh" >/dev/null
+}
+verdict_of() { bash "$OPSX_ROOT/bin/opsx" test-record verdict a --repo "$WT" a.test.ts | cut -f2; }
 printf '{"demo/a":{"mode":"autopilot","agent":"claude","pane":"w1:p1","drive_pid":null,"worktree":"%s"}}' "$WT" > "$DISP"
 
-# fake pnpm：記 cwd 與參數；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束。
+# fake pnpm：記 cwd 與參數；先印 $FX/pnpm-pre；$FX/pnpm-hold 在就等它消失（最多 30 秒），等完記一行到 $FX/pnpm.ended；印 $FX/pnpm-out、以 $FX/pnpm-rc 結束。
 # 同時有兩支在跑時記一行到 $FX/pnpm.overlap（mkdir 是原子的）
 mkdir -p "$FX/pnpmbin"
 cat > "$FX/pnpmbin/pnpm" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s\n' "\$(pwd -P)" "\$*" >> "$FX/pnpm.calls"
 mkdir "$FX/pnpm.running" 2>/dev/null || echo overlap >> "$FX/pnpm.overlap"
+[ ! -f "$FX/pnpm-pre" ] || cat "$FX/pnpm-pre"
 n=0; while [ -f "$FX/pnpm-hold" ] && [ \$n -lt 300 ]; do sleep 0.1; n=\$((n + 1)); done
 sleep 0.2
 rmdir "$FX/pnpm.running" 2>/dev/null
@@ -33,7 +51,7 @@ run_gate() {
   wait_unlocked
   printf '## g1\ntype: decision\nneeds: run\nby: coordinator\nstatus: open\n問題: 跑測試\n建議: %s\n' "$1" > "$A/gates.md"
   cards '[{"slug":"a","section":"等待中","dispatch":'"$D"',"agent_status":"idle","waiting":{"type":"等待決定","gate_id":"g1","question":"跑測試","recommended":"'"$1"'","options":[],"items":[],"needs":"run","by":"coordinator","waits_on":null,"action":null}}]'
-  rm -f "$FX/pnpm.calls" "$FX/pnpm-hold"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
+  rm -f "$FX/pnpm.calls" "$FX/pnpm-hold" "$FX/pnpm-pre"; printf '0' > "$FX/pnpm-rc"; : > "$FX/pnpm-out"
 }
 # wait_for <檔> <grep pattern>：最多等 20 秒
 wait_for() { local n=0; until grep -q -- "$2" "$1" 2>/dev/null || [ "$n" -ge 200 ]; do sleep 0.1; n=$((n + 1)); done; grep -q -- "$2" "$1" 2>/dev/null; }
@@ -93,7 +111,7 @@ cmp -s "$FX/sbx.profile.pre" "$FX/sbx.profile" || fail "預檢與正式執行要
 assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.sb' | wc -l | tr -d ' ')" 0 "state 的 mechrun 底下不能有 .sb 檔：$(ls "$OPSX_STATE_DIR/mechrun")"
 SD="$(cd "$OPSX_STATE_DIR" && pwd -P)"
 # 跟 agent pane 同級（design D16）：預設全擋，只放行跑 node／pnpm 要的；擋讀清單至少等於 agent pane 的憑證清單
-for s in '(deny default)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$SD\")" '(deny network*)' '(remote ip "localhost:*")' \
+for s in '(deny default)' "(subpath \"$WT\")" '(deny file-read*' "(subpath \"$SD\")" "(subpath \"$SD-protected\")" '(deny network*)' '(remote ip "localhost:*")' \
   "(subpath \"$HOME/.ssh\")" "(subpath \"$HOME/.aws\")" "(subpath \"$HOME/.config/gcloud\")" "(subpath \"$HOME/.azure\")" \
   "(subpath \"$HOME/.gnupg\")" "(subpath \"$HOME/.okta\")" "(subpath \"$HOME/.vault-token\")" "(subpath \"$HOME/.terraform.d\")" \
   "(subpath \"$HOME/.terraformrc\")" "(subpath \"$HOME/.claude/.credentials.json\")" "(subpath \"$HOME/.config/gh\")" \
@@ -277,8 +295,108 @@ done <<'ROWS'
 127|pnpm: command not found|exit 127；輸出尾段：pnpm: command not found
 ROWS
 
-# ========== 有 skip 的答案加註不算通過（Scenario Outline，正例＋反例）==========
-# exit@輸出（/ 分行）@加註（含 <skip 數> 或不含）：輸出裡有 |，欄位用 @ 分
+# ========== 代跑 vitest 把完整輸出與指令交給 opsx answer 寫每檔紀錄（Scenario Outline，正例）==========
+# answer_call：最後一次 opsx answer 的整行（fake opsx 記下參數後交給真的 opsx）
+answer_call() { grep '^opsx answer a --gate g1 ' "$OPSX_FAKE_LOG" | tail -n 1; }
+# 寫紀錄之外的段落 fake git 照舊不走真 git（worktree list 是空的）
+assert_eq "$(git -C "$R" worktree list)" "" "寫紀錄那段之外 worktree list 不走真 git"
+export OPSX_TEST_REAL_GIT="$REAL_GIT" OPSX_TEST_REAL_GIT_UNDER="$WT"
+# 受保護目錄由代跑第一次建時，根目錄與 mechrun 都只有自己讀得到
+rm -rf "$OPSX_STATE_DIR-protected"
+run_gate "pnpm vitest run a.test.ts"
+round || fail "建受保護目錄 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "建受保護目錄要作答：$(cat "$LOG")"
+wait_unlocked
+assert_eq "$(stat -f %Lp "$OPSX_STATE_DIR-protected")" 700 "受保護目錄的根是 700"
+assert_eq "$(stat -f %Lp "$OPSX_STATE_DIR-protected/mechrun")" 700 "受保護目錄的 mechrun 是 700"
+# 指令,exit,每檔行,要不要 --failed,a.test.ts 的判定
+while IFS=',' read -r cmd rc line failed want; do
+  run_gate "$cmd"; opened; : > "$OPSX_FAKE_LOG"
+  printf '%s' "$rc" > "$FX/pnpm-rc"
+  printf ' %s\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n' "$line" > "$FX/pnpm-out"
+  n="$(records)"
+  round || fail "[$cmd exit $rc] rc：$(cat "$FX/out")"
+  wait_for "$A/gates.md" '^status: answered' || fail "[$cmd exit $rc] 要作答：$(cat "$LOG")"
+  wait_unlocked
+  call="$(answer_call)"
+  case "$call" in *" --cmd $cmd --output-file "*) ;; *) fail "[$cmd exit $rc] 作答要帶 --cmd 與 --output-file：$call" ;; esac
+  case "$call" in *" --run-dir $WT "*) ;; *) fail "[$cmd exit $rc] 作答要帶跑測試的 worktree：$call" ;; esac
+  case "$call" in *" --failed "*) got=yes ;; *) got=no ;; esac
+  assert_eq "$got" "$failed" "[$cmd exit $rc] --failed"
+  case "$call" in *" -- 協調者代跑：$cmd → exit $rc"*) ;; *) fail "[$cmd exit $rc] 答案文字還是一行摘要：$call" ;; esac
+  out="${call#* --output-file }"; out="${out%% *}"
+  # 輸出檔放在 agent pane 寫不進的受保護目錄，pane 寫得進的 state 底下沒有輸出檔
+  case "$out" in "$OPSX_STATE_DIR-protected"/mechrun/*) ;; *) fail "[$cmd exit $rc] 輸出檔要放在受保護目錄底下：$out" ;; esac
+  ! ls "$OPSX_STATE_DIR"/mechrun/*.out >/dev/null 2>&1 || fail "[$cmd exit $rc] pane 寫得進的 state/mechrun 底下不能有輸出檔"
+  assert_eq "$(records)" "$((n + 1))" "[$cmd exit $rc] 卡 a 的紀錄要多一筆：$(cat "$LOG")"
+  assert_eq "$(verdict_of)" "$want" "[$cmd exit $rc] a.test.ts 的判定"
+  assert_not_grep '代跑完答不進去' "$LOG"
+done <<'ROWS'
+pnpm vitest run a.test.ts,0,✓ a.test.ts (3 tests),no,green
+pnpm exec vitest run a.test.ts,0,✓ a.test.ts (3 tests),no,green
+pnpm vitest run a.test.ts,1,× a.test.ts (3 tests | 1 failed),yes,red
+ROWS
+
+# 逾時：每檔行印了、總數行還沒印就被殺，整次算失敗，a.test.ts 判紅（蓋掉上面同內容的綠紀錄之前先寫一筆綠的）
+run_gate "pnpm vitest run a.test.ts"; opened
+printf ' ✓ a.test.ts (3 tests)\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n' > "$FX/pnpm-out"
+round || fail "逾時前的綠 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "逾時前的綠要作答：$(cat "$LOG")"
+wait_unlocked
+assert_eq "$(verdict_of)" green "逾時前先有一筆綠紀錄"
+export OPSX_MECHRUN_TIMEOUT=2
+run_gate "pnpm vitest run a.test.ts"; opened
+printf ' ✓ a.test.ts (3 tests)\n' > "$FX/pnpm-pre"; : > "$FX/pnpm-hold"
+n="$(records)"
+round || fail "逾時 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "逾時要作答：$(cat "$LOG")"
+wait_unlocked
+assert_eq "$(records)" "$((n + 1))" "逾時也要寫一筆紀錄：$(cat "$LOG")"
+assert_eq "$(verdict_of)" red "逾時算整次失敗，印出的綠行也不算"
+rm -f "$FX/pnpm-hold" "$FX/pnpm-pre"
+unset OPSX_MECHRUN_TIMEOUT
+
+# ========== 開 gate 之後內容變了：答案照寫，不寫紀錄，不記號、不通知（反例）==========
+run_gate "pnpm vitest run a.test.ts"; opened; : > "$OPSX_FAKE_LOG"
+printf ' ✓ a.test.ts (3 tests)\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n' > "$FX/pnpm-out"
+printf 'test("a2", () => {})\n' >> "$WT/a.test.ts"
+n="$(records)"
+round || fail "內容變了 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "內容變了也要作答：$(cat "$LOG")"
+wait_unlocked
+assert_eq "$(records)" "$n" "內容變了不寫紀錄"
+assert_not_grep '代跑完答不進去' "$LOG"
+! ls "$OPSX_STATE_DIR"/mechrun/*.failed >/dev/null 2>&1 || fail "內容變了不能記號"
+assert_eq "$(count '^notification show .*g1')" 0 "內容變了不通知：$(cat "$OPSX_FAKE_LOG")"
+"$REAL_GIT" -C "$WT" checkout -q -- a.test.ts
+
+# ========== 交輸出那一步寫檔失敗：照常作答，不帶紀錄選項，不記號（反例）==========
+rm -rf "$OPSX_STATE_DIR-protected/mechrun"; : > "$OPSX_STATE_DIR-protected/mechrun"
+run_gate "pnpm vitest run a.test.ts"; opened; : > "$OPSX_FAKE_LOG"
+round || fail "寫檔失敗 rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "寫檔失敗也要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+wait_unlocked
+case "$(answer_call)" in *--output-file*) fail "寫檔失敗就不帶 --output-file：$(answer_call)" ;; esac
+case "$(answer_call)" in *" --unrecorded "*) ;; *) fail "寫檔失敗要帶 --unrecorded 原因：$(answer_call)" ;; esac
+grep -q '輸出沒交給紀錄' "$LOG" || fail "log 要記輸出沒交給紀錄：$(cat "$LOG")"
+grep -q '協調者存不了代跑的輸出' "$OPSX_FAKE_LOG" || fail "agent 要知道是協調者存輸出失敗：$(cat "$OPSX_FAKE_LOG")"
+assert_not_grep '貼回完整的測試輸出' "$OPSX_FAKE_LOG"
+! ls "$OPSX_STATE_DIR"/mechrun/*.failed >/dev/null 2>&1 || fail "寫檔失敗不能記號"
+rm -f "$OPSX_STATE_DIR-protected/mechrun"
+
+# ========== 型別檢查代跑不帶輸出檔，不寫紀錄（反例）==========
+run_gate "pnpm exec tsc --noEmit"; opened; : > "$OPSX_FAKE_LOG"
+n="$(records)"
+round || fail "tsc rc：$(cat "$FX/out")"
+wait_for "$A/gates.md" '^status: answered' || fail "tsc 要作答：$(cat "$LOG")"
+wait_unlocked
+call="$(answer_call)"
+case "$call" in *--output-file*|*--cmd*|*--failed*|*--run-dir*) fail "型別檢查不帶 --cmd、--output-file、--failed、--run-dir：$call" ;; esac
+assert_eq "$(records)" "$n" "型別檢查不寫紀錄"
+unset OPSX_TEST_REAL_GIT OPSX_TEST_REAL_GIT_UNDER
+
+# ========== 有 skip 或 todo 的答案加註不算通過（Scenario Outline，正例＋反例）==========
+# exit@輸出（/ 分行）@加註（答案的結尾，或「不含」）：輸出裡有 |，欄位用 @ 分
 while IFS='@' read -r rc out want; do
   run_gate "pnpm vitest run a.test.ts"
   printf '%s' "$rc" > "$FX/pnpm-rc"
@@ -286,16 +404,20 @@ while IFS='@' read -r rc out want; do
   round || fail "[$out] rc：$(cat "$FX/out")"
   wait_for "$A/gates.md" '^status: answered' || fail "[$out] 要作答：$(cat "$LOG")"
   if [ "$want" = 不含 ]; then
-    case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 不能加註：$(answer_of)" ;; esac
+    case "$(answer_of)" in *這次不算通過*) fail "[$out] 沒有 skip 或 todo 不能加註：$(answer_of)" ;; esac
   else
-    case "$(answer_of)" in *"；有 ${want#含 } 個案例 skip，代跑沒驗到它們，這次不算通過") ;; *) fail "[$out] 答案最後要加註 ${want#含 } 個 skip、不算通過：$(answer_of)" ;; esac
+    case "$(answer_of)" in *"$want") ;; *) fail "[$out] 答案要以「${want}」結尾：$(answer_of)" ;; esac
     case "$(answer_of)" in *env*) fail "[$out] 加註不寫沒驗證過的原因：$(answer_of)" ;; esac
   fi
 done <<'ROWS'
-0@Test Files  1 skipped (1) / Tests  4 skipped (4)@含 4
+0@Test Files  1 skipped (1) / Tests  4 skipped (4)@；有 4 個案例 skip，代跑沒驗到它們，這次不算通過
 0@Test Files  1 passed (1) / Tests  3 passed (3)@不含
-0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@含 1
-1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@含 2
+0@Test Files  1 skipped (1) / Tests  3 todo (3)@；有 3 個案例 todo，代跑沒驗到它們，這次不算通過
+0@Test Files  2 passed (2) / Tests  3 passed | 1 skipped (4)@；有 1 個案例 skip，代跑沒驗到它們，這次不算通過
+1@Test Files  1 failed (1) / Tests  1 failed | 2 skipped (3)@；有 2 個案例 skip，代跑沒驗到它們，這次不算通過
+0@Test Files  1 passed (1) / Tests  2 passed | 1 todo (3)@；有 1 個案例 todo，代跑沒驗到它們，這次不算通過
+0@Test Files  1 passed (1) / Tests  1 passed | 2 skipped | 3 todo (6)@；有 2 個案例 skip、3 個案例 todo，代跑沒驗到它們，這次不算通過
+1@Test Files  1 failed (1) / Tests  1 failed | 1 todo (2)@；有 1 個案例 todo，代跑沒驗到它們，這次不算通過
 1@Test Files  1 failed (1) / Tests  1 failed (1)@不含
 0@Found 0 errors@不含
 ROWS
@@ -317,6 +439,7 @@ run_gate "pnpm vitest run a.test.ts"
 round || fail "逾時 rc：$(cat "$FX/out")"
 wait_for "$A/gates.md" '^status: answered' || fail "逾時要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 case "$(answer_of)" in "協調者代跑：pnpm vitest run a.test.ts → 逾時 2 秒"*) ;; *) fail "逾時的答案要寫逾時幾秒：$(answer_of)" ;; esac
+case "$(answer_call)" in *" --failed -- "*) ;; *) fail "逾時算整次失敗，要帶 --failed：$(answer_call)" ;; esac
 rm -f "$FX/pnpm.ended" "$FX/pnpm-hold"
 sleep 1
 [ ! -f "$FX/pnpm.ended" ] || fail "逾時要殺掉 pnpm，放行後它不該還在跑完"
@@ -397,6 +520,23 @@ export PATH="$saved_path"; unset OPSX_MECHRUN_ANSWER_TIMEOUT
 round || fail "逾時後下一輪 rc：$(cat "$FX/out")"
 grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "逾時後下一輪要重跑：$(cat "$LOG")"
 wait_for "$A/gates.md" '^status: answered' || fail "重跑後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
+
+# ========== gates.md 鎖被占：opsx answer 比 ANSWER_TIMEOUT 先放棄，仍算暫時的，下一輪重跑（D11，反例）==========
+run_gate "pnpm vitest run a.test.ts"
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$A/gates.md" 30
+round || fail "鎖被占 rc：$(cat "$FX/out")"
+wait_for "$LOG" 'g1 作答時 gates.md 的鎖被占著' || fail "鎖被占要記 log、下一輪重跑：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
+wait_unlocked
+assert_eq "$(find "$OPSX_STATE_DIR/mechrun" -name '*.failed' | grep -c .)" 0 "鎖被占不寫失敗記號"
+assert_eq "$(count '^notification show .*g1')" 0 "鎖被占不通知：$(cat "$OPSX_FAKE_LOG")"
+grep -q '^status: open' "$A/gates.md" || fail "鎖被占 gate 還是 open：$(cat "$A/gates.md")"
+release_gates_lock
+unset OPSX_GATES_LOCK_SECONDS
+round || fail "鎖放掉後下一輪 rc：$(cat "$FX/out")"
+grep -q 'ok   代跑 demo/a g1' "$LOG" || fail "鎖放掉後下一輪要重跑：$(cat "$LOG")"
+wait_for "$A/gates.md" '^status: answered' || fail "鎖放掉後要作答：$(cat "$LOG") $(cat "$OPSX_STATE_DIR/mechrun.out")"
 rm -f "$OPSX_STATE_DIR"/mechrun/*.failed
 
 # ========== 頻道死掉一輪內答完（正例）／改回桌面通知要紅（反例）==========

@@ -91,6 +91,29 @@ assert_grep '^agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wa
 assert_eq "$(sed -n 3p "$OPSX_FAKE_LOG")" "agent wait retry-backoff" "gate 回完要先等 agent settle 再送 prompt"
 unset OPSX_TEST_ON_WAIT
 
+# --- 引述使用者裁示的 gate（holds: no、沒有建議、ruling: 的原文在問題行與 inbox.md 的裁示行）：不等人，直接送下一站；gate 留著給人看 ---
+: > "$OPSX_FAKE_LOG"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"
+printf '\n使用者裁示：不改 X，這張卡維持原本的寫法\n' >> "$C/inbox.md"
+printf '## ruling\ntype: decision\nstatus: open\nholds: no\nruling: 不改 X，這張卡維持原本的寫法\n問題: 使用者裁示「不改 X，這張卡維持原本的寫法」還要維持嗎？\n預設: 照裁示\n' > "$C/gates.md"
+out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ ruling gate: $out"
+assert_eq "$(sed -n 2p "$OPSX_FAKE_LOG")" "agent prompt retry-backoff /opsx-workflow:apply retry-backoff --wait" "引述裁示的 gate 不讓 drive 停"
+assert_not_grep '--until working' "$OPSX_FAKE_LOG"
+assert_grep '^status: open$' "$C/gates.md"
+
+# --- 同樣的 gate 帶了建議：是一般 gate，照舊等人 ---
+: > "$OPSX_FAKE_LOG"
+printf '## 1\n\n- [ ] 1.1 a\n' > "$C/tasks.md"; rm -f "$C/status.json" "$C/report.md"
+printf '## ruling\ntype: decision\nstatus: open\nholds: no\n建議: 照做\n' > "$C/gates.md"
+cat > "$FX/on_wait.sh" <<EOF
+case "\$*" in *"--until working"*) printf '## ruling\nstatus: answered\n' > "$C/gates.md" ;; esac
+EOF
+export OPSX_TEST_ON_WAIT="$FX/on_wait.sh"
+out="$(opsx drive retry-backoff 2>&1)"; assert_eq "$?" 0 "drive w/ advised holds gate: $out"
+assert_eq "$(sed -n 2p "$OPSX_FAKE_LOG")" "agent wait retry-backoff --until working --timeout 0" "有建議的 gate 照舊讓 drive 停"
+unset OPSX_TEST_ON_WAIT
+rm -f "$C/gates.md"
+
 # --- needs: run 的 gate 不經 hook 寫進來（codex、Bash）：drive 等答覆前記下內容指紋，opsx answer 才比得出內容變了沒；子殼沒有 worktree 只說一聲 ---
 GJ="$OPSX_STATE_DIR-protected/test-runs/Acmecorp-CS/retry-backoff.gates.jsonl"
 [ ! -e "$GJ" ] || fail "沒有 needs: run 的 gate 不記"
@@ -362,6 +385,25 @@ bs_row "CI 還在跑" running 0 0 - - "" 0 0
 bs_row "pane 顯示用量上限" failed 0 0 - - "API Error: HTTP 429 rate_limit" 0 0
 [ ! -f "$ATT" ] || fail "用量上限那次不記次數: $(cat "$ATT")"
 BS_STATE=closed bs_row "MR 已關閉" failed 0 0 - - "" 0 0
+# 叫滿兩次要開 babysit-stuck 但 gates.md 的鎖被占（attempts busy）：不送 /babysit、不在鎖外寫，記等下一次輪詢
+export OPSX_GATES_LOCK_SECONDS=1
+hold_gates_lock "$C/gates.md" 60
+bs_row "CI 紅、叫過 2 次、鎖被占" failed 0 2 abc1234def "CI 紅" "" 0 0
+printf '%s' "$out" | grep -q 'gates.md 的鎖被占著' || fail "babysit-stuck 撞鎖要說等下一次輪詢: $out"
+assert_not_grep '^notification show' "$OPSX_FAKE_LOG"
+# 鎖一直被占：同一題撞鎖試滿 3 次就停下 drive、通知人、記 drive_ended，不無聲每 poll 再試（design D14）
+reset_apply; printf '## 1\n\n- [x] 1.1 a\n' > "$C/tasks.md"; mr_report > "$C/report.md"
+printf '{"phase":"apply","step":8,"total":8,"label":"x","tests":"green","at":"2026-11-05T15:00:00+08:00"}' > "$C/status.json"
+printf '{"Acmecorp-CS/retry-backoff":{"head":"abc1234def","reasons":{"CI 紅":{"n":2,"at":"2026-11-05T15:00:00+08:00"}}}}' > "$ATT"
+printf '{"Acmecorp-CS/retry-backoff":{"mode":"drive","pane":"p42","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+out="$(PATH="$FX/sleepbin:$PATH" OPSX_TEST_ON_PROMPT="$FX/noop.sh" OPSX_DRIVE_MAX=10 opsx drive retry-backoff 2>&1)" || fail "babysit-stuck 撞鎖到上限 rc: $out"
+printf '%s' "$out" | grep -q '試了 3 次' || fail "babysit-stuck 撞鎖到上限要說試了幾次: $out"
+assert_eq "$(printf '%s' "$out" | grep -c '要開 gate 但 gates.md 的鎖被占著，等')" 2 "上限前只等兩次: $out"
+assert_grep '^notification show .*retry-backoff' "$OPSX_FAKE_LOG"
+assert_eq "$(grep -c '^agent prompt' "$OPSX_FAKE_LOG")" 0 "撞鎖期間不送 /babysit: $(cat "$OPSX_FAKE_LOG")"
+python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["Acmecorp-CS/retry-backoff"].get("drive_ended") or "")' "$OPSX_STATE_DIR/dispatch.json" | grep -q '鎖' || fail "drive_ended 要記撞鎖停下: $(cat "$OPSX_STATE_DIR/dispatch.json")"
+release_gates_lock; unset OPSX_GATES_LOCK_SECONDS
+rm -f "$C/gates.md.lock"
 printf '{"state":"opened","draft":false,"has_conflicts":false,"sha":"abc1234def","head_pipeline":{"status":"failed"},"unresolved_discussions_count":1}' > "$OPSX_TEST_GLAB_JSON"
 
 # herdr 回錯誤時 herdr_step 退避睡 poll 秒，睡完也要先重等；迴圈頂端的 wait 失敗不算 settled

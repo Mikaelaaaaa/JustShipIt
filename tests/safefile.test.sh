@@ -148,4 +148,76 @@ assert_eq "$rc" 2 "exec-append symlink 要退出 2"
 assert_grep "$D/linkrun" "$D/err"
 assert_eq "$(hash_of "$D/victim")" "$before" "exec-append 不能寫到 symlink 的目標"
 
+# --- gates.md 的寫入者共用 gates.md.lock（revive-relaunch-in-flight specs/gates-md-write-lock）---
+# gate_write <寫入者> <時限秒>：用那個寫入者對 $G 開 g2（supersede 是把舊 scenario 題標成被取代）；拿不到鎖印 busy
+G="$D/lockcard/gates.md"; mkdir -p "$D/lockcard"
+gate_write() {
+  "$PY" -I -c '
+import datetime, sys, types
+sys.path.insert(0, sys.argv[1]); import attempts, coordinate, late, safefile
+who, path = sys.argv[2], sys.argv[3]
+safefile.GATES_LOCK_SECONDS = float(sys.argv[4])
+try:
+    if who == "drive-down":
+        coordinate.append_gate(path, "## g2\ntype: decision\nstatus: open\n問題: drive 起不來\n")
+    elif who == "babysit-stuck":
+        attempts.open_gate(path, "abcdef0", "CI 紅", "https://x/mr/1")
+    elif who == "late":
+        late.open_gate(path, "late-abc1234", [("abc1234def", "後來推的")], "feat/x", "0123456789")
+    else:
+        r = types.SimpleNamespace(dry=False, now=datetime.datetime.now().astimezone(), log=lambda s: None)
+        print("ok" if coordinate.Round.supersede_scenario_gates(r, path, "scenario-drop-new") else "busy")
+except safefile.GatesLockBusy as e:
+    print("busy", e)
+' "$LIB" "$1" "$G" "$2"
+}
+g1() { printf '## g1\ntype: decision\nstatus: open\n問題: 用哪個\n'; }
+# 另一個寫入者拿著鎖時追加 gate（Scenario Outline，正例）：拿鎖的行程 5 秒後把 g1 答掉才放
+g1 > "$G"; hold_gates_lock "$G" 5 answer
+out="$(gate_write drive-down 10)"; wait_gates_lock
+[ -z "$out" ] || fail "drive-down 要等到鎖：$out"
+grep -q '^answer: 使用者答的' "$G" && grep -q '^## g2$' "$G" || fail "協調者開 drive-down gate：g1 的答案與 g2 都要在：$(cat "$G")"
+g1 > "$G"; hold_gates_lock "$G" 5 answer
+out="$(gate_write babysit-stuck 10)"; wait_gates_lock
+[ -z "$out" ] || fail "babysit-stuck 要等到鎖：$out"
+grep -q '^answer: 使用者答的' "$G" && grep -q '^## babysit-stuck-1$' "$G" || fail "attempts 開 babysit-stuck gate：g1 的答案與新題都要在：$(cat "$G")"
+g1 > "$G"; hold_gates_lock "$G" 5 answer
+out="$(gate_write late 10)"; wait_gates_lock
+[ -z "$out" ] || fail "late 要等到鎖：$out"
+grep -q '^answer: 使用者答的' "$G" && grep -q '^## late-abc1234$' "$G" || fail "opsx late 開 gate：g1 的答案與新題都要在：$(cat "$G")"
+{ g1; printf '\n## scenario-drop-old\ntype: decision\nstatus: open\n問題: 少了 scenario\n'; } > "$G"; hold_gates_lock "$G" 5 answer
+out="$(gate_write supersede 10)"; wait_gates_lock
+assert_eq "$out" ok "supersede 要等到鎖"
+grep -q '^answer: 使用者答的' "$G" && grep -q '^answer: 被取代' "$G" || fail "標舊 scenario gate 被取代：g1 的答案與被取代都要在：$(cat "$G")"
+assert_eq "$(grep -c '^status: open' "$G")" 0 "g1 與舊 scenario 題都不再 open：$(cat "$G")"
+# 鎖被占著時不在鎖外寫（反例）：拿著不放、時限 1 秒，四個寫入者都放棄、檔案不變
+for who in drive-down babysit-stuck late supersede; do
+  { g1; printf '\n## scenario-drop-old\ntype: decision\nstatus: open\n問題: 少了 scenario\n'; } > "$G"; before="$(hash_of "$G")"
+  hold_gates_lock "$G" 30
+  out="$(gate_write "$who" 1)"
+  assert_eq "${out%% *}" busy "$who 拿不到鎖要放棄：$out"
+  assert_eq "$(hash_of "$G")" "$before" "$who 拿不到鎖時 gates.md 不變"
+  release_gates_lock
+done
+# CLI append-gate（dispatch 開 install-deps 題）：時限內拿到鎖照常追加；拿不到退出 3、說鎖被占著、檔案不變
+g1 > "$G"; hold_gates_lock "$G" 1
+printf '\n## install-deps\ntype: decision\nstatus: open\n' | OPSX_GATES_LOCK_SECONDS=5 "$PY" -I "$LIB/safefile.py" append-gate "$G" || fail "append-gate 鎖放掉後要寫得進去"
+wait_gates_lock
+grep -q '^## install-deps$' "$G" || fail "append-gate 要追加：$(cat "$G")"
+before="$(hash_of "$G")"; hold_gates_lock "$G" 30
+printf '\n## install-deps-2\n' | OPSX_GATES_LOCK_SECONDS=1 "$PY" -I "$LIB/safefile.py" append-gate "$G" 2> "$D/err"; rc=$?
+assert_eq "$rc" 3 "append-gate 拿不到鎖要退出 3"
+assert_grep '鎖被占著' "$D/err"
+assert_eq "$(hash_of "$G")" "$before" "append-gate 拿不到鎖時 gates.md 不變"
+release_gates_lock
+# attempts.py next 叫滿了要開 gate 卻拿不到鎖：印 busy（drive 等下一次輪詢），不記開過
+mkdir -p "$D/att-state"
+printf '{"r/c":{"head":"abc","reasons":{"CI 紅":{"n":2,"at":"2026-12-24T10:00:00+08:00"}}}}' > "$D/att-state/babysit-attempts.json"
+g1 > "$G"; hold_gates_lock "$G" 30
+out="$(OPSX_GATES_LOCK_SECONDS=1 "$PY" -I "$LIB/attempts.py" next "$D/att-state" r/c "$D/lockcard" abc "CI 紅" https://x/mr/1 2>/dev/null)"
+assert_eq "$out" busy "attempts next 拿不到鎖要印 busy"
+release_gates_lock
+assert_eq "$(OPSX_GATES_LOCK_SECONDS=1 "$PY" -I "$LIB/attempts.py" next "$D/att-state" r/c "$D/lockcard" abc "CI 紅" https://x/mr/1)" gate "鎖放掉後下一次照常開 gate"
+grep -q '^## babysit-stuck-1$' "$G" || fail "要開 babysit-stuck-1：$(cat "$G")"
+
 echo "safefile ok"
