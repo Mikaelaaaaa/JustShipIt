@@ -92,7 +92,8 @@ closing_archives() { # <top> <slug>：這個卡名的歸檔目錄，一行一個
 }
 
 closing_argv() { # <top> <slug> <decisions.tsv 的文字> <證據>：設 CLOSING_ARGV，先記一列再歸檔
-  CLOSING_ARGV=(bash -c 'bash "$1/bin/opsx" log "$2" 你 已決定 "$3" "$5" --repo "$4" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2'
+  # 「你」的列由 opsx 自己寫：opsx log 子命令拒收這個 who，所以直接呼叫 log_row
+  CLOSING_ARGV=(bash -c 'source "$1/bin/lib/common.sh" && source "$1/bin/lib/python.sh" && opsx_python_load && source "$1/bin/lib/log.sh" && log_row "$4/openspec/changes/$2" 你 已決定 "$3" "$5" && cd "$4" && openspec archive "$2" --yes --skip-specs >&2'
     opsx-close "$OPSX_ROOT" "$2" "$3" "$1" "$4")
 }
 
@@ -110,12 +111,13 @@ closing_done() { # <指令名> <repo> <slug>：派在當前 pane 的卡標 stopp
     # stopped_by 不記 coordinate：那是 coordinate 會重派的停法
     OPSX_KEY="$repo/$slug" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" "$OPSX_PY" -I - "$f" <<'PY' || die "$cmd: $repo/$slug 已歸檔，但 dispatch.json 沒標成 stopped（上面是原因）；pane 照舊由 reap 收"
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import authz, jsonfile
 def put(d):
     e = d[os.environ["OPSX_KEY"]]
     e["stopped_mode"] = e["mode"]; e["stopped_by"] = "self"
     e["mode"] = "stopped"; e["drive_pid"] = None; e["stopped_at"] = os.environ["OPSX_AT"]
 jsonfile.update(sys.argv[1], put)
+authz.stop_mode(os.path.dirname(sys.argv[1]), os.environ["OPSX_KEY"])
 PY
   fi
 }

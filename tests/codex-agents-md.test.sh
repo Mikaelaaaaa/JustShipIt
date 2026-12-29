@@ -141,7 +141,8 @@ for f in herdr codex; do printf '#!/usr/bin/env bash\nexec bash "%s/%s" "$@"\n' 
 export PATH="$FX/fakebin:$PATH"
 # codex autopilot 派工前要問到 opsx hook 已信任、codex 的 plugin 副本跟 opsx 一樣（design D1）：假 codex 回一份已信任的 hooks/list
 CODEX_PLUGIN_COPY="$FX/codex-plugin"; mkdir "$CODEX_PLUGIN_COPY"
-cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$CODEX_PLUGIN_COPY/"
+# codex_trust.py 比對副本的六個目錄（PLUGIN_DIRS）都要在，不然算副本不一致
+cp -R "$OPSX_ROOT/hooks" "$OPSX_ROOT/bin" "$OPSX_ROOT/skills" "$OPSX_ROOT/references" "$OPSX_ROOT/templates" "$OPSX_ROOT/schemas" "$CODEX_PLUGIN_COPY/"
 printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"trusted","enabled":true}]}]' "$FX" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$CODEX_PLUGIN_COPY/hooks/hooks.json" > "$FX/codex-hooks.json"
 export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
 export OPSX_FAKE_LOG="$FX/herdr.log"; : > "$OPSX_FAKE_LOG"
