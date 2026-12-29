@@ -2,7 +2,7 @@
 # Stop：branch 對到的卡，agent 要停時依 stage_name 看下一站。要擋就 block 並說原因：
 #   有等人答的 open gate（會擋的 gate 扣掉「卡在接」）時每一站都放行；dispatch 條目有 released_at（opsx release 放掉）時也放行。其餘：
 #   有 tasks.md 且沒有會擋的 open gate 時主殼或子殼 spec 不合 Gherkin 寫法；apply 站 tasks.md 仍有 - [ ]、status.json tests 不是 green、有 commit 但 review 沒跑
-#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目；
+#   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目、workplan mr: none 的卡待修清空後沒有「確認: content:<雜湊>」或跟點名的 openspec 檔現在的內容對不上；
 #   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
 #   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
 #   wait 站（等你審：MR 與邏輯表都好了、使用者還沒審過）一律放行；
@@ -48,7 +48,7 @@ confirmed_covers_head() { # <確認的 sha> <HEAD sha>
 
 # 印要擋的原因；空字串表示放行。
 stop_reason() { # <dir> <slug> <stage>
-  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha why
+  local d="$1" slug="$2" stage="$3" open missing last_commit report_ts confirmed head_sha why content_hash hash_rc no_mr
   # 等人答的 gate、背景的 subagent 與 reviewer 是合法的等待，事實欄位的檢查排在它們後面
   if [ "$(st_open_gates_blocking "$d")" -eq 0 ] && ! st_subagent_running "$d" && ! st_review_running "$d"; then
     missing="$(check_facts "$d")"
@@ -121,7 +121,15 @@ $missing
     # archive 站到這裡只會是沒 MR 的卡：HEAD 相對 <primary remote>/main 沒有自己的 commit 時，HEAD 較新只是快轉到了較新的 main，沒有東西要重審。
     # 看 HEAD 而不是 workplan 的 branch：session 可能在另一個 branch 上 commit
     # 有 MR 就不再要求重審：整支 PR 只 review 一次，之後的改動由 babysit 判斷行為有沒有變，report 時間也就不讀
-    if ! st_mr_in_report "$d" && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; }; then
+    # 是不是無 MR 卡只看 workplan 的 mr: none：report.md 留著舊 ## MR 段落、本地分支或主線不在，都不關掉重審。
+    # 這裡只讀 workplan（一次 awk），不查 git 也不查 forge，forge 掛住時 hook 仍留得出時間放行
+    no_mr=0; [ "$(wp_pr_field "$(repo_top)" "$slug" mr)" = none ] && no_mr=1
+    # 只取第一個詞：範本在同一行帶 <!-- 註解 -->，照抄時後面的字不算確認內容
+    confirmed="$(sed -n 's/^確認: *\([^ 	<]*\).*/\1/p' "$d/report.md" | head -1)"
+    # 無 MR 卡的 content: 確認行跟 commit 無關：這一關不判，交給下面的內容雜湊比對。
+    # 卡改成要開 MR 後還留著 content: 確認行時照判，認不得 sha 就送回 review 一次
+    if { [ "$no_mr" -eq 0 ] || [ "${confirmed#content:}" = "$confirmed" ]; } && ! st_mr_in_report "$d" \
+      && { [ "$stage" != archive ] || [ "$(git -C "$(hook_cwd)" rev-list --count "$(primary_remote "$(hook_cwd)")/main..HEAD" 2>/dev/null)" != 0 ]; }; then
       last_commit="$(git -C "$(hook_cwd)" log -1 --format=%ct 2>/dev/null || echo 0)"
       # 1 是 report.md 剛被刪，當成時間 0。其他退出碼是 perl 跑不起來（127 找不到、126 不能執行）：
       # grant gate 也靠 perl，agent 連 Bash 都跑不了，擋下只會空轉，交給主流程放行
@@ -130,7 +138,6 @@ $missing
         [ "$why" = 1 ] || { printf '%s' "noperl|perl 跑不起來（退出碼 ${why}），讀不到 report.md 的修改時間，裝好或修好 perl 再派"; return 0; }
         report_ts=0
       }
-      confirmed="$(sed -n 's/^確認: *//p' "$d/report.md" | head -1)"
       head_sha="$(git -C "$(hook_cwd)" rev-parse HEAD 2>/dev/null)"
       if [ "$last_commit" -gt "$report_ts" ] && { [ -z "$confirmed" ] || ! confirmed_covers_head "$confirmed" "$head_sha"; }; then
         printf '%s' "review|opsx：$slug 在 report.md 之後又有新 commit，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
@@ -141,6 +148,15 @@ $missing
       # 走到這裡 tasks 已全勾，apply 沒事可做；review 的確認 pass 清掉待修，沒修好會取消勾選再送 apply
       printf '%s' "review|opsx：$slug 的 report.md 在「待修（範圍內）」還有項目，R task 都勾了。invoke /opsx-workflow:review ${slug} 跑確認 pass，不要問要不要接。"
       return 0
+    fi
+    # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：待修清空後確認行一定要是點名檔現在的內容雜湊，
+    # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何 openspec 檔（st_content_hash 回 3）時沒有內容可確認，不擋
+    if [ "$no_mr" -eq 1 ]; then
+      hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
+      if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then
+        printf '%s' "review|opsx：$slug 的 openspec 檔在 review 確認之後改過、刪掉、讀不了，或 report.md 沒有 content 確認行，review 沒涵蓋到。再跑一次 /opsx-workflow:review $slug 再停。"
+        return 0
+      fi
     fi
   fi
   case "$stage" in
