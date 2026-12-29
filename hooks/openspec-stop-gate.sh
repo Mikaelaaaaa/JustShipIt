@@ -19,7 +19,8 @@ source "$OPSX_ROOT/bin/lib/check.sh"
 
 MAX_BLOCKS=3
 # 這支 hook 在 hooks.json 只有 10 秒：forge 查詢（mr_forge）最多 5 秒，逾時當查不到。
-# 呼叫端設了 1 到 5 的整數就用它；沒設、0（mr_forge 的 alarm 0 等於不限時）、非數字或更大一律用 5，超過 10 秒 hook 會被殺掉
+# 呼叫端設了 1 到 5 的整數就用它；沒設、0（mr_forge 的 alarm 0 等於不限時）、非數字或更大一律用 5，超過 10 秒 hook 會被殺掉。
+# babysit 站查 forge 前再取它與 mr_stop_timeout（6 減已用秒數，1 到 5 秒）的較小值
 MR_STOP_BUDGET=5
 case "${OPSX_MR_TIMEOUT:-}" in ''|*[!0-9]*) OPSX_MR_TIMEOUT=$MR_STOP_BUDGET ;; esac
 [ "$OPSX_MR_TIMEOUT" -ge 1 ] && [ "$OPSX_MR_TIMEOUT" -le "$MR_STOP_BUDGET" ] || OPSX_MR_TIMEOUT=$MR_STOP_BUDGET
@@ -298,20 +299,28 @@ esac
 if [ "$stage" = wait ]; then rm -f "$state"; stop_record "等你審"; say_once "[$slug] 停住：等你審，看完跑 opsx approve $slug --sha <審的版本>"; exit 0; fi
 
 # 背景工作還在跑：agent 只能等通知，這一輪不算沒接站。babysit 站先判，在跑就不查 forge：兩件都做會超過 hook 的 10 秒
-bg_wait=""
-[ "$stage" = babysit ] && st_background_running "$(jqr '.transcript_path')" && bg_wait=1
+bg_wait=""; bg_checked=""
+if [ "$stage" = babysit ]; then
+  bg_checked=1
+  st_background_running "$(jqr '.transcript_path')" && bg_wait=1
+fi
 # babysit 站只查一次 forge：stop_reason 看合併了沒、babysit_reason 看卡在哪，都讀這一份
 mr_out=""; mr_rc=0; mr_stderr=""
 if [ "$stage" = babysit ] && [ -z "$bg_wait" ] && [ "$(st_open_gates_blocking "$d")" -eq 0 ]; then
   # stderr 分開收：成功時只讀 stdout 的 JSON，快取寫不進去的 mkdir、mktemp 錯誤不能混進去；建不了暫存檔就丟掉 stderr，失敗時錯誤文字改用 stdout
   mr_errf="$(mktemp 2>/dev/null)" || mr_errf=/dev/null
+  # 前面讀 transcript 用掉的秒數從 forge 上限扣掉；mr_json 的逾時訊息讀這個環境變數，要 export
+  mr_budget="$(mr_stop_timeout "$SECONDS")"
+  [ "$OPSX_MR_TIMEOUT" -le "$mr_budget" ] || OPSX_MR_TIMEOUT=$mr_budget
+  export OPSX_MR_TIMEOUT
   mr_out="$(mr_json "$d" 2>"$mr_errf")" || mr_rc=$?
   [ "$mr_errf" = /dev/null ] || { mr_stderr="$(cat "$mr_errf")"; rm -f "$mr_errf"; }
 fi
 
 out=""
 [ -n "$bg_wait" ] || out="$(stop_reason "$d" "$slug" "$stage")"
-if [ -n "$out" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
+# babysit 站上面已讀過 transcript，不再讀第二次：大 transcript 讀一次就要數百毫秒
+if [ -n "$out" ] && [ -z "$bg_checked" ] && st_background_running "$(jqr '.transcript_path')"; then out=""; bg_wait=1; fi
 # 找不到 perl：跟啟動參數遺失一樣，agent 自己解決不了，放行並通知協調者
 case "$out" in noperl\|*) rm -f "$state"; stop_record "${out#*|}"; say_once "[$slug] 停住：${out#*|}"; exit 0 ;; esac
 if [ -z "$out" ]; then
