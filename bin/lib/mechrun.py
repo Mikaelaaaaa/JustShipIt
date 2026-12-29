@@ -1,5 +1,5 @@
 """coordinate 自己跑的機械性 run gate：建議指令切成 argv 比對白名單，在卡的 worktree 背景跑，跑完照實 opsx answer。
-vitest 的完整輸出另存在 <state>-protected/mechrun/<名>.out，帶 --cmd、--output-file、--run-dir 交給 answer 寫每檔測試紀錄。
+vitest 的 stdout 經 stdin 交給 answer（--cmd、--output-file -、--run-dir）寫每檔測試紀錄，不落檔。
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。ring3 不走這裡，走 ring3.py（db-tests-auto-run）。
@@ -10,7 +10,6 @@ profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10�
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -136,11 +135,6 @@ def profile_text(worktree, state, home, tmpdir):
     ]) + "\n"
 
 
-def gate_name(label, gate):
-    """這個 gate 在 <state>-protected/mechrun/ 底下的輸出檔名（不含副檔名）。"""
-    return hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
-
-
 failed_mark = mechshape.failed_mark
 
 
@@ -210,40 +204,32 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
         # 拿到鎖才開始計時：排隊不是測試慢（D31）
         lock = vitestqueue.acquire(os.path.join(state, "vitest.lock"), label)
         try:
-            rc, out, _ = run_bounded(["bash", "-c", boxed], TIMEOUT, merge=True, cwd=worktree)
+            rc, out, err = run_bounded(["bash", "-c", boxed], TIMEOUT, cwd=worktree)
         finally:
             os.close(lock)
     except OSError as e:
         return give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
-    return answer(state, top, slug, sub, gate, label, cmd, rc, summary(cmd, rc, out), out=out, worktree=worktree)
+    # 紅例的 FAIL 行在 stderr，摘要兩邊都看；紀錄只收 stdout，測試印到 stderr 的假檔行才不會讓每檔加總對不上
+    return answer(state, top, slug, sub, gate, label, cmd, rc, summary(cmd, rc, out + "\n" + err), out=out, worktree=worktree)
 
 
 def answer(state, top, slug, sub, gate, label, cmd, rc, text, out=None, worktree=None):
     """gate 還 open 就照實 opsx answer；跑的期間被別人答掉就不覆寫。
-    帶 out（完整輸出）與 worktree 時，vitest 的輸出另存一份交給 answer 寫每檔紀錄；ring3 不帶，照舊只作答。"""
+    帶 out（stdout）與 worktree 時，vitest 的 stdout 經 stdin 交給 answer 寫每檔紀錄；ring3 不帶，照舊只作答。"""
     status = gate_status(top, slug, sub, gate)
     if status != "open":
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
-    # 一行答案裝不下每檔行：vitest 的完整輸出另存一份交給 answer 寫紀錄；型別檢查不是測試，不寫。
-    # 存在受保護目錄：state 是 agent pane 寫得進的地方，放那裡 agent 能在 answer 讀之前換掉輸出
-    record = []
+    # 型別檢查不是測試，不寫紀錄。stdout 是空的（指令起不來、pnpm 自己報錯）時也不帶：answer 收到空的 stdin 會拒答。
+    # 只有換行或空白也算空：answer 讀 stdin 時去掉結尾換行，判斷要跟它一致
+    record, feed = [], None
     argv = mechshape.command(cmd) or []
-    if out is not None and any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
-        protected = authz.protected_dir(state)
-        path = os.path.join(protected, LOCK_DIR, gate_name(label, gate) + ".out")
-        try:
-            # makedirs 的 mode 只套最後一層：根目錄先建，第一次由這裡建時才也是 0700
-            os.makedirs(protected, mode=0o700, exist_ok=True)
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            safefile.write_atomic(path, out)
-            record = ["--cmd", cmd, "--output-file", path, "--run-dir", worktree, *(["--failed"] if rc != 0 else [])]
-        except OSError as e:
-            log(state, "?? %s gate %s 輸出沒交給紀錄，照常作答：%s" % (label, gate, e))
-            record = ["--unrecorded", str(e)]
+    if (out or "").strip() and any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
+        record = ["--cmd", cmd, "--output-file", "-", "--run-dir", worktree, *(["--failed"] if rc != 0 else [])]
+        feed = out
     try:
         arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, *record, "--", text],
-                                      ANSWER_TIMEOUT)
+                                      ANSWER_TIMEOUT, input=feed)
         why = " ".join((aerr or aout).split())[:200]
         if arc is None:
             # gates.md 的鎖被別人占著是暫時的：不寫失敗記號、不通知，下一輪 gate 還 open 就重跑（D11）
