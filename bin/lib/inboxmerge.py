@@ -11,6 +11,8 @@
         同一個卡鎖內讀那一段、算好拆掉後的目標全文（照 `- carried:` 撤回目標 frontmatter、用其餘帶 frontmatter 的段照 carry 規則補回這次撤掉的部分
         並記進它們的 `- carried:`、刪「- 併進」證據行、刪那一段）、用 common.sh 的 new_shell 建殼、一次寫回目標；印新殼 slug。
         人改過沒撤的鍵在 stderr 印一行。找不到那段退出 2；段或 `- carried:` 格式不對、算好的目標不合格退出 1；兩者都不建殼。
+    $OPSX_PY -I inboxmerge.py write-back <卡目錄> <kind> <impact> <evidence>
+        opsx new 寫回自己的卡時，把這些事實照 merge-card 的規則併進卡的 frontmatter。卡的事實欄位不合格或寫不進去時退出 1。
     $OPSX_PY -I inboxmerge.py drop <卡目錄> <理由> -- <歸檔指令…>
         卡鎖內重查併入段（有就退出 1）、寫 outcome: declined 與 ## 捨棄理由、跑歸檔指令，鎖到指令結束才放。
         指令跑完卡目錄還在時，.openspec.yaml、inbox.md、decisions.tsv 還原成開始前的內容，退出 3；卡目錄不在就算已歸檔，退出 0。
@@ -550,6 +552,21 @@ def merged_updates(t: dict, s: dict, source_slug: str) -> dict:
     return updates
 
 
+def write_back(card_dir: str, kind: str, impact: str, evidence: str) -> None:
+    """opsx new 寫回自己的卡時，命令列帶的事實照 merged_updates 併進本卡 frontmatter。
+    不寫併入段也不記 - carried:：寫回的事是本卡自己的，沒有拆回別張卡的時候（self-incident-writeback D4）。"""
+    s = {"kind": kind, "impact": [x.strip() for x in impact.split(",") if x.strip()], "evidence": evidence,
+         "priority": None, "reason": "", "spec": []}
+    inbox = os.path.join(card_dir, "inbox.md")
+    slug = os.path.basename(os.path.abspath(card_dir))
+    with safefile.CardLock(card_dir):
+        with open(inbox, encoding="utf-8", newline="") as f:
+            cur = f.read()
+        updates = merged_updates(facts(slug, cur), s, slug)
+        if updates:
+            safefile.write_atomic(inbox, rewrite_frontmatter(cur, updates, inbox))
+
+
 def undone_facts(slug: str, text: str) -> dict:
     """撤回後、重併前的目標事實（merged_updates 用到的 kind、impact、evidence、priority）。
     不經 facts_of 驗：共用的 evidence 片段剛被撤掉時 impact 會暫時沒有 evidence，要等其餘段重併補回。"""
@@ -713,13 +730,15 @@ def close_card(card_dir: str, outcome: str, why: str, argv: list) -> int:
 def main() -> None:
     args = sys.argv[1:]
     cmd = args[0] if args else ""
-    want = {"card": 3, "remove": 3, "ids": 2, "bad": 2, "split-out": 4}
+    want = {"card": 3, "remove": 3, "ids": 2, "bad": 2, "split-out": 4, "write-back": 5}
     ok = len(args) >= 5 and args[3] == "--" if cmd == "drop" else cmd in want and len(args) == want[cmd]
     if not ok:
-        sys.exit("用法：inboxmerge.py card <卡目錄> <id> | remove <卡目錄> <id> | ids <卡目錄> | bad <卡目錄> | split-out <卡目錄> <id> <repo 根> | drop <卡目錄> <理由> -- <歸檔指令…>")
+        sys.exit("用法：inboxmerge.py card <卡目錄> <id> | remove <卡目錄> <id> | ids <卡目錄> | bad <卡目錄> | split-out <卡目錄> <id> <repo 根> | drop <卡目錄> <理由> -- <歸檔指令…> | write-back <卡目錄> <kind> <impact> <evidence>")
     try:
         if cmd == "split-out":
             split_out(*args[1:])
+        elif cmd == "write-back":
+            write_back(*args[1:])
         elif cmd == "drop":
             sys.exit(drop(args[1], args[2], args[4:]))
         elif cmd == "card":
