@@ -438,10 +438,11 @@ def vitest_filter(a: str, cwd: str, wt: str) -> str:
 
 
 def runsh_in_scope(args: list, cwd: str, wt: str):
-    # run.sh 跑的是 cwd 的 tests/*.test.sh 與 herdr-board/tests/test_*.py，篩選字比對含副檔名的檔名
-    f = args[0] if args else ""
+    # run.sh 跑的是 cwd 的 tests/*.test.sh 與 herdr-board/tests/test_*.py，檔名含任一個篩選字就跑，篩選字比對含副檔名的檔名
+    filters = args or [""]
     return lambda k: any(f in os.path.basename(p) and os.path.isfile(p)
-                         for p in (os.path.join(cwd, "tests", k + ".test.sh"), os.path.join(cwd, RUNSH_PY_DIR, k + ".py")))
+                         for p in (os.path.join(cwd, "tests", k + ".test.sh"), os.path.join(cwd, RUNSH_PY_DIR, k + ".py"))
+                         for f in filters)
 
 
 IN_SCOPE = {"vitest": vitest_in_scope, "runsh": runsh_in_scope, "pytest": pytest_in_scope}

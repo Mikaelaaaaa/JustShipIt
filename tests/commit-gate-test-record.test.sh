@@ -36,7 +36,7 @@ rec() { # <卡> <PASS|FAIL> <名>…：tests/run.sh 的輸出寫成一筆紀錄
     out="${out}${st} ${n} (1s)"$'\n'
     if [ "$st" = PASS ]; then p=$((p + 1)); else f=$((f + 1)); fi
   done
-  # run.sh 只認第一個參數當篩選字，好幾個檔一起跑就是不帶篩選字
+  # 不帶篩選字，紀錄的範圍是全部測試檔
   printf '%spass=%d fail=%d\n' "$out" "$p" "$f" | opsx test-record add --source answer --card "$1" --repo "$R" --cmd "bash tests/run.sh" >/dev/null || fail "add 失敗：$*"
 }
 set_result() { # <名> <green|red|missing>
@@ -61,18 +61,27 @@ while IFS='|' read -r ra rb listed name other; do
   out="$(cg "git commit -m 'feat: a'")"
   assert_eq "$(decision "$out")" deny "a=$ra b=$rb 要擋"
   has "$out" "$listed" || fail "a=$ra b=$rb 要列出 ${listed}：$(reason "$out")"
-  has "$out" "bash tests/run.sh $name" || fail "a=$ra b=$rb 要給 bash tests/run.sh ${name}：$(reason "$out")"
+  reason "$out" | grep -qxF -- "- bash tests/run.sh $name" || fail "a=$ra b=$rb 要給 bash tests/run.sh ${name}：$(reason "$out")"
   ! has "$out" "${other}：" || fail "a=$ra b=$rb 綠的 $other 不該列為不合格：$(reason "$out")"
 done <<'EOF'
-missing|green|tests/a.test.sh|a|tests/b.test.sh
-red|green|tests/a.test.sh|a|tests/b.test.sh
-green|missing|tests/b.test.sh|b|tests/a.test.sh
-green|red|tests/b.test.sh|b|tests/a.test.sh
+missing|green|tests/a.test.sh|a.test|tests/b.test.sh
+red|green|tests/a.test.sh|a.test|tests/b.test.sh
+green|missing|tests/b.test.sh|b.test|tests/a.test.sh
+green|red|tests/b.test.sh|b.test|tests/a.test.sh
 EOF
 reset; set_result a red; set_result b green
 out="$(cg "git commit -m 'feat: a'")"
 has "$out" "tests/a.test.sh：red" || fail "red 要寫出狀態：$(reason "$out")"
 has "$out" "failed 1" || fail "red 要寫出原因：$(reason "$out")"
+
+# ---------- 重跑指令不帶出同前綴的其他檔 ----------
+reset
+printf '## 1. x\n\n- [x] 1.1 a\n  - 驗收：R1\n  - 測試：tests/coordinate.test.sh\n' > "$C/tasks.md"
+out="$(cg "git commit -m 'feat: a'")"
+assert_eq "$(decision "$out")" deny "coordinate.test.sh 沒紀錄要擋"
+reason "$out" | grep -qxF -- "- bash tests/run.sh coordinate.test" || fail "要給只跑 coordinate.test.sh 的指令：$(reason "$out")"
+! reason "$out" | grep -qxF -- "- bash tests/run.sh coordinate" || fail "篩選字 coordinate 會連帶跑 coordinate-*：$(reason "$out")"
+printf '%s' "$BG" > "$C/tasks.md"
 
 # ---------- 跑完測試又改了檔，擋下 ----------
 reset; rec demo-card PASS a b

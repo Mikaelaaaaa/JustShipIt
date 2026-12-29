@@ -128,6 +128,9 @@ done <<'EOF'
 pnpm vitest run a.test.ts|vitest-pass.txt|PostToolUse|3 0 0|a.test.ts|3 0 0
 pnpm vitest run --project ring3 record-visibility.integration.test.ts|vitest-skipped.txt|PostToolUse|0 5 0|packages/db/src/queries/__tests__/record-visibility.integration.test.ts|0 5 0
 bash tests/run.sh hooks|runsh-pass.txt|PostToolUse|1 0 0|hooks|1 0 0
+bash tests/run.sh fine hooks|runsh-fake-fine.txt|PostToolUse|2 0 0|hooks|1 0 0
+bash tests/run.sh nomatch hooks|runsh-pass.txt|PostToolUse|1 0 0|hooks|1 0 0
+bash tests/run.sh hooks.test|runsh-pass.txt|PostToolUse|1 0 0|hooks|1 0 0
 pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
 uv run pytest -q tests/test_a.py|pytest-q.txt|PostToolUse|4 0 0|tests/test_a.py|4 0 0
 python -m pytest tests/test_a.py|pytest-default.txt|PostToolUse|4 1 0|tests/test_a.py|4 1 0
@@ -233,6 +236,7 @@ pytest -q -s|pytest-qs-fake.txt|tests/test_never.py
 pnpm vitest run --reporter=dot|vitest-dot-fake.txt|src/never2.test.ts
 bash tests/run.sh|runsh-fake-never.txt|never
 bash tests/run.sh hooks|runsh-fake-fine.txt|fine
+bash tests/run.sh hooks nomatch|runsh-fake-fine.txt|fine
 EOF
 # hook 把原因原樣交給 agent，不叫它前景重跑同一條指令
 n="$(lines "$J")"
