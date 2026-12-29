@@ -33,11 +33,11 @@ EOF
 }
 gates
 printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
-printf '# grants\n' > "$OPSX_STATE_DIR/grants.toml"
+printf '# grants\n' > "$PGRANTS"
 cd "$R"
 
 # symlink-safe-writes：舊的固定暫存檔名被換成 symlink，答 gate 不能寫到目標；gates.md 的權限換名後不變
-printf 'keep me\n' > "$FX/victim"; ln -s "$FX/victim" "$C/gates.md.tmp"; ln -s "$FX/victim" "$OPSX_STATE_DIR/grants.toml.tmp"
+printf 'keep me\n' > "$FX/victim"; ln -s "$FX/victim" "$C/gates.md.tmp"; ln -s "$FX/victim" "$PGRANTS.tmp"
 chmod 644 "$C/gates.md"
 
 # --- 決定類 ---
@@ -116,38 +116,40 @@ out="$(opsx answer x --gate g2 "再答一次" 2>&1)"; [ $? -ne 0 ] || fail "answ
 # --- 授權：這個 repo 永遠 ---
 : > "$OPSX_FAKE_LOG"
 out="$(opsx answer x --gate g1 --grant repo "允許" 2>&1)"; assert_eq "$?" 0 "answer g1 repo: $out"
-python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["Acmecorp-AI"]["push"] is True, g' "$OPSX_STATE_DIR/grants.toml" || fail "grants.toml 要有 push = true：$(cat "$OPSX_STATE_DIR/grants.toml")"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));assert g["repos"]["Acmecorp-AI"]["push"] is True, g' "$PGRANTS" || fail "grants.toml 要有 push = true：$(cat "$PGRANTS")"
 assert_eq "$(jq -c '."Acmecorp-AI/x".grants' "$OPSX_STATE_DIR/dispatch.json")" '[]' "repo 永遠不該寫進 dispatch.json"
-assert_grep '^# grants' "$OPSX_STATE_DIR/grants.toml"   # 原有的註解留著
+assert_grep '^# grants' "$PGRANTS"   # 原有的註解留著
+# 驗收：state-file-protection specs/protected-repo-grants「授權寫進受保護位置」「不寫 state 目錄」
+assert_no_file "$OPSX_STATE_DIR/grants.toml"
 awk '/^## g1/{f=1} /^## g2/{f=0} f' "$C/gates.md" | grep -q '^status: answered' || fail "g1 要 answered"
 assert_grep '^agent prompt x 允許$' "$OPSX_FAKE_LOG"
 assert_eq "$(tail -1 "$C/decisions.tsv" | cut -f2-5)" $'你\t已允許\t允許\tg1 · repo'
 assert_eq "$(cat "$FX/victim")" "keep me" "grants.toml 與 gates.md 的舊暫存檔名上的 symlink 不能被寫"
-rm -f "$C/gates.md.tmp" "$OPSX_STATE_DIR/grants.toml.tmp"
+rm -f "$C/gates.md.tmp" "$PGRANTS.tmp"
 
 # --- 授權：這個 repo 永遠，帶連字號的 action（grant-test-path）：寫出合法 TOML，閘門用同樣的讀法讀得到 ---
 gates; sed -i.bak 's/^action: push$/action: test-path/' "$C/gates.md"; rm -f "$C/gates.md.bak"
 out="$(opsx answer x --gate g1 --grant repo "允許" 2>&1)"; assert_eq "$?" 0 "answer test-path repo: $out"
-assert_grep '^test-path = true$' "$OPSX_STATE_DIR/grants.toml"
-python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));r=g["repos"]["Acmecorp-AI"];assert r.get("test-path") is True and r.get("push") is True, g' "$OPSX_STATE_DIR/grants.toml" || fail "grants.toml 要有 test-path = true 且留著 push：$(cat "$OPSX_STATE_DIR/grants.toml")"
+assert_grep '^test-path = true$' "$PGRANTS"
+python3 -I -c 'import tomllib,sys;g=tomllib.load(open(sys.argv[1],"rb"));r=g["repos"]["Acmecorp-AI"];assert r.get("test-path") is True and r.get("push") is True, g' "$PGRANTS" || fail "grants.toml 要有 test-path = true 且留著 push：$(cat "$PGRANTS")"
 
 # --- 授權：這張卡 ---
-gates; printf '# grants\n' > "$OPSX_STATE_DIR/grants.toml"
+gates; printf '# grants\n' > "$PGRANTS"
 out="$(opsx answer x --gate g1 --grant card "允許" 2>&1)"; assert_eq "$?" 0 "answer g1 card: $out"
 PD="${OPSX_STATE_DIR}-protected"   # 這張卡 / 這次的授權只落受保護位置，dispatch.json 不寫（protected-authorization）
 assert_eq "$(jq -c '."Acmecorp-AI/x".grants' "$PD/authz.json")" '["push"]'
 assert_eq "$(jq -c '."Acmecorp-AI/x".grants' "$OPSX_STATE_DIR/dispatch.json")" '[]' "card 授權不該寫進 dispatch.json"
-assert_not_grep 'push' "$OPSX_STATE_DIR/grants.toml"
+assert_not_grep 'push' "$PGRANTS"
 
 # --- 授權：這次 → 記進 once（閘門用掉就刪），grants 與 grants.toml 都不動 ---
-gates; printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"; rm -rf "$PD"
+gates; printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"; rm -f "$PD/authz.json"
 out="$(opsx answer x --gate g1 --grant this "允許" 2>&1)"; assert_eq "$?" 0 "answer g1 this: $out"
-assert_eq "$(jq -c '."Acmecorp-AI/x".grants' "$OPSX_STATE_DIR/dispatch.json")" '[]'; assert_not_grep 'push' "$OPSX_STATE_DIR/grants.toml"
+assert_eq "$(jq -c '."Acmecorp-AI/x".grants' "$OPSX_STATE_DIR/dispatch.json")" '[]'; assert_not_grep 'push' "$PGRANTS"
 assert_eq "$(jq -c '."Acmecorp-AI/x".once' "$PD/authz.json")" '["push"]'
 assert_eq "$(jq -r '."Acmecorp-AI/x" | has("once")' "$OPSX_STATE_DIR/dispatch.json")" false "once 不該寫進 dispatch.json"
 
 # --- 受保護位置寫不進去（沙盒內）：非零退出、訊息含路徑，gates.md / decisions / dispatch.json 都不動，不送 prompt ---
-gates; rm -rf "$PD"; mkdir -p "$PD"; chmod 500 "$PD"; : > "$OPSX_FAKE_LOG"
+gates; rm -f "$PD/authz.json"; chmod 500 "$PD"; : > "$OPSX_FAKE_LOG"
 cp "$C/gates.md" "$FX/before.md"; cp "$C/decisions.tsv" "$FX/before.tsv"; cp "$OPSX_STATE_DIR/dispatch.json" "$FX/dispatch.before"
 for g in card this; do
   out="$(opsx answer x --gate g1 --grant "$g" "允許" 2>&1)"; [ $? -ne 0 ] || fail "${g}：受保護位置唯讀要非零退出"
@@ -168,17 +170,17 @@ assert_eq "$(grep -c '^## g9' "$C/gates.md" || true)" 0 "不該多出假 gate"
 # --- action 不合格：不寫壞 TOML ---
 gates; sed -i.bak 's/^action: push$/action: git push/' "$C/gates.md"; rm -f "$C/gates.md.bak"
 out="$(opsx answer x --gate g1 --grant repo "允許" 2>&1)"; [ $? -ne 0 ] || fail "壞 action 要拒絕"; echo "$out" | grep -q 'git push' || fail "要印出 action: $out"
-python3 -I -c 'import tomllib,sys;tomllib.load(open(sys.argv[1],"rb"))' "$OPSX_STATE_DIR/grants.toml" || fail "grants.toml 被寫壞了"
+python3 -I -c 'import tomllib,sys;tomllib.load(open(sys.argv[1],"rb"))' "$PGRANTS" || fail "grants.toml 被寫壞了"
 
 # --- 字元合法但不在九個動作內（grant-action）：拒絕、點名 gate / 原值 / 合法值，三個檔都不動 ---
 gates; sed -i.bak 's/^action: push$/action: external-api/' "$C/gates.md"; rm -f "$C/gates.md.bak"
-cp "$C/gates.md" "$FX/before-ext.md"; cp "$OPSX_STATE_DIR/grants.toml" "$FX/before-grants.toml"; cat "$PD/authz.json" > "$FX/before-authz.json" 2>/dev/null || : > "$FX/before-authz.json"
+cp "$C/gates.md" "$FX/before-ext.md"; cp "$PGRANTS" "$FX/before-grants.toml"; cat "$PD/authz.json" > "$FX/before-authz.json" 2>/dev/null || : > "$FX/before-authz.json"
 for g in card repo this; do
   out="$(opsx answer x --gate g1 --grant "$g" "允許" 2>&1)"; [ $? -ne 0 ] || fail "${g}: 不在九個內的 action 要拒絕"
   for want in g1 external-api push mr migrate delete install rebase external env test-path; do echo "$out" | grep -qF "$want" || fail "${g}: 訊息要含 ${want}: $out"; done
 done
 cmp -s "$C/gates.md" "$FX/before-ext.md" || fail "拒絕時 gates.md 不該變"
-cmp -s "$OPSX_STATE_DIR/grants.toml" "$FX/before-grants.toml" || fail "拒絕時 grants.toml 不該變"
+cmp -s "$PGRANTS" "$FX/before-grants.toml" || fail "拒絕時 grants.toml 不該變"
 { cat "$PD/authz.json" 2>/dev/null || :; } | cmp -s - "$FX/before-authz.json" || fail "拒絕時受保護授權不該變"
 
 # --- 答案以 -- 開頭：用 -- 隔開 ---
@@ -189,7 +191,7 @@ assert_grep '^answer: --no-verify 可以嗎$' "$C/gates.md"
 # --- merge 不可永久授權 ---
 cp "$C/gates.md" "$FX/before.md"
 out="$(opsx answer x --gate g3 --grant repo "允許" 2>&1)"; [ $? -ne 0 ] || fail "merge + repo 要拒絕"
-cmp -s "$C/gates.md" "$FX/before.md" || fail "拒絕時 gates.md 不該變"; assert_not_grep 'merge' "$OPSX_STATE_DIR/grants.toml"
+cmp -s "$C/gates.md" "$FX/before.md" || fail "拒絕時 gates.md 不該變"; assert_not_grep 'merge' "$PGRANTS"
 
 # --- --grant 用在決定類 gate 上：拒絕 ---
 gates
@@ -217,7 +219,7 @@ assert_grep '^agent prompt fs \[x\] 選 B$' "$OPSX_FAKE_LOG"
 
 # --- 舊寫法的授權 gate 可以 --grant；type 不明不行（gate-type-normalize） ---
 printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
-printf '# grants\n' > "$OPSX_STATE_DIR/grants.toml"; rm -rf "$PD"
+printf '# grants\n' > "$PGRANTS"; rm -f "$PD/authz.json"
 printf '## g1\ntype: authorization\naction: push\nstatus: open\n問題: push？\n\n## g2\ntype: approval-ish\naction: push\nstatus: open\n問題: ？\n\n## g3\naction: push\nstatus: open\n問題: 沒寫 type\n\n## g4\ntype: 等待授權\naction: push\nstatus: open\n問題: push？\n' > "$C/gates.md"
 cp "$C/gates.md" "$FX/before.md"
 out="$(opsx answer x --gate g2 --grant card "允許" 2>&1)"; [ $? -ne 0 ] || fail "表外的 type 不能 --grant"
@@ -335,6 +337,23 @@ assert_grep '^answer: 照建議$' "$S2/gates.md"
 echo "$out" | grep -qF '已寫入，p 的 pane 已歸 c1、c2，沒有送進 agent' || fail "要列出兩張子卡: $out"
 assert_not_grep '^agent prompt' "$OPSX_FAKE_LOG"
 
+# --- 舊 grants.toml 的搬遷：受保護位置已有授權時不覆蓋，只把舊檔改名（state-file-protection specs/protected-repo-grants）---
+cd "$R"; gates
+printf '{"Acmecorp-AI/x":{"mode":"autopilot","pane":"p4","agent":"x","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"
+mkdir -p "$PD"; printf '[repos."Acmecorp-AI"]\nmr = true\n' > "$PGRANTS"; cp "$PGRANTS" "$FX/before-migrate.toml"
+printf '[repos."Acmecorp-AI"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+out="$(opsx answer x --gate g2 "選 B" 2>&1)"; assert_eq "$?" 0 "搬遷不擋作答: $out"
+cmp -s "$PGRANTS" "$FX/before-migrate.toml" || fail "受保護位置已有授權時不覆蓋：$(cat "$PGRANTS")"
+assert_no_file "$OPSX_STATE_DIR/grants.toml"; assert_file "$OPSX_STATE_DIR/grants.toml.migrated"
+echo "$out" | grep -qF '沒有搬' || fail "要印出沒有搬：$out"
+# review R3.7：舊檔改不了名（.migrated 已是非空目錄，跟沙盒拒寫一樣丟 OSError）時照常作答，說沒改名、不 traceback
+cd "$R"; gates; rm -f "$OPSX_STATE_DIR/grants.toml.migrated"; mkdir -p "$OPSX_STATE_DIR/grants.toml.migrated/x"
+printf '[repos."Acmecorp-AI"]\npush = true\n' > "$OPSX_STATE_DIR/grants.toml"
+out="$(opsx answer x --gate g2 "選 B" 2>&1)"; assert_eq "$?" 0 "改名失敗不擋作答: $out"
+assert_grep '^answer: 選 B$' "$R/openspec/changes/x/gates.md"
+echo "$out" | grep -qF '沒改名' || fail "要說舊檔沒改名：$out"
+[[ "$out" != *Traceback* ]] || fail "改名失敗不能 traceback：$out"
+rm -rf "$OPSX_STATE_DIR/grants.toml.migrated" "$OPSX_STATE_DIR/grants.toml"
 # --- 兩個角色同時答同一題只寫進一個（驗收：oneshot-load-limits specs/coordinator-one-shot「兩個角色同時答同一題只寫進一個」，反例）---
 # 甲讀完 gates.md 停 2 秒才寫；乙在這段時間裡起。沒有鎖時乙一定也讀到 open、兩個都寫；有鎖時乙一定等甲寫完
 mk_change "$R" race; Q="$R/openspec/changes/race"

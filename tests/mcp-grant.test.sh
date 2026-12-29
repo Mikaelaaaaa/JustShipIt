@@ -9,7 +9,7 @@ export OPSX_DRIVE_MAX=0
 export OPSX_DISPATCH_RETRY_SLEEP=0
 export OPSX_TEST_HERDR_AGENTS="$FX/agents.json"
 SID=329c1d2a-42f9-4e58-a57d-c55ea78ac173
-SD="$OPSX_STATE_DIR"; J="$SD/dispatch.json"; PD="${SD}-protected"; GT="$SD/grants.toml"
+SD="$OPSX_STATE_DIR"; J="$SD/dispatch.json"; PD="${SD}-protected"; GT="$PGRANTS"
 READ=mcp__claude_ai_Claude_Docs__read; QUERY=mcp__claude_ai_Claude_Docs__query
 
 R="$(mk_repo opsx-workflow)"; C="$R/openspec/changes/c"

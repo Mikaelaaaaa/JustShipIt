@@ -88,9 +88,15 @@ PY
   # codex autopilot 沒人按 hook 的信任提示：opsx hook 沒被 codex 信任（或 plugin 內容改版後失效）就等於沒有閘門，不派。
   # interactive 有人在 pane 上，看得到提示，不檢查
   if [ "$agent" = codex ] && [ "$mode" = autopilot ]; then
-    local why
-    why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" \
-      || die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive"
+    local why rc=0
+    why="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$top")" || rc=$?
+    case "$rc" in
+      0) ;;
+      # 只有 3（hook 沒被信任、被停用或副本過期）按 Trust all 有用；2 是問不到 codex，其他是信任檢查自己出錯
+      3) die "dispatch: codex 的 opsx hook 沒有生效（${why}），autopilot 下 grant / stop 閘門都不會跑，不派。在 terminal 開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue（opsx 更新、重跑 codex plugin add 後要重新信任），或改用 --mode interactive" ;;
+      2) die "dispatch: 問不到 codex，確認不了 opsx hook 有沒有生效（${why}），不派。先確認 PATH 上的 codex 裝好、codex app-server 跑得起來，或改用 --mode interactive" ;;
+      *) die "dispatch: codex 信任檢查本身失敗（退出碼 ${rc}：${why}），確認不了 opsx hook 有沒有生效，不派。改用 --mode interactive，或回報這段輸出" ;;
+    esac
   fi
 
   if [ -n "$feature" ]; then
@@ -249,7 +255,7 @@ PY
   written="$(OPSX_REPO="$repo" OPSX_FEATURE="$feature" OPSX_PLAN="$plan" OPSX_WS="$ws" OPSX_WSID="$ws_id" OPSX_TAB="$tab" OPSX_PANE="$pane" OPSX_AGENT="$agent" OPSX_MODEL="$model" OPSX_MODE="$mode" OPSX_WT="$wt" OPSX_AT="$(now_iso)" OPSX_LIB="$OPSX_ROOT/bin/lib" \
   "$OPSX_PY" -I - "$OPSX_STATE_DIR/dispatch.json" <<'PY'
 import os, sys
-sys.path.insert(0, os.environ["OPSX_LIB"]); import account, chain, jsonfile
+sys.path.insert(0, os.environ["OPSX_LIB"]); import account, authz, chain, jsonfile
 e = os.environ
 written = []
 def put(d):
@@ -278,6 +284,15 @@ def put(d):
         d["%s/%s" % (repo, card)] = entry
         written.append(card)
 jsonfile.update(sys.argv[1], put)
+# 授權閘門看受保護位置與 dispatch.json 兩處較嚴的模式（hooks/_lib.sh card_mode）：沙盒外派（看板）才寫得進受保護位置，
+# 重派成 interactive 時閘門才會放寬；沙盒裡派的（協調者）寫不進，閘門第一次見到卡時自己抄 dispatch.json 的模式
+def mark(d):
+    for card in written:
+        d.setdefault("%s/%s" % (e["OPSX_REPO"], card), {})["mode"] = e["OPSX_MODE"]
+try:
+    authz.update(os.path.dirname(sys.argv[1]), mark)
+except SystemExit:
+    pass
 print("\n".join(written))
 PY
 )" || exit 2
