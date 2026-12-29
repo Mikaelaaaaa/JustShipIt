@@ -426,12 +426,15 @@ wait_for "$A/gates.md" '^status: answered' || fail "放行後白名單題要作�
 # ========== 子 change 的白名單代跑題：coordinate 代跑，不再送事件給協調者（design D28，反例）==========
 # 上一段只等到 answered，代跑子程序作答後還握著槽到退出；段首另起一個行程占槽，讓這個空檔每次都出現。
 # 占 3 秒：段首到 round 拿槽之間的準備（fake_channel、jq、起 coordinate）就要 1 秒多，占 1 秒碰不到 round
+# 先等上一段的代跑放掉再起占槽行程：占槽用非阻塞鎖，拿不到就退出，不會跟 wait_unlocked 搶同一個放鎖的瞬間
+wait_unlocked
 rm -f "$FX/slot-held"
 "$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
-fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644); fcntl.flock(fd, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(3)' \
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644); fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); open(sys.argv[2], "w").close(); time.sleep(3)' \
   "$OPSX_STATE_DIR/mechrun/slot.lock" "$FX/slot-held" &
 holder=$!
 n=0; until [ -e "$FX/slot-held" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+[ -e "$FX/slot-held" ] || fail "段首要先占住代跑槽"
 wait_unlocked
 export OPSX_TEST_COORDINATOR_UP=1; rm -f "$MEMO"
 fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
@@ -449,7 +452,7 @@ assert_not_grep '代跑 demo/a/s1 g7：還有代跑在跑' "$LOG"
 ! grep -q '^channel .*g7' "$OPSX_FAKE_LOG" || fail "coordinate 自己代跑的子 change 題不送協調者：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$FX/pnpm-hold"
 wait_for "$A/subs/s1/gates.md" '^status: answered' || fail "子 change 的白名單題要作答：$(cat "$LOG")"
-wait "$holder"
+wait "$holder" || fail "占槽行程要正常結束"
 rm -r "$A/subs"
 unset OPSX_TEST_COORDINATOR_UP
 
