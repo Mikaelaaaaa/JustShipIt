@@ -1,4 +1,5 @@
 """coordinate 自己跑的機械性 run gate：建議指令切成 argv 比對白名單，在卡的 worktree 背景跑，跑完照實 opsx answer。
+vitest 的完整輸出另存在 <state>-protected/mechrun/<名>.out，帶 --cmd、--output-file、--run-dir 交給 answer 寫每檔測試紀錄。
 
 代跑實際執行的是 agent 能改的 package.json script、vitest config 與測試檔，所以信任邊界是 sandbox-exec：
 profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10）只是第一道過濾。ring3 不走這裡，走 ring3.py（db-tests-auto-run）。
@@ -9,6 +10,7 @@ profile 跟 agent pane 同級（主 change design D16），argv 白名單（D10�
 """
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -19,6 +21,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import authz  # noqa: E402
 import gateowed  # noqa: E402
 import runtime  # noqa: E402
 import safefile  # noqa: E402
@@ -124,13 +127,18 @@ def profile_text(worktree, state, home, tmpdir):
         "(allow ipc-posix-shm* ipc-posix-sem*)",
         "(allow pseudo-tty)",
         "(allow file-read*)",
-        "(deny file-read* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in [os.path.join(home, s) for s in SECRETS] + [state]),
+        "(deny file-read* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in [os.path.join(home, s) for s in SECRETS] + [state, authz.protected_dir(state)]),
         "(allow file-write* %s)" % " ".join("(subpath %s)" % sb_path(p) for p in (worktree, tmpdir)),
         "(allow file-write* file-ioctl %s)" % " ".join('(literal "%s")' % d for d in DEVICES),
         "(allow mach-lookup %s)" % " ".join('(global-name "%s")' % s for s in MACH_SERVICES),
         "(deny network*)",
         '(allow network* (remote ip "localhost:*") (local ip "localhost:*"))',
     ]) + "\n"
+
+
+def gate_name(label, gate):
+    """這個 gate 在 <state>-protected/mechrun/ 底下的輸出檔名（不含副檔名）。"""
+    return hashlib.sha1(("%s\t%s" % (label, gate)).encode("utf-8")).hexdigest()[:16]
 
 
 failed_mark = mechshape.failed_mark
@@ -207,17 +215,34 @@ def run(state, top, slug, sub, gate, worktree, label, cmd):
             os.close(lock)
     except OSError as e:
         return give_up(state, label, gate, cmd, "代跑起不來", str(e), str(e))
-    return answer(state, top, slug, sub, gate, label, cmd, rc, summary(cmd, rc, out))
+    return answer(state, top, slug, sub, gate, label, cmd, rc, summary(cmd, rc, out), out=out, worktree=worktree)
 
 
-def answer(state, top, slug, sub, gate, label, cmd, rc, text):
-    """gate 還 open 就照實 opsx answer；跑的期間被別人答掉就不覆寫。"""
+def answer(state, top, slug, sub, gate, label, cmd, rc, text, out=None, worktree=None):
+    """gate 還 open 就照實 opsx answer；跑的期間被別人答掉就不覆寫。
+    帶 out（完整輸出）與 worktree 時，vitest 的輸出另存一份交給 answer 寫每檔紀錄；ring3 不帶，照舊只作答。"""
     status = gate_status(top, slug, sub, gate)
     if status != "open":
         log(state, "-- %s gate %s 已答，不覆寫（status: %s）：%s → exit %s" % (label, gate, status, cmd, rc))
         return 0
+    # 一行答案裝不下每檔行：vitest 的完整輸出另存一份交給 answer 寫紀錄；型別檢查不是測試，不寫。
+    # 存在受保護目錄：state 是 agent pane 寫得進的地方，放那裡 agent 能在 answer 讀之前換掉輸出
+    record = []
+    argv = mechshape.command(cmd) or []
+    if out is not None and any(tuple(argv[:len(head)]) == head for head in mechshape.FILES_AFTER):
+        protected = authz.protected_dir(state)
+        path = os.path.join(protected, LOCK_DIR, gate_name(label, gate) + ".out")
+        try:
+            # makedirs 的 mode 只套最後一層：根目錄先建，第一次由這裡建時才也是 0700
+            os.makedirs(protected, mode=0o700, exist_ok=True)
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            safefile.write_atomic(path, out)
+            record = ["--cmd", cmd, "--output-file", path, "--run-dir", worktree, *(["--failed"] if rc != 0 else [])]
+        except OSError as e:
+            log(state, "?? %s gate %s 輸出沒交給紀錄，照常作答：%s" % (label, gate, e))
+            record = ["--unrecorded", str(e)]
     try:
-        arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, "--", text],
+        arc, aout, aerr = run_bounded(["opsx", "answer", slug, *(["--sub", sub] if sub else []), "--gate", gate, "--repo", top, *record, "--", text],
                                       ANSWER_TIMEOUT)
         why = " ".join((aerr or aout).split())[:200]
         if arc is None:
