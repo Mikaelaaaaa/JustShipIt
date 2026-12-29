@@ -191,6 +191,26 @@ state_case GitLab reopened 0 nz
 printf '%s' "$out" | grep -q 'reopened' || fail "不認得的狀態要帶出那個值：$out"
 state_case GitHub "" 0 nz
 
+# 不認得的狀態帶 --title 也不開新 MR：可能其實還開著，開新的會讓同一條分支有兩張（mr-update-merged-pr D9）
+unknown_title_case() { # <forge> <狀態，空字串是沒有 state 欄位> <訊息關鍵字>
+  local url json field
+  case "$1" in
+    GitHub) cd "$H"; url="https://github.com/acme/app/pull/12"; json="$OPSX_TEST_GH_JSON"; field=body ;;
+    GitLab) cd "$R"; url="$GL_URL"; json="$OPSX_TEST_GLAB_JSON"; field=description ;;
+  esac
+  printf '# r\n\n## MR\n%s\n' "$url" > openspec/changes/x/report.md
+  readback "$json" "$field" "$GOOD" "$2"
+  run x --title "fix(x): patch"
+  [ "$rc" -ne 0 ] || fail "$1 「$2」帶 --title 要非 0：$out"
+  assert_eq "$(updates)" 0 "$1 「$2」帶 --title 不改描述：$out"
+  assert_eq "$(grep -cE '^(mr|pr) create ' "$OPSX_FAKE_LOG")" 0 "$1 「$2」帶 --title 不開新 MR：$out"
+  printf '%s' "$out" | grep -qF "$url" || fail "$1 「$2」訊息要帶 MR 網址：$out"
+  printf '%s' "$out" | grep -qF "$3" || fail "$1 「$2」訊息要含 $3：$out"
+  rm openspec/changes/x/report.md
+}
+unknown_title_case GitLab reopened reopened
+unknown_title_case GitHub "" 不認得
+
 # 開著的 MR 帶 --title：標題跟描述一起改，讀回比對標題，不開新的（pr 步 4 推完重跑時會帶 --title）
 cd "$H"; printf '# r\n\n## MR\nhttps://github.com/acme/app/pull/12\n' > "$H/openspec/changes/x/report.md"
 readback "$OPSX_TEST_GH_JSON" body "$GOOD" OPEN t
