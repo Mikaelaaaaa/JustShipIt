@@ -45,4 +45,14 @@ for k in 'DONE' 'opsx stack' 'new subagent' 'type: decision'; do
   printf '%s' "$relay_step" | grep -qF "$k" || fail "轉送步沒處理已 DONE 的子 change，缺 ${k}：$relay_step"
 done
 
+# --- apply-spec-delta-rules 2.1：brief 寫明 delta 寫法，兩個驗證器都沒有輸出才回報 DONE ---
+# 驗收：openspec/changes/apply-spec-delta-rules/specs/apply-spec-delta/spec.md
+spec_line="$(printf '%s\n' "$spawn" | grep -F 'opsx scenario-check')"
+[ -n "$spec_line" ] || fail "Spawning 段沒提到 opsx scenario-check"
+for k in 'opsx check <主>' 'skeleton step 1' 'both print nothing' 'NEEDS-USER <子>' 'raw output' 'never retyped'; do
+  printf '%s' "$spec_line" | grep -qF -- "$k" || fail "Spawning 的驗證器條缺 ${k}：$spec_line"
+done
+sub_spec="$(printf '%s\n' "$subs" | grep -F 'opsx scenario-check' | grep -F '## Spawning')"
+[ -n "$sub_spec" ] || fail "apply 子 change 段步驟 3 沒有指向 Spawning 驗證器要求的那一條"
+
 echo ok

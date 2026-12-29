@@ -408,4 +408,41 @@ has 'The result is what the pane did, in one phrase.' "$FX/apply9"
 # 反例：apply 不建也不改 report.md，review 才不會被跳過
 has 'Never create or edit report.md for it: review copies the line into `## 實跑`' "$FX/apply9"
 ! grep -qF 'under `## 實跑` in report.md, adding the section' "$FX/apply9" || fail "apply 不能再寫 report.md 的 ## 實跑"
+
+# --- apply-spec-delta-rules 1.1：寫 delta 需求前比對主規格，改名用 RENAMED 加 MODIFIED（specs/apply-spec-delta）---
+grep -E '^\| 1 \|' "$SK" > "$FX/apply1"
+has 'first grep the main spec of the same capability (`openspec/specs/<capability>/spec.md`)' "$FX/apply1"
+has 'becomes a MODIFIED under the old name, not a new ADDED' "$FX/apply1"
+has 'rename it with RENAMED and write the MODIFIED under the new name' "$FX/apply1"
+# 反例：改名後不再 ADDED 同名，也不教 REMOVED 加 ADDED
+has 'the same delta never ADDs a requirement with that new name' "$FX/apply1"
+has 'a rename is never written as REMOVED plus ADDED' "$FX/apply1"
+has 'writes the same MODIFIED in the sub-shell and the main shell' "$FX/apply1"
+
+# --- apply-spec-delta-rules 1.2：MODIFIED 的舊 scenario 標題照原字保留，標記另加新 scenario ---
+has 'A MODIFIED keeps every scenario title of the main spec'"'"'s requirement word for word' "$FX/apply1"
+has 'leave the old title as it is and add a new scenario that carries the mark' "$FX/apply1"
+
+# --- apply-spec-delta-rules 2.2：mr: none 的子 change 直接寫主 checkout（specs/subchange-apply）---
+awk '/^`mr: none`/{print "MRNONE"} /^1\. /{print "STEP1"; exit}' "$SUBS" > "$FX/mrnone-order"
+[ "$(head -1 "$FX/mrnone-order")" = MRNONE ] || fail "子 change 一節步驟 1 之前要有以 \`mr: none\` 開頭的分支"
+grep -E '^`mr: none`' "$SUBS" > "$FX/mrnone"
+has 'steps 2 to 8 below do not apply to it' "$FX/mrnone"
+has 'opens no worktree, makes no commit and runs no `opsx stack`' "$FX/mrnone"
+has 'straight in the 主 checkout' "$FX/mrnone"
+# 反例：capability 重疊的不並行
+has 'whose capabilities overlap are done one after another in this pane' "$FX/mrnone"
+# 反例：副本一致不夠勾
+has '`opsx scenario-check <主>` and `opsx check <主>` both print nothing' "$FX/mrnone"
+has 'against the main spec' "$FX/mrnone"
+has 'is only a copy check' "$FX/mrnone"
+
+# --- apply-spec-delta-rules 3.1：沙盒擋下的刪除，gate 建議 mv 到 moved-out（specs/apply-gates）---
+grep -E '^\| 5 \|' "$SK" > "$FX/apply5"
+has '~/.local/state/opsx/moved-out/<卡名>-<YYYYMMDD>/' "$FX/apply5"
+has 'a delete the sandbox or dontAsk blocks' "$FX/apply5"
+has 'may be deleted once the card is archived (卡歸檔後可刪)' "$FX/apply5"
+has 'do not run the mv yourself' "$FX/apply5"
+# 反例：只確認一邊不勾
+has 'the original path is gone and the moved-out path exists' "$FX/apply5"
 echo ok
