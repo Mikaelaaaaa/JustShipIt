@@ -34,6 +34,15 @@ out="$(gg 'cp /tmp/x app/.env.example')"; assert_eq "$out" "" ".env.example 不�
 card_grants '["env"]'
 out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "有 env 授權: $(reason "$out")"
 card_grants '[]'
+# 「這次」授權：同一個目標不因讀了兩種骨架被查兩次而用掉授權再擋下
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
+out="$(gg 'echo K=v >> app/.env')"; assert_eq "$(decision "$out")" allow "once env 授權寫一次 env 檔要放行: $(reason "$out")"
+# 一次性授權只涵蓋一次寫入：同一條指令寫兩個不同的 env 檔，第二個照 main 擋下
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["env"]}}' > "$PD/authz.json"
+out="$(gg 'echo K=v >> app/.env && cp /tmp/x app/prod.env')"; assert_eq "$(decision "$out")" deny "once env 授權不涵蓋第二個 env 檔: $(reason "$out")"
+printf '{"Acmecorp-AI/eval-core":{"grants":[],"once":["test-path"]}}' > "$PD/authz.json"
+out="$(gg 'cp /tmp/a.test.ts src/newdir/a.test.ts')"; assert_eq "$(decision "$out")" allow "once test-path 授權寫一次測試檔要放行: $(reason "$out")"
+card_grants '[]'
 
 # 選項結束標記：第一個全字的 -- 之後全是參數（git mv 另認 --end-of-options），以 - 開頭的目標也要查
 for c in 'cp /tmp/k -- -a.env' 'mv /tmp/k -- -b.env' 'echo K=v | tee -- -c.env' 'git mv k -- -d.env' 'git mv --end-of-options k -e.env' 'cp -- /tmp/k -f.env' 'cp /tmp/k -- -- -g.env' 'echo K=v | tee -a -- -h.env'; do
@@ -165,5 +174,20 @@ done
 for c in '(( 1 )) && echo x > app/.en*' 'echo [[ > app/.en* ]]' '[[ -f a ]] > app/.en*' $'bash <<\'EOF\'\necho K=v > app/.en*\nEOF' \
   "cp a 'x['*"; do
   out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "真的寫到萬用字元的檔要擋（${c}）"
+done
+# 驗收：openspec/changes/shell-stdin-expanded-git/specs/guard-env-add/spec.md
+# Scenario: cp 讀不全的單一來源寫進目錄要授權
+for c in 'cp "$ENV_SRC" dist' 'mv "$ENV_SRC" dist' 'cp "$(ls config/.env*)" dist' 'cp "my .env" dist'; do
+  out="$(gg "$c")"; assert_eq "$(decision "$out")" deny "讀不全的單一來源、指令提到 env 要擋（${c}）: $(reason "$out")"
+done
+# 引號裡的命令替換不切斷外層指令：後面的目標照樣讀到
+out="$(gg 'cp "$(echo a)" app/.env')"; assert_eq "$(decision "$out")" deny "引號裡的命令替換之後的 env 目標要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（cp \"\$(echo a)\" app/.env）: $(reason "$out")"
+# bash -c 字串裡不成對的 )（case 樣式）不讓寫檔目標消失
+out="$(gg "bash -c 'case x in x) cp s app/.env;; esac'")"; assert_eq "$(decision "$out")" deny "case 裡的 env 寫檔要擋: $(reason "$out")"
+reason "$out" | grep -qF 'action: env' || fail "deny 要帶 action: env（bash -c case）: $(reason "$out")"
+# Scenario: cp 讀不全的來源、指令沒提 env 時不因 env 擋下
+for c in 'cp "$SRC" dist' 'mv "$f" out' 'cp "$LOG" out && npx vitest run src/a.test.ts' 'cp "$HOME/.local/state/opsx/dispatch.json" /tmp/d.json'; do
+  out="$(gg "$c")"; assert_eq "$out" "" "讀不全的來源沒提 env 不該出聲（${c}）: $(reason "$out")"
 done
 echo "grant-gate-bash-write ok"
