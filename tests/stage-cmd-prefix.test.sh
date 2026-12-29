@@ -7,11 +7,11 @@ STAGES='explore|grill|propose|apply|review|pr|babysit|archive'
 
 # 程式與 hook：略過整行註解與行尾註解（空白 # 空白 之後）；裸的 /<stage>，或 /$stage、/$3、/%s 這種拼出來的裸短名。
 # gate 標題（## 卡在接 /<站>）是比對用的識別字，不是要 agent 執行的指令，整行豁免。
-# tests/run.sh 篩選字開頭的 / 用來錨定檔名開頭，也不是節點指令，同樣豁免。
+# tests/run.sh 篩選字開頭的 / 用來錨定檔名開頭，也不是節點指令：只拿掉那個 /，同一行別處的裸短名照樣報。
 code_hits() { # <file>
-  sed -E -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]+#[[:space:]].*$//' "$1" \
+  sed -E -e 's/^[[:space:]]*#.*$//' -e 's/[[:space:]]+#[[:space:]].*$//' -e 's#tests/run\.sh /#tests/run.sh #g' "$1" \
     | grep -nE -- "(^|[^A-Za-z0-9:_./})*+-])/(($STAGES)([^A-Za-z0-9_-]|\$)|\\\$\\{?[A-Za-z0-9_]+|%s)" \
-    | grep -v -- '卡在接 /' | grep -v -- 'tests/run.sh /' || true
+    | grep -v -- '卡在接 /' || true
 }
 # references 與 skills：只看反引號裡的指令，標題（# /review）與說明句不算
 md_hits() { # <file>
@@ -30,10 +30,12 @@ printf '%s\n' 'redo="重做 /$3 一次"' > "$T/pos.sh"
 printf '%s\n' 'awk -v t="## 卡在接 /$2" x' 'p="$dir/$name/x"' 'branch="*/$2/*"' > "$T/title.sh"
 printf '%s\n' 'r="bash tests/run.sh /${b%.sh}"' > "$T/runsh.sh"
 printf '%s\n' 'herdr agent prompt x "/${stage} $slug"' > "$T/brace.sh"
+printf '%s\n' 'r="bash tests/run.sh /x"; herdr agent prompt p "/review s"' > "$T/runsh-mixed.sh"
 [ -n "$(code_hits "$T/fmt.sh")" ] || fail "掃描器抓不到 printf 的 /%s"
 [ -n "$(code_hits "$T/pos.sh")" ] || fail "掃描器抓不到 /\$3"
 [ -z "$(code_hits "$T/runsh.sh")" ] || fail "掃描器誤報 run.sh 篩選字的 /: $(code_hits "$T/runsh.sh")"
 [ -n "$(code_hits "$T/brace.sh")" ] || fail "掃描器抓不到帶大括號的 /\${stage}"
+[ -n "$(code_hits "$T/runsh-mixed.sh")" ] || fail "掃描器放過跟 run.sh 篩選字同一行的裸 /review"
 [ -z "$(code_hits "$T/title.sh")" ] || fail "掃描器誤報 gate 標題、路徑或分支比對字樣:$(code_hits "$T/title.sh")"
 [ -n "$(code_hits "$T/bare.sh")" ] || fail "掃描器抓不到裸的 /review"
 [ -n "$(code_hits "$T/dyn.sh")" ] || fail "掃描器抓不到拼出來的 /\$stage"
