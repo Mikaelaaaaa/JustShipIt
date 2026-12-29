@@ -424,6 +424,15 @@ rm -f "$FX/pnpm-hold"
 wait_for "$A/gates.md" '^status: answered' || fail "放行後白名單題要作答：$(cat "$LOG")"
 
 # ========== 子 change 的白名單代跑題：coordinate 代跑，不再送事件給協調者（design D28，反例）==========
+# 上一段只等到 answered，代跑子程序作答後還握著槽到退出；段首另起一個行程占槽，讓這個空檔每次都出現。
+# 占 3 秒：段首到 round 拿槽之間的準備（fake_channel、jq、起 coordinate）就要 1 秒多，占 1 秒碰不到 round
+rm -f "$FX/slot-held"
+"$(cat "$OPSX_STATE_DIR/python")" -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644); fcntl.flock(fd, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(3)' \
+  "$OPSX_STATE_DIR/mechrun/slot.lock" "$FX/slot-held" &
+holder=$!
+n=0; until [ -e "$FX/slot-held" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+wait_unlocked
 export OPSX_TEST_COORDINATOR_UP=1; rm -f "$MEMO"
 fake_channel "$OPSX_STATE_DIR/coordinator-channel.json" "$OPSX_FAKE_LOG" "$FX/chan-mode"
 printf '## g1\ntype: decision\nstatus: answered\nanswer: A\n' > "$A/gates.md"
@@ -436,9 +445,11 @@ mv "$FX/sub-collect.json" "$OPSX_TEST_COLLECT_JSON"
 rm -f "$FX/pnpm.calls"; : > "$FX/pnpm-hold"
 round || fail "子 change 白名單 rc：$(cat "$FX/out")"
 grep -q 'ok   代跑 demo/a/s1 g7' "$LOG" || fail "子 change 的白名單題要代跑：$(cat "$LOG")"
+assert_not_grep '代跑 demo/a/s1 g7：還有代跑在跑' "$LOG"
 ! grep -q '^channel .*g7' "$OPSX_FAKE_LOG" || fail "coordinate 自己代跑的子 change 題不送協調者：$(cat "$OPSX_FAKE_LOG")"
 rm -f "$FX/pnpm-hold"
 wait_for "$A/subs/s1/gates.md" '^status: answered' || fail "子 change 的白名單題要作答：$(cat "$LOG")"
+wait "$holder"
 rm -r "$A/subs"
 unset OPSX_TEST_COORDINATOR_UP
 
