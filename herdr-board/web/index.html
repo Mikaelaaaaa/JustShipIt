@@ -399,7 +399,7 @@ main{min-width:0;padding:var(--sp-4) max(16px,env(safe-area-inset-right,0px)) 48
 </header>
 <main>
   <div id="errors" class="errors" hidden></div>
-  <div id="newbar" class="newbar" hidden><input id="new-name" class="new-name" aria-label="卡名" placeholder="卡名（必填，例 chat-keyboard）"><textarea id="new-text" rows="3" aria-label="新增一件事" placeholder="一句話，或貼上多行文字、連結；檔案可以拖進來。Ctrl/⌘+Enter 送出，Esc 取消"></textarea><div class="side"><button class="sm" data-act="new-attach">附檔</button><input type="file" id="new-file" multiple hidden><span class="faint mono" id="new-where" style="font-size:11px"></span></div><ul id="new-files" class="new-files" aria-label="附檔"></ul></div>
+  <div id="newbar" class="newbar" hidden><input id="new-name" class="new-name" aria-label="卡名" placeholder="卡名（必填，例 chat-keyboard）"><textarea id="new-text" rows="3" aria-label="新增一件事" placeholder="一句話，或貼上多行文字、連結；檔案可以拖進來。Ctrl/⌘+Enter 送出，Esc 取消"></textarea><input id="new-not-security" class="new-name" aria-label="不是安全問題的理由" placeholder="不是安全問題的理由（選填；一句話提到守衛、繞過、放行或 symlink 時要填）"><label class="faint" style="font-size:12px"><input type="checkbox" id="new-security"> 是安全問題（守衛放行了該擋的）</label><div class="side"><button class="sm" data-act="new-attach">附檔</button><input type="file" id="new-file" multiple hidden><span class="faint mono" id="new-where" style="font-size:11px"></span></div><ul id="new-files" class="new-files" aria-label="附檔"></ul></div>
   <div class="board-layout">
     <aside id="agent-sidebar" class="agent-sidebar" aria-label="Agent 視圖" hidden>
       <div class="sb-head"><span class="sb-title">Agent</span><button type="button" class="sb-toggle" data-sidebar-toggle aria-expanded="true" aria-label="收合或展開 Agent 側欄" title="收合或展開 Agent 側欄"><span class="chev"></span></button></div>
@@ -604,7 +604,7 @@ function pendApply(x,k,list){
   const es=list.filter(e=>e.key===k);if(!es.length)return x;
   const o={...x};
   for(const e of es){
-    if(e.kind==='answer'&&e.state==='done'){if(o.waiting&&o.waiting.gate_id===e.gate)o.waiting=null;o.open_gates=(o.open_gates||[]).filter(g=>g.id!==e.gate);}
+    if(e.kind==='answer'&&e.state==='done'){if(o.waiting&&o.waiting.gate_id===e.gate){o.waiting=null;o.needs_you=false;}o.open_gates=(o.open_gates||[]).filter(g=>g.id!==e.gate);}
     else if(e.kind==='answer'){if(o.waiting&&o.waiting.gate_id===e.gate)o.waiting={...o.waiting,sending:true};}
     /* base 是按下時同一句話已有幾條；collect 帶回的比它多，就是這條已寫進 inbox.md，不再追加暫存列 */
     else if(e.kind==='note'){if((o.notes||[]).filter(n=>n.text===e.text&&n.sending===undefined).length<=(e.base||0))o.notes=[...(o.notes||[]),{at:e.at,text:e.text,sending:e.state==='sending'}];}
@@ -771,13 +771,14 @@ function sessionLine(s){
 /* 每張卡的第一行：卡所屬 feature 的摘要（collect 的 card.feature，跟 session 同鍵），用 session 行同一個格式 */
 function cardFeatureLine(c){return `<div class="feat">${esc(sessionLine(c.feature))}</div>`;}
 function treeRows(s){
-  const gate=x=>x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
+  /* hold 是 coordinate 代跑中的 ring3 題標示：題不用人回，印標示不印題目 */
+  const gate=x=>x.hold?' · '+x.hold:x.waiting&&x.waiting.gate_id?' · '+[x.waiting.gate_id,x.waiting.question].filter(Boolean).join(' '):x.open_gates.length?' · '+x.open_gates.map(g=>g.id).join(' '):'';
   const stage=x=>x.stage||'—';
   return s.mains.flatMap(m=>{
     /* herdr agent 名：dispatch.json 的 herdr_name，沒有這個欄位就是 slug（bin/lib/route.sh） */
     const who=m.dispatch?[m.dispatch.herdr_name||m.slug,m.agent_status].filter(Boolean).join(' '):'—';
     return [{main:m.slug,sub:null,waiting:m.waiting,text:`${who} · ${stage(m)}${gate(m)}`},
-      ...m.subs.map(x=>({main:m.slug,sub:x.slug,waiting:x.waiting,text:`${x.worker||'—'} · ${stage(x)}${x.hold?' · '+x.hold:''}${gate(x)}`}))];
+      ...m.subs.map(x=>({main:m.slug,sub:x.slug,waiting:x.waiting,hold:x.hold||null,text:`${x.worker||'—'} · ${stage(x)}${gate(x)}`}))];
   });
 }
 const answerBody=(main,sub,gate,text)=>sub?{slug:main,sub,gate,text}:{slug:main,gate,text};
@@ -785,7 +786,8 @@ const sessionOf=(c,sessions)=>c.session?sessions.find(s=>s.repo+'/'+s.feature===
 /* 樹上只回有選項的 gate；主 change 那行可開回它的細節頁，合併、開啟 pane、停止與自由回覆都在那裡 */
 function treeSection(c,sessions){
   const s0=sessionOf(c,sessions);if(!s0)return '';const s=pendSession(s0,live.pending);
-  const ans=r=>{const w=r.waiting;if(!w||!w.gate_id)return '';
+  /* 有 hold 的列是 coordinate 代跑中的題：按下會先把題關掉，跑完的結果就落空，所以不畫按鈕 */
+  const ans=r=>{const w=r.waiting;if(!w||!w.gate_id||r.hold)return '';
     const b=(o,text,grant)=>`<button${w.sending?' disabled':''} class="sm ${o===w.recommended?'primary':''}${o==='拒絕'?' ghost danger':''}" data-act="tree-answer" data-main="${esc(r.main)}" data-sub="${esc(r.sub||'')}" data-gate="${esc(w.gate_id)}" data-text="${esc(text)}" data-grant="${esc(grant||'')}">${esc(o)}</button>`;
     return `<div class="answers">${w.sending?'<span class="badge line">送出中</span>':''}${(w.options||[]).map(o=>w.type==='等待授權'&&o!=='拒絕'?b(o,'允許',GRANT_OF[o]):b(o,o)).join('')}</div>`;};
   const rows=treeRows(s).map(r=>`<div class="tree${r.sub?' sub':''}${r.waiting&&r.waiting.sending?' sending':''}"><span class="slug">${esc(r.sub||r.main)}</span><span class="t">${esc(r.text)}</span>${r.sub||r.main===c.slug?'':`<button class="sm ghost" data-act="ev-open" data-key="${esc(s.repo+'/'+r.main)}">開卡</button>`}${ans(r)}</div>`).join('');
@@ -878,11 +880,11 @@ const archiveBody=(c,repoPaths)=>({slug:c.slug,repo:(repoPaths||{})[c.repo]});
 const WAIT_CAT=[['approval','授權','#2563EB'],['decision','決定','#7c3aed'],['merge','審 MR 與合併','#16a34a'],['run','要你跑','#dc2626'],['none','沒在等你','#d1d5db']];
 const GROUP_MIN=5;
 const COLLAPSE_KEY='opsx-board-collapsed';
-const needsYou=c=>!!c.waiting;
+const needsYou=c=>!!c.needs_you;
 const waitsOnYou=c=>needsYou(c)||subWaiting(c,data.sessions||[]).length>0;
 function waitCat(c){
   const w=c.waiting;
-  if(!w)return 'none';
+  if(!w||!needsYou(c))return 'none';
   if(w.type==='可以合併'||w.type==='等你審')return 'merge';
   if(w.needs==='run'||w.type==='終端機等待輸入')return 'run';
   if(w.type==='等待授權')return 'approval';
@@ -1143,14 +1145,14 @@ function pageBoard(){
   }).join('');
   const dc=ui.drawer&&byKey(ui.drawer);
   const [un,orph]=strayLists();
-  return `${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
+  return `${coordinatorUnreachableHtml(data)}${coordinatorStaleHtml(data)}${dispatchPausedHtml(data)}${mainStaleHtml(data)}${renderBanner()}${repoGrantsHtml()}${overview(cards)}<div class="board">${cols}</div>${strayHtml(un,orph)}${dc?drawerHtml(pendApply(dc,key(dc),live.pending)):''}`;
 }
 /* 範圍選到單一 repo 時多一行長期授權（grants.toml） */
 function repoGrantsHtml(){
   if(F.scope!=='repo')return '';
   const c=data.cards.find(c=>c.repo===F.srepo);const g=c&&c.grants_repo||{};
   const on=Object.keys(g).filter(k=>g[k]===true);
-  return `<div class="repo-grants"><b>此 repo 長期授權</b>${on.length?on.map(k=>`<span class="on">${esc(GRANT_LABEL[k]||k)}</span>`).join('<span class="faint">·</span>'):'<span class="faint">無</span>'}<span class="faint mono" style="font-size:11px;margin-left:auto" title="合併永遠要問；收回：編輯 ~/.local/state/opsx/grants.toml">grants.toml</span></div>`;
+  return `<div class="repo-grants"><b>此 repo 長期授權</b>${on.length?on.map(k=>`<span class="on">${esc(GRANT_LABEL[k]||k)}</span>`).join('<span class="faint">·</span>'):'<span class="faint">無</span>'}<span class="faint mono" style="font-size:11px;margin-left:auto" title="合併永遠要問；授權存在 ~/.local/state/opsx-protected/grants.toml（沙盒寫不進去），收回在沙盒外的終端機編輯那個檔；state 目錄的 grants.toml 不算數">grants.toml</span></div>`;
 }
 
 /* ---------- 卡片細節頁 ---------- */
@@ -1185,7 +1187,7 @@ function sideFacts(c){
 function drawerHtml(c){
   const k=c.repo+'/'+c.slug;
   return `<div class="scrim" data-act="drawer-close"></div><aside class="drawer" id="drawer" role="dialog" aria-label="卡片抽屜" tabindex="-1" data-key="${esc(k)}">
-  <header class="dh${c.waiting?' you':''}">${bot(c,32)}<div style="min-width:0;flex:1"><h1>${esc(c.title)}</h1><div class="meta"><span class="tag">${esc(c.section)}</span>${priorityBadge(c)}<span class="tag mono">${esc(k)}</span></div></div><div class="d-links"><button class="link" data-act="drawer-detail">開啟細節 →</button><button class="sm ghost" data-act="drawer-close" aria-label="關閉抽屜">✕</button></div></header>
+  <header class="dh${needsYou(c)?' you':''}">${bot(c,32)}<div style="min-width:0;flex:1"><h1>${esc(c.title)}</h1><div class="meta"><span class="tag">${esc(c.section)}</span>${priorityBadge(c)}<span class="tag mono">${esc(k)}</span></div></div><div class="d-links"><button class="link" data-act="drawer-detail">開啟細節 →</button><button class="sm ghost" data-act="drawer-close" aria-label="關閉抽屜">✕</button></div></header>
   ${c.waiting?askBox(c):'<p class="note">沒有在等你</p>'}
   <div class="side">${sideFacts(c)}</div></aside>`;
 }
@@ -1421,6 +1423,17 @@ function coordinatorUnreachableHtml(d){
 function dispatchPausedHtml(d){
   return d.dispatch_paused?`<div class="banner stale" role="status"><span class="t">暫停派新卡</span>dispatch-paused 在：協調者不派新卡、不補收件匣；重派死掉的卡、gate 通知照常。刪掉狀態目錄的 dispatch-paused 就恢復</div>`:'';
 }
+/* 主 checkout 落後：PATH 上的 opsx 跑的是主 checkout 那份程式，落後就是舊版。協調者跟上 main 那輪刪掉狀態檔，banner 就消失 */
+function mainStaleHtml(d){
+  const stale=Object.entries(d.main_checkout_stale||{});
+  const rows=stale.map(([repo,st])=>{
+    const files=Array.isArray(st.files)?st.files:[];
+    return `${esc(repo)} 落後 ${esc(st.behind)} 個 commit：${esc(st.reason)}${files.length?`（${files.map(esc).join('、')}）`:''}`;
+  });
+  /* 只有改動擋住 pull 才有東西可看；分岔或連不上時叫人跑 git status 沒有用（coordinate.py MAIN_BLOCKED） */
+  const hint=stale.some(([,st])=>st.reason==='沒 commit 的改動擋住 pull')?'。在主 checkout 跑 git status 看擋住的改動':'';
+  return rows.length?`<div class="banner stale" role="status"><span class="t">主 checkout 落後</span>${rows.join('；')}${hint}</div>`:'';
+}
 function renderBanner(){
   if(bannerClosed||!tl)return '';
   const close=`<button class="sm" data-act="banner-close">關閉</button>`;
@@ -1581,20 +1594,23 @@ const MAX_ATTACH=10*1024*1024;
 const ONE_LINER_MAX=200;  /* 同 herdr-board/server.py 的 ONE_LINER_MAX */
 const CARD_NAME_RE=/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;  /* 同 bin/lib/new.sh 的 name_re */
 /* 沒有檔、只有一行且不超過 ONE_LINER_MAX 字，走 /api/new（source: me，跟以前一樣）；多行、過長的一行或有檔走 /api/paste，由 server 拆出一句話並把全文存成 paste.md（/api/new 的 body 只有 64 KB）。
-   name 是卡名，server 轉成 opsx new --name，也會是 PR 名和 branch 名 */
-function newRequest(text,files,repo,name){
+   name 是卡名，server 轉成 opsx new --name，也會是 PR 名和 branch 名。
+   一句話含守衛字眼時 opsx new 要說是不是安全問題：security 勾了就帶 security: true（server 標成安全事故），
+   選填的 notSecurity 有填才帶，server 轉成 --not-security。兩者二擇一，由 submitNew 擋下兩個都給的情況，這裡不替使用者丟掉任一邊 */
+function newRequest(text,files,repo,name,notSecurity,security){
   const lines=text.split(/\r\n|\r|\n/).filter(l=>l.trim());
   if(!lines.length&&!files.length)return null;
-  const where=repo?{repo}:{};
-  if(lines.length===1&&!files.length&&lines[0].trim().length<=ONE_LINER_MAX)return {path:'new',body:{name,text:lines[0].trim(),...where}};
-  return {path:'paste',body:{name,text:text.trim(),files:files.map(f=>({name:f.name,data:f.data})),...where}};
+  const reason=(notSecurity||'').trim();
+  const extra={...(repo?{repo}:{}),...(reason?{not_security:reason}:{}),...(security?{security:true}:{})};
+  if(lines.length===1&&!files.length&&lines[0].trim().length<=ONE_LINER_MAX)return {path:'new',body:{name,text:lines[0].trim(),...extra}};
+  return {path:'paste',body:{name,text:text.trim(),files:files.map(f=>({name:f.name,data:f.data})),...extra}};
 }
 function splitBySize(files){return [files.filter(f=>f.size<=MAX_ATTACH),files.filter(f=>f.size>MAX_ATTACH)];}
 let newFiles=[];  /* {name, size, data(base64)}，加進清單時就讀好 */
 /* newGen 在 closeNew 時加一，關掉之後才讀完的檔對不上就丟掉；newReading 是還在讀的批數，讀完前不准送出 */
 let newGen=0,newReading=0;
 function openNew(){$('#newbar').hidden=false;$('#new-where').textContent=newRepo()?'建在 '+F.srepo:'進待分類';$('#new-where').title=newRepo()?'':'範圍選到單一 repo 才直接建殼';$('#new-name').focus();}
-function closeNew(){$('#newbar').hidden=true;$('#new-name').value='';$('#new-text').value='';newFiles=[];newGen++;renderNewFiles();}
+function closeNew(){$('#newbar').hidden=true;$('#new-name').value='';$('#new-text').value='';$('#new-not-security').value='';$('#new-security').checked=false;newFiles=[];newGen++;renderNewFiles();}
 function renderNewFiles(){$('#new-files').innerHTML=newFiles.map((f,i)=>`<li><span class="mono">${esc(f.name)}</span><button class="ghost sm" data-act="new-unattach" data-i="${i}" aria-label="移除 ${esc(f.name)}">×</button></li>`).join('');}
 function readBase64(file){
   return new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result.slice(r.result.indexOf(',')+1));r.onerror=()=>bad(r.error);r.readAsDataURL(file);});
@@ -1618,16 +1634,20 @@ function submitNew(){
   if(newReading){toast('附件還在讀，讀完再送',true);return;}
   if(ui.busy){toast('上一個動作還在跑，輸入先留著，等一下再送',true);return;}
   const text=$('#new-text').value,name=$('#new-name').value.trim(),sent=newFiles.slice(),gen=newGen;
-  const req=newRequest(text,sent,newRepo(),name);if(!req)return;
+  const reason=$('#new-not-security').value,security=$('#new-security').checked;
+  const req=newRequest(text,sent,newRepo(),name,reason,security);if(!req)return;
   if(!name){toast('先填卡名：它會是卡名、PR 名和 branch 名',true);$('#new-name').focus();return;}
   if(!CARD_NAME_RE.test(name)||name.length>32){toast('卡名要是 kebab-case（小寫英文開頭，小寫英數以單一 - 連接），最多 32 字：'+name,true);$('#new-name').focus();return;}
-  const where=req.body.repo?' --repo '+req.body.repo:'';
+  if(req.body.security&&req.body.not_security){toast('「是安全問題」與「不是安全問題的理由」只能選一個：取消勾選或清掉理由',true);$('#new-not-security').focus();return;}
+  const where=(req.body.repo?' --repo '+req.body.repo:'')+(req.body.not_security?' --not-security '+req.body.not_security:'')+(req.body.security?' --kind-of-work incident --impact security':'');
   const label=req.path==='new'?`opsx new --name ${name}${where} -- ${req.body.text}`:`opsx new --name ${name}${where}${req.body.files.map(f=>' --attach '+f.name).join('')}（貼上）`;
   act(label,async()=>{
     const r=await api.post(req.path,req.body);
     if(gen===newGen){
       newFiles=newFiles.filter(f=>!sent.includes(f));
       if($('#new-text').value===text)$('#new-text').value='';
+      if($('#new-not-security').value===reason)$('#new-not-security').value='';
+      if(security&&$('#new-security').checked)$('#new-security').checked=false;
       if(!newFiles.length&&!$('#new-text').value)closeNew();else renderNewFiles();
     }
     return r;
@@ -1810,7 +1830,7 @@ document.addEventListener('change',e=>{
   const r=e.target.closest('[data-unfiled]');if(r&&e.target.matches('select'))ui.fileRepo[r.dataset.unfiled]=e.target.value;
 });
 document.addEventListener('keydown',e=>{
-  if(e.target.id==='new-text'||e.target.id==='new-name'){
+  if(e.target.id==='new-text'||e.target.id==='new-name'||e.target.id==='new-not-security'){
     if(e.isComposing)return;
     if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();submitNew();}
     else if(e.key==='Escape')closeNew();

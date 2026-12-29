@@ -16,11 +16,22 @@ assert d["tests"]=="unknown", d
 assert re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$", d["at"]), d["at"]
 PY
 
-# --- tests 旗標：寫了就留，下一次沒給要保留 ---
-opsx status apply 8/8 "測試 agent" --tests green || fail "tests flag"
-python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["tests"]=="green",d' "$S"
-opsx status review 1/7 "diff" || fail "status 2"
-python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));assert d["tests"]=="green" and d["phase"]=="review",d' "$S"
+# --- tests 旗標：同一站沒給要保留；換站沒給變 unknown；babysit 是合法站名；不認得的站名不動 status.json（open-tasks-hidden-by-mr D2）---
+st_field() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$S" "$1"; }
+# <上次站> <這次站> <這次多帶的參數，- 是不帶> <結束碼> <tests>
+tests_row() {
+  opsx status "$1" 1/8 "上次" --tests green >/dev/null || fail "準備 $1 失敗"
+  local rc=0 extra=(); [ "$3" = - ] || extra=($3)
+  opsx status "$2" 2/8 "這次" ${extra[@]+"${extra[@]}"} >/dev/null 2>&1 || rc=$?
+  if [ "$4" = 0 ]; then assert_eq "$rc" 0 "$1 → $2 $3"; else [ "$rc" -ne 0 ] || fail "$1 → $2 要非 0"; fi
+  assert_eq "$(st_field tests)" "$5" "$1 → $2 $3 的 tests"
+}
+tests_row apply apply - 0 green
+tests_row apply review - 0 unknown
+tests_row review babysit - 0 unknown
+tests_row apply review "--tests red" 0 red
+tests_row apply deploy - 1 green
+assert_eq "$(st_field phase)" apply "不認得的站名不動 status.json"
 
 # --- --change 指定 slug（不在卡的 branch 上也能寫）---
 mkdir -p "$R/openspec/changes/other"; printf 'schema: opsx\n' > "$R/openspec/changes/other/.openspec.yaml"
@@ -41,7 +52,7 @@ assert_rc 2 opsx status apply 1/8 x --tests maybe
 assert_rc 2 opsx status apply 1/8 x --change nope
 
 # --- --show 印目前的，沒有檔印 none ---
-out="$(opsx status --show)"; echo "$out" | grep -q "review 1/7" || fail "show: $out"
+out="$(opsx status --show)"; echo "$out" | grep -q "apply 1/8 · 上次" || fail "show: $out"
 rm "$S"; out="$(opsx status --show)"; assert_eq "$out" "none"
 
 # --- worker：一般分支是 session ---
