@@ -5,7 +5,8 @@
 set -euo pipefail
 HOOK_INPUT="$(cat)"
 OPSX_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
+# export：stage.sh 不經 bin/opsx 直接起 testrecord.py，它從環境讀這個變數
+export OPSX_STATE_DIR="${OPSX_STATE_DIR:-$HOME/.local/state/opsx}"
 # shellcheck source=/dev/null
 source "$OPSX_ROOT/bin/lib/stage.sh"
 # shellcheck source=/dev/null
