@@ -2,7 +2,7 @@
 
 用法："$OPSX_PY" -I codex_trust.py <cwd>
   0：opsx-workflow plugin 的 hook 都在、都啟用、都 trusted（或由組織 managed）
-  3：不是，stdout 印原因
+  3：不是，stdout 印原因與每種原因的修法
   2：問不到 codex（找不到、app-server 起不來、逾時、回了錯誤），stdout 印原因
 
 信任狀態問 codex 自己（`codex app-server` 的 hooks/list，回每支 hook 的 trustStatus），不自己算 config.toml
@@ -166,16 +166,29 @@ def raise_walk_error(error: OSError) -> None:
     raise error
 
 
+PRESS_TRUST = "開一次 codex，啟動畫面「Hooks need review」選 Trust all and continue"
+TRUST_ALL = "在 terminal " + PRESS_TRUST
+# codex 0.174 的說明：Use `/hooks` to view and manage lifecycle hooks.
+ENABLE_HOOK = "在 terminal 開一次 codex，用 /hooks 打開被停用的 opsx hook"
+REINSTALL_FIX = "重跑 codex plugin add %s@%s，再%s（重裝後內容變了，要重新信任）" % (PLUGIN, PLUGIN, PRESS_TRUST)
+
+
+def install_fix(root: Path) -> str:
+    return "在 terminal 跑 codex plugin marketplace add %s 與 codex plugin add %s@%s，再%s" % (root, PLUGIN, PLUGIN, PRESS_TRUST)
+
+
 def problems(hooks: list, root: Path) -> list:
+    """每條是 (原因, 修法)。四種原因的修法不同，放在一起才不會跟 dispatch 的訊息對不上（design D1）。"""
     mine = [h for h in hooks if (h.get("pluginId") or "").split("@")[0] == PLUGIN]
     if not mine:
-        return ["codex 沒有載入 %s plugin 的 hook（沒裝或沒啟用）" % PLUGIN]
+        # design D4：沒裝與裝了但 plugin 停用，hooks/list 都回空，修法都是重裝
+        return [("codex 沒有載入 %s plugin 的 hook（沒裝或沒啟用）" % PLUGIN, install_fix(root))]
     bad = []
     for h in mine:
         if not h["enabled"]:
-            bad.append("%s 被停用" % h["key"])
+            bad.append(("%s 被停用" % h["key"], ENABLE_HOOK))
         elif h["trustStatus"] not in OK_STATUS:
-            bad.append("%s 是 %s" % (h["key"], h["trustStatus"]))
+            bad.append(("%s 是 %s" % (h["key"], h["trustStatus"]), TRUST_ALL))
     if bad:
         return bad
     sources = {Path(h["sourcePath"]) for h in mine}
@@ -193,9 +206,14 @@ def problems(hooks: list, root: Path) -> list:
                     if plugin_files(source.parent.parent) == current:
                         continue
             except (OSError, ValueError) as e:
-                return [f"無法比對 codex plugin 副本 {source}：{e}，請重跑 codex plugin add"]
-        return [f"codex plugin 副本 {source} 與目前的 opsx 不一致，請重跑 codex plugin add"]
+                return [(f"無法比對 codex plugin 副本 {source}：{e}", REINSTALL_FIX)]
+        return [(f"codex plugin 副本 {source} 與目前的 opsx 不一致", REINSTALL_FIX)]
     return []
+
+
+def message(bad: list) -> str:
+    fixes = list(dict.fromkeys(fix for _, fix in bad))
+    return "；".join(reason for reason, _ in bad) + "。修法：" + "；".join(fixes)
 
 
 def main(cwd: str) -> int:
@@ -206,7 +224,7 @@ def main(cwd: str) -> int:
         return 2
     bad = problems(hooks, Path(__file__).resolve().parents[2])
     if bad:
-        print("；".join(bad))
+        print(message(bad))
         return 3
     return 0
 

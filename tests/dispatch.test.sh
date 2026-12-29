@@ -207,26 +207,38 @@ codex_hooks() { # <trustStatus of opsx PreToolUse> <enabled> [<trustStatus of op
   printf '[{"cwd":"%s","errors":[],"warnings":[],"hooks":[{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:pre_tool_use:0:0","eventName":"preToolUse","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":%s},{"key":"opsx-workflow@opsx-workflow:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"opsx-workflow@opsx-workflow","source":"plugin","sourcePath":"%s","trustStatus":"%s","enabled":true},{"key":"warp@claude-code-warp:hooks/hooks.json:stop:0:0","eventName":"stop","pluginId":"warp@claude-code-warp","source":"plugin","trustStatus":"untrusted","enabled":true}]}]' "$R" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "$1" "$2" "$CODEX_PLUGIN_COPY/hooks/hooks.json" "${3:-trusted}" > "$FX/codex-hooks.json"
 }
 export OPSX_TEST_CODEX_HOOKS="$FX/codex-hooks.json"
-# <label> <這列獨有的訊息> <trust|noanswer>：拒派要非 0，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json。
-# trust（信任、啟用、副本不成立）要叫人選 Trust all；noanswer（問不到 codex）要說問不到、不叫人選 Trust all
+# <label> <這列獨有的訊息> <trust|disabled|missing|stale|noanswer>：拒派要非 0，且沒碰 herdr、沒開 worktree、沒寫 dispatch.json。
+# hook 沒生效的四種原因各有自己的修法（codex-trust-plugin-missing-msg D1），訊息都保留 --mode interactive；
+# noanswer（問不到 codex）要說問不到、不叫人選 Trust all
 refused() {
   : > "$OPSX_FAKE_LOG"
   out="$(opsx dispatch codex-card --agent codex --mode autopilot 2>&1)"; [ $? -ne 0 ] || fail "$1: 要拒派"
   [[ "$out" == *"$2"* ]] || fail "$1: 訊息要含「$2」: $out"
-  if [ "$3" = trust ]; then
-    [[ "$out" == *'Trust all'* ]] || fail "$1: 信任類的拒派要說選 Trust all: $out"
-  else
-    [[ "$out" == *'問不到 codex'* && "$out" != *'Trust all'* && "$out" != *Traceback* ]] || fail "$1: 問不到 codex 要說問不到、不叫人選 Trust all、不 traceback: $out"
-  fi
+  [[ "$out" == *'--mode interactive'* ]] || fail "$1: 訊息要含 --mode interactive: $out"
+  case "$3" in
+    trust) [[ "$out" == *'Trust all'* ]] || fail "$1: 信任狀態不成立要說選 Trust all: $out" ;;
+    disabled) [[ "$out" == *'/hooks'* && "$out" != *'Trust all'* ]] || fail "$1: 被停用要說用 /hooks 打開、不叫人選 Trust all: $out" ;;
+    missing)
+      [[ "$out" == *"codex plugin marketplace add $OPSX_ROOT"* ]] || fail "$1: 沒載入要給 marketplace add 與 opsx 根目錄: $out"
+      [[ "$out" == *'codex plugin add opsx-workflow@opsx-workflow'*'Trust all'* ]] || fail "$1: 沒載入時 codex plugin add 要在 Trust all 之前: $out" ;;
+    stale) [[ "$out" == *'codex plugin add'*'Trust all'* ]] || fail "$1: 副本過期要先重跑 codex plugin add 再選 Trust all: $out" ;;
+    *) [[ "$out" == *'問不到 codex'* && "$out" != *'Trust all'* && "$out" != *Traceback* ]] || fail "$1: 問不到 codex 要說問不到、不叫人選 Trust all、不 traceback: $out" ;;
+  esac
   assert_eq "$(cat "$OPSX_FAKE_LOG")" "" "$1: 拒派不碰 herdr"
   [ ! -d "$R/.claude/worktrees/codex-card" ] || fail "$1: 拒派不開 worktree"
   python3 -I -c 'import json,sys;assert "Acmecorp-CS/codex-card" not in json.load(open(sys.argv[1]))' "$OPSX_STATE_DIR/dispatch.json" || fail "$1: 拒派不寫 dispatch.json"
 }
 codex_hooks untrusted true; refused "沒信任" "是 untrusted" trust
 codex_hooks modified true; refused "hook 改版後信任失效" "是 modified" trust
-codex_hooks trusted false; refused "opsx hook 被停用" "被停用" trust
+codex_hooks trusted false; refused "opsx hook 被停用" "被停用" disabled
 codex_hooks trusted true untrusted; refused "PreToolUse 已信任但 Stop 沒信任" "是 untrusted" trust
-printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin" "沒有載入" trust
+printf '[]' > "$FX/codex-hooks.json"; refused "沒裝 opsx plugin" "沒有載入" missing
+# 兩種原因同時成立：一支停用、一支 untrusted，兩種修法都印
+codex_hooks trusted false untrusted; refused "一支停用一支 untrusted" "被停用" trust
+[[ "$out" == *'/hooks'* ]] || fail "停用加 untrusted 也要給 /hooks: $out"
+# 兩支都 untrusted：原因各印，同一句修法只印一次
+codex_hooks untrusted true untrusted; refused "兩支都 untrusted" "是 untrusted" trust
+assert_eq "$(printf '%s' "$out" | grep -o 'Trust all' | wc -l | tr -d ' ')" 1 "同一句修法只印一次: $out"
 # 問不到 codex（PATH 上沒有）不能當成已信任
 out="$(PATH=/usr/bin:/bin python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 2 "沒有 codex 要回 2: $out"
 [[ "$out" == *'PATH 上找不到 codex'* && "$out" != *Traceback* ]] || fail "沒有 codex 要說 PATH 上找不到、不 traceback: $out"
@@ -279,22 +291,20 @@ codex_hooks managed true
 out="$(python3 -I "$OPSX_ROOT/bin/lib/codex_trust.py" "$R" 2>&1)"; assert_eq "$?" 0 "managed 要算信任: $out"
 codex_hooks trusted true
 printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/hooks/opsx-grant-gate.sh"
-refused "信任的 hook 腳本過期" "不一致" trust
-[[ "$out" == *'codex plugin add'* ]] || fail "過期副本要提示重裝: $out"
+refused "信任的 hook 腳本過期" "不一致" stale
 cp "$OPSX_ROOT/hooks/opsx-grant-gate.sh" "$CODEX_PLUGIN_COPY/hooks/"
 printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/bin/opsx"
-refused "信任的 bin 腳本過期" "不一致" trust
+refused "信任的 bin 腳本過期" "不一致" stale
 cp "$OPSX_ROOT/bin/opsx" "$CODEX_PLUGIN_COPY/bin/"
 # design D7：codex worker 照副本的 skills/ 做卡，skill 舊了也要拒派
 printf '\n<!-- stale copy -->\n' >> "$CODEX_PLUGIN_COPY/skills/apply/SKILL.md"
-refused "副本的 skill 過期" "不一致" trust
-[[ "$out" == *'codex plugin add'* ]] || fail "skill 過期要提示重裝: $out"
+refused "副本的 skill 過期" "不一致" stale
 cp "$OPSX_ROOT/skills/apply/SKILL.md" "$CODEX_PLUGIN_COPY/skills/apply/"
 # skill 讀的 references、templates、schemas 改了也要拒派（每個目錄挑一個追蹤的檔改）
 for d in references templates schemas; do
   f="$(git -C "$OPSX_ROOT" ls-files -- "$d" | head -1)"; [ -n "$f" ] || fail "$d 底下要有追蹤的檔"
   printf '\n# stale copy\n' >> "$CODEX_PLUGIN_COPY/$f"
-  refused "副本的 $d 過期" "不一致" trust
+  refused "副本的 $d 過期" "不一致" stale
   cp "$OPSX_ROOT/$f" "$CODEX_PLUGIN_COPY/$f"
 done
 # design D13：只比 git 追蹤的檔，副本多一個 .DS_Store 不是程式，不拒派
