@@ -50,7 +50,6 @@ awk 'index($0,"### ⚠ marks")==1{on=1} /^## /{on=0} on' "$SK" > "$WARN"
 [ -s "$WARN" ] || fail "section missing: ⚠ marks"
 for k in '`照 design Dn`' '`照 design Dn（agent 自定）`' '`bug：違反 design Dn`' '`沒經過決定`' '`程式整理`' \
   'A ⚠ that matches a D only in part is `沒經過決定`' \
-  'An unreachable branch is `程式整理` even when it contradicts a D' \
   'Dn is not a user'"'"'s Dn' \
   '`協調者代決：design Dn`' 'its 理由 line says the coordinator decided it' '協調者代決, 協調者代答, 協調者 … 代決 or 協調者 … 代答' \
   'or the 理由 line starts with 協調者判斷： or 協調者 <日期> 判斷' \
@@ -79,10 +78,28 @@ for k in '#### Sorting ⚠ marks against the spec' \
   '「要改：違反規格 <source>」 for a `bug：違反規格 <source>` mark' \
   'one line after that feature'"'"'s condition table, `照規格：D2 照 spec-F4.r149 AC4-21' \
   '`改規格：spec-F4.r149 AC4-21（D4 照 design D9）`' \
-  'An unreachable branch is `程式整理` even when it contradicts the spec' \
   'with a `spec:` line, the marks the spec settles'; do
   assert_fixed "$k" "$WARN"
 done
+# 跑不到的分支是 Dn 或規格條目在 diff 裡唯一的實作時算違反；另有跑得到的實作才算程式整理；看不出來算沒經過決定（logic-map-rebuild-converge D1、D2、D4）
+SPEC_SORT="$FX/spec-sort"; DESIGN_SORT="$FX/design-sort"
+awk 'index($0,"#### Sorting ⚠ marks against the spec")==1{on=1} index($0,"#### Sorting ⚠ marks against design.md")==1{on=0} on' "$SK" > "$SPEC_SORT"
+awk 'index($0,"#### Sorting ⚠ marks against design.md")==1{on=1} /^## /{on=0} on' "$SK" > "$DESIGN_SORT"
+[ -s "$SPEC_SORT" ] && [ -s "$DESIGN_SORT" ] || fail "section missing: Sorting ⚠ marks"
+assert_fixed 'An unreachable branch that is the only implementation of a spec entry in the diff is `bug：違反規格 <source>`: the behavior the entry asks for never runs, so the entry is not done.' "$SPEC_SORT"
+assert_fixed 'An unreachable branch that contradicts an entry the diff implements on another path that can run is `程式整理`, because it never runs.' "$SPEC_SORT"
+assert_fixed 'When you cannot tell whether the diff implements the entry on another path that can run, the mark is `沒經過決定`, so the user sees it.' "$SPEC_SORT"
+assert_fixed 'An unreachable branch that is the only implementation of a design Dn in the diff is `bug：違反 design Dn`: the behavior Dn asks for never runs, so Dn is not done.' "$DESIGN_SORT"
+assert_fixed 'An unreachable branch that contradicts a Dn the diff implements on another path that can run is `程式整理`, because it never runs.' "$DESIGN_SORT"
+assert_fixed 'When you cannot tell whether the diff implements Dn on another path that can run, the mark is `沒經過決定`, so the user sees it.' "$DESIGN_SORT"
+assert_fixed '`程式整理`: the branch cannot be reached, for example the type is wider than the schema allows, and no design Dn or spec entry is implemented only by it.' "$DESIGN_SORT"
+# 跑得到的分支不套這條（反例）：兩段都寫明
+for f in "$SPEC_SORT" "$DESIGN_SORT"; do
+  assert_fixed 'A branch that can run is sorted by the rules above, never by this one.' "$f"
+done
+# 舊句「跑不到就算程式整理，即使跟規格或 D 相反」不在
+assert_not_fixed 'An unreachable branch is `程式整理` even when it contradicts the spec' "$SK"
+assert_not_fixed 'An unreachable branch is `程式整理` even when it contradicts a D' "$SK"
 # 舊句叫違反規格寫成違反 design，跟 D7 衝突；部分涵蓋不再改對 design.md（D2）
 assert_not_fixed 'do not invent a separate label for it' "$SK"
 assert_not_fixed 'or an entry covers it only in part: sort it against design.md' "$SK"
