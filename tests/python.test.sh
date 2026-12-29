@@ -62,6 +62,8 @@ out="$(bash_hook "$FX" 'pnpm test')"; assert_eq "$(decision "$out")" allow "不�
 out="$(bash_hook "$R" 'opsx init --global')"; assert_eq "$(decision "$out")" allow "修法那一條要放行"
 for m in interactive stopped; do
   printf '{"r/c1":{"mode":"%s","grants":[]}}' "$m" > "$OPSX_STATE_DIR/dispatch.json"
+  # 沙盒外重派或停卡兩處都寫（bin/lib/dispatch.sh、bin/lib/stop.sh）；閘門前面已把 autopilot 記進受保護位置
+  printf '{"r/c1":{"mode":"%s"}}' "$m" > "${OPSX_STATE_DIR}-protected/authz.json"
   out="$(bash_hook "$R" 'git push')"; assert_eq "$(decision "$out")" allow "缺 python 檔時 $m 卡不歸閘門管"
 done
 printf '{"r/c1":{"mode":"drive","grants":[]}}' > "$OPSX_STATE_DIR/dispatch.json"

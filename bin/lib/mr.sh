@@ -43,6 +43,15 @@ mr_url_parts() { # <url>
   esac
 }
 
+# Stop hook 的 forge 上限：hook 要在 8 秒內結束，forge 之後的 stop_reason 和寫狀態檔還要約 2 秒，
+# 所以給 6 減已用秒數，至少 1、最多 5
+mr_stop_timeout() { # <已用秒數>
+  local t=$(( 6 - $1 ))
+  [ "$t" -gt 5 ] && t=5
+  [ "$t" -lt 1 ] && t=1
+  printf '%s\n' "$t"
+}
+
 mr_cache() { # <url>
   printf '%s/cache/mr-%s.json\n' "$OPSX_STATE_DIR" "$(printf '%s' "$1" | shasum | cut -c1-12)"
 }
@@ -99,7 +108,7 @@ opsx_mr() {
 }
 
 mr_json() { # <card dir>
-  local d="$1" url ttl cache raw rc=0 forge iid proj out tmp age body
+  local d="$1" url ttl cache raw rc=0 forge iid proj out tmp age body errf errline
   url="$(st_mr_url "$d")"
   if [ -z "$url" ]; then
     printf '{"url": null, "state": "none", "head_sha": null, "conditions": null, "blocked_on": null, "pipeline_status": null, "stuck": null, "error": null, "created_at": null, "merged_at": null}\n'; return
@@ -112,11 +121,13 @@ mr_json() { # <card dir>
     if [ "${OPSX_MR_STALE_OK:-}" = 1 ]; then mr_stale_out "$body" "$age" "$ttl"; mr_refresh_bg "$d" "$cache"; return; fi
   fi
   mr_url_parts "$url"; forge="$MR_FORGE"; proj="$MR_PROJ"; iid="$MR_IID"
+  errf="$(mktemp "${TMPDIR:-/tmp}/opsx-mr-err.XXXXXX")"
   case "$forge" in
-    github) raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>/dev/null)" || rc=$? ;;
-    *) raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>/dev/null)" || rc=$? ;;
+    github) raw="$(mr_forge gh pr view "$iid" -R "$proj" --json state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefOid,createdAt,mergedAt 2>"$errf")" || rc=$? ;;
+    *) raw="$(mr_forge glab mr view "$iid" -R "$proj" -F json 2>"$errf")" || rc=$? ;;
   esac
-  out="$(OPSX_MR_RAW="$raw" OPSX_MR_RC="$rc" "$OPSX_PY" -I - "$url" "$forge" "$proj" "$iid" <<'PY'
+  errline="$(sed -n '/[^[:space:]]/{p;q;}' "$errf")"; rm -f "$errf"
+  out="$(OPSX_MR_RAW="$raw" OPSX_MR_RC="$rc" OPSX_MR_ERRLINE="$errline" "$OPSX_PY" -I - "$url" "$forge" "$proj" "$iid" <<'PY'
 import json, os, sys
 url, forge, proj, iid = sys.argv[1:5]
 raw = os.environ.get("OPSX_MR_RAW", "").strip()   # heredoc 占了 stdin，原始 JSON 走環境變數
@@ -128,6 +139,8 @@ if not raw:
         out["error"] = "%s 逾時（%s 秒）" % (tool, os.environ["OPSX_MR_TIMEOUT"])
     elif rc == "127":
         out["error"] = "%s 跑不起來：找不到 perl 或 %s" % (tool, tool.split()[0])
+    elif os.environ.get("OPSX_MR_ERRLINE"):
+        out["error"] = "%s 失敗：%s" % (tool, os.environ["OPSX_MR_ERRLINE"])
     else:
         out["error"] = "%s 沒回東西（沒登入、沒網路、或 project 不對）" % tool
     print(json.dumps(out)); sys.exit()
