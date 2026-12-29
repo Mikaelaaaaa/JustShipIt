@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hook 的執行環境：hook 直接起的測試紀錄判定讀得到狀態目錄，hooks.json 列的 hook 在 git 裡可執行。
+# hook 的執行環境：hook 直接起的測試紀錄判定讀得到狀態目錄。hook 腳本的執行位元由 tests/hook-scripts-executable.test.sh 守。
 # 驗收：openspec/changes/stop-hook-testrecord-env/specs/test-run-record/spec.md
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 export CLAUDE_PLUGIN_ROOT="$OPSX_ROOT"
@@ -34,28 +34,4 @@ out="$(sg_unset)"
 case "$out" in *KeyError*) fail "沒設 OPSX_STATE_DIR 時判定不能崩潰：$out" ;; esac
 reason="$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)"
 case "$reason" in *"還沒 review"*) ;; *) fail "紀錄全綠要往 review 推：$out" ;; esac
-
-# ---------- hooks.json 列的 hook 在 git 裡可執行 ----------
-# 查 git index 不查工作目錄的 -x：本機 chmod 過的檔在 git 裡仍可能是 644，新 checkout 上就跑不起來
-hook_modes() { # <repo 根>：印 hooks.json 列的、在 git index 不是 100755 的 hook，一行一個
-  jq -r '.. | objects | select(has("command")) | .command' "$1/hooks/hooks.json" \
-    | sed -nE 's#^"?\$\{CLAUDE_PLUGIN_ROOT\}/(hooks/[^" ]+)"?.*#\1#p' | sort -u \
-    | while IFS= read -r f; do
-        case "$(git -C "$1" ls-files -s -- "$f")" in 100755\ *) ;; *) printf '%s\n' "$f" ;; esac
-      done
-}
-
-# 正例：這個 repo 的 hooks.json 每支 hook 都是 100755，而且有讀到 test-run-record.sh
-jq -r '.. | objects | select(has("command")) | .command' "$OPSX_ROOT/hooks/hooks.json" | grep -q 'hooks/test-run-record.sh' \
-  || fail "hooks.json 要列 hooks/test-run-record.sh"
-bad="$(hook_modes "$OPSX_ROOT")"
-assert_eq "$bad" "" "hooks.json 列的 hook 在 git index 要是 100755"
-
-# 反例：hooks.json 列的 hook 在 git index 是 644，檢查要點名它
-P="$(mk_repo plug)"
-mkdir -p "$P/hooks"
-printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\\"${CLAUDE_PLUGIN_ROOT}/hooks/x.sh\\""}]}]}}' > "$P/hooks/hooks.json"
-printf '#!/usr/bin/env bash\n' > "$P/hooks/x.sh"
-git -C "$P" add hooks; git -C "$P" update-index --chmod=-x hooks/x.sh
-assert_eq "$(hook_modes "$P")" "hooks/x.sh" "644 的 hook 要被點名"
 echo ok
