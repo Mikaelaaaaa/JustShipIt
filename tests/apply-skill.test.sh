@@ -442,11 +442,41 @@ has 'Never create or edit report.md for it: review copies the line into `## 實�
 ! grep -qF 'under `## 實跑` in report.md, adding the section' "$FX/apply9" || fail "apply 不能再寫 report.md 的 ## 實跑"
 
 # --- guard-target-repo-gaps/subs/skill-review-apply-docs specs/skill-text-fixes ---
-# Scenario：規格卡逐子句附出處（skeleton step 10 那列；chore 列與 step 3b 同一條規則）
-has '逐子句附 file:line' "$FX/apply10"
-has '已知缺口 → 卡' "$FX/apply10"
+# Scenario：規格卡逐子句附出處（apply-spec-only-clause-check：規則在「spec-only 卡」一節，kind 表下、step 3b、step 10 指向它）
+section "spec-only 卡" > "$FX/speconly"
+[ -s "$FX/speconly" ] || fail "section missing: spec-only 卡"
+has '逐子句附 file:line' "$FX/speconly"
+has '已知缺口 → 卡' "$FX/speconly"
+has '衝突比對' "$FX/speconly"
+has 'every GIVEN, WHEN, THEN and AND step' "$FX/speconly"
+# R1.2–R1.5：規則句是需求內文每一行、同文字出現幾次寫幾行、repo 外路徑不算、刪掉或改名的需求不用列、舊卡與 review 後不查
+has 'every non-empty line of the requirement'"'"'s text' "$FX/speconly"
+! grep -qF 'the first line under `### Requirement:`' "$FX/speconly" || fail "規則句不再只是需求底下第一行"
+has 'gets one line for each time' "$FX/speconly"
+has 'is outside the repo and does not count' "$FX/speconly"
+has 'removes, or renames away from, is left out' "$FX/speconly"
+has 'created on or after 2026-12-30' "$FX/speconly"
+has 'only until review writes report.md' "$FX/speconly"
+has '`- 子句：<the clause as the delta spec writes it' "$FX/speconly"
+has 'replace the red-then-green of step 3b' "$FX/speconly"
+has 'delete it, or rewrite it as 已知缺口 → 卡' "$FX/speconly"
+has '`- 衝突比對：<requirement name>：' "$FX/speconly"
+has "skeleton row 1's first grep of the main spec" "$FX/speconly"
+has 'tracing the control flow' "$FX/speconly"
+has 'tell that row apart' "$FX/speconly"
+has 'never as SHALL or MAY' "$FX/speconly"
 grep -E '^\| \*\*3b\*\* \|' "$SK" > "$FX/apply3b"; has 'tell that row apart' "$FX/apply3b"
-grep -E '^\| chore \|' "$SK" > "$FX/chore"; has '逐子句附 file:line' "$FX/chore"
+has '`## spec-only 卡`' "$FX/apply3b"
+has '`## spec-only 卡`' "$FX/apply10"
+! grep -qF '逐子句附 file:line' "$FX/apply10" || fail "step 10 要指向 spec-only 卡一節，不再自己寫一份"
+# kind 表下的說明：表格之後第一個非空行對每種 kind 指向這一節
+awk '/^\| chore \|/{t=1; next} t && /^\|/{next} t && NF{print; exit}' "$SK" > "$FX/belowkind"
+has 'spec-only 卡' "$FX/belowkind"
+has 'whatever its kind' "$FX/belowkind"
+# Scenario：spec-only 規則不再只掛在 chore 列（反例）
+grep -E '^\| chore \|' "$SK" > "$FX/chore"
+! grep -qF '逐子句附 file:line' "$FX/chore" || fail "chore 列不能再單獨寫逐子句附 file:line"
+! grep -qF 'mr: none' "$FX/chore" || fail "chore 列不能再單獨講 mr: none 卡"
 # Scenario：安全發現排在範圍外規則開頭（skeleton row 6 的第一句）
 grep -F "A problem outside this card's scope" "$SK" > "$FX/row6"
 R6_FIRST="$(sed -E 's/^\| 6 \| //; s/\. .*//' "$FX/row6")"
