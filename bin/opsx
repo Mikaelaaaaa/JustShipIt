@@ -46,6 +46,7 @@ opsx <command> [args]
   candidates <slug> [--repo]           唯讀：explore.md 的 ## 會改的檔案 跟別張沒做完的卡共用的檔案，一張卡一行，附兩邊要改的函式；開發中的標「改成依賴它」
   content-hash <slug> [--repo]         唯讀：mr: none 卡 review 確認行的 content:<雜湊>（tasks.md 點名的 openspec 檔，不存在的檔記成 missing）；檔在卻讀不了退出 1
   spec-paths <slug> [--repo]           唯讀：inbox.md 的 spec: 展開成要讀的規格檔，一行一個絕對路徑，每份文件取最新的版本；讀不到退出 1、stderr 印路徑
+  mr-ref <slug> [--repo]               唯讀：report.md ## MR 段第一個網址的短編號，/-/merge_requests/<n> 印 !<n>、/pull/<n> 印 #<n>，其他不印、退出 0
   file <slug> --repo <path>            待分類搬進 repo：unfiled/<slug>.md 原樣變成殼的 inbox.md
   drop <slug> [--repo <path>] -- <理由>  捨棄：歸檔並標 outcome: declined；不給 repo 就把待分類移到 unfiled/dropped/
   split-out [--repo <path>] <目標> <id>   把目標 inbox.md 裡 id 那段 ## 併入 拆回獨立的殼、刪掉那段與它的 task（做過的不拆），印新 slug
