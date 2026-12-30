@@ -329,13 +329,15 @@ st_no_mr_why() { # <top> <slug>
 st_no_mr_done() { st_no_mr_why "$1" "$2" >/dev/null; } # <top> <slug>
 # mr: none 卡 review 確認的內容雜湊（印不帶 content: 的雜湊）。openspec/ 不在 git 裡、HEAD 不會動，只能看檔的內容。
 # 檔有三類，路徑都相對 <top>：tasks.md 出現的每個 openspec/… 路徑；tasks.md 用卡內相對路徑點名的 specs/…，照卡目錄解析成
-# <card>/specs/…（前面緊接字母、數字、/ . - 的不算，openspec/specs/… 裡的 specs/… 因此不另算）；本卡 specs/ 底下的每個檔，
-# 用 LC_ALL=C 排序接在點名的檔後面。delta 是 mr: none 卡的交付物，有沒有算進來不能看 tasks.md 有沒有寫到它。
-# 全部去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。proposal.md、design.md 不在任何一類裡。
+# <card>/specs/…（前面緊接字母、數字、/ . - 的不算，openspec/specs/… 裡的 specs/… 因此不另算）；本卡 specs/ 底下的每個檔
+# （名字以 . 開頭的不算：Finder 的 .DS_Store、編輯器暫存檔會自己冒出來），用 LC_ALL=C 排序接在點名的檔後面。
+# delta 是 mr: none 卡的交付物，有沒有算進來不能看 tasks.md 有沒有寫到它。
+# 全部去重、照出現順序；每檔一行「路徑<TAB>git hash-object」，整串再 hash-object。
 # 反引號包起來的路徑整條算（檔名含中文時要這樣寫）；沒包的路徑到空白、引號、反引號、, | [ ] ( )、全形標點或中文字為止
 # （「spec.md的需求」算 spec.md，逗號串起的兩條路徑分開算），
 # 再去掉結尾的 #錨點、:行號（review 寫 R task 的 path:line）、粗體的 **（單個 * 是佔位）、> 與句尾標點；之後還含 < * { 的是佔位寫法，不算。
-# 不算的檔：目錄（說明文字常提 openspec/changes/），以及 review 會改的本卡 report.md、status.json、decisions.tsv、gates.md。
+# 不算的檔：目錄（說明文字常提 openspec/changes/）；review 會改的本卡 report.md、status.json、decisions.tsv、gates.md；
+# 本卡 proposal.md、design.md（review 寫的 R task 會用 path:line 點名它們，算進去的話寫進 design.md 的修正也會要求重審）。
 # openspec/workplan.yaml 照算：只調依賴順序的卡改的就是它，不算進去這種卡確認後再改也不會重審。
 # 不存在的檔那一行是「路徑<TAB>missing」：刪檔或搬檔照樣讓雜湊變，review 確認過刪掉後的狀態就對得上。
 # 回 0 印雜湊；有一個檔在卻讀不了、抽路徑的 perl 或列 specs/ 的 find 失敗回 1，stderr 寫原因（Stop hook 當作沒涵蓋）；
@@ -348,13 +350,13 @@ st_content_hash() { # <top> <card dir>
   paths="$(perl -CSD -Mutf8 -ne 'BEGIN { $c = shift @ARGV } while (m{`((?:openspec|specs)/[^`\s]+)`|(openspec/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』\p{Han}]+)|(?<![\w/.-])(specs/[^\s`"'\'',|\[\]()，。、；：（）「」！？【】『』\p{Han}]+)}g) { (my $p = $1 // $2 // $3) =~ s/#.*$//; $p =~ s/:\d+(?:-\d+)?$//; $p =~ s/(?:\*\*|[>.:;])+$//; $p = "$c/$p" if $p =~ m{^specs/}; print "$p\n" unless $p =~ /[<*{]/ }' "$card" "$2/tasks.md")" \
     || { printf '從 tasks.md 抽不出路徑（perl 失敗）\n' >&2; return 1; }
   if [ -d "$2/specs" ]; then
-    spec_files="$(set -o pipefail && cd "$1" && find "$card/specs" -type f | LC_ALL=C sort)" \
+    spec_files="$(set -o pipefail && cd "$1" && find "$card/specs" -type f ! -name '.*' | LC_ALL=C sort)" \
       || { printf '列不出 %s/specs 底下的檔（find 失敗）\n' "$card" >&2; return 1; }
   fi
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in
-      "$card"/report.md|"$card"/status.json|"$card"/decisions.tsv|"$card"/gates.md) continue ;;
+      "$card"/report.md|"$card"/status.json|"$card"/decisions.tsv|"$card"/gates.md|"$card"/proposal.md|"$card"/design.md) continue ;;
     esac
     [ -d "$1/$p" ] && continue
     if [ ! -e "$1/$p" ]; then
