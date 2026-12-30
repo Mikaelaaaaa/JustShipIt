@@ -16,10 +16,10 @@ section "Step 1" > "$STEP1"; section "Step 2" > "$STEP2"; section "Step 3" > "$S
 for f in "$STEP1" "$STEP2" "$STEP3" "$STEP5"; do [ -s "$f" ] || fail "section missing: $f"; done
 
 # 共用輸入改用 --output（正例）
-assert_fixed 'git diff --output=<scratch>/review-<slug>-diff.txt <range>' "$STEP1"
-assert_fixed 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <range>' "$STEP1"
-assert_fixed 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <range>' "$STEP1"
-assert_fixed 'with `git diff -U999999 --output=<scratch>/base-<n>.diff <remote>/main -- <path>`' "$STEP2"
+assert_fixed 'git diff --output=<scratch>/review-<slug>-diff.txt <base>..HEAD' "$STEP1"
+assert_fixed 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <base>..HEAD' "$STEP1"
+assert_fixed 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <base>..HEAD' "$STEP1"
+assert_fixed 'with `git diff -U999999 --output=<scratch>/base-<n>.diff <base> -- <path>`' "$STEP2"
 # 不留重導向寫法（反例）：Step 1 的指令區塊沒有任何一行用 > 寫檔
 BLOCK="$FX/block"; awk '/^```bash/{on=1;next} /^```/{on=0} on' "$STEP1" > "$BLOCK"
 [ -s "$BLOCK" ] || fail "Step 1 少指令區塊"
