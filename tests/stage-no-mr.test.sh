@@ -103,4 +103,27 @@ out="$(line "$R" c)"; has "$out" "pr · c"; has "$out" "workplan mr: none，但 
 R="$(fixture why-nofield)"; workplan "$R" c ""; git -C "$R" branch -q feat/c/mikaela HEAD
 out="$(line "$R" c)"; has "$out" "pr · c"; hasnt "$out" "workplan mr:"
 
+# review 寫完 report.md 之後才答的決定題：下一站是 review，report.md 重寫後回到 archive。lib.sh 把 TZ 定在 Asia/Taipei，touch -t 照它解讀
+# 驗收：openspec/changes/archive-unapplied-gate-answer/specs/review-late-gate-answer/spec.md「晚答的決定題把卡送回 review」
+late_gate() { # <gates.md> <id> <opened_at> <answered_at>
+  printf '## %s\nby: coordinator\ntype: decision\nstatus: answered\nopened_at: %s\n問題: D1 要不要改？\nanswer: 協調者判斷：改 D1\nanswered_at: %s\n' "$2" "$3" "$4" > "$1"
+}
+R="$(fixture late)"; workplan "$R" c "mr: none"; git -C "$R" branch -q feat/c/mikaela HEAD
+late_gate "$R/openspec/changes/c/gates.md" d1-mr-source-contradiction 2026-12-30T12:25:51+08:00 2026-12-30T12:27:40+08:00
+touch -t 202612301226.35 "$R/openspec/changes/c/report.md"
+out="$(line "$R" c)"
+has "$out" "review · c" "決定題在 report.md 之後才答"
+has "$out" "gate d1-mr-source-contradiction 在 review 之後才答" "提示行點名 gate"
+hasnt "$out" "archive" "不送 archive"
+touch -t 202612301229.38 "$R/openspec/changes/c/report.md"
+assert_eq "$(stage "$R" c)" archive "report.md 重寫後回到 archive"
+
+R="$(fixture late-sub)"; workplan "$R" c "mr: none"; git -C "$R" branch -q feat/c/mikaela HEAD
+mkdir -p "$R/openspec/changes/c/subs/s1"
+late_gate "$R/openspec/changes/c/subs/s1/gates.md" s1-pick 2026-12-30T12:25:51+08:00 2026-12-30T12:27:40+08:00
+touch -t 202612301226.35 "$R/openspec/changes/c/report.md"
+out="$(line "$R" c)"
+has "$out" "review · c" "子殼的晚答決定題"
+has "$out" "gate s1-pick 在 review 之後才答" "子殼的 gate id"
+
 echo "stage-no-mr ok"

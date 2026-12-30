@@ -4,7 +4,7 @@
 #   有 tasks.md 且沒有會擋的 open gate 時主殼或子殼 spec 不合 Gherkin 寫法；apply 站 tasks.md 仍有 - [ ]、status.json tests 不是 green、有 commit 但 review 沒跑
 #   （report.md 有「確認: <sha>」且 HEAD 等於該 sha 時不算）、report.md 的「待修（範圍內）」還有項目、workplan mr: none 的卡待修清空後沒有「確認: content:<雜湊>」或跟點名的 openspec 檔現在的內容對不上；
 #   explore 站（explore.md 已存在、卡建立日期晚於 2026-11-10）## 步驟 不齊；
-#   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；
+#   grill / propose / pr / babysit 站該 invoke 下一站而沒有會擋的 open gate；report.md 已在、review 寫完結論後才答了決定題時推回 /review；
 #   wait 站（等你審：MR 與邏輯表都好了、使用者還沒審過）一律放行；
 #   babysit 站若 forge 說 MR 已合併（workplan 還沒標 merged），下一站改成 /archive；
 #   workplan 標 mr: none 且 branch 沒有 commit 的卡在 archive 站也推 /archive（workplan 標 merged 的 archive 站不推）。
@@ -159,8 +159,10 @@ $missing
       fi
     fi
   fi
+  # report.md 在、這裡還判出 review：review 寫完結論後才答的決定題（late_gate_ids），要回 review 把答案寫回
   case "$stage" in
     grill|propose|pr|babysit|archive) ;;
+    review) [ -f "$d/report.md" ] || return 0 ;;
     *) return 0 ;;
   esac
   [ "$(st_open_gates_blocking "$d")" -gt 0 ] && return 0
