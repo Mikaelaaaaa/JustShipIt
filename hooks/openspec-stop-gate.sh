@@ -106,6 +106,15 @@ $missing
       printf '%s' "apply|opsx：$slug 的 tasks.md 還有 $open 個 task 沒勾。要停下來就先把做到一半的 task 做完勾起來（測試綠才准勾），或用寫檔工具（Edit／Write／apply_patch）寫 gates.md 說明卡在哪；不要帶著半個 task 收工。要繼續就 invoke /opsx-workflow:apply ${slug}，不要問要不要接。"
       return 0
     fi
+    # mr: none 卡沒有紅轉綠，子句出處與衝突比對代替它；agent 讀過規則還是會漏，所以擋停時附規則原文
+    missing="$(check_clauses "$(repo_top)" "$slug" "$(session_wt)")"
+    if [ -n "$missing" ]; then
+      printf '%s' "apply|opsx：${slug} 是 mr: none 的規格卡，tasks.md 的子句出處或衝突比對不齊（opsx check ${slug}）：
+$missing
+補齊再停。apply skill「spec-only 卡」一節原文：
+$(spec_only_rule)"
+      return 0
+    fi
     if ! why="$(st_tests_verdict "$(repo_top)" "$slug" "$(session_wt)")"; then
       printf '%s' "apply|opsx：$slug tasks 全勾，但測試紀錄不是全綠：${why}。在 worktree 根前景跑這些測試檔（指令後不接 pipe 或重導，hook 才記得到），全綠再停。"
       return 0

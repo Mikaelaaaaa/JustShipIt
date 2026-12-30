@@ -14,7 +14,7 @@ opsx_check() {
   [ -n "$top" ] || die "check: 不在 git repo 裡，或給 --repo"
   local slug="${args[0]}" dir="$top/openspec/changes/${args[0]}"
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
-  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_clauses "$top" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
   # 歸檔時會掉的 scenario 只印不擋（propose 補回或在 design.md 寫明為什麼刪）；比對跑不成（0、1 以外的退出碼）算缺項。
   # 只在這裡叫：Stop hook source 這個檔但不跑 opsx_check，不能依賴 python
@@ -120,6 +120,94 @@ check_mr() { # <top> <slug>
   local mr; mr="$(wp_pr_field "$1" "$2" mr)"
   [ -z "$mr" ] || [ "$mr" = none ] || st_workplan_merged "$1" "$2" || st_mr_in_report "$1/openspec/changes/$2" \
     || printf 'workplan.yaml: mr: %s 不認得，只認 none\n' "$mr"
+}
+
+# mr: none 卡（只改規格、沒有紅轉綠）tasks.md 全勾後，delta 規格每個子句都要在 tasks.md 有一行出處，每個新需求要有一行衝突比對。
+# 子句是需求下第一個非空行（規則句）與每個 GIVEN、WHEN、THEN、AND 步驟，比對的是去掉 `- **AND** ` 這類前綴後的原文：
+#   - 子句：<原文> → 程式 <路徑>:<行> · 斷言 <路徑>:<行>　或　- 子句：<原文> → 已知缺口 → 卡 <卡名>
+#   - 衝突比對：<需求名>：<同 capability 主規格其他每條需求名，用「、」隔開>
+# 路徑相對程式所在的根（卡的 worktree），檔不存在或行號不在檔內都算缺。斷言分不分得出子句指令判斷不了，留給 apply 的規則與 review。
+# Stop hook 也叫這支：只用 bash 與 awk。
+check_clauses() { # <top> <slug> [<程式所在的根，預設卡的 worktree，找不到用 top>]：一個缺項一行
+  local top="$1" d="$1/openspec/changes/$2" root="${3:-}" f specs=() mains=() cap
+  [ "$(wp_pr_field "$top" "$2" mr)" = none ] && [ -f "$d/tasks.md" ] || return 0
+  ! grep -qE '^[[:space:]]*- \[ \]' "$d/tasks.md" || return 0
+  for f in "$d"/specs/*/spec.md; do
+    [ -f "$f" ] || continue
+    specs+=("$f"); cap="$(basename "$(dirname "$f")")"
+    [ ! -f "$top/openspec/specs/$cap/spec.md" ] || mains+=("$top/openspec/specs/$cap/spec.md")
+  done
+  [ ${#specs[@]} -gt 0 ] || return 0
+  [ -n "$root" ] || root="$(st_card_worktree "$top" "$2" 2>/dev/null)" || root="$top"
+  awk -v tasks="$d/tasks.md" -v delta="$d/specs/" -v root="${root%/}/" '
+    function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    # 不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等
+    function same(a, b) { return length(a) == length(b) && index(a, b) == 1 }
+    function capof(p) { sub(/\/spec\.md$/, "", p); sub(/.*\//, "", p); return p }
+    # 檔的行數；讀不到回 -1。同一個檔只讀一次
+    function nlines(p,   n, r, l) {
+      if (p in cnt) return cnt[p]
+      n = 0; while ((r = (getline l < p)) > 0) n++
+      close(p); cnt[p] = (r < 0) ? -1 : n
+      return cnt[p]
+    }
+    function refs(s, t,   tok, path, nums, k, nk, i, n) {
+      while (match(s, /[A-Za-z0-9_.\/-]+:[0-9]+([,-][0-9]+)*/)) {
+        tok = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+        path = tok; sub(/:[0-9,-]+$/, "", path); nums = substr(tok, length(path) + 2)
+        n = nlines(path ~ /^\// ? path : root path)
+        nk = split(nums, k, /[,-]/)
+        for (i = 1; i <= nk; i++) if (n < 0 || k[i] + 0 < 1 || k[i] + 0 > n) {
+          printf "tasks.md 子句引用不存在：%s（子句「%s」）\n", tok, t; break
+        }
+      }
+    }
+    function clause(t, ln,   i, head, tail, hit) {
+      if (length(t) == 0 || (t in seen)) return
+      seen[t] = 1; head = t " → "
+      for (i = 1; i <= ncl; i++) if (index(cl[i], head) == 1) { tail = substr(cl[i], length(head) + 1); hit = 1; break }
+      if (!hit) { printf "tasks.md 子句缺出處：%s:%d 沒有「子句：%s → …」\n", rel, ln, t; return }
+      if (tail ~ /^已知缺口 → 卡 [^ \t]/) return
+      if (tail ~ /^已知缺口/) { printf "tasks.md 子句已知缺口沒寫卡名：%s:%d「%s」要寫成「已知缺口 → 卡 <卡名>」\n", rel, ln, t; return }
+      if (tail !~ /程式 [^ \t]+:[0-9]/) printf "tasks.md 子句缺程式：%s:%d「%s」\n", rel, ln, t
+      if (tail !~ /斷言 [^ \t]+:[0-9]/) printf "tasks.md 子句缺斷言：%s:%d「%s」\n", rel, ln, t
+      refs(tail, t)
+    }
+    same(FILENAME, tasks) {
+      if ($0 ~ /^[ \t]*- 子句：/) { s = $0; sub(/^[ \t]*- 子句：/, "", s); cl[++ncl] = trim(s) }
+      else if ($0 ~ /^[ \t]*- 衝突比對：/) { s = $0; sub(/^[ \t]*- 衝突比對：/, "", s); cmp[++ncmp] = trim(s) }
+      next
+    }
+    FNR == 1 { cap = capof(FILENAME); isdelta = (index(FILENAME, delta) == 1); rel = substr(FILENAME, length(delta) - 5); fence = 0; on = 0; req = ""; rule = 0 }
+    /^```/ { fence = !fence; next }
+    fence { next }
+    !isdelta { if ($0 ~ /^### Requirement:/) { s = $0; sub(/^### Requirement:/, "", s); mname[cap, ++nm[cap]] = trim(s) } next }
+    /^## / { on = ($0 ~ /^## (ADDED|MODIFIED) /); req = ""; rule = 0; next }
+    !on { next }
+    /^### Requirement:/ { req = $0; sub(/^### Requirement:/, "", req); req = trim(req); rcap[++nr] = cap; rname[nr] = req; rrel[nr] = rel; rule = 1; next }
+    /^#/ { rule = 0; next }
+    req != "" && rule && trim($0) != "" { rule = 0; clause(trim($0), FNR); next }
+    req != "" && /^[ \t]*- \*\*(GIVEN|WHEN|THEN|AND)\*\*/ { s = $0; sub(/^[ \t]*- \*\*[A-Z]+\*\*/, "", s); clause(trim(s), FNR) }
+    END {
+      for (i = 1; i <= nr; i++) {
+        c = rcap[i]; if (!(c in nm)) continue
+        head = "衝突比對：" rname[i] "："; line = ""
+        for (j = 1; j <= ncmp; j++) if (index("衝突比對：" cmp[j], head) == 1) { line = substr("衝突比對：" cmp[j], length(head) + 1); break }
+        if (j > ncmp) { printf "tasks.md 衝突比對缺行：%s 需求「%s」沒有「%s<主規格其他需求名，用「、」隔開>」\n", rrel[i], rname[i], head; continue }
+        split("", listed); nl = split(line, parts, "、")
+        for (k = 1; k <= nl; k++) { p = trim(parts[k]); sub(/。$/, "", p); listed[p] = 1 }
+        for (k = 1; k <= nm[c]; k++) {
+          m = mname[c, k]
+          if (!same(m, rname[i]) && !(m in listed)) printf "tasks.md 衝突比對少一條：%s 需求「%s」少比對「%s」\n", rrel[i], rname[i], m
+        }
+      }
+    }
+  ' "$d/tasks.md" ${mains[@]+"${mains[@]}"} "${specs[@]}"
+}
+
+# apply skill「spec-only 卡」一節的原文，Stop hook 擋停時附上：規則只存在 SKILL.md 一處
+spec_only_rule() {
+  awk '/^```/{fence=!fence} !fence && /^## /{ if (on) exit; on = ($0 ~ /^## spec-only 卡/) } on' "$OPSX_ROOT/skills/apply/SKILL.md"
 }
 
 # 併進這張卡的項目（inbox.md 的 ## 併入 段）要讀得懂，也要有去處：tasks.md 提到它的 id，或已經 opsx split-out。
