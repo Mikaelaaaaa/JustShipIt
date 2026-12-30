@@ -372,6 +372,13 @@ assert_fixed '`allow：hook 沒有輸出`' "$STEP3"
 ! grep -qF -- 'other than 0 and 2' "$STEP3" || fail "退出 2 不能再被除外"
 assert_fixed 'Any non-zero exit, 2 included, is the hook failing' "$STEP3"
 assert_fixed 'or exits with a non-zero code)' "$STEP3"
+# 非零退出的那句跟段尾「exit 2 什麼都不證明」一致，不再叫人讀完 hook 就算證實（spec-card-archive-tail-unmerged R1.6）
+! grep -qF -- 'read the hook before you call the bypass confirmed. The probe runs' "$STEP3" || fail "非零退出不能再寫成讀完 hook 就能證實"
+assert_fixed 'the finding stays unverified, as for any probe that exits 2' "$STEP3"
+# 超時印的 allow 單獨一次不算證實（D2、D7）
+assert_fixed '`allow：hook 超過 <n> 秒…`' "$STEP3"
+assert_fixed 'one such line is not a confirmed bypass on its own' "$STEP3"
+assert_fixed 'quote the hook'"'"'s timeout and how long the probe took' "$STEP3"
 
 # --- No CI 的探查指令要過得了 grant hook：授權閘門只擋寫入 CI 檔，唯讀探查直接點名 CI 路徑（untested-tests-cannot-pass D7）---
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'

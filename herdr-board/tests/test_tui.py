@@ -777,10 +777,16 @@ class MainLoopTest(unittest.TestCase):
         opsx = str(HERE.parent.parent / "bin" / "opsx")
         notes = []
         with mock.patch.object(tui, "draw", lambda *a: notes.append(a[4])):
-            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, *"是因為", "\n", "y", "\n"]))
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, *"是因為", "\n", AFTER_FLUSH, "y", "\n"]))
         self.assertTrue(any("y" in n and "n" in n for n in notes if n), notes)
         self.assertEqual(argvs, [["bash", opsx, "new", "--name", "b", "--kind-of-work", "incident", "--impact", "security",
                                   "--evidence", "x", "--", "x"]], "答錯不送，重問後才送")
+
+    def test_security_question_reask_drops_pasted_lines(self):
+        # 安全欄貼上多行：第一行被拒重問時，緩衝裡的下一行不能替使用者回答
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, *"see below", "\n", *"yes", "\n",
+                                                AFTER_FLUSH, "\x1b"]))
+        self.assertEqual(argvs, [], "重問後緩衝裡的 yes 不送出成安全事故")
 
     def test_security_question_empty_sends_plain(self):
         opsx = str(HERE.parent.parent / "bin" / "opsx")

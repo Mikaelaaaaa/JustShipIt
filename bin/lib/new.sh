@@ -157,7 +157,6 @@ opsx_new() {
   else
     check_fact_flags "$source" "$kind" "$impact" "$evidence"
   fi
-  check_guard_finding "$text" "$evidence" "$kind" "$impact" "$not_security_set" "$not_security" ${files[@]+"${files[@]}"}
   for f in ${files[@]+"${files[@]}"}; do
     [ -f "$f" ] || die "new: --attach 不存在或不是一般檔案：$f"
     [ "$(( $(wc -c < "$f") ))" -le "$OPSX_ATTACH_MAX" ] || die "new: --attach $f 超過 10 MB"
@@ -170,6 +169,8 @@ opsx_new() {
     while [[ "$taken" == *$'\n'"$(lower "$cand")"$'\n'* ]]; do n=$((n+1)); cand="$stem-$n$ext"; done
     taken+="$(lower "$cand")"$'\n'; names+=("$cand")
   done
+  # 附件先過上面的一般檔案與大小檢查才讀：FIFO 或終端機會讓讀檔卡住
+  check_guard_finding "$text" "$evidence" "$kind" "$impact" "$not_security_set" "$not_security" ${files[@]+"${files[@]}"}
 
   text="$(printf '%s' "$text" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
   if [ -n "$home" ] && [ -z "$standalone_set" ]; then

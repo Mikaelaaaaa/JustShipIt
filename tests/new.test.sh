@@ -623,9 +623,16 @@ assert_eq "$?" 0 "附件點名守衛、incident＋security 開卡：$out"
 out="$(agent_new --name ga-plain --kind-of-work planned --attach "$GA/plain.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
 assert_eq "$?" 0 "附件沒有守衛字眼照開：$out"
 # 邊界場景
-printf 'PNG\0\377\376bypass\0' > "$GA/shot.png"
+# 除了 NUL 都是合法 UTF-8：只有 NUL 檢查能讓這個檔被當成二進位
+printf 'bypass\0\n' > "$GA/shot.png"
 out="$(agent_new --name ga-bin --kind-of-work planned --attach "$GA/shot.png" --repo "$GF" -- 看板 token 統計少算一欄)"
 assert_eq "$?" 0 "含 NUL 的二進位不讀：$out"
+# 讀滿 64 KB、最後兩個 byte 是壞 byte 不是切半的字：當二進位
+printf 'bypass\n' > "$GA/badtail.txt"
+head -c 65527 /dev/zero | tr '\0' 'a' >> "$GA/badtail.txt"
+printf '\377\377' >> "$GA/badtail.txt"
+out="$(agent_new --name ga-badtail --kind-of-work planned --attach "$GA/badtail.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "上限處的壞 byte 不算切半的字，整個檔當二進位：$out"
 head -c 65536 /dev/zero | tr '\0' 'a' > "$GA/late.txt"
 printf '\nbypass\n' >> "$GA/late.txt"
 out="$(agent_new --name ga-late --kind-of-work planned --attach "$GA/late.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
@@ -638,4 +645,20 @@ assert_eq "$?" 2 "64 KB 處切半一個字，前面的 bypass 照樣算：$out"
 printf '\264\372\270\325 bypass\n' > "$GA/big5.txt"
 out="$(agent_new --name ga-big5 --kind-of-work planned --attach "$GA/big5.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
 assert_eq "$?" 0 "不是 UTF-8 的 Big5 當二進位：$out"
+# 附件先過「存在、是一般檔案、不超過 10 MB」才交給守衛字眼檢查
+out="$(agent_new --name ga-gone --kind-of-work planned --attach "$GA/no-such.txt" --repo "$GF" -- 守衛被繞過)"
+assert_eq "$?" 2 "附件不存在要拒絕：$out"
+case "$out" in *"不存在或不是一般檔案"*) ;; *) fail "附件不存在要說不存在，不是守衛字眼的拒絕：$out" ;; esac
+# 沒有寫端的 FIFO：opsx new 幾秒內結束，不會卡在讀附件；超過 10 秒就整組殺掉，免得測試卡死
+mkfifo "$GA/pipe"
+out="$(cd "$GF" && export OPSX_CARD=foo && python3 -I -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+try:
+    print("%d %s" % (p.wait(timeout=10), p.stdout.read()))
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    print("timeout")
+' opsx new --name ga-fifo --kind-of-work planned --attach "$GA/pipe" --repo "$GF" -- 看板 token 統計少算一欄)"
+case "$out" in "2 "*"不存在或不是一般檔案"*) ;; *) fail "FIFO 附件要立刻拒絕：$out" ;; esac
 echo ok

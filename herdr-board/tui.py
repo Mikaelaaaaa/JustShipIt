@@ -131,7 +131,7 @@ def main(scr) -> None:
                 # 貼上的多行還在緩衝裡，不清掉第二行會被當成安全欄的回答
                 text = res[1]; box = tm.LineInput(tm.SECURITY_PROMPT, allow_empty=True); curses.flushinp(); note = ""
             elif res is not None and res[0] == "submit" and not asking_reason and tm.security_answer(res[1]) is None:
-                box = tm.LineInput(tm.SECURITY_PROMPT, allow_empty=True); note = tm.SECURITY_RULE
+                box = tm.LineInput(tm.SECURITY_PROMPT, allow_empty=True); curses.flushinp(); note = tm.SECURITY_RULE
             elif res is not None and res[0] == "submit" and not asking_reason and tm.security_answer(res[1]) == "no":
                 asking_reason = True; box = tm.LineInput(tm.REASON_PROMPT, allow_empty=True); curses.flushinp(); note = ""
             elif res is not None:

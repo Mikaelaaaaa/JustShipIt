@@ -4,7 +4,7 @@
     $OPSX_PY -I hookprobe.py probe <plugin 根> <hook 名> <cwd> <指令>
         印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，
         輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」，
-        超過 hooks.json 的 timeout（沒寫 60 秒）印「allow：hook 超過 <n> 秒，指令照樣會執行」；以上都退出 0。
+        超過 hooks.json 的 timeout（沒寫 600 秒）印「allow：hook 超過 <n> 秒，指令照樣會執行」；以上都退出 0。
         stderr 印實際跑的 hook 路徑。hook 不存在、不在 hooks/ 底下、不是 hooks.json 的 PreToolUse Bash hook、
         跑不起來、以任何非零碼結束（含 2），或退出 0 但輸出不是 JSON 時不印判決，stderr 印原因，退出 2。
     $OPSX_PY -I hookprobe.py input <cwd> <tool_name> <tool_input JSON>
@@ -17,6 +17,7 @@ tests/grant-gate-fixture.sh 也叫 input、decision 與 reason：測試餵給 ho
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal
 import subprocess
@@ -53,12 +54,21 @@ def stated(out: str) -> tuple:
     return decision, reason
 
 
-DEFAULT_TIMEOUT = 60   # Claude Code 對沒寫 timeout 的 command hook 的上限（秒）
+DEFAULT_TIMEOUT = 600   # Claude Code 對沒寫 timeout 的 command hook 的上限（秒），https://code.claude.com/docs/en/hooks Timeouts
+
+
+def timeout_limit(raw) -> float:
+    """hooks.json 裡一支 hook 的 timeout 換成秒數；沒寫用 DEFAULT_TIMEOUT，不是有限正數時沒有上限可用。"""
+    if raw is None:
+        return DEFAULT_TIMEOUT
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw) or raw <= 0:
+        raise Broken("hooks.json 的 timeout 不是正數：%r" % (raw,))
+    return float(raw)
 
 
 def bash_pretooluse(hooks: str) -> dict:
-    """{hook 檔名: timeout 秒}：hooks.json 裡掛在 PreToolUse、matcher 含 Bash 的 hook。
-    別的檔（_lib.sh、Stop hook）沒有 Bash 判決可問。"""
+    """{hook 檔名: hooks.json 寫的 timeout，沒寫是 None}：掛在 PreToolUse、matcher 含 Bash 的 hook。
+    別的檔（_lib.sh、Stop hook）沒有 Bash 判決可問。timeout 只在試問那支時才解析，別支寫壞不擋這支。"""
     try:
         with open(os.path.join(hooks, "hooks.json"), encoding="utf-8") as f:
             entries = json.load(f).get("hooks", {}).get("PreToolUse", [])
@@ -69,7 +79,7 @@ def bash_pretooluse(hooks: str) -> dict:
         if "Bash" not in str(entry.get("matcher", "")).split("|"):
             continue
         for h in entry.get("hooks", []):
-            names[os.path.basename(str(h.get("command", "")).strip('"'))] = float(h.get("timeout") or DEFAULT_TIMEOUT)
+            names[os.path.basename(str(h.get("command", "")).strip('"'))] = h.get("timeout")
     return names
 
 
@@ -84,7 +94,7 @@ def resolve(root: str, name: str) -> tuple:
     limits = bash_pretooluse(hooks)
     if os.path.basename(path) not in limits:
         raise Broken("%s 不是 hooks.json 裡 PreToolUse Bash 的 hook" % name)
-    return path, limits[os.path.basename(path)]
+    return path, timeout_limit(limits[os.path.basename(path)])
 
 
 def probe(root: str, name: str, cwd: str, command: str) -> tuple:
@@ -102,9 +112,15 @@ def probe(root: str, name: str, cwd: str, command: str) -> tuple:
     try:
         out, err = proc.communicate(hook_input(cwd, "Bash", {"command": command}), timeout=limit)
     except subprocess.TimeoutExpired:
-        # Claude Code 超時就中斷 hook、照樣執行指令。殺整個 process group：hook 的子行程握著 pipe 時 communicate 會一直等
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
+        # Claude Code 超時就中斷 hook、照樣執行指令。殺整個 process group：hook 的子行程握著 pipe 時 communicate 會一直等。
+        # 用 setsid 離開 group 的子行程殺不到，所以不再讀到 pipe 關掉，只等 hook 本身結束
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.stdout.close()
+        proc.stderr.close()
+        proc.wait()
         return "allow", "hook 超過 %g 秒，指令照樣會執行" % limit
     err = err.strip()[:500]
     # 非零退出（含 2）是 hook 出錯，不是判決（使用者 D18 沒有把 2 除外）

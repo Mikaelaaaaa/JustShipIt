@@ -54,10 +54,11 @@ assert_eq "$rc" 2 "hook 退出 2 時 probe 退出 2：$(cat "$OUT")"
 assert_eq "$(cat "$OUT")" "" "hook 退出 2 不印判決"
 grep -qF 'blocker.sh 退出 2：blocked by test' "$ERR" || fail "hook 退出 2 要在 stderr 印退出碼與原因：$(cat "$ERR")"
 
-# 時間上限照 hooks.json 那支 hook 的 timeout，沒寫用 60 秒；超時印 allow、退出 0
+# 時間上限照 hooks.json 那支 hook 的 timeout，沒寫用 600 秒；超時印 allow、退出 0
+# 同一份 hooks.json 裡別支 hook 的 timeout 寫壞（word.sh、neg.sh），不影響試問其他 hook
 TR="$FX/timeout-root"; mkdir -p "$TR/hooks"
 for e in bin schemas references; do ln -s "$OPSX_ROOT/$e" "$TR/$e"; done
-printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/sleeper.sh","timeout":1},{"type":"command","command":"x/hooks/quick.sh","timeout":5},{"type":"command","command":"x/hooks/untimed.sh"},{"type":"command","command":"x/hooks/forker.sh","timeout":1}]}]}}' > "$TR/hooks/hooks.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/sleeper.sh","timeout":1},{"type":"command","command":"x/hooks/quick.sh","timeout":5},{"type":"command","command":"x/hooks/untimed.sh"},{"type":"command","command":"x/hooks/forker.sh","timeout":1},{"type":"command","command":"x/hooks/escaper.sh","timeout":1},{"type":"command","command":"x/hooks/word.sh","timeout":"fast"},{"type":"command","command":"x/hooks/neg.sh","timeout":-1}]}]}}' > "$TR/hooks/hooks.json"
 probe_tr() { rc=0; (cd "$R" && OPSX_ROOT="$TR" opsx probe-hook "$@") > "$OUT" 2> "$ERR" || rc=$?; }
 DENY_JSON="'{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"own verdict\"}}'"
 printf '#!/usr/bin/env bash\ncat >/dev/null\nsleep 5\necho %s\n' "$DENY_JSON" > "$TR/hooks/sleeper.sh"
@@ -72,7 +73,17 @@ assert_eq "$(cat "$OUT")" "deny：own verdict" "quick.sh 在上限內印自己�
 cp "$TR/hooks/quick.sh" "$TR/hooks/untimed.sh"
 probe_tr untimed.sh -- 'git status'
 assert_eq "$(cat "$OUT")" "deny：own verdict" "沒寫 timeout 的 hook 不會誤判超時"
-assert_eq "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hookprobe; print("%g" % hookprobe.bash_pretooluse(sys.argv[2])["untimed.sh"])' "$OPSX_ROOT/bin/lib" "$TR/hooks")" 60 "沒寫 timeout 取 60 秒"
+assert_eq "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hookprobe; print("%g" % hookprobe.timeout_limit(None))' "$OPSX_ROOT/bin/lib")" 600 "沒寫 timeout 取 600 秒"
+# timeout 不是有限正數：不印判決、說原因、退出 2，不會立刻判超時
+printf '#!/usr/bin/env bash\ncat >/dev/null\n' > "$TR/hooks/word.sh"
+cp "$TR/hooks/word.sh" "$TR/hooks/neg.sh"
+probe_tr word.sh -- 'git status'
+assert_eq "$rc" 2 "timeout 是字串退出 2：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "" "timeout 是字串不印判決"
+assert_grep 'timeout' "$ERR"
+probe_tr neg.sh -- 'git status'
+assert_eq "$rc" 2 "timeout 是負數退出 2：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" "" "timeout 是負數不印判決"
 # 背景子行程握著輸出：probe 照樣在上限後結束，子行程也一起中斷
 printf '#!/usr/bin/env bash\ncat >/dev/null\n( sleep 5; touch "%s" ) &\nsleep 5\n' "$FX/late" > "$TR/hooks/forker.sh"
 started=$(date +%s); probe_tr forker.sh -- 'git status'; took=$(( $(date +%s) - started ))
@@ -81,6 +92,12 @@ assert_eq "$(cat "$OUT")" "allow：hook 超過 1 秒，指令照樣會執行" "f
 [ "$took" -lt 4 ] || fail "子行程握著輸出時 probe 花了 $took 秒"
 sleep 6
 [ ! -e "$FX/late" ] || fail "超時後 hook 的子行程還留著"
+# 子行程用 setsid 離開 process group、還握著輸出：殺不到它，probe 也不等它，照樣在上限後結束
+printf '#!/usr/bin/env bash\ncat >/dev/null\npython3 -c "import os, time; os.setsid(); time.sleep(8)" &\nsleep 5\n' > "$TR/hooks/escaper.sh"
+started=$(date +%s); probe_tr escaper.sh -- 'git status'; took=$(( $(date +%s) - started ))
+assert_eq "$rc" 0 "escaper.sh 超時退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "allow：hook 超過 1 秒，指令照樣會執行" "escaper.sh 超時印 allow"
+[ "$took" -lt 4 ] || fail "setsid 的子行程握著輸出時 probe 花了 $took 秒"
 
 # 退出 0 但輸出不是 JSON 也算讀不懂
 printf '#!/usr/bin/env bash\necho not json\n' > "$BR/hooks/garbled.sh"
