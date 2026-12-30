@@ -453,4 +453,73 @@ R6_FIRST="$(sed -E 's/^\| 6 \| //; s/\. .*//' "$FX/row6")"
 grep -qF '閘門繞過' <<< "$R6_FIRST" || fail "第 6 列第一句要提閘門繞過: $R6_FIRST"
 # design D17（review R2.2）：資料遺失也照 incident 開，跟 review Step 4 一致
 grep -qF 'data-loss' <<< "$R6_FIRST" || fail "第 6 列第一句要提資料遺失: $R6_FIRST"
+
+# --- apply-spec-delta-rules 1.1：寫 delta 需求前比對主規格，改名用 RENAMED 加 MODIFIED（specs/apply-spec-delta）---
+grep -E '^\| 1 \|' "$SK" > "$FX/apply1"
+has 'first grep the main spec of the same capability (`openspec/specs/<capability>/spec.md`)' "$FX/apply1"
+has 'becomes a MODIFIED under the old name, not a new ADDED' "$FX/apply1"
+has 'rename it with RENAMED and write the MODIFIED under the new name' "$FX/apply1"
+# 反例：改名後不再 ADDED 同名，也不教 REMOVED 加 ADDED
+has 'the same delta never ADDs a requirement with that new name' "$FX/apply1"
+has 'a rename is never written as REMOVED plus ADDED' "$FX/apply1"
+has 'writes the same MODIFIED in the sub-shell and the main shell' "$FX/apply1"
+
+# --- apply-spec-delta-rules 1.2：MODIFIED 的舊 scenario 標題照原字保留，標記另加新 scenario ---
+has 'A MODIFIED keeps every scenario title of the main spec'"'"'s requirement word for word' "$FX/apply1"
+has 'never appends a mark to an old title' "$FX/apply1"
+# R1.3：opsx check 以需求為單位要正例與反例（check.sh flushreq），補標記照需求補，不照標題補
+has 'at least one （正例） and one （反例） scenario' "$FX/apply1"
+has 'add one new scenario for each missing mark' "$FX/apply1"
+! grep -qF 'when an old title lacks' "$FX/apply1" || fail "第 1 列不能再以單一舊標題為單位補標記"
+
+# --- apply-spec-delta-rules 2.2：mr: none 的子 change 直接寫主 checkout（specs/subchange-apply）---
+awk '/^`mr: none`/{print "MRNONE"} /^1\. /{print "STEP1"; exit}' "$SUBS" > "$FX/mrnone-order"
+[ "$(head -1 "$FX/mrnone-order")" = MRNONE ] || fail "子 change 一節步驟 1 之前要有以 \`mr: none\` 開頭的分支"
+grep -E '^`mr: none`' "$SUBS" > "$FX/mrnone"
+has 'opens no worktree, makes no commit and runs no `opsx stack`' "$FX/mrnone"
+has 'straight in the 主 checkout' "$FX/mrnone"
+# 反例：capability 重疊的不並行
+has 'whose capabilities overlap are done one after another in this pane' "$FX/mrnone"
+has 'no `isolation`' "$FX/mrnone"
+# R1.1：只排除 worktree、commit、stack，其餘步驟照用
+! grep -qF 'steps 2 to 8 below do not apply' "$FX/mrnone" || fail "mr: none 分支不能整段排除步驟 2 到 8"
+has 'only once every sub-change in its workplan `depends-on` is checked' "$FX/mrnone"
+has 'Steps 4, 5 and 8 apply as written' "$FX/mrnone"
+has 'run no git command that writes' "$FX/mrnone"
+has 'checks off the sub-change'"'"'s `<子>` item in the main shell'"'"'s tasks.md' "$FX/mrnone"
+# 反例：副本一致不夠勾；R1.2：只看指向這個子殼的行
+has 'prints a line pointing at that sub-shell' "$FX/mrnone"
+! grep -qF 'both print nothing' "$FX/mrnone" || fail "勾子殼 task 不能要求整卡驗證器完全沒輸出"
+has 'against the main spec' "$FX/mrnone"
+has 'is only a copy check' "$FX/mrnone"
+
+# --- apply-spec-delta-rules R2：使用者裁示 D12–D14 ---
+grep -E '^   - Spec deltas:' "$SUBS" > "$FX/step3delta"
+[ -s "$FX/step3delta" ] || fail "子 change 一節步驟 3 沒有 Spec deltas 那一條"
+# D12：session 不收 DONE 時，subagent 照貼的三種行除外
+has 'a 依據 line, a gate line, or a line about a dropped scenario whose reason design.md already states does not count' "$FX/step3delta"
+# D13：誰接手修，修完再跑兩個檢查
+has 'a new subagent on that sub-change'"'"'s branch fixes those lines' "$FX/step3delta"
+has 'runs `opsx scenario-check <主>` and `opsx check <主>` again' "$FX/step3delta"
+has 'the session fixes those lines itself' "$FX/mrnone"
+has 'runs `opsx scenario-check <主>` and `opsx check <主>` again' "$FX/mrnone"
+# D14：mr: none 的 subagent 不勾子殼 tasks.md
+has 'does not check off the sub-shell'"'"'s tasks.md' "$FX/mrnone"
+
+# --- apply-spec-delta-rules 3.1：沙盒擋下的刪除，gate 建議 mv 到 moved-out（specs/apply-gates）---
+# 第 5 列別處已有 needs: run、by: coordinator，所以把刪除那一句單獨抽出來再斷言
+grep -E '^\| 5 \|' "$SK" | grep -oE 'For a delete the sandbox or dontAsk blocks.*the full moved-out path exists' > "$FX/apply5del"
+[ -s "$FX/apply5del" ] || fail "第 5 列沒有刪除被擋改 mv 的那一句"
+has '~/.local/state/opsx/moved-out/<卡名>-<YYYYMMDD>/<repo 相對的父目錄>/' "$FX/apply5del"
+has 'may be deleted once the card is archived (卡歸檔後可刪)' "$FX/apply5del"
+has 'do not run the mv yourself' "$FX/apply5del"
+# R1.4：刪檔要使用者授權（gate delete-gate-runner，協調者判斷 A）
+has '`type: approval` gate with `action: delete` and `needs: run`' "$FX/apply5del"
+has 'never with `by: coordinator`' "$FX/apply5del"
+! grep -qF 'and `by: coordinator`' "$FX/apply5del" || fail "刪除改 mv 的 gate 不能交協調者代跑"
+# R1.5：絕對路徑、保留 repo 相對父目錄，同名不互蓋
+has 'the worktree'"'"'s absolute path' "$FX/apply5del"
+has 'do not overwrite each other' "$FX/apply5del"
+# 反例：只確認一邊不勾
+has 'the original path is gone and the full moved-out path exists' "$FX/apply5del"
 echo ok
