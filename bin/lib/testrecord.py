@@ -3,7 +3,7 @@
 用法（經 opsx test-record，見 bin/lib/test-record.sh）：
     $OPSX_PY -I testrecord.py add <主 repo 根> <cwd> <卡> <卡資料夾> <hook|answer> <指令> <gate 標題> <opened_at> <ok|failed>
         輸出從 stdin；failed 是指令以非 0 結束，這次的檔都不算綠；不是測試指令或認不得輸出時退出 3、不寫；answer 的指令是 gate 的建議原文，從中取出測試指令；取不到、有好幾條、建議帶 ::、貼回的答案沒帶跟它一樣的指令、或貼回的 pytest 輸出沒有每檔一行時只記總數，輸出有失敗則列到的檔（或建議裡那個檔）照寫成紅。
-        輸出有兩行以上總結行、或 pytest 紀錄裡的檔沒有測試定義時退出 3、不寫；以失敗結束的執行照寫紅，貼回的答案看得到失敗時也當成失敗的執行照寫紅。
+        輸出有兩行以上總結行、或 pytest 紀錄裡的檔沒有測試定義（從 SKIPPED 行認出的整檔跳過檔除外，它們只記 skipped）時退出 3、不寫；以失敗結束的執行照寫紅，貼回的答案看得到失敗時也當成失敗的執行照寫紅。
         寫進去的紀錄沒有每檔結果時照樣退出 0，stderr 印含「不算任何檔」的一句；pytest 有檔整檔跳過、沒加 -rs 看不出是哪個時也一樣，那句含「整檔跳過」。gate 標題非空時，現在的內容跟開那個 gate 時記的不同就退出 4、不寫
     $OPSX_PY -I testrecord.py gate <主 repo 根> <cwd> <卡> <gates.md>                        開著的 needs: run gate 各記一次當下的指紋；新記的 gate 建議的 pytest 帶 -q 或 -v 時 stderr 印含「不會算任何檔」的一句
     $OPSX_PY -I testrecord.py verdict <主 repo 根> <cwd> <卡> [<檔>…]                        每檔一行 <檔>\tgreen|red|missing\t<原因>；全綠才退出 0
@@ -791,9 +791,12 @@ def add(main_top: str, cwd: str, card: str, card_dir: str, source: str, cmd: str
             print("opsx test-record: 紀錄裡的檔 %s 不存在或不在這次指令的範圍內（輸出裡可能有測試印出的假檔行），不寫紀錄：%s"
                   % ("、".join(bad), cmd), file=sys.stderr)
             return NOT_RECOGNISED
-        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8、D13）
+        # -q -s 下測試印的假檔名會黏上 pytest 的進度字元，存在且在範圍內的檔也要真的有案例（design D8、D13）。
+        # whole 的檔來自 SKIPPED 行，解析時已驗過，只記 skipped、判紅，本來就沒有測試定義，不在這裡查
         if kind[0] == "pytest":
             for f in files:
+                if f in whole:
+                    continue
                 why = no_test_reason(os.path.join(wt, f))
                 if why:
                     print("opsx test-record: 紀錄裡的檔 %s %s；確認這個檔真的有測試，或從指令拿掉它後重跑，不寫紀錄：%s" % (f, why, cmd), file=sys.stderr)

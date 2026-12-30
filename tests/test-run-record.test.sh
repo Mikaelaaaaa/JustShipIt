@@ -998,6 +998,7 @@ class TestData: pass|Test 開頭的類別裡沒有 test 方法
 test_one = 1|test 開頭的是變數不是函式
 class TestData(object): pass|基底只有 object 的空 Test 類別
 def helper():\n    def test_inner(): pass|test 函式在別的函式裡面
+import pytest\npytest.skip("no dep", allow_module_level=True)|只有模組層 skip 的檔出現在每檔結果行，照擋
 EOF
 # 語法錯誤另給訊息：不是檔沒有測試，是 opsx 用的 python 解析不了
 printf 'def test_x(:\n' > "$R/tests/test_nodef.py"
