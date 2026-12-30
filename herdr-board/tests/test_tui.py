@@ -808,13 +808,46 @@ class MainLoopTest(unittest.TestCase):
         for other in ("!", "是因為", "yy", "按鈕壞掉"):
             self.assertIsNone(tm.security_answer(other), other)
 
-    def test_refusal_shows_error_without_asking_again(self):
-        refused = proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…")
+    GUARD_REFUSED = proc([], rc=2, err="opsx: new: 一句話、--evidence 或附件點名守衛…要說是不是安全問題：…")
+
+    def test_guard_refusal_asks_security_again_keeping_name_and_text(self):
+        # D8：被守衛字眼擋下時回到安全欄，卡名與一句話留著，回 y 就用同一張卡重送
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
         notes = []
         with mock.patch.object(tui, "draw", lambda *a: notes.append(a[4])):
-            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "放行", "\n", AFTER_FLUSH, "\n"]), Replies([refused]))
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", *"security-guard 放行了 symlink", "\n", AFTER_FLUSH, "\n",
+                                                    AFTER_FLUSH, "y", "\n"]),
+                          Replies([self.GUARD_REFUSED, proc([], out="me-1\n")]))
+        self.assertEqual(argvs[1], ["bash", opsx, "new", "--name", "b", "--kind-of-work", "incident", "--impact", "security",
+                                    "--evidence", "security-guard 放行了 symlink", "--", "security-guard 放行了 symlink"])
+        self.assertIn(tm.GUARD_REASK, notes, "底列說明 y／n 各帶什麼")
+
+    def test_guard_refusal_no_then_reason_resends(self):
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", *"放行", "\n", AFTER_FLUSH, "\n",
+                                                AFTER_FLUSH, "n", "\n", AFTER_FLUSH, *"文件錯字", "\n"]),
+                      Replies([self.GUARD_REFUSED, proc([], out="me-1\n")]))
+        self.assertEqual(argvs[1], ["bash", opsx, "new", "--name", "b", "--not-security", "文件錯字", "--", "放行"])
+
+    def test_guard_refusal_esc_drops_the_card(self):
+        # 重問時按 Esc 只關掉輸入框；舊行為沒有框，Esc 會落到一般模式把 TUI 關掉
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "放行", "\n", AFTER_FLUSH, "\n", AFTER_FLUSH, "\x1b"]),
+                      Replies([self.GUARD_REFUSED]))
+        self.assertEqual(len(argvs), 1, "Esc 放棄，不重送")
+
+    def test_other_refusal_shows_error_without_asking_again(self):
+        refused = proc([], rc=2, err="opsx: new: 卡名 b 已經有了")
+        boxes, notes = [], []
+        with mock.patch.object(tui, "draw", lambda *a: (notes.append(a[4]), boxes.append(a[6]))):
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, "\n", AFTER_FLUSH, "j"]),
+                          Replies([refused]))
         self.assertEqual(len(argvs), 1, "被拒不再問、不重送")
-        self.assertTrue(any("要說是不是安全問題" in n for n in notes), notes)
+        self.assertIsNone(boxes[-1], "不是安全問題的拒絕不開安全欄")
+        self.assertTrue(any("已經有了" in n for n in notes), notes)
+
+    def test_guard_refusal_marker_matches_opsx_new(self):
+        # TUI 認拒絕靠這段字；new.sh 改了措辭這裡會紅
+        self.assertIn(tm.GUARD_REFUSAL, (HERE.parent.parent / "bin" / "lib" / "new.sh").read_text())
 
     def test_new_argv_not_security(self):
         self.assertEqual(tm.new_argv("/root", WDATA, None, "b", "x", "不是守衛"),

@@ -240,6 +240,8 @@ SECURITY_PROMPT = "+ 是安全問題嗎？y/n（空的略過）："
 REASON_PROMPT = "+ 不是安全問題的理由（空的略過）："
 SECURITY_RULE = "只收 y 或 n（是／否），空的略過"
 YES, NO = {"y", "yes", "是"}, {"n", "no", "否"}
+GUARD_REFUSAL = "要說是不是安全問題"   # bin/lib/new.sh check_guard_finding 拒絕訊息裡的字；換別的回答就開得成，所以 TUI 重問
+GUARD_REASK = "一句話提到守衛，要說是不是安全問題：y 標成安全事故，n 要寫理由，Esc 放棄"
 
 
 def security_answer(reply: str) -> str | None:

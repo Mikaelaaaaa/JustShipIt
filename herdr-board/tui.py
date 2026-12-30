@@ -144,6 +144,10 @@ def main(scr) -> None:
                     env = {k: v for k, v in os.environ.items() if k != "OPSX_CARD"}   # 繼承 OPSX_CARD 的話，使用者按 + 開的卡會被當成 agent 開的
                     r = subprocess.run(argv, capture_output=True, text=True, env=env)
                     note = tm.outcome(argv, r, "收件匣 +1：%s" % r.stdout.strip())
+                    if r.returncode != 0 and tm.GUARD_REFUSAL in r.stderr:
+                        box = tm.LineInput(tm.SECURITY_PROMPT, allow_empty=True); curses.curs_set(1)
+                        note = tm.GUARD_REASK; asking_reason = False
+                        continue
                 new_name = None; text = None; asking_reason = False
             continue
         k = scr.getch()
