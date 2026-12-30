@@ -3,10 +3,10 @@
 用法：
     $OPSX_PY -I hookprobe.py probe <plugin 根> <hook 名> <cwd> <指令>
         印 allow 或 deny（有原因時接「：<原因>」），hook 沒輸出時印「allow：hook 沒有輸出」，
-        輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」；hook 退出 2 印「deny：<stderr>」，
-        其他非零碼印「allow：hook 退出 <n>，指令照樣會執行：<stderr>」；以上都退出 0。
+        輸出的 JSON 沒有判決欄位時印「allow：hook 沒有判決欄位」，
+        超過 hooks.json 的 timeout（沒寫 60 秒）印「allow：hook 超過 <n> 秒，指令照樣會執行」；以上都退出 0。
         stderr 印實際跑的 hook 路徑。hook 不存在、不在 hooks/ 底下、不是 hooks.json 的 PreToolUse Bash hook、
-        跑不起來，或退出 0 但輸出不是 JSON 時 stderr 印原因，退出 2。
+        跑不起來、以任何非零碼結束（含 2），或退出 0 但輸出不是 JSON 時不印判決，stderr 印原因，退出 2。
     $OPSX_PY -I hookprobe.py input <cwd> <tool_name> <tool_input JSON>
         印 hook 讀的 PreToolUse 輸入。
     $OPSX_PY -I hookprobe.py decision|reason
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 
@@ -52,58 +53,68 @@ def stated(out: str) -> tuple:
     return decision, reason
 
 
-def bash_pretooluse(hooks: str) -> set:
-    """hooks.json 裡掛在 PreToolUse、matcher 含 Bash 的 hook 檔名。別的檔（_lib.sh、Stop hook）沒有 Bash 判決可問。"""
+DEFAULT_TIMEOUT = 60   # Claude Code 對沒寫 timeout 的 command hook 的上限（秒）
+
+
+def bash_pretooluse(hooks: str) -> dict:
+    """{hook 檔名: timeout 秒}：hooks.json 裡掛在 PreToolUse、matcher 含 Bash 的 hook。
+    別的檔（_lib.sh、Stop hook）沒有 Bash 判決可問。"""
     try:
         with open(os.path.join(hooks, "hooks.json"), encoding="utf-8") as f:
             entries = json.load(f).get("hooks", {}).get("PreToolUse", [])
     except (OSError, ValueError, AttributeError) as e:
         raise Broken("讀不了 %s/hooks.json：%s" % (hooks, e)) from e
-    names = set()
+    names = {}
     for entry in entries:
         if "Bash" not in str(entry.get("matcher", "")).split("|"):
             continue
         for h in entry.get("hooks", []):
-            names.add(os.path.basename(str(h.get("command", "")).strip('"')))
+            names[os.path.basename(str(h.get("command", "")).strip('"'))] = float(h.get("timeout") or DEFAULT_TIMEOUT)
     return names
 
 
-def resolve(root: str, name: str) -> str:
-    """hook 名只收 hooks/ 正下方、hooks.json 掛在 PreToolUse Bash 的檔：probe 不能拿來跑任意腳本。"""
+def resolve(root: str, name: str) -> tuple:
+    """(hook 路徑, timeout 秒)。hook 名只收 hooks/ 正下方、hooks.json 掛在 PreToolUse Bash 的檔：probe 不能拿來跑任意腳本。"""
     hooks = os.path.realpath(os.path.join(root, "hooks"))
     path = os.path.realpath(os.path.join(hooks, name))
     if os.path.dirname(path) != hooks:
         raise Broken("%s 不在 %s/ 底下" % (name, hooks))
     if not os.path.isfile(path):
         raise Broken("沒有這支 hook：%s" % path)
-    if os.path.basename(path) not in bash_pretooluse(hooks):
+    limits = bash_pretooluse(hooks)
+    if os.path.basename(path) not in limits:
         raise Broken("%s 不是 hooks.json 裡 PreToolUse Bash 的 hook" % name)
-    return path
+    return path, limits[os.path.basename(path)]
 
 
 def probe(root: str, name: str, cwd: str, command: str) -> tuple:
-    path = resolve(root, name)
+    path, limit = resolve(root, name)
     cwd = os.path.abspath(cwd)
     print("probe-hook: 跑 %s" % path, file=sys.stderr)
     env = dict(os.environ)
     env["CLAUDE_PLUGIN_ROOT"] = root   # 判的是這次 opsx 的版本，不是環境裡已安裝那份的 _lib.sh（D20）
     env["OPSX_PROBE"] = "1"   # has_grant 只查不用，「這次」授權留給真的那一次
     try:
-        run = subprocess.run(["bash", path], input=hook_input(cwd, "Bash", {"command": command}),
-                             capture_output=True, text=True, cwd=cwd, env=env, check=False)
+        proc = subprocess.Popen(["bash", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, cwd=cwd, env=env, start_new_session=True)
     except OSError as e:
         raise Broken("%s 跑不起來：%s" % (name, e)) from e
-    err = run.stderr.strip()[:500]
-    # Claude Code 只在 hook 退出 2 時擋下（stderr 是原因）；其他非零碼只是 hook 出錯，指令照樣執行（D31）
-    if run.returncode == 2:
-        return "deny", err
-    if run.returncode != 0:
-        return "allow", "hook 退出 %d，指令照樣會執行%s" % (run.returncode, "：" + err if err else "")
-    if not run.stdout.strip():
+    try:
+        out, err = proc.communicate(hook_input(cwd, "Bash", {"command": command}), timeout=limit)
+    except subprocess.TimeoutExpired:
+        # Claude Code 超時就中斷 hook、照樣執行指令。殺整個 process group：hook 的子行程握著 pipe 時 communicate 會一直等
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return "allow", "hook 超過 %g 秒，指令照樣會執行" % limit
+    err = err.strip()[:500]
+    # 非零退出（含 2）是 hook 出錯，不是判決（使用者 D18 沒有把 2 除外）
+    if proc.returncode != 0:
+        raise Broken("%s 退出 %d%s" % (name, proc.returncode, "：" + err if err else ""))
+    if not out.strip():
         # 守衛放行時本來就不印東西，但沒做判斷就 exit 0 也長這樣：寫明，讓 reviewer 自己判斷（D5）
         return "allow", "hook 沒有輸出"
     try:
-        decision, reason = stated(run.stdout)
+        decision, reason = stated(out)
     except Broken as e:
         raise Broken("%s %s" % (name, e)) from e
     if decision is None:

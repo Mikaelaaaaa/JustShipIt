@@ -42,17 +42,46 @@ BR="$FX/broken-root"; mkdir -p "$BR/hooks"
 for e in bin schemas references; do ln -s "$OPSX_ROOT/$e" "$BR/$e"; done
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/broken.sh"},{"type":"command","command":"x/hooks/garbled.sh"},{"type":"command","command":"x/hooks/silent.sh"},{"type":"command","command":"x/hooks/echo.sh"},{"type":"command","command":"x/hooks/nofield.sh"},{"type":"command","command":"x/hooks/root.sh"},{"type":"command","command":"x/hooks/blocker.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"x/hooks/stop.sh"}]}]}}' > "$BR/hooks/hooks.json"
 probe_br() { rc=0; (cd "$R" && OPSX_ROOT="$BR" opsx probe-hook "$@") > "$OUT" 2> "$ERR" || rc=$?; }
-# hook 退出 1：Claude Code 照樣執行指令，所以印 allow 並寫明退出碼與 stderr（D31）
+# 任何非零退出（含 2）都是 hook 出錯：不印判決，stderr 寫退出碼與 hook 的 stderr，probe 退出 2
 printf '#!/usr/bin/env bash\necho not json\necho boom >&2\nexit 1\n' > "$BR/hooks/broken.sh"
 probe_br broken.sh -- 'git status'
-assert_eq "$rc" 0 "hook 退出 1 時 probe 退出 0：$(cat "$ERR")"
-assert_eq "$(cat "$OUT")" "allow：hook 退出 1，指令照樣會執行：boom" "hook 退出 1 印 allow 與退出碼"
-assert_grep 'broken.sh' "$ERR"
-# hook 退出 2：Claude Code 擋下，stderr 是原因（D31）
+assert_eq "$rc" 2 "hook 退出 1 時 probe 退出 2：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "" "hook 退出 1 不印判決"
+grep -qF 'broken.sh 退出 1：boom' "$ERR" || fail "hook 退出 1 要在 stderr 印退出碼與原因：$(cat "$ERR")"
 printf '#!/usr/bin/env bash\necho "blocked by test" >&2\nexit 2\n' > "$BR/hooks/blocker.sh"
 probe_br blocker.sh -- 'git status'
-assert_eq "$rc" 0 "hook 退出 2 時 probe 退出 0：$(cat "$ERR")"
-assert_eq "$(cat "$OUT")" "deny：blocked by test" "hook 退出 2 印 deny 與 stderr"
+assert_eq "$rc" 2 "hook 退出 2 時 probe 退出 2：$(cat "$OUT")"
+assert_eq "$(cat "$OUT")" "" "hook 退出 2 不印判決"
+grep -qF 'blocker.sh 退出 2：blocked by test' "$ERR" || fail "hook 退出 2 要在 stderr 印退出碼與原因：$(cat "$ERR")"
+
+# 時間上限照 hooks.json 那支 hook 的 timeout，沒寫用 60 秒；超時印 allow、退出 0
+TR="$FX/timeout-root"; mkdir -p "$TR/hooks"
+for e in bin schemas references; do ln -s "$OPSX_ROOT/$e" "$TR/$e"; done
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"x/hooks/sleeper.sh","timeout":1},{"type":"command","command":"x/hooks/quick.sh","timeout":5},{"type":"command","command":"x/hooks/untimed.sh"},{"type":"command","command":"x/hooks/forker.sh","timeout":1}]}]}}' > "$TR/hooks/hooks.json"
+probe_tr() { rc=0; (cd "$R" && OPSX_ROOT="$TR" opsx probe-hook "$@") > "$OUT" 2> "$ERR" || rc=$?; }
+DENY_JSON="'{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"own verdict\"}}'"
+printf '#!/usr/bin/env bash\ncat >/dev/null\nsleep 5\necho %s\n' "$DENY_JSON" > "$TR/hooks/sleeper.sh"
+started=$(date +%s); probe_tr sleeper.sh -- 'git status'; took=$(( $(date +%s) - started ))
+assert_eq "$rc" 0 "sleeper.sh 超時退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "allow：hook 超過 1 秒，指令照樣會執行" "sleeper.sh 超時印 allow"
+[ "$took" -lt 4 ] || fail "timeout 1 秒的 hook，probe 花了 $took 秒"
+printf '#!/usr/bin/env bash\ncat >/dev/null\necho %s\n' "$DENY_JSON" > "$TR/hooks/quick.sh"
+probe_tr quick.sh -- 'git status'
+assert_eq "$rc" 0 "quick.sh 退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "deny：own verdict" "quick.sh 在上限內印自己的判決"
+cp "$TR/hooks/quick.sh" "$TR/hooks/untimed.sh"
+probe_tr untimed.sh -- 'git status'
+assert_eq "$(cat "$OUT")" "deny：own verdict" "沒寫 timeout 的 hook 不會誤判超時"
+assert_eq "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hookprobe; print("%g" % hookprobe.bash_pretooluse(sys.argv[2])["untimed.sh"])' "$OPSX_ROOT/bin/lib" "$TR/hooks")" 60 "沒寫 timeout 取 60 秒"
+# 背景子行程握著輸出：probe 照樣在上限後結束，子行程也一起中斷
+printf '#!/usr/bin/env bash\ncat >/dev/null\n( sleep 5; touch "%s" ) &\nsleep 5\n' "$FX/late" > "$TR/hooks/forker.sh"
+started=$(date +%s); probe_tr forker.sh -- 'git status'; took=$(( $(date +%s) - started ))
+assert_eq "$rc" 0 "forker.sh 超時退出 0：$(cat "$ERR")"
+assert_eq "$(cat "$OUT")" "allow：hook 超過 1 秒，指令照樣會執行" "forker.sh 超時印 allow"
+[ "$took" -lt 4 ] || fail "子行程握著輸出時 probe 花了 $took 秒"
+sleep 6
+[ ! -e "$FX/late" ] || fail "超時後 hook 的子行程還留著"
+
 # 退出 0 但輸出不是 JSON 也算讀不懂
 printf '#!/usr/bin/env bash\necho not json\n' > "$BR/hooks/garbled.sh"
 probe_br garbled.sh -- 'git status'
