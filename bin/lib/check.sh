@@ -123,15 +123,19 @@ check_mr() { # <top> <slug>
 }
 
 # mr: none 卡（只改規格、沒有紅轉綠）tasks.md 全勾後，delta 規格每個子句都要在 tasks.md 有一行出處，每個新需求要有一行衝突比對。
-# 子句是需求下第一個非空行（規則句）與每個 GIVEN、WHEN、THEN、AND 步驟，比對的是去掉 `- **AND** ` 這類前綴後的原文：
+# 子句是需求內文（到第一個 Scenario 為止）的每個非空行與每個 GIVEN、WHEN、THEN、AND 步驟，比對的是去掉 `- **AND** ` 這類前綴後的原文：
 #   - 子句：<原文> → 程式 <路徑>:<行> · 斷言 <路徑>:<行>　或　- 子句：<原文> → 已知缺口 → 卡 <卡名>
 #   - 衝突比對：<需求名>：<同 capability 主規格其他每條需求名，用「、」隔開>
-# 路徑相對程式所在的根（卡的 worktree），檔不存在或行號不在檔內都算缺。斷言分不分得出子句指令判斷不了，留給 apply 的規則與 review。
-# Stop hook 也叫這支：只用 bash 與 awk。
+# 這兩種行寫在主殼或子殼的 tasks.md 都算。路徑相對程式所在的根（卡的 worktree），檔不存在、行號不在檔內、在 repo 外都算缺。
+# 斷言分不分得出子句指令判斷不了，留給 apply 的規則與 review。Stop hook 也叫這支：只用 bash 與 awk。
 check_clauses() { # <top> <slug> [<程式所在的根，預設卡的 worktree，找不到用 top>]：一個缺項一行
-  local top="$1" d="$1/openspec/changes/$2" root="${3:-}" f specs=() mains=() cap
+  local top="$1" d="$1/openspec/changes/$2" root="${3:-}" f specs=() mains=() tasks=() cap
   [ "$(wp_pr_field "$top" "$2" mr)" = none ] && [ -f "$d/tasks.md" ] || return 0
-  ! grep -qE '^[[:space:]]*- \[ \]' "$d/tasks.md" || return 0
+  # shortcut: 日期門檻，2026-12-30 之前建的 mr: none 卡寫的時候還沒有這條規則；那些卡都歸檔後拿掉
+  created_after "$d" 2026-12-29 || return 0
+  tasks=("$d/tasks.md")
+  for f in "$d"/subs/*/tasks.md; do [ ! -f "$f" ] || tasks+=("$f"); done
+  ! grep -qE '^[[:space:]]*- \[ \]' "${tasks[@]}" || return 0
   for f in "$d"/specs/*/spec.md; do
     [ -f "$f" ] || continue
     specs+=("$f"); cap="$(basename "$(dirname "$f")")"
@@ -139,7 +143,7 @@ check_clauses() { # <top> <slug> [<程式所在的根，預設卡的 worktree，
   done
   [ ${#specs[@]} -gt 0 ] || return 0
   [ -n "$root" ] || root="$(st_card_worktree "$top" "$2" 2>/dev/null)" || root="$top"
-  awk -v tasks="$d/tasks.md" -v delta="$d/specs/" -v root="${root%/}/" '
+  awk -v delta="$d/specs/" -v root="${root%/}/" '
     function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
     # 不用 ==：macOS awk 的 == 走 locale 排序，不同的中文字串可能判成相等
     function same(a, b) { return length(a) == length(b) && index(a, b) == 1 }
@@ -151,58 +155,76 @@ check_clauses() { # <top> <slug> [<程式所在的根，預設卡的 worktree，
       close(p); cnt[p] = (r < 0) ? -1 : n
       return cnt[p]
     }
-    function refs(s, t,   tok, path, nums, k, nk, i, n) {
-      while (match(s, /[A-Za-z0-9_.\/-]+:[0-9]+([,-][0-9]+)*/)) {
-        tok = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+    # 標籤（程式或斷言）後面那段非空白字，去掉反引號與結尾標點後要是 <路徑>:<行>[,<行>…]；有一段是就回 1，並驗它在 repo 裡、行號在檔內。
+    # 有沒有寫與引用在不在用同一個取法，反引號或中文路徑才不會一邊認、一邊漏。repo 外的路徑不讀：/dev/zero 會讓 getline 讀不完
+    function cite(tail, label, t,   rest, i, j, tok, path, nums, k, nk, n, ok) {
+      rest = tail; ok = 0
+      while ((i = index(rest, label " ")) > 0) {
+        rest = substr(rest, i + length(label) + 1)
+        tok = rest; sub(/[ \t].*/, "", tok); gsub(/`/, "", tok); sub(/[^0-9]+$/, "", tok)
+        if (tok !~ /.:[0-9]+([,-][0-9]+)*$/) continue
+        ok = 1
         path = tok; sub(/:[0-9,-]+$/, "", path); nums = substr(tok, length(path) + 2)
-        n = nlines(path ~ /^\// ? path : root path)
+        if (path ~ /^\// || path ~ /(^|\/)\.\.(\/|$)/) { printf "tasks.md 子句引用不在 repo：%s（子句「%s」）\n", tok, t; continue }
+        n = nlines(root path)
         nk = split(nums, k, /[,-]/)
-        for (i = 1; i <= nk; i++) if (n < 0 || k[i] + 0 < 1 || k[i] + 0 > n) {
+        for (j = 1; j <= nk; j++) if (n < 0 || k[j] + 0 < 1 || k[j] + 0 > n) {
           printf "tasks.md 子句引用不存在：%s（子句「%s」）\n", tok, t; break
         }
       }
+      return ok
     }
-    function clause(t, ln,   i, head, tail, hit) {
-      if (length(t) == 0 || (t in seen)) return
-      seen[t] = 1; head = t " → "
-      for (i = 1; i <= ncl; i++) if (index(cl[i], head) == 1) { tail = substr(cl[i], length(head) + 1); hit = 1; break }
-      if (!hit) { printf "tasks.md 子句缺出處：%s:%d 沒有「子句：%s → …」\n", rel, ln, t; return }
+    function checkline(t, tail) {
       if (tail ~ /^已知缺口 → 卡 [^ \t]/) return
-      if (tail ~ /^已知缺口/) { printf "tasks.md 子句已知缺口沒寫卡名：%s:%d「%s」要寫成「已知缺口 → 卡 <卡名>」\n", rel, ln, t; return }
-      if (tail !~ /程式 [^ \t]+:[0-9]/) printf "tasks.md 子句缺程式：%s:%d「%s」\n", rel, ln, t
-      if (tail !~ /斷言 [^ \t]+:[0-9]/) printf "tasks.md 子句缺斷言：%s:%d「%s」\n", rel, ln, t
-      refs(tail, t)
+      if (tail ~ /^已知缺口/) { printf "tasks.md 子句已知缺口沒寫卡名：%s「%s」要寫成「已知缺口 → 卡 <卡名>」\n", loc[t], t; return }
+      if (!cite(tail, "程式", t)) printf "tasks.md 子句缺程式：%s「%s」\n", loc[t], t
+      if (!cite(tail, "斷言", t)) printf "tasks.md 子句缺斷言：%s「%s」\n", loc[t], t
     }
-    same(FILENAME, tasks) {
+    function clause(t, ln) {
+      if (length(t) == 0) return
+      if (!(t in occ)) { order[++no] = t; loc[t] = rel ":" ln }
+      occ[t]++
+    }
+    FILENAME ~ /\/tasks\.md$/ {
       if ($0 ~ /^[ \t]*- 子句：/) { s = $0; sub(/^[ \t]*- 子句：/, "", s); cl[++ncl] = trim(s) }
       else if ($0 ~ /^[ \t]*- 衝突比對：/) { s = $0; sub(/^[ \t]*- 衝突比對：/, "", s); cmp[++ncmp] = trim(s) }
       next
     }
-    FNR == 1 { cap = capof(FILENAME); isdelta = (index(FILENAME, delta) == 1); rel = substr(FILENAME, length(delta) - 5); fence = 0; on = 0; req = ""; rule = 0 }
+    FNR == 1 { cap = capof(FILENAME); isdelta = (index(FILENAME, delta) == 1); rel = substr(FILENAME, length(delta) - 5); fence = 0; sec = ""; req = ""; rule = 0 }
     /^```/ { fence = !fence; next }
     fence { next }
     !isdelta { if ($0 ~ /^### Requirement:/) { s = $0; sub(/^### Requirement:/, "", s); mname[cap, ++nm[cap]] = trim(s) } next }
-    /^## / { on = ($0 ~ /^## (ADDED|MODIFIED) /); req = ""; rule = 0; next }
-    !on { next }
+    /^## / { sec = $0; sub(/^## +/, "", sec); sub(/ .*/, "", sec); req = ""; rule = 0; next }
+    # 同一份 delta 刪掉或改名前的需求，不用再列進衝突比對
+    sec ~ /^REMOVED$/ && /^### Requirement:/ { s = $0; sub(/^### Requirement:/, "", s); excl[cap, trim(s)] = 1; next }
+    sec ~ /^RENAMED$/ && /FROM:/ && /Requirement:/ { s = $0; sub(/.*Requirement:/, "", s); gsub(/`/, "", s); excl[cap, trim(s)] = 1; next }
+    sec !~ /^(ADDED|MODIFIED)$/ { next }
     /^### Requirement:/ { req = $0; sub(/^### Requirement:/, "", req); req = trim(req); rcap[++nr] = cap; rname[nr] = req; rrel[nr] = rel; rule = 1; next }
     /^#/ { rule = 0; next }
-    req != "" && rule && trim($0) != "" { rule = 0; clause(trim($0), FNR); next }
+    req != "" && rule && trim($0) != "" { clause(trim($0), FNR); next }
     req != "" && /^[ \t]*- \*\*(GIVEN|WHEN|THEN|AND)\*\*/ { s = $0; sub(/^[ \t]*- \*\*[A-Z]+\*\*/, "", s); clause(trim(s), FNR) }
     END {
+      # 同一段文字出現幾次就要幾行，每行各自驗
+      for (o = 1; o <= no; o++) {
+        t = order[o]; head = t " → "; got = 0
+        for (i = 1; i <= ncl; i++) if (index(cl[i], head) == 1) { got++; checkline(t, substr(cl[i], length(head) + 1)) }
+        if (got < occ[t]) printf "tasks.md 子句缺出處：%s 沒有「子句：%s → …」（出現 %d 次，有 %d 行）\n", loc[t], t, occ[t], got
+      }
       for (i = 1; i <= nr; i++) {
         c = rcap[i]; if (!(c in nm)) continue
         head = "衝突比對：" rname[i] "："; line = ""
         for (j = 1; j <= ncmp; j++) if (index("衝突比對：" cmp[j], head) == 1) { line = substr("衝突比對：" cmp[j], length(head) + 1); break }
         if (j > ncmp) { printf "tasks.md 衝突比對缺行：%s 需求「%s」沒有「%s<主規格其他需求名，用「、」隔開>」\n", rrel[i], rname[i], head; continue }
-        split("", listed); nl = split(line, parts, "、")
-        for (k = 1; k <= nl; k++) { p = trim(parts[k]); sub(/。$/, "", p); listed[p] = 1 }
+        # 需求名本身可能帶「、」，所以不切開，找前後都是「、」的整個名稱
+        gsub(/[ \t]*、[ \t]*/, "、", line); line = trim(line); sub(/。$/, "", line); line = "、" line "、"
         for (k = 1; k <= nm[c]; k++) {
           m = mname[c, k]
-          if (!same(m, rname[i]) && !(m in listed)) printf "tasks.md 衝突比對少一條：%s 需求「%s」少比對「%s」\n", rrel[i], rname[i], m
+          if (same(m, rname[i]) || ((c, m) in excl)) continue
+          if (!index(line, "、" m "、")) printf "tasks.md 衝突比對少一條：%s 需求「%s」少比對「%s」\n", rrel[i], rname[i], m
         }
       }
     }
-  ' "$d/tasks.md" ${mains[@]+"${mains[@]}"} "${specs[@]}"
+  ' "${tasks[@]}" ${mains[@]+"${mains[@]}"} "${specs[@]}"
 }
 
 # apply skill「spec-only 卡」一節的原文，Stop hook 擋停時附上：規則只存在 SKILL.md 一處

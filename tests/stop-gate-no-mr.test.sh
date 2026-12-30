@@ -300,13 +300,46 @@ clause_tasks() { # [AND 子句那一行，none 就不寫]
 clause_tasks none; rm -rf "$STOP_STATE"
 out="$(reason "$(sg)")"
 case "$out" in *"子句缺出處"*"不漏"*) ;; *) fail "缺 AND 子句出處要擋停並帶缺項行：$out" ;; esac
-RULE_TEXT="$(awk '/^## spec-only 卡/{on=1; next} on && /^## /{exit} on && NF{print; exit}' "$OPSX_ROOT/skills/apply/SKILL.md")"
-[ -n "$RULE_TEXT" ] || fail "skills/apply/SKILL.md 沒有「## spec-only 卡」一節"
-case "$out" in *"$RULE_TEXT"*) ;; *) fail "擋停訊息要附「spec-only 卡」一節原文（$RULE_TEXT）：$out" ;; esac
+# 整節原文都要在（R1.6：只附第一行的實作要紅）
+awk '/^## spec-only 卡/{on=1} on && /^## / && !/^## spec-only 卡/{exit} on' "$OPSX_ROOT/skills/apply/SKILL.md" > "$FX/rule-text"
+[ "$(grep -c . "$FX/rule-text")" -ge 3 ] || fail "skills/apply/SKILL.md 沒有「## spec-only 卡」一節"
+printf '%s\n' "$out" > "$FX/block-msg"
+while IFS= read -r l; do
+  [ -n "$l" ] || continue
+  grep -qxF -- "$l" "$FX/block-msg" || fail "擋停訊息要附「spec-only 卡」一節全文，少了：$l"
+done < "$FX/rule-text"
+
+# R1.5：補了一些就算有進展，擋停計數歸零
+mkdir -p "$C/specs/cap2"
+printf '## ADDED Requirements\n\n### Requirement: 另一條\ncap2 SHALL 做別的。\n\n#### Scenario: t（正例）\n- **WHEN** 跑二\n- **THEN** 印二\n' > "$C/specs/cap2/spec.md"
+clause_tasks none; rm -rf "$STOP_STATE"
+sg >/dev/null
+printf '  - 子句：cap2 SHALL 做別的。 → 程式 skills/a.md:3 · 斷言 skills/a.md:4\n' >> "$C/tasks.md"
+sg >/dev/null
+assert_eq "$(awk '{print $2}' "$STOP_STATE/Clauses-clauses")" 1 "缺項變少要算有進展，擋停計數從 1 重算：$(cat "$STOP_STATE/Clauses-clauses")"
+rm -rf "$C/specs/cap2"
+
+# R1.5：已有 report.md（過了 review）的卡不因這項檢查擋停
+clause_tasks none; rm -rf "$STOP_STATE"
+printf '# Review · clauses · 第 1 輪\n\n### 待修（範圍內）\n\n### 範圍外\n' > "$C/report.md"
+out="$(reason "$(sg)")"
+case "$out" in *"子句"*) fail "有 report.md 時不該因子句檢查擋停：$out" ;; esac
+rm -f "$C/report.md"
 
 # 反例：每個子句都有出處時不因這項檢查擋停（測試紀錄那一關另外會擋，不算）
 clause_tasks; rm -rf "$STOP_STATE"
 out="$(reason "$(sg)")"
 case "$out" in *"子句"*|*"spec-only"*) fail "子句都有出處時不該因這項檢查擋停：$out" ;; esac
+
+# R1.6：hook 在 linked worktree 裡停，引用的行只有 worktree 裡才有：路徑要相對 session 的 worktree
+git -C "$R" checkout -q -b clauses-other
+WT="$FX/clauses-wt"; git -C "$R" worktree add -q "$WT" feat/clauses/mikaela
+mkdir -p "$WT/skills"; seq 1 40 > "$WT/skills/a.md"
+clause_tasks; sed 's/skills\/a.md:4/skills\/a.md:35/' "$C/tasks.md" > "$FX/t"; cp "$FX/t" "$C/tasks.md"
+rm -rf "$STOP_STATE"
+out="$(reason "$(printf '{"cwd":"%s","stop_hook_active":false}' "$WT" | bash "$H/openspec-stop-gate.sh" 2>/dev/null)")"
+# 主 repo 的 skills/a.md 只有 20 行：hook 若拿主 repo 當根，第 35 行會報引用不存在
+[ -n "$out" ] || fail "在 worktree 裡停要找得到卡、照常給下一站：$out"
+case "$out" in *"引用不存在"*) fail "引用的行在 session 的 worktree 裡就算在：$out" ;; esac
 
 echo "stop-gate-no-mr ok"
