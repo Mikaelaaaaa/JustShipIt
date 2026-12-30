@@ -45,4 +45,21 @@ for k in 'DONE' 'opsx stack' 'new subagent' 'type: decision'; do
   printf '%s' "$relay_step" | grep -qF "$k" || fail "轉送步沒處理已 DONE 的子 change，缺 ${k}：$relay_step"
 done
 
+# --- apply-spec-delta-rules 2.1：brief 寫明 delta 寫法，兩個驗證器都沒有輸出才回報 DONE ---
+# 驗收：openspec/changes/apply-spec-delta-rules/specs/apply-spec-delta/spec.md
+spec_line="$(printf '%s\n' "$spawn" | grep -F 'opsx scenario-check')"
+[ -n "$spec_line" ] || fail "Spawning 段沒提到 opsx scenario-check"
+for k in 'opsx check <主>' 'skeleton step 1' 'RENAMED' 'word for word' 'NEEDS-USER <子>' 'two rounds' 'raw output' 'never retyped'; do
+  printf '%s' "$spec_line" | grep -qF -- "$k" || fail "Spawning 的驗證器條缺 ${k}：$spec_line"
+done
+# R1.2：opsx check 會印子 change 修不了的依據行、gate 行與只印不擋的刪除行，只看指向自己子殼或 capability 的行
+for k in 'points at your own sub-shell `subs/<子>/`' 'A 依據 line, a gate line' 'paste them into the `DONE` report' "the session's job once every sub-change is done"; do
+  printf '%s' "$spec_line" | grep -qF -- "$k" || fail "Spawning 的驗證器條缺 ${k}：$spec_line"
+done
+printf '%s' "$spec_line" | grep -qF 'both print nothing' && fail "Spawning 不能要求整卡驗證器完全沒輸出：$spec_line"
+# 指向 Spawning 的那一條要在步驟 3 的子項裡，brief 是照步驟 3 組的
+step3="$(printf '%s\n' "$subs" | awk '/^3\. /{on=1; next} /^4\. /{on=0} on && /^   - /')"
+sub_spec="$(printf '%s\n' "$step3" | grep -F 'opsx scenario-check' | grep -F '## Spawning')"
+[ -n "$sub_spec" ] || fail "apply 子 change 段步驟 3 沒有指向 Spawning 驗證器要求的那一條"
+
 echo ok

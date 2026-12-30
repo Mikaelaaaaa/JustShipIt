@@ -76,10 +76,45 @@ assert_fixed 'Consider never blocks the flow' "$FX/sec-light"
 assert_fixed 'The user marks each item when they review the MR, and only the merge waits for that.' "$FX/sec-light"
 
 # --- board-driven-automation/subs/docs-lead-reflect-text specs/light-flow：README reviewer 那條寫明小卡例外 ---
-grep -F '**三位 reviewer。**' "$OPSX_ROOT/README.md" > "$FX/readme-rev"
-[ -s "$FX/readme-rev" ] || fail "README 找不到 reviewer 那一條"
-assert_fixed '小卡只跑一位合併 reviewer' "$FX/readme-rev"
-assert_fixed '不跑對抗式審查' "$FX/readme-rev"
+# 兩份 README 是同一首頁的兩種語言，各自要寫明小卡例外；印出問題，沒問題時不印。
+readme_rev_problem() { # <file> <那一條的開頭> <小卡例外的字樣>...
+  local f="$1" line phrase; line="$(grep -F -- "$2" "$f")"
+  [ -n "$line" ] || { echo "$(basename "$f") 找不到 reviewer 那一條（$2）"; return; }
+  shift 2
+  for phrase in "$@"; do
+    case "$line" in *"$phrase"*) ;; *) echo "$(basename "$f") 的 reviewer 那一條沒寫小卡例外（${phrase}）" ;; esac
+  done
+  case "$line" in *'對抗式審查平行跑，範圍內的問題退回 apply'*) echo "$(basename "$f") 的 reviewer 那一條還是舊句" ;; esac
+}
+while IFS='|' read -r file head merged noadv; do
+  p="$(readme_rev_problem "$OPSX_ROOT/$file" "$head" "$merged" "$noadv")"
+  [ -z "$p" ] || fail "$p"
+done <<'TABLE'
+README.md|**Three reviewers.**|one merged reviewer|no adversarial review
+README.zh-TW.md|**三個 reviewer。**|只用一個合併版 reviewer|不做挑毛病的 review
+TABLE
+# 反例：拿掉小卡例外字樣、或整條不見，檢查要報出那個檔名
+mkdir -p "$FX/readme-neg" "$FX/readme-gone"
+printf '%s\n' '- **Three reviewers.** A spec-conformance reviewer, a code-quality reviewer, and an adversarial reviewer run in parallel.' > "$FX/readme-neg/README.md"
+printf '%s\n' '- **三個 reviewer。** 一個看有沒有照 spec 做，一個看程式品質，一個專門挑毛病，三個同時跑。' > "$FX/readme-neg/README.zh-TW.md"
+printf '%s\n' '- 其他功能' > "$FX/readme-gone/README.zh-TW.md"
+case "$(readme_rev_problem "$FX/readme-neg/README.md" '**Three reviewers.**' 'one merged reviewer')" in
+  *README.md*沒寫小卡例外*) ;; *) fail "README.md 少了 one merged reviewer 卻沒報" ;; esac
+case "$(readme_rev_problem "$FX/readme-neg/README.zh-TW.md" '**三個 reviewer。**' '只用一個合併版 reviewer')" in
+  *README.zh-TW.md*沒寫小卡例外*) ;; *) fail "README.zh-TW.md 少了 只用一個合併版 reviewer 卻沒報" ;; esac
+case "$(readme_rev_problem "$FX/readme-gone/README.zh-TW.md" '**三個 reviewer。**' '只用一個合併版 reviewer')" in
+  *README.zh-TW.md*找不到\ reviewer\ 那一條*) ;; *) fail "reviewer 那一條整條不見卻沒報找不到" ;; esac
+# 反例：只拿掉「不跑對抗式審查」那半句；那一條含小卡例外卻還留著舊句
+mkdir -p "$FX/readme-half" "$FX/readme-old"
+printf '%s\n' '- **Three reviewers.** Three reviewers run in parallel. Small chore and bug-fix cards get one merged reviewer.' > "$FX/readme-half/README.md"
+printf '%s\n' '- **三個 reviewer。** 三個同時跑。小的 chore 和 bug-fix 卡只用一個合併版 reviewer。' > "$FX/readme-half/README.zh-TW.md"
+printf '%s\n' '- **三個 reviewer。** 對抗式審查平行跑，範圍內的問題退回 apply。小卡只用一個合併版 reviewer，不做挑毛病的 review。' > "$FX/readme-old/README.zh-TW.md"
+case "$(readme_rev_problem "$FX/readme-half/README.md" '**Three reviewers.**' 'one merged reviewer' 'no adversarial review')" in
+  *README.md*沒寫小卡例外*no\ adversarial\ review*) ;; *) fail "README.md 少了 no adversarial review 卻沒報" ;; esac
+case "$(readme_rev_problem "$FX/readme-half/README.zh-TW.md" '**三個 reviewer。**' '只用一個合併版 reviewer' '不做挑毛病的 review')" in
+  *README.zh-TW.md*沒寫小卡例外*不做挑毛病的\ review*) ;; *) fail "README.zh-TW.md 少了 不做挑毛病的 review 卻沒報" ;; esac
+case "$(readme_rev_problem "$FX/readme-old/README.zh-TW.md" '**三個 reviewer。**' '只用一個合併版 reviewer' '不做挑毛病的 review')" in
+  *README.zh-TW.md*還是舊句*) ;; *) fail "README.zh-TW.md 那一條還是舊句卻沒報" ;; esac
 
 # --- 2.2 小卡只一個合併 reviewer，其他卡三個 ---
 assert_fixed 'one merged reviewer' "$REV"

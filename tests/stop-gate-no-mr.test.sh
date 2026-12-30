@@ -178,10 +178,10 @@ case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "m
 printf '# report\n\n### 待修（範圍內）\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "mr: none 卡沒有確認行要求重審：$out" ;; esac
-# 待修還有項目、tasks 全勾時送 review 確認 pass，不回 apply，也不說成確認後內容改過（review 這時本來就不寫確認行）
+# 待修還有項目、R task 都勾了：送 review 跑確認 pass，不回 apply，也不以內容雜湊要求重審（review 這時本來就不寫確認行）
 printf '# report\n\n### 待修（範圍內）\n- openspec/specs/foo/spec.md:1 x · task R1.1\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
 out="$(sg)"
-case "$(reason "$out")" in *"跑確認 pass"*) ;; *) fail "待修有項目、tasks 全勾時要送確認 pass：$out" ;; esac
+case "$(reason "$out")" in *"跑確認 pass"*) ;; *) fail "待修有項目、tasks 全勾時要送 review 確認 pass：$out" ;; esac
 case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) fail "待修有項目時不該說成確認後內容改過：$out" ;; esac
 
 # 正例（R1.7）：tasks.md 點名本卡的 report.md、status.json、decisions.tsv、gates.md 時，這些檔不算進雜湊
@@ -355,5 +355,28 @@ touch -t 202601010000 "$C/report.md"
 rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "有 commit 的卡確認行是 HEAD 不該要求重審：$out" ;; esac
+
+# review 寫完 report.md 之後才答的決定題：Stop hook 推 review 不推 archive；report.md 重寫後推 archive。lib.sh 的 TZ 是 Asia/Taipei
+# 驗收：openspec/changes/archive-unapplied-gate-answer/specs/review-late-gate-answer/spec.md「Stop hook 推 review」
+R="$(mk_repo Lateco git@gitlab.example.com:acmecorp/Lateco.git)"
+git -C "$R" update-ref refs/remotes/origin/main HEAD
+git -C "$R" branch feat/late/mikaela
+C="$R/openspec/changes/late"; mk_change "$R" late
+printf 'features:\n  - name: f\n    prs:\n      - name: late\n        branch: feat/late/mikaela\n        status: pending\n        mr: none\n        changes:\n          - name: late\n            status: pending\n' > "$R/openspec/workplan.yaml"
+printf 'schema: opsx\ncreated: 2026-12-30\nkind: chore\n' > "$C/.openspec.yaml"
+printf '## 1. x\n\n- [x] 1.1 改 `openspec/specs/foo/spec.md`\n  - 驗收：R\n  - 測試：無 · 文件\n' > "$C/tasks.md"
+printf '{"phase":"review","step":2,"total":2,"label":"x","tests":"green","at":"2026-12-30T12:26:35+08:00"}' > "$C/status.json"
+mkdir -p "$R/openspec/specs/foo"; printf '# foo\n' > "$R/openspec/specs/foo/spec.md"
+printf '# report\n\n確認: %s\n\n### 待修（範圍內）\n\n### 範圍外\n' "$(bash "$OPSX_ROOT/bin/opsx" content-hash late --repo "$R")" > "$C/report.md"
+printf '## d1-mr-source-contradiction\nby: coordinator\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:51+08:00\n問題: D1 要不要改？\nanswer: 協調者判斷：改 D1\nanswered_at: 2026-12-30T12:27:40+08:00\n' > "$C/gates.md"
+touch -t 202612301226.35 "$C/report.md"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in */opsx-workflow:review*) ;; *) fail "晚答的決定題要推 /opsx-workflow:review：$out" ;; esac
+case "$(reason "$out")" in */opsx-workflow:archive*) fail "晚答的決定題不該推 archive：$out" ;; esac
+touch -t 202612301229.38 "$C/report.md"
+rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in */opsx-workflow:archive*) ;; *) fail "report.md 重寫後推 archive：$out" ;; esac
 
 echo "stop-gate-no-mr ok"
