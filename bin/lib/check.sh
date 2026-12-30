@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsx check <slug> [--repo <path>]：不給 --repo 看目前目錄的 repo。檢查 openspec/changes/<slug>/subs/ 底下每個子殼齊不齊（openspec CLI 只管主殼，子殼靠這支），
-# explore.md 的 ## 步驟 九行齊不齊、有沒有 ## 會改的檔案，task 有沒有超過上限，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，以及主殼與子殼 spec 的 Gherkin 寫法；歸檔時會掉的 scenario 照印但不算缺項。
-# 一個缺項一行「subs/<子>/<檔>: <缺什麼>」或「explore.md 步驟 <號> <名>: <缺什麼>」，有缺項退出 1。只用 bash 與 awk：Stop hook 直接 source 它，不能依賴 python。
+# explore.md 的 ## 步驟 九行齊不齊、有沒有 ## 會改的檔案，task 有沒有超過上限，agent 開的卡的事實欄位（本卡是 agent 開的，或本卡開出去的卡），併入項目有沒有去處，workplan 所屬 PR 的 mr 值認不認得，review 寫完 report.md 之後才答的決定題，以及主殼與子殼 spec 的 Gherkin 寫法；歸檔時會掉的 scenario 照印但不算缺項。
+# 一個缺項一行「subs/<子>/<檔>: <缺什麼>」或「explore.md 步驟 <號> <名>: <缺什麼>」，有缺項退出 1。只用 bash、awk 與 perl：Stop hook 直接 source 它，不能依賴 python。
 # 驗收：openspec/changes/split-plan/specs/subchange-propose/spec.md「opsx check 檢查子殼」；board-actions「agent 開的卡要帶事實欄位」。
 
 opsx_check() {
@@ -14,7 +14,7 @@ opsx_check() {
   [ -n "$top" ] || die "check: 不在 git repo 裡，或給 --repo"
   local slug="${args[0]}" dir="$top/openspec/changes/${args[0]}"
   [ -d "$dir" ] || die "check: 沒有這張卡：$dir"
-  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
+  local out cand gherkin; out="$(check_explore "$dir"; check_subs "$dir"; check_facts "$dir"; check_merged "$dir"; check_mr "$top" "$slug"; check_late_gates "$dir" "$slug"; check_basis "$dir"; ! created_after "$dir" "$SIZE_SINCE" || check_size "$dir")"; cand="$(check_blast "$top" "$dir")" || exit 2
   gherkin="$(check_gherkin "$dir")" || exit 2
   # 歸檔時會掉的 scenario 只印不擋（propose 補回或在 design.md 寫明為什麼刪）；比對跑不成（0、1 以外的退出碼）算缺項。
   # 只在這裡叫：Stop hook source 這個檔但不跑 opsx_check，不能依賴 python
@@ -120,6 +120,59 @@ check_mr() { # <top> <slug>
   local mr; mr="$(wp_pr_field "$1" "$2" mr)"
   [ -z "$mr" ] || [ "$mr" = none ] || st_workplan_merged "$1" "$2" || st_mr_in_report "$1/openspec/changes/$2" \
     || printf 'workplan.yaml: mr: %s 不認得，只認 none\n' "$mr"
+}
+
+# review 寫完 report.md 之後才答的決定題，一個 gate id 一行（主殼與每個子殼的 gates.md）。只在 report.md 在、沒有 MR 網址、tasks 全勾時判：
+# 這時下一站本來是 archive 或 pr，答案卻還沒寫回 design.md。算數的 gate 是 type: decision、沒有 needs: 行、opened_at 不晚於 report.md 修改時間、
+# answered_at 晚於它；opened_at 擋掉 archive 與 pr 自己開的題，needs: 是代跑貼回的輸出，不是要寫回的決定。
+# 判不出的不算：讀不到修改時間、缺時間欄位、時間不是帶 Z 或 ±hh:mm 的 ISO 8601，或 perl 跑不起來，寧可照舊流程也不讓舊卡卡在 review。
+# stage_of 與 opsx check 共用這一份，Stop hook 經由 stage_of 讀到
+late_gate_ids() { # <卡目錄>
+  local f files=()
+  [ -f "$1/report.md" ] && ! st_mr_in_report "$1" && [ "$(st_tasks_open "$1")" -eq 0 ] || return 0
+  for f in "$1/gates.md" "$1"/subs/*/gates.md; do
+    [ -f "$f" ] && files+=("$f")
+  done
+  [ ${#files[@]} -gt 0 ] || return 0
+  perl -MTime::Local=timegm -e '
+    my @s = stat shift or exit 0;
+    my $rt = $s[9];
+    sub epoch {
+      my ($v) = @_;
+      return undef unless defined $v && $v =~ /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|([+-])(\d\d):?(\d\d))$/;
+      my $t = eval { timegm($6, $5, $4, $3, $2 - 1, $1) };
+      return undef unless defined $t;
+      $t -= ($8 eq "+" ? 1 : -1) * ($9 * 3600 + $10 * 60) if $7 ne "Z";
+      return $t;
+    }
+    my @gates;
+    for my $f (@ARGV) {
+      open my $fh, "<", $f or next;
+      while (my $l = <$fh>) {
+        $l =~ s/\r?\n\z//;
+        if ($l =~ /^## (.*?)\s*$/) { push @gates, { id => $1 }; next }
+        next unless @gates;
+        my $g = $gates[-1];
+        $g->{type} //= $1 if $l =~ /^type:\s*(\S+)\s*$/;
+        $g->{needs} = 1 if $l =~ /^needs(?::|\xef\xbc\x9a)/;
+        $g->{o} //= $1 if $l =~ /^opened_at:\s*(.*?)\s*$/;
+        $g->{a} //= $1 if $l =~ /^answered_at:\s*(.*?)\s*$/;
+      }
+    }
+    for my $g (@gates) {
+      next unless ($g->{type} // "") eq "decision" && !$g->{needs};
+      my ($opened, $answered) = (epoch($g->{o}), epoch($g->{a}));
+      print "$g->{id}\n" if defined $opened && defined $answered && $opened <= $rt && $answered > $rt;
+    }
+  ' "$1/report.md" "${files[@]}" 2>/dev/null || return 0
+}
+
+# opsx check 的那一行：每個晚答的決定題一行，叫人回 review 把答案寫回
+check_late_gates() { # <卡目錄> <slug>
+  local id
+  while IFS= read -r id; do
+    [ -n "$id" ] && printf 'gate %s 在 review 之後才答，答案還沒寫回：跑 /opsx-workflow:review %s\n' "$id" "$2"
+  done < <(late_gate_ids "$1")
 }
 
 # 併進這張卡的項目（inbox.md 的 ## 併入 段）要讀得懂，也要有去處：tasks.md 提到它的 id，或已經 opsx split-out。

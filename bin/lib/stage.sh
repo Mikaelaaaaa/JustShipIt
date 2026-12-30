@@ -387,7 +387,7 @@ st_split_into() {
 
 # 印「階段 · slug · kind · Read 清單」。沒卡印 explore。
 stage_of() { # <top> <slug> [session 的 worktree]
-  local top="$1" slug="$2" d kind why
+  local top="$1" slug="$2" d kind why late
   d="$(st_card_dir "$1" "$2")"
   if [ -z "$slug" ] || [ ! -d "$d" ]; then printf 'explore · （沒有對到卡，先建殼）· — · skills/explore/SKILL.md\n'; return; fi
   kind="$(st_card_kind "$d")"; kind="${kind:-dev}"
@@ -410,6 +410,9 @@ stage_of() { # <top> <slug> [session 的 worktree]
       elif st_handed_over "$d"; then printf 'wait · %s · %s · 等你審：MR 與邏輯表都好了，使用者審完跑 opsx approve %s --sha <審的版本>，這一站不做事\n' "$slug" "$kind" "$slug"
       else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md（MR 已開，給使用者審的訊息還沒寫）\n' "$slug" "$kind"; fi
     elif [ -f "$d/tasks.md" ] && [ "$(st_tasks_open "$d")" -gt 0 ]; then printf 'apply · %s · %s · %s（review 退回了 task，先做完）\n' "$slug" "$kind" "$reads"
+    elif late="$(late_gate_ids "$d")" && [ -n "$late" ]; then
+      late="${late//$'\n'/、}"
+      printf 'review · %s · %s · skills/review/SKILL.md · skills/review/references/ponytail-review.md（gate %s 在 review 之後才答，答案還沒寫回 design.md）\n' "$slug" "$kind" "$late"
     elif why="$(st_no_mr_why "$top" "$slug")"; then printf 'archive · %s · %s · skills/archive/SKILL.md（沒有 MR：workplan mr: none、branch 沒有 commit）\n' "$slug" "$kind"
     else printf 'pr · %s · %s · skills/pr/SKILL.md · skills/pr/references/mr-note.md%s\n' "$slug" "$kind" "${why:+（workplan mr: $(wp_pr_field "$top" "$slug" mr)，但 ${why}）}"; fi; return
   fi

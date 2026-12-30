@@ -459,4 +459,45 @@ assert_eq "$got" 1 "切半的字照常計 1 題"
 # 完整的 gates.md 計數不變：問接站的那題不算 blocking
 printf '## g1\ntype: decision\nstatus: open\n問題: 選哪個？\n\n## g2\ntype: decision\nstatus: open\n問題: 要不要接 /apply？\n' > "$DU/gates.md"
 assert_eq "$(LC_ALL=en_US.UTF-8 bash_fn st_gates_file_count "$DU/gates.md" blocking)" 1 "問接站的那題不算"
+
+# review 寫完 report.md 之後才答的決定題：要開 MR 的卡送 review 不送 pr；不算數的 gate 形狀與已開 MR 的卡不改下一站。report.md 修改時間固定在 12:26:35（TZ 是 Asia/Taipei）
+# 驗收：openspec/changes/archive-unapplied-gate-answer/specs/review-late-gate-answer/spec.md「晚答的決定題把卡送回 review」
+late_repo() { # <name> <mr 欄位行，空字串就不寫> → 印 repo；卡 c tasks 全勾、report.md 沒有 MR 網址
+  local r; r="$(mk_repo "$1" git@gitlab.example.com:g/p.git)"
+  git -C "$r" update-ref refs/remotes/origin/main HEAD; git -C "$r" branch -q feat/c/mikaela HEAD
+  mkdir -p "$r/openspec/changes/c"
+  printf 'schema: opsx\nkind: dev\n' > "$r/openspec/changes/c/.openspec.yaml"
+  printf '## 1\n- [x] 1.1 a\n' > "$r/openspec/changes/c/tasks.md"
+  printf '# report\n沒有 MR\n' > "$r/openspec/changes/c/report.md"
+  { printf 'features:\n  - name: f\n    prs:\n      - name: c\n        branch: feat/c/mikaela\n        status: pending\n'
+    [ -z "$2" ] || printf '        %s\n' "$2"
+    printf '        changes:\n          - name: c\n            status: pending\n'; } > "$r/openspec/workplan.yaml"
+  printf '%s' "$r"
+}
+late_stage() { # <repo> <gates.md 內容> → 印站名
+  printf '%b' "$2" > "$1/openspec/changes/c/gates.md"
+  touch -t 202612301226.35 "$1/openspec/changes/c/report.md"
+  bash_fn stage_name "$1" c
+}
+LR="$(late_repo late-pr "")"
+assert_eq "$(late_stage "$LR" '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n')" review "要開 MR 的卡晚答送 review 不送 pr"
+assert_eq "$(late_stage "$LR" '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:20:00+08:00\nanswered_at: 2026-12-30T12:25:00+08:00\n')" pr "要開 MR 的卡答在 review 之前照舊 pr"
+LN="$(late_repo late-none "mr: none")"
+late_row() { assert_eq "$(late_stage "$LN" "$1")" "$2" "$3"; }
+late_row '## g\ntype: approval\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "approval 不算"
+late_row '## g\ntype: decision\nneeds: run\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "帶 needs: run 不算"
+late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:20:00+08:00\nanswered_at: 2026-12-30T12:25:00+08:00\n' archive "review 之前就答了"
+late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:28:00+08:00\nanswered_at: 2026-12-30T12:29:00+08:00\n' archive "review 之後才開"
+late_row '## g\ntype: decision\nstatus: open\nopened_at: 2026-12-30T12:25:00+08:00\n' archive "還沒答"
+late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:26:35+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' review "opened_at 等於修改時間仍算開著"
+late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:26:35+08:00\n' archive "answered_at 等於修改時間不算晚答"
+late_row '## g\ntype: decision\nstatus: answered\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "缺 opened_at 判不出"
+late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 昨天\n' archive "時間讀不懂"
+# 別的時區寫的時間照 offset 換算：04:27:00Z 是台北 12:27:00
+late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T04:25:00Z\nanswered_at: 2026-12-30T04:27:00Z\n' review "Z 時間換算後晚答"
+# 已開 MR 的卡不受影響
+LM="$(late_repo late-mr "")"
+printf '# report\n\n## MR\nhttps://gitlab.example.com/g/p/-/merge_requests/9\n' > "$LM/openspec/changes/c/report.md"
+got="$(late_stage "$LM" '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n')"
+[ "$got" != review ] || fail "已開 MR 的卡不該回 review"
 echo "ok stage"
