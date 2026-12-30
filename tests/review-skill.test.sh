@@ -267,8 +267,12 @@ STEP1="$FX/step1"; section "Step 1:" > "$STEP1"; [ -s "$STEP1" ] || fail "sectio
 # Scenario：本地 main 舊了；寫死 main 的舊指令
 assert_fixed 'git fetch <remote> main' "$STEP1"
 # deps-met-by-open-mr：reviewer 的 diff、檔案、commit 清單與範圍內判定用 opsx map-range 的範圍，跟邏輯表同一個；不再寫死 main...HEAD
-assert_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
-for k in 'git diff --output=<scratch>/review-<slug>-diff.txt <range>' 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <range>' 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <range>'; do assert_fixed "$k" "$STEP1"; done
+# review-base-side-range：範圍起點只由 `opsx map-range <slug> --base` 決定，diff、檔案清單、commit 清單與 base 側都用同一個 <base>
+assert_fixed 'opsx map-range <slug> --base --repo <main checkout>' "$STEP1"
+assert_not_fixed 'opsx map-range <slug> --repo <main checkout>' "$STEP1"
+for k in 'git diff --output=<scratch>/review-<slug>-diff.txt <base>..HEAD' 'git diff --name-only --output=<scratch>/review-<slug>-files.txt <base>..HEAD' 'git log --oneline --output=<scratch>/review-<slug>-commits.txt <base>..HEAD'; do assert_fixed "$k" "$STEP1"; done
+assert_fixed '`<range>` below and in Step 3 is `<base>..HEAD`' "$STEP1"
+assert_not_fixed 'the range `opsx map-range` prints without `--base`' "$STEP1"
 assert_fixed '產表失敗' "$STEP1"
 # map-range-weekly-branch：範圍的基準是卡的目標分支，失敗時也不自己退回只跟目標分支比的範圍
 assert_fixed 'opsx target-branch <slug>' "$STEP1"
@@ -282,8 +286,11 @@ for f in "$SK" "$CONT"; do
   for k in 'git diff main...HEAD' 'git diff --name-only main...HEAD' 'git log --oneline main...HEAD' 'git diff -U0 main...HEAD'; do assert_not_fixed "$k" "$f"; done
 done
 # Scenario：改到既有檔；reviewer 自己跑 git show
-assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git diff -U999999 --output=<scratch>/base-<n>.diff <remote>/main -- <path>`' "$STEP2"
+assert_fixed 'Before spawning, the lead writes the base side of every changed file with `git diff -U999999 --output=<scratch>/base-<n>.diff <base> -- <path>`, with the `<base>` Step 1 printed' "$STEP2"
 assert_fixed 'and puts those paths in every brief; a file the base does not have is listed as new.' "$STEP2"
+# review-base-side-range：base 側不從 main 讀，否則依賴改過的部分、main 在分支點之後的新改動都會被當成本卡改的
+assert_not_fixed '<remote>/main -- <path>' "$STEP2"
+assert_not_fixed 'git show <remote>/main:' "$STEP2"
 assert_fixed 'A reviewer does not fetch the base side itself: the sandbox does not allow it.' "$STEP2"
 # Scenario：只動 openspec/ 的卡；finding 落在別的檔
 assert_fixed 'When the card'"'"'s PR in `openspec/workplan.yaml` has `mr: none`, the diff is the `openspec/` files tasks.md names: hand their full text to every reviewer in place of the three files above.' "$STEP1"

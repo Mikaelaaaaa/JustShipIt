@@ -645,6 +645,108 @@ assert_eq "$(cat "$FX/err")" "" "mb4：stderr 是空的"
 assert_eq "$(files_in "$out")" "f.txt
 own.txt" "mb4：解過衝突的 f.txt 與自己的 own.txt 在範圍內"
 
+# --- --base（review-base-side-range specs/logic-map-diff-range）：只印範圍起點的 commit，base 側內容跟 diff 同一份 ---
+# 驗收：openspec/changes/review-base-side-range/specs/logic-map-diff-range/spec.md
+#   「--base 印的基準跟範圍起點同一份內容」（沒有 depends-on、depends-on 還沒合的 dep、main 往前走）「--base 失敗時不印基準」
+# 不比 sha 字串：合成基準每次重算的 sha 不同，只比 git show 讀到的內容和 diff 的檔案清單
+base_setup() { # base_setup <名稱> <本分支從哪裡分出>：main 有 base.txt（a），dep 從 main 分出加 dep.txt，own 加 own.txt；workplan 的 depends-on 由 base_wp 寫
+  ORIGIN="$FX/$1-origin.git"; git init -q --bare "$ORIGIN"
+  R="$(mk_repo "$1" "$ORIGIN")"
+  g branch -M main
+  commit_file base.txt a
+  g push -q origin main
+  g switch -q -c feat/dep/m
+  commit_file dep.txt dep
+  g push -q origin feat/dep/m
+  g switch -q -c feat/own/m "$2"
+  commit_file own.txt own
+  g fetch -q origin
+  mkdir -p "$R/openspec/changes/own" "$R/openspec/changes/dep"
+}
+base_wp() { # base_wp <own 的 depends-on>
+  cat > "$R/openspec/workplan.yaml" <<WP
+features:
+  - name: f
+    prs:
+      - name: dep
+        branch: feat/dep/m
+        status: pending
+        depends-on: []
+      - name: own
+        branch: feat/own/m
+        status: pending
+        depends-on: [$1]
+WP
+}
+check_base() { # check_base <情況> <查看的檔> <內容>
+  local b
+  b="$(cd "$R" && opsx map-range own --base 2>"$FX/err")"; rc=$?
+  assert_eq "$rc" 0 "$1：map-range own --base：$(cat "$FX/err")"
+  assert_eq "$(printf '%s\n' "$b" | wc -l | tr -d ' ')" 1 "$1：stdout 只有一行"
+  assert_eq "$(files_in "$b..HEAD")" "own.txt" "$1：基準到 HEAD 只有 own.txt"
+  assert_eq "$(g show "$b:$2")" "$3" "$1：基準裡的 $2"
+  assert_eq "$(files_in "$b..HEAD")" "$(files_in "$(cd "$R" && opsx map-range own)")" "$1：跟不帶旗標的範圍算出同一份檔案清單"
+}
+# 沒有 depends-on
+base_setup bs1 main
+base_wp ""
+assert_eq "$(cd "$R" && opsx map-range own)" "origin/main...HEAD" "沒有 depends-on 時不帶旗標的輸出不變"
+check_base "沒有 depends-on" base.txt a
+# 沒有未合依賴時 tips、mbs 是空陣列：macOS 內建 bash 3.2 配 set -u 也不能中止（review-base-side-range R1.1）
+if [ -x /bin/bash ]; then
+  b="$(cd "$R" && /bin/bash "$OPSX_ROOT/bin/opsx" map-range own --base 2>"$FX/err")"; rc=$?
+  assert_eq "$rc" 0 "/bin/bash 跑 --base（沒有 depends-on）：$(cat "$FX/err")"
+  assert_eq "$(printf '%s\n' "$b" | wc -l | tr -d ' ')" 1 "/bin/bash 跑 --base：stdout 只有一行"
+  assert_eq "$(files_in "$b..HEAD")" "own.txt" "/bin/bash 跑 --base：基準到 HEAD 只有 own.txt"
+fi
+# depends-on 還沒合的 dep：本分支從 dep 分出，基準裡要有 dep 的檔
+base_setup bs2 feat/dep/m
+base_wp dep
+check_base "depends-on 還沒合的 dep" dep.txt dep
+# 邊界：沒有 depends-on，本分支分出後 main 把 base.txt 改成 a2：基準是分支點的內容
+base_setup bs3 main
+base_wp ""
+g switch -q main
+commit_file base.txt a2
+g push -q origin main
+g switch -q feat/own/m
+check_base "main 往前走" base.txt a
+assert_eq "$(g show origin/main:base.txt)" "a2" "main 確實往前走了（不是 main 的內容）"
+# 沒有 depends-on、HEAD 跟 main 有兩個 merge-base（review-base-side-range R1.2）：本分支合了同事分支 x 與 main，x 合 main 後 main 再用 merge commit 合進 x
+base_setup bs5 main
+base_wp ""
+g switch -q main
+g switch -q -c feat/x/m
+commit_file x.txt x
+g push -q origin feat/x/m
+g switch -q main
+commit_file m.txt m
+g push -q origin main
+g switch -q feat/own/m
+g merge -q --no-edit feat/x/m
+g merge -q --no-edit main
+g switch -q feat/x/m
+g merge -q --no-edit main
+commit_file x2.txt x2
+g switch -q main
+g merge -q --no-ff --no-edit feat/x/m
+g push -q origin main
+g switch -q feat/own/m
+assert_eq "$(g merge-base --all HEAD origin/main | wc -l | tr -d ' ')" 2 "多個共同祖先：HEAD 跟 main 有兩個 merge-base"
+b="$(cd "$R" && opsx map-range own --base 2>"$FX/err")"; rc=$?
+assert_eq "$rc" 0 "多個共同祖先：map-range own --base：$(cat "$FX/err")"
+assert_eq "$(printf '%s\n' "$b" | wc -l | tr -d ' ')" 1 "多個共同祖先：stdout 只有一行"
+assert_eq "$(files_in "$b..HEAD")" "own.txt" "多個共同祖先：x 與 main 的檔都在基準裡，基準到 HEAD 只有 own.txt"
+# 反例：dep 分支在 remote 上找不到：非零退出、stdout 空
+base_setup bs4 feat/dep/m
+base_wp dep
+git -C "$R" push -q origin --delete feat/dep/m
+g fetch -q --prune origin
+out="$(cd "$R" && opsx map-range own --base 2>"$FX/err")"; rc=$?
+[ "$rc" -ne 0 ] || fail "--base 在依賴分支找不到時要非零退出：$out"
+assert_eq "$out" "" "--base 失敗時 stdout 要空"
+assert_grep "找不到" "$FX/err"
+
 # --- 用法錯：沒給 slug ---
 out="$(cd "$R" && opsx map-range 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] || fail "沒給 slug 要非零退出"
