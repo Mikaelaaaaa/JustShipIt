@@ -31,11 +31,11 @@ assert_fixed 'When nothing is left to push and `## 邏輯表` has no finished li
 # 舊的重產與待決定 gate 寫法不能回來
 for k in 'step 1b' 'logic-map-undecided' '**Logic map, must fix**' 'Logic map gate answered'; do assert_not_fixed "$k" "$SK"; assert_not_fixed "$k" "$MAP"; done
 
-# --- 產表的 prompt：五行，卡有 spec: 才多一行；sentinel 在派之前 ---
+# --- 產表的 prompt：五行，卡有 spec: 多一行，mr-ref 印出編號再多一行 mr:；sentinel 在派之前 ---
 python3 -I - "$FX/build" <<'PY' || fail "產表的 prompt 區塊不對，或順序不對"
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-order = ["git fetch <remote> main", "opsx map-range", "opsx spec-paths", "Write the sentinel file `logic-map.started`", "Spawn one fresh subagent"]
+order = ["git fetch <remote> main", "opsx map-range", "opsx spec-paths", "opsx mr-ref <slug> --repo <main checkout>", "Write the sentinel file `logic-map.started`", "Spawn one fresh subagent"]
 pos = [text.index(k) for k in order]
 if pos != sorted(pos):
     sys.exit("順序：%r" % pos)
@@ -43,11 +43,16 @@ blocks = [b for b in re.findall(r"```\n(.*?)```", text, re.S) if b.lstrip().star
 if len(blocks) != 1:
     sys.exit("找不到 prompt 區塊")
 lines = [l.strip() for l in blocks[0].strip().splitlines()]
-want = ["repo: ", "range: <the line `opsx map-range <slug> --repo <main checkout>` printed>", "output: <map path>", "design: <absolute path of", "spec: <only when", "Load "]
-if len(lines) != 6 or not all(l.startswith(w) for l, w in zip(lines, want)) or "logic-map/SKILL.md" not in lines[5]:
+want = ["repo: ", "range: <the line `opsx map-range <slug> --repo <main checkout>` printed>", "output: <map path>", "design: <absolute path of", "spec: <only when", "mr: <only when `opsx mr-ref` printed a line: that line>", "Load "]
+if len(lines) != 7 or not all(l.startswith(w) for l, w in zip(lines, want)) or "logic-map/SKILL.md" not in lines[6]:
     sys.exit("prompt：%r" % lines)
 PY
-for k in 'Without `spec:`, leave that line out and the prompt is five lines.' 'no proposal, report, tasks, explore, grill, conversation, PR title or description' \
+assert_not_fixed 'the prompt is five lines' "$FX/build"
+# logic-map-mr-number-source R1.1：mr-ref 不在 spec: 的條件裡，沒有 spec: 的卡也要跑
+assert_fixed 'Whether or not the card has `spec:`, run `opsx mr-ref <slug> --repo <main checkout>` as its own Bash call.' "$FX/build"
+# logic-map-mr-number-source D2：mr-ref 印空時不寫 mr: 行，產表照常
+assert_fixed 'When `opsx mr-ref` printed nothing, leave the `mr:` line out and build the map anyway: a missing MR number is not a failure.' "$FX/build"
+for k in 'Without `spec:`, leave that line out.' 'no proposal, report, tasks, explore, grill, conversation, PR title or description' \
   'Never fall back to the `<remote>/main` already on disk' 'Never fall back to `<remote>/<target branch>...HEAD`' 'opsx target-branch <slug>' 'spawn nothing and fail with `產表失敗：規格讀不到 <path>`' \
   'openspec/changes/<slug>/logic-map.md · <head sha 前 7 碼>'; do
   assert_fixed "$k" "$FX/build"

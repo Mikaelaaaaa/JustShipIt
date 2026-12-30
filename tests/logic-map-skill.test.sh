@@ -255,6 +255,15 @@ for k in '`# PR Review｜<MR 編號> <一句話>（<分支名>）`' 'with no MR 
   'The business parts never contradict a condition-table row, a note under the table, or a Review Findings row.'; do
   assert_fixed "$k" "$BIZ"
 done
+# logic-map-mr-number-source：MR 編號只從 prompt 的 mr: 行取，不讀 report.md；沒有 mr: 行照沒開 MR 省略
+assert_fixed 'An optional `mr: <short number>` line' "$INPUTS"
+assert_fixed 'A missing `mr:` line is not a reason to stop' "$INPUTS"
+for k in 'The MR 編號 is the `mr:` line of the prompt, written as it is: `!<iid>` on GitLab, `#<number>` on GitHub.' \
+  'Without an `mr:` line, treat it as no MR yet: with no MR yet, leave it and the space after it out.'; do
+  assert_fixed "$k" "$BIZ"
+done
+assert_not_fixed 'taken from the `## MR` URL' "$SK"
+grep -F '## MR' "$BIZ" | grep -qF 'report.md' && fail "The business parts 不能寫從 report.md 的 ## MR 取編號"
 for k in '| ID | 功能 | 主要變更 |' '| 業務維度 | 模型 |'; do assert_fixed "$k" "$TPL"; done
 assert_eq "$(grep -c '^### Business Model$' "$TPL")" 1 "範本只有一個 ### Business Model"
 
