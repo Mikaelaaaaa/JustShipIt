@@ -48,6 +48,8 @@ if len(lines) != 7 or not all(l.startswith(w) for l, w in zip(lines, want)) or "
     sys.exit("prompt：%r" % lines)
 PY
 assert_not_fixed 'the prompt is five lines' "$FX/build"
+# logic-map-mr-number-source R1.1：mr-ref 不在 spec: 的條件裡，沒有 spec: 的卡也要跑
+assert_fixed 'Whether or not the card has `spec:`, run `opsx mr-ref <slug> --repo <main checkout>` as its own Bash call.' "$FX/build"
 # logic-map-mr-number-source D2：mr-ref 印空時不寫 mr: 行，產表照常
 assert_fixed 'When `opsx mr-ref` printed nothing, leave the `mr:` line out and build the map anyway: a missing MR number is not a failure.' "$FX/build"
 for k in 'Without `spec:`, leave that line out.' 'no proposal, report, tasks, explore, grill, conversation, PR title or description' \

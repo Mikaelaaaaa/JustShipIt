@@ -16,8 +16,9 @@ opsx_mr-ref() {
   [ -n "$top" ] || top="$(git_toplevel)"
   [ -n "$top" ] || die "mr-ref: 不在 git repo 裡，或給 --repo"
   url="$(st_mr_url "$(st_card_dir "$(opsx_repo_top "$top")" "$slug")")"
-  case "$url" in
-    */-/merge_requests/[0-9]*) printf '!%s\n' "${url##*/}" ;;
-    */pull/[0-9]*) printf '#%s\n' "${url##*/}" ;;
+  # st_mr_url 的網址一定以數字結尾；只看數字前那一段，中間夾著另一種 forge 的路徑才不會判錯
+  case "${url%/*}" in
+    */-/merge_requests) printf '!%s\n' "${url##*/}" ;;
+    */pull) printf '#%s\n' "${url##*/}" ;;
   esac
 }

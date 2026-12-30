@@ -22,6 +22,9 @@ prints $'## MR\n\n（還沒開）\n\n## Consider\n\n見 https://github.com/a/b/p
 # --- 認不得：不印、退出 0 ---
 prints $'## MR\n\nhttps://example.com/a/b/commit/1\n' ''
 prints $'## MR\n\nhttps://gitlab.example.com/a/b/merge_requests/3\n' ''
+# 只看結尾：中間夾著另一種 forge 的路徑也照最後一段判斷
+prints $'## MR\n\nhttps://gl.example.com/a/-/merge_requests/5/diffs/pull/7\n' '#7'
+prints $'## MR\n\nhttps://gh.example.com/a/pull/5/x/-/merge_requests/8\n' '!8'
 prints $'## Review\n\nok\n' ''
 rm -f "$C/report.md"
 opsx mr-ref x > "$OUT" 2> "$ERR" || fail "沒有 report.md 要退出 0：$(cat "$ERR")"
