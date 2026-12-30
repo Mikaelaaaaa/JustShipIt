@@ -523,6 +523,19 @@ has 'prints a line pointing at that sub-shell' "$FX/mrnone"
 has 'against the main spec' "$FX/mrnone"
 has 'is only a copy check' "$FX/mrnone"
 
+# --- apply-spec-delta-rules R2：使用者裁示 D12–D14 ---
+grep -E '^   - Spec deltas:' "$SUBS" > "$FX/step3delta"
+[ -s "$FX/step3delta" ] || fail "子 change 一節步驟 3 沒有 Spec deltas 那一條"
+# D12：session 不收 DONE 時，subagent 照貼的三種行除外
+has 'a 依據 line, a gate line, or a line about a dropped scenario whose reason design.md already states does not count' "$FX/step3delta"
+# D13：誰接手修，修完再跑兩個檢查
+has 'a new subagent on that sub-change'"'"'s branch fixes those lines' "$FX/step3delta"
+has 'runs `opsx scenario-check <主>` and `opsx check <主>` again' "$FX/step3delta"
+has 'the session fixes those lines itself' "$FX/mrnone"
+has 'runs `opsx scenario-check <主>` and `opsx check <主>` again' "$FX/mrnone"
+# D14：mr: none 的 subagent 不勾子殼 tasks.md
+has 'does not check off the sub-shell'"'"'s tasks.md' "$FX/mrnone"
+
 # --- apply-spec-delta-rules 3.1：沙盒擋下的刪除，gate 建議 mv 到 moved-out（specs/apply-gates）---
 # 第 5 列別處已有 needs: run、by: coordinator，所以把刪除那一句單獨抽出來再斷言
 grep -E '^\| 5 \|' "$SK" | grep -oE 'For a delete the sandbox or dontAsk blocks.*the full moved-out path exists' > "$FX/apply5del"

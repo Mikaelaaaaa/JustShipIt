@@ -345,4 +345,17 @@ rm "$CH/ia/inbox.md"
 round || fail "沒有 inbox.md rc: $(cat "$FX/out")"
 assert_eq "$(count '^opsx dispatch ia .*協調者補卡')" 1 "沒有 inbox.md 的卡照補：$(cat "$OPSX_FAKE_LOG")"
 assert_eq "$(count '^opsx dispatch ib .*協調者補卡')" 1 "下一張照補：$(cat "$OPSX_FAKE_LOG")"
+
+# ========== 同一輪 dispatch --feature 失敗到上限：session 的卡改成單卡派，算進存量，不多補收件匣 ==========
+# dispatch_new 算 session 接卡時 feature fx 只失敗過 1 次；dispatch_features 這輪再失敗一次就到上限，fill_inbox 要看到這個結果
+reset
+printf 'created: 2026-11-07\n\nfeatures:\n  - name: fx\n    prs:\n      - name: sa\n        branch: feat/sa/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: sa\n            status: pending\n      - name: sb\n        branch: feat/sb/u\n        status: pending\n        depends-on: []\n        changes:\n          - name: sb\n            status: pending\n' > "$R/openspec/workplan.yaml"
+printf '{"_dispatch_fails":{"demo/@fx":1},"_redispatch_failed":{"demo/@fx":"2026-01-01T00:00:00+08:00"},"_fail_start":{"demo/@fx":null}}' > "$MEMO"
+export OPSX_TEST_FAIL_dispatch___feature="fake fail"
+cards "[$(ready sa sb),$(inboxes ia ib)]"
+round || fail "同輪失敗到上限 rc: $(cat "$FX/out")"
+unset OPSX_TEST_FAIL_dispatch___feature
+assert_eq "$(count '^opsx dispatch --feature fx ')" 1 "feature fx 這輪派一次 session：$(cat "$OPSX_FAKE_LOG")"
+assert_eq "$(filled)" 0 "到上限後 sa、sb 改單卡派、算進存量，不補收件匣：$(cat "$OPSX_FAKE_LOG")"
+rm -f "$R/openspec/workplan.yaml"
 echo "coordinate-inbox-autofill ok"
