@@ -522,4 +522,21 @@ has 'the worktree'"'"'s absolute path' "$FX/apply5del"
 has 'do not overwrite each other' "$FX/apply5del"
 # 反例：只確認一邊不勾
 has 'the original path is gone and the full moved-out path exists' "$FX/apply5del"
+
+# --- stack-external-dep-refused 1.4：子 change 開工條件分同 PR 依賴與外部卡（specs/subchange-stack）---
+grep -E '^2\. Pick the sub-changes' "$SUBS" > "$FX/fanout2"
+[ -s "$FX/fanout2" ] || fail "子 change 一節沒有第 2 步"
+has 'already stacked (checked in the main shell'"'"'s tasks.md)' "$FX/fanout2"
+has 'merged into main or been archived without being dropped' "$FX/fanout2"
+has 'an open MR is not enough' "$FX/fanout2"
+! grep -qF 'is empty or already stacked' "$FX/fanout2" || fail "第 2 步不能再把外部卡當成要疊回的子 change"
+has 'merged into main or been archived without being dropped' "$FX/mrnone"
+has 'an open MR is not enough' "$FX/mrnone"
+WS="$OPSX_ROOT/references/work-split.md"
+grep -F '`changes[].depends-on`' "$WS" > "$FX/ws-sub"
+[ -s "$FX/ws-sub" ] || fail "work-split.md 沒有子 change 層 depends-on 那一條"
+! grep -qF '只列同一個 PR 底下的子 change' "$FX/ws-sub" || fail "work-split.md 不能再說子 change 只能依賴同 PR"
+has '外部卡' "$FX/ws-sub"
+has '合進 main 或已歸檔' "$FX/ws-sub"
+has 'MR 開了還不算' "$FX/ws-sub"
 echo ok
