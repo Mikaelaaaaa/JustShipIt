@@ -493,6 +493,13 @@ late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:26:35
 late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:26:35+08:00\n' archive "answered_at 等於修改時間不算晚答"
 late_row '## g\ntype: decision\nstatus: answered\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "缺 opened_at 判不出"
 late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 昨天\n' archive "時間讀不懂"
+# 卡住提醒 gate（Stop hook 與 coordinate 寫的，type: decision、沒有 needs:）不是要寫回的決定：id 照 bin/lib/gaterule.py 的 STUCK_GATE
+late_row '## 卡在接 /review #1\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "卡在接 提醒不算"
+late_row '## stale-wait-2\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "stale-wait 提醒不算"
+late_row '## drive-stuck-3\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "drive 提醒不算"
+late_row '## handed-missing\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' archive "handed-missing 提醒不算"
+# 名字只是像提醒的決定題照算：stale-wait 後面不是數字
+late_row '## stale-wait-policy\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:25:00+08:00\nanswered_at: 2026-12-30T12:27:00+08:00\n' review "只像提醒的 id 照算"
 # 別的時區寫的時間照 offset 換算：04:27:00Z 是台北 12:27:00
 late_row '## g\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T04:25:00Z\nanswered_at: 2026-12-30T04:27:00Z\n' review "Z 時間換算後晚答"
 # 已開 MR 的卡不受影響

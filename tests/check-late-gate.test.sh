@@ -20,8 +20,20 @@ touch -t 202612301229.38 "$C/report.md"
 out="$(cd "$R" && opsx check c 2>&1)" || fail "report.md 重寫後不報: $out"
 case "$out" in *"在 review 之後才答"*) fail "report.md 晚於 answered_at 不該印: $out" ;; esac
 
-# 反例：report.md 已有 MR 網址，babysit 管裁示，不印
+# 正例：兩個晚答的 gate 各印一行
+printf '\n## d2-second\ntype: decision\nstatus: answered\nopened_at: 2026-12-30T12:26:00+08:00\nanswered_at: 2026-12-30T12:28:00+08:00\n' >> "$C/gates.md"
 touch -t 202612301226.35 "$C/report.md"
+out="$(cd "$R" && opsx check c 2>&1)"
+assert_eq "$(printf '%s\n' "$out" | grep -c '在 review 之後才答')" 2 "兩個晚答的 gate 各一行: $out"
+case "$out" in *"gate d2-second 在 review 之後才答"*) ;; *) fail "第二個 gate 也要點名: $out" ;; esac
+
+# 反例：review 退回的 task 還沒勾，下一站是 apply，不印
+printf '## 1\n- [x] 1.1 a\n\n## R1. review 退回\n- [ ] R1.1 b\n' > "$C/tasks.md"; touch -t 202612301226.35 "$C/report.md"
+out="$(cd "$R" && opsx check c 2>&1)"
+case "$out" in *"在 review 之後才答"*) fail "tasks 沒勾完不該印: $out" ;; esac
+printf '## 1\n- [x] 1.1 a\n' > "$C/tasks.md"
+
+# 反例：report.md 已有 MR 網址，babysit 管裁示，不印
 printf '# report\n\n## MR\nhttps://gitlab.example.com/g/p/-/merge_requests/9\n' > "$C/report.md"; touch -t 202612301226.35 "$C/report.md"
 out="$(cd "$R" && opsx check c 2>&1)"
 case "$out" in *"在 review 之後才答"*) fail "已開 MR 不該印: $out" ;; esac

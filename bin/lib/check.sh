@@ -159,8 +159,10 @@ late_gate_ids() { # <卡目錄>
         $g->{a} //= $1 if $l =~ /^answered_at:\s*(.*?)\s*$/;
       }
     }
+    # 卡住提醒（Stop hook、coordinate 寫的 type: decision）只要人推一把，沒有要寫回的決定；id 規則同 bin/lib/gaterule.py 的 STUCK_GATE
+    my $stuck = qr{^(?:drive-[a-z]+-[0-9]+|\xe5\x8d\xa1\xe5\x9c\xa8\xe6\x8e\xa5 /[a-z]+(?: #[0-9]+)?|stale-wait-[0-9]+|handed-missing(?:-[0-9]+)?)$};
     for my $g (@gates) {
-      next unless ($g->{type} // "") eq "decision" && !$g->{needs};
+      next unless ($g->{type} // "") eq "decision" && !$g->{needs} && $g->{id} !~ $stuck;
       my ($opened, $answered) = (epoch($g->{o}), epoch($g->{a}));
       print "$g->{id}\n" if defined $opened && defined $answered && $opened <= $rt && $answered > $rt;
     }

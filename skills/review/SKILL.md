@@ -121,7 +121,15 @@ Seed the report's D 對照 table from Agent A's `D_TABLE` (followed → 照做, 
 
 When Agent A lists a D under `D_PREMISE:`, first read the file:line it cites yourself; when what you read does not confirm that the 理由 no longer holds or that the trigger has happened, put it in Consider and write no gate. When a D's 理由 no longer holds or its Risks trigger has happened, write a `type: decision` gate that asks whether to change that D; do not only list it in Consider or open a card. While every D's 理由 and triggers still hold, no gate is written for it. A broken premise is not a MUST_FIX and is not sent back to `/opsx-workflow:apply`: the gate is the only thing written for it. When that D is a user's Dn, as `../logic-map/SKILL.md` defines it, only the user can overturn it: write that gate with no `建議:` line and no `(Recommended)` option, so the coordinator does not answer it and it waits for the user. Any other D (agent 自定, decided or judged by the coordinator, or with a `自動採用：` line) gets an ordinary decision gate with a `建議:` line and its first option marked `(Recommended)`, which the coordinator may answer. Once it is answered, write the answer into design.md as a new D, in the shape `../babysit/SKILL.md` step 1 writes a ruling, and when the answer asks for a code change, add an R task for it under `## R<N>. review 退回` in tasks.md.
 
-A decision gate review left open when it wrote report.md, and answered after that, is one `opsx check` reports as `gate <id> 在 review 之後才答，答案還沒寫回`; the router and the Stop hook send the card back to review for it, before archive or pr. Write the answer back this way. When the answer changes a D or adds one, write it into design.md as a new D in the shape above, with the gate id in its 理由 line; when it asks for a change to the card's content (code, spec, delta), add an R task under `## R<N>. review 退回` and continue to `/opsx-workflow:apply <slug>`. When the answer keeps the D as it is, write the line `gate <id>：維持` under that D. Last, rewrite report.md, and on a `mr: none` card recompute its `確認: content:` line with `opsx content-hash <slug>`. Rewriting report.md makes its modification time later than the gate's `answered_at`, which is what clears the line; until report.md is rewritten the card stays at review.
+A decision gate review left open when it wrote report.md, and answered after that, is one `opsx check` reports as `gate <id> 在 review 之後才答，答案還沒寫回`; the router and the Stop hook send the card back to review for it, before archive or pr. Write the answer back in this order, and continue to the next stage only after the last step:
+
+1. Skip a gate whose id design.md already names (in a 理由 line or a `gate <id>：維持` line): its answer was written back by an earlier run.
+2. When the answer changes a D or adds one, write it into design.md as a new D in the shape above, with the gate id in its 理由 line. When the answer keeps the D as it is, write the line `gate <id>：維持` under that D. When no D is about it, or the card has no design.md, write `gate <id>：維持` as a line under `## Ledger` in step 4 instead.
+3. When the answer asks for a change to the card's content (code, spec, delta), add an R task under `## R<N>. review 退回` in tasks.md and list it under `### 待修（範圍內）` in report.md, as Step 4 does for a finding, so the confirm pass checks the change.
+4. Rewrite report.md, and on a `mr: none` card recompute its `確認: content:` line with `opsx content-hash <slug>` when nothing is left under `待修（範圍內）`. Rewriting report.md makes its modification time later than the gate's `answered_at`, which is what clears the line; until report.md is rewritten the card stays at review.
+5. Continue to `/opsx-workflow:apply <slug>` when step 3 added an R task, otherwise to the next stage as Step 5 says.
+
+A decision answered while this run is still going, after Step 0 read `opsx check` and before Step 5 writes report.md, gets a time earlier than the new report.md, so the check never reports it. So right before writing report.md in Step 5, re-read gates.md (the main shell's and every sub-change's): every `type: decision` gate without a `needs:` line that this run saw open and that is answered now is written back by steps 1 to 3 above before report.md is written.
 
 A BUG of the kind 「task 已勾但沒實作」 is 範圍內: the task is this change's own. Before routing it, read the diff yourself and confirm the task has no code at all; if it has code that contradicts a D, it is a MUST_FIX against that D. Both take the Step 4 path: the report line says 回 `/opsx-workflow:apply <slug>` 做完, and review itself never writes the missing code.
 
@@ -146,6 +154,8 @@ In this step review changes no code: it touches only `tasks.md`, `report.md`, `g
 If a hook or safety check blocks any action here, follow `../../references/harness-claude-code.md`; do not reword the command to get past it. The suite is the test agent's job inside apply; review does not run a fix cycle.
 
 ## Step 5: report.md
+
+Before writing it, re-read gates.md and write back any decision answered during this run, as the paragraph on answers given after review in Step 3 says.
 
 ```markdown
 # Review · <slug> · 第 1 輪 · <date> · <commit>
