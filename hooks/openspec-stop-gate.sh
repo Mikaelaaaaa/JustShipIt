@@ -150,7 +150,7 @@ $missing
       return 0
     fi
     # mr: none 卡只改 openspec/（不在 git 裡），沒有 commit 可比：待修清空後確認行一定要是點名檔現在的內容雜湊，
-    # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何 openspec 檔（st_content_hash 回 3）時沒有內容可確認，不擋
+    # 沒有確認行或寫成 sha 都不算涵蓋。tasks.md 沒點名任何檔、卡也沒有 specs/ 檔（st_content_hash 回 3）時沒有內容可確認，不擋
     if [ "$no_mr" -eq 1 ]; then
       hash_rc=0; content_hash="$(st_content_hash "$(repo_top)" "$d" 2>/dev/null)" || hash_rc=$?
       if [ "$hash_rc" -ne 3 ] && { [ "$hash_rc" -ne 0 ] || [ "content:$content_hash" != "$confirmed" ]; }; then

@@ -243,6 +243,17 @@ assert_not_fixed 'gates.md and `openspec/workplan.yaml` are left out' "$SK"
 # R9.1（D26）：說明的路徑規則要跟 st_content_hash 一樣，中文字結束路徑、反引號裡整條算
 assert_fixed 'A path inside backticks counts whole' "$SK"
 assert_not_fixed 'so a file name in Chinese counts whole' "$SK"
+# 驗收 openspec/changes/content-hash-card-relative/specs/stop-gate/spec.md：說明的涵蓋範圍跟 st_content_hash 同一套，
+# 卡內相對路徑照卡目錄解析、本卡 specs/ 每個檔都算、proposal.md 與 design.md 不算、有 delta 就要寫確認行
+assert_fixed 'every path tasks.md writes relative to the card directory (`specs/…`), resolved to `openspec/changes/<slug>/specs/…`' "$SK"
+assert_fixed 'so the `specs/…` inside `openspec/specs/…` is not counted again' "$SK"
+assert_fixed 'every file under this card'"'"'s `specs/` directory, named in tasks.md or not, sorted with `LC_ALL=C` after the named ones' "$SK"
+assert_fixed 'This card'"'"'s proposal.md and design.md are not counted' "$SK"
+assert_fixed 'A card with any file under its `specs/` therefore always needs the `確認: content:` line, even when tasks.md names no file.' "$SK"
+assert_fixed 'when report.md has no `確認: content:` line while the hash covers a file' "$SK"
+for k in 'The hash covers every `openspec/…` file path that appears in tasks.md' 'That is the same set of files this review read as the diff.' 'while tasks.md names a file;'; do
+  assert_not_fixed "$k" "$SK"
+done
 assert_fixed '### 確認時看到的其他 bug' "$STEP5"
 assert_fixed '# Review · <slug> · 第 1 輪 · <date> · <commit>' "$STEP5"
 # review 不產邏輯表，brief 也不帶；舊的多輪寫法不能回來
