@@ -587,6 +587,9 @@ class KeysRunOut(Exception):
     """FakeScr 的按鍵用完：main 還在迴圈裡（沒被某個鍵關掉）。"""
 
 
+AFTER_FLUSH = "<after-flush>"
+
+
 class FakeScr:
     """照順序吐按鍵的 curses 視窗。字串是按鍵，可呼叫的項目在輪到時執行一次（模擬兩次按鍵之間發生的事）。"""
 
@@ -613,7 +616,11 @@ class FakeScr:
         return k
 
     def flushinp(self):
-        self.keys.clear()
+        # AFTER_FLUSH 之後的鍵是緩衝清掉後使用者才打的，留著；沒有標記就全清
+        if AFTER_FLUSH in self.keys:
+            del self.keys[:self.keys.index(AFTER_FLUSH) + 1]
+        else:
+            self.keys.clear()
 
     def getmaxyx(self):
         return (24, 80)
@@ -716,25 +723,25 @@ def drive(feed, scr, runs=None):
 
 class MainLoopTest(unittest.TestCase):
     def test_pasted_lines_after_submit_are_not_hotkeys(self):
-        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "n", "\n", "a", "b", "\n", "o", "q"]))
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "n", "\n", "a", "b", "\n", "o", "q", AFTER_FLUSH, "\n"]))
         self.assertEqual(argvs, [["bash", str(HERE.parent.parent / "bin" / "opsx"), "new", "--name", "n", "--", "ab"]],
                          "只送出第一行；換行後的 o 不開網頁、q 不關 TUI")
 
     def test_new_does_not_pass_opsx_card_to_opsx(self):
         runs = Runs()
         with mock.patch.dict(os.environ,{"OPSX_CARD": "foo"}):
-            drive(FakeFeed(WDATA), FakeScr(["+", "a", "\n", "b", "\n"]), runs)
+            drive(FakeFeed(WDATA), FakeScr(["+", "a", "\n", "b", "\n", AFTER_FLUSH, "\n"]), runs)
         self.assertEqual(len(runs.kws), 1)
         self.assertNotIn("OPSX_CARD", runs.kws[0]["env"])
 
     def test_new_asks_card_name_first(self):
-        argvs = drive(FakeFeed(WDATA), FakeScr(["+", *"chat-keyboard", "\n", *"聊天視窗被鍵盤蓋住", "\n"]))
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", *"chat-keyboard", "\n", *"聊天視窗被鍵盤蓋住", "\n", AFTER_FLUSH, "\n"]))
         self.assertEqual(argvs, [["bash", str(HERE.parent.parent / "bin" / "opsx"), "new", "--name", "chat-keyboard", "--", "聊天視窗被鍵盤蓋住"]])
 
     def test_bad_card_name_keeps_name_box_and_says_the_rule(self):
         notes = []
         with mock.patch.object(tui, "draw", lambda *a: notes.append(a[4])):
-            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "B", "\n", "\x7f", "b", "\n", "x", "\n"]))
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "B", "\n", "\x7f", "b", "\n", "x", "\n", AFTER_FLUSH, "\n"]))
         self.assertTrue(any("kebab-case" in n and "32" in n for n in notes), notes)
         self.assertEqual(argvs, [["bash", str(HERE.parent.parent / "bin" / "opsx"), "new", "--name", "b", "--", "x"]],
                          "不合規則時留在卡名框（文字留著，退格改掉再送），不開第二個框")
@@ -745,50 +752,72 @@ class MainLoopTest(unittest.TestCase):
         for bad in ("Chat Keyboard", "kb_export2", "a--b", "chat-", "-chat", "1chat", "a" * 33):
             self.assertFalse(tm.card_name_ok(bad), bad)
 
-    def test_guard_word_refusal_asks_reason_and_retries(self):
-        # opsx new 因守衛字眼拒絕時，TUI 問「不是安全問題的理由」，有填就帶 --not-security 重送（spec-card-archive-mechanisms D7）
-        refused = proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…不是就帶 --not-security \"<為什麼不是>\"（不能是空的）")
-        scr = FakeScr(["+", *"btn", "\n", *"放行壞了", "\n"])
-        # 送出時緩衝會清掉：理由是理由框出現後才打的
-        runs = Replies([refused, proc([], out="me-2\n")], after_first=lambda: scr.keys.extend([*"按鈕壞掉", "\n"]))
+    def test_security_question_no_then_reason(self):
+        # 開卡時先問 y/n，回 n 再問理由；兩步跟網頁的勾選框加理由欄同一套（spec-card-archive-mechanisms D42、D38）
         opsx = str(HERE.parent.parent / "bin" / "opsx")
-        argvs = drive(FakeFeed(WDATA), scr, runs)
-        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "btn", "--", "放行壞了"],
-                                 ["bash", opsx, "new", "--name", "btn", "--not-security", "按鈕壞掉", "--", "放行壞了"]])
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", *"btn", "\n", *"放行壞了", "\n", AFTER_FLUSH, "n", "\n",
+                                                AFTER_FLUSH, *"按鈕壞掉", "\n"]))
+        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "btn", "--not-security", "按鈕壞掉", "--", "放行壞了"]])
 
-    def test_guard_word_refusal_bang_marks_security_incident(self):
-        # 被拒時回 !：是安全問題，帶三個事故旗標重送（spec-card-archive-mechanisms D17）
-        refused = proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…")
-        scr = FakeScr(["+", *"gb", "\n", *"放行了push", "\n"])
-        runs = Replies([refused, proc([], out="me-3\n")], after_first=lambda: scr.keys.extend(["!", "\n"]))
+    def test_security_question_no_with_empty_reason(self):
         opsx = str(HERE.parent.parent / "bin" / "opsx")
-        argvs = drive(FakeFeed(WDATA), scr, runs)
-        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "gb", "--", "放行了push"],
-                                 ["bash", opsx, "new", "--name", "gb", "--kind-of-work", "incident", "--impact", "security",
-                                  "--evidence", "放行了push", "--", "放行了push"]])
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, *"否", "\n", AFTER_FLUSH, "\n"]))
+        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "b", "--", "x"]], "回 n、理由空的就不帶")
+
+    def test_security_question_yes_marks_security_incident(self):
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
+        for yes in ("y", "yes", "是", "Y"):
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", *"gb", "\n", *"token寫進log", "\n", AFTER_FLUSH, *yes, "\n"]))
+            self.assertEqual(argvs, [["bash", opsx, "new", "--name", "gb", "--kind-of-work", "incident", "--impact", "security",
+                                      "--evidence", "token寫進log", "--", "token寫進log"]],
+                             "回 %s 標成安全事故，一句話沒有守衛字眼也行" % yes)
+
+    def test_security_question_other_answer_asks_again(self):
+        # 「是因為…」這類字不猜成判決：留在安全欄、提示只收 y 或 n
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
+        notes = []
+        with mock.patch.object(tui, "draw", lambda *a: notes.append(a[4])):
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, *"是因為", "\n", "y", "\n"]))
+        self.assertTrue(any("y" in n and "n" in n for n in notes if n), notes)
+        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "b", "--kind-of-work", "incident", "--impact", "security",
+                                  "--evidence", "x", "--", "x"]], "答錯不送，重問後才送")
+
+    def test_security_question_empty_sends_plain(self):
+        opsx = str(HERE.parent.parent / "bin" / "opsx")
+        argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, "\n"]))
+        self.assertEqual(argvs, [["bash", opsx, "new", "--name", "b", "--", "x"]], "空的就不帶安全旗標照送")
+
+    def test_security_question_esc_cancels(self):
+        self.assertEqual(drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "x", "\n", AFTER_FLUSH, "\x1b"])), [], "Esc 取消，不送")
 
     def test_new_argv_security(self):
         self.assertEqual(tm.new_argv("/root", WDATA, None, "b", "x", security=True),
                          ["bash", "/root/bin/opsx", "new", "--name", "b", "--kind-of-work", "incident", "--impact", "security",
                           "--evidence", "x", "--", "x"])
-        self.assertEqual(tm.security_reply(" ! "), (True, ""))
-        self.assertEqual(tm.security_reply("按鈕壞掉"), (False, "按鈕壞掉"))
-        self.assertEqual(tm.security_reply("!不是"), (False, "!不是"), "只有單獨一個 ! 才算")
+        for yes in ("y", " Yes ", "是"):
+            self.assertEqual(tm.security_answer(yes), "yes", yes)
+        for no in ("n", "NO", "否"):
+            self.assertEqual(tm.security_answer(no), "no", no)
+        self.assertEqual(tm.security_answer(""), "skip")
+        for other in ("!", "是因為", "yy", "按鈕壞掉"):
+            self.assertIsNone(tm.security_answer(other), other)
 
-    def test_guard_word_refusal_with_empty_reason_cancels(self):
-        refused = proc([], rc=2, err="要說是不是安全問題：不是就帶 --not-security \"<為什麼不是>\"")
-        scr = FakeScr(["+", "b", "\n", "x", "\n"])
-        argvs = drive(FakeFeed(WDATA), scr, Replies([refused], after_first=lambda: scr.keys.append("\n")))
-        self.assertEqual(len(argvs), 1, "理由空的就取消，不重送")
+    def test_refusal_shows_error_without_asking_again(self):
+        refused = proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…")
+        notes = []
+        with mock.patch.object(tui, "draw", lambda *a: notes.append(a[4])):
+            argvs = drive(FakeFeed(WDATA), FakeScr(["+", "b", "\n", "放行", "\n", AFTER_FLUSH, "\n"]), Replies([refused]))
+        self.assertEqual(len(argvs), 1, "被拒不再問、不重送")
+        self.assertTrue(any("要說是不是安全問題" in n for n in notes), notes)
 
     def test_new_argv_not_security(self):
         self.assertEqual(tm.new_argv("/root", WDATA, None, "b", "x", "不是守衛"),
                          ["bash", "/root/bin/opsx", "new", "--name", "b", "--not-security", "不是守衛", "--", "x"])
-        self.assertTrue(tm.asks_not_security(proc([], rc=2, err="opsx: new: 一句話點名守衛，要說是不是安全問題：…不是就帶 --not-security \"<為什麼不是>\"")))
-        # 用法錯誤也列出 --not-security 旗標，不是守衛字眼的拒絕，不該問理由
-        self.assertFalse(tm.asks_not_security(proc([], rc=2, err="opsx: new: 用法 opsx new --name <卡名> [--not-security <理由>] -- <一句話>")))
-        self.assertFalse(tm.asks_not_security(proc([], rc=2, err="new: 卡名不合格")))
-        self.assertFalse(tm.asks_not_security(proc([], out="me-1\n")))
+
+    def test_line_input_allow_empty(self):
+        box = tm.LineInput("p", allow_empty=True)
+        self.assertEqual(box.feed("\n"), ("submit", ""), "允許空白時 Enter 送出空字串")
+        self.assertEqual(box.feed("\x1b"), ("cancel",))
 
     def test_empty_card_name_or_text_cancels(self):
         self.assertEqual(drive(FakeFeed(WDATA), FakeScr(["+", "\n"])), [], "卡名空的就取消")
@@ -799,7 +828,7 @@ class MainLoopTest(unittest.TestCase):
 
     def test_failed_collect_keeps_scope_and_board(self):
         feed = FakeFeed(WDATA)
-        argvs = drive(feed, FakeScr(["\t", feed.fail, "+", "n", "\n", "x", "\n"]))
+        argvs = drive(feed, FakeScr(["\t", feed.fail, "+", "n", "\n", "x", "\n", AFTER_FLUSH, "\n"]))
         self.assertEqual(argvs[-1][-4:], ["--repo", "/r/a", "--", "x"], "collect 失敗一次，範圍仍是 w1")
 
     def test_failed_collect_replaces_only_errors(self):

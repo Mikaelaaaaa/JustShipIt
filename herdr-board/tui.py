@@ -106,7 +106,8 @@ def main(scr) -> None:
     scope = None
     box: tm.LineInput | None = None   # 不是 None 時底列在輸入，按鍵改用 get_wch 讀
     new_name: str | None = None   # + 先問到的卡名；None 時底列在問卡名
-    refused: str | None = None   # opsx new 因守衛字眼拒絕的一句話；不是 None 時底列在問「不是安全問題的理由」
+    text: str | None = None   # + 問到的一句話；不是 None 時底列在問是不是安全問題
+    asking_reason = False   # 安全欄回了 n，底列在問不是安全問題的理由
     rows = tm.rows(data, done_open, inbox_open, scope)
     cur = tm.Cursor(rows)
     note = "載入中…"
@@ -126,20 +127,24 @@ def main(scr) -> None:
                 note = tm.CARD_NAME_RULE   # 留在卡名框，文字也留著，改完再按 Enter
             elif res is not None and res[0] == "submit" and new_name is None:
                 new_name = res[1]; box = tm.LineInput("+ 收件匣："); note = ""
+            elif res is not None and res[0] == "submit" and text is None:
+                # 貼上的多行還在緩衝裡，不清掉第二行會被當成安全欄的回答
+                text = res[1]; box = tm.LineInput(tm.SECURITY_PROMPT, allow_empty=True); curses.flushinp(); note = ""
+            elif res is not None and res[0] == "submit" and not asking_reason and tm.security_answer(res[1]) is None:
+                box = tm.LineInput(tm.SECURITY_PROMPT, allow_empty=True); note = tm.SECURITY_RULE
+            elif res is not None and res[0] == "submit" and not asking_reason and tm.security_answer(res[1]) == "no":
+                asking_reason = True; box = tm.LineInput(tm.REASON_PROMPT, allow_empty=True); curses.flushinp(); note = ""
             elif res is not None:
                 # 貼上的多行或手快多按的鍵還在緩衝裡，不清掉會落到一般模式當熱鍵（q 關 TUI、o 開網頁）
                 box = None; curses.curs_set(0); curses.flushinp(); note = ""
                 if res[0] == "submit":
-                    text, (security, reason) = (refused, tm.security_reply(res[1])) if refused is not None else (res[1], (False, ""))
+                    security = not asking_reason and tm.security_answer(res[1]) == "yes"
+                    reason = res[1] if asking_reason else ""
                     argv = tm.new_argv(str(HERE.parent), data, scope, new_name, text, reason, security)
                     env = {k: v for k, v in os.environ.items() if k != "OPSX_CARD"}   # 繼承 OPSX_CARD 的話，使用者按 + 開的卡會被當成 agent 開的
                     r = subprocess.run(argv, capture_output=True, text=True, env=env)
-                    if refused is None and tm.asks_not_security(r):
-                        # 一句話含守衛字眼：問是不是安全問題再送一次（空的就取消）
-                        refused = text; box = tm.LineInput("+ 是安全問題輸入 !，不是就寫理由（空的取消）："); curses.curs_set(1)
-                        continue
                     note = tm.outcome(argv, r, "收件匣 +1：%s" % r.stdout.strip())
-                new_name = None; refused = None
+                new_name = None; text = None; asking_reason = False
             continue
         k = scr.getch()
         if k == -1:

@@ -606,4 +606,36 @@ case "$out" in *"--not-security"*) ;; *) fail "拒絕訊息要說 --not-security
 out="$(agent_new --name gf-both2 --kind-of-work incident --impact data,security --evidence x --not-security 不是 --repo "$GF" -- 看板 token 統計少算一欄)"
 assert_eq "$?" 2 "沒有守衛字眼也拒絕：$out"
 [ ! -d "$GF/openspec/changes/gf-both2" ] || fail "沒有守衛字眼同時帶兩個也不能建殼"
+
+# --- 附件的文字也做守衛字眼檢查：驗收 openspec/changes/spec-card-archive-tail-unmerged/subs/guard-intake-attach-tui/specs/guard-finding-intake/spec.md ---
+GA="$FX/guard-attach"; mkdir -p "$GA"
+printf '重現：security-guard 放行 rm\n' > "$GA/repro.txt"
+printf '欄位少算的截圖說明\n' > "$GA/plain.txt"
+# 一般場景
+out="$(agent_new --name ga-plan --kind-of-work planned --attach "$GA/repro.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 2 "附件點名守衛、planned 要拒絕：$out"
+case "$out" in *"附件"*"--impact security"*"--not-security"*) ;; *) fail "拒絕要說附件也算、帶 incident＋security 或 --not-security：$out" ;; esac
+[ ! -d "$GF/openspec/changes/ga-plan" ] || fail "附件點名守衛被拒時不能建殼"
+out="$(agent_new --name ga-not --kind-of-work planned --not-security 只是文字描述 --attach "$GA/repro.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "附件點名守衛、帶 --not-security 開卡：$out"
+out="$(agent_new --name ga-inc --kind-of-work incident --impact security --evidence 重現指令 --attach "$GA/repro.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "附件點名守衛、incident＋security 開卡：$out"
+out="$(agent_new --name ga-plain --kind-of-work planned --attach "$GA/plain.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "附件沒有守衛字眼照開：$out"
+# 邊界場景
+printf 'PNG\0\377\376bypass\0' > "$GA/shot.png"
+out="$(agent_new --name ga-bin --kind-of-work planned --attach "$GA/shot.png" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "含 NUL 的二進位不讀：$out"
+head -c 65536 /dev/zero | tr '\0' 'a' > "$GA/late.txt"
+printf '\nbypass\n' >> "$GA/late.txt"
+out="$(agent_new --name ga-late --kind-of-work planned --attach "$GA/late.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "64 KB 之後的字眼不看：$out"
+printf 'bypass\n' > "$GA/cut.txt"
+head -c 65528 /dev/zero | tr '\0' 'a' >> "$GA/cut.txt"
+printf '繞過\n' >> "$GA/cut.txt"
+out="$(agent_new --name ga-cut --kind-of-work planned --attach "$GA/cut.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 2 "64 KB 處切半一個字，前面的 bypass 照樣算：$out"
+printf '\264\372\270\325 bypass\n' > "$GA/big5.txt"
+out="$(agent_new --name ga-big5 --kind-of-work planned --attach "$GA/big5.txt" --repo "$GF" -- 看板 token 統計少算一欄)"
+assert_eq "$?" 0 "不是 UTF-8 的 Big5 當二進位：$out"
 echo ok
