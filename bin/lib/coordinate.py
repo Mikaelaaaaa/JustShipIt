@@ -1788,7 +1788,7 @@ class Round:
         except SystemExit as e:
             self.log("?? %s 算不出能交給 session 的卡，不重派：%s" % (key, e))
             return
-        only = self.feature_members(c["repo"], feature, plan)[1]
+        only = self.session_split(c["repo"], feature, plan)[0]
         if not only:
             self.log("-- %s 現在沒有能交給 session 的卡（單卡派過或人停的不算），不重派" % key)
             return
@@ -2593,20 +2593,49 @@ class Round:
         return owner if pr is not None and pr.get("branch") in self.session_takes(top, repo, owner) else None
 
     def session_takes(self, top, repo, feature):
-        """feature 的 session 會接的 PR 分支：feature_plan 列到的主 change 的分支；feature 被活著的單卡擋住時一條都不接。
+        """feature 的 session 會接的 PR 分支：session_split 交給 session 的卡的分支。feature 被活著的單卡擋住，
+        或 dispatch --feature 累計失敗到 DISPATCH_FAIL_LIMIT 時一條都不接，卡照單卡派。
         用分支比不用卡名比：同一個 PR 的其他卡跟主 change 共用分支，session 接了主 change 就會依序做到它們。每輪每個 feature 算一次。"""
         if (top, feature) not in self.takes:
             try:
                 plan = chain.feature_plan(top, feature)
             except SystemExit:
                 plan = []
-            single, _ = self.feature_members(repo, feature, plan)
-            self.takes[(top, feature)] = set() if self.single_live(repo, single) else {p[1] for p in plan}
+            only, blocked = self.session_split(repo, feature, plan)
+            key = "%s/@%s" % (repo, feature)
+            # 先經過 redispatch_failed：人在看板重派過，它會清掉失敗紀錄
+            self.redispatch_failed(key)
+            fails = self.memo["_dispatch_fails"].get(key, 0)
+            if only and fails >= DISPATCH_FAIL_LIMIT:
+                # 成員條目還活著的卡 dispatch_new 不派，它的分支還 checkout 在 session 的 worktree 裡
+                entries = {s: self.dispatch_file.get("%s/%s" % (repo, s)) for s in only}
+                member = [s for s in only if entries[s] and chain.session_alive(entries[s])]
+                handed = [s for s in only if s not in member]
+                if handed:
+                    self.log("-- %s 的 feature %s 派了 %d 次都失敗，卡改成單卡派：%s" % (repo, feature, fails, "、".join(handed)))
+                if member:
+                    self.log("?? %s 的 feature %s 派了 %d 次都失敗，%s 還掛在 session 條目上，要人看" % (repo, feature, fails, "、".join(member)))
+            branches = {p[1] for p in plan if p[0] in only}
+            self.takes[(top, feature)] = set() if blocked["live"] or fails >= DISPATCH_FAIL_LIMIT else branches
         return self.takes[(top, feature)]
 
-    def single_live(self, repo, single):
-        """單卡派過、條目還活著的卡：它的 worktree 佔著分支，dispatch --feature 開不了。"""
-        return [s for s in single if chain.session_alive(self.dispatch_file["%s/%s" % (repo, s)])]
+    def session_split(self, repo, feature, plan):
+        """feature_plan 的卡分成 (交給 session 的卡, 不交的單卡分類)。開 session、重派 session 與判斷 session 接不接都用這一份。
+        單卡派過的卡（holds_branch）分成 live（條目活著，擋住整個 feature）、released（放掉了、worktree 還在）、
+        stopped（停了、worktree 還在）、orphaned（pane 已收、條目沒停、worktree 還在）；pane 已收、worktree 也不在的交回 session。
+        人停的成員不交，也不算進分類。交出的卡照 plan 順序，不做等級過濾。"""
+        def entry(s):
+            return self.dispatch_file["%s/%s" % (repo, s)]
+        single = [p[0] for p in plan if self.holds_branch(repo, p[0], feature)]
+        live = [s for s in single if chain.session_alive(entry(s))]
+        released = [s for s in single if s not in live and entry(s).get("released_at")]
+        stopped = [s for s in single if s not in live and s not in released and entry(s).get("mode") == "stopped"]
+        orphaned = [s for s in single if s not in live + released + stopped
+                    and "worktree" in entry(s) and os.path.isdir(entry(s)["worktree"])]
+        held = live + released + stopped + orphaned
+        only = [p[0] for p in plan if p[0] not in held
+                and not chain.human_stopped(self.dispatch_file.get("%s/%s" % (repo, p[0])), feature)]
+        return only, {"live": live, "released": released, "stopped": stopped, "orphaned": orphaned}
 
     def dispatch_features(self, repo_paths, n):
         """feature 的 depends-on 都合了、還有沒合的 PR、session 條目不存在或不活：開一個 session（opsx dispatch --feature）。
@@ -2670,30 +2699,27 @@ class Round:
                     self.log("-- %s 的 feature %s 不開 session：%s" % (repo, name, e))
                     continue
                 # 單卡派過的卡（上線前派的、人手動派的）只要 worktree 還在就佔著它的分支，dispatch --feature 會在 worktree add 撞上
-                single, slugs = self.feature_members(repo, name, plan)
-                live = self.single_live(repo, single)
+                slugs, blocked = self.session_split(repo, name, plan)
+                live, released, stopped, orphaned = blocked["live"], blocked["released"], blocked["stopped"], blocked["orphaned"]
                 if live:
                     self.log("-- %s 的 feature %s 不開 session：%s 已經單卡派著" % (repo, name, "、".join(live)))
                     continue
                 # 停了、放掉或 pane 已收但 worktree 還在的單卡不會自己合併，擋整個 feature 就永遠不開；只把它從 --only 拿掉，它的分支留給它自己
-                released = [s for s in single if self.dispatch_file["%s/%s" % (repo, s)].get("released_at")]
-                stopped = [s for s in single if s not in released and self.dispatch_file["%s/%s" % (repo, s)].get("mode") == "stopped"]
-                orphaned = [s for s in single if s not in released and s not in stopped]
-                # pane 已收、worktree 也不在的卡沒佔分支，交回 session
-                freed = [s for s in orphaned if "worktree" not in self.dispatch_file["%s/%s" % (repo, s)]
-                         or not os.path.isdir(self.dispatch_file["%s/%s" % (repo, s)]["worktree"])]
-                orphaned = [s for s in orphaned if s not in freed]
-                single = [s for s in single if s not in freed]
-                slugs = [p[0] for p in plan if p[0] in slugs or p[0] in freed]
+                single = released + stopped + orphaned
+                # 協調者停的卡 dispatch_new 同一輪就單卡派回去，只有人停的才真的不會自動派
+                requeued = [s for s in stopped if coordinate_stopped(self.dispatch_file.get("%s/%s" % (repo, s)))]
+                stopped = [s for s in stopped if s not in requeued]
                 if released:
                     self.log("-- %s 的 feature %s 不交 %s：放掉了、worktree 還在，照單卡派" % (repo, name, "、".join(released)))
                 if stopped:
                     self.log("-- %s 的 feature %s 不交 %s：單卡派過、停了但 worktree 還在" % (repo, name, "、".join(stopped)))
+                if requeued:
+                    self.log("-- %s 的 feature %s 不交 %s：協調者停下等重派、worktree 還在，照單卡派" % (repo, name, "、".join(requeued)))
                 if orphaned:
-                    self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，要人看" % (repo, name, "、".join(orphaned)))
+                    self.log("-- %s 的 feature %s 不交 %s：pane 已收、條目沒停，worktree 還在，照單卡派" % (repo, name, "、".join(orphaned)))
                 if single and not slugs:
-                    if released:
-                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released)))
+                    if released or orphaned or requeued:
+                        self.log("-- %s 的 feature %s 不開 session：能開工的卡都照單卡派（%s）" % (repo, name, "、".join(released + orphaned + requeued)))
                     if stopped:
                         self.log("-- %s 的 feature %s 不開 session：%s 停了，不會自動派" % (repo, name, "、".join(stopped)))
                     continue
@@ -2717,18 +2743,14 @@ class Round:
                 if rc != 0:
                     self.dispatch_failed({"repo": repo, "slug": "@" + name}, key, err, "feature %s 派不出去" % name,
                                          "opsx dispatch --feature 失敗：%s；看板上重派或停掉" % one_line(err)[:150])
+                    # dispatch_new 算 session_takes 時還沒有這次失敗，fill_inbox 要看到到上限後的結果
+                    self.takes.pop((top, name), None)
                     continue
                 self.dispatch_ok(key)
                 if not p0:
                     n += 1
                 self.opened += 1
         return n
-
-    def feature_members(self, repo, name, plan):
-        """feature_plan 的卡分成 (單卡派過的卡, 交給 session 的卡)。人停的成員 dispatch --feature 會跳過，也不在後者。"""
-        single = [p[0] for p in plan if self.holds_branch(repo, p[0], name)]
-        slugs = [p[0] for p in plan if p[0] not in single and not chain.human_stopped(self.dispatch_file.get("%s/%s" % (repo, p[0])), name)]
-        return single, slugs
 
     def holds_branch(self, repo, slug, feature):
         """<slug> 有條目、不是這個 feature 的 session 成員，而且沒停、或停了但 worktree 還在（opsx stop 不收 worktree）。
