@@ -569,7 +569,9 @@ def human_stopped(entry, feature: str) -> bool:
 
 
 def sub_deps(top: str, main: str, sub: str) -> list:
-    """opsx stack：主 change <main> 的 PR 底下子 change <sub> 的 depends-on。workplan 沒有這個 PR 或子 change 就 exit。"""
+    """opsx stack：主 change <main> 的 PR 底下子 change <sub> 的 depends-on 裡同 PR 的子 change，留給 stack.sh 查主殼 tasks.md。
+    其餘名字是外部卡，dep_state 是 merged 或 archived 才算滿足；MR 開了沒合也不算，因為子 change 層的外部依賴不會 merge 進 PR 分支。
+    有外部卡沒滿足，或 workplan 沒有這個 PR 或子 change，就 exit。"""
     wp_path = os.path.join(top, "openspec", "workplan.yaml")
     prs = [pr for f in load_workplan(wp_path).get("features") or [] for pr in f.get("prs") or []] if os.path.exists(wp_path) else []
     pr = next((p for p in prs if p.get("name") == main), None)
@@ -578,7 +580,20 @@ def sub_deps(top: str, main: str, sub: str) -> list:
     hit = [c for c in pr.get("changes") or [] if c.get("name") == sub]
     if not hit:
         sys.exit("stack: workplan 的 PR「%s」底下沒有子 change「%s」" % (main, sub))
-    return hit[0].get("depends-on") or []
+    siblings = {c.get("name") for c in pr.get("changes") or []}
+    deps = hit[0].get("depends-on") or []
+    waiting = [d for d in deps if d not in siblings and dep_state(top, prs, d) == "open"]
+    if waiting:
+        sys.exit("\n".join("stack: %s 依賴的外部卡 %s 還沒合進 main%s" % (sub, d, "" if _known_card(top, prs, d) else "；workplan 與 archive 都沒有它，檢查卡名")
+                           for d in waiting))
+    return [d for d in deps if d in siblings]
+
+
+def _known_card(top: str, prs: list, name: str) -> bool:
+    """workplan、openspec/changes/ 或 archive 裡有這個名字；三處都沒有多半是卡名寫錯（dep_state 對它也回 open）。"""
+    changes = os.path.join(top, "openspec", "changes")
+    return (find_pr(prs, name) is not None or os.path.isdir(os.path.join(changes, name))
+            or bool(glob.glob(os.path.join(changes, "archive", "????-??-??-" + glob.escape(name)))))
 
 
 def _child_entry(me: dict, slug: str, branch: str, kind: str, model: str, mode: str, worktree, now: str) -> dict:

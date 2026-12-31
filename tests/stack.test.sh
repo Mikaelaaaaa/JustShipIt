@@ -224,4 +224,117 @@ for f in skills/propose/SKILL.md references/work-split.md; do
   grep -q 'opsx stack' "$OPSX_ROOT/$f" || fail "$f 要提 opsx stack"
   grep -q -- '- \[ \] 1.1 `<子 change 名>`：' "$OPSX_ROOT/$f" || fail "$f 要給範例"
 done
+
+# === 外部卡依賴：子 change 依賴別支 PR 的卡，看它合進 main 了沒，不找主殼 tasks.md ===
+# 驗收：openspec/changes/stack-external-dep-refused/specs/subchange-stack/spec.md
+X="$(mk_repo stkx)"
+printf 'openspec/\n' >> "$X/.git/info/exclude"
+XM="$X/openspec/changes/m"; mkdir -p "$XM" "$X/openspec/changes/archive"
+xwp() { # <ext 的 PR status> <s4 的 depends-on>
+  cat > "$X/openspec/workplan.yaml" <<EOF
+features:
+  - name: f
+    prs:
+      - name: ext
+        branch: feat/ext/u
+        status: $1
+        depends-on: []
+        changes:
+          - name: ext
+            status: pending
+            depends-on: []
+      - name: m
+        branch: feat/m/u
+        status: in-progress
+        depends-on: []
+        changes:
+          - name: s4
+            status: pending
+            depends-on: [$2]
+          - name: s5
+            status: pending
+            depends-on: [s4, ext]
+EOF
+}
+cat > "$XM/tasks.md" <<'EOF'
+## 1. 子 change
+
+- [ ] 1.1 `s4`：加 x.txt
+  - 驗收：x
+  - 測試：x
+- [ ] 1.2 `s5`：加 y.txt（依賴 1.1 與 ext）
+  - 驗收：x
+  - 測試：x
+EOF
+cp "$XM/tasks.md" "$FX/x-tasks-start.md"
+cd "$X"
+git checkout -q -b feat/m/u
+printf 'base\n' > a.txt; git add a.txt; git commit -q -m "chore: base"; XBASE="$(git rev-parse HEAD)"
+git update-ref refs/remotes/origin/main "$XBASE"
+git checkout -q -b feat/m--s4/u feat/m/u; printf 'x\n' > x.txt; git add x.txt; git commit -q -m "feat: s4"; XS4="$(git rev-parse HEAD)"
+git checkout -q -b feat/m--s5/u feat/m/u; printf 'y\n' > y.txt; git add y.txt; git commit -q -m "feat: s5"; XS5="$(git rev-parse HEAD)"
+git checkout -q feat/m/u
+xreset() { git reset -q --hard "$XBASE"; cp "$FX/x-tasks-start.md" "$XM/tasks.md"; rm -rf "$X/openspec/changes/ext" "$X/openspec/changes/archive/"*; }
+xok() { # <說明>
+  out="$(opsx stack m s4 "$XS4" 2>&1)"; rc=$?
+  assert_eq "$rc" 0 "$1: $out"
+  assert_eq "$(git log -1 --format=%s)" "feat: s4" "$1，s4 的 commit 疊上 PR 分支"
+  grep -q '^- \[x\] 1.1 `s4`' "$XM/tasks.md" || fail "$1，s4 要勾: $(cat "$XM/tasks.md")"
+}
+xrefused() { # <說明>：退出 2、訊息含 s4、ext、還沒合進 main，歷史與 tasks.md 不動
+  out="$(opsx stack m s4 "$XS4" 2>&1)"; rc=$?
+  assert_eq "$rc" 2 "$1: $out"
+  echo "$out" | grep -qF 's4' || fail "$1，訊息要含 s4: $out"
+  echo "$out" | grep -qF 'ext' || fail "$1，訊息要含 ext: $out"
+  echo "$out" | grep -qF '還沒合進 main' || fail "$1，訊息要含「還沒合進 main」: $out"
+  echo "$out" | grep -qF '檢查卡名' && fail "$1，ext 在 workplan 裡，不該叫人檢查卡名: $out"
+  assert_eq "$(git rev-parse HEAD)" "$XBASE" "$1，HEAD 不變"
+  cmp -s "$XM/tasks.md" "$FX/x-tasks-start.md" || fail "$1，tasks.md 不能動: $(cat "$XM/tasks.md")"
+}
+
+# --- Examples 一般場景：workplan 裡 PR 是 merged ---
+xreset; xwp merged ext
+# --- Scenario：外部卡已合，同 PR 的依賴沒疊回仍拒絕（反例） ---
+out="$(opsx stack m s5 "$XS5" 2>&1)"; rc=$?
+assert_eq "$rc" 2 "ext 已合、s4 沒勾，s5 要拒絕: $out"
+echo "$out" | grep -qF 's4' || fail "訊息要含 s4: $out"
+echo "$out" | grep -qF '外部卡' && fail "ext 已合，訊息不該說外部卡: $out"
+assert_eq "$(git rev-parse HEAD)" "$XBASE" "s4 沒勾，HEAD 不變"
+cmp -s "$XM/tasks.md" "$FX/x-tasks-start.md" || fail "s4 沒勾，tasks.md 不能動: $(cat "$XM/tasks.md")"
+xok "外部卡的 PR 是 merged 就放行"
+
+# --- Scenario：依賴的子 change 已疊回就照疊（同 PR 依賴 s4 已勾，外部依賴 ext 已合） ---
+out="$(opsx stack m s5 "$XS5" 2>&1)"; assert_eq "$?" 0 "s4 已勾、ext 已合，s5 照疊: $out"
+assert_eq "$(git log -1 --format=%s)" "feat: s5" "s5 的 commit 疊上 PR 分支"
+grep -q '^- \[x\] 1.2 `s5`' "$XM/tasks.md" || fail "s5 要勾: $(cat "$XM/tasks.md")"
+
+# --- Examples 一般場景：已歸檔，不是被捨棄的 ---
+xreset; xwp pending ext
+mkdir -p "$X/openspec/changes/archive/2026-12-01-ext"; printf 'schema: opsx\n' > "$X/openspec/changes/archive/2026-12-01-ext/.openspec.yaml"
+xok "外部卡已歸檔就放行"
+
+# --- Examples 一般場景：pending，沒有 MR（也是 Scenario：外部卡還沒合的訊息） ---
+xreset; xwp pending ext
+xrefused "外部卡 pending 要拒絕"
+# 同 PR 的 s4 還沒勾時，s5 兩種依賴都沒滿足，外部卡的原因也要說
+out="$(opsx stack m s5 "$XS5" 2>&1)"; assert_eq "$?" 2 "s5 依賴都沒滿足要拒絕: $out"
+
+# --- Examples 邊界場景：pending，report.md 的 ## MR 有網址 ---
+xreset; xwp pending ext
+mkdir -p "$X/openspec/changes/ext"; printf '# r\n\n## MR\n\nhttps://gitlab.example/x/-/merge_requests/9\n' > "$X/openspec/changes/ext/report.md"
+xrefused "外部卡 MR 開了沒合要拒絕"
+
+# --- Examples 邊界場景：已歸檔但被捨棄 ---
+xreset; xwp pending ext
+mkdir -p "$X/openspec/changes/archive/2026-12-01-ext"; printf 'schema: opsx\noutcome: declined\n' > "$X/openspec/changes/archive/2026-12-01-ext/.openspec.yaml"
+xrefused "外部卡被捨棄要拒絕"
+
+# --- Scenario：外部卡名在 workplan 與 archive 都找不到 ---
+xreset; xwp pending ghost
+out="$(opsx stack m s4 "$XS4" 2>&1)"; rc=$?
+assert_eq "$rc" 2 "找不到的卡名要拒絕: $out"
+echo "$out" | grep -qF 'ghost' || fail "訊息要含 ghost: $out"
+echo "$out" | grep -qF '檢查卡名' || fail "訊息要含「檢查卡名」: $out"
+assert_eq "$(git rev-parse HEAD)" "$XBASE" "找不到的卡名，HEAD 不變"
+cmp -s "$XM/tasks.md" "$FX/x-tasks-start.md" || fail "找不到的卡名，tasks.md 不能動: $(cat "$XM/tasks.md")"
 echo ok
