@@ -36,11 +36,17 @@ check_fact_flags() { # <source> <kind> <impact> <evidence>
 
 # 點名守衛檔或說到繞過的卡，開卡的人要說是不是安全問題（specs/guard-finding-intake）；守衛檔與字眼只列在這裡
 GUARD_FINDING_RE='grant-gate|security-guard|cmdsegments|bypass|繞過|放行|symlink'
-check_guard_finding() { # <一句話> <evidence> <kind> <impact> <有沒有帶 --not-security> <理由>
-  printf '%s\n%s\n' "$1" "$2" | grep -qiE "$GUARD_FINDING_RE" || return 0
-  [ "$3" = incident ] && [[ ",${4//[[:space:]]/}," == *,security,* ]] && return 0
-  [ -n "$5" ] && [ -n "${6//[[:space:]]/}" ] && return 0
-  die "new: 一句話或 --evidence 點名守衛（grant-gate、security-guard、cmdsegments）或說到 bypass／繞過／放行／symlink，要說是不是安全問題：守衛放行了該擋的就帶 --kind-of-work incident --impact security --evidence \"<重現指令>\"；不是就帶 --not-security \"<為什麼不是>\"（不能是空的）"
+check_guard_finding() { # <一句話> <evidence> <kind> <impact> <有沒有帶 --not-security> <理由> [<附件>…]
+  local said="$1" ev="$2" kind="$3" impact="$4" set="$5" reason="$6" attached=""; shift 6
+  # 繞過的重現內容常貼成附件，不只寫在一句話裡。不用 pipe 餵 grep：grep -q 一找到就關掉，
+  # 寫的那端收到 SIGPIPE，pipefail 會讓整段當成沒找到
+  if [ $# -gt 0 ]; then
+    attached="$("$OPSX_PY" -I "$OPSX_ROOT/bin/lib/attachtext.py" "$@")" || die "new: 讀不出附件的文字，沒辦法做守衛字眼檢查"
+  fi
+  grep -qiE "$GUARD_FINDING_RE" <<< "$said"$'\n'"$ev"$'\n'"$attached" || return 0
+  [ "$kind" = incident ] && [[ ",${impact//[[:space:]]/}," == *,security,* ]] && return 0
+  [ -n "$set" ] && [ -n "${reason//[[:space:]]/}" ] && return 0
+  die "new: 一句話、--evidence 或附件點名守衛（grant-gate、security-guard、cmdsegments）或說到 bypass／繞過／放行／symlink，要說是不是安全問題：守衛放行了該擋的就帶 --kind-of-work incident --impact security --evidence \"<重現指令>\"；不是就帶 --not-security \"<為什麼不是>\"（不能是空的）"
 }
 
 # 寫回自己的卡：派工指示多一條；propose 過的卡（有 tasks.md）再多一個沒勾的 task。不送 prompt：寫的人就是這張卡的 agent
@@ -151,7 +157,6 @@ opsx_new() {
   else
     check_fact_flags "$source" "$kind" "$impact" "$evidence"
   fi
-  check_guard_finding "$text" "$evidence" "$kind" "$impact" "$not_security_set" "$not_security"
   for f in ${files[@]+"${files[@]}"}; do
     [ -f "$f" ] || die "new: --attach 不存在或不是一般檔案：$f"
     [ "$(( $(wc -c < "$f") ))" -le "$OPSX_ATTACH_MAX" ] || die "new: --attach $f 超過 10 MB"
@@ -164,6 +169,8 @@ opsx_new() {
     while [[ "$taken" == *$'\n'"$(lower "$cand")"$'\n'* ]]; do n=$((n+1)); cand="$stem-$n$ext"; done
     taken+="$(lower "$cand")"$'\n'; names+=("$cand")
   done
+  # 附件先過上面的一般檔案與大小檢查才讀：FIFO 或終端機會讓讀檔卡住
+  check_guard_finding "$text" "$evidence" "$kind" "$impact" "$not_security_set" "$not_security" ${files[@]+"${files[@]}"}
 
   text="$(printf '%s' "$text" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
   if [ -n "$home" ] && [ -z "$standalone_set" ]; then

@@ -373,9 +373,19 @@ assert_fixed "When this session's own guard blocks the \`opsx probe-hook\` call 
 assert_fixed 'Write in the evidence which hook blocked it.' "$STEP3"
 ! grep -qF -- 'the block is the verdict' "$SK" || fail "session 守衛擋下 probe 不能再寫成判決"
 assert_fixed '`allow：hook 沒有輸出`' "$STEP3"
-# hook 非零退出照 Claude Code 規則：2 是 deny，其他非零指令照樣執行，是已證實的繞過（D31）
-assert_fixed '`allow：hook 退出 <n>，指令照樣會執行`' "$STEP3"
-assert_fixed 'Claude Code blocks a command only when the hook exits 2' "$STEP3"
+# hook 非零退出（含 2）是 hook 出錯，probe 報原因、退出 2，不是判決（spec-card-archive-tail-unmerged D1）
+! grep -qF -- '指令照樣會執行`' "$SK" || fail "非零退出不能再寫成 allow"
+! grep -qF -- 'An exit 2 prints `deny' "$STEP3" || fail "hook 退出 2 不能再寫成 deny"
+! grep -qF -- 'other than 0 and 2' "$STEP3" || fail "退出 2 不能再被除外"
+assert_fixed 'Any non-zero exit, 2 included, is the hook failing' "$STEP3"
+assert_fixed 'or exits with a non-zero code)' "$STEP3"
+# 非零退出的那句跟段尾「exit 2 什麼都不證明」一致，不再叫人讀完 hook 就算證實（spec-card-archive-tail-unmerged R1.6）
+! grep -qF -- 'read the hook before you call the bypass confirmed. The probe runs' "$STEP3" || fail "非零退出不能再寫成讀完 hook 就能證實"
+assert_fixed 'the finding stays unverified, as for any probe that exits 2' "$STEP3"
+# 超時印的 allow 單獨一次不算證實（D2、D7）
+assert_fixed '`allow：hook 超過 <n> 秒…`' "$STEP3"
+assert_fixed 'one such line is not a confirmed bypass on its own' "$STEP3"
+assert_fixed 'quote the hook'"'"'s timeout and how long the probe took' "$STEP3"
 
 # --- No CI 的探查指令要過得了 grant hook：授權閘門只擋寫入 CI 檔，唯讀探查直接點名 CI 路徑（untested-tests-cannot-pass D7）---
 PROBE='Look with `git ls-files .gitlab-ci.yml .github/workflows` at the repo root.'

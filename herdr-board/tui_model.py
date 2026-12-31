@@ -225,7 +225,7 @@ def card_name_ok(name: str) -> bool:
 def new_argv(root: str, data: dict, scope: str | None, name: str, text: str, not_security: str = "",
              security: bool = False) -> list[str]:
     """`+` 送出：name 是卡名（opsx new --name）；範圍內只有一個 repo 就建在那裡，否則不帶 --repo，卡進待分類。
-    一句話含守衛字眼時 opsx new 要說是不是安全問題：security 是就標成安全事故、證據是一句話；
+    開卡時就問是不是安全問題：security 是就標成安全事故、證據是一句話；
     否則 not_security 有填才帶 --not-security。"""
     repos = scope_repos(data, scope)
     where = ["--repo", data["repo_paths"][repos[0]]] if repos is not None and len(repos) == 1 else []
@@ -236,33 +236,39 @@ def new_argv(root: str, data: dict, scope: str | None, name: str, text: str, not
     return ["bash", "%s/bin/opsx" % root, "new", "--name", name, *where, *reason, "--", text]
 
 
-def security_reply(reply: str) -> tuple[bool, str]:
-    """被拒後的回答：單獨一個 ! 是「是安全問題」，其他文字是不是安全問題的理由。"""
-    return (True, "") if reply.strip() == "!" else (False, reply)
+SECURITY_PROMPT = "+ 是安全問題嗎？y/n（空的略過）："
+REASON_PROMPT = "+ 不是安全問題的理由（空的略過）："
+SECURITY_RULE = "只收 y 或 n（是／否），空的略過"
+YES, NO = {"y", "yes", "是"}, {"n", "no", "否"}
+GUARD_REFUSAL = "要說是不是安全問題"   # bin/lib/new.sh check_guard_finding 拒絕訊息裡的字；換別的回答就開得成，所以 TUI 重問
+GUARD_REASK = "一句話提到守衛，要說是不是安全問題：y 標成安全事故，n 要寫理由，Esc 放棄"
 
 
-def asks_not_security(r) -> bool:
-    """opsx new 因為一句話含守衛字眼而拒絕（要帶 --not-security 或標成安全事故）。
-    比對拒絕訊息專有的字樣：用法錯誤的訊息也列出 --not-security 旗標（bin/lib/new.sh check_guard_finding）。"""
-    return r.returncode != 0 and "要說是不是安全問題" in (r.stderr or "")
+def security_answer(reply: str) -> str | None:
+    """安全欄的回答：'yes'、'no'、'skip'（空的），其他字回 None 要重問，不在文字裡猜判決。"""
+    word = reply.strip().lower()
+    if not word:
+        return "skip"
+    return "yes" if word in YES else "no" if word in NO else None
 
 
 class LineInput:
     """底列單行輸入，prompt 畫在文字前面。feed 吃 get_wch() 的回傳：字串字元或整數鍵碼。
-    回 ('submit', 去頭尾空白的文字)、('cancel',)（Esc，或空白時按 Enter），其他回 None。"""
+    回 ('submit', 去頭尾空白的文字)、('cancel',)（Esc，或沒有 allow_empty 時空白按 Enter），其他回 None。"""
 
     ENTER = ("\n", "\r", curses.KEY_ENTER)
     BACKSPACE = ("\x7f", "\x08", curses.KEY_BACKSPACE)
     ESC = "\x1b"
 
-    def __init__(self, prompt: str):
+    def __init__(self, prompt: str, allow_empty: bool = False):
         self.prompt = prompt
         self.text = ""
+        self.allow_empty = allow_empty   # 可略過的欄位：空白按 Enter 送出空字串，只有 Esc 取消
 
     def feed(self, key: str | int) -> tuple | None:
         if key in self.ENTER:
             text = self.text.strip()
-            return ("submit", text) if text else ("cancel",)
+            return ("submit", text) if text or self.allow_empty else ("cancel",)
         if key == self.ESC:
             return ("cancel",)
         if key in self.BACKSPACE:
