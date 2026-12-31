@@ -178,10 +178,11 @@ case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "m
 printf '# report\n\n### 待修（範圍內）\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "mr: none 卡沒有確認行要求重審：$out" ;; esac
-# 待修還有項目、R task 都勾了：送 review 跑確認 pass，不以內容雜湊要求重審（review 這時本來就不寫確認行）
+# 待修還有項目、R task 都勾了：送 review 跑確認 pass，不回 apply，也不以內容雜湊要求重審（review 這時本來就不寫確認行）
 printf '# report\n\n### 待修（範圍內）\n- openspec/specs/foo/spec.md:1 x · task R1.1\n\n### 範圍外\n' > "$C/report.md"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"跑確認 pass"*) ;; *) fail "待修有項目、tasks 全勾時要送 review 確認 pass：$out" ;; esac
+case "$(reason "$out")" in *"openspec 檔在 review 確認之後改過"*) fail "待修有項目時不該說成確認後內容改過：$out" ;; esac
 
 # 正例（R1.7）：tasks.md 點名本卡的 report.md、status.json、decisions.tsv、gates.md 時，這些檔不算進雜湊
 cp "$C/tasks.md" "$C/tasks.md.bak"
@@ -265,6 +266,82 @@ mv "$C/tasks.md.bak" "$C/tasks.md"
 printf '# report\n\n確認: content:%s   <!-- 範本的註解 -->\n\n### 待修（範圍內）\n\n### 範圍外\n' "$(spec_hash)" > "$C/report.md"; rm -rf "$STOP_STATE"
 out="$(sg)"
 case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認行帶註解不該要求重審：$out" ;; esac
+
+# 驗收 openspec/changes/content-hash-card-relative/specs/stop-gate/spec.md：卡內相對路徑 specs/… 照卡目錄解析；
+# 跟完整路徑點名同一個檔只算一行；openspec/specs/foo/spec.md 裡的 specs/foo/spec.md 不另算；佔位寫法不算
+mkdir -p "$C/specs/bar"; printf '# bar\n' > "$C/specs/bar/spec.md"
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf '  - 驗收：specs/bar/spec.md 的 Scenario；也見 `specs/bar/spec.md`、specs/<cap>/spec.md\n' >> "$C/tasks.md"
+ch_line() { printf '%s\t%s\n' "$1" "$(git hash-object --no-filters "$R/$1")"; }
+FOO=openspec/specs/foo/spec.md; BAR=openspec/changes/spec-only/specs/bar/spec.md; BAZ=openspec/changes/spec-only/specs/baz/spec.md
+rel_hash() { printf '%s%s' "$(ch_line "$FOO")"$'\n' "$(ch_line "$BAR")"$'\n' | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(rel_hash)" "卡內相對路徑照卡目錄解析"
+# 只有相對路徑分支會產生的那一行：點名卻不存在的 delta 記成 missing；前面接字母、/、. 或 - 的 specs/ 不算
+cp "$C/tasks.md" "$C/tasks.md.rel"
+printf '  - 備註：之後補 specs/gone/spec.md；不算 docs/specs/nope.md ./specs/nope.md foo-specs/nope.md\n' >> "$C/tasks.md"
+gone_rel_hash() { printf '%s%s%s' "$(ch_line "$FOO")"$'\n' "$(ch_line "$BAR")"$'\n' 'openspec/changes/spec-only/specs/gone/spec.md'$'\t''missing'$'\n' | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(gone_rel_hash)" "點名卻不存在的卡內 delta 記成 missing、前綴不對的 specs/ 不算"
+mv "$C/tasks.md.rel" "$C/tasks.md"
+printf '  - 備註：openspec/changes/spec-only/specs/bar/spec.md:3\n' >> "$C/tasks.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(rel_hash)" "相對路徑與完整路徑點名同一個檔只算一行"
+confirm_report "content:$(rel_hash)"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "卡內 delta 沒改不該要求重審：$out" ;; esac
+printf 'one more line\n' >> "$C/specs/bar/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後卡內相對路徑點名的 delta 改了要求重審：$out" ;; esac
+mv "$C/tasks.md.bak" "$C/tasks.md"; printf '# bar\n' > "$C/specs/bar/spec.md"
+
+# 本卡 specs/ 底下沒被點名的檔接在點名的檔後面（排序另在下面的 Y、_、z 案例測）
+mkdir -p "$C/specs/baz"; printf '# baz\n' > "$C/specs/baz/spec.md"
+all_hash() { printf '%s%s%s' "$(ch_line "$FOO")"$'\n' "$(ch_line "$BAR")"$'\n' "$(ch_line "$BAZ")"$'\n' | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(all_hash)" "沒被點名的 delta 排序後接在點名的檔後面"
+confirm_report "content:$(all_hash)"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "沒被點名的 delta 沒改不該要求重審：$out" ;; esac
+printf 'one more line\n' >> "$C/specs/baz/spec.md"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) ;; *) fail "確認後沒被點名的 delta 改了要求重審：$out" ;; esac
+# 反例：design.md、proposal.md 不算進雜湊，確認後改了不要求重審
+printf '# design\n' > "$C/design.md"; printf '# proposal\n' > "$C/proposal.md"
+confirm_report "content:$(all_hash)"; rm -rf "$STOP_STATE"
+printf 'one more line\n' >> "$C/design.md"; printf 'one more line\n' >> "$C/proposal.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(all_hash)" "design.md、proposal.md 不算進雜湊"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認後 design.md 改了不該要求重審：$out" ;; esac
+# 反例：tasks.md 用完整路徑點名本卡 design.md、proposal.md（review 寫的 R task 就是 path:line）時也不算
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf -- '- [x] R1.1 openspec/changes/spec-only/design.md:3 改掉；也見 openspec/changes/spec-only/proposal.md\n' >> "$C/tasks.md"
+printf 'one more line\n' >> "$C/design.md"; printf 'one more line\n' >> "$C/proposal.md"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(all_hash)" "點名的本卡 design.md、proposal.md 不算進雜湊"
+mv "$C/tasks.md.bak" "$C/tasks.md"
+# 反例：本卡 specs/ 底下的隱藏檔（Finder 的 .DS_Store、vim 的 .swp）不算
+printf 'x' > "$C/specs/.DS_Store"; printf 'x' > "$C/specs/bar/.spec.md.swp"
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(all_hash)" "specs/ 底下的隱藏檔不算進雜湊"
+confirm_report "content:$(all_hash)"; printf 'y' > "$C/specs/.DS_Store"; rm -rf "$STOP_STATE"
+out="$(sg)"
+case "$(reason "$out")" in *"再跑一次 /opsx-workflow:review"*) fail "確認後只有 .DS_Store 變了不該要求重審：$out" ;; esac
+rm -f "$C/specs/.DS_Store" "$C/specs/bar/.spec.md.swp"
+# tasks.md 沒點名任何檔、卡有 specs/ 時照樣印雜湊（不再當成沒內容可確認）
+cp "$C/tasks.md" "$C/tasks.md.bak"
+printf '## 1. x\n\n- [x] 1.1 改規格\n  - 測試：無 · 文件\n' > "$C/tasks.md"
+only_hash() { printf '%s%s' "$(ch_line "$BAR")"$'\n' "$(ch_line "$BAZ")"$'\n' | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(only_hash)" "沒點名檔、有 delta 時照樣印雜湊"
+# 沒點名的 delta 照 LC_ALL=C 排序：照 z、_、Y 的順序建，C locale 排成 Y、_、bar、baz、z（APFS 不分大小寫，所以不用同字母的大小寫）
+mkdir -p "$C/specs/z" "$C/specs/_" "$C/specs/Y"
+printf 'z\n' > "$C/specs/z/s.md"; printf '_\n' > "$C/specs/_/s.md"; printf 'Y\n' > "$C/specs/Y/s.md"
+CS=openspec/changes/spec-only/specs
+sorted_hash() { printf '%s%s%s%s%s' "$(ch_line "$CS/Y/s.md")"$'\n' "$(ch_line "$CS/_/s.md")"$'\n' "$(ch_line "$BAR")"$'\n' "$(ch_line "$BAZ")"$'\n' "$(ch_line "$CS/z/s.md")"$'\n' | git hash-object --stdin; }
+assert_eq "$(bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" 2>&1)" "content:$(sorted_hash)" "沒點名的 delta 照 LC_ALL=C 排序"
+rm -rf "$C/specs/z" "$C/specs/_" "$C/specs/Y"
+# 沒點名、也沒有 specs/：照舊退出 1 說沒有檔可算
+mv "$C/specs" "$FX/card-specs.bak"
+rc=0; bash "$OPSX_ROOT/bin/opsx" content-hash spec-only --repo "$R" > "$FX/ch.out" 2> "$FX/ch.err" || rc=$?
+assert_eq "$rc" 1 "沒點名檔也沒有 delta 退出 1"
+assert_grep '沒點名' "$FX/ch.err"
+mv "$FX/card-specs.bak" "$C/specs"
+mv "$C/tasks.md.bak" "$C/tasks.md"
+rm -rf "$C/specs" "$C/design.md" "$C/proposal.md"
 
 # 反例：有 commit 的卡照舊看 sha；tasks.md 點名的 openspec 檔不存在也不影響（沒去讀）
 git -C "$R" checkout -q feat/code-card/mikaela

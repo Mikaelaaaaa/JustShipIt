@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opsx content-hash <slug> [--repo <top>]：唯讀。印 mr: none 卡 review 確認行要寫的 content:<雜湊>（算法見 stage.sh 的 st_content_hash）。
-# tasks.md 沒點名 openspec 檔、或點名的檔有一個在卻讀不了就退出 1；不存在的檔照樣算（「路徑<TAB>missing」）。
+# tasks.md 沒點名檔、卡也沒有 specs/ 檔，或算進來的檔有一個在卻讀不了就退出 1；不存在的檔照樣算（「路徑<TAB>missing」）。
 
 opsx_content-hash() {
   local slug="" top="" d h
@@ -18,7 +18,7 @@ opsx_content-hash() {
   d="$(st_card_dir "$top" "$slug")"
   [ -f "$d/tasks.md" ] || die "content-hash: 沒有這張卡的 tasks.md：$d"
   local rc=0; h="$(st_content_hash "$top" "$d")" || rc=$?
-  [ "$rc" -ne 3 ] || { printf 'opsx: content-hash: %s/tasks.md 沒點名 openspec/ 檔\n' "$d" >&2; return 1; }
+  [ "$rc" -ne 3 ] || { printf 'opsx: content-hash: %s/tasks.md 沒點名 openspec/ 檔或卡內 specs/ 檔，卡也沒有 specs/ 檔\n' "$d" >&2; return 1; }
   [ "$rc" -eq 0 ] || { printf 'opsx: content-hash: %s/tasks.md 算不出雜湊（原因在上一行）\n' "$d" >&2; return 1; }
   printf 'content:%s\n' "$h"
 }
